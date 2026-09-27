@@ -1,19 +1,23 @@
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use shared_errors::RemoteConnectError as Error;
 use shared_types::remote_connect::SSH_CONFIG_PORT;
 use shared_types::remote_consent::RemoteDeploymentTarget;
 
 use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
 
+#[path = "ssh_destination_capture.rs"]
+mod capture;
+
+use capture::{read_available, CaptureState, OUTPUT_LIMIT};
+
 type Result<T> = std::result::Result<T, Error>;
 const CONFIG_LIMIT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
-const OUTPUT_LIMIT: u64 = 16 * 1024;
 
 pub fn resolve_ssh_deployment_target(
     ssh_binary: &Path,
@@ -27,16 +31,50 @@ pub fn resolve_ssh_deployment_target(
     if let Some(user) = target.user() {
         command.arg("-l").arg(user);
     }
-    let mut output = tempfile::tempfile().map_err(|_| Error::ConsentUnreadable)?;
-    let writer = output.try_clone().map_err(|_| Error::ConsentUnreadable)?;
     let mut child = command
         .arg("--")
         .arg(target.host())
-        .stdout(Stdio::from(writer))
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Error::ConsentUnreadable)?;
+    let mut stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            stop(&mut child)?;
+            return Err(Error::ConsentUnreadable);
+        }
+    };
+    let flags = match fcntl_getfl(&stdout) {
+        Ok(flags) => flags,
+        Err(_) => {
+            stop(&mut child)?;
+            return Err(Error::ConsentUnreadable);
+        }
+    };
+    if fcntl_setfl(&stdout, flags | OFlags::NONBLOCK).is_err() {
+        stop(&mut child)?;
+        return Err(Error::ConsentUnreadable);
+    }
     let deadline = Instant::now() + CONFIG_LIMIT;
+    let mut bytes = Vec::with_capacity(OUTPUT_LIMIT);
+    loop {
+        if Instant::now() >= deadline {
+            stop(&mut child)?;
+            return Err(Error::ConsentUnreadable);
+        }
+        match read_available(&mut stdout, &mut bytes) {
+            Ok(CaptureState::Complete) => break,
+            Ok(CaptureState::TooLarge) => {
+                return Err(capture::oversized_after_cleanup(stop(&mut child)));
+            }
+            Ok(CaptureState::Pending) => thread::sleep(POLL_INTERVAL),
+            Err(_) => {
+                stop(&mut child)?;
+                return Err(Error::ConsentUnreadable);
+            }
+        }
+    }
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -51,14 +89,9 @@ pub fn resolve_ssh_deployment_target(
             Ok(None) => thread::sleep(POLL_INTERVAL),
         }
     };
-    if !status.success()
-        || output.metadata().map_err(|_| Error::ConsentUnreadable)?.len() > OUTPUT_LIMIT
-    {
+    if !status.success() {
         return Err(Error::ConsentUnreadable);
     }
-    output.seek(SeekFrom::Start(0)).map_err(|_| Error::ConsentUnreadable)?;
-    let mut bytes = Vec::new();
-    output.read_to_end(&mut bytes).map_err(|_| Error::ConsentUnreadable)?;
     let output = std::str::from_utf8(&bytes).map_err(|_| Error::ConsentUnreadable)?;
     let mut host = None;
     let mut user = None;
@@ -89,9 +122,9 @@ pub fn resolve_ssh_deployment_target(
 }
 
 fn stop(child: &mut std::process::Child) -> Result<()> {
-    let kill = child.kill();
-    let reap = child.wait();
-    kill.map_err(|_| Error::ConsentUnreadable)?;
-    reap.map_err(|_| Error::ConsentUnreadable)?;
+    if child.try_wait().map_err(|_| Error::ConsentUnreadable)?.is_none() {
+        child.kill().map_err(|_| Error::ConsentUnreadable)?;
+    }
+    child.wait().map_err(|_| Error::ConsentUnreadable)?;
     Ok(())
 }

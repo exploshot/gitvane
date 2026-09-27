@@ -73,13 +73,43 @@ function priorityByNodeKey(analysis: ReviewAnalysis): Map<string, ReviewPriority
   return priorities
 }
 
+function fileRootNodes(file: ReviewFile): ReviewNodeId[] {
+  const tree = file.sectionTree
+  if (tree === null || tree.sections.length === 0) return [{ kind: 'file', fileId: file.id }]
+  const children = new Set(tree.branches.map(branch => branch.childId))
+  return tree.sections.filter(section => !children.has(section.id))
+    .sort((left, right) => left.ranking.orderRank - right.ranking.orderRank || left.id.localeCompare(right.id))
+    .map(section => ({ kind: 'section', fileId: file.id, sectionId: section.id }))
+}
+
 function computePrimaryNeighborKeys(analysis: ReviewAnalysis, priorities: ReadonlyMap<string, ReviewPriority>): Set<string> {
   const neighbors = new Set<string>()
-  for (const relation of analysis.relations) {
-    const fromKey = nodeKey(relation.fromNodeId)
-    const toKey = nodeKey(relation.toNodeId)
+  const connect = (from: ReviewNodeId, to: ReviewNodeId): void => {
+    const fromKey = nodeKey(from)
+    const toKey = nodeKey(to)
     if (priorities.get(toKey) === 'primary') neighbors.add(fromKey)
     if (priorities.get(fromKey) === 'primary') neighbors.add(toKey)
+  }
+  for (const relation of analysis.relations) connect(relation.fromNodeId, relation.toNodeId)
+  for (const file of analysis.files) {
+    for (const branch of file.sectionTree?.branches ?? []) {
+      connect(
+        { kind: 'section', fileId: file.id, sectionId: branch.parentId },
+        { kind: 'section', fileId: file.id, sectionId: branch.childId },
+      )
+    }
+  }
+  const rootsByFileId = new Map(analysis.files.map(file => [file.id, fileRootNodes(file)]))
+  for (const { tree } of analysis.fileTree) {
+    for (const branch of tree.branches) {
+      connect({ kind: 'file', fileId: branch.parentId }, { kind: 'file', fileId: branch.childId })
+      const parentRoots = rootsByFileId.get(branch.parentId)
+      const childRoots = rootsByFileId.get(branch.childId)
+      if (parentRoots === undefined || childRoots === undefined) throw new RangeError(branch.childId)
+      const parent = parentRoots[0]
+      if (parent === undefined) throw new RangeError(branch.parentId)
+      for (const child of childRoots) connect(parent, child)
+    }
   }
   return neighbors
 }
@@ -88,23 +118,18 @@ function computeSpineNodeKeys(analysis: ReviewAnalysis): Set<string> {
   const filesById = new Map(analysis.files.map((file) => [file.id, file]))
   const spine = new Set<string>()
   for (const stack of analysis.stacks) {
-    let bestKey: string | null = null
-    let bestRank = Number.POSITIVE_INFINITY
     for (const fileId of stack.fileIds) {
       const file = filesById.get(fileId)
       if (file === undefined) continue
-      if (file.ranking.role === 'contract' && file.ranking.orderRank < bestRank) {
-        bestRank = file.ranking.orderRank
-        bestKey = nodeKey({ kind: 'file', fileId: file.id })
+      if (file.ranking.role === 'contract') {
+        spine.add(nodeKey({ kind: 'file', fileId: file.id }))
       }
       for (const section of file.sectionTree?.sections ?? []) {
-        if (section.ranking.role === 'contract' && section.ranking.orderRank < bestRank) {
-          bestRank = section.ranking.orderRank
-          bestKey = nodeKey({ kind: 'section', fileId: file.id, sectionId: section.id })
+        if (section.ranking.role === 'contract') {
+          spine.add(nodeKey({ kind: 'section', fileId: file.id, sectionId: section.id }))
         }
       }
     }
-    if (bestKey !== null) spine.add(bestKey)
   }
   return spine
 }

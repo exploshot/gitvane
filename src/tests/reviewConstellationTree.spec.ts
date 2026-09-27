@@ -86,6 +86,67 @@ describe('bottom-root review trees', () => {
     }
   })
 
+  it('keeps skim parents and children of primary sections unfolded at 1x', () => {
+    const analysis = plan()
+    const file = analysis.files.find(file => file.id === 'a')!
+    const tree = file.sectionTree!
+    tree.sections.find(section => section.id === 'root')!.reviewPriority = 'secondary'
+    tree.sections.find(section => section.id === 'earlier')!.reviewPriority = 'skim'
+    tree.sections.find(section => section.id === 'nested-noise')!.reviewPriority = 'primary'
+    tree.branches.find(branch => branch.childId === 'noise')!.parentId = 'later'
+    const state = computeReviewDensity(analysis, '1x')
+    expect(state.visibleSections.get('a')!.map(section => section.id)).toEqual([
+      'root', 'later', 'earlier', 'noise', 'nested-noise', 'contract',
+    ])
+    expect(state.visibleCount).toBe(7)
+    expect(state.foldGroups.flatMap(group => group.nodeIds)).toEqual([
+      { kind: 'section', fileId: 'a', sectionId: 'imports' },
+    ])
+  })
+
+  it('keeps skim file parents and children beside primary files at 1x', () => {
+    const analysis = plan()
+    analysis.stacks = [{ ...analysis.stacks[0]!, fileIds: ['a', 'b'] }]
+    analysis.files = analysis.files.map(file => ({ ...file, sectionTree: null,
+      reviewPriority: file.id === 'a' ? 'primary' : 'skim' }))
+    analysis.fileTree = [{ stackId: 'first', tree: { branches: [
+      { parentId: 'a', childId: 'b', order: 0, explanation: 'Child' },
+    ] } }]
+    expect(computeReviewDensity(analysis, '1x').visibleFiles.map(file => file.id)).toEqual(['b', 'a'])
+    analysis.fileTree[0]!.tree.branches[0] = { parentId: 'b', childId: 'a', order: 0, explanation: 'Parent' }
+    expect(computeReviewDensity(analysis, '1x').visibleFiles.map(file => file.id)).toEqual(['b', 'a'])
+  })
+
+  it('keeps entry sections beside a primary section across a file-tree branch', () => {
+    const analysis = plan()
+    analysis.stacks = [{ ...analysis.stacks[0]!, fileIds: ['a', 'b'] }]
+    analysis.fileTree = [{ stackId: 'first', tree: { branches: [
+      { parentId: 'a', childId: 'b', order: 0, explanation: 'Supporting section' },
+    ] } }]
+    const child = analysis.files.find(file => file.id === 'b')!
+    child.reviewPriority = 'skim'
+    child.sectionTree!.sections[0]!.reviewPriority = 'skim'
+    expect(computeReviewDensity(analysis, '1x').visibleSections.get('b')!.map(section => section.id))
+      .toEqual(['b-root'])
+  })
+
+  it('keeps every contract section across stacks and file ranks at 0.1x', () => {
+    const analysis = plan()
+    for (const file of analysis.files) {
+      file.ranking = reviewNodeRanking({ role: 'contract', orderRank: 0 })
+      for (const section of file.sectionTree!.sections) {
+        section.reviewPriority = 'secondary'
+        section.ranking = reviewNodeRanking({ role: 'contract', orderRank: 10 })
+      }
+    }
+    const state = computeReviewDensity(analysis, '0.1x')
+    expect(state.visibleFiles).toHaveLength(2)
+    expect(state.visibleSections.get('a')).toHaveLength(7)
+    expect(state.visibleSections.get('b')).toHaveLength(1)
+    expect(state.visibleCount).toBe(8)
+    expect(state.foldedCount).toBe(0)
+  })
+
   it('uses section entries instead of synthetic file roots and walks branch order globally across stacks', () => {
     const result = constellation(plan(), '10x')
     expect(result.cards.size).toBe(8)
@@ -99,7 +160,7 @@ describe('bottom-root review trees', () => {
     expect(result.fileNodeIds).toEqual([reviewCanvasSectionNodeId('a', 'root'), reviewCanvasSectionNodeId('b', 'b-root')])
   })
 
-  it.each(['0.1x', '1x'] as const)('aggregates mixed folded kinds into one chip per visible parent at %s', (density) => {
+  it.each(['0.1x'] as const)('aggregates mixed folded kinds into one chip per visible parent at %s', (density) => {
     const analysis = plan()
     const state = computeReviewDensity(analysis, density)
     expect(state.foldGroups).toHaveLength(2)
@@ -142,10 +203,10 @@ describe('bottom-root review trees', () => {
         }
       }),
     }
-    const state = computeReviewDensity(changed, '1x')
+    const state = computeReviewDensity(changed, '0.1x')
     expect(state.visibleCount).toBe(4)
     expect(state.foldedCount).toBe(5)
-    const result = constellation(changed, '1x')
+    const result = constellation(changed, '0.1x')
     const parentId = reviewCanvasSectionNodeId('a', 'root')
     const chips = result.nodes.filter((node) => node.kind === 'fold' && node.parentId === parentId)
     expect(chips).toHaveLength(1)
@@ -157,7 +218,7 @@ describe('bottom-root review trees', () => {
     expect(chip.group.nodeIds).toHaveLength(4)
     expect(chip.group.nodeIds.every((node) => node.kind === 'section')).toBe(true)
     expect(result.cards.size).toBe(result.nodes.length)
-    const expanded = computeReviewDensity(changed, '1x', chip.group.nodeIds)
+    const expanded = computeReviewDensity(changed, '0.1x', chip.group.nodeIds)
     expect(expanded.visibleFileIds.has('b')).toBe(true)
     expect(expanded.visibleSections.get('b')).toHaveLength(2)
     expect(expanded.foldedCount).toBe(1)
@@ -207,11 +268,11 @@ describe('bottom-root review trees', () => {
         },
       })),
     }
-    const result = constellation(changed, '1x')
+    const result = constellation(changed, '0.1x')
     expect(result.nodes.length).toBeGreaterThan(3)
     const descendant = result.nodes.find((entry) => entry.id === reviewCanvasSectionNodeId('a', 'nested-noise'))!
     expect(descendant.parentId).toBe(reviewCanvasSectionNodeId('a', 'root'))
-    const scoped = computeReviewDensity(changed, '1x')
+    const scoped = computeReviewDensity(changed, '0.1x')
     const firstStack = buildReviewConstellation(changed, scoped.visibleFiles, scoped.visibleSections, scoped.foldGroups, 'first')
     expect(firstStack.nodes.length).toBeGreaterThan(1)
     expect(firstStack.nodes.every((entry) => entry.stackId === 'first')).toBe(true)

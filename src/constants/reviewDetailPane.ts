@@ -41,7 +41,7 @@ export const REVIEW_DETAIL_PANE_COPY = {
   loading: 'Loading diff…',
   empty: 'Select a change to review its diff.',
   unmarkReviewed: 'Clear reviewed mark',
-  reviewedAtOlderHead: 'Reviewed at an older head',
+  reviewedAtOlderHead: 'Needs re-check · reviewed at an older head',
   reviewProgress: (reviewed: number, total: number) => `${reviewed} of ${total} reviewed`,
   markFailed: 'Could not update reviewed mark.',
   openFullDiff: 'Open full diff',

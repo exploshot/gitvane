@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile } from '@/types/generated/bindings'
 
@@ -62,6 +63,16 @@ describe('constellation card density', () => {
     await wrapper.setProps({ expanded: true })
     expect(wrapper.find('.review-canvas-preview').exists()).toBe(false)
     expect(wrapper.get('.review-canvas-expanded').text()).toBe('Interactive review diff')
+  })
+
+  it('labels an older read as needing re-check when content comparison is unavailable', () => {
+    const marks = useReviewMarksStore()
+    marks.marks.olderHead = [{ headOid: 'a'.repeat(40),
+      nodeId: { kind: 'section', fileId: props.fileId, sectionId: section.id } }]
+    const wrapper = mount(GcReviewCanvasCard, { props })
+    expect(wrapper.get('.review-canvas-older-head').text()).toBe('Needs re-check · reviewed at an older head')
+    expect(wrapper.get('.review-canvas-reviewed').attributes('aria-pressed')).toBe('false')
+    wrapper.unmount()
   })
 
   it('labels a parent fold with its aggregate section count', async () => {

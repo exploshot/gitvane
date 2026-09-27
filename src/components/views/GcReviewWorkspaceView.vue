@@ -155,6 +155,11 @@ function fileIdForAnchor(anchor: ReviewAnchor): string | null {
   return file?.id ?? null
 }
 function selectReviewNode(node: ReviewNodeId): void {
+  dependencyPaneOpen.value = false
+  dependencyInsights.clearSelection()
+  detailMaximizeOnOpen.value = false
+  detailAnimationOrigin.value = null
+  openDetailPane()
   detailDiffOverride.value = null
   detailAnchorOverride.value = null
   detailReviewNodeId.value = node

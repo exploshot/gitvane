@@ -642,13 +642,18 @@ const foldedSectionIds = computed(() => {
   const visible = new Set(steps.value)
   return fullConstellation.value.steps.filter(id => !visible.has(id))
 })
-const olderSections = computed(() => marks.marks.olderHead.filter(mark =>
-  mark.nodeId.kind === 'section'
-  && fullConstellation.value.cards.has(`section:${mark.nodeId.fileId}:${mark.nodeId.sectionId}`)
-  && marks.status(mark.nodeId) === 'olderHead'))
+const olderSections = computed(() => {
+  const nodes = new Map<string, ReviewNodeId>()
+  for (const mark of marks.marks.olderHead) {
+    if (mark.nodeId.kind !== 'section' || marks.status(mark.nodeId) !== 'olderHead') continue
+    const id = `section:${mark.nodeId.fileId}:${mark.nodeId.sectionId}`
+    if (fullConstellation.value.cards.has(id)) nodes.set(id, mark.nodeId)
+  }
+  return [...nodes.values()]
+})
 function showOlderSection(): void {
-  const mark = olderSections.value[0]
-  if (mark !== undefined) selectNode(mark.nodeId)
+  const node = olderSections.value[0]
+  if (node !== undefined) selectNode(node)
 }
 const groupLabels = computed(() => {
   const groups = new Map<string, { id: string; title: string; left: number; top: number; width: number }>()

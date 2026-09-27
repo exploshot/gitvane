@@ -14,6 +14,7 @@ import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useStackReviewStore } from '@/stores/stackReview'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
@@ -347,6 +348,48 @@ describe('GcReviewWorkspaceView', () => {
     const pane = wrapper.getComponent(GcReviewDetailPane)
     expect(pane.props('viewerKey')).toBe(tabId)
     expect(wrapper.get('.review-detail-column').element.contains(pane.element)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('reopens the context pane on card selection after closing it', async () => {
+    const wrapper = await mountConstellationWorkspace()
+    wrapper.getComponent(GcReviewDetailPane).vm.$emit('close')
+    await flushPromises()
+    expect(wrapper.findComponent(GcReviewDetailPane).exists()).toBe(false)
+    const node = { kind: 'section' as const, fileId: 'runtime', sectionId: 'handler' }
+    wrapper.getComponent(GcReviewConstellation).vm.$emit('selectNode', node)
+    await flushPromises()
+    expect(wrapper.getComponent(GcReviewDetailPane).props('reviewNodeId')).toEqual(node)
+    expect(wrapper.getComponent(GcReviewDetailPane).props('maximizeOnMount')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('counts unknown older sections once and preserves current reads without claiming changes', async () => {
+    const wrapper = await mountConstellationWorkspace()
+    const marks = useReviewMarksStore()
+    const node = { kind: 'section' as const, fileId: 'runtime', sectionId: 'handler' }
+    const readNode = { kind: 'section' as const, fileId: 'guide', sectionId: 'guide-body' }
+    marks.marks = {
+      current: [{ headOid: HEAD, nodeId: readNode }],
+      olderHead: [
+        { headOid: 'c'.repeat(40), nodeId: node },
+        { headOid: 'd'.repeat(40), nodeId: node },
+        { headOid: 'c'.repeat(40), nodeId: readNode },
+      ],
+    }
+    await flushPromises()
+    const banner = wrapper.get('.review-rereview-banner')
+    expect(banner.text()).toContain('1 section needs re-check')
+    expect(banner.text()).toContain('changes since that read are unknown')
+    expect(banner.findAll('button').map(button => button.text())).toEqual(['Show section to recheck'])
+    expect(marks.status(readNode)).toBe('reviewed')
+    expect(marks.status(node)).toBe('olderHead')
+    await banner.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(GcReviewDetailPane).props('reviewNodeId')).toEqual(node)
+    marks.marks.current.push({ headOid: HEAD, nodeId: node })
+    await flushPromises()
+    expect(wrapper.find('.review-rereview-banner').exists()).toBe(false)
     wrapper.unmount()
   })
 

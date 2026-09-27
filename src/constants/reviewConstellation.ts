@@ -3,6 +3,6 @@ export const REVIEW_CONSTELLATION_DESIGN_COPY = {
   wholeReview: 'Whole pull request',
   sourceOrder: 'Source order',
   layout: 'Review layout',
-  olderHead: (count: number): string => `${count} sections were reviewed at an older head. Recheck them against this head.`,
+  olderHead: (count: number): string => `${count} ${count === 1 ? 'section needs' : 'sections need'} re-check. Reviewed at an older head; changes since that read are unknown.`,
   showOlderSection: 'Show section to recheck',
 } as const

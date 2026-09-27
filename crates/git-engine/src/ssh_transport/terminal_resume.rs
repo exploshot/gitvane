@@ -30,6 +30,23 @@ fn continue_group(pid: Pid) -> Result<(), Error> {
     }
 }
 
+pub(super) fn resume_terminal_access_stop(pid: Pid, signal: i32) -> Result<bool, Error> {
+    if signal != libc::SIGTTIN && signal != libc::SIGTTOU {
+        return Ok(false);
+    }
+    continue_group(pid)?;
+    Ok(true)
+}
+
+pub(super) fn resume_late_terminal_stops(pid: Pid) -> Result<bool, Error> {
+    let stops = terminal_stops(pid)?;
+    if !has_terminal_stops(&stops) {
+        return Ok(false);
+    }
+    resume_terminal_stops(pid, stops)?;
+    Ok(true)
+}
+
 pub(super) fn handoff_process_group(
     pid: Pid,
     resume: ChildResume,

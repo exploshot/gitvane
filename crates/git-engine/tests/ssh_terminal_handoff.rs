@@ -13,7 +13,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
-use terminal_resume::{handoff_process_group, resume_terminal_stops, terminal_stops, ChildResume};
+use terminal_resume::{
+    handoff_process_group, resume_late_terminal_stops, resume_terminal_access_stop,
+    resume_terminal_stops, terminal_stops, ChildResume,
+};
 
 const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
 const ROOT_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_ROOT";
@@ -293,6 +296,54 @@ fn post_snapshot_stop_session(root: &Path) {
     assert_eq!(stopped, Some(libc::SIGTSTP));
 }
 
+fn late_terminal_stop_session(root: &Path) {
+    let terminal = File::open("/dev/tty").unwrap();
+    let original_group = unsafe { libc::getpgrp() };
+    unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };
+    let mut command = child_command("late-terminal-stop", root);
+    command.process_group(0);
+    let mut child = command.spawn().unwrap();
+    wait_for_file(&root.join("late-ready"));
+    let pid = Pid::from_raw(child.id() as i32).unwrap();
+    handoff_process_group(pid, ChildResume::Always, || {
+        assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), child.id() as i32) }, 0);
+        Ok(())
+    })
+    .unwrap();
+    assert!(!resume_late_terminal_stops(pid).unwrap());
+    std::fs::write(root.join("late-stop-now"), "ready").unwrap();
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG;
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let status = waitid(WaitId::Pid(pid), options).unwrap();
+        if status.as_ref().and_then(|status| status.stopping_signal()) == Some(libc::SIGTTIN) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "late terminal stop was not observed");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    assert!(resume_terminal_access_stop(pid, libc::SIGTTIN).unwrap());
+    let deadline = Instant::now() + CHILD_EXIT_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "late terminal child failed: {status}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "late terminal child stayed stopped");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), original_group) }, 0);
+    assert!(root.join("late-completed").exists());
+}
+
+fn late_terminal_stop_child(root: &Path) {
+    unsafe { libc::signal(libc::SIGTTIN, libc::SIG_DFL) };
+    std::fs::write(root.join("late-ready"), "ready").unwrap();
+    wait_for_file(&root.join("late-stop-now"));
+    assert_eq!(unsafe { libc::raise(libc::SIGTTIN) }, 0);
+    std::fs::write(root.join("late-completed"), "ready").unwrap();
+}
+
 fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) {
     let mut master = -1;
     let mut slave = -1;
@@ -368,6 +419,14 @@ fn ssh_grandchild_terminal_access_handoff() {
             post_snapshot_stop_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
+        Ok("late-terminal-session") => {
+            late_terminal_stop_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
+        Ok("late-terminal-stop") => {
+            late_terminal_stop_child(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
+            return;
+        }
         Ok("terminal-access-session") => {
             terminal_access_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
@@ -412,6 +471,12 @@ fn ctrl_z_during_foreground_handoff_stays_stopped() {
 fn ctrl_z_after_stop_snapshot_stays_stopped() {
     let temp = tempfile::tempdir().unwrap();
     run_pty_session(temp.path(), "post-snapshot-stop", "idle", None);
+}
+
+#[test]
+fn late_terminal_access_stop_after_handoff_resumes() {
+    let temp = tempfile::tempdir().unwrap();
+    run_pty_session(temp.path(), "late-terminal-session", "late-ready", None);
 }
 
 #[test]

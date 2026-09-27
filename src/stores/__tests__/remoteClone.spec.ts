@@ -80,6 +80,15 @@ describe('useRemoteCloneStore startClone', () => {
 })
 
 describe('useRemoteCloneStore cancelClone', () => {
+  it('retains a rejected cancellation message for the modal', async () => {
+    commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    commands.cancelRemoteClone.mockRejectedValue({ code: 'git', message: 'Remote cancellation timed out' })
+    const store = useRemoteCloneStore()
+    await store.startClone(SESSION, INCARNATION, DRAFT)
+    expect(await store.cancelClone(JOB)).toBe(false)
+    expect(store.cancelError?.message).toBe('Remote cancellation timed out')
+    expect(store.jobFor(JOB)?.status).toBe('starting')
+  })
   it('marks the job cancelling when the backend accepts the cancel request', async () => {
     commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     commands.cancelRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, accepted: true } })

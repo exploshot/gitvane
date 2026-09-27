@@ -8,7 +8,7 @@ import type { IssueHoverTarget } from '@/composables/useIssueHovercard'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY as copy } from '@/constants/issueHover'
 import { UI_LOCALE } from '@/constants/locale'
 
-const props = defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: TrackerIssueOutcome | null }>()
+const props = defineProps<{ id: string; target: IssueHoverTarget; loading: boolean; outcome: TrackerIssueOutcome | null; error?: string | null }>()
 const emit = defineEmits<{ open: [reference: { connectionId: string; issueId: string }]; dismiss: []; close: []; enter: []; leave: [event: MouseEvent | FocusEvent]; element: [element: HTMLElement | null] }>()
 const panel = ref<HTMLElement | null>(null)
 const left = ref(ISSUE_HOVER.margin as number)
@@ -17,7 +17,7 @@ const ready = ref(false)
 const width = ref(ISSUE_HOVER.width as number)
 const maximumHeight = ref(0)
 const issue = computed(() => props.outcome?.kind === 'found' ? props.outcome.issue : null)
-const status = computed(() => props.loading ? copy.loading : props.outcome?.kind === 'notFound' ? copy.notFound : props.outcome?.kind === 'signInRequired' ? copy.signInRequired : copy.unavailable)
+const status = computed(() => props.loading ? copy.loading : props.error ?? (props.outcome?.kind === 'notFound' ? copy.notFound : props.outcome?.kind === 'signInRequired' ? copy.signInRequired : copy.unavailable))
 const fields = computed(() => issue.value === null ? [] : [
   { label: copy.type, value: issue.value.issueType }, { label: copy.state, value: issue.value.state }, { label: copy.priority, value: issue.value.priority },
 ])
@@ -82,9 +82,9 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
           <div v-if="issue.dueDateMillis !== null"><dt class="text-tx3">{{ copy.due }}</dt><dd>{{ date(issue.dueDateMillis) }}</dd></div>
           <div v-if="issue.resolvedAtMillis !== null"><dt class="text-tx3">{{ copy.resolved }}</dt><dd>{{ date(issue.resolvedAtMillis) }}</dd></div>
         </dl>
-        <button type="button" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="emit('open', target.reference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></button>
+        <button type="button" data-ui="issue-hover.open" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="emit('open', target.reference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></button>
       </div>
-      <div v-else class="p-gc-14 text-tx2"><p role="status">{{ status }}</p><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>
+      <div v-else class="p-gc-14 text-tx2"><p :role="error == null ? 'status' : 'alert'">{{ status }}</p><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>
     </section>
   </Teleport>
 </template>

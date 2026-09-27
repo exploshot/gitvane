@@ -9,6 +9,7 @@ export const LOCAL_CLONE_COPY = {
   jobInsertMissing: 'Local clone job was not readable immediately after insertion.',
   open: 'Open cloned repository',
   openFailed: 'The cloned repository could not be opened.',
+  cancelRefused: 'The clone could not be cancelled.',
 } as const
 
 export const LOCAL_CLONE_FAILURE_COPY: Record<CloneFailure, string> = {

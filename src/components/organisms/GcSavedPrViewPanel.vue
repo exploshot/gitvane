@@ -17,7 +17,7 @@ const NAMESPACE = 'saved-pr-views'
 
 const store = useSavedPrViewsStore()
 const {
-  providerAccountId, entries, limit, truncated, loadState, loadError,
+  providerAccountId, entries, limit, truncated, loadState, loadError, countError,
   selectedViewId, matchCounts, mutationPending, mutationError,
   reorderable, countsTruncated, nextSortOrder, selectedApplication,
 } = storeToRefs(store)
@@ -98,6 +98,7 @@ async function confirmRemoval(id: string): Promise<void> {
       <p v-else-if="loadError !== null" role="alert" :data-ui="`${NAMESPACE}.error`" class="saved-view-panel-note">{{ loadError }}</p>
       <p v-else-if="entries.length === 0" :data-ui="`${NAMESPACE}.empty`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.empty }}</p>
       <template v-else>
+        <p v-if="countError !== null" role="alert" :data-ui="`${NAMESPACE}.count-error`" class="saved-view-panel-note">{{ countError }}</p>
         <p v-if="truncated" role="status" :data-ui="`${NAMESPACE}.truncated`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.truncated(limit) }}</p>
         <p v-if="countsTruncated" role="status" :data-ui="`${NAMESPACE}.counts-truncated`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.countsTruncated(SAVED_PR_VIEW_COUNT_BUDGET) }}</p>
         <ul

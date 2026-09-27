@@ -17,6 +17,19 @@ beforeEach(() => {
   ipc.disconnectIssueTracker.mockResolvedValue(success(null))
 })
 describe('issue tracker configuration', () => {
+  it('shows the rejected IPC message when loading connections fails', async () => {
+    ipc.listIssueTrackerConnections.mockRejectedValue({ code: 'provider', message: 'Tracker credentials are locked' })
+    const store = useIssueTrackerStore()
+    await store.load()
+    expect(store.error).toBe('Tracker credentials are locked')
+  })
+
+  it('shows the rejected IPC message when a mutation fails', async () => {
+    ipc.disconnectIssueTracker.mockRejectedValue({ code: 'provider', message: 'Tracker refused to disconnect' })
+    const store = useIssueTrackerStore()
+    await store.disconnect(connection)
+    expect(store.error).toBe('Tracker refused to disconnect')
+  })
   it('discards an old repository response instead of activating its prefixes', async () => {
     let finish!: (value: ReturnType<typeof success<RepositoryTrackerBinding[]>>) => void
     ipc.getIssueTrackerBindings.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))

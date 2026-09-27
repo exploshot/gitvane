@@ -447,6 +447,16 @@ describe('useReviewDraftsStore reply expansion (NGG-341-gated)', () => {
 })
 
 describe('useReviewDraftsStore submitDraft', () => {
+  it('preserves the pre-submission save error for the visible submit error', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    seedProviderRepository()
+    commands.saveReviewDraft.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'Draft storage is full' } })
+    const confirmed = await store.submitDraft(TAB_ID, 'approved', 'looks good')
+    expect(confirmed).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe('Draft storage is full')
+    expect(commands.submitReviewDraft).not.toHaveBeenCalled()
+  })
   it('refuses a durable draft while any session-only comment remains', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, {

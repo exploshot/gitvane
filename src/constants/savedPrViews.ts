@@ -91,6 +91,7 @@ export const SAVED_PR_VIEW_COPY = {
   save: 'Save view',
   cancel: 'Cancel',
   previewPending: 'Counting matches…',
+  previewFailed: 'Could not count matches.',
   previewEmpty: 'Add a condition to count matches.',
   notEditable: 'This view uses conditions the rule builder cannot express. Editing it here would drop them.',
   operationFailed: 'The PR view operation failed.',

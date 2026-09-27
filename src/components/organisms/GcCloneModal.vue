@@ -60,7 +60,9 @@ function resetForm(): void {
   jobId.value = null
   localJobId.value = null
   clones.startError = null
+  clones.cancelError = null
   localClones.startError = null
+  localClones.cancelError = null
   localOpenError.value = null
 }
 
@@ -186,6 +188,7 @@ defineExpose({ show, close, reopenOnRemoteTab })
 
         <template v-else>
           <GcCloneProgress :job="localJob" :failure-copy="LOCAL_CLONE_FAILURE_COPY" @cancel="cancelLocal" />
+          <p v-if="localClones.cancelError !== null" role="alert" data-ui="clone-modal.local-cancel-error" class="text-gc-12 text-red">{{ localClones.cancelError.message }}</p>
           <p v-if="localOpenError !== null" role="alert" data-ui="clone-modal.local-open-error" class="text-gc-12 text-red">{{ localOpenError }}</p>
           <div class="flex gap-gc-8">
             <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
@@ -246,6 +249,7 @@ defineExpose({ show, close, reopenOnRemoteTab })
 
         <template v-else>
           <GcCloneProgress :job="job" :failure-copy="REMOTE_CLONE_FAILURE_COPY" @cancel="cancelRemote" />
+          <p v-if="clones.cancelError !== null" role="alert" data-ui="clone-modal.remote-cancel-error" class="text-gc-12 text-red">{{ clones.cancelError.message }}</p>
           <div class="flex gap-gc-8">
             <GcButton data-ui="clone-modal.close" variant="secondary" @click="close">{{ remoteCopy.close }}</GcButton>
           </div>

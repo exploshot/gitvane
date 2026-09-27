@@ -2,7 +2,8 @@ import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { IssueReference } from '@/composables/issueReferences'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
-import { ISSUE_HOVER } from '@/constants/issueHover'
+import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
+import { errorMessage } from '@/utils/ipcError'
 
 import { isAnchorAvailable } from '@/composables/anchorVisibility'
 
@@ -13,6 +14,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   const id = `issue-hover-${useId()}`
   const target = shallowRef<IssueHoverTarget | null>(null)
   const outcome = shallowRef<TrackerIssueOutcome | null>(null)
+  const error = ref<string | null>(null)
   const loading = ref(false)
   const visible = ref(false)
   const card = shallowRef<HTMLElement | null>(null)
@@ -27,7 +29,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     openTimer = null
     cancelClose()
     observer?.disconnect(); observer = null
-    visible.value = false; loading.value = false; outcome.value = null; target.value = null
+    visible.value = false; loading.value = false; outcome.value = null; error.value = null; target.value = null
     document.removeEventListener('keydown', keydown)
     document.removeEventListener('scroll', scroll, true)
   }
@@ -74,8 +76,11 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
         const identity = result.kind === 'found' ? result.issue : result
         outcome.value = identity.connectionId === reference.connectionId && identity.issueId === reference.issueId
           ? result : { kind: 'unavailable', ...request.reference, reason: 'invalidResponse' }
-      } catch {
-        if (current()) outcome.value = { kind: 'unavailable', ...request.reference, reason: 'network' }
+      } catch (reason: unknown) {
+        if (current()) {
+          error.value = errorMessage(reason, ISSUE_HOVER_COPY.unavailable)
+          outcome.value = { kind: 'unavailable', ...request.reference, reason: 'network' }
+        }
       } finally { if (current()) loading.value = false }
     }, ISSUE_HOVER.delayMs)
   }
@@ -94,5 +99,5 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   }
   watch(context, dismiss, { flush: 'sync' })
   onScopeDispose(dismiss)
-  return { id, target, outcome, loading, visible, card, enter, leave, cardEnter: cancelClose, dismiss, close, focusCard }
+  return { id, target, outcome, error, loading, visible, card, enter, leave, cardEnter: cancelClose, dismiss, close, focusCard }
 }

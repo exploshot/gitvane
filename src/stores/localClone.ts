@@ -22,12 +22,13 @@ interface LocalCloneState {
   starting: boolean
   cancelling: Record<string, boolean>
   startError: IpcError | null
+  cancelError: IpcError | null
   listenerError: string | null
 }
 
 export const useLocalCloneStore = defineStore('localClone', {
   state: (): LocalCloneState => (
-    { jobs: {}, pendingEvents: {}, starting: false, cancelling: {}, startError: null, listenerError: null }
+    { jobs: {}, pendingEvents: {}, starting: false, cancelling: {}, startError: null, cancelError: null, listenerError: null }
   ),
   getters: {
     jobFor(state) {
@@ -37,6 +38,7 @@ export const useLocalCloneStore = defineStore('localClone', {
   actions: {
     async startClone(draft: LocalCloneDraft): Promise<string | null> {
       this.startError = null
+      this.cancelError = null
       if (this.starting) return null
       this.starting = true
       try {
@@ -74,13 +76,19 @@ export const useLocalCloneStore = defineStore('localClone', {
     async cancelClone(jobId: string): Promise<boolean> {
       const job = this.jobs[jobId]
       if (job === undefined || TERMINAL_STATUSES.includes(job.status) || this.cancelling[jobId] === true) return false
+      this.cancelError = null
       this.cancelling[jobId] = true
       try {
         const result = await commands.cancelLocalClone(jobId)
-        if (result.status === 'error' || !result.data.accepted) return false
+        if (result.status === 'error') { this.cancelError = result.error; return false }
+        if (!result.data.accepted) {
+          this.cancelError = { code: 'ipc', message: LOCAL_CLONE_COPY.cancelRefused }
+          return false
+        }
         job.status = 'cancelling'
         return true
-      } catch {
+      } catch (reason: unknown) {
+        this.cancelError = toIpcError(reason, LOCAL_CLONE_COPY.cancelRefused)
         return false
       } finally {
         delete this.cancelling[jobId]

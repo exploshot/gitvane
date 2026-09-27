@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Stack, StackProviderProjection, StackUnimportableItem } from '@/types/generated/bindings'
-import { computeStackLaneLayout, type StackLaneEdge, type StackLaneRow } from '@/composables/stackLaneLayout'
+import { computeStackLaneLayout, isUnimportableEdge, isUnimportableBranch, type StackLaneEdge, type StackLaneRow } from '@/composables/stackLaneLayout'
 import { STACK_GRAPH, STACK_GRAPH_COPY } from '@/constants/stackGraph'
 
 const props = withDefaults(defineProps<{
@@ -107,11 +107,11 @@ function toggle(branchName: string): void {
       <svg class="stack-lane-graph__lanes" :width="width" :height="height" aria-hidden="true">
         <path v-for="edge in layout.edges" :key="`${edge.childBranch}:${edge.parentBranch}`"
           :data-stack-edge-child="edge.childBranch" :data-stack-edge-parent="edge.parentBranch" :d="path(edge)" class="stack-lane-graph__edge"
-          :class="{ 'is-secondary': !edge.primary, 'is-unimportable': unimportableItems.some((item) => item.branchName === edge.childBranch) }" />
+          :class="{ 'is-secondary': !edge.primary, 'is-unimportable': isUnimportableEdge(edge.childBranch, edge.parentBranch, unimportableItems) }" />
         <circle v-for="row in layout.rows" :key="row.branchName"
           :cx="x(row.lane)" :cy="y(row.row)" :r="STACK_GRAPH.nodeRadius"
           :style="{ '--node-color': nodeColors[row.branchName] }"
-          class="stack-lane-graph__node" :class="{ 'is-selected': selectedBranch === row.branchName, 'is-unimportable': unimportableItems.some((item) => item.branchName === row.branchName) }" />
+          class="stack-lane-graph__node" :class="{ 'is-selected': selectedBranch === row.branchName, 'is-unimportable': isUnimportableBranch(row.branchName, stack, unimportableItems) }" />
       </svg>
       <div v-for="row in layout.rows" :key="row.branchName" class="stack-lane-graph__row"
         :class="{ 'is-selected': selectedBranch === row.branchName, 'is-trunk': row.branchName === stack.trunkBranch }"

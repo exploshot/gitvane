@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { isUnimportableBranch } from '@/composables/stackLaneLayout'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
@@ -62,6 +63,11 @@ const reviewGraphs = computed(() => {
   }
   return incoming.map((stack) => ({ stack, excluded: unimportable.filter((item) => owner(item.branchName) === stack.id) }))
 })
+
+const unimportableRecords = computed(() => detection.value.kind === 'importable'
+  ? [...new Map(detection.value.preview.unimportable.map((item) => [JSON.stringify([item.branchName, item.parentBranch, item.reason]), item])).values()] : [])
+const bindingHints = computed(() => detection.value.kind === 'importable'
+  ? [...new Map(detection.value.preview.bindingHints.map((hint) => [JSON.stringify([hint.branchName, hint.changeRequestNumber]), hint])).values()] : [])
 
 const keepByChoice = ref<Record<string, StackMembershipKeep>>({})
 
@@ -162,7 +168,7 @@ function dismissHandoff(): void {
           </div>
           <GcStackLaneGraph :stack="stack" :unimportable-items="excluded">
             <template #state="{ row }">
-              <span v-if="excluded.some((item) => item.branchName === row.branchName)" class="text-red">
+              <span v-if="isUnimportableBranch(row.branchName, stack, excluded)" class="text-red">
                 {{ excluded.filter((item) => item.branchName === row.branchName).map((item) => STACK_UNIMPORTABLE_REASON_LABELS[item.reason]).join(', ') }}
               </span>
               <span v-else-if="row.node !== null">
@@ -178,7 +184,7 @@ function dismissHandoff(): void {
                   {{ STACK_COPY.importParent(edge.parentBranch, edge.primary) }}
                 </span>
                 <span v-if="row.node.providerBinding !== null">{{ STACK_COPY.importPreviewBindingHint(row.branchName, row.node.providerBinding.changeRequestNumber) }}</span>
-                <span v-for="hint in detection.preview.bindingHints.filter((entry) => entry.branchName === row.branchName && entry.changeRequestNumber !== row.node?.providerBinding?.changeRequestNumber)" :key="hint.changeRequestNumber">
+                <span v-for="hint in bindingHints.filter((entry) => entry.branchName === row.branchName && entry.changeRequestNumber !== row.node?.providerBinding?.changeRequestNumber)" :key="hint.changeRequestNumber">
                   {{ STACK_COPY.importPreviewBindingHint(row.branchName, hint.changeRequestNumber) }}
                 </span>
               </div>
@@ -192,10 +198,10 @@ function dismissHandoff(): void {
           </p>
           <ul class="flex flex-col gap-gc-4">
             <li
-              v-for="item in detection.preview.unimportable" :key="item.branchName"
-              :data-stack-import-unimportable="item.branchName" class="stack-import-unimportable"
+              v-for="item in unimportableRecords" :key="JSON.stringify([item.branchName, item.parentBranch, item.reason])"
+              :data-stack-import-unimportable="item.branchName" :data-stack-import-unimportable-parent="item.parentBranch" class="stack-import-unimportable"
             >
-              {{ item.branchName }} — {{ STACK_UNIMPORTABLE_REASON_LABELS[item.reason] }}
+              {{ item.branchName }} <span v-if="item.parentBranch !== null">{{ STACK_COPY.importParent(item.parentBranch, false) }}</span> — {{ STACK_UNIMPORTABLE_REASON_LABELS[item.reason] }}
             </li>
           </ul>
         </template>
@@ -206,7 +212,7 @@ function dismissHandoff(): void {
           </p>
           <ul class="flex flex-col gap-gc-4">
             <li
-              v-for="hint in detection.preview.bindingHints" :key="hint.branchName"
+              v-for="hint in bindingHints" :key="JSON.stringify([hint.branchName, hint.changeRequestNumber])"
               :data-stack-import-binding-hint="hint.branchName" class="font-mono text-gc-12 text-tx3"
             >
               {{ STACK_COPY.importPreviewBindingHint(hint.branchName, hint.changeRequestNumber) }}

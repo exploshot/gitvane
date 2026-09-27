@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { useStacksStore } from '@/stores/stacks'
 import { STACK_NODE_VERDICT_LABELS, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
+import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
 import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS } from '@/constants/stackView'
 import { diamondStackFixture, graphiteImportPreviewFixture, linearStackFixture, stackNodePreview, stackPreviewFixture, stackOperationFixture } from '@/tests/support/stackFixtures'
 import type { Stack, StackNodeOutcome } from '@/types/generated/bindings'
 
-const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), reconcileStack: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getStackProviderProjection: vi.fn(), reconcileStack: vi.fn(), listIncompleteStackOperations: vi.fn(), listRecoverableStackOperations: vi.fn() }))
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -53,6 +54,92 @@ beforeEach(() => {
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('stack panel review regressions', () => {
+  it('retains every operation when selecting an older recovery and switching stacks', async () => {
+    const { stacks, state, stack, wrapper } = setup()
+    const older = stackOperationFixture({ id: 'older', updatedAtUnixMs: 100 })
+    const newer = stackOperationFixture({ id: 'newer', updatedAtUnixMs: 200 })
+    stacks.recordOperation(repoPath, older)
+    stacks.recordOperation(repoPath, newer)
+    await flushPromises()
+    const ids = () => wrapper.findAll('[data-stack-timeline-operation]').map((row) => row.attributes('data-stack-timeline-operation'))
+    expect(ids()).toEqual(['newer', 'older'])
+    await wrapper.get('[data-stack-timeline-operation="older"] button').trigger('click')
+    expect(state.operation?.id).toBe('older')
+    expect(ids()).toEqual(['newer', 'older'])
+    stacks.selectStack(repoPath, null)
+    stacks.selectStack(repoPath, stack.id)
+    expect(state.operation?.id).toBe('newer')
+    stacks.recordOperation(repoPath, { ...older, updatedAtUnixMs: 300 })
+    await flushPromises()
+    expect(ids()).toEqual(['older', 'newer'])
+  })
+
+  it('selects an older loaded recovery without replacing the newer timeline entry', async () => {
+    const { stacks, state, wrapper } = setup()
+    const older = stackOperationFixture({ id: 'older', updatedAtUnixMs: 100 })
+    const newer = stackOperationFixture({ id: 'newer', updatedAtUnixMs: 200 })
+    stacks.recordOperation(repoPath, newer)
+    vi.mocked(stacks.loadRecoveries).mockRestore()
+    mocks.listIncompleteStackOperations.mockResolvedValue({ status: 'ok', data: [] })
+    mocks.listRecoverableStackOperations.mockResolvedValue({ status: 'ok', data: [older] })
+    await stacks.loadRecoveries(repoPath)
+    await flushPromises()
+    const ids = () => wrapper.findAll('[data-stack-timeline-operation]').map((row) => row.attributes('data-stack-timeline-operation'))
+    expect(ids()).toEqual(['newer', 'older'])
+    const history = JSON.stringify(state.operationsByStack)
+    await wrapper.get('[data-stack-timeline-operation="older"] button').trigger('click')
+    expect(state.operation?.id).toBe('older')
+    expect(ids()).toEqual(['newer', 'older'])
+    expect(JSON.stringify(state.operationsByStack)).toBe(history)
+    mocks.listRecoverableStackOperations.mockResolvedValue({ status: 'ok', data: [] })
+    await stacks.loadRecoveries(repoPath)
+    await flushPromises()
+    expect(ids()).toEqual(['newer', 'older'])
+  })
+
+  it('keeps valid import membership visible alongside rejected parent records', async () => {
+    const { state, wrapper } = setup()
+    state.importDetection = { kind: 'importable', tool: 'graphite', preview: graphiteImportPreviewFixture({ membershipChoices: [], unimportable: [
+      { branchName: 'feature/a', parentBranch: 'feature/c', reason: 'forkNotAncestor' },
+      { branchName: 'feature/a', parentBranch: 'feature/b', reason: 'branchArchived' },
+    ] }) }
+    await flushPromises()
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await flushPromises()
+    const review = wrapper.get('#stack-import-review [data-ui="stacks.import-preview"]')
+    const row = review.get('[data-branch="feature/a"]')
+    expect(row.get('.stack-lane-graph__state').text()).toContain(STACK_IMPORT_VIEW_COPY.newBranch)
+    expect(row.get('.stack-lane-graph__state').classes()).not.toContain('text-red')
+    expect(review.findAll('[data-stack-import-unimportable]')).toHaveLength(2)
+    expect(review.get('[data-stack-import-unimportable-parent="feature/c"]').text()).toContain('feature/c')
+    expect(review.get('[data-stack-import-unimportable-parent="feature/b"]').text()).toContain('feature/b')
+    const original = review.get('[data-stack-import-unimportable-parent="feature/c"]').element
+    if (state.importDetection.kind !== 'importable') throw new Error('Missing import preview')
+    state.importDetection.preview.unimportable.reverse()
+    await flushPromises()
+    expect(review.get('[data-stack-import-unimportable-parent="feature/c"]').element).toBe(original)
+  })
+
+  it('preserves distinct binding hints for one branch when their order changes', async () => {
+    const { state, wrapper } = setup()
+    state.importDetection = { kind: 'importable', tool: 'graphite', preview: graphiteImportPreviewFixture({ bindingHints: [
+      { branchName: 'feature/a', changeRequestNumber: 101 },
+      { branchName: 'feature/a', changeRequestNumber: 102 },
+    ] }) }
+    await flushPromises()
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await flushPromises()
+    const hints = () => wrapper.findAll('#stack-import-review [data-stack-import-binding-hint]')
+    expect(hints()).toHaveLength(2)
+    const original = hints()[0]!.element
+    if (state.importDetection.kind !== 'importable') throw new Error('Missing import preview')
+    state.importDetection.preview.bindingHints.reverse()
+    await flushPromises()
+    expect(hints()).toHaveLength(2)
+    expect(hints()[1]!.element).toBe(original)
+    expect(hints()[1]!.text()).toContain('101')
+  })
+
   it('renders a linear Graphite import preview in one straight lane', async () => {
     const { state, wrapper } = setup()
     const base = linearStackFixture()

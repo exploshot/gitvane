@@ -30,6 +30,15 @@ export interface StackLaneLayout {
   laneCount: number
 }
 
+export function isUnimportableEdge(childBranch: string, parentBranch: string, excluded: readonly StackUnimportableItem[]): boolean {
+  return excluded.some((item) => item.branchName === childBranch && item.parentBranch === parentBranch)
+}
+
+export function isUnimportableBranch(branchName: string, stack: Pick<Stack, 'edges'>, excluded: readonly StackUnimportableItem[]): boolean {
+  return excluded.some((item) => item.branchName === branchName) &&
+    !stack.edges.some((edge) => edge.childBranch === branchName && !isUnimportableEdge(branchName, edge.parentBranch, excluded))
+}
+
 export function computeStackLaneLayout(
   stack: Pick<Stack, 'nodes' | 'edges' | 'trunkBranch'>,
   collapsedBranches: ReadonlySet<string> = new Set(),

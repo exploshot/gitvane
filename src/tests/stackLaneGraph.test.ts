@@ -5,6 +5,23 @@ import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { diamondStackFixture } from '@/tests/support/stackFixtures'
 
 describe('GcStackLaneGraph', () => {
+  it('marks only the rejected parent pair and preserves a node with a valid parent', () => {
+    const fixture = diamondStackFixture()
+    const stack = { ...fixture,
+      nodes: ['a', 'e'].map((branchName) => ({ ...fixture.nodes[0]!, branchName })),
+      edges: ['a', 'e'].map((childBranch) => ({ ...fixture.edges[0]!, childBranch, parentBranch: 'main' })),
+    }
+    const wrapper = mount(GcStackLaneGraph, { props: { stack, unimportableItems: [
+      { branchName: 'a', parentBranch: 'e', reason: 'forkNotAncestor' },
+      { branchName: 'excluded', parentBranch: 'main', reason: 'forkNotAncestor' },
+    ] } })
+    expect(wrapper.findAll('path')).toHaveLength(stack.edges.length + 2)
+    expect(wrapper.get('[data-stack-edge-child="a"][data-stack-edge-parent="main"]').classes()).not.toContain('is-unimportable')
+    expect(wrapper.get('[data-stack-edge-child="a"][data-stack-edge-parent="e"]').classes()).toContain('is-unimportable')
+    expect(wrapper.findAll('circle')).toHaveLength(stack.nodes.length + 2)
+    expect(wrapper.findAll('circle.is-unimportable')).toHaveLength(1)
+  })
+
   it('exposes a treegrid with primary-parent levels, selection and one tab stop', () => {
     const stack = diamondStackFixture()
     const wrapper = mount(GcStackLaneGraph, { props: { stack, selectedBranch: 'feature/b' } })

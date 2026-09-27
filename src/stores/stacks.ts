@@ -104,7 +104,7 @@ interface StackRepoState {
   applyError: IpcError | null
 
   operation: StackOperation | null
-  operationsByStack: Record<string, StackOperation>
+  operationsByStack: Record<string, StackOperation[]>
   restoresByStack: Record<string, StackBackupRestore>
   operationBusy: boolean
   operationError: IpcError | null
@@ -396,7 +396,7 @@ export const useStacksStore = defineStore('stacks', {
     selectStack(repoPath: string, stackId: string | null): void {
       const state = this.repoState(repoPath)
       state.selectedStackId = stackId
-      state.operation = stackId === null ? null : state.operationsByStack[stackId] ?? null
+      state.operation = stackId === null ? null : state.operationsByStack[stackId]?.[0] ?? null
       state.selectedPauseBranch = null
       state.operationError = null
       state.applyError = null
@@ -418,9 +418,19 @@ export const useStacksStore = defineStore('stacks', {
       state.joinNavigationError = null
       this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
     },
+    rememberOperations(repoPath: string, operations: readonly StackOperation[]): void {
+      const state = this.repoState(repoPath)
+      for (const operation of operations) {
+        const history = state.operationsByStack[operation.stackId] ?? []
+        const known = history.find((entry) => entry.id === operation.id)
+        if (known !== undefined && known.updatedAtUnixMs > operation.updatedAtUnixMs) continue
+        state.operationsByStack[operation.stackId] = [...history.filter((entry) => entry.id !== operation.id), operation]
+          .sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs)
+      }
+    },
     recordOperation(repoPath: string, operation: StackOperation): void {
       const state = this.repoState(repoPath)
-      state.operationsByStack[operation.stackId] = operation
+      this.rememberOperations(repoPath, [operation])
       if (state.selectedStackId === null || state.selectedStackId === operation.stackId) {
         state.operation = operation
       }
@@ -429,7 +439,7 @@ export const useStacksStore = defineStore('stacks', {
       const state = this.repoState(repoPath)
       if (!state.stacks.some((stack) => stack.id === candidate.stackId)) return
       this.selectStack(repoPath, candidate.stackId)
-      this.recordOperation(repoPath, candidate)
+      state.operation = candidate
       state.selectedPauseBranch = candidate.state.kind === 'paused'
         ? candidate.state.pauses[0]?.branchName ?? null
         : null
@@ -812,6 +822,7 @@ export const useStacksStore = defineStore('stacks', {
           state.recoveryLoadState = 'error'
           return
         }
+        this.rememberOperations(repoPath, [...incomplete.data, ...recoverable.data])
         state.incompleteOperations = incomplete.data
         const incompleteIds = new Set(incomplete.data.map((operation) => operation.id))
         state.recoverableOperations = recoverable.data.filter((operation) => !incompleteIds.has(operation.id))

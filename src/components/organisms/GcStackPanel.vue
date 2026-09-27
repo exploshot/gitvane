@@ -90,15 +90,8 @@ const restorePoints = computed(() => [...state.value.restorePoints].sort((a, b) 
   if (b.writtenAtUnixMs === null) return -1
   return b.writtenAtUnixMs - a.writtenAtUnixMs
 }))
-const timeline = computed(() => {
-  const entries = new Map<string, StackOperation>()
-  for (const entry of [...Object.values(state.value.operationsByStack), ...state.value.incompleteOperations, ...state.value.recoverableOperations]) {
-    const known = entries.get(entry.id)
-    if (known === undefined || entry.updatedAtUnixMs > known.updatedAtUnixMs) entries.set(entry.id, entry)
-  }
-  if (operation.value !== null) entries.set(operation.value.id, operation.value)
-  return [...entries.values()].sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs)
-})
+const timeline = computed(() => Object.values(state.value.operationsByStack).flat()
+  .sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs))
 const modeLabel = computed(() => state.value.submissionPreview !== null ? STACK_VIEW_COPY.submission
   : showRestackPreview.value ? STACK_VIEW_COPY.restack
     : pauses.value.length > 0 ? STACK_VIEW_COPY.paused
@@ -416,7 +409,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   <span data-stack-trunk class="block text-gc-11_5 text-tx3">{{ STACK_COPY.trunkBranch(candidate.trunkBranch) }}</span>
                 </span>
                 <span class="shrink-0 text-tx3">{{ shapeLabel(candidate) }} · {{ STACK_COPY.nodeCount(candidate.nodes.length) }}</span>
-                <GcStatusPill v-if="state.operationsByStack[candidate.id]" :tone="STACK_OPERATION_STATE_TONES[state.operationsByStack[candidate.id].state.kind]" :label="operationLabel(state.operationsByStack[candidate.id])" />
+                <GcStatusPill v-for="latest in (state.operationsByStack[candidate.id] ?? []).slice(0, 1)" :key="latest.id" :tone="STACK_OPERATION_STATE_TONES[latest.state.kind]" :label="operationLabel(latest)" />
               </button>
             </nav>
 

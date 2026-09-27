@@ -1387,11 +1387,14 @@ fn drive(
             return Ok(Output { status, stdout: out, stderr: err });
         }
         if let Some(signal) = child_stopped(child)? {
-            if foreground.is_some() && resume_terminal_access_stop(child_pid(child)?, signal)? {
-                last_progress = Instant::now();
-                continue;
-            }
             if let Some(foreground) = foreground.as_ref() {
+                let pid = child_pid(child)?;
+                if resume_terminal_access_stop(pid, signal, || {
+                    set_terminal_group(&foreground.terminal, pid.as_raw_nonzero().get())
+                })? {
+                    last_progress = Instant::now();
+                    continue;
+                }
                 foreground.suspend_child(child)?;
                 last_progress = Instant::now();
                 continue;
@@ -1406,9 +1409,14 @@ fn drive(
             }
             return Err(Error::RemoteTransport { reason: SSH_COMMAND_STOPPED });
         }
-        if foreground.is_some() && resume_late_terminal_stops(child_pid(child)?)? {
-            last_progress = Instant::now();
-            continue;
+        if let Some(foreground) = foreground.as_ref() {
+            let pid = child_pid(child)?;
+            if resume_late_terminal_stops(pid, || {
+                set_terminal_group(&foreground.terminal, pid.as_raw_nonzero().get())
+            })? {
+                last_progress = Instant::now();
+                continue;
+            }
         }
         if cancelled() {
             return Err(Error::RemoteTransport { reason: SSH_COMMAND_CANCELLED });

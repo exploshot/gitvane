@@ -32,7 +32,11 @@ fn continue_group(pid: Pid) -> Result<(), Error> {
     }
 }
 
-pub(super) fn resume_terminal_access_stop(pid: Pid, signal: i32) -> Result<bool, Error> {
+pub(super) fn resume_terminal_access_stop(
+    pid: Pid,
+    signal: i32,
+    set_foreground: impl FnOnce() -> Result<(), Error>,
+) -> Result<bool, Error> {
     if signal != libc::SIGTTIN && signal != libc::SIGTTOU {
         return Ok(false);
     }
@@ -44,15 +48,20 @@ pub(super) fn resume_terminal_access_stop(pid: Pid, signal: i32) -> Result<bool,
     if scan_terminal_stops(pid)?.is_none() {
         return Ok(false);
     }
+    set_foreground()?;
     continue_group(pid)?;
     Ok(true)
 }
 
-pub(super) fn resume_late_terminal_stops(pid: Pid) -> Result<bool, Error> {
+pub(super) fn resume_late_terminal_stops(
+    pid: Pid,
+    set_foreground: impl FnOnce() -> Result<(), Error>,
+) -> Result<bool, Error> {
     let stops = terminal_stops(pid)?;
     if !has_terminal_stops(&stops) {
         return Ok(false);
     }
+    set_foreground()?;
     resume_terminal_stops(pid, stops)?;
     Ok(true)
 }
@@ -114,6 +123,7 @@ fn stopped_group_member(group: Pid) -> Result<Option<bool>, Error> {
         let stat = match std::fs::read_to_string(entry.path().join(PROC_STAT)) {
             Ok(stat) => stat,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
             Err(_) => return Err(transport_failed()),
         };

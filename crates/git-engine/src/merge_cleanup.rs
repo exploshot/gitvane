@@ -22,9 +22,9 @@ const MULTIPLE_BRANCHES: &str = "multiple local branches match MERGE_HEAD";
 const NO_BRANCH: &str = "no local branch matches MERGE_HEAD";
 const OPERATION_ACTIVE: &str = "another worktree has an operation in progress";
 const NO_FORCE: u8 = 0;
-const BRANCH_COMMAND: &str = "branch";
-const DELETE_BRANCH: &str = "-D";
-const ARGUMENT_TERMINATOR: &str = "--";
+const UPDATE_REF: &str = "update-ref";
+const NO_DEREF: &str = "--no-deref";
+const DELETE_REF: &str = "-d";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +65,9 @@ pub fn validate_merge_cleanup_branch(
         return Err(refused(name, CURRENT_BRANCH));
     }
     let tip = branch.get().peel_to_commit().map_err(|error| git_err(OPERATION, error))?;
+    if branch.get().target() != Some(tip.id()) {
+        return Err(refused(revision, NOT_LOCAL_BRANCH));
+    }
     Ok(MergeCleanupCandidate { branch_name: name.to_owned(), tip_oid: tip.id().to_string() })
 }
 
@@ -181,31 +184,44 @@ pub fn cleanup_merged_branch(
             bound = Some(worktree.path.clone());
         }
     }
-    if let Some(path) = &bound {
-        remove_worktree(repo_path, path, NO_FORCE)?;
-    }
+    let branch_ref = format!("{LOCAL_PREFIX}{}", candidate.branch_name);
     let output = command(&repo, environment)?
-        .arg(BRANCH_COMMAND)
-        .arg(DELETE_BRANCH)
-        .arg(ARGUMENT_TERMINATOR)
-        .arg(&candidate.branch_name)
+        .arg(UPDATE_REF)
+        .arg(NO_DEREF)
+        .arg(DELETE_REF)
+        .arg(&branch_ref)
+        .arg(&candidate.tip_oid)
         .output()
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    let deletion = if output.status.success() {
-        Ok(())
-    } else {
-        Err(Error::Git {
+    if !output.status.success() {
+        return Err(Error::Git {
             operation: OPERATION,
             detail: bounded_failure_detail(&output.stdout, &output.stderr),
-        })
-    };
-    deletion.map_err(|error| match &bound {
-        Some(path) => Error::WorktreeRemovalPartiallySucceeded {
-            worktree_path: path.clone(),
-            branch_name: candidate.branch_name.clone(),
-            detail: error.to_string(),
-        },
-        None => error,
-    })?;
+        });
+    }
+    if let Some(path) = &bound {
+        if let Err(removal_error) = remove_worktree(repo_path, path, NO_FORCE) {
+            let restoration = command(&repo, environment).and_then(|mut restore| {
+                restore
+                    .arg(UPDATE_REF)
+                    .arg(NO_DEREF)
+                    .arg(&branch_ref)
+                    .arg(&candidate.tip_oid)
+                    .arg(Oid::ZERO_SHA1.to_string())
+                    .output()
+                    .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+            });
+            let restoration_error = match restoration {
+                Ok(output) if output.status.success() => return Err(removal_error),
+                Ok(output) => bounded_failure_detail(&output.stdout, &output.stderr),
+                Err(error) => error.to_string(),
+            };
+            return Err(Error::WorktreeRemovalPartiallySucceeded {
+                worktree_path: path.clone(),
+                branch_name: candidate.branch_name.clone(),
+                detail: format!("{removal_error}; branch restoration failed: {restoration_error}"),
+            });
+        }
+    }
     Ok(MergeCleanup { branch_deleted: true, worktree_removed: bound, skipped_reason: None })
 }

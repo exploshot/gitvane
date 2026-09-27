@@ -77,6 +77,112 @@ async fn merge_cleanup_mutation_deletes_only_the_merged_local_ref() {
     assert!(offenders.is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_hook_rejection_preserves_branch_and_linked_worktree() {
+    let (_root, path, _, _) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let linked = git_engine::add_worktree(
+        path.to_str().unwrap(),
+        "finished-worktree",
+        "finished-worktree",
+        "finished",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let path_text = path.to_str().unwrap();
+    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    git_engine::start_merge(
+        path_text,
+        "refs/heads/finished",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let hook = repo.path().join("hooks/reference-transaction");
+    std::fs::write(&hook, "#!/bin/sh\nif [ \"$1\" = prepared ]; then exit 1; fi\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let error = git_engine::cleanup_merged_branch(
+        path_text,
+        &candidate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Git { operation: "merge_cleanup", .. }));
+    assert!(repo.find_reference("refs/heads/finished").is_ok());
+    assert!(std::path::Path::new(&linked.worktree.path).is_dir());
+    assert!(git2::Repository::open(&linked.worktree.path).is_ok());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn merge_cleanup_does_not_force_delete_the_branch() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let hook = repo.path().join("hooks/reference-transaction");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\ncase \"$(ps -p \"$PPID\" -o args=)\" in *'branch -D '*) exit 1;; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let result = execute_mutation(
+        scope,
+        &scheduler,
+        path,
+        MutationOperation::StartMerge {
+            revision: "finished".into(),
+            no_ff: false,
+            message: None,
+            cleanup: true,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let MutationResult::StartMerge(outcome) = result else {
+        panic!("unexpected merge result");
+    };
+    assert!(outcome.cleanup.branch_deleted);
+    assert!(repo.find_reference("refs/heads/finished").is_err());
+}
+
+#[tokio::test]
+async fn merge_cleanup_merges_the_validated_branch_when_tag_has_same_name() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    let base = repo.head().unwrap().peel_to_commit().unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let tip = repo.find_reference("refs/heads/finished").unwrap().target().unwrap();
+    repo.tag_lightweight("finished", base.as_object(), false).unwrap();
+
+    let result = execute_mutation(
+        scope,
+        &scheduler,
+        path.clone(),
+        MutationOperation::StartMerge {
+            revision: "finished".into(),
+            no_ff: false,
+            message: None,
+            cleanup: true,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let MutationResult::StartMerge(outcome) = result else {
+        panic!("unexpected merge result");
+    };
+    assert!(outcome.cleanup.branch_deleted);
+    assert_eq!(repo.head().unwrap().target(), Some(tip));
+    assert!(repo.find_reference("refs/tags/finished").is_ok());
+}
+
 #[test]
 fn merge_cleanup_refuses_a_branch_not_merged_into_head() {
     let (_root, path, _, _) = fixture();

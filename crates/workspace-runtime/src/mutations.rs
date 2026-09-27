@@ -743,8 +743,17 @@ fn dispatch_mutation(
             } else {
                 None
             };
-            let mut outcome =
-                git_engine::start_merge(path, &revision, no_ff, message.as_deref(), environment)?;
+            let merge_revision = match &candidate {
+                Some(candidate) => format!("refs/heads/{}", candidate.branch_name),
+                None => revision,
+            };
+            let mut outcome = git_engine::start_merge(
+                path,
+                &merge_revision,
+                no_ff,
+                message.as_deref(),
+                environment,
+            )?;
             if let Some(candidate) = candidate {
                 if matches!(
                     outcome.status,

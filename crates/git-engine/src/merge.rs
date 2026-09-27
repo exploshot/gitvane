@@ -1,7 +1,7 @@
 use git2::{Oid, Repository, RepositoryState};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-pub use shared_types::{MergeOutcome, MergeStatus};
+pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 use std::io::{Read, Write};
 use std::process::{Command, Output, Stdio};
 
@@ -89,7 +89,12 @@ pub fn start_merge(
     } else {
         MergeStatus::Merged
     };
-    Ok(MergeOutcome { status, head_oid: oid, structurally_resolved_paths: Vec::new() })
+    Ok(MergeOutcome {
+        status,
+        head_oid: oid,
+        structurally_resolved_paths: Vec::new(),
+        cleanup: MergeCleanup::default(),
+    })
 }
 
 pub(crate) fn fast_forward_merge(
@@ -144,6 +149,7 @@ pub fn continue_merge(
         status: MergeStatus::Merged,
         head_oid: head_oid(&after)?,
         structurally_resolved_paths: Vec::new(),
+        cleanup: MergeCleanup::default(),
     })
 }
 
@@ -168,10 +174,14 @@ pub fn abort_merge(
         status: MergeStatus::Aborted,
         head_oid: head_oid(&after)?,
         structurally_resolved_paths: Vec::new(),
+        cleanup: MergeCleanup::default(),
     })
 }
 
-fn command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
+pub(crate) fn command(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<Command, Error> {
     let mut command = Command::new(GIT);
     let path = repo
         .workdir()
@@ -198,7 +208,12 @@ fn paused_merge_or_error(repo: &Repository, output: &Output) -> Result<MergeOutc
     let head_oid = head_oid(repo)?;
     write_structural_merge_record(repo, &head_oid, &structurally_resolved_paths)?;
     let status = if index.has_conflicts() { MergeStatus::Conflicted } else { MergeStatus::Paused };
-    Ok(MergeOutcome { status, head_oid, structurally_resolved_paths })
+    Ok(MergeOutcome {
+        status,
+        head_oid,
+        structurally_resolved_paths,
+        cleanup: MergeCleanup::default(),
+    })
 }
 
 pub fn structurally_resolved_merge_paths(repo_path: &str) -> Result<Vec<String>, Error> {

@@ -36,6 +36,7 @@ const LOCAL_REVIEW_THREAD_COUNT_OVERFLOW: &str =
     "unresolved local review thread count exceeds this platform";
 const LOCAL_PULL_REQUEST_REVISION_EXHAUSTED: &str = "local pull request revision exhausted";
 const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
+const MERGE_AWAITS_RESOLUTION: &str = "merge awaits resolution";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -81,8 +82,13 @@ pub enum MutationOperation {
         revision: String,
         no_ff: bool,
         message: Option<String>,
+        #[serde(default)]
+        cleanup: bool,
     },
-    ContinueMerge {},
+    ContinueMerge {
+        #[serde(default)]
+        cleanup: bool,
+    },
     AbortMerge {},
 
     AddWorktree {
@@ -731,15 +737,48 @@ fn dispatch_mutation(
         MutationOperation::AbortRebase { pause } => {
             git_engine::abort_rebase(path, pause).map(MutationResult::AbortRebase)
         }
-        MutationOperation::StartMerge { revision, no_ff, message } => {
-            git_engine::start_merge(path, &revision, no_ff, message.as_deref(), environment)
-                .map(MutationResult::StartMerge)
+        MutationOperation::StartMerge { revision, no_ff, message, cleanup } => {
+            let candidate = if cleanup {
+                Some(git_engine::validate_merge_cleanup_branch(path, &revision)?)
+            } else {
+                None
+            };
+            let mut outcome =
+                git_engine::start_merge(path, &revision, no_ff, message.as_deref(), environment)?;
+            if let Some(candidate) = candidate {
+                if matches!(
+                    outcome.status,
+                    shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate
+                ) {
+                    outcome.cleanup =
+                        git_engine::cleanup_merged_branch(path, &candidate, environment)?;
+                } else if matches!(
+                    outcome.status,
+                    shared_types::MergeStatus::Conflicted | shared_types::MergeStatus::Paused
+                ) {
+                    git_engine::record_merge_cleanup(path, &candidate)?;
+                    outcome.cleanup.skipped_reason = Some(MERGE_AWAITS_RESOLUTION.to_owned());
+                }
+            }
+            Ok(MutationResult::StartMerge(outcome))
         }
-        MutationOperation::ContinueMerge {} => {
-            git_engine::continue_merge(path, environment).map(MutationResult::ContinueMerge)
+        MutationOperation::ContinueMerge { cleanup } => {
+            let candidate = match git_engine::read_merge_cleanup_record(path)? {
+                Some(candidate) => Some(candidate),
+                None if cleanup => Some(git_engine::merge_cleanup_candidate(path)?),
+                None => None,
+            };
+            let mut outcome = git_engine::continue_merge(path, environment)?;
+            if let Some(candidate) = candidate {
+                outcome.cleanup = git_engine::cleanup_merged_branch(path, &candidate, environment)?;
+            }
+            git_engine::clear_merge_cleanup_record(path)?;
+            Ok(MutationResult::ContinueMerge(outcome))
         }
         MutationOperation::AbortMerge {} => {
-            git_engine::abort_merge(path, environment).map(MutationResult::AbortMerge)
+            let outcome = git_engine::abort_merge(path, environment)?;
+            git_engine::clear_merge_cleanup_record(path)?;
+            Ok(MutationResult::AbortMerge(outcome))
         }
 
         MutationOperation::AddWorktree { name, worktree_path, branch_name } => {

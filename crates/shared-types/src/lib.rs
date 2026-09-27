@@ -937,6 +937,15 @@ pub struct MergeOutcome {
     pub status: MergeStatus,
     pub head_oid: String,
     pub structurally_resolved_paths: Vec<String>,
+    pub cleanup: MergeCleanup,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MergeCleanup {
+    pub branch_deleted: bool,
+    pub worktree_removed: Option<String>,
+    pub skipped_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]

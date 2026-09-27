@@ -76,7 +76,9 @@ pub async fn probe_daemon(
     }
     let runtime = tokio::runtime::Handle::try_current().map_err(|_| SshProbeError::NoRuntime)?;
     let mut command = command(&config)?;
-    let child = command.spawn().map_err(|source| io("spawn_ssh_probe", source))?;
+    let child = crate::ssh_spawn::spawn(&mut command)
+        .await
+        .map_err(|source| io("spawn_ssh_probe", source))?;
     let stop = Cancellation::default();
     let _cancel = CancelOnDrop(stop.clone());
     let (sender, receiver) = oneshot::channel();

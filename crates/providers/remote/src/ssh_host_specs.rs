@@ -38,8 +38,10 @@ pub async fn probe_host_specs(
     request: &RemoteHostSpecsRequest,
 ) -> Result<RemoteHostSpecs> {
     validate(&config, request)?;
-    let mut child =
-        command(&config, request)?.spawn().map_err(|source| io("spawn_ssh_host_specs", source))?;
+    let mut command = command(&config, request)?;
+    let mut child = crate::ssh_spawn::spawn(&mut command)
+        .await
+        .map_err(|source| io("spawn_ssh_host_specs", source))?;
     let captured = capture(&mut child, config.timeout).await?;
     if let Some(error) = failure(captured.status, &captured.stderr) {
         return Err(error);

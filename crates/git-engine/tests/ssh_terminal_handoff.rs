@@ -677,6 +677,89 @@ fn explicitly_stopped_grandchild_stays_stopped(signal: i32) {
     holder.wait().unwrap();
 }
 
+fn direct_terminal_stop_does_not_resume_explicitly_stopped_grandchild(signal: i32) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut command = child_command("holder", temp.path());
+    command.process_group(0);
+    let mut holder = command.spawn().unwrap();
+    let pid_file = temp.path().join("grandchild-pid");
+    wait_for_file(&pid_file);
+    let member: i32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+    assert_eq!(unsafe { libc::kill(member, signal) }, 0);
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        #[cfg(target_os = "macos")]
+        let stopped = {
+            let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
+            let bytes = unsafe {
+                libc::proc_pidinfo(
+                    member,
+                    libc::PROC_PIDTBSDINFO,
+                    0,
+                    (&mut info as *mut libc::proc_bsdinfo).cast(),
+                    std::mem::size_of::<libc::proc_bsdinfo>() as i32,
+                )
+            };
+            assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
+            info.pbi_status == libc::SSTOP && info.pbi_xstatus == signal as u32
+        };
+        #[cfg(target_os = "linux")]
+        let stopped = proc_state(member) == "T";
+        if stopped {
+            break;
+        }
+        assert!(Instant::now() < deadline, "grandchild did not stop");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    let direct = Pid::from_raw(holder.id() as i32).unwrap();
+    assert_eq!(unsafe { libc::kill(holder.id() as i32, libc::SIGTTIN) }, 0);
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let status = waitid(WaitId::Pid(direct), options).unwrap();
+        if status.as_ref().and_then(|status| status.stopping_signal()) == Some(libc::SIGTTIN) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "direct child did not stop on SIGTTIN");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    let resumed = resume_terminal_access_stop(direct, libc::SIGTTIN).unwrap();
+    let direct_stop =
+        waitid(WaitId::Pid(direct), options).unwrap().and_then(|status| status.stopping_signal());
+    #[cfg(target_os = "linux")]
+    let member_stopped = proc_state(member) == "T";
+    #[cfg(target_os = "macos")]
+    let member_stopped = {
+        let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
+        let bytes = unsafe {
+            libc::proc_pidinfo(
+                member,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                std::mem::size_of::<libc::proc_bsdinfo>() as i32,
+            )
+        };
+        assert_eq!(bytes, std::mem::size_of::<libc::proc_bsdinfo>() as i32);
+        info.pbi_status == libc::SSTOP && info.pbi_xstatus == signal as u32
+    };
+    assert_eq!(unsafe { libc::kill(-(holder.id() as i32), libc::SIGKILL) }, 0);
+    holder.wait().unwrap();
+    assert!(!resumed);
+    assert_eq!(direct_stop, Some(libc::SIGTTIN));
+    assert!(member_stopped);
+}
+
+#[test]
+fn direct_terminal_stop_keeps_sigstop_grandchild_stopped() {
+    direct_terminal_stop_does_not_resume_explicitly_stopped_grandchild(libc::SIGSTOP);
+}
+
+#[test]
+fn direct_terminal_stop_keeps_sigtstp_grandchild_stopped() {
+    direct_terminal_stop_does_not_resume_explicitly_stopped_grandchild(libc::SIGTSTP);
+}
+
 #[test]
 fn explicitly_sigstop_stopped_grandchild_stays_stopped() {
     explicitly_stopped_grandchild_stays_stopped(libc::SIGSTOP);

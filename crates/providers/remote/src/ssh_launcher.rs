@@ -60,7 +60,8 @@ impl SshDaemonLauncher {
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| io(Phase::Launch, "runtime", std::io::Error::other(error)))?;
         let mut command = command(&config, receipt)?;
-        let child = command.spawn().map_err(|error| io(Phase::Launch, "spawn_launcher", error))?;
+        let child = crate::ssh_spawn::spawn_blocking(&mut command)
+            .map_err(|error| io(Phase::Launch, "spawn_launcher", error))?;
         let stop = Cancellation::default();
         let (sender, state) = watch::channel(State::Running);
         let worker_stop = stop.clone();

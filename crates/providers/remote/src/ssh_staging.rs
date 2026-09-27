@@ -390,7 +390,9 @@ async fn execute(
     phase: Phase,
 ) -> Result<Capture> {
     let mut command = command(trust, script, arguments)?;
-    let mut child = command.spawn().map_err(|error| io(phase, "spawn_ssh", error))?;
+    let mut child = crate::ssh_spawn::spawn(&mut command)
+        .await
+        .map_err(|error| io(phase, "spawn_ssh", error))?;
     let input = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();

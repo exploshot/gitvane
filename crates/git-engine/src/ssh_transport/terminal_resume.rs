@@ -36,6 +36,14 @@ pub(super) fn resume_terminal_access_stop(pid: Pid, signal: i32) -> Result<bool,
     if signal != libc::SIGTTIN && signal != libc::SIGTTOU {
         return Ok(false);
     }
+    #[cfg(target_os = "linux")]
+    if stopped_group_member(pid)?.is_none() {
+        return Ok(false);
+    }
+    #[cfg(target_os = "macos")]
+    if scan_terminal_stops(pid)?.is_none() {
+        return Ok(false);
+    }
     continue_group(pid)?;
     Ok(true)
 }
@@ -80,14 +88,14 @@ pub(super) fn terminal_stops(pid: Pid) -> Result<TerminalStops, Error> {
     let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
     match status.and_then(|status| status.stopping_signal()) {
-        Some(libc::SIGTTIN | libc::SIGTTOU) => Ok(true),
+        Some(libc::SIGTTIN | libc::SIGTTOU) => Ok(stopped_group_member(pid)?.is_some()),
         Some(_) => Ok(false),
-        None => stopped_group_member(pid),
+        None => Ok(stopped_group_member(pid)? == Some(true)),
     }
 }
 
 #[cfg(target_os = "linux")]
-fn stopped_group_member(group: Pid) -> Result<bool, Error> {
+fn stopped_group_member(group: Pid) -> Result<Option<bool>, Error> {
     let group_id = group.as_raw_nonzero().get();
     let mut terminal_stop = false;
     for entry in std::fs::read_dir(PROC_ROOT).map_err(|_| transport_failed())? {
@@ -128,10 +136,10 @@ fn stopped_group_member(group: Pid) -> Result<bool, Error> {
         if stop_signal == libc::SIGTTIN || stop_signal == libc::SIGTTOU {
             terminal_stop = true;
         } else {
-            return Ok(false);
+            return Ok(None);
         }
     }
-    Ok(terminal_stop)
+    Ok(Some(terminal_stop))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -144,6 +152,14 @@ pub(super) fn resume_terminal_stops(pid: Pid, stopped: TerminalStops) -> Result<
 
 #[cfg(target_os = "macos")]
 pub(super) fn terminal_stops(group: Pid) -> Result<TerminalStops, Error> {
+    match scan_terminal_stops(group)? {
+        Some(stops) => Ok(stops),
+        None => Ok(Vec::new()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn scan_terminal_stops(group: Pid) -> Result<Option<TerminalStops>, Error> {
     let group_id = group.as_raw_nonzero().get();
     let mut capacity = 0;
     loop {
@@ -195,11 +211,11 @@ pub(super) fn terminal_stops(group: Pid) -> Result<TerminalStops, Error> {
                 {
                     stopped.push(member);
                 } else {
-                    return Ok(Vec::new());
+                    return Ok(None);
                 }
             }
         }
-        return Ok(stopped);
+        return Ok(Some(stopped));
     }
 }
 

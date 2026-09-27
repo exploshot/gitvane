@@ -38,6 +38,7 @@ const commands = vi.hoisted(() => ({
   applyPatch: vi.fn(),
   getCommitIdentity: vi.fn(),
   resolveRemoteBranchReview: vi.fn(),
+  previewBranchIntegration: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -147,6 +148,17 @@ beforeEach(() => {
   commands.resolveRemoteBranchReview.mockResolvedValue({
     status: 'ok', data: { kind: 'unavailable', reason: 'noMatchingOpenPullRequest' },
   })
+  commands.previewBranchIntegration.mockImplementation((_path: string, sourceRef: string) => Promise.resolve({
+    status: 'ok', data: {
+      sourceRef, sourceOid: sourceRef === headBranch.fullName ? headBranch.targetSha : localBranch.targetSha,
+      candidates: [{
+        targetRef: sourceRef === headBranch.fullName ? localBranch.fullName : headBranch.fullName,
+        targetOid: sourceRef === headBranch.fullName ? localBranch.targetSha : headBranch.targetSha,
+        fastForward: false, blockedReason: null, rebaseReason: null,
+        sourceCommitCount: 1, targetCommitCount: 1, movedCommitIds: [localBranch.targetSha],
+      }],
+    },
+  }))
 })
 
 function primeStore(): void {
@@ -248,6 +260,31 @@ describe('GcExplorerRefRow', () => {
     expect(checkout.attributes('disabled')).toBeUndefined()
     await checkout.trigger('click')
     expect(wrapper.emitted('checkoutBranch')).toEqual([[remoteBranch.fullName]])
+  })
+
+  it('offers checkout and worktree creation on a local branch', async () => {
+    const { wrapper, items } = await openMenu(localBranch)
+    await itemFor(items, labels.checkout(localBranch.name)).trigger('click')
+    expect(wrapper.emitted('checkoutBranch')).toEqual([[localBranch.fullName]])
+    const reopened = await reopenMenu(wrapper)
+    await itemFor(reopened, labels.createWorktreeFrom(localBranch.name)).trigger('click')
+    expect(wrapper.emitted('createWorktree')).toEqual([[localBranch.name]])
+  })
+
+  it.each([
+    { label: labels.mergeIntoCurrent, source: localBranch, target: headBranch, operation: 'merge' },
+    { label: labels.rebaseCurrentOnto, source: headBranch, target: localBranch, operation: 'rebase' },
+  ])('opens the integration choice for $label from the keyboard menu', async ({ label, source, target, operation }) => {
+    const { items } = await openMenu(localBranch)
+    const action = itemFor(items, label)
+    expect(action.attributes('disabled')).toBeUndefined()
+    await action.trigger('click')
+    await flushPromises()
+    const integration = (await import('@/stores/branchIntegration')).useBranchIntegrationStore()
+    expect(commands.previewBranchIntegration).toHaveBeenCalledWith(REPO_PATH, source.fullName)
+    expect(integration.choice?.candidate.targetRef).toBe(target.fullName)
+    expect(integration.selectedOperation).toBe(operation)
+    expect(integration.showMenu).toBe(true)
   })
 
   it('refuses to check out a remote HEAD pointer', async () => {

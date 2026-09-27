@@ -16,6 +16,7 @@ import {
   CONFLICT_COPY, CONFLICT_LAYOUT, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_LABEL_OFFSET, HUNK_STEP,
 } from '@/constants/conflict'
 import type { ConflictChoiceKind } from '@/constants/conflict'
+import { integrationBranchName } from '@/constants/branchIntegration'
 import { useConflictStore } from '@/stores/conflict'
 import type { BranchIntegrationRequest } from '@/types/generated/bindings'
 
@@ -24,9 +25,10 @@ const props = withDefaults(defineProps<{
   scopeRepoPath?: string | null
   sourceWorktreePath?: string | null
   mergeRequest?: BranchIntegrationRequest | null
+  rebaseRequest?: BranchIntegrationRequest | null
   ourLabel?: string | null
   theirLabel?: string | null
-}>(), { scopeRepoPath: null, sourceWorktreePath: null, mergeRequest: null, ourLabel: null, theirLabel: null })
+}>(), { scopeRepoPath: null, sourceWorktreePath: null, mergeRequest: null, rebaseRequest: null, ourLabel: null, theirLabel: null })
 
 const store = useConflictStore()
 const {
@@ -34,9 +36,14 @@ const {
   mergedText, resolvedCount, unresolvedCount, ancestorVisible, submitting, submitError, canSubmit,
 } = storeToRefs(store)
 
-const mergingLabel = computed(() => props.ourLabel === null || props.theirLabel === null
-  ? null
-  : CONFLICT_COPY.merging(props.theirLabel, props.ourLabel))
+const mergingLabel = computed(() => {
+  if (props.rebaseRequest !== null) return CONFLICT_COPY.rebasing(
+    integrationBranchName(props.rebaseRequest.sourceRef),
+    integrationBranchName(props.rebaseRequest.targetRef),
+  )
+  return props.ourLabel === null || props.theirLabel === null
+    ? null : CONFLICT_COPY.merging(props.theirLabel, props.ourLabel)
+})
 const hunkTotal = computed(() => selectedRow.value === null ? EMPTY_COUNT : selectedRow.value.hunks.length)
 const hunkLabel = computed(() => hunkTotal.value === EMPTY_COUNT
   ? CONFLICT_COPY.wholeFile

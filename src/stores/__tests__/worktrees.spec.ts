@@ -340,21 +340,28 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)
   })
 
-  it('retains a backend refusal after the worktree generation advances', async () => {
+  it('retains a backend refusal while an earlier worktree reload settles', async () => {
     const store = await readyStore()
+    store.loadState = 'ready'
+    const pendingList = deferred<Result<Worktree[], IpcError>>()
     const pending = deferred<Result<WorktreeState, IpcError>>()
+    commands.listWorktrees.mockReturnValueOnce(pendingList.promise)
     commands.addWorktree.mockReturnValueOnce(pending.promise)
+    const reload = store.loadWorktrees()
+    expect(store.worktreeLoadState).toBe('loading')
     const mutation = store.addWorktree('linked', '../outside', 'feature')
     expect(store.worktreeMutationPending).toBe(true)
-    const generation = store.worktreeGeneration
-    store.worktreeGeneration += 1
-    expect(store.worktreeGeneration).toBe(generation + 1)
+    expect(await store.refreshRepository()).toBe(false)
+    pendingList.resolve({ status: 'ok', data: records })
+    await reload
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows.map(row => row.worktree)).toEqual(records)
     const refused = { code: 'worktree', message: 'Path contains a disallowed component' }
     pending.resolve({ status: 'error', error: refused })
     expect(await mutation).toBe(false)
     expect(store.worktreeError).toEqual(refused)
     expect(store.worktreeMutationPending).toBe(false)
-    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
   })
 
   it('reports a created worktree when a refresh supersedes the follow-up list', async () => {
@@ -419,6 +426,8 @@ describe('repository worktree slice', () => {
     expect(await second).toBe(false)
     expect(store.worktreeError).toEqual(failure)
     expect(store.worktreeMutationPending).toBe(false)
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows.map(row => row.worktree)).toEqual(records)
   })
 
   it('keeps prunable records visible when their missing directory prevents status loading', async () => {

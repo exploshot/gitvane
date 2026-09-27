@@ -1234,7 +1234,6 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       const loadGeneration = tab.handles.loadGeneration
       const mutationGeneration = ++tab.handles.worktreeMutationGeneration
-      ++tab.handles.worktreeGeneration
       tab.state.worktreeMutationPending = true
       tab.state.worktreeConfirmation = null
       tab.state.worktreeError = null

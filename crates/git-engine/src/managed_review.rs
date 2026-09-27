@@ -83,6 +83,7 @@ const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const ROOT_NAME: &str = "review-sandboxes-v1";
 const STAGING_SUFFIX: &str = ".staging";
 const PAIR_REF_PREFIX: &str = "refs/gitvane/review/";
+const CURRENT_REF_PREFIX: &str = "refs/gitvane/review/current/";
 const GITHUB_HEAD_PREFIX: &str = "refs/pull/";
 const GITLAB_HEAD_PREFIX: &str = "refs/merge-requests/";
 const HEAD_SUFFIX: &str = "/head";
@@ -241,6 +242,10 @@ impl ManagedReviewRequest {
             self.kind()?
         ))
     }
+    fn current_refs(&self) -> [String; MAX_REQUESTED_COMMITS] {
+        let prefix = format!("{CURRENT_REF_PREFIX}{}/", self.head_ref);
+        [format!("{prefix}base"), format!("{prefix}head")]
+    }
     fn pair_refs(&self) -> [String; MAX_REQUESTED_COMMITS] {
         let prefix = format!("{PAIR_REF_PREFIX}{}/{}/", self.base, self.head);
         [format!("{prefix}base"), format!("{prefix}head")]
@@ -390,6 +395,16 @@ thread_local! {
     static STAT_COUNT: Cell<usize> = const { Cell::new(0) };
     static PAIR_VERIFICATION_COUNT: Cell<usize> = const { Cell::new(0) };
 }
+#[cfg(debug_assertions)]
+static PAIR_VERIFICATIONS: OnceLock<Mutex<BTreeMap<PathBuf, usize>>> = OnceLock::new();
+
+#[cfg(debug_assertions)]
+pub fn managed_review_repository_verification_count(path: &Path) -> Result<usize> {
+    let counts =
+        PAIR_VERIFICATIONS.get_or_init(|| Mutex::new(BTreeMap::new())).lock().map_err(storage)?;
+    counts.get(path).copied().ok_or_else(|| refused(Rejection::MissingCommit))
+}
+
 fn record_stat<T, E>(
     operation: impl FnOnce() -> std::result::Result<T, E>,
 ) -> std::result::Result<T, E> {
@@ -494,7 +509,9 @@ fn cleanup_stage(
         Err(Errno::NOENT) => return Ok(()),
         Err(_) => return Err(refused(Rejection::UnsafeDirectory)),
     };
-    storage::contained(root, &root.path.join(hostname).join(stage_name), &directory)?;
+    let path = root.path.join(hostname).join(stage_name);
+    storage::contained(root, &path, &directory)?;
+    usage_cache::invalidate(&path)?;
     let mut usage = DiskUsage { bytes: 0, entries: 0 };
     scan(&directory, 0, &mut usage, true)?;
     unlinkat(host, stage_name, AtFlags::REMOVEDIR).map_err(storage)
@@ -728,11 +745,13 @@ fn prepare(
         drop(waited);
     };
     let _repository_lock = repository_lock;
+    usage_cache::invalidate(&path)?;
     let repo = open_or_init(&directory, &path, request)?;
     let _activity = storage::activity_lease(&directory)?;
     usage_cache::measure(&path, &directory)?;
     if pinned(&repo, request)? {
-        verify_pair(&repo, request, control)?;
+        pin(&repo, request, control)?;
+        usage_cache::measure(&path, &directory)?;
         let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
         let cleanup = cleanup_stage(root, &host, request.key.host(), &stage_name);
         drop(cleanup_lock);
@@ -764,6 +783,7 @@ fn prepare(
             return Err(budget(Budget::DiskBytes));
         }
         if !missing.is_empty() {
+            usage_cache::invalidate(&stage_path)?;
             driver(&staged, &missing, control)?;
         }
         control.check()?;
@@ -774,8 +794,7 @@ fn prepare(
         verify_binding(&path, &directory)?;
         verify_binding(&stage_path, &stage)?;
         install_verified_pack(&staged, &repo, &stage, &directory, request, control)?;
-        verify_pair(&repo, request, control)?;
-        pin(&repo, request)?;
+        pin(&repo, request, control)?;
         usage_cache::measure(&path, &directory)?;
         Ok(())
     })();
@@ -873,10 +892,10 @@ pub fn with_managed_review_repository_controlled<T>(
     let repository_lock = Lock::acquire_shared(&directory, control)?;
     verify_binding(&path, &directory)?;
     let repo = open_verified(&directory, &path, request)?;
-    if !pinned(&repo, request)? {
+    if !current_pair(&repo, request)? {
         return Err(refused(Rejection::MissingCommit));
     }
-    usage_cache::check(&path, &directory, &repo, request, control)?;
+    usage_cache::check(&path, &directory)?;
     control.check()?;
     let result = operation(&path)?;
     control.check()?;
@@ -885,7 +904,7 @@ pub fn with_managed_review_repository_controlled<T>(
         drop(repository_lock);
         let _repository_lock = Lock::acquire(&directory, control)?;
         verify_binding(&path, &directory)?;
-        storage::mark_analysis(&directory)?;
+        storage::mark_analysis(&path, &directory)?;
         usage_cache::measure(&path, &directory)?;
     }
     Ok(result)
@@ -971,6 +990,17 @@ fn pinned(repo: &Repository, request: &ManagedReviewRequest) -> Result<bool> {
     }
     Ok(true)
 }
+fn current_pair(repo: &Repository, request: &ManagedReviewRequest) -> Result<bool> {
+    for (name, expected) in request.current_refs().iter().zip([request.base, request.head]) {
+        match repo.find_reference(name) {
+            Ok(reference) if reference.target() == Some(expected) => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(false),
+            Err(error) => return Err(corrupt(error)),
+        }
+    }
+    pinned(repo, request)
+}
 fn published_commit(repo: &Repository, oid: Oid) -> Result<bool> {
     let mut count = 0;
     for reference in repo.references_glob(&format!("{PAIR_REF_PREFIX}*/*/*")).map_err(corrupt)? {
@@ -983,6 +1013,9 @@ fn published_commit(repo: &Repository, oid: Oid) -> Result<bool> {
             continue;
         }
         let name = reference.name().map_err(corrupt)?;
+        if name.starts_with(CURRENT_REF_PREFIX) {
+            continue;
+        }
         let parts: Vec<_> = name
             .strip_prefix(PAIR_REF_PREFIX)
             .ok_or_else(|| refused(Rejection::CorruptRepository))?
@@ -1010,15 +1043,21 @@ fn published_commit(repo: &Repository, oid: Oid) -> Result<bool> {
     }
     Ok(false)
 }
-fn pin(repo: &Repository, request: &ManagedReviewRequest) -> Result<()> {
-    let names = request.pair_refs();
+fn pin(
+    repo: &Repository,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+) -> Result<()> {
+    usage_cache::invalidate(repo.path())?;
+    verify_pair(repo, request, control)?;
+    let names = [request.pair_refs(), request.current_refs()].concat();
     let signature =
         git2::Signature::now(PIN_SIGNATURE_NAME, PIN_SIGNATURE_EMAIL).map_err(corrupt)?;
     let mut transaction = repo.transaction().map_err(corrupt)?;
     for name in &names {
         transaction.lock_ref(name).map_err(corrupt)?;
     }
-    for (name, oid) in names.iter().zip([request.base, request.head]) {
+    for (name, oid) in names.iter().zip([request.base, request.head].into_iter().cycle()) {
         transaction.set_target(name, oid, Some(&signature), EMPTY_REF_MESSAGE).map_err(corrupt)?;
     }
     transaction.commit().map_err(corrupt)
@@ -1106,7 +1145,14 @@ fn verify_pair(
     control: &ManagedReviewControl,
 ) -> Result<()> {
     #[cfg(debug_assertions)]
-    PAIR_VERIFICATION_COUNT.with(|count| count.set(count.get() + 1));
+    {
+        PAIR_VERIFICATION_COUNT.with(|count| count.set(count.get() + 1));
+        let mut counts = PAIR_VERIFICATIONS
+            .get_or_init(|| Mutex::new(BTreeMap::new()))
+            .lock()
+            .map_err(storage)?;
+        *counts.entry(repo.path().to_owned()).or_insert(0) += 1;
+    }
     for oid in [request.base, request.head] {
         collect_commit(repo, oid, control)?;
     }
@@ -1119,6 +1165,7 @@ fn copy_commit(
     control: &ManagedReviewControl,
     usage: &mut DiskUsage,
 ) -> Result<()> {
+    usage_cache::invalidate(to.path())?;
     let objects = collect_commit(from, oid, control)?;
     let destination = open(to.path(), DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
     let object_directory = child_directory_relaxed(&destination, "objects")?;
@@ -1222,6 +1269,7 @@ fn install_verified_pack(
     request: &ManagedReviewRequest,
     control: &ManagedReviewControl,
 ) -> Result<()> {
+    usage_cache::invalidate(to.path())?;
     let mut objects = collect_commit(from, request.base, control)?;
     objects.extend(collect_commit(from, request.head, control)?);
     if objects.len() > MAX_FETCH_OBJECTS {
@@ -1383,6 +1431,7 @@ fn fetch(
     wanted: &[Oid],
     control: &ManagedReviewControl,
 ) -> Result<()> {
+    usage_cache::invalidate(repo.path())?;
     let session = RemoteSession::open(request.remote.url(), credentials)
         .map_err(|_| refused(Rejection::CredentialUnavailable))?;
     let mut remote = repo
@@ -1566,3 +1615,7 @@ pub fn managed_review_matching_fallback_refs(
 ) -> Result<Vec<String>> {
     matching_fallback_refs(request, wanted, advertised)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/managed_review_mutations.rs"]
+mod mutation_tests;

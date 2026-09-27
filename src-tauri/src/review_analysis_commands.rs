@@ -1115,7 +1115,7 @@ fn project_review_file(
 async fn resolve_review_file(
     scope: ReviewAnalysisScope,
     file_id: &str,
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     service: &ReviewRepositoryService,
     context: &crate::ipc::dispatch::JobContext,
@@ -1191,7 +1191,7 @@ pub(crate) async fn get_review_file_diff_impl(
     scope: ReviewAnalysisScope,
     file_id: String,
     job: JobId,
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     service: &ReviewRepositoryService,
 ) -> Result<Option<shared_types::DiffFile>, IpcError> {
@@ -1206,7 +1206,7 @@ pub(crate) async fn get_review_file_diff_impl(
 async fn get_review_file_diff_within(
     scope: ReviewAnalysisScope,
     file_id: String,
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     service: &ReviewRepositoryService,
     context: crate::ipc::dispatch::JobContext,

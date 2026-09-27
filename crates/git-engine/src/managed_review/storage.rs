@@ -104,7 +104,8 @@ fn last_analysis(directory: &OwnedFd) -> Result<Option<SystemTime>> {
     Ok(Some(metadata.modified().map_err(storage)?))
 }
 
-pub(super) fn mark_analysis(directory: &OwnedFd) -> Result<()> {
+pub(super) fn mark_analysis(path: &Path, directory: &OwnedFd) -> Result<()> {
+    usage_cache::invalidate(path)?;
     let fd = openat(
         directory,
         LAST_ANALYSIS_FILE,
@@ -203,6 +204,7 @@ pub(super) fn reserve(root: &ManagedReviewRoot, target: &ManagedReviewKey) -> Re
         }
         contained(root, &candidate.path, &candidate.directory)?;
         verify_binding(&candidate.path, candidate.lock.descriptor())?;
+        usage_cache::invalidate(&candidate.path)?;
         let mut measured = DiskUsage { bytes: 0, entries: 0 };
         scan(&candidate.directory, 0, &mut measured, true)?;
         unlinkat(&candidate.host, candidate.name.as_str(), AtFlags::REMOVEDIR).map_err(storage)?;

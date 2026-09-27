@@ -818,6 +818,15 @@ fn fetch_valid_review_analysis(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<ReviewAnalysis>> {
+    fetch_review_analysis_payload(connection, scope)?
+        .map(|payload| decode_review_analysis_payload(scope, &payload))
+        .transpose()
+}
+
+pub(crate) fn fetch_review_analysis_payload(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<Vec<u8>>> {
     let owned = resolve_scope(connection, scope)?;
     let comparison: Option<DbComparison> = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
@@ -869,7 +878,14 @@ fn fetch_valid_review_analysis(
     {
         return Err(invalid(INVALID_PROVENANCE));
     }
-    let analysis = ReviewAnalysis::decode_json_slice(&row.payload)?;
+    Ok(Some(row.payload))
+}
+
+pub(crate) fn decode_review_analysis_payload(
+    scope: &ReviewAnalysisScope,
+    payload: &[u8],
+) -> Result<ReviewAnalysis> {
+    let analysis = ReviewAnalysis::decode_json_slice(payload)?;
     if analysis.scope != *scope {
         return Err(invalid(INVALID_PROVENANCE));
     }
@@ -888,7 +904,7 @@ fn fetch_valid_review_analysis(
             .collect(),
     };
     analysis.validated_against(&inventory)?;
-    Ok(Some(analysis))
+    Ok(analysis)
 }
 
 pub(crate) fn current_review_analysis_scope(

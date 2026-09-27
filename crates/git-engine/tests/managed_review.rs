@@ -202,7 +202,10 @@ fn second_request_reuses_clone_and_fetches_only_missing_commits() {
     let wants = fixture.wants.lock().unwrap();
     assert!(wants.len() >= 2);
     assert_eq!(wants[1], [fixture.next]);
-    assert!(open_managed_review_repository(&fixture.root, &fixture.request).is_ok());
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::MissingCommit
+    );
     assert!(open_managed_review_repository(&fixture.root, &next).is_ok());
 }
 
@@ -1412,7 +1415,7 @@ fn card_read_refuses_existing_pack_file_growth_without_directory_change() {
 }
 
 #[test]
-fn card_read_refuses_missing_commit_with_pinned_refs() {
+fn card_diff_refuses_missing_commit_without_reverifying_published_pair() {
     let fixture = Fixture::new();
     let lease = ensure(
         &fixture.root,
@@ -1436,10 +1439,18 @@ fn card_read_refuses_missing_commit_with_pinned_refs() {
     assert!(references.contains(&fixture.request.base));
     assert!(references.contains(&fixture.request.head));
     assert!(repo.find_commit(fixture.request.head).is_err());
-    assert_eq!(
-        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
-        Rejection::MissingCommit
-    );
+    let before = managed_review_pair_verification_count();
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    assert!(checked_review_file_diff(
+        lease.path().to_str().unwrap(),
+        &fixture.request.base.to_string(),
+        &fixture.request.head.to_string(),
+        "file.txt",
+        None,
+        &|| Ok(()),
+    )
+    .is_err());
+    assert_eq!(managed_review_pair_verification_count(), before);
 }
 
 #[test]
@@ -1476,16 +1487,20 @@ fn card_read_detects_new_loose_object_in_existing_fanout() {
 }
 
 #[test]
-fn card_read_verifies_each_pair_once_and_verifies_new_head() {
+fn card_reads_never_verify_and_reject_superseded_pairs() {
     let fixture = Fixture::new();
-    let lease = ensure(
+    ensure(
         &fixture.root,
         &fixture.request,
         &ManagedReviewControl::new(),
         &|repo, wanted, control| fixture.fetch(repo, wanted, control),
     )
     .unwrap();
-    assert!(lease.path().is_dir());
+    let before = managed_review_pair_verification_count();
+    for _ in 0..2 {
+        open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+        assert_eq!(managed_review_pair_verification_count(), before);
+    }
     let mut next = fixture.request.clone();
     next.head = fixture.next;
     ensure(&fixture.root, &next, &ManagedReviewControl::new(), &|repo, wanted, control| {
@@ -1493,92 +1508,47 @@ fn card_read_verifies_each_pair_once_and_verifies_new_head() {
     })
     .unwrap();
     let before = managed_review_pair_verification_count();
-    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
-    assert_eq!(managed_review_pair_verification_count(), before + 1);
-    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
-    assert_eq!(managed_review_pair_verification_count(), before + 1);
-    open_managed_review_repository(&fixture.root, &next).unwrap();
-    assert_eq!(managed_review_pair_verification_count(), before + 2);
-    open_managed_review_repository(&fixture.root, &next).unwrap();
-    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
-    assert_eq!(managed_review_pair_verification_count(), before + 2);
+    for _ in 0..2 {
+        open_managed_review_repository(&fixture.root, &next).unwrap();
+        assert_eq!(
+            reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+            Rejection::MissingCommit
+        );
+        assert_eq!(managed_review_pair_verification_count(), before);
+    }
 }
 
 #[test]
-fn card_read_rejects_missing_or_corrupt_trees_and_blobs_without_caching_failure() {
-    for tree in [true, false] {
-        for missing in [true, false] {
-            for warm in [false, true] {
-                let fixture = Fixture::new();
-                let lease = ensure(
-                    &fixture.root,
-                    &fixture.request,
-                    &ManagedReviewControl::new(),
-                    &|repo, wanted, control| fixture.fetch(repo, wanted, control),
-                )
-                .unwrap();
-                let source = Repository::open_bare(&fixture.source).unwrap();
-                let commit = source.find_commit(fixture.request.head).unwrap();
-                let oid = if tree {
-                    commit.tree_id()
-                } else {
-                    commit.tree().unwrap().get_name("file.txt").unwrap().id()
-                }
-                .to_string();
-                let packs: Vec<_> = fs::read_dir(lease.path().join("objects/pack"))
-                    .unwrap()
-                    .map(|entry| entry.unwrap().path())
-                    .collect();
-                assert!(packs.len() >= 2);
-                for pack in packs {
-                    fs::remove_file(pack).unwrap();
-                }
-                fixture
-                    .fetch(
-                        &Repository::open_bare(lease.path()).unwrap(),
-                        &[fixture.request.base, fixture.request.head],
-                        &ManagedReviewControl::new(),
-                    )
-                    .unwrap();
-                const PREFIX_BYTES: usize = 2;
-                let object = lease
-                    .path()
-                    .join("objects")
-                    .join(&oid[..PREFIX_BYTES])
-                    .join(&oid[PREFIX_BYTES..]);
-                assert!(object.is_file());
-                if warm {
-                    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
-                }
-                let fanout = object.parent().unwrap();
-                let modified = fs::metadata(fanout).unwrap().modified().unwrap();
-                fs::remove_file(&object).unwrap();
-                if !missing {
-                    fs::write(&object, b"corrupt git object").unwrap();
-                }
-                fs::File::open(fanout)
-                    .unwrap()
-                    .set_times(fs::FileTimes::new().set_modified(modified + Duration::from_secs(1)))
-                    .unwrap();
-                let before = managed_review_pair_verification_count();
-                for attempt in 1..=2 {
-                    let result = git_engine::managed_review::with_managed_review_repository(
-                        &fixture.root,
-                        &fixture.request,
-                        false,
-                        |_| -> Result<()> {
-                            panic!("invalid object graph must not run the card operation")
-                        },
-                    );
-                    assert!(matches!(
-                        reason(result),
-                        Rejection::MissingCommit | Rejection::CorruptRepository
-                    ));
-                    assert_eq!(managed_review_pair_verification_count(), before + attempt);
-                }
-            }
-        }
-    }
+fn corrupt_tree_publication_preserves_previous_published_pair() {
+    let fixture = Fixture::new();
+    ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let mut next = fixture.request.clone();
+    next.head = fixture.next;
+    let refusal =
+        ensure(&fixture.root, &next, &ManagedReviewControl::new(), &|repo, wanted, control| {
+            fixture.fetch(repo, wanted, control)?;
+            let source = Repository::open_bare(&fixture.source).unwrap();
+            let tree = source.find_commit(next.head).unwrap().tree_id().to_string();
+            const PREFIX_BYTES: usize = 2;
+            fs::write(
+                repo.path().join("objects").join(&tree[..PREFIX_BYTES]).join(&tree[PREFIX_BYTES..]),
+                b"corrupt tree",
+            )
+            .unwrap();
+            Ok(())
+        });
+    assert!(matches!(reason(refusal), Rejection::MissingCommit | Rejection::CorruptRepository));
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &next)),
+        Rejection::MissingCommit
+    );
 }
 
 #[test]
@@ -1654,4 +1624,27 @@ fn superseded_managed_read_does_not_delay_newer_card() {
     newer.join().unwrap().unwrap();
     assert_eq!(reason(slow.join().unwrap()), Rejection::Interrupted);
     assert!(completed_before_release.unwrap().unwrap().is_some());
+}
+
+#[test]
+fn publication_tracks_current_pair_independently_for_each_pull_request() {
+    let fixture = Fixture::new();
+    ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let mut other = fixture.request.clone();
+    other.head = fixture.next;
+    other.head_ref = "refs/pull/8/head".to_owned();
+    ensure(&fixture.root, &other, &ManagedReviewControl::new(), &|repo, wanted, control| {
+        fixture.fetch(repo, wanted, control)
+    })
+    .unwrap();
+    let before = managed_review_pair_verification_count();
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    open_managed_review_repository(&fixture.root, &other).unwrap();
+    assert_eq!(managed_review_pair_verification_count(), before);
 }

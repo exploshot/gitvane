@@ -1954,6 +1954,7 @@ async fn failed_card_read_is_recorded_as_failed() {
 const CARD_BUDGET: std::time::Duration = std::time::Duration::from_millis(80);
 const CARD_LINE_LIMIT: usize = 400;
 const TICKET_FILE_COUNT: usize = 1983;
+const MINIMUM_DISTINCT_CARD_BLOBS: usize = 2000;
 const CARD_FIXTURE_MODE: i32 = 0o100644;
 const CARD_FIXTURE_TIMESTAMP: i64 = 1_790_000_000;
 const CARD_FIXTURE_TIMEZONE: i32 = 0;
@@ -1966,8 +1967,6 @@ async fn publish_card_fixture(
 ) -> ReviewAnalysis {
     assert!(file_count > 0);
     let source = git2::Repository::open(&fixture.worktree).unwrap();
-    let before = source.blob(b"before\n").unwrap();
-    let after = source.blob(b"after\n").unwrap();
     let mut base_tree = source.treebuilder(None).unwrap();
     let mut head_tree = source.treebuilder(None).unwrap();
     let mut captured = capture(scope());
@@ -1975,6 +1974,8 @@ async fn publish_card_fixture(
     captured.files.clear();
     for index in 0..file_count {
         let path = format!("card-{index:04}.txt");
+        let before = source.blob(format!("before {index}\n").as_bytes()).unwrap();
+        let after = source.blob(format!("after {index}\n").as_bytes()).unwrap();
         base_tree.insert(&path, before, CARD_FIXTURE_MODE).unwrap();
         head_tree.insert(&path, after, CARD_FIXTURE_MODE).unwrap();
         let mut file = template.clone();
@@ -2082,8 +2083,27 @@ async fn card_reads_load_analysis_once_per_head() {
 async fn ipc_card_read_meets_budget_with_ticket_sized_analysis() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let analysis = publish_card_fixture(&fixture, TICKET_FILE_COUNT, "large-review").await;
+    let source = git2::Repository::open(&fixture.worktree).unwrap();
+    let base = source
+        .find_commit(git2::Oid::from_str(&analysis.scope.base_oid).unwrap())
+        .unwrap()
+        .tree()
+        .unwrap();
+    let head = source
+        .find_commit(git2::Oid::from_str(&analysis.scope.head_oid).unwrap())
+        .unwrap()
+        .tree()
+        .unwrap();
+    let blobs: BTreeSet<_> = base.iter().chain(head.iter()).map(|entry| entry.id()).collect();
+    assert!(blobs.len() >= MINIMUM_DISTINCT_CARD_BLOBS);
+    assert_eq!(blobs.len(), base.len() + head.len());
+    let managed_path = fixture.directory.path().join("app").join(MANAGED_FIXTURE_PATH);
+    let verification_count =
+        git_engine::managed_review::managed_review_repository_verification_count(&managed_path)
+            .unwrap();
+    assert!(verification_count > 0);
     let initial_loads = fixture.store.review_analysis_load_count();
-    for (sequence, index) in [(1, 0), (2, TICKET_FILE_COUNT - 1)] {
+    for (sequence, index) in [(1, 0), (2, 0), (3, TICKET_FILE_COUNT - 1)] {
         let started = std::time::Instant::now();
         let diff = get_review_file_diff_impl(
             analysis.scope.clone(),
@@ -2100,6 +2120,12 @@ async fn ipc_card_read_meets_budget_with_ticket_sized_analysis() {
         let lines: usize = diff.hunks.iter().map(|hunk| hunk.lines.len()).sum();
         assert!(lines > 0 && lines < CARD_LINE_LIMIT);
         assert!(elapsed <= CARD_BUDGET, "IPC card read {sequence}: {elapsed:?}");
+        assert_eq!(
+            git_engine::managed_review::managed_review_repository_verification_count(&managed_path)
+                .unwrap(),
+            verification_count,
+            "card reads must never verify the commit pair"
+        );
     }
     assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, 1);
 }
@@ -2129,3 +2155,6 @@ async fn republished_same_head_invalidates_card_analysis_cache() {
         assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, u64::from(sequence));
     }
 }
+
+#[path = "review_card_singleflight.rs"]
+mod review_card_singleflight;

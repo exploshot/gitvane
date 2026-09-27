@@ -1,8 +1,6 @@
 use super::*;
 use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 
-const MAX_VERIFIED_PAIRS: usize = 128;
-
 #[cfg(debug_assertions)]
 thread_local! {
     static SNAPSHOT_STAT_COUNT: Cell<usize> = const { Cell::new(0) };
@@ -51,7 +49,6 @@ struct ObjectStamps {
 pub(super) struct RecordedUsage {
     bytes: u64,
     stamps: ObjectStamps,
-    verified_pairs: Arc<Mutex<BTreeSet<(Oid, Oid)>>>,
 }
 
 type UsageRecords = BTreeMap<PathBuf, Arc<RecordedUsage>>;
@@ -100,22 +97,12 @@ pub(super) fn measure(path: &Path, directory: &OwnedFd) -> Result<Arc<RecordedUs
     if !records.contains_key(path) && records.len() >= MAX_SANDBOX_REPOSITORIES {
         records.pop_first();
     }
-    let verified_pairs = match records.get(path) {
-        Some(record) if record.stamps == before => Arc::clone(&record.verified_pairs),
-        _ => Arc::new(Mutex::new(BTreeSet::new())),
-    };
-    let record = Arc::new(RecordedUsage { bytes, stamps: before, verified_pairs });
+    let record = Arc::new(RecordedUsage { bytes, stamps: before });
     records.insert(path.to_owned(), Arc::clone(&record));
     Ok(record)
 }
 
-pub(super) fn check(
-    path: &Path,
-    directory: &OwnedFd,
-    repo: &Repository,
-    request: &ManagedReviewRequest,
-    control: &ManagedReviewControl,
-) -> Result<()> {
+pub(super) fn check(path: &Path, directory: &OwnedFd) -> Result<()> {
     let cached = records().lock().map_err(storage)?.get(path).cloned();
     let record = match cached {
         Some(record) if snapshot(path)? == record.stamps => record,
@@ -124,15 +111,15 @@ pub(super) fn check(
     if record.bytes > MAX_REPOSITORY_BYTES {
         return Err(budget(Budget::DiskBytes));
     }
-    let pair = (request.base, request.head);
-    let mut verified_pairs = record.verified_pairs.lock().map_err(storage)?;
-    if verified_pairs.contains(&pair) {
-        return Ok(());
-    }
-    verify_pair(repo, request, control)?;
-    if verified_pairs.len() >= MAX_VERIFIED_PAIRS {
-        verified_pairs.pop_first();
-    }
-    verified_pairs.insert(pair);
     Ok(())
+}
+
+pub(super) fn invalidate(path: &Path) -> Result<()> {
+    records().lock().map_err(storage)?.remove(path);
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn is_recorded(path: &Path) -> Result<bool> {
+    Ok(records().lock().map_err(storage)?.contains_key(path))
 }

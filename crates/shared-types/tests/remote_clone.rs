@@ -42,6 +42,21 @@ const DESTINATION_REFUSAL_REASONS: [&str; 11] = [
     "too-long",
 ];
 
+const LOCAL_SOURCE_REFUSAL_REASONS: [&str; 9] = [
+    "relative",
+    "dot-relative",
+    "leading-dash",
+    "parent-segment",
+    "control",
+    "root",
+    "double-slash",
+    "file-authority",
+    "file-parent-segment",
+];
+
+const LOCAL_SOURCE: &str = "/srv/checkouts/source.git";
+const LOCAL_FILE_SOURCE: &str = "file:///srv/checkouts/source.git";
+
 const FORBIDDEN_URL_CHARACTERS: &str = "`$;&|<>(){}[]!*?~'\"\\";
 
 struct Case {
@@ -647,5 +662,61 @@ fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult 
     assert_eq!(public_values.len(), variants.len());
     fn exported<T: specta::Type>() {}
     exported::<RemoteCloneFailure>();
+    Ok(())
+}
+
+#[test]
+fn clone_urls_accept_absolute_local_paths_as_the_local_transport() -> TestResult {
+    let bare = CloneUrl::try_from(LOCAL_SOURCE.to_owned())?;
+    assert_eq!(bare.transport(), CloneTransport::Local);
+    assert_eq!(bare.as_str(), LOCAL_SOURCE);
+    assert_eq!(bare.host(), "");
+    let file = CloneUrl::try_from("FILE:///srv/checkouts/source.git".to_owned())?;
+    assert_eq!(file.transport(), CloneTransport::Local);
+    assert_eq!(file.as_str(), LOCAL_FILE_SOURCE);
+    Ok(())
+}
+
+#[test]
+fn local_clone_sources_refuse_every_documented_reason() -> TestResult {
+    assert_eq!(CloneUrl::try_from(LOCAL_SOURCE.to_owned())?.transport(), CloneTransport::Local);
+    let cases = vec![
+        case("relative", "srv/checkouts/source.git", RemoteCloneRefusal::InvalidUrl),
+        case("dot-relative", "./source.git", RemoteCloneRefusal::InvalidUrl),
+        case("leading-dash", "-x", RemoteCloneRefusal::InvalidUrl),
+        case("parent-segment", "/srv/../etc/source.git", RemoteCloneRefusal::InvalidUrl),
+        case("control", "/srv/checkouts/sou\u{7}rce.git", RemoteCloneRefusal::InvalidUrl),
+        case("root", "/", RemoteCloneRefusal::InvalidUrl),
+        case("double-slash", "//fixture.example.test/source.git", RemoteCloneRefusal::InvalidUrl),
+        case(
+            "file-authority",
+            "file://fixture.example.test/source.git",
+            RemoteCloneRefusal::InvalidUrl,
+        ),
+        case("file-parent-segment", "file:///srv/../source.git", RemoteCloneRefusal::InvalidUrl),
+    ];
+    assert_table(cases, &LOCAL_SOURCE_REFUSAL_REASONS, refuse_url);
+    Ok(())
+}
+
+#[test]
+fn remote_clone_paths_refuse_the_local_transport() -> TestResult {
+    for transport in [CloneTransport::Ssh, CloneTransport::Https] {
+        transport.ensure_network()?;
+    }
+    request()?.ensure_network_transport()?;
+    let local = RemoteCloneRequest::new(
+        CloneUrl::try_from(LOCAL_SOURCE.to_owned())?,
+        destination()?,
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    )?;
+    assert_eq!(local.url().transport(), CloneTransport::Local);
+    assert_eq!(
+        refusal(local.ensure_network_transport().unwrap_err()),
+        RemoteCloneRefusal::UnsupportedTransport
+    );
+    let intent = RemoteCloneIntent::new("fixture.example.test".to_owned(), None, 2222, local);
+    assert_eq!(refusal(intent.unwrap_err()), RemoteCloneRefusal::UnsupportedTransport);
     Ok(())
 }

@@ -738,6 +738,7 @@ impl DaemonReadBinding {
         let result = match operation {
             CloneOperation::Start(clone_request) => {
                 ensure_active(&session)?;
+                clone_request.ensure_network_transport()?;
                 let job_id = RemoteCloneJobId::try_from(random_id()?)?;
                 let publisher: Arc<dyn CloneProgressPublisher> =
                     Arc::new(DaemonCloneProgress(session.clone_progress.clone()));

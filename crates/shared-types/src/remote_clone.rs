@@ -31,6 +31,10 @@ pub const LOCAL_CLONE_PROGRESS_EVENT: &str = "local-clone-progress-event";
 
 const SSH_SCHEME: &str = "ssh://";
 const HTTPS_SCHEME: &str = "https://";
+const FILE_SCHEME: &str = "file://";
+const BARE_PATH_PREFIX: &str = "";
+const NETWORK_SCHEMES: [(CloneTransport, &str); 2] =
+    [(CloneTransport::Ssh, SSH_SCHEME), (CloneTransport::Https, HTTPS_SCHEME)];
 const SCHEME_SEPARATOR: &str = "://";
 const AUTHORITY_PREFIX: &str = "//";
 const ROOT_PATH: &str = "/";
@@ -133,25 +137,46 @@ impl RemoteCloneFailure {
 pub enum CloneTransport {
     Ssh,
     Https,
+    Local,
 }
 
 impl CloneTransport {
-    fn scheme(self) -> &'static str {
+    // see NGG-857: a local source names a path on the machine running git,
+    // so only the local clone flow may run it; remote hosts refuse it.
+    pub fn ensure_network(self) -> Result<()> {
         match self {
-            Self::Ssh => SSH_SCHEME,
-            Self::Https => HTTPS_SCHEME,
+            Self::Ssh | Self::Https => Ok(()),
+            Self::Local => Err(refusal(RemoteCloneRefusal::UnsupportedTransport)),
         }
     }
 }
 
-fn split_scheme(value: &str) -> Option<(CloneTransport, &str)> {
-    let lowered = value.to_ascii_lowercase();
-    for transport in [CloneTransport::Ssh, CloneTransport::Https] {
-        if lowered.starts_with(transport.scheme()) {
-            return Some((transport, &value[transport.scheme().len()..]));
-        }
+fn strip_scheme<'a>(value: &'a str, scheme: &str) -> Option<&'a str> {
+    value
+        .get(..scheme.len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case(scheme))
+        .and_then(|_| value.get(scheme.len()..))
+}
+
+fn split_scheme(value: &str) -> Option<(CloneTransport, &'static str, &str)> {
+    NETWORK_SCHEMES.iter().find_map(|(transport, scheme)| {
+        strip_scheme(value, scheme).map(|rest| (*transport, *scheme, rest))
+    })
+}
+
+fn local_source(value: &str) -> Option<(&'static str, &str)> {
+    match strip_scheme(value, FILE_SCHEME) {
+        Some(path) => Some((FILE_SCHEME, path)),
+        None if value.starts_with(PATH_SEPARATOR) => Some((BARE_PATH_PREFIX, value)),
+        None => None,
     }
-    None
+}
+
+fn is_absolute_local_path(path: &str) -> bool {
+    path.starts_with(PATH_SEPARATOR)
+        && !path.starts_with(AUTHORITY_PREFIX)
+        && path != ROOT_PATH
+        && !path.split(PATH_SEPARATOR).any(|segment| segment == PARENT_SEGMENT)
 }
 
 fn is_scp_style(value: &str) -> bool {
@@ -203,7 +228,14 @@ impl TryFrom<String> for CloneUrl {
         if value.starts_with(OPTION_PREFIX) {
             return Err(invalid_url());
         }
-        let (transport, rest) = match split_scheme(&value) {
+        if let Some((scheme, path)) = local_source(&value) {
+            if !is_absolute_local_path(path) {
+                return Err(invalid_url());
+            }
+            let text = format!("{scheme}{path}");
+            return Ok(Self { text, transport: CloneTransport::Local, host: String::new() });
+        }
+        let (transport, scheme, rest) = match split_scheme(&value) {
             Some(scheme) => scheme,
             None if is_scp_style(&value) => {
                 let (authority, path) = value.split_once(PORT_SEPARATOR).ok_or_else(invalid_url)?;
@@ -265,7 +297,7 @@ impl TryFrom<String> for CloneUrl {
                 return Err(invalid_url());
             }
         }
-        Ok(Self { text: format!("{}{rest}", transport.scheme()), transport, host: host.to_owned() })
+        Ok(Self { text: format!("{scheme}{rest}"), transport, host: host.to_owned() })
     }
 }
 
@@ -389,6 +421,9 @@ impl RemoteCloneRequest {
     pub fn schema_version(&self) -> u16 {
         self.schema_version
     }
+    pub fn ensure_network_transport(&self) -> Result<()> {
+        self.url.transport().ensure_network()
+    }
     pub fn url(&self) -> &CloneUrl {
         &self.url
     }
@@ -439,12 +474,14 @@ impl TryFrom<WireCloneIntent> for RemoteCloneIntent {
         if wire.port == 0 {
             return Err(invalid_destination());
         }
+        let request = RemoteCloneRequest::try_from(wire.request)?;
+        request.ensure_network_transport()?;
         Ok(Self {
             schema_version: wire.schema_version,
             host: wire.host,
             user: wire.user,
             port: wire.port,
-            request: RemoteCloneRequest::try_from(wire.request)?,
+            request,
         })
     }
 }

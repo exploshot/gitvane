@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use git_engine::{
@@ -11,7 +11,7 @@ use git_engine::{
 use shared_errors::{Error, RemoteCloneRefusal};
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneFailure,
-    CloneProgressUpdate, CloneStage, CloneUrl,
+    CloneProgressUpdate, CloneStage, CloneTransport, CloneUrl,
 };
 
 const CLONE_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/clone-shim.sh");
@@ -20,6 +20,10 @@ const DESTINATION_ENV: &str = "GITVANE_CLONE_DESTINATION";
 const MANIFEST_ENV: &str = "CARGO_MANIFEST_DIR";
 const DESTINATION_NAME: &str = "dest";
 const FIXTURE_URL: &str = "ssh://fixture.example.test/srv/repo.git";
+const LOCAL_SOURCE_NAME: &str = "local-source";
+const LOCAL_TRACKED_FILE: &str = "tracked.txt";
+const LOCAL_TRACKED_CONTENT: &str = "fixture\n";
+const ORIGIN_REMOTE: &str = "origin";
 const SECRET: &str = "s3cr3ttoken";
 const REDACTED_AUTHORITY: &str = "***@example.test";
 const UNSET_MARKER: &str = "<unset>";
@@ -497,4 +501,45 @@ fn clone_process_repository_helper() {
     let tree = repository.find_tree(tree_id).unwrap();
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
     repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+}
+
+#[test]
+fn clone_process_clones_an_absolute_local_path_source_with_real_git() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join(LOCAL_SOURCE_NAME);
+    let repository = git2::Repository::init(&source).unwrap();
+    std::fs::write(source.join(LOCAL_TRACKED_FILE), LOCAL_TRACKED_CONTENT).unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new(LOCAL_TRACKED_FILE)).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let head =
+        repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let source_text = source.to_str().unwrap().to_owned();
+    let url = CloneUrl::try_from(source_text.clone()).unwrap();
+    assert_eq!(url.transport(), CloneTransport::Local);
+    let destination = root.path().join(DESTINATION_NAME);
+    let process = CloneProcess::new(
+        url,
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    );
+
+    let completion = process.run(|_update| {}).unwrap();
+
+    match completion {
+        CloneCompletion::Succeeded { head_oid, destination: reported } => {
+            assert_eq!(head_oid, Some(head.to_string()));
+            assert_eq!(reported.as_str(), destination.to_str().unwrap());
+        }
+        other => panic!("unexpected completion {other:?}"),
+    }
+    let cloned = git2::Repository::open(&destination).unwrap();
+    assert_eq!(cloned.find_remote(ORIGIN_REMOTE).unwrap().url(), Some(source_text.as_str()));
+    assert_eq!(
+        std::fs::read_to_string(destination.join(LOCAL_TRACKED_FILE)).unwrap(),
+        LOCAL_TRACKED_CONTENT
+    );
 }

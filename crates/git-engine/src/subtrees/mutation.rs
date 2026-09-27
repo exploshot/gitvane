@@ -439,8 +439,14 @@ fn fetch_anonymous<'repo>(
         .scheme;
     let fetched_oid = match scheme {
         SubmoduleUrlScheme::Http | SubmoduleUrlScheme::Https | SubmoduleUrlScheme::Git => {
-            let scratch =
-                super::fetch_process::fetch(operation, prefix, url, git_ref, FETCH_TIME_BUDGET)?;
+            let scratch = super::fetch_process::fetch(
+                operation,
+                prefix,
+                repo,
+                url,
+                git_ref,
+                FETCH_TIME_BUDGET,
+            )?;
             let imported = match scratch.path().to_str() {
                 Some(scratch_path) => perform_fetch(
                     operation,

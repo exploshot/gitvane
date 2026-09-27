@@ -5,6 +5,7 @@ pub use shared_types::{MergeOutcome, MergeStatus};
 use std::io::{Read, Write};
 use std::process::{Command, Output, Stdio};
 
+use crate::command_failure::bounded_failure_detail;
 use crate::git_environment::scrub_repository_location;
 use crate::repository::{git_err, open_repository};
 use crate::structural_replay;
@@ -21,7 +22,6 @@ const ARGUMENT_TERMINATOR: &str = "--";
 const WORKING_DIRECTORY_FLAG: &str = "-C";
 const REPOSITORY_PATH_REQUIRED: &str = "merge requires a repository worktree";
 const HEAD: &str = "HEAD";
-const MAX_ERROR_CHARS: usize = 4096;
 const INVALID_MESSAGE: &str = "merge message contains NUL";
 const INVALID_STATE: &str = "repository is not in a merge";
 const MERGE_ALREADY_ACTIVE: &str = "repository already has an operation in progress";
@@ -285,7 +285,5 @@ fn process_error(detail: String) -> Error {
 }
 
 fn output_error(output: &Output) -> Error {
-    let detail = String::from_utf8_lossy(&output.stderr);
-    let bounded = detail.chars().take(MAX_ERROR_CHARS).collect();
-    process_error(bounded)
+    process_error(bounded_failure_detail(&output.stdout, &output.stderr))
 }

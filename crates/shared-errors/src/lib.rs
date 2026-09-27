@@ -270,6 +270,9 @@ pub enum Error {
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
     RateLimited { provider: String, detail: String },
 
+    #[error("YouTrack issue rate limit exceeded; retry after {retry_after_seconds} seconds")]
+    YouTrackRateLimited { retry_after_seconds: u64 },
+
     #[error("agent '{agent}' failed during {operation}: {detail}")]
     Agent { agent: String, operation: &'static str, detail: String },
 

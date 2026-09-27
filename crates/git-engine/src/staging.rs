@@ -147,33 +147,31 @@ pub fn unstage_paths_with_retry(
             let tree = commit.tree().map_err(|err| staging_err("head_tree", err))?;
             original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
         }
-        let mut matched_paths = BTreeSet::new();
+        let mut matching_paths = BTreeSet::new();
         for path in paths {
             validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
             let mut directory_prefix = relative.as_os_str().as_bytes().to_vec();
             directory_prefix.push(PATHSPEC_DIRECTORY_MARKER as u8);
-            let matches: Vec<Vec<u8>> = original
-                .iter()
-                .chain(index.iter())
-                .filter(|entry| {
-                    entry.path.as_slice() == relative.as_os_str().as_bytes()
-                        || entry.path.starts_with(&directory_prefix)
-                })
-                .map(|entry| entry.path)
-                .collect();
-            if matches.is_empty() {
+            let mut matched = false;
+            for entry in original.iter().chain(index.iter()) {
+                if entry.path.as_slice() == relative.as_os_str().as_bytes()
+                    || entry.path.starts_with(&directory_prefix)
+                {
+                    matching_paths.insert(PathBuf::from(OsStr::from_bytes(&entry.path)));
+                    matched = true;
+                }
+            }
+            if !matched {
                 return Err(Error::StagePathspecUnmatched { path: path.clone() });
             }
-            matched_paths.extend(matches);
         }
-        for path in matched_paths {
-            let relative = Path::new(OsStr::from_bytes(&path));
-            let original_entry = original.get_path(relative, 0);
+        for relative in matching_paths {
+            let original_entry = original.get_path(&relative, 0);
             match original_entry {
                 Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
                 None => {
-                    index.remove_path(relative).map_err(|err| staging_err("remove_path", err))?
+                    index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?
                 }
             }
         }

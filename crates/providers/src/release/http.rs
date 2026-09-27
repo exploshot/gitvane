@@ -20,6 +20,7 @@ const REQUEST_TIMEOUT_SECONDS: u64 = 60;
 const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const MAX_RETRY_AFTER_BYTES: usize = 128;
 const MAX_RETRY_DELAY_SECONDS: u64 = 86_400;
+const FALLBACK_RETRY_DELAY_SECONDS: u64 = 60;
 const JSON_ACCEPT: &str = "application/json";
 const NPM_ACCEPT: &str = "application/vnd.npm.install-v1+json";
 const CRATES_PATH: &str = "/api/v1/crates/";
@@ -85,17 +86,9 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         *next = Some(Instant::now() + Duration::from_secs(RELEASE_REQUEST_INTERVAL_SECONDS));
         let mut response = self.http.get(ReleaseHttpRequest { ecosystem, url, headers }).await?;
         if response.status == StatusCode::TOO_MANY_REQUESTS {
-            let retry_after_seconds = retry_after(ecosystem, &response.headers).map_err(|_| {
-                rejected(DependencyInsightsRejection::ReleaseRateLimited {
-                    ecosystem: ecosystem.name().to_owned(),
-                    retry_after_seconds: None,
-                })
-            })?;
-            if let Some(seconds) = retry_after_seconds {
-                let delay =
-                    seconds.clamp(RELEASE_REQUEST_INTERVAL_SECONDS, MAX_RETRY_DELAY_SECONDS);
-                *next = Some(Instant::now() + Duration::from_secs(delay));
-            }
+            let (retry_after_seconds, delay) =
+                release_retry_delay_seconds(ecosystem, &response.headers);
+            *next = Some(Instant::now() + Duration::from_secs(delay));
             return Err(rejected(DependencyInsightsRejection::ReleaseRateLimited {
                 ecosystem: ecosystem.name().to_owned(),
                 retry_after_seconds,
@@ -257,6 +250,21 @@ fn retry_after(ecosystem: Ecosystem, headers: &HeaderMap) -> Result<Option<u64>>
     let deadline = deadline.duration_since(UNIX_EPOCH).map_err(|_| invalid_header())?.as_secs();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| invalid_header())?.as_secs();
     Ok(Some(deadline.saturating_sub(now)))
+}
+
+pub fn release_retry_delay_seconds(
+    ecosystem: Ecosystem,
+    headers: &HeaderMap,
+) -> (Option<u64>, u64) {
+    let retry_after_seconds = match retry_after(ecosystem, headers) {
+        Ok(seconds) => seconds,
+        Err(_) => None,
+    };
+    let seconds = match retry_after_seconds {
+        Some(seconds) => seconds,
+        None => FALLBACK_RETRY_DELAY_SECONDS,
+    };
+    (retry_after_seconds, seconds.clamp(RELEASE_REQUEST_INTERVAL_SECONDS, MAX_RETRY_DELAY_SECONDS))
 }
 
 fn failed(ecosystem: Ecosystem, detail: &str) -> shared_errors::Error {

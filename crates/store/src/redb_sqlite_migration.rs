@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
@@ -40,6 +41,20 @@ const LEGACY_SCHEMA_VERSION: u32 = 11;
 const FINALIZED_CACHE_SCHEMA_VERSION: u32 = 12;
 const GUI_GRANTEE: &str = "gui";
 const MIGRATION_OPERATION: &str = "migrate_legacy_durable_state";
+pub(crate) const LEGACY_ROW_CHANNEL_CAPACITY: usize = 0;
+
+pub(crate) struct LegacyRow {
+    pub(crate) table: &'static str,
+    pub(crate) security: bool,
+    pub(crate) key: String,
+    pub(crate) payload: Vec<u8>,
+}
+
+pub(crate) enum LegacyRowMessage {
+    Row(LegacyRow),
+    Failed(shared_errors::Error),
+    Complete,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LegacyDurableMigration {
@@ -48,7 +63,7 @@ pub enum LegacyDurableMigration {
     AlreadyFinalized,
 }
 
-enum LegacySqlImport {
+pub(crate) enum LegacySqlImport {
     Imported { counts: BTreeMap<String, u64> },
     AlreadyImported,
 }
@@ -105,115 +120,35 @@ pub fn migrate_legacy_durable_state(
         return Ok(LegacyDurableMigration::FinalizedRecovery);
     }
 
-    let app_settings = read_rows(&legacy_write, APP_SETTINGS_TABLE, |_, value| {
-        durable::validate_legacy_app_settings(value)
-    })?;
-    let workspace_sessions = read_rows(&legacy_write, WORKSPACE_SESSION_TABLE, |_, value| {
-        durable::validate_legacy_workspace_session(value)
-    })?;
-    let view_states = read_rows(&legacy_write, WORKTREE_VIEW_STATE_TABLE, |key, value| {
-        view_state::validate_legacy_view_state(key, value)
-    })?;
-    let provider_profiles = read_rows(&legacy_write, PROVIDER_PROFILES_TABLE, |key, value| {
-        crate::provider_profiles::decode_profile(key, value).map(drop)
-    })?;
-    let authorized_repositories =
-        read_rows(&legacy_write, AUTHORIZED_REPOSITORY_TABLE, |key, value| {
-            authorized_repository::decode_grant(key, value).map(drop)
-        })?;
-    let remote_consents =
-        read_rows(&legacy_write, REMOTE_DEPLOYMENT_CONSENT_TABLE, |key, value| {
-            remote_consent::decode_grant(key, value).map(drop)
-        })?;
-    let configurations = read_rows(&legacy_write, REPOSITORY_CONFIGURATION_TABLE, |key, value| {
-        let identity = key
-            .split_once(SCOPE_KEY_SEPARATOR)
-            .map(|(identity, _)| identity)
-            .ok_or_else(|| migration_error("repository configuration key is invalid"))?;
-        repository_configuration::decode(identity, key, value).map(drop)
-    })?;
-    let account_registries = read_rows(&legacy_write, ACCOUNT_REGISTRY_TABLE, |_, value| {
-        account_registry::decode(value).map(drop)
-    })?;
-    let tracker_connections = read_rows(&legacy_write, TRACKER_CONNECTIONS_TABLE, |key, value| {
-        issue_tracker::validate_legacy_tracker_connection(key, value)
-    })?;
-    let tracker_bindings = read_rows(&legacy_write, TRACKER_BINDINGS_TABLE, |key, value| {
-        issue_tracker::validate_legacy_tracker_binding(key, value)
-    })?;
-
-    let groups = [
-        (DURABLE_APP_SETTINGS_TABLE, app_settings),
-        (DURABLE_WORKSPACE_SESSION_TABLE, workspace_sessions),
-        (DURABLE_WORKTREE_VIEW_STATE_TABLE, view_states),
-        (DURABLE_PROVIDER_PROFILES_TABLE, provider_profiles),
-        (DURABLE_REPOSITORY_CONFIGURATION_TABLE, configurations),
-        (DURABLE_ACCOUNT_REGISTRY_TABLE, account_registries),
-        (DURABLE_TRACKER_CONNECTIONS_TABLE, tracker_connections),
-        (DURABLE_TRACKER_BINDINGS_TABLE, tracker_bindings),
-    ];
-    let mut counts = BTreeMap::new();
-    for (table, rows) in &groups {
-        counts.insert((*table).to_owned(), rows.len() as u64);
-    }
-    counts.insert(
-        DURABLE_AUTHORIZED_REPOSITORIES_TABLE.to_owned(),
-        authorized_repositories.len() as u64,
-    );
-    counts.insert(DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE.to_owned(), remote_consents.len() as u64);
-    if counts.len() != LEGACY_DURABLE_TABLE_COUNT {
-        return Err(migration_error("legacy durable table registry is incomplete"));
-    }
-    let counts_json =
-        serde_json::to_string(&counts).map_err(|error| migration_error(&error.to_string()))?;
-
-    let outcome = store.call_blocking(move |connection| {
-        write_transaction(
-            connection,
-            MIGRATION_OPERATION,
-            DURABLE_IMPORT_COMPLETION_TABLE,
-            |connection| {
-                if completion_kind_connection(connection, &source_path)?.is_some() {
-                    return Ok(LegacySqlImport::AlreadyImported);
-                }
-                for (table, rows) in &groups {
-                    for (key, payload) in rows {
-                        durable_records::put_if_absent_or_same(connection, table, key, payload)?;
-                    }
-                }
-                for (key, payload) in &authorized_repositories {
-                    durable_records::security_put_if_absent_or_same(
-                        connection,
-                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                        GUI_GRANTEE,
-                        key,
-                        payload,
-                    )?;
-                }
-                for (key, payload) in &remote_consents {
-                    durable_records::security_put_if_absent_or_same(
-                        connection,
-                        DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
-                        GUI_GRANTEE,
-                        key,
-                        payload,
-                    )?;
-                }
-                diesel::sql_query(format!(
-                    "INSERT INTO {DURABLE_IMPORT_COMPLETION_TABLE} \
-                 (singleton, migration_id, source_path, source_version, imported_counts) \
-                 VALUES (1, ?1, ?2, ?3, ?4)"
-                ))
-                .bind::<Text, _>(LEGACY_DURABLE_MIGRATION_ID)
-                .bind::<Text, _>(&source_path)
-                .bind::<BigInt, _>(i64::from(LEGACY_SCHEMA_VERSION))
-                .bind::<Text, _>(&counts_json)
-                .execute(connection)
-                .map(drop)
-                .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))?;
-                Ok(LegacySqlImport::Imported { counts })
-            },
-        )
+    let (sender, receiver) = sync_channel(LEGACY_ROW_CHANNEL_CAPACITY);
+    let outcome = std::thread::scope(|scope| {
+        let legacy_source = &legacy_write;
+        let producer = scope.spawn(move || {
+            if let Err(error) = stream_legacy_rows(legacy_source, &sender) {
+                sender.send(LegacyRowMessage::Failed(error)).map_err(|_| {
+                    migration_error("SQL import stopped before source streaming completed")
+                })?;
+            } else {
+                sender.send(LegacyRowMessage::Complete).map_err(|_| {
+                    migration_error("SQL import stopped before source streaming completed")
+                })?;
+            }
+            Ok::<(), shared_errors::Error>(())
+        });
+        let imported = store.call_blocking(move |connection| {
+            import_legacy_rows(connection, &source_path, receiver)
+        });
+        let produced = producer
+            .join()
+            .map_err(|_| migration_error("legacy row reader stopped unexpectedly"))?;
+        match imported {
+            Ok(LegacySqlImport::AlreadyImported) => Ok(LegacySqlImport::AlreadyImported),
+            Ok(outcome) => {
+                produced?;
+                Ok(outcome)
+            }
+            Err(error) => Err(error),
+        }
     })?;
     finalize_legacy_store(&legacy_write)?;
     legacy_write.commit().map_err(store_err("commit", META_TABLE.name()))?;
@@ -221,6 +156,167 @@ pub fn migrate_legacy_durable_state(
         LegacySqlImport::Imported { counts } => LegacyDurableMigration::Migrated { counts },
         LegacySqlImport::AlreadyImported => LegacyDurableMigration::FinalizedRecovery,
     })
+}
+
+pub(crate) fn import_legacy_rows(
+    connection: &mut SqliteConnection,
+    source_path: &str,
+    receiver: Receiver<LegacyRowMessage>,
+) -> Result<LegacySqlImport> {
+    write_transaction(
+        connection,
+        MIGRATION_OPERATION,
+        DURABLE_IMPORT_COMPLETION_TABLE,
+        |connection| {
+            if completion_kind_connection(connection, source_path)?.is_some() {
+                return Ok(LegacySqlImport::AlreadyImported);
+            }
+            let mut counts: BTreeMap<String, u64> =
+                durable_table_names().into_iter().map(|table| (table.to_owned(), 0)).collect();
+            if counts.len() != LEGACY_DURABLE_TABLE_COUNT {
+                return Err(migration_error("legacy durable table registry is incomplete"));
+            }
+            loop {
+                let row = match receiver.recv() {
+                    Ok(LegacyRowMessage::Row(row)) => row,
+                    Ok(LegacyRowMessage::Failed(error)) => return Err(error),
+                    Ok(LegacyRowMessage::Complete) => break,
+                    Err(_) => {
+                        return Err(migration_error("legacy row reader stopped unexpectedly"))
+                    }
+                };
+                if row.security {
+                    durable_records::security_put_if_absent_or_same(
+                        connection,
+                        row.table,
+                        GUI_GRANTEE,
+                        &row.key,
+                        &row.payload,
+                    )?;
+                } else {
+                    durable_records::put_if_absent_or_same(
+                        connection,
+                        row.table,
+                        &row.key,
+                        &row.payload,
+                    )?;
+                }
+                let count = counts.get_mut(row.table).ok_or_else(|| {
+                    migration_error("legacy durable table registry is incomplete")
+                })?;
+                *count = count
+                    .checked_add(1)
+                    .ok_or_else(|| migration_error("legacy row count overflow"))?;
+            }
+            let counts_json = serde_json::to_string(&counts)
+                .map_err(|error| migration_error(&error.to_string()))?;
+            diesel::sql_query(format!(
+                "INSERT INTO {DURABLE_IMPORT_COMPLETION_TABLE} \
+                 (singleton, migration_id, source_path, source_version, imported_counts) \
+                 VALUES (1, ?1, ?2, ?3, ?4)"
+            ))
+            .bind::<Text, _>(LEGACY_DURABLE_MIGRATION_ID)
+            .bind::<Text, _>(source_path)
+            .bind::<BigInt, _>(i64::from(LEGACY_SCHEMA_VERSION))
+            .bind::<Text, _>(&counts_json)
+            .execute(connection)
+            .map(drop)
+            .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))?;
+            Ok(LegacySqlImport::Imported { counts })
+        },
+    )
+}
+
+fn stream_legacy_rows(
+    transaction: &WriteTransaction,
+    sender: &SyncSender<LegacyRowMessage>,
+) -> Result<()> {
+    read_rows(
+        transaction,
+        APP_SETTINGS_TABLE,
+        DURABLE_APP_SETTINGS_TABLE,
+        false,
+        |_, value| durable::validate_legacy_app_settings(value),
+        sender,
+    )?;
+    read_rows(
+        transaction,
+        WORKSPACE_SESSION_TABLE,
+        DURABLE_WORKSPACE_SESSION_TABLE,
+        false,
+        |_, value| durable::validate_legacy_workspace_session(value),
+        sender,
+    )?;
+    read_rows(
+        transaction,
+        WORKTREE_VIEW_STATE_TABLE,
+        DURABLE_WORKTREE_VIEW_STATE_TABLE,
+        false,
+        |key, value| view_state::validate_legacy_view_state(key, value),
+        sender,
+    )?;
+    read_rows(
+        transaction,
+        PROVIDER_PROFILES_TABLE,
+        DURABLE_PROVIDER_PROFILES_TABLE,
+        false,
+        |key, value| crate::provider_profiles::decode_profile(key, value).map(drop),
+        sender,
+    )?;
+    read_rows(
+        transaction,
+        AUTHORIZED_REPOSITORY_TABLE,
+        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+        true,
+        |key, value| authorized_repository::decode_grant(key, value).map(drop),
+        sender,
+    )?;
+    read_rows(
+        transaction,
+        REMOTE_DEPLOYMENT_CONSENT_TABLE,
+        DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+        true,
+        |key, value| remote_consent::decode_grant(key, value).map(drop),
+        sender,
+    )?;
+    read_rows(
+        transaction,
+        REPOSITORY_CONFIGURATION_TABLE,
+        DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+        false,
+        |key, value| {
+            let identity = key
+                .split_once(SCOPE_KEY_SEPARATOR)
+                .map(|(identity, _)| identity)
+                .ok_or_else(|| migration_error("repository configuration key is invalid"))?;
+            repository_configuration::decode(identity, key, value).map(drop)
+        },
+        sender,
+    )?;
+    read_rows(
+        transaction,
+        ACCOUNT_REGISTRY_TABLE,
+        DURABLE_ACCOUNT_REGISTRY_TABLE,
+        false,
+        |_, value| account_registry::decode(value).map(drop),
+        sender,
+    )?;
+    read_rows(
+        transaction,
+        TRACKER_CONNECTIONS_TABLE,
+        DURABLE_TRACKER_CONNECTIONS_TABLE,
+        false,
+        |key, value| issue_tracker::validate_legacy_tracker_connection(key, value),
+        sender,
+    )?;
+    read_rows(
+        transaction,
+        TRACKER_BINDINGS_TABLE,
+        DURABLE_TRACKER_BINDINGS_TABLE,
+        false,
+        |key, value| issue_tracker::validate_legacy_tracker_binding(key, value),
+        sender,
+    )
 }
 
 pub fn initialize_fresh_durable_state(store: &SqlStore, source_path: &Path) -> Result<()> {
@@ -410,23 +506,37 @@ fn legacy_table_names() -> [&'static str; LEGACY_DURABLE_TABLE_COUNT + 1] {
     ]
 }
 
-fn read_rows<F>(
+pub(crate) fn read_rows<F>(
     transaction: &WriteTransaction,
     table: TableDefinition<'static, &'static str, &'static [u8]>,
+    destination: &'static str,
+    security: bool,
     validate: F,
-) -> Result<Vec<(String, Vec<u8>)>>
+    sender: &SyncSender<LegacyRowMessage>,
+) -> Result<()>
 where
     F: Fn(&str, &[u8]) -> Result<()>,
 {
     let table_reader =
         transaction.open_table(table).map_err(store_err("open_table", table.name()))?;
-    let mut rows = Vec::new();
     for row in table_reader.iter().map_err(store_err("iter", table.name()))? {
         let (key, value) = row.map_err(store_err("read", table.name()))?;
+        if key.value().len() > durable::DURABLE_RECORD_BUDGET_BYTES
+            || value.value().len() > durable::DURABLE_RECORD_BUDGET_BYTES
+        {
+            return Err(migration_error("legacy row exceeds durable record budget"));
+        }
         validate(key.value(), value.value())?;
-        rows.push((key.value().to_owned(), value.value().to_vec()));
+        sender
+            .send(LegacyRowMessage::Row(LegacyRow {
+                table: destination,
+                security,
+                key: key.value().to_owned(),
+                payload: value.value().to_vec(),
+            }))
+            .map_err(|_| migration_error("SQL import stopped before source streaming completed"))?;
     }
-    Ok(rows)
+    Ok(())
 }
 
 fn migration_error(detail: &str) -> shared_errors::Error {

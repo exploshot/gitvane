@@ -293,31 +293,49 @@ fn stage_file_and_unstage_file_round_trip() {
 }
 
 #[test]
-fn unstage_directory_restores_tracked_children_and_removes_new_children() {
-    let directory = tempfile::tempdir().expect("fixture directory");
+fn unstage_directory_restores_every_staged_entry_without_changing_worktree() {
+    const DIRECTORY: &str = "src";
+    const FIRST: &str = "src/first.txt";
+    const SECOND: &str = "src/nested/second.txt";
+    const DELETED: &str = "src/deleted.txt";
+    const ADDED: &str = "src/new.txt";
+    const NEIGHBOR: &str = "src-extra/neighbor.txt";
+    const ORIGINAL: &str = "original\n";
+    const CHANGED: &str = "changed\n";
+
+    let directory = tempfile::tempdir().expect("temporary repository");
     let repo = Repository::init(directory.path()).expect("repository");
-    write_file(directory.path(), "docs/tracked.txt", "original\n");
-    write_file(directory.path(), "neighbor.txt", "original\n");
-    stage(&repo, "docs/tracked.txt");
-    stage(&repo, "neighbor.txt");
+    for path in [FIRST, SECOND, DELETED, NEIGHBOR] {
+        write_file(directory.path(), path, ORIGINAL);
+        stage(&repo, path);
+    }
     commit_all(&repo, "initial commit", None);
-
-    write_file(directory.path(), "docs/tracked.txt", "changed\n");
-    write_file(directory.path(), "docs/new.txt", "new\n");
-    write_file(directory.path(), "neighbor.txt", "changed\n");
-    stage(&repo, "docs/tracked.txt");
-    stage(&repo, "docs/new.txt");
-    stage(&repo, "neighbor.txt");
-
-    let repo_path = directory.path().to_str().expect("UTF-8 fixture path");
-    git_engine::unstage_file(repo_path, "docs").expect("directory must be unstageable");
-
+    for path in [FIRST, SECOND, NEIGHBOR] {
+        write_file(directory.path(), path, CHANGED);
+        stage(&repo, path);
+    }
+    std::fs::remove_file(directory.path().join(DELETED)).expect("tracked file removable");
     let mut index = repo.index().expect("index");
-    index.read(true).expect("fresh index");
-    assert_eq!(index_file_content(directory.path(), "docs/tracked.txt"), b"original\n");
-    assert!(index.get_path(Path::new("docs/new.txt"), 0).is_none());
-    assert_eq!(index_file_content(directory.path(), "neighbor.txt"), b"changed\n");
-    assert_eq!(std::fs::read(directory.path().join("docs/new.txt")).unwrap(), b"new\n");
+    index.remove_path(Path::new(DELETED)).expect("deletion stageable");
+    index.write().expect("index writable");
+    write_file(directory.path(), ADDED, CHANGED);
+    stage(&repo, ADDED);
+
+    git_engine::unstage_file(directory.path().to_str().expect("UTF-8 path"), DIRECTORY)
+        .expect("directory unstage");
+
+    let index = repo.index().expect("index");
+    let head = repo.head().expect("HEAD").peel_to_commit().expect("commit");
+    let tree = head.tree().expect("tree");
+    for path in [FIRST, SECOND, DELETED] {
+        let expected = tree.get_path(Path::new(path)).expect("tracked path");
+        assert_eq!(index.get_path(Path::new(path), 0).expect("restored entry").id, expected.id());
+    }
+    assert!(index.get_path(Path::new(ADDED), 0).is_none());
+    assert_eq!(index_file_content(directory.path(), NEIGHBOR), CHANGED.as_bytes());
+    assert_eq!(std::fs::read(directory.path().join(FIRST)).expect("worktree"), CHANGED.as_bytes());
+    assert!(!directory.path().join(DELETED).exists());
+    assert_eq!(std::fs::read(directory.path().join(ADDED)).expect("worktree"), CHANGED.as_bytes());
 }
 
 #[test]

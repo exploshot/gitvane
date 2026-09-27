@@ -164,7 +164,12 @@ impl PreviewCache {
                 pending.subscribe()
             } else {
                 if state.pending.len() >= PREVIEW_PENDING_CAPACITY {
-                    return Ok(unavailable(&key, TrackerUnavailableReason::RateLimited));
+                    return Ok(unavailable(
+                        &key,
+                        TrackerUnavailableReason::RateLimited {
+                            retry_after_seconds: super::super::issue_retry_after::MIN_RETRY_SECONDS,
+                        },
+                    ));
                 }
                 let (sender, receiver) = watch::channel(None);
                 state.pending.insert(key.clone(), sender);

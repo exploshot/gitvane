@@ -26,6 +26,13 @@ const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
+const UPSTREAM_FETCH_ADVISORY: &str = "upstream fetch failed";
+
+enum UpstreamSetupOutcome {
+    Skipped,
+    Configured(Option<String>),
+    FetchAdvisory(Failure),
+}
 
 #[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
 pub struct TokenArgs {
@@ -213,13 +220,17 @@ async fn publish(
             )
             .await
         } else {
-            Ok(None)
+            Ok(UpstreamSetupOutcome::Skipped)
         }
     }
     .await;
     let output = Output::new(PUSH_COMMAND, result, views::push(outcome))?;
     let upstream_warning = match upstream_warning {
-        Ok(warning) => warning,
+        Ok(UpstreamSetupOutcome::Skipped) => None,
+        Ok(UpstreamSetupOutcome::Configured(warning)) => warning,
+        Ok(UpstreamSetupOutcome::FetchAdvisory(failure)) => {
+            Some(format!("{UPSTREAM_FETCH_ADVISORY}: {}", failure.message()))
+        }
         Err(failure) => {
             return Ok(output
                 .with_warning(response.warning)
@@ -254,7 +265,7 @@ async fn set_branch_upstream_after_push(
     source_branch: &str,
     destination_branch: &str,
     token: &TokenArgs,
-) -> Result<Option<String>, Failure> {
+) -> Result<UpstreamSetupOutcome, Failure> {
     let tracking_ref = format!("{REMOTE_TRACKING_PREFIX}{remote}/{destination_branch}");
     let refspec = format!("+{LOCAL_BRANCH_PREFIX}{destination_branch}:{tracking_ref}");
     let response = target
@@ -269,7 +280,11 @@ async fn set_branch_upstream_after_push(
             },
             token,
         )
-        .await?;
+        .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(failure) => return Ok(UpstreamSetupOutcome::FetchAdvisory(failure)),
+    };
     let result = target
         .mutate(MutationOperation::SetBranchUpstream {
             request: BranchUpstreamRequest {
@@ -281,7 +296,7 @@ async fn set_branch_upstream_after_push(
     let MutationResult::SetBranchUpstream(()) = result else {
         return Err(result_mismatch(SET_UPSTREAM_COMMAND));
     };
-    Ok(response.warning)
+    Ok(UpstreamSetupOutcome::Configured(response.warning))
 }
 
 async fn delete_remote_branch(

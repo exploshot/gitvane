@@ -43,6 +43,7 @@ const READ_GITIGNORE: &str = "read_gitignore";
 const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
 const GITIGNORE_LINE_BREAK_PATH: &str = "Git ignore patterns cannot contain line breaks";
+const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
 const PATHSPEC_COMMENT_MARKER: char = '#';
 const PATHSPEC_NEGATION_MARKER: char = '!';
 const PATHSPEC_ESCAPE: char = '\\';
@@ -476,6 +477,20 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
     let gitignore = workdir.join(GITIGNORE_FILE);
+    match std::fs::symlink_metadata(&gitignore) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_string() });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(Error::Repo {
+                operation: READ_GITIGNORE,
+                path: Some(gitignore),
+                detail: error.to_string(),
+            });
+        }
+    }
     let existing = match std::fs::read(&gitignore) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -497,7 +512,7 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
     }
     updated.extend_from_slice(&pattern);
     updated.push(NEWLINE);
-    std::fs::write(&gitignore, updated).map_err(|error| Error::Repo {
+    crate::atomic_write::publish(&gitignore, &updated, false).map_err(|error| Error::Repo {
         operation: WRITE_GITIGNORE,
         path: Some(gitignore),
         detail: error.to_string(),
@@ -935,7 +950,7 @@ fn write_partial_workdir(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    std::fs::write(target, content).map_err(snapshot_io)
+    crate::atomic_write::publish(&target, content, false).map_err(snapshot_io)
 }
 
 fn discard_selected_diff(
@@ -965,7 +980,7 @@ fn discard_selected_diff(
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    std::fs::write(target, blob.content()).map_err(snapshot_io)
+    crate::atomic_write::publish(&target, blob.content(), false).map_err(snapshot_io)
 }
 
 fn find_selection(

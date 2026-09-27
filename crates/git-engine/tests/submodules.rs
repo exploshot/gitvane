@@ -1342,6 +1342,26 @@ fn remove_submodule_deletes_worktree_config_entry_and_index_entry() {
     assert_url_key_absent(&fixture, ALPHA_NAME);
 }
 
+#[cfg(unix)]
+#[test]
+fn remove_submodule_publishes_gitmodules_with_rename() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+    let path = fixture.parent_path().join(GITMODULES_FILE);
+    let before = std::fs::metadata(&path).unwrap().ino();
+
+    git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
+
+    assert_ne!(std::fs::metadata(&path).unwrap().ino(), before);
+    assert!(!std::fs::read_to_string(path).unwrap().contains(ALPHA_NAME));
+}
+
 #[cfg(not(unix))]
 #[test]
 fn remove_submodule_refuses_writable_gitmodules_on_non_unix() {

@@ -26,6 +26,7 @@ const OPERATION: &str = "history_purge";
 const BACKUP_PREFIX: &str = "refs/gitvane/purge";
 const MANIFEST_DIR: &str = "gitvane/purges";
 const GIT: &str = "git";
+const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
 const REDACTION: &[u8] = b"***REMOVED***";
 const RANDOM_BYTES: usize = 16;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -1471,7 +1472,7 @@ fn write_manifest(repo: &Repository, manifest: &PurgeManifest) -> Result<(), Err
     let parent = path.parent().ok_or_else(|| refused("manifest directory missing"))?;
     fs::create_dir_all(parent).map_err(|error| refused(error.to_string()))?;
     let bytes = serde_json::to_vec(manifest).map_err(|error| refused(error.to_string()))?;
-    fs::write(path, bytes).map_err(|error| refused(error.to_string()))
+    crate::atomic_write::publish(&path, &bytes, true).map_err(|error| refused(error.to_string()))
 }
 
 fn read_manifest(repo: &Repository, id: &str) -> Result<PurgeManifest, Error> {
@@ -1561,6 +1562,14 @@ fn refresh_worktree_indexes(repo: &Repository) -> Result<(), Error> {
 
 fn preflight_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), Error> {
     let workdir = repo.workdir().ok_or_else(|| refused("gitignore requires a worktree"))?;
+    match fs::symlink_metadata(workdir.join(".gitignore")) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_owned() });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(refused(error.to_string())),
+    }
     for matcher in &request.paths {
         if let PathMatcher::Exact { path } = matcher {
             gitignore_pattern(path)?;
@@ -1573,28 +1582,33 @@ fn preflight_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), 
 fn append_gitignore(repo: &Repository, request: &PurgeRequest) -> Result<(), Error> {
     let workdir = repo.workdir().ok_or_else(|| refused("gitignore requires a worktree"))?;
     let ignore_path = workdir.join(".gitignore");
-    let needs_separator = match fs::read(&ignore_path) {
-        Ok(bytes) => !bytes.is_empty() && bytes.last() != Some(&b'\n'),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+    match fs::symlink_metadata(&ignore_path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_owned() });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(refused(error.to_string())),
     };
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ignore_path)
-        .map_err(|error| refused(error.to_string()))?;
+    let mut bytes = match fs::read(&ignore_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(refused(error.to_string())),
+    };
+    let needs_separator = !bytes.is_empty() && bytes.last() != Some(&b'\n');
     if needs_separator
         && request.paths.iter().any(|matcher| matches!(matcher, PathMatcher::Exact { .. }))
     {
-        file.write_all(b"\n").map_err(|error| refused(error.to_string()))?;
+        bytes.push(b'\n');
     }
     for matcher in &request.paths {
         if let PathMatcher::Exact { path } = matcher {
             let text = gitignore_pattern(path)?;
-            writeln!(file, "/{text}").map_err(|error| refused(error.to_string()))?;
+            writeln!(bytes, "/{text}").map_err(|error| refused(error.to_string()))?;
         }
     }
-    Ok(())
+    crate::atomic_write::publish(&ignore_path, &bytes, false)
+        .map_err(|error| refused(error.to_string()))
 }
 
 fn gitignore_pattern(path: &[u8]) -> Result<String, Error> {

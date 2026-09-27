@@ -1,4 +1,5 @@
 mod anchor_source;
+mod atomic_write;
 mod branch_integration;
 mod branch_rename;
 mod branch_upstream;

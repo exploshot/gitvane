@@ -1,6 +1,5 @@
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -118,12 +117,7 @@ fn write_session(repo: &Repository, request: &BranchIntegrationRequest) -> Resul
     let bytes =
         serde_json::to_vec(&SessionMarker { version: SESSION_VERSION, request: request.clone() })
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(session_path(repo))
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    file.write_all(&bytes)
+    crate::atomic_write::publish(&session_path(repo), &bytes, true)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 

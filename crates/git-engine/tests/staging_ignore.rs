@@ -1,6 +1,7 @@
 use crate::common;
 
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use common::scratch_repo_path;
@@ -71,6 +72,35 @@ fn ignored(scratch: &Scratch, path: &str) -> bool {
         .expect("repository must be reopenable")
         .is_path_ignored(Path::new(path))
         .expect("ignore rules must be evaluable")
+}
+
+#[test]
+fn ignore_file_refuses_symlink_without_touching_external_target() {
+    let scratch = scratch("ignore-symlink");
+    let external = tempfile::tempdir().unwrap();
+    let outside = external.path().join("ignore-target");
+    std::fs::write(&outside, b"external\n").unwrap();
+    symlink(&outside, scratch.path.join(GITIGNORE)).unwrap();
+    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), b"content").unwrap();
+
+    let result = git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH);
+    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+    assert_eq!(std::fs::read(&outside).unwrap(), b"external\n");
+    assert!(std::fs::symlink_metadata(scratch.path.join(GITIGNORE)).unwrap().is_symlink());
+}
+
+#[test]
+fn ignore_file_replaces_the_inode_when_adding_a_rule() {
+    let scratch = scratch("ignore-publication");
+    let ignore_path = scratch.path.join(GITIGNORE);
+    std::fs::write(&ignore_path, b"existing\n").unwrap();
+    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), b"content").unwrap();
+    let before = std::fs::metadata(&ignore_path).unwrap().ino();
+
+    git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH).unwrap();
+
+    assert_ne!(std::fs::metadata(&ignore_path).unwrap().ino(), before);
+    assert_eq!(std::fs::read(ignore_path).unwrap(), b"existing\n/a\\[1\\].txt\n");
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use std::{fs, path::Path, process::Command};
+use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
 use git2::{ObjectType, Repository};
 
@@ -1138,4 +1138,35 @@ fn appended_ignore_rule_starts_on_a_new_line() {
         .status()
         .unwrap();
     assert!(ignored.success());
+}
+
+#[test]
+fn purge_refuses_gitignore_symlink_before_changing_refs() {
+    let directory = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", ".env"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let head = git(path, &["rev-parse", "HEAD"]);
+    let target = external.path().join("ignore-target");
+    fs::write(&target, b"external\n").unwrap();
+    symlink(&target, path.join(".gitignore")).unwrap();
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: true,
+    };
+
+    let result = purge_history(path, &request);
+
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_eq!(fs::read(target).unwrap(), b"external\n");
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), head);
 }

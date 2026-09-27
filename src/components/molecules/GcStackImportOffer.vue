@@ -29,6 +29,13 @@ const importError = computed(() => {
 const membershipChoices = computed<readonly StackMembershipChoice[]>(
   () => detection.value.kind === 'importable' ? detection.value.preview.membershipChoices : [],
 )
+const membershipBranchCount = computed(() => new Set(membershipChoices.value.map((choice) => choice.branchName)).size)
+
+function alreadyImported(stackId: string, branchName: string): boolean {
+  return state.value?.stacks.some((stack) => stack.id === stackId && stack.nodes.some((node) => node.branchName === branchName)) === true
+    && !membershipChoices.value.some((choice) => choice.importedStackId === stackId && choice.branchName === branchName)
+}
+
 const keepByChoice = ref<Record<string, StackMembershipKeep>>({})
 
 function choiceKey(choice: StackMembershipChoice): string {
@@ -111,6 +118,7 @@ function dismissHandoff(): void {
         <ul class="flex flex-col gap-gc-4">
           <li v-for="node in orderStackNodes(stack)" :key="node.branchName" :data-stack-import-node="node.branchName" class="text-gc-12 text-tx2">
             <span class="font-mono">{{ node.branchName }}</span>
+            <span v-if="alreadyImported(stack.id, node.branchName)" :data-stack-import-retained="node.branchName">{{ STACK_COPY.importPreviewAlreadyImported }}</span>
             <p v-for="edge in stack.edges.filter((entry) => entry.childBranch === node.branchName)" :key="edge.parentBranch" :data-stack-import-parent="edge.parentBranch">
               {{ STACK_COPY.importParent(edge.parentBranch, edge.primary) }}
             </p>
@@ -155,7 +163,7 @@ function dismissHandoff(): void {
       </p>
 
       <template v-if="detection.preview.membershipChoices.length > 0">
-        <p data-stack-import-membership-note class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewMembershipChoice }}</p>
+        <p data-stack-import-membership-note class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewMembershipChoice(membershipBranchCount) }}</p>
         <ul class="flex flex-col gap-gc-8">
           <li
             v-for="choice in detection.preview.membershipChoices" :key="choiceKey(choice)"

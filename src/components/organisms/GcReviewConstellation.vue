@@ -789,6 +789,15 @@ defineExpose({
         :selected-stack-id="selectedStackId"
         @select="chooseStack"
       />
+      <GcReviewCanvasMinimap
+        v-if="minimapVisible && !busy"
+        class="review-canvas-minimap-slot"
+        :nodes="minimapNodes"
+        :content-width="layout.width"
+        :content-height="layout.height"
+        :visible-rect="viewport.visibleRect.value"
+        @center="centerFromMinimap"
+      />
     </aside>
     <section
       ref="canvasRef"
@@ -858,7 +867,9 @@ defineExpose({
               :key="overview.priority"
               class="review-canvas-overview"
               :d="overview.path"
-              :fill="`var(--gc-review-${overview.priority})`"
+              fill="var(--gc-review-node-bg)"
+              :stroke="`var(--gc-review-${overview.priority})`"
+              stroke-width="var(--gc-size-2)"
             />
             <defs>
               <marker
@@ -913,7 +924,6 @@ defineExpose({
               type="button"
               class="review-canvas-tile"
               :data-review-canvas-file="placed.card.kind === 'file' ? placed.card.file.id : undefined"
-              :class="`review-canvas-tile-${priorityByNodeId.get(placed.node.id)}`"
               :title="compactTitle(placed.card)"
               :aria-label="compactTitle(placed.card)"
               @click="activateCompactCard(placed.card)"
@@ -1063,15 +1073,6 @@ defineExpose({
               />
             </button>
           </div>
-          <GcReviewCanvasMinimap
-            v-if="minimapVisible"
-            class="review-canvas-minimap-slot"
-            :nodes="minimapNodes"
-            :content-width="layout.width"
-            :content-height="layout.height"
-            :visible-rect="viewport.visibleRect.value"
-            @center="centerFromMinimap"
-          />
           <p
             class="review-constellation-step"
             data-review-canvas-pill
@@ -1164,7 +1165,7 @@ defineExpose({
 }
 .review-canvas-zoom button:hover { background: var(--gc-elev2); color: var(--gc-tx); }
 .review-canvas-zoom button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
-.review-canvas-minimap-slot { pointer-events: auto; }
+.review-canvas-minimap-slot { align-self: center; flex: none; margin-top: auto; }
 .review-constellation-error {
   display: flex;
   align-items: center;
@@ -1273,9 +1274,9 @@ defineExpose({
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border: var(--gc-size-2) solid var(--gc-review-skim);
-  border-radius: var(--gc-review-node-radius);
-  background: var(--gc-review-node-bg);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   padding: var(--gc-size-8);
   color: var(--gc-tx);
   text-align: left;
@@ -1283,8 +1284,6 @@ defineExpose({
   white-space: nowrap;
   cursor: pointer;
 }
-.review-canvas-tile-primary { border-color: var(--gc-review-primary); }
-.review-canvas-tile-secondary { border-color: var(--gc-review-secondary); }
 .review-constellation-file {
   display: grid;
   width: 100%;

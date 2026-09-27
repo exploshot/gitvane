@@ -111,6 +111,43 @@ describe('branch integration recovery', () => {
 })
 
 describe('branch integration copy', () => {
+  it.each([
+    { operation: 'rebase', label: 'Original commits before rebase' },
+    { operation: 'merge', label: 'Integrated commits' },
+    { operation: 'fastForward', label: 'Integrated commits' },
+  ] as const)('NGG-928 labels the original commit identities after $operation', async ({ operation, label }) => {
+    const resultOid = 'c'.repeat(40)
+    const branchRef = operation === 'rebase' ? source.fullName : main.fullName
+    const previousOid = operation === 'rebase' ? feature : base
+    commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
+      sourceRef: source.fullName, sourceOid: feature, candidates: [candidate(true)],
+    } })
+    commands.integrateBranches.mockResolvedValue({ status: 'ok', data: {
+      kind: 'applied', operation, branchRef, previousOid, resultOid,
+      movedCommits: 2, movedCommitIds: [feature, base], undoRef: `${branchRef}@{1}`,
+    } })
+    const integration = useBranchIntegrationStore()
+    const dialog = mountDialog()
+    await integration.choose(source, main.fullName, operation)
+    await integration.run(operation)
+    await flushPromises()
+
+    const list = dialog.get('[data-integration-moved-commits]')
+    const rows = list.findAll('li')
+    expect(rows).toHaveLength(2)
+    expect(rows.map(row => row.text())).toEqual([feature, base])
+    const heading = dialog.get('[data-integration-commit-list-label]')
+    expect(heading.text()).toBe(label)
+    expect(list.attributes('aria-labelledby')).toBe(heading.attributes('id'))
+    if (operation === 'rebase') {
+      expect(dialog.get('[data-integration-result]').text()).toBe('Rebase completed on feature; 2 commits replayed.')
+    }
+
+    await dialog.get('[data-integration-undo-action]').trigger('click')
+    await flushPromises()
+    expect(commands.undoBranchIntegration).toHaveBeenCalledWith('/repo', branchRef, resultOid, previousOid)
+  })
+
   it.each([true, false])('rejects unavailable fast-forward with branch-specific error copy when showMenu is %s', async showMenu => {
     const integration = useBranchIntegrationStore()
     const dialog = mountDialog()

@@ -76,9 +76,12 @@ async function closeOverlays() {
   }
 }
 async function returnToGraphSurface() {
-  const graph = await browser.$('[data-repository-surface="graph"]')
-  if (!(await graph.isExisting())) return
-  if (await graph.getAttribute('aria-pressed') !== 'true') await graph.click()
+  const needsSelection = await browser.execute(() => {
+    const graph = document.querySelector('[data-repository-surface="graph"]')
+    return graph === null ? null : graph.getAttribute('aria-pressed') !== 'true'
+  })
+  if (needsSelection === null) return
+  if (needsSelection) await browser.$('[data-repository-surface="graph"]').click()
   await browser.$('[data-ui="repo.history"]').waitForDisplayed()
 }
 async function command(kind) {
@@ -110,9 +113,14 @@ async function choosePullPolicy(policy) {
   await submit.waitForEnabled()
   await submit.click()
 }
+async function elementText(selector) {
+  return browser.execute((query) => {
+    const element = document.querySelector(query)
+    return element === null ? null : element.textContent
+  }, selector)
+}
 async function commandAlertText() {
-  const alert = await browser.$('.command-panel [role="alert"]')
-  return await alert.isExisting() ? await alert.getText() : null
+  return elementText('.command-panel [role="alert"]')
 }
 async function waitForCommandOutcome(condition, staleAlert) {
   await browser.waitUntil(async () => {
@@ -123,8 +131,8 @@ async function waitForCommandOutcome(condition, staleAlert) {
 }
 async function waitForCommandStatus(expected, staleAlert) {
   await waitForCommandOutcome(async () => {
-    const status = await browser.$('.command-panel [role="status"]')
-    return await status.isExisting() && (await status.getText()).includes(expected)
+    const status = await elementText('.command-panel [role="status"]')
+    return status !== null && status.includes(expected)
   }, staleAlert)
 }
 async function describeRegion(selector) {
@@ -210,10 +218,10 @@ async function abortRetainedRebases() {
   if (await close.isExisting()) await close.click()
 }
 async function branchMenuAlertText() {
-  const alerts = await browser.$$(BRANCH_ALERTS)
-  const texts = []
-  for (const alert of alerts) texts.push(await alert.getText())
-  return texts.length === 0 ? null : texts.join(' | ')
+  return browser.execute((query) => {
+    const texts = Array.from(document.querySelectorAll(query), (alert) => alert.textContent)
+    return texts.length === 0 ? null : texts.join(' | ')
+  }, BRANCH_ALERTS)
 }
 async function checkoutThroughSwitcher(branchName) {
   const trigger = await browser.$('[data-ui="branch.switch"]')
@@ -226,7 +234,10 @@ async function checkoutThroughSwitcher(branchName) {
   await browser.waitUntil(async () => {
     const alert = await branchMenuAlertText()
     if (alert !== null && alert !== staleAlert) throw new Error(`branch checkout refused: ${alert}`)
-    return !(await browser.$(BRANCH_MENU).isExisting()) && (await trigger.getText()).includes(branchName)
+    return browser.execute((menuQuery, expected) => {
+      const trigger = document.querySelector('[data-ui="branch.switch"]')
+      return document.querySelector(menuQuery) === null && trigger !== null && trigger.textContent.includes(expected)
+    }, BRANCH_MENU, branchName)
   })
   await trigger.waitForEnabled()
 }
@@ -284,8 +295,8 @@ async function worktreePaths() {
 }
 
 async function refuseOnCloneStartError() {
-  const refusal = await browser.$('[data-ui="clone-modal.local-start-error"]')
-  if (await refusal.isExisting()) throw new Error(`local clone start refused: ${await refusal.getText()}`)
+  const refusal = await elementText('[data-ui="clone-modal.local-start-error"]')
+  if (refusal !== null) throw new Error(`local clone start refused: ${refusal}`)
 }
 
 async function acceptCloneConsent() {

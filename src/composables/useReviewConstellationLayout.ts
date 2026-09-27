@@ -1,5 +1,3 @@
-import { computed } from 'vue'
-import type { ComputedRef } from 'vue'
 
 import {
   REVIEW_CANVAS_ARROW_GAP_PX,
@@ -656,34 +654,4 @@ export function buildReviewConstellation(
   })).filter((relation) => relation.fromId !== relation.toId)
 
   return { nodes: aggregated.nodes, cards, steps, fileNodeIds: [...new Set(fileNodeIds)], relations, droppedRelationCount, overflowRelationCount }
-}
-
-export interface ReviewConstellationView {
-  constellation: ComputedRef<ReviewConstellation>
-  layout: ComputedRef<ReviewCanvasLayout>
-}
-
-export function useReviewConstellationLayout(
-  analysis: () => ReviewAnalysis | null,
-  visibleFiles: () => readonly ReviewFile[],
-  visibleSections: () => ReadonlyMap<string, readonly ReviewSection[]>,
-  foldGroups: () => readonly ReviewFoldGroup[],
-  selectedStackId: () => string | null,
-  nodeSizes: () => ReviewCanvasNodeSizes = () => NO_NODE_SIZE_OVERRIDES,
-  layoutMode: () => 'tree' | 'source' = () => 'tree',
-): ReviewConstellationView {
-  const constellation = computed(() => buildReviewConstellation(
-    analysis(),
-    visibleFiles(),
-    visibleSections(),
-    foldGroups(),
-    selectedStackId(),
-    nodeSizes(),
-  ))
-  return {
-    constellation,
-    layout: computed(() => layoutMode() === 'source'
-      ? computeReviewSourceLayout(constellation.value.nodes)
-      : computeReviewCanvasLayout(constellation.value.nodes, constellation.value.relations)),
-  }
 }

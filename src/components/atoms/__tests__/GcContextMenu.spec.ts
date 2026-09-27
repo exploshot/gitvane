@@ -148,6 +148,25 @@ describe('GcContextMenu', () => {
     expect(wrapper.emitted('close')).toEqual([[]])
   })
 
+  it.each(['width', 'height'] as const)('closes when scrolling changes the anchor %s', async (dimension) => {
+    const wrapper = mountMenu()
+    const invoker = await open(wrapper)
+    if (!(invoker instanceof HTMLElement)) throw new Error('invoker is not an element')
+    const rect = invoker.getBoundingClientRect()
+    const delta = CONTEXT_MENU_GEOMETRY.viewportMargin
+    const changed = new DOMRect(
+      rect.left,
+      rect.top,
+      rect.width + (dimension === 'width' ? delta : 0),
+      rect.height + (dimension === 'height' ? delta : 0),
+    )
+    vi.spyOn(invoker, 'getBoundingClientRect').mockReturnValue(changed)
+    document.body.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(wrapper.find('[data-ui="context-menu"]').exists()).toBe(false)
+    expect(wrapper.emitted('close')).toEqual([[]])
+  })
+
   it('closes when scrolling finds the anchor detached', async () => {
     const wrapper = mountMenu()
     const invoker = await open(wrapper)

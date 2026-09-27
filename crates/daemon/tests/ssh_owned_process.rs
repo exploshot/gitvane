@@ -157,6 +157,13 @@ const LABEL: &str = "Composed repository";
 const ARTIFACT: &[u8] = b"unrelated immutable artifact";
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
+fn fixture_ssh(root: &Path) -> PathBuf {
+    let destination = root.join("ssh-shim");
+    fs::copy(SSH_SHIM, &destination).unwrap();
+    fs::set_permissions(&destination, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    destination
+}
+
 struct Fixture {
     _temporary: tempfile::TempDir,
     root: PathBuf,
@@ -221,7 +228,7 @@ impl Fixture {
         fs::write(self.root.join("shim-home"), self.root.join("home").to_str().unwrap()).unwrap();
         SshDaemonLauncher::start(
             SshLauncherConfig {
-                ssh_binary: PathBuf::from(SSH_SHIM),
+                ssh_binary: fixture_ssh(&self.root),
                 known_hosts: hosts,
                 host: "fixture.example.test".to_owned(),
                 user: Some("fixture-user".to_owned()),
@@ -404,7 +411,7 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     )
     .unwrap();
     let config = SshStagingConfig {
-        ssh_binary: PathBuf::from(SSH_SHIM),
+        ssh_binary: fixture_ssh(&fixture.root),
         known_hosts: hosts,
         intent,
         pinned_host: None,
@@ -522,7 +529,7 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     )
     .unwrap();
     let config = SshStagingConfig {
-        ssh_binary: PathBuf::from(SSH_SHIM),
+        ssh_binary: fixture_ssh(&root),
         known_hosts: hosts,
         intent: intent.clone(),
         pinned_host: None,
@@ -782,7 +789,7 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     )
     .unwrap();
     let config = SshConnectConfig {
-        ssh_binary: PathBuf::from(SSH_SHIM),
+        ssh_binary: fixture_ssh(&root),
         known_hosts: hosts,
         artifacts: vec![Arc::clone(&artifact)],
         client_version: ProtocolText::try_from("native-coordinator-test".to_owned()).unwrap(),

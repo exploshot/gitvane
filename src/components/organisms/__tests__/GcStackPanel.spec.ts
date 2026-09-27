@@ -1730,6 +1730,43 @@ describe('stack QA regressions', () => {
     expect(mockCommands.previewStackRestack).toHaveBeenCalledTimes(1)
   })
 
+  it.each([false, true])('NGG-909 excludes replayed descendants after skip (carried owner: %s)', async (carriedOwner) => {
+    const operation = stackOperationFixture()
+    expect(operation.steps.length).toBeGreaterThan(0)
+    const root = operation.steps.find((step) => step.branchName === 'feature/b')
+    if (root === undefined || root.action.kind !== 'refUpdate') throw new Error('Missing root ref update')
+    const skipped = {
+      ...root, ordinal: operation.steps.length, state: 'skipped' as const, resolution: null,
+      action: { ...root.action, newOid: root.action.expectedOid },
+    }
+    if (carriedOwner) {
+      operation.steps.push(skipped, {
+        ...root, ordinal: skipped.ordinal + 1, resolution: null,
+        action: { ...root.action, expectedOid: root.action.newOid, newOid: root.action.expectedOid },
+      })
+    } else {
+      operation.steps = operation.steps.filter((step) => step !== root)
+      operation.steps.push(skipped)
+    }
+    const paused = pausedStackOperationFixture([stackPause('feature/b', { blockedDescendants: ['feature/join', 'feature/d'] })])
+    const { wrapper } = await appliedRestack(paused)
+    mockCommands.skipStackRestackNode.mockResolvedValue(ok(operation))
+    await wrapper.get('[data-stack-skip]').trigger('click')
+    await flushPromises()
+
+    const rows = stackRows(wrapper)
+    expect(rows.length).toBe(diamondStackFixture().nodes.length)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-stack-skipped]').map((row) => row.attributes('data-stack-skipped')))
+      .toEqual(['feature/b'])
+    const replayed = rows.find((row) => row.props('branchName') === 'feature/join')
+    if (replayed === undefined) throw new Error('Missing replayed descendant row')
+    expect(replayed.props('resolutionTier')).toBe('structural')
+    expect(wrapper.get('[data-stack-operation-state="completed"]').text())
+      .toBe(STACK_COPY.completedWithSkipped('feature/b', 0))
+    expect(wrapper.get('[data-stack-build-preview]').text()).toBe(STACK_COPY.retrySkipped)
+  })
+
   it('NGG-912 names saved branches even after the stack has disappeared', async () => {
     const operation = stackOperationFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([]))

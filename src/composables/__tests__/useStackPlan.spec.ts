@@ -25,6 +25,7 @@ import {
   orderStackNodes,
   resolutionDetailForBranch,
   resolutionTierForBranch,
+  skippedStackBranches,
   stackPreviewHasConflicts,
   stackPreviewMovingRefCount,
   stackRefToBranchName,
@@ -628,5 +629,31 @@ describe('foreignDetectionDigest', () => {
     expect(foreignDetectionDigest({ kind: 'nothingImportable', tool: GRAPHITE_TOOL, snapshot: preview.snapshot })).toBe(preview.snapshot.digest)
     expect(foreignDetectionDigest({ kind: 'none' })).toBeNull()
     expect(foreignDetectionDigest({ kind: 'busy', tool: GRAPHITE_TOOL, detail: 'rebase in progress' })).toBeNull()
+  })
+})
+
+
+describe('skippedStackBranches', () => {
+  it.each(['applied', 'pending', 'rolledBack'] as const)('uses the final applied tip after a descendant restore (%s)', (restoreState) => {
+    const operation = stackOperationFixture()
+    expect(operation.steps.length).toBeGreaterThan(0)
+    const root = operation.steps.find((step) => step.branchName === 'feature/b')
+    const descendant = operation.steps.find((step) => step.branchName === 'feature/join')
+    if (root === undefined || root.action.kind !== 'refUpdate' || descendant === undefined || descendant.action.kind !== 'refUpdate') {
+      throw new Error('Missing root and descendant ref updates')
+    }
+    root.state = 'skipped'
+    root.action.newOid = root.action.expectedOid
+    operation.steps.push({
+      ...descendant, ordinal: operation.steps.length, state: restoreState, resolution: null, resolutionDetail: null,
+      action: { ...descendant.action, expectedOid: descendant.action.newOid, newOid: descendant.action.expectedOid },
+    })
+    operation.steps.reverse()
+    const stack = diamondStackFixture()
+    expect(stack.edges.length).toBeGreaterThan(0)
+    const result = skippedStackBranches(operation, stack)
+    expect(result.roots).toEqual(['feature/b'])
+    expect([...result.branches]).toEqual(restoreState === 'applied'
+      ? ['feature/b', 'feature/join', 'feature/d'] : ['feature/b'])
   })
 })

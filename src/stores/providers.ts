@@ -75,15 +75,21 @@ export const useProvidersStore = defineStore('providers', {
     },
     async connect(request: ProviderConnectRequest): Promise<boolean> {
       if (this.connecting || this.signingIn) return false
+      const generation = ++this.accountLoadGeneration
+      this.accountsLoading = false
       this.connecting = true
       this.error = null
       try {
         const result = await commands.connectProvider(request)
+        if (generation !== this.accountLoadGeneration) return false
         if (result.status === 'error') { this.error = result.error.message; return false }
         this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== result.data.connectionId)
         this.accounts = [...this.accounts.filter((account) => account.connectionId !== result.data.connectionId), result.data]
         return true
-      } catch { this.error = PROVIDER_COPY.connectFailed; return false }
+      } catch {
+        if (generation === this.accountLoadGeneration) this.error = PROVIDER_COPY.connectFailed
+        return false
+      }
       finally { this.connecting = false }
     },
     async loadOAuthAvailability(): Promise<void> {
@@ -183,19 +189,27 @@ export const useProvidersStore = defineStore('providers', {
       }
     },
     async disconnect(connectionId: string): Promise<void> {
+      let generation = ++this.accountLoadGeneration
+      this.accountsLoading = false
       this.busy = true
       try {
         const result = await commands.disconnectProvider(connectionId)
+        if (generation !== this.accountLoadGeneration) return
         if (result.status === 'error') {
-          await this.loadAccounts()
-          this.error = result.error.message
+          const reloading = this.loadAccounts()
+          generation = this.accountLoadGeneration
+          await reloading
+          if (generation === this.accountLoadGeneration) this.error = result.error.message
           return
         }
         this.accounts = this.accounts.filter((account) => account.connectionId !== connectionId)
         this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== connectionId)
       } catch (reason: unknown) {
-        await this.loadAccounts()
-        this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+        if (generation !== this.accountLoadGeneration) return
+        const reloading = this.loadAccounts()
+        generation = this.accountLoadGeneration
+        await reloading
+        if (generation === this.accountLoadGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
       }
       finally { this.busy = false }
     },

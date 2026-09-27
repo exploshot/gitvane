@@ -11,6 +11,8 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
+const connectRequest = { kind: 'gitHub', deployment: 'cloud', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com',
+  token: 'fixture-token-not-a-live-secret', tokenKind: 'personalAccess', proxy: null, trustedRootPem: null } as const
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -77,11 +79,54 @@ describe('provider accounts', () => {
   it('connects an account through IPC and never stores access tokens in Pinia', async () => {
     const store = useProvidersStore()
     commands.connectProvider.mockResolvedValue({ status: 'ok', data: account })
-    const token = 'fixture-token-not-a-live-secret'
-    expect(await store.connect({ kind: 'gitHub', deployment: 'cloud', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com',
-      token, tokenKind: 'personalAccess', proxy: null, trustedRootPem: null })).toBe(true)
+    expect(await store.connect(connectRequest)).toBe(true)
     expect(commands.connectProvider).toHaveBeenCalledTimes(1)
     expect(store.accounts).toHaveLength(1)
-    expect(JSON.stringify(store.$state)).not.toContain(token)
+    expect(JSON.stringify(store.$state)).not.toContain(connectRequest.token)
+  })
+
+  it('discards a connect result that arrives after disconnect', async () => {
+    const store = useProvidersStore()
+    let resolveConnect!: (value: unknown) => void
+    commands.connectProvider.mockImplementationOnce(() => new Promise(resolve => { resolveConnect = resolve }))
+    commands.disconnectProvider.mockResolvedValueOnce({ status: 'ok', data: null })
+
+    const connecting = store.connect(connectRequest)
+    await store.disconnect(account.connectionId)
+    resolveConnect({ status: 'ok', data: account })
+
+    expect(await connecting).toBe(false)
+    expect(store.accounts).toEqual([])
+    expect(store.unavailable).toEqual([])
+  })
+
+  it('discards a disconnect result that arrives after a newer connect', async () => {
+    const store = useProvidersStore()
+    store.accounts = [account]
+    let resolveDisconnect!: (value: unknown) => void
+    commands.disconnectProvider.mockImplementationOnce(() => new Promise(resolve => { resolveDisconnect = resolve }))
+    commands.connectProvider.mockResolvedValueOnce({ status: 'ok', data: account })
+
+    const disconnecting = store.disconnect(account.connectionId)
+    expect(await store.connect(connectRequest)).toBe(true)
+    resolveDisconnect({ status: 'ok', data: null })
+    await disconnecting
+
+    expect(store.accounts).toEqual([account])
+  })
+
+  it('discards an account load that arrives after disconnect', async () => {
+    const store = useProvidersStore()
+    let resolveLoad!: (value: unknown) => void
+    commands.listProviderAccounts.mockImplementationOnce(() => new Promise(resolve => { resolveLoad = resolve }))
+    commands.disconnectProvider.mockResolvedValueOnce({ status: 'ok', data: null })
+
+    const loading = store.loadAccounts()
+    await store.disconnect(account.connectionId)
+    resolveLoad({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+    await loading
+
+    expect(store.accounts).toEqual([])
+    expect(store.accountsLoading).toBe(false)
   })
 })

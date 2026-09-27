@@ -1,7 +1,7 @@
 use crate::common;
 
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{symlink, MetadataExt};
+use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use common::scratch_repo_path;
@@ -101,6 +101,22 @@ fn ignore_file_replaces_the_inode_when_adding_a_rule() {
 
     assert_ne!(std::fs::metadata(&ignore_path).unwrap().ino(), before);
     assert_eq!(std::fs::read(ignore_path).unwrap(), b"existing\n/a\\[1\\].txt\n");
+}
+
+#[test]
+fn ignore_file_refuses_read_only_gitignore_without_replacing_it() {
+    let scratch = scratch("ignore-read-only");
+    let ignore_path = scratch.path.join(GITIGNORE);
+    std::fs::write(&ignore_path, b"existing\n").expect("seed ignore file");
+    std::fs::set_permissions(&ignore_path, std::fs::Permissions::from_mode(0o444))
+        .expect("make ignore file read only");
+    let original_inode = std::fs::metadata(&ignore_path).expect("ignore metadata").ino();
+
+    let result = git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH);
+
+    assert!(matches!(result, Err(shared_errors::Error::Repo { operation: "write_gitignore", .. })));
+    assert_eq!(std::fs::read(&ignore_path).expect("ignore file"), b"existing\n");
+    assert_eq!(std::fs::metadata(&ignore_path).expect("ignore metadata").ino(), original_inode);
 }
 
 #[test]

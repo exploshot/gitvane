@@ -1,6 +1,6 @@
 use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
-use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -147,22 +147,33 @@ pub fn unstage_paths_with_retry(
             let tree = commit.tree().map_err(|err| staging_err("head_tree", err))?;
             original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
         }
+        let mut matched_paths = BTreeSet::new();
         for path in paths {
             validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
-            if original.get_path(&relative, 0).is_none()
-                && !INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some())
-            {
+            let mut directory_prefix = relative.as_os_str().as_bytes().to_vec();
+            directory_prefix.push(PATHSPEC_DIRECTORY_MARKER as u8);
+            let matches: Vec<Vec<u8>> = original
+                .iter()
+                .chain(index.iter())
+                .filter(|entry| {
+                    entry.path.as_slice() == relative.as_os_str().as_bytes()
+                        || entry.path.starts_with(&directory_prefix)
+                })
+                .map(|entry| entry.path)
+                .collect();
+            if matches.is_empty() {
                 return Err(Error::StagePathspecUnmatched { path: path.clone() });
             }
+            matched_paths.extend(matches);
         }
-        for path in paths {
-            let relative = crate::validation::validated_path(path)?;
-            let original_entry = original.get_path(&relative, 0);
+        for path in matched_paths {
+            let relative = Path::new(OsStr::from_bytes(&path));
+            let original_entry = original.get_path(relative, 0);
             match original_entry {
                 Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
                 None => {
-                    index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?
+                    index.remove_path(relative).map_err(|err| staging_err("remove_path", err))?
                 }
             }
         }

@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 #[cfg(unix)]
 const NEW_FILE_MODE: u32 = 0o666;
@@ -20,7 +20,10 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
         Ok(_) if create_new => {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination exists"));
         }
-        Ok(metadata) => Some(metadata.permissions()),
+        Ok(metadata) => {
+            ensure_writable(path, &metadata)?;
+            Some(metadata.permissions())
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
@@ -44,7 +47,7 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
         Ok(_) if create_new => {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "destination exists"));
         }
-        Ok(_) => {}
+        Ok(metadata) => ensure_writable(path, &metadata)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
@@ -55,5 +58,16 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
     }
     #[cfg(unix)]
     fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+fn ensure_writable(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
+    if metadata.permissions().readonly() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "destination is read only"));
+    }
+    #[cfg(unix)]
+    fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    #[cfg(not(unix))]
+    fs::OpenOptions::new().write(true).open(path)?;
     Ok(())
 }

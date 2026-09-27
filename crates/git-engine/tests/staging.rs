@@ -293,6 +293,34 @@ fn stage_file_and_unstage_file_round_trip() {
 }
 
 #[test]
+fn unstage_directory_restores_tracked_children_and_removes_new_children() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    write_file(directory.path(), "docs/tracked.txt", "original\n");
+    write_file(directory.path(), "neighbor.txt", "original\n");
+    stage(&repo, "docs/tracked.txt");
+    stage(&repo, "neighbor.txt");
+    commit_all(&repo, "initial commit", None);
+
+    write_file(directory.path(), "docs/tracked.txt", "changed\n");
+    write_file(directory.path(), "docs/new.txt", "new\n");
+    write_file(directory.path(), "neighbor.txt", "changed\n");
+    stage(&repo, "docs/tracked.txt");
+    stage(&repo, "docs/new.txt");
+    stage(&repo, "neighbor.txt");
+
+    let repo_path = directory.path().to_str().expect("UTF-8 fixture path");
+    git_engine::unstage_file(repo_path, "docs").expect("directory must be unstageable");
+
+    let mut index = repo.index().expect("index");
+    index.read(true).expect("fresh index");
+    assert_eq!(index_file_content(directory.path(), "docs/tracked.txt"), b"original\n");
+    assert!(index.get_path(Path::new("docs/new.txt"), 0).is_none());
+    assert_eq!(index_file_content(directory.path(), "neighbor.txt"), b"changed\n");
+    assert_eq!(std::fs::read(directory.path().join("docs/new.txt")).unwrap(), b"new\n");
+}
+
+#[test]
 fn stage_file_rejects_path_traversal() {
     let fixture = build_multi_hunk_fixture("path-traversal");
     let repo_path = repo_path_str(&fixture);

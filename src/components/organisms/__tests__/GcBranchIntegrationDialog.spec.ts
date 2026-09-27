@@ -112,6 +112,45 @@ describe('branch integration recovery', () => {
 
 describe('branch integration copy', () => {
   it.each([
+    { operation: 'rebase', title: 'Rebase f/left onto main' },
+    { operation: 'merge', title: 'Merge f/left into main' },
+    { operation: 'fastForward', title: 'Fast-forward main to f/left' },
+  ] as const)('NGG-938 titles the selected $operation with its branch direction', async ({ operation, title }) => {
+    const left = { ...source, name: 'f/left', fullName: 'refs/heads/f/left' }
+    commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
+      sourceRef: left.fullName, sourceOid: feature, candidates: [candidate(true)],
+    } })
+    const integration = useBranchIntegrationStore()
+    const dialog = mountDialog()
+    await integration.choose(left, main.fullName, operation)
+    await flushPromises()
+
+    expect(dialog.getComponent(GcModal).props('title')).toBe(title)
+    expect(dialog.get('[role="radiogroup"]').attributes('aria-label')).toBe(title)
+    expect(dialog.get(`[data-integration-option="${operation}"] input`).element).toHaveProperty('checked', true)
+  })
+
+  it('NGG-938 updates the title when the selected strategy changes', async () => {
+    commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
+      sourceRef: source.fullName, sourceOid: feature, candidates: [candidate(true)],
+    } })
+    const integration = useBranchIntegrationStore()
+    const dialog = mountDialog()
+    await integration.choose(source, main.fullName, 'merge')
+    await flushPromises()
+
+    await dialog.get('[data-integration-option="rebase"] input').setValue(true)
+    expect(dialog.getComponent(GcModal).props('title')).toBe('Rebase feature onto main')
+    expect(dialog.get('[role="radiogroup"]').attributes('aria-label')).toBe('Rebase feature onto main')
+
+    await dialog.get('[data-integration-option="fastForward"] input').setValue(true)
+    expect(dialog.getComponent(GcModal).props('title')).toBe('Fast-forward main to feature')
+
+    await dialog.get('[data-integration-option="merge"] input').setValue(true)
+    expect(dialog.getComponent(GcModal).props('title')).toBe('Merge feature into main')
+  })
+
+  it.each([
     { operation: 'rebase', label: 'Original commits before rebase' },
     { operation: 'merge', label: 'Integrated commits' },
     { operation: 'fastForward', label: 'Integrated commits' },
@@ -186,7 +225,7 @@ describe('branch integration copy', () => {
   })
 
   it('uses short branch names and singular commit counts', () => {
-    expect(BRANCH_INTEGRATION_COPY.title(source.fullName, main.fullName)).toBe('Integrate feature into main')
+    expect(BRANCH_INTEGRATION_COPY.title('merge', source.fullName, main.fullName)).toBe('Merge feature into main')
     expect(BRANCH_INTEGRATION_COPY.moved(1)).toBe('1 commit will be integrated')
     expect(BRANCH_INTEGRATION_COPY.applied('merge', 1, main.fullName))
       .toBe('Merge completed on main; 1 commit integrated and a merge commit created.')
@@ -212,7 +251,7 @@ describe('branch integration copy', () => {
     await integration.start(source)
     await integration.drop(main.fullName)
     await flushPromises()
-    expect(dialog.getComponent(GcModal).props('title')).toBe('Integrate feature into main')
+    expect(dialog.getComponent(GcModal).props('title')).toBe('Merge feature into main')
     const options = dialog.findAll('[data-integration-option]')
     expect(options.length).toBeGreaterThan(0)
     for (const option of options) {

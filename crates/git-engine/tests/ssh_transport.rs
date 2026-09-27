@@ -2970,6 +2970,15 @@ fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
         notify_job_control(&root.join(JOB_CONTROL_SSH_RELEASE));
         wait_for_job_control(&root.join(JOB_CONTROL_SSH_RELEASED));
     }
+    let (waited, status) = wait_for_worker_exit(worker);
+    assert_eq!(waited, worker_group);
+    assert!(libc::WIFEXITED(status), "PTY worker stopped or was killed: {status}");
+    assert_eq!(libc::WEXITSTATUS(status), 0, "PTY worker failed");
+    assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, worker_group);
+    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
+}
+
+fn wait_for_worker_exit(worker: std::process::Child) -> (i32, i32) {
     let (completed, completion) = mpsc::sync_channel(1);
     let waiter = std::thread::spawn(move || {
         let worker_id = i32::try_from(worker.id()).unwrap();
@@ -2985,13 +2994,9 @@ fn job_control_shell(root: &Path, name: &str, background_prompt: bool) {
             break;
         }
     });
-    let (waited, status) = completion.recv_timeout(JOB_CONTROL_TIMEOUT).unwrap();
+    let exit = completion.recv_timeout(JOB_CONTROL_TIMEOUT).unwrap();
     waiter.join().unwrap();
-    assert_eq!(waited, worker_group);
-    assert!(libc::WIFEXITED(status), "PTY worker stopped or was killed: {status}");
-    assert_eq!(libc::WEXITSTATUS(status), 0, "PTY worker failed");
-    assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, worker_group);
-    assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), shell_group) }, 0);
+    exit
 }
 
 fn job_control_pty(name: &str, background_prompt: bool) {

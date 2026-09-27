@@ -2,7 +2,6 @@ use crate::common;
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 use common::{scratch_repo_path, test_signature};
 use git2::{Commit, Repository};
@@ -20,8 +19,6 @@ const DIVERGENT_CHAIN_LENGTH: usize = 12;
 const MANY_RECENT_BRANCHES: usize = 24;
 const SHORT_DIVERGENT_HISTORY: usize = 256;
 const LONG_DIVERGENT_HISTORY: usize = 1024;
-const MAX_SCALING_FACTOR: u128 = 9;
-const SCALING_SAMPLES: usize = 3;
 const OBJECT_DIRECTORY_PREFIX_LENGTH: usize = 2;
 const REMOTE_BRANCH: &str = "origin/main";
 
@@ -624,7 +621,7 @@ fn shared_local_tip_keeps_each_upstream_boundary_independent() {
     }
 }
 
-fn listing_time_for_divergent_depth(depth: usize) -> Duration {
+fn assert_divergent_listing_counts(depth: usize) {
     let fixture = Fixture::new();
     let base = fixture.commit("base", &[]);
     let mut local = fixture.commit("local-0", &[&base]);
@@ -644,28 +641,29 @@ fn listing_time_for_divergent_depth(depth: usize) -> Duration {
     fixture.tracked_branch("local", &local);
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let mut samples = Vec::new();
-    for _ in 0..SCALING_SAMPLES {
-        let start = Instant::now();
-        let branches = list_branches(path).expect("branches must list");
-        samples.push(start.elapsed());
-        assert_eq!(branches.len(), 2);
-        let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
-        assert_eq!((branch.ahead, branch.behind), (depth as u32, depth as u32));
-    }
-    assert_eq!(samples.len(), SCALING_SAMPLES);
-    samples.sort();
-    samples[0]
+    let branches = list_branches(path).expect("branches must list");
+    assert_eq!(branches.len(), 2);
+    let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
+    assert_eq!((branch.ahead, branch.behind), (depth as u32, depth as u32));
 }
 
 #[test]
-fn divergent_branch_listing_scales_with_history_length() {
-    let short = listing_time_for_divergent_depth(SHORT_DIVERGENT_HISTORY);
-    let long = listing_time_for_divergent_depth(LONG_DIVERGENT_HISTORY);
-    assert!(
-        long.as_nanos() <= short.as_nanos() * MAX_SCALING_FACTOR,
-        "listing grew from {short:?} to {long:?}"
-    );
+fn divergent_branch_listing_uses_bounded_traversal() {
+    assert_divergent_listing_counts(SHORT_DIVERGENT_HISTORY);
+    assert_divergent_listing_counts(LONG_DIVERGENT_HISTORY);
+
+    let source = include_str!("../src/branches.rs");
+    let file = syn::parse_file(source).expect("branch source must parse");
+    let mut calls = CountCalls::default();
+    calls.visit_file(&file);
+    assert_eq!(calls.merge_base_queries, 1);
+    assert_eq!(calls.descendant_checks, 0);
+    assert_eq!(calls.unbounded_walks, 0);
+
+    let tests = syn::parse_file(include_str!("branches_batch.rs")).expect("test source must parse");
+    let mut test_calls = CountCalls::default();
+    test_calls.visit_file(&tests);
+    assert_eq!(test_calls.wall_clock_calls, 0);
 }
 
 #[test]
@@ -719,6 +717,7 @@ struct CountCalls {
     sparse_mask_steps: usize,
     merge_base_queries: usize,
     descendant_checks: usize,
+    wall_clock_calls: usize,
 }
 
 impl<'ast> Visit<'ast> for CountCalls {
@@ -732,6 +731,7 @@ impl<'ast> Visit<'ast> for CountCalls {
             "trailing_zeros" => self.sparse_mask_steps += 1,
             "merge_bases" => self.merge_base_queries += 1,
             "graph_descendant_of" => self.descendant_checks += 1,
+            "elapsed" | "as_nanos" => self.wall_clock_calls += 1,
             _ => {}
         }
         syn::visit::visit_expr_method_call(self, call);

@@ -86,8 +86,7 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         *next = Some(Instant::now() + Duration::from_secs(RELEASE_REQUEST_INTERVAL_SECONDS));
         let mut response = self.http.get(ReleaseHttpRequest { ecosystem, url, headers }).await?;
         if response.status == StatusCode::TOO_MANY_REQUESTS {
-            let (retry_after_seconds, delay) =
-                release_retry_delay_seconds(ecosystem, &response.headers);
+            let (retry_after_seconds, delay) = release_retry_delay_seconds(&response.headers);
             *next = Some(Instant::now() + Duration::from_secs(delay));
             return Err(rejected(DependencyInsightsRejection::ReleaseRateLimited {
                 ecosystem: ecosystem.name().to_owned(),
@@ -234,32 +233,22 @@ fn check_size(bytes: u64) -> Result<()> {
     Ok(())
 }
 
-fn retry_after(ecosystem: Ecosystem, headers: &HeaderMap) -> Result<Option<u64>> {
-    let Some(header) = headers.get(RETRY_AFTER) else {
-        return Ok(None);
-    };
-    let invalid_header = || super::payload::invalid(ecosystem, "invalid Retry-After header");
-    let value = header.to_str().map_err(|_| invalid_header())?;
+fn retry_after_seconds(header: &HeaderValue) -> Option<u64> {
+    let value = header.to_str().ok()?;
     if value.len() > MAX_RETRY_AFTER_BYTES {
-        return Err(invalid_header());
+        return None;
     }
     if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return value.parse().map(Some).map_err(|_| invalid_header());
+        return value.parse().ok();
     }
-    let deadline = httpdate::parse_http_date(value).map_err(|_| invalid_header())?;
-    let deadline = deadline.duration_since(UNIX_EPOCH).map_err(|_| invalid_header())?.as_secs();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| invalid_header())?.as_secs();
-    Ok(Some(deadline.saturating_sub(now)))
+    let deadline = httpdate::parse_http_date(value).ok()?;
+    let deadline = deadline.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    Some(deadline.saturating_sub(now))
 }
 
-pub fn release_retry_delay_seconds(
-    ecosystem: Ecosystem,
-    headers: &HeaderMap,
-) -> (Option<u64>, u64) {
-    let retry_after_seconds = match retry_after(ecosystem, headers) {
-        Ok(seconds) => seconds,
-        Err(_) => None,
-    };
+pub fn release_retry_delay_seconds(headers: &HeaderMap) -> (Option<u64>, u64) {
+    let retry_after_seconds = headers.get(RETRY_AFTER).and_then(retry_after_seconds);
     let seconds = match retry_after_seconds {
         Some(seconds) => seconds,
         None => FALLBACK_RETRY_DELAY_SECONDS,

@@ -28,16 +28,21 @@ const LINE_END: &str = "\n";
 const GIT_DIR: &str = "GIT_DIR";
 const GIT_WORK_TREE: &str = "GIT_WORK_TREE";
 const GIT_COMMON_DIR: &str = "GIT_COMMON_DIR";
+pub(crate) struct PushRefs<'a> {
+    pub(crate) local_ref: Option<&'a str>,
+    pub(crate) local_oid: Option<Oid>,
+    pub(crate) remote_ref: &'a str,
+    pub(crate) remote_oid: Option<Oid>,
+}
+
 pub(crate) fn run(
     repo: &Repository,
     environment: crate::GitEnvironmentPolicy,
     remote_name: &str,
     remote_url: &str,
-    local_ref: Option<&str>,
-    local_oid: Option<Oid>,
-    remote_ref: &str,
-    remote_oid: Option<Oid>,
+    refs: PushRefs<'_>,
 ) -> Result<Option<PushWarning>, Error> {
+    let PushRefs { local_ref, local_oid, remote_ref, remote_oid } = refs;
     let hook = hook_path(repo, environment)?;
     #[cfg(unix)]
     match rustix::fs::access(&hook, Access::EXEC_OK) {

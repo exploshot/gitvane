@@ -67,10 +67,10 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
 fn copy_metadata(original: &fs::File, replacement: &fs::File) -> io::Result<()> {
     let source = original.metadata()?;
     let destination = replacement.metadata()?;
-    if source.uid() != destination.uid() || source.gid() != destination.gid() {
-        if unsafe { libc::fchown(replacement.as_raw_fd(), source.uid(), source.gid()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
+    if (source.uid() != destination.uid() || source.gid() != destination.gid())
+        && unsafe { libc::fchown(replacement.as_raw_fd(), source.uid(), source.gid()) } != 0
+    {
+        return Err(io::Error::last_os_error());
     }
     replacement.set_permissions(source.permissions())?;
     #[cfg(target_os = "macos")]

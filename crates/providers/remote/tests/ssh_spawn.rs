@@ -7,10 +7,10 @@ mod ssh_spawn;
 
 const EXPECTED_SPAWN_ATTEMPTS: usize = 4;
 
-#[test]
-fn executable_file_busy_is_retried_until_spawn_succeeds() {
+#[tokio::test]
+async fn executable_file_busy_is_retried_until_spawn_succeeds() {
     let mut attempts = 0;
-    let child = ssh_spawn::spawn_with_retry(|| {
+    let child = ssh_spawn::spawn_with_retry_async(|| {
         attempts += 1;
         if attempts < ssh_spawn::SPAWN_ATTEMPTS {
             Err(io::Error::from(ErrorKind::ExecutableFileBusy))
@@ -18,6 +18,7 @@ fn executable_file_busy_is_retried_until_spawn_succeeds() {
             Ok(attempts)
         }
     })
+    .await
     .unwrap();
 
     assert_eq!(child, ssh_spawn::SPAWN_ATTEMPTS);

@@ -153,7 +153,8 @@ fn failed_commit_hook_preserves_stderr_after_oversized_stdout() {
         .expect("hook executable");
     stage(repo, LOCAL_CONTENT);
 
-    let error = create_commit(repo_path(repo), &request()).expect_err("hook refuses commit");
+    let error = create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
+        .expect_err("hook refuses commit");
     match error {
         Error::Commit { detail } => {
             assert!(detail.contains(HOOK_FAILURE_STDOUT), "{detail}");

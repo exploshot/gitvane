@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel};
 use std::time::Duration;
 
-use redb::ReadableTableMetadata;
+use redb::{ReadableTable, ReadableTableMetadata};
 
 use crate::redb_sqlite_migration::{
     import_legacy_rows, read_rows, LegacyRow, LegacyRowMessage, LEGACY_ROW_CHANNEL_CAPACITY,
@@ -56,7 +56,6 @@ static ALLOCATOR: ProducerAllocator = ProducerAllocator;
 
 #[test]
 fn legacy_row_reader_allocation_stays_bounded_before_first_receive() {
-    assert!(STREAM_ROW_COUNT * STREAM_ROW_BYTES > STREAM_PRODUCER_BUDGET_BYTES);
     assert_eq!(LEGACY_ROW_CHANNEL_CAPACITY, 0);
     let database = redb::Database::builder()
         .create_with_backend(redb::backends::InMemoryBackend::new())
@@ -69,6 +68,8 @@ fn legacy_row_reader_allocation_stays_bounded_before_first_receive() {
             table.insert(format!("row-{index:03}").as_str(), payload.as_slice()).unwrap();
         }
         assert_eq!(table.len().unwrap() as usize, STREAM_ROW_COUNT);
+        let first_row_bytes = table.get(FIRST_STREAM_ROW).unwrap().unwrap().value().len();
+        assert!(table.len().unwrap() as usize * first_row_bytes > STREAM_PRODUCER_BUDGET_BYTES);
     }
     write.commit().unwrap();
     let write = database.begin_write().unwrap();

@@ -64,7 +64,7 @@ fn create(fixture: &Fixture) -> LocalPullRequest {
     match create_local_pull_request(
         fixture.path.to_str().unwrap(),
         &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        crate::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap()
     {
@@ -128,7 +128,7 @@ fn worker(path: &str, expected: String, head: String, ready: PathBuf, go: PathBu
     match advance_local_pull_request_head_with_rendezvous(
         path,
         &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        crate::GitEnvironmentPolicy::ScrubInherited,
         || {
             wait_for_go(&ready, &go);
             Ok(())
@@ -303,7 +303,7 @@ fn concurrent_process_head_advances_have_exactly_one_winner() {
         advance_local_pull_request_head(
             fixture.path.to_str().unwrap(),
             &stale,
-            git_engine::GitEnvironmentPolicy::ScrubInherited
+            crate::GitEnvironmentPolicy::ScrubInherited
         )
         .unwrap(),
         AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Changed {

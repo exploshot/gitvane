@@ -252,7 +252,7 @@ fn stream_legacy_rows(
         WORKTREE_VIEW_STATE_TABLE,
         DURABLE_WORKTREE_VIEW_STATE_TABLE,
         false,
-        |key, value| view_state::validate_legacy_view_state(key, value),
+        view_state::validate_legacy_view_state,
         sender,
     )?;
     read_rows(
@@ -306,7 +306,7 @@ fn stream_legacy_rows(
         TRACKER_CONNECTIONS_TABLE,
         DURABLE_TRACKER_CONNECTIONS_TABLE,
         false,
-        |key, value| issue_tracker::validate_legacy_tracker_connection(key, value),
+        issue_tracker::validate_legacy_tracker_connection,
         sender,
     )?;
     read_rows(
@@ -314,7 +314,7 @@ fn stream_legacy_rows(
         TRACKER_BINDINGS_TABLE,
         DURABLE_TRACKER_BINDINGS_TABLE,
         false,
-        |key, value| issue_tracker::validate_legacy_tracker_binding(key, value),
+        issue_tracker::validate_legacy_tracker_binding,
         sender,
     )
 }

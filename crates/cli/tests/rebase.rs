@@ -32,7 +32,8 @@ const FAILING_EDITOR: &str = "false";
 const NON_UTF8_SUBJECT: &[u8] = b"non-utf8-\xff-subject\n";
 const LOSSY_SUBJECT: &str = "non-utf8-\u{fffd}-subject";
 #[cfg(unix)]
-const SCRIPT_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
+const SCRIPT_SHIM: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
 
 #[cfg(unix)]
 #[test]

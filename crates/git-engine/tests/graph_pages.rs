@@ -79,6 +79,9 @@ const SHARED_MERGE_CHAIN_LENGTH: usize = 10_000;
 const SHARED_MERGE_STRESS_CHAIN_LENGTH: usize = 2 * SHARED_MERGE_CHAIN_LENGTH;
 const SHARED_MERGE_ROOTS: usize = 128;
 const SHARED_MERGE_DISTINCT_MATCHES: usize = 2;
+const SHARED_UNCACHED_CHAIN_LENGTH: usize = 1_000;
+const SHARED_UNCACHED_SIDE_TIME: i64 = (SHARED_UNCACHED_CHAIN_LENGTH / 2) as i64;
+const SHARED_ENTRY_ROOTS: usize = 2;
 const SHARED_INDEPENDENT_BRANCHES: usize = 128;
 const SHARED_INDEPENDENT_BRANCH_LENGTH: usize = 8;
 const DISTANT_MERGE_INTERVAL: usize = 1_024;
@@ -4691,6 +4694,102 @@ fn shared_merge_roots_stay_within_the_runtime_visit_budget() {
         true,
         SHARED_MERGE_STRESS_CHAIN_LENGTH,
     );
+}
+
+#[test]
+fn shared_merge_entries_reuse_the_distinct_ancestry_visit_budget() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "base match", ALICE);
+    let other_match = fixture.commit_as(1, &[base], "other match", ALICE);
+    let mut shared = fixture.commit_as(2, &[base, other_match], "shared merge", BOB);
+    for index in 0..SHARED_UNCACHED_CHAIN_LENGTH {
+        shared = fixture.commit_as(index as i64 + 3, &[shared], "shared chain", BOB);
+    }
+    let mut roots = Vec::new();
+    let mut tips = Vec::new();
+    for index in 0..SHARED_MERGE_ROOTS / SHARED_ENTRY_ROOTS {
+        let side = fixture.commit_as(
+            SHARED_UNCACHED_SIDE_TIME,
+            &[],
+            &format!("entry side {index}"),
+            ALICE,
+        );
+        let entry = fixture.commit_as(
+            SHARED_UNCACHED_CHAIN_LENGTH as i64 + 3,
+            &[shared, side],
+            &format!("shared entry {index}"),
+            BOB,
+        );
+        for root_index in 0..SHARED_ENTRY_ROOTS {
+            let root = fixture.commit_as(
+                SHARED_UNCACHED_CHAIN_LENGTH as i64 + 4,
+                &[entry],
+                &format!("root {index} {root_index}"),
+                BOB,
+            );
+            tips.push(fixture.commit_as(
+                SHARED_UNCACHED_CHAIN_LENGTH as i64 + 5,
+                &[root],
+                &format!("tip {index} {root_index}"),
+                ALICE,
+            ));
+            roots.push(root);
+        }
+    }
+    assert_eq!((roots.len(), tips.len()), (SHARED_MERGE_ROOTS, SHARED_MERGE_ROOTS));
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        SHARED_MERGE_ROOTS as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), SHARED_MERGE_ROOTS);
+    let mut expected_page = page.clone();
+    for (tip, root) in tips.iter().zip(&roots) {
+        let output = Command::new("git")
+            .args([
+                "-C",
+                fixture.path(),
+                "rev-list",
+                "--max-count=1",
+                "--topo-order",
+                "--author=Alice",
+                &root.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let node = expected_page.nodes.iter_mut().find(|node| node.sha == tip.to_string()).unwrap();
+        node.parents = vec![String::from_utf8(output.stdout).unwrap().trim().to_owned()];
+    }
+    let actual = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[],
+        &filter,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
 }
 
 #[test]

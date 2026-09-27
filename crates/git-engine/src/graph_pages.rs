@@ -1821,14 +1821,17 @@ fn first_shared_graph_parents(
                 continue;
             }
             visits += 1;
-            selection_steps += 1;
-            if selection_steps > visit_budget {
-                return Err(invalid("filtered graph ancestry exceeded the shared visit budget"));
+            if selection_visited.insert(oid) {
+                selection_steps += 1;
+                if selection_steps > visit_budget {
+                    return Err(invalid(
+                        "filtered graph ancestry exceeded the shared visit budget",
+                    ));
+                }
             }
             let (parents, _) = records
                 .get(&oid)
                 .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-            selection_visited.insert(oid);
             suffixes.push(oid);
             if let Some(candidate) = unique_matches
                 .get(&oid)

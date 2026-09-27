@@ -42,8 +42,6 @@ const REMOTE_BRANCH_OID_LENGTH: usize = 40;
 const INVALID_REMOTE_BRANCH_OID: &str = "expected remote oid is not a full hexadecimal object id";
 const PUSH_EXPECTED_OID_MISMATCH: &str = "expected remote oid changed";
 const DELETE_NEGOTIATION_REFUSED: &str = "remote branch deletion negotiation refused";
-const DELETE_TRACKING_MAPPING_REFUSED: &str =
-    "remote branch deletion requires an unambiguous matching tracking reference";
 
 const OP_REMOTES: &str = "remotes";
 const OP_FIND_REMOTE: &str = "find_remote";
@@ -1169,7 +1167,6 @@ pub fn delete_remote_branch_with_checkpoint(
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
-    validate_delete_tracking_mapping(&repo, &remote, &remote_name, &branch_name, &branch_ref)?;
     if ssh_transport::is_ssh(push_url(&remote)?)? {
         let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
         return ssh_transport::delete(
@@ -1265,33 +1262,6 @@ pub fn delete_remote_branch_with_checkpoint(
             .to_string(),
         warnings: warning.into_iter().collect(),
     })
-}
-
-fn validate_delete_tracking_mapping(
-    repo: &Repository,
-    remote: &Remote<'_>,
-    remote_name: &str,
-    branch_name: &str,
-    branch_ref: &str,
-) -> Result<(), Error> {
-    let refused = || Error::Validation { reason: DELETE_TRACKING_MAPPING_REFUSED.to_string() };
-    let tracking_ref = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch_name}");
-    let mapped_remote = repo.branch_remote_name(&tracking_ref).map_err(|_| refused())?;
-    if mapped_remote.as_str().map_err(|_| refused())? != remote_name {
-        return Err(refused());
-    }
-    let mut mappings = remote
-        .refspecs()
-        .filter(|spec| spec.direction() == Direction::Fetch && spec.dst_matches(&tracking_ref));
-    let mapping = mappings.next().ok_or_else(refused)?;
-    if mappings.next().is_some() {
-        return Err(refused());
-    }
-    let source_ref = mapping.rtransform(&tracking_ref).map_err(|_| refused())?;
-    if source_ref.as_str().map_err(|_| refused())? != branch_ref {
-        return Err(refused());
-    }
-    Ok(())
 }
 
 fn advertised_branch_oid(

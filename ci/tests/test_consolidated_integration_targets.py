@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest.mock import patch
 import ast
+import hashlib
 import importlib.util
 import re
 import unittest
@@ -106,8 +107,12 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         output = 'sample::replacement: test\n1 test, 0 benchmarks\n'
         with patch.object(population, 'cargo', return_value=output):
             with patch.dict(population.EXPECTED_NAME_DIGESTS, {'sample': '0' * 64}):
-                with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
+                with self.assertRaises(ValueError) as caught:
                     population.assert_discovered('sample', 'integration', 1)
+        actual = hashlib.sha256(b'replacement').hexdigest()
+        self.assertIn(f'expected digest {"0" * 64}', str(caught.exception))
+        self.assertIn(f'actual digest {actual}', str(caught.exception))
+        self.assertIn('discovered count 1', str(caught.exception))
 
     def test_runtime_population_is_wired_into_workspace_gate(self):
         source = (ROOT / 'ci/src/index.ts').read_text()

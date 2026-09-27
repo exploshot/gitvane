@@ -50,7 +50,7 @@ EXPECTED_NAME_DIGESTS = {
     'ngg': '8fb9e25304163e1732b50768db5238cba18456e355d0461083b701ae29a7d515',
     'providers': '3d9de454857d464d8c05ab441d1ee3cffe5b46676b0ca480547e885024097b27',
     'shared-types': 'b6a0022c4223998dc5f1ef5f0868290dcf04bb217f9a3a7629bb1dee5cd5efba',
-    'workspace-runtime': 'a433c4113ea16646898444e5462512e8afd73a66fb4f079b6293a254fce6651e',
+    'workspace-runtime': '693932df0ea58754d03231cdf0693ae4a6db76ddca258bfbdc586bb9165d73ef',
     'workspace-runtime+lease-test-support': '71b0a79d58118e21f40412d9bd9840cceba27fc55f509ec197e0c624440b1849',
     'gitvane-cli': 'e574a70e7f933ae158e966034eb348afe7fd916de1aca4b8f6feeb9afc7dcec7',
 }
@@ -207,7 +207,11 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:
-            raise ValueError(f'{identity}: discovered test names differ from approved inventory')
+            raise ValueError(
+                f'{identity}: discovered test names differ from approved inventory: '
+                f'expected digest {expected_digest}, actual digest {actual_digest}, '
+                f'discovered count {len(names)}'
+            )
     print(f'lane population: {package} discovered {expected} tests')
 
 

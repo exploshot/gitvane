@@ -69,6 +69,8 @@ const CANCELLED_PAUSE_MISMATCH: &str = "cancelled restack pause points to a diff
 const STEP_ORIGIN_MISSING: &str = "restack step has no original branch update";
 const PROVISIONAL_REF_MISSING: &str = "a deferred restack branch has no matching provisional ref";
 const DROPPED_CAPTURE_LOST: &str = "restack dropped entity capture was lost";
+const STACK_BRANCH_MOVED: &str =
+    "stack branch moved outside GitVane; refresh the stack before restacking";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestackDroppedEntity {
@@ -305,7 +307,7 @@ fn preview_restack_inner(
     let scratch = odb
         .add_new_mempack_backend(PREVIEW_SCRATCH_ODB_PRIORITY)
         .map_err(|err| git_err(OPERATION, err))?;
-    let lines = restack_lines(&repository, validated, &recorded_tips(validated)?)?;
+    let lines = restack_lines(&repository, validated, &verified_tips(&repository, validated)?)?;
     let (driven, collapses) = drive_from_trunk(
         &repository,
         repo_path,
@@ -341,7 +343,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
 ) -> Result<StackOperation, Error> {
     validate_operation_id(operation_id)?;
     let repository = open_repository(context.repo_path)?;
-    let lines = restack_lines(&repository, validated, &recorded_tips(validated)?)?;
+    let lines = restack_lines(&repository, validated, &verified_tips(&repository, validated)?)?;
     let (Driven { outcomes, stops, suspended }, collapses) = drive_from_trunk(
         &repository,
         context.repo_path,
@@ -1868,6 +1870,21 @@ fn require_backups(
         }
     }
     Ok(())
+}
+
+fn verified_tips(
+    repository: &Repository,
+    validated: &ValidatedStack,
+) -> Result<BTreeMap<String, Oid>, Error> {
+    let tips = recorded_tips(validated)?;
+    for (branch_name, recorded) in &tips {
+        if branch_tip(repository, branch_name)? != *recorded {
+            return Err(Error::Validation {
+                reason: format!("{STACK_BRANCH_MOVED}: {branch_name}"),
+            });
+        }
+    }
+    Ok(tips)
 }
 
 fn recorded_tips(validated: &ValidatedStack) -> Result<BTreeMap<String, Oid>, Error> {

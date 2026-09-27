@@ -1742,6 +1742,38 @@ describe('stack QA regressions', () => {
     expect(mockCommands.previewStackRestack).toHaveBeenCalledTimes(1)
   })
 
+  it('NGG-936 clears undone skipped history and retains it when Undo fails', async () => {
+    const operation = stackOperationFixture()
+    const skipped = operation.steps.find((step) => step.branchName === 'feature/b')
+    if (skipped === undefined || skipped.action.kind !== 'refUpdate') throw new Error('Missing skipped ref update')
+    skipped.state = 'skipped'
+    skipped.resolution = null
+    skipped.action.newOid = skipped.action.expectedOid
+    const { wrapper, store } = await appliedRestack(operation)
+    expect(wrapper.get('[data-stack-operation-state="completed"]').text()).toContain('feature/b')
+    expect(wrapper.find('[data-stack-operation-history]').exists()).toBe(true)
+    mockCommands.restoreStackBackup.mockResolvedValueOnce(ipcFailure())
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-stack-operation-history]').exists()).toBe(true)
+    expect(wrapper.get('[data-stack-operation-state="completed"]').text()).toContain('feature/b')
+
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, MOVED_UNDO_BRANCHES)))
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-stack-undo-restored]').text()).toBe(STACK_COPY.undoRestored(MOVED_UNDO_BRANCHES.length))
+    expect(wrapper.find('[data-stack-operation-history]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-operation-state]').exists()).toBe(false)
+
+    store.selectStack(repoPath, null)
+    store.selectStack(repoPath, operation.stackId)
+    await flushPromises()
+    expect(wrapper.find('[data-stack-operation-history]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-operation-state]').exists()).toBe(false)
+  })
+
   it('NGG-925 preserves skipped badges and scopes outcomes and Undo to the selected stack', async () => {
     const operation = stackOperationFixture()
     const root = operation.steps.find((step) => step.branchName === 'feature/b')

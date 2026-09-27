@@ -13,6 +13,8 @@ function commits(count: number): string {
 export const BRANCH_INTEGRATION_COPY = {
   title: (source: string, target: string) => `Integrate ${integrationBranchName(source)} into ${integrationBranchName(target)}`,
   resultTitle: 'Branch integration result',
+  originalCommitsBeforeRebase: 'Original commits before rebase',
+  integratedCommits: 'Integrated commits',
   fastForward: 'Fast-forward',
   merge: 'Merge',
   rebase: 'Rebase onto',

@@ -69,7 +69,10 @@ function close(): void {
     </template>
     <template v-else-if="integration.outcome?.kind === 'applied'">
       <p role="status" data-integration-result>{{ copy.applied(integration.outcome.operation, integration.outcome.movedCommits, integration.outcome.branchRef) }}</p>
-      <ul data-integration-moved-commits class="mt-gc-8 max-h-gc-150 overflow-y-auto font-mono text-gc-11">
+      <p id="integration-result-commit-list-label" data-integration-commit-list-label class="mt-gc-8">
+        {{ integration.outcome.operation === 'rebase' ? copy.originalCommitsBeforeRebase : copy.integratedCommits }}
+      </p>
+      <ul data-integration-moved-commits aria-labelledby="integration-result-commit-list-label" class="mt-gc-8 max-h-gc-150 overflow-y-auto font-mono text-gc-11">
         <li v-for="oid in integration.movedCommitIds" :key="oid">{{ oid }}</li>
       </ul>
       <button v-if="integration.movedCommitIds.length < integration.movedCommitCount" type="button" class="gc-settings-button mt-gc-8"

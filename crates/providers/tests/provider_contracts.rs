@@ -1597,6 +1597,47 @@ async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
 }
 
 #[tokio::test]
+async fn pagination_accepts_gitlab_sync_pages_through_the_provider_cap() {
+    const GITLAB_SYNC_PAGE_CAP: u32 = 10_000;
+    let query = [("per_page", "100".to_owned())];
+    let accepted_pages = [2_001, GITLAB_SYNC_PAGE_CAP];
+
+    for page_number in accepted_pages {
+        let next = format!("https://gitlab.com/api/v4/projects?per_page=100&page={page_number}");
+        let mut reply = response(json!([])).unwrap();
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        let transport = ScriptedTransport::new(vec![Ok(reply), response(json!([]))]);
+        let api =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+
+        let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+        let second = api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap();
+
+        assert!(second.next.is_none());
+        assert_eq!(transport.requests.lock().unwrap()[1].url().as_str(), next.as_str());
+        transport.assert_exhausted(2);
+    }
+
+    let beyond = GITLAB_SYNC_PAGE_CAP + 1;
+    let next = format!("https://gitlab.com/api/v4/projects?per_page=100&page={beyond}");
+    let mut reply = response(json!([])).unwrap();
+    reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+
+    assert!(matches!(
+        api.page(&["projects"], &query, PageCursor::First).await,
+        Err(Error::Validation { .. })
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
 async fn pagination_rejects_a_page_number_above_the_transport_cap() {
     let next = format!("https://gitlab.com/api/v4/projects?per_page=100&page={}", u32::MAX);
     let mut reply = response(json!([])).unwrap();

@@ -18,7 +18,7 @@ pub const NEXT_RELATION: &str = "next";
 pub const MAX_LINK_HEADER_BYTES: usize = 8_192;
 pub const MAX_LINK_ENTRIES: usize = 16;
 pub const DEFAULT_PAGE_SIZE: u32 = 100;
-pub const MAX_PROVIDER_PAGE_NUMBER: u32 = 2_000;
+pub const MAX_PROVIDER_PAGE_NUMBER: u32 = 10_000;
 
 const ENTRY_SEPARATOR: char = ',';
 const PARAMETER_SEPARATOR: char = ';';

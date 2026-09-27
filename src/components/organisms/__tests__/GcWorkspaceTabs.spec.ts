@@ -230,9 +230,14 @@ describe('GcWorkspaceTabs', () => {
   })
 
   it('keeps unavailable tabs selectable for recovery and closable', async () => {
-    const { wrapper, shell, workspace } = setup()
+    const { wrapper, pinia, shell, workspace } = setup()
+    const repository = useRepositoryStore(pinia)
+    const activateWorkspace = vi.spyOn(workspace, 'activateTab')
+    const activateRepository = vi.spyOn(repository, 'activateTab')
+    expect(workspace.tabCount).toBeGreaterThan(1)
     const target = workspace.tabs.at(1)
     if (target === undefined) throw new Error('Missing fixture tab')
+    expect(repository.resolveTab(target.id)).not.toBeNull()
     workspace.setTabAvailability(target.id, false)
     await nextTick()
     const member = wrapper.get(`[data-member-id="${target.id}"]`)
@@ -244,6 +249,12 @@ describe('GcWorkspaceTabs', () => {
     expect(close.classes()).not.toContain(UNAVAILABLE_TAB_DIM_CLASS)
     expect(close.attributes('disabled')).toBeUndefined()
     await member.trigger('click')
+    expect(activateWorkspace).toHaveBeenCalledTimes(1)
+    expect(activateWorkspace).toHaveBeenCalledWith(target.id)
+    expect(activateRepository).toHaveBeenCalledTimes(1)
+    expect(activateRepository).toHaveBeenCalledWith(target.id)
+    expect(activateRepository).toHaveReturnedWith(true)
+    expect(repository.activeTabId).toBe(target.id)
     expect(workspace.activeTabId).toBe(target.id)
     expect(shell.activeView).toBe('repository')
     const countBefore = workspace.tabCount

@@ -728,15 +728,13 @@ watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density
   expandedCardIds.value = []
   anchorIndexes.value = new Map()
   retainedDiffs.value = new Map()
-  void nextTick(() => {
-    const retainedIndex = selectedStepId === null ? -1 : steps.value.indexOf(selectedStepId)
-    stepIndex.value = retainedIndex >= 0 ? retainedIndex : 0
-    if (!measured.value) {
-      pendingStackFocus.value = stackFocus
-      return
-    }
-    focusMeasuredCanvas(stackFocus)
-  })
+  const retainedIndex = selectedStepId === null ? -1 : steps.value.indexOf(selectedStepId)
+  stepIndex.value = retainedIndex >= 0 ? retainedIndex : 0
+  if (!measured.value) {
+    pendingStackFocus.value = stackFocus
+    return
+  }
+  focusMeasuredCanvas(stackFocus)
 })
 
 watch(measured, (isMeasured, wasMeasured) => {

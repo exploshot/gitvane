@@ -632,8 +632,7 @@ fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult 
     let variants: BTreeSet<String> =
         declared.into_iter().map(|variant| variant.ident.to_string()).collect();
     assert!(variants.len() >= MINIMUM_REFUSAL_VARIANTS);
-    let covered: BTreeSet<String> =
-        cases.iter().map(|(reason, _)| format!("{reason:?}")).collect();
+    let covered: BTreeSet<String> = cases.iter().map(|(reason, _)| format!("{reason:?}")).collect();
     assert_eq!(covered, variants);
     let mut public_values = Vec::new();
     for (reason, expected) in cases {

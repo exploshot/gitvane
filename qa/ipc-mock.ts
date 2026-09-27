@@ -145,7 +145,6 @@ const MAIN_BRANCH = 'main'
 const STACK_ID = 'qa-stack'
 const STACK_BRANCH = 'feature/qa-stack'
 const STACK_REMOTE_NAME = 'origin'
-const SYMBOLIC_BRANCH = 'wip/qa-symbolic'
 const STACK_JOIN_PARENT_BRANCH = 'feature/qa-join-parent'
 const STACK_JOIN_POSITION_INDEX = 1
 const STACK_JOIN_POSITION_COUNT = 2

@@ -218,11 +218,8 @@ impl TryFrom<String> for CloneUrl {
                 {
                     return Err(invalid_url());
                 }
-                return Ok(Self {
-                    text: value,
-                    transport: CloneTransport::Ssh,
-                    host: host.to_owned(),
-                });
+                let host = host.to_owned();
+                return Ok(Self { text: value, transport: CloneTransport::Ssh, host });
             }
             None if value.contains(SCHEME_SEPARATOR) => {
                 return Err(refusal(RemoteCloneRefusal::UnsupportedTransport))

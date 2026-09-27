@@ -1,5 +1,6 @@
 use crate::common;
 
+use std::cell::Cell;
 use std::path::Path;
 
 use common::{commit_all, scratch_repo_path};
@@ -175,6 +176,7 @@ fn checked_projection_uses_the_effective_base_pair_and_preserves_rename_paths() 
         &head.to_string(),
         RENAMED_PATH,
         Some(SOURCE_PATH),
+        &|| Ok(()),
     )
     .expect("checked review projection")
     .expect("renamed file");
@@ -203,6 +205,7 @@ fn checked_projection_keeps_no_textual_binary_context_unavailable() {
         &head.to_string(),
         SOURCE_PATH,
         None,
+        &|| Ok(()),
     )
     .expect("binary review projection")
     .expect("binary file");
@@ -224,6 +227,7 @@ fn checked_projection_returns_none_for_absence_and_refuses_invalid_identity() {
         &head.to_string(),
         "missing.txt",
         None,
+        &|| Ok(())
     )
     .expect("missing review file query")
     .is_none());
@@ -234,6 +238,7 @@ fn checked_projection_returns_none_for_absence_and_refuses_invalid_identity() {
             &head.to_string(),
             SOURCE_PATH,
             Some("old-source.txt"),
+            &|| Ok(())
         ),
         Err(Error::Validation { .. })
     ));
@@ -243,7 +248,8 @@ fn checked_projection_returns_none_for_absence_and_refuses_invalid_identity() {
             "not-an-oid",
             &head.to_string(),
             SOURCE_PATH,
-            None
+            None,
+            &|| Ok(())
         ),
         Err(Error::Validation { .. })
     ));
@@ -361,7 +367,64 @@ fn patch_budget_keeps_every_file_in_inventory_and_marks_only_oversized_body_unav
             &head.to_string(),
             "oversized.txt",
             None,
+            &|| Ok(())
         ),
         Err(Error::Diff { .. })
     ));
+}
+
+#[test]
+fn selected_diff_cancellation_preserves_typed_error_during_line_traversal() {
+    const LINE_COUNT: usize = 200;
+    const MIN_CALLBACK_POPULATION: usize = 100;
+    const CANCELLATION_CALLBACK: usize = 50;
+    const QUERY_KEY: &str = "review-diff-cancel";
+    const SEQUENCE: u32 = 1;
+    const REASON: &str = "superseded";
+    let fixture = Fixture::new("review-diff-cancel-during-lines");
+    let content = (0..LINE_COUNT).map(|line| format!("line {line}\n")).collect::<String>();
+    fixture.write_and_stage(SOURCE_PATH, content.as_bytes());
+    let head = fixture.commit("added lines", fixture.base);
+    let calls = Cell::new(0);
+    let complete = checked_review_file_diff(
+        fixture.path(),
+        &fixture.base.to_string(),
+        &head.to_string(),
+        SOURCE_PATH,
+        None,
+        &|| {
+            calls.set(calls.get() + 1);
+            Ok(())
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(complete.hunks.iter().map(|hunk| hunk.lines.len()).sum::<usize>(), LINE_COUNT);
+    assert!(calls.get() >= MIN_CALLBACK_POPULATION);
+    calls.set(0);
+    let cancelled = checked_review_file_diff(
+        fixture.path(),
+        &fixture.base.to_string(),
+        &head.to_string(),
+        SOURCE_PATH,
+        None,
+        &|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == CANCELLATION_CALLBACK {
+                return Err(Error::JobCancelled {
+                    query_key: QUERY_KEY.to_owned(),
+                    sequence: SEQUENCE,
+                    reason: REASON.to_owned(),
+                });
+            }
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(
+        cancelled,
+        Error::JobCancelled { query_key, sequence: SEQUENCE, reason }
+            if query_key == QUERY_KEY && reason == REASON
+    ));
+    assert_eq!(calls.get(), CANCELLATION_CALLBACK);
 }

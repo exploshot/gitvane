@@ -40,8 +40,9 @@ pub(crate) fn new_review_control() -> git_engine::ManagedReviewControl {
 pub(crate) fn open_review_sandbox(
     root: &git_engine::ManagedReviewRoot,
     request: &git_engine::ManagedReviewRequest,
+    control: &git_engine::ManagedReviewControl,
 ) -> shared_errors::Result<git_engine::ManagedReviewLease> {
-    git_engine::open_managed_review_repository(root, request)
+    git_engine::managed_review::open_managed_review_repository_controlled(root, request, control)
 }
 
 pub(crate) fn find_review_sandbox(
@@ -83,5 +84,16 @@ pub(crate) fn run_review_sandbox<T>(
         request,
         successful_analysis,
         operation,
+    )
+}
+
+pub(crate) fn run_review_sandbox_controlled<T>(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+    operation: impl FnOnce(&Path) -> shared_errors::Result<T>,
+) -> shared_errors::Result<T> {
+    git_engine::managed_review::with_managed_review_repository_controlled(
+        root, request, false, control, operation,
     )
 }

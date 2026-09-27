@@ -60,7 +60,7 @@ fn activity_file(directory: &OwnedFd) -> Result<OwnedFd> {
 }
 
 fn require_owned_empty_single_link_file(fd: &OwnedFd) -> Result<()> {
-    let info = fstat(fd).map_err(storage)?;
+    let info = record_stat(|| fstat(fd)).map_err(storage)?;
     if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
         || info.st_nlink != 1
         || info.st_size != 0
@@ -97,14 +97,15 @@ fn last_analysis(directory: &OwnedFd) -> Result<Option<SystemTime>> {
         Err(_) => return Err(refused(Rejection::UnsafeDirectory)),
     };
     let file = File::from(fd);
-    let metadata = file.metadata().map_err(storage)?;
+    let metadata = record_stat(|| file.metadata()).map_err(storage)?;
     if !metadata.is_file() || metadata.len() != 0 {
         return Err(refused(Rejection::UnsafeDirectory));
     }
     Ok(Some(metadata.modified().map_err(storage)?))
 }
 
-pub(super) fn mark_analysis(directory: &OwnedFd) -> Result<()> {
+pub(super) fn mark_analysis(path: &Path, directory: &OwnedFd) -> Result<()> {
+    usage_cache::invalidate(path)?;
     let fd = openat(
         directory,
         LAST_ANALYSIS_FILE,
@@ -203,6 +204,7 @@ pub(super) fn reserve(root: &ManagedReviewRoot, target: &ManagedReviewKey) -> Re
         }
         contained(root, &candidate.path, &candidate.directory)?;
         verify_binding(&candidate.path, candidate.lock.descriptor())?;
+        usage_cache::invalidate(&candidate.path)?;
         let mut measured = DiskUsage { bytes: 0, entries: 0 };
         scan(&candidate.directory, 0, &mut measured, true)?;
         unlinkat(&candidate.host, candidate.name.as_str(), AtFlags::REMOVEDIR).map_err(storage)?;

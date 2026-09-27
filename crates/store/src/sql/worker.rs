@@ -59,8 +59,8 @@ use crate::sql::records::{
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
-    ReviewAnalysisRuleTableLookup, ReviewComparisonCapture, ReviewPublicationBaseline,
-    ReviewPublicationSelector,
+    decode_review_analysis_payload, fetch_review_analysis_payload, ReviewAnalysisRuleTableLookup,
+    ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
 use crate::sql::stack;
 use crate::sql::stack::StackImportApplication;
@@ -101,6 +101,12 @@ const QUEUE_STEP: u32 = 1;
 const PEER_MIGRATION_OPERATION: &str = "sql_peer_initial_migration";
 const PEER_MIGRATION_STAGE_SUFFIX: &str = "-peer-migration-";
 const PEER_MIGRATION_RANDOM_BYTES: usize = 16;
+const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
+#[cfg(feature = "test-support")]
+const REVIEW_ANALYSIS_HOOK_POISONED: &str = "review analysis decode hook is poisoned";
+
+#[cfg(feature = "test-support")]
+type ReviewAnalysisDecodeHook = dyn Fn(&ReviewAnalysisScope) -> Result<()> + Send + Sync;
 
 const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
 
@@ -170,6 +176,10 @@ pub struct SqlStore {
     queued: Arc<AtomicU32>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
+    #[cfg(feature = "test-support")]
+    review_analysis_loads: AtomicU64,
+    #[cfg(feature = "test-support")]
+    review_analysis_decode_hook: std::sync::Mutex<Option<Arc<ReviewAnalysisDecodeHook>>>,
 }
 
 struct QueueSlot {
@@ -319,6 +329,10 @@ fn start_store(
         queued: Arc::new(AtomicU32::new(0)),
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
+        #[cfg(feature = "test-support")]
+        review_analysis_loads: AtomicU64::new(0),
+        #[cfg(feature = "test-support")]
+        review_analysis_decode_hook: std::sync::Mutex::new(None),
     })
 }
 
@@ -615,11 +629,66 @@ impl SqlStore {
         .await
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn review_analysis_load_count(&self) -> u64 {
+        self.review_analysis_loads.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn set_review_analysis_decode_hook(
+        &self,
+        hook: Arc<ReviewAnalysisDecodeHook>,
+    ) -> Result<()> {
+        *self.review_analysis_decode_hook.lock().map_err(|_| {
+            sql_failure(
+                REVIEW_ANALYSIS_DECODE_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                REVIEW_ANALYSIS_HOOK_POISONED.to_owned(),
+            )
+        })? = Some(hook);
+        Ok(())
+    }
+
     pub async fn get_review_analysis(
         &self,
         scope: ReviewAnalysisScope,
     ) -> Result<Option<ReviewAnalysis>> {
-        self.call(move |connection| store::get_review_analysis(connection, &scope)).await
+        #[cfg(feature = "test-support")]
+        self.review_analysis_loads.fetch_add(1, Ordering::SeqCst);
+        let query_scope = scope.clone();
+        let Some(payload) = self
+            .call(move |connection| fetch_review_analysis_payload(connection, &query_scope))
+            .await?
+        else {
+            return Ok(None);
+        };
+        #[cfg(feature = "test-support")]
+        let hook = self
+            .review_analysis_decode_hook
+            .lock()
+            .map_err(|_| {
+                sql_failure(
+                    REVIEW_ANALYSIS_DECODE_OPERATION,
+                    SQL_DATABASE_SUBJECT,
+                    REVIEW_ANALYSIS_HOOK_POISONED.to_owned(),
+                )
+            })?
+            .clone();
+        tokio::task::spawn_blocking(move || {
+            #[cfg(feature = "test-support")]
+            if let Some(hook) = hook {
+                hook(&scope)?;
+            }
+            decode_review_analysis_payload(&scope, &payload).map(Some)
+        })
+        .await
+        .map_err(|error| {
+            sql_failure(
+                REVIEW_ANALYSIS_DECODE_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                bounded_value(&error.to_string()),
+            )
+        })?
     }
 
     pub async fn get_review_analysis_for_rule_table(

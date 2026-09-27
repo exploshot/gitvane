@@ -28,12 +28,25 @@ impl GitScheduler {
         self.0.cancel(request)
     }
 
+    pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
+        self.0.supersede_reads(job)
+    }
+
     pub fn shutdown(&self) -> Result<(), Error> {
         self.0.shutdown()
     }
 
     pub async fn shutdown_and_drain(&self) -> Result<(), Error> {
         self.0.shutdown_and_drain().await
+    }
+
+    pub async fn run_read_async<T, F, Fut>(&self, job: JobId, operation: F) -> Result<T, Error>
+    where
+        T: Serialize,
+        F: FnOnce(JobContext) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Error>>,
+    {
+        self.0.run_read_async(job, operation).await
     }
 
     pub async fn run_read(

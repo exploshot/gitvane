@@ -1,4 +1,5 @@
 mod storage;
+mod usage_cache;
 
 use std::{
     cell::Cell,
@@ -82,6 +83,7 @@ const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const ROOT_NAME: &str = "review-sandboxes-v1";
 const STAGING_SUFFIX: &str = ".staging";
 const PAIR_REF_PREFIX: &str = "refs/gitvane/review/";
+const CURRENT_REF_PREFIX: &str = "refs/gitvane/review/current/";
 const GITHUB_HEAD_PREFIX: &str = "refs/pull/";
 const GITLAB_HEAD_PREFIX: &str = "refs/merge-requests/";
 const HEAD_SUFFIX: &str = "/head";
@@ -240,6 +242,10 @@ impl ManagedReviewRequest {
             self.kind()?
         ))
     }
+    fn current_refs(&self) -> [String; MAX_REQUESTED_COMMITS] {
+        let prefix = format!("{CURRENT_REF_PREFIX}{}/", self.head_ref);
+        [format!("{prefix}base"), format!("{prefix}head")]
+    }
     fn pair_refs(&self) -> [String; MAX_REQUESTED_COMMITS] {
         let prefix = format!("{PAIR_REF_PREFIX}{}/{}/", self.base, self.head);
         [format!("{prefix}base"), format!("{prefix}head")]
@@ -256,6 +262,7 @@ pub struct ManagedReviewTransferProgress {
 pub struct ManagedReviewControl {
     cancelled: Arc<AtomicBool>,
     deadline: Instant,
+    checkpoint: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
     progress: Arc<Mutex<ManagedReviewTransferProgress>>,
 }
 impl Default for ManagedReviewControl {
@@ -266,6 +273,7 @@ impl Default for ManagedReviewControl {
 impl ManagedReviewControl {
     pub fn new() -> Self {
         Self {
+            checkpoint: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: Instant::now() + FETCH_DEADLINE,
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
@@ -273,15 +281,22 @@ impl ManagedReviewControl {
     }
     pub fn with_deadline(deadline: Instant) -> Self {
         Self {
+            checkpoint: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: deadline.min(Instant::now() + FETCH_DEADLINE),
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
         }
     }
+    pub fn with_checkpoint(checkpoint: Arc<dyn Fn() -> Result<()> + Send + Sync>) -> Self {
+        Self { checkpoint: Some(checkpoint), ..Self::new() }
+    }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
     }
     pub fn check(&self) -> Result<()> {
+        if let Some(checkpoint) = &self.checkpoint {
+            checkpoint()?;
+        }
         if self.cancelled.load(Ordering::Acquire) {
             return Err(refused(Rejection::Interrupted));
         }
@@ -351,7 +366,7 @@ fn child_directory(parent: &OwnedFd, name: &str, create: bool) -> Result<OwnedFd
             refused(Rejection::UnsafeDirectory)
         }
     })?;
-    let info = fstat(&directory).map_err(storage)?;
+    let info = record_stat(|| fstat(&directory)).map_err(storage)?;
     if info.st_mode & GROUP_OTHER_PERMISSIONS != 0
         || info.st_uid != rustix::process::geteuid().as_raw()
     {
@@ -362,8 +377,8 @@ fn child_directory(parent: &OwnedFd, name: &str, create: bool) -> Result<OwnedFd
 fn verify_binding(path: &Path, directory: &OwnedFd) -> Result<()> {
     let actual = open(path, DIRECTORY_FLAGS, Mode::empty())
         .map_err(|_| refused(Rejection::UnsafeDirectory))?;
-    let expected = fstat(directory).map_err(storage)?;
-    let actual = fstat(&actual).map_err(storage)?;
+    let expected = record_stat(|| fstat(directory)).map_err(storage)?;
+    let actual = record_stat(|| fstat(&actual)).map_err(storage)?;
     if actual.st_dev != expected.st_dev || actual.st_ino != expected.st_ino {
         return Err(refused(Rejection::UnsafeDirectory));
     }
@@ -377,7 +392,42 @@ struct DiskUsage {
 #[cfg(debug_assertions)]
 thread_local! {
     static FULL_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
+    static STAT_COUNT: Cell<usize> = const { Cell::new(0) };
+    static PAIR_VERIFICATION_COUNT: Cell<usize> = const { Cell::new(0) };
 }
+#[cfg(debug_assertions)]
+static PAIR_VERIFICATIONS: OnceLock<Mutex<BTreeMap<PathBuf, usize>>> = OnceLock::new();
+
+#[cfg(debug_assertions)]
+pub fn managed_review_repository_verification_count(path: &Path) -> Result<usize> {
+    let counts =
+        PAIR_VERIFICATIONS.get_or_init(|| Mutex::new(BTreeMap::new())).lock().map_err(storage)?;
+    counts.get(path).copied().ok_or_else(|| refused(Rejection::MissingCommit))
+}
+
+fn record_stat<T, E>(
+    operation: impl FnOnce() -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    #[cfg(debug_assertions)]
+    STAT_COUNT.with(|count| count.set(count.get() + 1));
+    operation()
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_stat_count() -> usize {
+    STAT_COUNT.with(Cell::get)
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_pair_verification_count() -> usize {
+    PAIR_VERIFICATION_COUNT.with(Cell::get)
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_usage_stat_count() -> usize {
+    usage_cache::stat_count()
+}
+
 fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
     #[cfg(debug_assertions)]
     if depth == 0 {
@@ -386,7 +436,7 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
     if depth > MAX_DIRECTORY_DEPTH {
         return Err(budget(Budget::TreeDepth));
     }
-    let directory_info = fstat(directory).map_err(storage)?;
+    let directory_info = record_stat(|| fstat(directory)).map_err(storage)?;
     usage.bytes = usage
         .bytes
         .checked_add(allocated_bytes(&directory_info)?)
@@ -401,7 +451,8 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
         if usage.entries > MAX_DIRECTORY_ENTRIES {
             return Err(budget(Budget::TreeEntries));
         }
-        let info = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(storage)?;
+        let info =
+            record_stat(|| statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)).map_err(storage)?;
         let kind = FileType::from_raw_mode(info.st_mode);
         if kind == FileType::Directory {
             let child = openat(directory, name, DIRECTORY_FLAGS, Mode::empty())
@@ -458,7 +509,9 @@ fn cleanup_stage(
         Err(Errno::NOENT) => return Ok(()),
         Err(_) => return Err(refused(Rejection::UnsafeDirectory)),
     };
-    storage::contained(root, &root.path.join(hostname).join(stage_name), &directory)?;
+    let path = root.path.join(hostname).join(stage_name);
+    storage::contained(root, &path, &directory)?;
+    usage_cache::invalidate(&path)?;
     let mut usage = DiskUsage { bytes: 0, entries: 0 };
     scan(&directory, 0, &mut usage, true)?;
     unlinkat(host, stage_name, AtFlags::REMOVEDIR).map_err(storage)
@@ -467,11 +520,25 @@ fn cleanup_stage(
 struct Lock(OwnedFd);
 impl Lock {
     fn acquire(directory: &OwnedFd, control: &ManagedReviewControl) -> Result<Self> {
+        Self::acquire_mode(directory, control, FlockOperation::NonBlockingLockExclusive)
+    }
+    fn acquire_shared(directory: &OwnedFd, control: &ManagedReviewControl) -> Result<Self> {
+        Self::acquire_mode(directory, control, FlockOperation::NonBlockingLockShared)
+    }
+    fn acquire_mode(
+        directory: &OwnedFd,
+        control: &ManagedReviewControl,
+        operation: FlockOperation,
+    ) -> Result<Self> {
         let fd = openat(directory, ".", DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
         loop {
             control.check()?;
-            match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => return Ok(Self(fd)),
+            match flock(&fd, operation) {
+                Ok(()) => {
+                    let lock = Self(fd);
+                    control.check()?;
+                    return Ok(lock);
+                }
                 Err(Errno::WOULDBLOCK) => std::thread::sleep(LOCK_POLL_INTERVAL),
                 Err(error) => return Err(storage(error)),
             }
@@ -503,14 +570,12 @@ struct Flight {
 }
 static FLIGHTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<Flight>>>> = OnceLock::new();
 #[cfg(debug_assertions)]
-/// Callback type used by the managed-review staging test seam.
 pub type PreStageHook = dyn Fn(&ManagedReviewRoot, &ManagedReviewKey) + Send + Sync;
 
 #[cfg(debug_assertions)]
 static PRE_STAGE_HOOK: OnceLock<Mutex<Option<Arc<PreStageHook>>>> = OnceLock::new();
 
 #[cfg(debug_assertions)]
-/// Installs a test-only observation hook for staging publication.
 pub fn managed_review_set_pre_stage_hook(hook: Option<Arc<PreStageHook>>) -> Result<()> {
     let mut current = PRE_STAGE_HOOK.get_or_init(|| Mutex::new(None)).lock().map_err(storage)?;
     *current = hook;
@@ -518,13 +583,11 @@ pub fn managed_review_set_pre_stage_hook(hook: Option<Arc<PreStageHook>>) -> Res
 }
 
 #[cfg(debug_assertions)]
-/// Reports whether the managed-review root lock is currently available.
 pub fn managed_review_root_lock_available(root: &ManagedReviewRoot) -> Result<bool> {
     Ok(Lock::try_acquire(&root.directory)?.is_some())
 }
 
 #[cfg(debug_assertions)]
-/// Reports whether a request's staging marker currently exists.
 pub fn managed_review_stage_exists(
     root: &ManagedReviewRoot,
     key: &ManagedReviewKey,
@@ -682,12 +745,13 @@ fn prepare(
         drop(waited);
     };
     let _repository_lock = repository_lock;
+    usage_cache::invalidate(&path)?;
     let repo = open_or_init(&directory, &path, request)?;
-    if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
-        return Err(budget(Budget::DiskBytes));
-    }
+    let _activity = storage::activity_lease(&directory)?;
+    usage_cache::measure(&path, &directory)?;
     if pinned(&repo, request)? {
-        verify_pair(&repo, request, control)?;
+        pin(&repo, request, control)?;
+        usage_cache::measure(&path, &directory)?;
         let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
         let cleanup = cleanup_stage(root, &host, request.key.host(), &stage_name);
         drop(cleanup_lock);
@@ -719,6 +783,7 @@ fn prepare(
             return Err(budget(Budget::DiskBytes));
         }
         if !missing.is_empty() {
+            usage_cache::invalidate(&stage_path)?;
             driver(&staged, &missing, control)?;
         }
         control.check()?;
@@ -729,11 +794,8 @@ fn prepare(
         verify_binding(&path, &directory)?;
         verify_binding(&stage_path, &stage)?;
         install_verified_pack(&staged, &repo, &stage, &directory, request, control)?;
-        verify_pair(&repo, request, control)?;
-        pin(&repo, request)?;
-        if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
-            return Err(budget(Budget::DiskBytes));
-        }
+        pin(&repo, request, control)?;
+        usage_cache::measure(&path, &directory)?;
         Ok(())
     })();
     drop(staged);
@@ -761,7 +823,7 @@ pub fn find_managed_review_repository(
     request.kind()?;
     {
         let control = ManagedReviewControl::new();
-        let _lock = Lock::acquire(&root.directory, &control)?;
+        let _lock = Lock::acquire_shared(&root.directory, &control)?;
         verify_binding(&root.path, &root.directory)?;
         if !exists(&root.directory, request.key.host())? {
             return Ok(None);
@@ -782,7 +844,15 @@ pub fn open_managed_review_repository(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
 ) -> Result<ManagedReviewLease> {
-    with_managed_review_repository(root, request, false, |path| {
+    open_managed_review_repository_controlled(root, request, &ManagedReviewControl::new())
+}
+
+pub fn open_managed_review_repository_controlled(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+) -> Result<ManagedReviewLease> {
+    with_managed_review_repository_controlled(root, request, false, control, |path| {
         let directory = open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
         lease(root, path.to_owned(), directory)
     })
@@ -794,33 +864,53 @@ pub fn with_managed_review_repository<T>(
     successful_analysis: bool,
     operation: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
+    with_managed_review_repository_controlled(
+        root,
+        request,
+        successful_analysis,
+        &ManagedReviewControl::new(),
+        operation,
+    )
+}
+
+pub fn with_managed_review_repository_controlled<T>(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    successful_analysis: bool,
+    control: &ManagedReviewControl,
+    operation: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
     request.kind()?;
-    let control = ManagedReviewControl::new();
-    let root_lock = Lock::acquire(&root.directory, &control)?;
+    let root_lock = Lock::acquire_shared(&root.directory, control)?;
     verify_binding(&root.path, &root.directory)?;
     let host = child_directory(&root.directory, request.key.host(), false)?;
     let directory = child_directory(&host, request.key.remote_id(), false)?;
     let path = root.path.join(request.key.host()).join(request.key.remote_id());
     verify_binding(&path, &directory)?;
+    let _activity = storage::activity_lease(&directory)?;
     drop(root_lock);
-    let _repository_lock = Lock::acquire(&directory, &control)?;
+    let repository_lock = Lock::acquire_shared(&directory, control)?;
     verify_binding(&path, &directory)?;
-    if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
-        return Err(budget(Budget::DiskBytes));
-    }
     let repo = open_verified(&directory, &path, request)?;
-    if !pinned(&repo, request)? {
+    if !current_pair(&repo, request)? {
         return Err(refused(Rejection::MissingCommit));
     }
-    verify_pair(&repo, request, &control)?;
+    usage_cache::check(&path, &directory)?;
+    control.check()?;
     let result = operation(&path)?;
+    control.check()?;
     if successful_analysis {
-        storage::mark_analysis(&directory)?;
+        drop(repo);
+        drop(repository_lock);
+        let _repository_lock = Lock::acquire(&directory, control)?;
+        verify_binding(&path, &directory)?;
+        storage::mark_analysis(&path, &directory)?;
+        usage_cache::measure(&path, &directory)?;
     }
     Ok(result)
 }
 fn exists(directory: &OwnedFd, name: &str) -> Result<bool> {
-    match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+    match record_stat(|| statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)) {
         Ok(_) => Ok(true),
         Err(Errno::NOENT) => Ok(false),
         Err(error) => Err(storage(error)),
@@ -863,10 +953,6 @@ fn open_verified(
         return Err(refused(Rejection::CorruptRepository));
     }
 
-    let measured = usage(directory)?;
-    if measured.bytes > MAX_REPOSITORY_BYTES {
-        return Err(budget(Budget::DiskBytes));
-    }
     let fd = openat(directory, CONFIG_NAME, FILE_FLAGS, Mode::empty()).map_err(storage)?;
     let mut content = String::new();
     File::from(fd).take(MAX_CONFIG_BYTES + 1).read_to_string(&mut content).map_err(corrupt)?;
@@ -904,6 +990,17 @@ fn pinned(repo: &Repository, request: &ManagedReviewRequest) -> Result<bool> {
     }
     Ok(true)
 }
+fn current_pair(repo: &Repository, request: &ManagedReviewRequest) -> Result<bool> {
+    for (name, expected) in request.current_refs().iter().zip([request.base, request.head]) {
+        match repo.find_reference(name) {
+            Ok(reference) if reference.target() == Some(expected) => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(false),
+            Err(error) => return Err(corrupt(error)),
+        }
+    }
+    pinned(repo, request)
+}
 fn published_commit(repo: &Repository, oid: Oid) -> Result<bool> {
     let mut count = 0;
     for reference in repo.references_glob(&format!("{PAIR_REF_PREFIX}*/*/*")).map_err(corrupt)? {
@@ -916,6 +1013,9 @@ fn published_commit(repo: &Repository, oid: Oid) -> Result<bool> {
             continue;
         }
         let name = reference.name().map_err(corrupt)?;
+        if name.starts_with(CURRENT_REF_PREFIX) {
+            continue;
+        }
         let parts: Vec<_> = name
             .strip_prefix(PAIR_REF_PREFIX)
             .ok_or_else(|| refused(Rejection::CorruptRepository))?
@@ -943,15 +1043,21 @@ fn published_commit(repo: &Repository, oid: Oid) -> Result<bool> {
     }
     Ok(false)
 }
-fn pin(repo: &Repository, request: &ManagedReviewRequest) -> Result<()> {
-    let names = request.pair_refs();
+fn pin(
+    repo: &Repository,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+) -> Result<()> {
+    usage_cache::invalidate(repo.path())?;
+    verify_pair(repo, request, control)?;
+    let names = [request.pair_refs(), request.current_refs()].concat();
     let signature =
         git2::Signature::now(PIN_SIGNATURE_NAME, PIN_SIGNATURE_EMAIL).map_err(corrupt)?;
     let mut transaction = repo.transaction().map_err(corrupt)?;
     for name in &names {
         transaction.lock_ref(name).map_err(corrupt)?;
     }
-    for (name, oid) in names.iter().zip([request.base, request.head]) {
+    for (name, oid) in names.iter().zip([request.base, request.head].into_iter().cycle()) {
         transaction.set_target(name, oid, Some(&signature), EMPTY_REF_MESSAGE).map_err(corrupt)?;
     }
     transaction.commit().map_err(corrupt)
@@ -1038,6 +1144,15 @@ fn verify_pair(
     request: &ManagedReviewRequest,
     control: &ManagedReviewControl,
 ) -> Result<()> {
+    #[cfg(debug_assertions)]
+    {
+        PAIR_VERIFICATION_COUNT.with(|count| count.set(count.get() + 1));
+        let mut counts = PAIR_VERIFICATIONS
+            .get_or_init(|| Mutex::new(BTreeMap::new()))
+            .lock()
+            .map_err(storage)?;
+        *counts.entry(repo.path().to_owned()).or_insert(0) += 1;
+    }
     for oid in [request.base, request.head] {
         collect_commit(repo, oid, control)?;
     }
@@ -1050,6 +1165,7 @@ fn copy_commit(
     control: &ManagedReviewControl,
     usage: &mut DiskUsage,
 ) -> Result<()> {
+    usage_cache::invalidate(to.path())?;
     let objects = collect_commit(from, oid, control)?;
     let destination = open(to.path(), DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
     let object_directory = child_directory_relaxed(&destination, "objects")?;
@@ -1075,7 +1191,7 @@ fn copy_commit(
 }
 
 fn loose_object_usage(objects: &OwnedFd, prefix: &str, filename: &str) -> Result<DiskUsage> {
-    let objects_bytes = allocated_bytes(&fstat(objects).map_err(storage)?)?;
+    let objects_bytes = allocated_bytes(&record_stat(|| fstat(objects)).map_err(storage)?)?;
     let directory = match openat(objects, prefix, DIRECTORY_FLAGS, Mode::empty()) {
         Ok(directory) => directory,
         Err(Errno::NOENT) => return Ok(DiskUsage { bytes: objects_bytes, entries: 0 }),
@@ -1083,11 +1199,11 @@ fn loose_object_usage(objects: &OwnedFd, prefix: &str, filename: &str) -> Result
     };
     let mut result = DiskUsage {
         bytes: objects_bytes
-            .checked_add(allocated_bytes(&fstat(&directory).map_err(storage)?)?)
+            .checked_add(allocated_bytes(&record_stat(|| fstat(&directory)).map_err(storage)?)?)
             .ok_or_else(|| budget(Budget::DiskBytes))?,
         entries: 1,
     };
-    match statat(&directory, filename, AtFlags::SYMLINK_NOFOLLOW) {
+    match record_stat(|| statat(&directory, filename, AtFlags::SYMLINK_NOFOLLOW)) {
         Ok(info) => {
             result.bytes = result
                 .bytes
@@ -1153,6 +1269,7 @@ fn install_verified_pack(
     request: &ManagedReviewRequest,
     control: &ManagedReviewControl,
 ) -> Result<()> {
+    usage_cache::invalidate(to.path())?;
     let mut objects = collect_commit(from, request.base, control)?;
     objects.extend(collect_commit(from, request.head, control)?);
     if objects.len() > MAX_FETCH_OBJECTS {
@@ -1314,6 +1431,7 @@ fn fetch(
     wanted: &[Oid],
     control: &ManagedReviewControl,
 ) -> Result<()> {
+    usage_cache::invalidate(repo.path())?;
     let session = RemoteSession::open(request.remote.url(), credentials)
         .map_err(|_| refused(Rejection::CredentialUnavailable))?;
     let mut remote = repo
@@ -1497,3 +1615,7 @@ pub fn managed_review_matching_fallback_refs(
 ) -> Result<Vec<String>> {
     matching_fallback_refs(request, wanted, advertised)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/managed_review_mutations.rs"]
+mod mutation_tests;

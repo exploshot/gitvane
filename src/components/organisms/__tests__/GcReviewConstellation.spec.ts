@@ -782,7 +782,7 @@ describe('GcReviewConstellation', () => {
 
   it('expands a node in place and renders the shared diff inside the card', async () => {
     const wrapper = mount(GcReviewConstellation, {
-      props: { analysis: analysis(), density: '10x', nodeDiff: diffOf('docs/request.md') },
+      props: { analysis: analysis(), density: '10x', fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } } },
     })
     const guide = card(wrapper, 'guide')
     expect(guide.find('[data-review-canvas-diff]').exists()).toBe(false)
@@ -808,7 +808,7 @@ describe('GcReviewConstellation', () => {
     expect(hiddenMarkers.length).toBe(diff.hunks.length - coveredMarkers.length)
 
     const wrapper = mount(GcReviewConstellation, {
-      props: { analysis: analysis(), density: '10x', nodeDiff: diff },
+      props: { analysis: analysis(), density: '10x', fileDiffs: { docs: { diff, loading: false, error: null } } },
     })
     await card(wrapper, 'guide').get('.review-canvas-expand').trigger('click')
     const scoped = card(wrapper, 'guide')
@@ -828,7 +828,7 @@ describe('GcReviewConstellation', () => {
       props: {
         analysis: analysis(),
         density: '10x',
-        nodeDiff: diffOf('docs/request.md'),
+        fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } },
         reviewTabId: 'tab-1',
         baseOid,
         headOid,
@@ -844,7 +844,7 @@ describe('GcReviewConstellation', () => {
 
   it.each([15, 16])('offers the full diff surface only above fifteen logical lines (%s)', async (lineCount) => {
     const wrapper = mount(GcReviewConstellation, {
-      props: { analysis: analysis(), density: '10x', nodeDiff: diffWithLineCount('docs/request.md', lineCount) },
+      props: { analysis: analysis(), density: '10x', fileDiffs: { docs: { diff: diffWithLineCount('docs/request.md', lineCount), loading: false, error: null } } },
     })
     await card(wrapper, 'guide').get('.review-canvas-expand').trigger('click')
     const trigger = card(wrapper, 'guide').find('.review-canvas-open-detail')
@@ -858,7 +858,7 @@ describe('GcReviewConstellation', () => {
 
   it('lets the expanded diff consume the wheel before the canvas pans', async () => {
     const wrapper = mount(GcReviewConstellation, {
-      props: { analysis: analysis(), density: '10x', nodeDiff: diffOf('docs/request.md') },
+      props: { analysis: analysis(), density: '10x', fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } } },
     })
     await card(wrapper, 'guide').get('.review-canvas-expand').trigger('click')
     const viewport = card(wrapper, 'guide').get('.diff-viewport').element as HTMLElement
@@ -884,7 +884,7 @@ describe('GcReviewConstellation', () => {
     canvasNode.dispatchEvent(wheelEvent(WHEEL_DELTA_PX, false))
     await nextTick()
     const panned = stageTransform(wrapper)
-    await wrapper.setProps({ nodeDiff: diffOf('docs/request.md') })
+    await wrapper.setProps({ fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } } })
     await nextTick()
     expect(stageTransform(wrapper)).toBe(panned)
   })

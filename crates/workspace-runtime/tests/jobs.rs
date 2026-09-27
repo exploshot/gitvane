@@ -1101,3 +1101,229 @@ async fn a_mutation_without_a_safe_point_cannot_declare_one() {
     let refused = refusals.recv_timeout(DEADLINE).unwrap();
     assert!(matches!(refused, Error::Validation { .. }), "found {refused:?}");
 }
+
+#[tokio::test]
+async fn superseded_review_diff_burst_reclaims_admission_and_slot_waiters() {
+    let scheduler = GitScheduler::default();
+    let capacity = SchedulerLimits::default().admitted;
+    let population = capacity * 2 + 1;
+    assert!(population > capacity);
+    let query_key = "review-card-diff";
+    let repository = PathBuf::from("review-card-repository");
+    let first = JobId { query_key: query_key.to_owned(), sequence: 1 };
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let running_scheduler = scheduler.clone();
+    let running_repository = repository.clone();
+    let running_id = first.clone();
+    let running = tokio::spawn(async move {
+        running_scheduler
+            .run(
+                GitOperationKind::HeavyRead,
+                Some(running_repository),
+                Some(running_id),
+                move |context| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    context.checkpoint()
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let executions = Arc::new(AtomicUsize::new(0));
+    let mut requests = Vec::new();
+    for offset in 0..population {
+        let id = JobId {
+            query_key: query_key.to_owned(),
+            sequence: u32::try_from(offset).unwrap() + NEWER_SEQUENCE,
+        };
+        let executions = Arc::clone(&executions);
+        let mut request = Box::pin(scheduler.run(
+            GitOperationKind::HeavyRead,
+            Some(repository.clone()),
+            Some(id.clone()),
+            move |_| {
+                executions.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        ));
+        assert_pending(request.as_mut()).await;
+        requests.push((id, request));
+    }
+    assert_eq!(requests.len(), population);
+    let (newest_id, newest) = requests.pop().unwrap();
+    release.send(()).unwrap();
+    tokio::time::timeout(DEADLINE, newest).await.unwrap().unwrap();
+    assert!(matches!(running.await.unwrap(), Err(Error::JobCancelled { .. })));
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+    assert_eq!(scheduler.poll(&newest_id).unwrap().phase, JobPhase::Succeeded);
+    assert!(matches!(
+        scheduler.poll(&first).unwrap().phase,
+        JobPhase::Cancelled {
+            reason: JobCancellationReason::SupersededByNewerRequest,
+            point: JobCancellationPoint::ReadCheckpoint,
+        }
+    ));
+    assert_eq!(requests.len(), population - 1);
+    for (id, request) in requests {
+        assert!(matches!(
+            scheduler.poll(&id).unwrap().phase,
+            JobPhase::Cancelled {
+                reason: JobCancellationReason::SupersededByNewerRequest,
+                point: JobCancellationPoint::BeforeExecution,
+            }
+        ));
+        assert!(matches!(request.await, Err(Error::JobCancelled { .. })));
+    }
+}
+
+#[tokio::test]
+async fn superseded_async_resolution_releases_capacity_and_cancels_its_context() {
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let job = |sequence| JobId { query_key: "async-review-resolution".to_owned(), sequence };
+    let (send_context, receive_context) = tokio::sync::oneshot::channel();
+    let old = scheduler.run_read_async(job(1), |context| async move {
+        send_context.send(context).ok().expect("context receiver");
+        std::future::pending::<Result<(), Error>>().await
+    });
+    tokio::pin!(old);
+    let context = tokio::select! {
+        result = &mut old => panic!("resolution completed unexpectedly: {result:?}"),
+        context = receive_context => context.unwrap(),
+    };
+    let newest = scheduler.run_read_async(job(2), |context| async move {
+        context.checkpoint()?;
+        Ok(())
+    });
+    let (old, newest) =
+        tokio::time::timeout(DEADLINE, async { tokio::join!(old, newest) }).await.unwrap();
+    assert!(matches!(old, Err(Error::JobCancelled { .. })));
+    newest.unwrap();
+    assert!(matches!(context.checkpoint(), Err(Error::JobCancelled { .. })));
+    assert!(matches!(scheduler.poll(&job(1)).unwrap().phase, JobPhase::Cancelled { .. }));
+    assert_eq!(scheduler.poll(&job(2)).unwrap().phase, JobPhase::Succeeded);
+}
+
+#[tokio::test]
+async fn dropping_async_resolution_cancels_detached_blocking_context() {
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let job = JobId { query_key: "dropped-review-resolution".to_owned(), sequence: 1 };
+    let (send_context, receive_context) = tokio::sync::oneshot::channel();
+    let mut read = Box::pin(scheduler.run_read_async(job.clone(), |context| async move {
+        send_context.send(context).ok().expect("context receiver");
+        std::future::pending::<Result<(), Error>>().await
+    }));
+    let context = tokio::select! {
+        result = &mut read => panic!("resolution completed unexpectedly: {result:?}"),
+        context = receive_context => context.unwrap(),
+    };
+    drop(read);
+    assert!(matches!(context.checkpoint(), Err(Error::JobCancelled { .. })));
+    assert!(matches!(scheduler.poll(&job).unwrap().phase, JobPhase::Cancelled { .. }));
+}
+
+#[tokio::test]
+async fn superseding_reads_reclaims_queued_capacity_before_replacement_registration() {
+    let scheduler =
+        GitScheduler::new(SchedulerLimits { admitted: 2, ..SchedulerLimits::default() }).unwrap();
+    let repository = PathBuf::from("superseded-queued-repository");
+    let (held, started, release) = hold_read(
+        scheduler.clone(),
+        GitOperationKind::HeavyRead,
+        repository.to_str().unwrap(),
+        "unrelated-occupant",
+    );
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let old_id = job(SUPERSEDED_QUERY);
+    let mut old = Box::pin(scheduler.run(
+        GitOperationKind::HeavyRead,
+        Some(repository),
+        Some(old_id.clone()),
+        |_| -> Result<(), Error> { panic!("superseded queued read executed") },
+    ));
+    assert_pending(old.as_mut()).await;
+    let replacement = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    scheduler.supersede_reads(&replacement).unwrap();
+    assert!(matches!(
+        scheduler.poll(&old_id).unwrap().phase,
+        JobPhase::Cancelled {
+            reason: JobCancellationReason::SupersededByNewerRequest,
+            point: JobCancellationPoint::BeforeExecution,
+        }
+    ));
+    scheduler.run_read_async(replacement, |_| async { Ok(()) }).await.unwrap();
+    assert!(matches!(old.await, Err(Error::JobCancelled { .. })));
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn superseding_reads_cancels_running_async_read_but_keeps_equal_or_newer_requests() {
+    let scheduler = GitScheduler::default();
+    let old_id = job(SUPERSEDED_QUERY);
+    let mut old = Box::pin(scheduler.run_read_async(old_id.clone(), |_| async {
+        std::future::pending::<Result<(), Error>>().await
+    }));
+    assert_pending(old.as_mut()).await;
+    let mut stale = old_id.clone();
+    stale.sequence -= 1;
+    scheduler.supersede_reads(&stale).unwrap();
+    scheduler.supersede_reads(&old_id).unwrap();
+    assert_eq!(scheduler.poll(&old_id).unwrap().phase, JobPhase::Running);
+    scheduler
+        .supersede_reads(&JobId {
+            query_key: SUPERSEDED_QUERY.to_owned(),
+            sequence: NEWER_SEQUENCE,
+        })
+        .unwrap();
+    assert!(matches!(
+        tokio::time::timeout(DEADLINE, old).await.unwrap(),
+        Err(Error::JobCancelled { .. })
+    ));
+}
+
+#[tokio::test]
+async fn superseding_reads_preserves_queued_and_running_mutations() {
+    let kinds = [GitOperationKind::Mutation, GitOperationKind::TransportMutation];
+    assert_eq!(kinds.len(), 2);
+    for kind in kinds {
+        let scheduler = GitScheduler::default();
+        let id = job(SUPERSEDED_QUERY);
+        let (held, started, release) =
+            hold_read_as(scheduler.clone(), kind, "mutation-repository", id.clone());
+        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        let queued_id = job("queued-mutation");
+        let mut queued = Box::pin(scheduler.run(
+            kind,
+            Some(PathBuf::from("mutation-repository")),
+            Some(queued_id.clone()),
+            |_| Ok(()),
+        ));
+        assert_pending(queued.as_mut()).await;
+        for previous in [&id, &queued_id] {
+            scheduler
+                .supersede_reads(&JobId {
+                    query_key: previous.query_key.clone(),
+                    sequence: NEWER_SEQUENCE,
+                })
+                .unwrap();
+        }
+        assert_eq!(scheduler.poll(&id).unwrap().phase, JobPhase::Running);
+        assert_eq!(scheduler.poll(&queued_id).unwrap().phase, JobPhase::Queued);
+        release.send(()).unwrap();
+        held.await.unwrap().unwrap();
+        tokio::time::timeout(DEADLINE, queued).await.unwrap().unwrap();
+    }
+}
+
+#[test]
+fn superseding_reads_rejects_invalid_identity_and_shutdown() {
+    let scheduler = GitScheduler::default();
+    assert!(matches!(
+        scheduler.supersede_reads(&JobId { query_key: String::new(), sequence: NEWER_SEQUENCE }),
+        Err(Error::Validation { .. })
+    ));
+    scheduler.shutdown().unwrap();
+    assert!(matches!(scheduler.supersede_reads(&job(SUPERSEDED_QUERY)), Err(Error::Ipc { .. })));
+}

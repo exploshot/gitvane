@@ -24,6 +24,8 @@ pub const REVIEW_SIMILARITY_SOURCE_LIMIT: usize = MAX_REVIEW_DIFF_FILES;
 const DUPLICATE_CURRENT_PATH_REASON: &str = "review diff contains duplicate current paths";
 const PREVIOUS_PATH_MISMATCH_REASON: &str =
     "review diff previous path does not match the selected file";
+const INVALID_REVIEW_PATH_REASON: &str =
+    "review diff path must be nonempty and contain no NUL bytes";
 const SELECTED_FILE_ABSENT_DETAIL: &str = "review diff traversal omitted the selected file";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,21 +153,34 @@ pub fn checked_review_file_diff(
     head_oid: &str,
     path: &str,
     expected_previous_path: Option<&str>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Option<DiffFile>, Error> {
+    checkpoint()?;
     let repository = open_repository(repo_path)?;
-    let diff = review_tree_to_tree_diff(&repository, base_oid, head_oid)?;
+    let diff = review_file_tree_to_tree_diff(
+        &repository,
+        base_oid,
+        head_oid,
+        path,
+        expected_previous_path,
+        checkpoint,
+    )?;
     let target = path.as_bytes();
     if !single_delta_matches_current_path(&diff, target)? {
         return Ok(None);
     }
-    let evidence = collect_review_diff_files(&diff, ReviewDiffRetention::CurrentPath(target))?
-        .into_iter()
-        .find(|file| current_path(file) == Some(target))
-        .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
+    let evidence =
+        collect_review_diff_files(&diff, ReviewDiffRetention::CurrentPath(target), checkpoint)?
+            .into_iter()
+            .find(|file| current_path(file) == Some(target))
+            .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
     if previous_path(&evidence) != expected_previous_path.map(str::as_bytes) {
         return Err(Error::Validation { reason: PREVIOUS_PATH_MISMATCH_REASON.to_string() });
     }
-    Ok(Some(project_review_diff_evidence(&repository, base_oid, head_oid, &evidence)?))
+    checkpoint()?;
+    let projected = project_review_diff_evidence(&repository, base_oid, head_oid, &evidence)?;
+    checkpoint()?;
+    Ok(Some(projected))
 }
 
 fn single_delta_matches_current_path(diff: &Diff<'_>, target: &[u8]) -> Result<bool, Error> {
@@ -294,7 +309,39 @@ pub fn exact_tree_to_tree_review_evidence(
 ) -> Result<Vec<ReviewDiffFileEvidence>, Error> {
     let repository = open_repository(repo_path)?;
     let diff = review_tree_to_tree_diff(&repository, old_sha, new_sha)?;
-    collect_review_diff_files(&diff, ReviewDiffRetention::AllFiles)
+    collect_review_diff_files(&diff, ReviewDiffRetention::AllFiles, &|| Ok(()))
+}
+
+fn review_file_tree_to_tree_diff<'repository>(
+    repository: &'repository Repository,
+    old_sha: &str,
+    new_sha: &str,
+    path: &str,
+    previous_path: Option<&str>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Diff<'repository>, Error> {
+    let old_tree = resolve_tree(repository, old_sha)?;
+    let new_tree = resolve_tree(repository, new_sha)?;
+    let mut options = DiffOptions::new();
+    options.disable_pathspec_match(true).show_binary(true);
+    for candidate in std::iter::once(path).chain(previous_path) {
+        if candidate.is_empty() || candidate.as_bytes().contains(&0) {
+            return Err(Error::Validation { reason: INVALID_REVIEW_PATH_REASON.to_string() });
+        }
+        options.pathspec(candidate);
+    }
+    checkpoint()?;
+    let mut diff = repository
+        .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
+        .map_err(|error| git_err("review_file_diff_tree_to_tree", error))?;
+    checkpoint()?;
+    if previous_path.is_some() {
+        let mut find = review_similarity_options();
+        diff.find_similar(Some(&mut find))
+            .map_err(|error| git_err("review_file_diff_find_similar", error))?;
+        checkpoint()?;
+    }
+    Ok(diff)
 }
 
 fn review_tree_to_tree_diff<'repository>(
@@ -572,9 +619,14 @@ fn review_evidence_bytes(content_bytes: usize, structure_bytes: usize) -> Result
 fn collect_review_diff_files(
     diff: &Diff<'_>,
     retention: ReviewDiffRetention<'_>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<ReviewDiffFileEvidence>, Error> {
     let accumulator = RefCell::new(ReviewDiffAccumulator::new(retention));
     let check = || {
+        if let Err(error) = checkpoint() {
+            accumulator.borrow_mut().error = Some(error);
+            return false;
+        }
         let state = accumulator.borrow();
         state.error.is_none() && !state.stopped
     };

@@ -19,8 +19,9 @@ use git_engine::{
     managed_review::{
         ensure_managed_review_repository_with_driver as ensure, managed_review_account_copy_bytes,
         managed_review_copy_commit_with_budget, managed_review_full_scan_count,
-        managed_review_matching_fallback_refs, managed_review_waiter_count, FETCH_DEPTH,
-        MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
+        managed_review_matching_fallback_refs, managed_review_pair_verification_count,
+        managed_review_stat_count, managed_review_usage_stat_count, managed_review_waiter_count,
+        FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
     },
     open_managed_review_repository, ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote,
     ManagedReviewRequest, ManagedReviewRoot,
@@ -165,6 +166,7 @@ fn no_link_fixture_analysis_succeeds_via_bare_sandbox() {
         &fixture.request.head.to_string(),
         "file.txt",
         None,
+        &|| Ok(()),
     )
     .unwrap();
     assert!(diff.is_some());
@@ -200,7 +202,10 @@ fn second_request_reuses_clone_and_fetches_only_missing_commits() {
     let wants = fixture.wants.lock().unwrap();
     assert!(wants.len() >= 2);
     assert_eq!(wants[1], [fixture.next]);
-    assert!(open_managed_review_repository(&fixture.root, &fixture.request).is_ok());
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::MissingCommit
+    );
     assert!(open_managed_review_repository(&fixture.root, &next).is_ok());
 }
 
@@ -1010,6 +1015,7 @@ fn eviction_uses_last_successful_analysis_not_fetch_order() {
             &fixture.request.head.to_string(),
             "file.txt",
             None,
+            &|| Ok(()),
         )?;
         assert!(diff.is_some());
         Ok(())
@@ -1236,4 +1242,409 @@ fn all_leased_repositories_refuse_budget_until_a_lease_is_released() {
     })
     .unwrap();
     assert_eq!(fixture.calls.load(Ordering::SeqCst), calls + 1);
+}
+
+#[test]
+fn card_read_does_not_scan_repository_disk_usage() {
+    const POPULATIONS: [usize; 2] = [1, 1983];
+    let counts = POPULATIONS.map(|base_files| {
+        let fixture = Fixture::with_base_files(base_files);
+        let lease = ensure(
+            &fixture.root,
+            &fixture.request,
+            &ManagedReviewControl::new(),
+            &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+        )
+        .unwrap();
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+        const FANOUT_COUNT: usize = 256;
+        const FIXED_OBJECT_DIRECTORIES: usize = 2;
+        let objects = lease.path().join("objects");
+        for prefix in 0..FANOUT_COUNT {
+            fs::create_dir_all(objects.join(format!("{prefix:02x}"))).unwrap();
+        }
+        let repo = Repository::open_bare(lease.path()).unwrap();
+        for index in 0..base_files {
+            repo.blob(format!("loose-card-stat-fixture-{index}").as_bytes()).unwrap();
+        }
+        let loose_count: usize = (0..FANOUT_COUNT)
+            .map(|prefix| fs::read_dir(objects.join(format!("{prefix:02x}"))).unwrap().count())
+            .sum();
+        assert_eq!(loose_count, base_files);
+        let pack_files = fs::read_dir(objects.join("pack")).unwrap().count();
+        assert!(pack_files >= 2);
+        let entries = lease.path().join("objects/info");
+        for index in 0..base_files {
+            fs::write(entries.join(format!("card-stat-fixture-{index}")), b"fixture").unwrap();
+        }
+        assert_eq!(fs::read_dir(&entries).unwrap().count(), base_files);
+        let preparation_stats = managed_review_stat_count();
+        git_engine::managed_review::with_managed_review_repository(
+            &fixture.root,
+            &fixture.request,
+            true,
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(managed_review_stat_count() - preparation_stats >= base_files);
+        let before = managed_review_full_scan_count();
+        let stats_before = managed_review_stat_count();
+        let usage_stats_before = managed_review_usage_stat_count();
+        let opened = open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+        assert_eq!(opened.path(), lease.path());
+        let diff = git_engine::managed_review::with_managed_review_repository(
+            &fixture.root,
+            &fixture.request,
+            false,
+            |path| {
+                checked_review_file_diff(
+                    path.to_str().unwrap(),
+                    &fixture.request.base.to_string(),
+                    &fixture.request.head.to_string(),
+                    "file.txt",
+                    None,
+                    &|| Ok(()),
+                )
+            },
+        )
+        .unwrap();
+        assert!(diff.is_some());
+        assert_eq!(managed_review_full_scan_count() - before, 0);
+        const CARD_READS: usize = 2;
+        assert_eq!(
+            managed_review_usage_stat_count() - usage_stats_before,
+            CARD_READS * (FIXED_OBJECT_DIRECTORIES + FANOUT_COUNT + pack_files)
+        );
+        managed_review_stat_count() - stats_before
+    });
+    assert!(counts[0] > 0, "stat instrumentation must observe managed card reads");
+    assert_eq!(counts[0], counts[1], "card stat counts must not scale with repository size");
+}
+
+#[test]
+fn managed_read_checks_cancellation_after_acquiring_root_lock() {
+    use git_engine::managed_review::{
+        managed_review_root_lock_available, with_managed_review_repository_controlled,
+    };
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    assert!(lease.path().is_dir());
+    let root = fixture.root.clone();
+    let checks = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&checks);
+    let control = ManagedReviewControl::with_checkpoint(Arc::new(move || {
+        observed.fetch_add(1, Ordering::SeqCst);
+        if !managed_review_root_lock_available(&root)? {
+            return Err(Error::ReviewRepository { reason: Rejection::Interrupted });
+        }
+        Ok(())
+    }));
+    let result = with_managed_review_repository_controlled(
+        &fixture.root,
+        &fixture.request,
+        false,
+        &control,
+        |_| panic!("cancelled resolution must not run the card projection"),
+    );
+    assert_eq!(reason::<()>(result), Rejection::Interrupted);
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    assert!(managed_review_root_lock_available(&fixture.root).unwrap());
+}
+
+#[test]
+fn card_read_refuses_repository_that_grew_past_disk_budget() {
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let oversized = fs::File::create(lease.path().join("objects/pack/oversized.pack")).unwrap();
+    oversized.set_len(MAX_REPOSITORY_BYTES + 1).unwrap();
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::OverBudget { resource: Budget::DiskBytes }
+    );
+}
+
+#[test]
+fn card_read_refuses_existing_pack_file_growth_without_directory_change() {
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let pack = lease.path().join("objects/pack");
+    let pack_files: Vec<_> = fs::read_dir(&pack)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "pack"))
+        .collect();
+    assert_eq!(pack_files.len(), 1);
+    let oversized = fs::OpenOptions::new().write(true).open(&pack_files[0]).unwrap();
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    let modified = oversized.metadata().unwrap().modified().unwrap();
+    let length = oversized.metadata().unwrap().len();
+    let scans = managed_review_full_scan_count();
+    oversized
+        .set_times(fs::FileTimes::new().set_modified(modified + Duration::from_secs(1)))
+        .unwrap();
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    assert_eq!(managed_review_full_scan_count(), scans + 1);
+    assert_eq!(oversized.metadata().unwrap().len(), length);
+    let before = fs::metadata(&pack).unwrap().modified().unwrap();
+    oversized.set_len(MAX_REPOSITORY_BYTES + 1).unwrap();
+    assert_eq!(fs::metadata(&pack).unwrap().modified().unwrap(), before);
+    let scans = managed_review_full_scan_count();
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::OverBudget { resource: Budget::DiskBytes }
+    );
+    assert_eq!(managed_review_full_scan_count(), scans + 1);
+}
+
+#[test]
+fn card_diff_refuses_missing_commit_without_reverifying_published_pair() {
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let pack = lease.path().join("objects/pack");
+    let files: Vec<_> = fs::read_dir(&pack).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert!(files.len() >= 2);
+    for file in files {
+        fs::remove_file(file).unwrap();
+    }
+    let repo = Repository::open_bare(lease.path()).unwrap();
+    let references: Vec<_> = repo
+        .references_glob("refs/gitvane/review/*/*/*")
+        .unwrap()
+        .map(|reference| reference.unwrap().target().unwrap())
+        .collect();
+    assert!(references.contains(&fixture.request.base));
+    assert!(references.contains(&fixture.request.head));
+    assert!(repo.find_commit(fixture.request.head).is_err());
+    let before = managed_review_pair_verification_count();
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    assert!(checked_review_file_diff(
+        lease.path().to_str().unwrap(),
+        &fixture.request.base.to_string(),
+        &fixture.request.head.to_string(),
+        "file.txt",
+        None,
+        &|| Ok(()),
+    )
+    .is_err());
+    assert_eq!(managed_review_pair_verification_count(), before);
+}
+
+#[test]
+fn card_read_detects_new_loose_object_in_existing_fanout() {
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let repo = Repository::open_bare(lease.path()).unwrap();
+    let contents = b"new loose object in an existing fanout";
+    let oid = Oid::hash_object(git2::ObjectType::Blob, contents).unwrap().to_string();
+    const PREFIX_BYTES: usize = 2;
+    let objects = lease.path().join("objects");
+    let fanout = objects.join(&oid[..PREFIX_BYTES]);
+    fs::create_dir_all(&fanout).unwrap();
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    let objects_modified = fs::metadata(&objects).unwrap().modified().unwrap();
+    let before = fs::metadata(&fanout).unwrap().modified().unwrap();
+    let scans = managed_review_full_scan_count();
+    repo.blob(contents).unwrap();
+    fs::File::open(&fanout)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(before + Duration::from_secs(1)))
+        .unwrap();
+    assert_eq!(fs::metadata(&objects).unwrap().modified().unwrap(), objects_modified);
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    assert_eq!(managed_review_full_scan_count(), scans + 1);
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    assert_eq!(managed_review_full_scan_count(), scans + 1);
+}
+
+#[test]
+fn card_reads_never_verify_and_reject_superseded_pairs() {
+    let fixture = Fixture::new();
+    ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let before = managed_review_pair_verification_count();
+    for _ in 0..2 {
+        open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+        assert_eq!(managed_review_pair_verification_count(), before);
+    }
+    let mut next = fixture.request.clone();
+    next.head = fixture.next;
+    ensure(&fixture.root, &next, &ManagedReviewControl::new(), &|repo, wanted, control| {
+        fixture.fetch(repo, wanted, control)
+    })
+    .unwrap();
+    let before = managed_review_pair_verification_count();
+    for _ in 0..2 {
+        open_managed_review_repository(&fixture.root, &next).unwrap();
+        assert_eq!(
+            reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+            Rejection::MissingCommit
+        );
+        assert_eq!(managed_review_pair_verification_count(), before);
+    }
+}
+
+#[test]
+fn corrupt_tree_publication_preserves_previous_published_pair() {
+    let fixture = Fixture::new();
+    ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let mut next = fixture.request.clone();
+    next.head = fixture.next;
+    let refusal =
+        ensure(&fixture.root, &next, &ManagedReviewControl::new(), &|repo, wanted, control| {
+            fixture.fetch(repo, wanted, control)?;
+            let source = Repository::open_bare(&fixture.source).unwrap();
+            let tree = source.find_commit(next.head).unwrap().tree_id().to_string();
+            const PREFIX_BYTES: usize = 2;
+            fs::write(
+                repo.path().join("objects").join(&tree[..PREFIX_BYTES]).join(&tree[PREFIX_BYTES..]),
+                b"corrupt tree",
+            )
+            .unwrap();
+            Ok(())
+        });
+    assert!(matches!(reason(refusal), Rejection::MissingCommit | Rejection::CorruptRepository));
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &next)),
+        Rejection::MissingCommit
+    );
+}
+
+#[test]
+fn superseded_managed_read_does_not_delay_newer_card() {
+    use git_engine::managed_review::with_managed_review_repository_controlled;
+    use std::sync::mpsc;
+
+    const BASE_FILES: usize = 2;
+    const HANG_GUARD: Duration = Duration::from_secs(5);
+    const SLOW_READ_HANG_GUARD: Duration = Duration::from_secs(15);
+    let fixture = Arc::new(Fixture::with_base_files(BASE_FILES));
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    assert!(lease.path().is_dir());
+    let slow_control = ManagedReviewControl::new();
+    let worker_control = slow_control.clone();
+    let worker_fixture = Arc::clone(&fixture);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let slow = std::thread::spawn(move || {
+        with_managed_review_repository_controlled(
+            &worker_fixture.root,
+            &worker_fixture.request,
+            false,
+            &worker_control,
+            |path| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(SLOW_READ_HANG_GUARD).unwrap();
+                checked_review_file_diff(
+                    path.to_str().unwrap(),
+                    &worker_fixture.request.base.to_string(),
+                    &worker_fixture.request.head.to_string(),
+                    "file-0.txt",
+                    None,
+                    &|| Ok(()),
+                )
+            },
+        )
+    });
+    entered_rx.recv_timeout(HANG_GUARD).unwrap();
+    slow_control.cancel();
+    let worker_fixture = Arc::clone(&fixture);
+    let (completed_tx, completed_rx) = mpsc::channel();
+    let newer = std::thread::spawn(move || {
+        let opened = open_managed_review_repository(&worker_fixture.root, &worker_fixture.request)?;
+        let result = with_managed_review_repository_controlled(
+            &worker_fixture.root,
+            &worker_fixture.request,
+            false,
+            &ManagedReviewControl::new(),
+            |path| {
+                assert_eq!(path, opened.path());
+                checked_review_file_diff(
+                    path.to_str().unwrap(),
+                    &worker_fixture.request.base.to_string(),
+                    &worker_fixture.request.head.to_string(),
+                    "file.txt",
+                    None,
+                    &|| Ok(()),
+                )
+            },
+        );
+        completed_tx.send(result).unwrap();
+        Ok::<(), Error>(())
+    });
+    let completed_before_release = completed_rx.recv_timeout(HANG_GUARD);
+    release_tx.send(()).unwrap();
+    newer.join().unwrap().unwrap();
+    assert_eq!(reason(slow.join().unwrap()), Rejection::Interrupted);
+    assert!(completed_before_release.unwrap().unwrap().is_some());
+}
+
+#[test]
+fn publication_tracks_current_pair_independently_for_each_pull_request() {
+    let fixture = Fixture::new();
+    ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let mut other = fixture.request.clone();
+    other.head = fixture.next;
+    other.head_ref = "refs/pull/8/head".to_owned();
+    ensure(&fixture.root, &other, &ManagedReviewControl::new(), &|repo, wanted, control| {
+        fixture.fetch(repo, wanted, control)
+    })
+    .unwrap();
+    let before = managed_review_pair_verification_count();
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    open_managed_review_repository(&fixture.root, &other).unwrap();
+    assert_eq!(managed_review_pair_verification_count(), before);
 }

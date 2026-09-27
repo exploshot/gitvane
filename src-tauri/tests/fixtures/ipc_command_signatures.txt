@@ -44,7 +44,7 @@ async getReviewDensity(providerAccountId: string) : Promise<Result<ReviewDensity
 async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeId[], IpcError>> {
 async getReviewNodeExpansions(scope: ReviewAnalysisScope) : Promise<Result<ReviewNodeId[] | null, IpcError>> {
 async rankPullRequestInbox() : Promise<Result<InboxRanking, IpcError>> {
-async getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string) : Promise<Result<DiffFile | null, IpcError>> {
+async getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId) : Promise<Result<DiffFile | null, IpcError>> {
 async setReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
 async clearReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
 async listReviewMarks(review: WorkspaceReview, scope: ReviewAnalysisScope) : Promise<Result<ReviewMarkSet, IpcError>> {

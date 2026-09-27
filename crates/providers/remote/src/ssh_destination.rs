@@ -1,5 +1,6 @@
+use std::io::ErrorKind;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,8 @@ use capture::{read_available, CaptureState, OUTPUT_LIMIT};
 type Result<T> = std::result::Result<T, Error>;
 const CONFIG_LIMIT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+// see NGG-861/NGG-455: a forked sibling holding a write fd gives ETXTBSY.
+const SPAWN_ATTEMPTS: usize = 4;
 
 pub fn resolve_ssh_deployment_target(
     ssh_binary: &Path,
@@ -31,13 +34,8 @@ pub fn resolve_ssh_deployment_target(
     if let Some(user) = target.user() {
         command.arg("-l").arg(user);
     }
-    let mut child = command
-        .arg("--")
-        .arg(target.host())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| Error::ConsentUnreadable)?;
+    command.arg("--").arg(target.host()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = spawn(&mut command)?;
     let mut stdout = match child.stdout.take() {
         Some(stdout) => stdout,
         None => {
@@ -121,7 +119,20 @@ pub fn resolve_ssh_deployment_target(
     .map_err(|_| Error::ConsentUnreadable)
 }
 
-fn stop(child: &mut std::process::Child) -> Result<()> {
+fn spawn(command: &mut Command) -> Result<Child> {
+    for _ in 1..SPAWN_ATTEMPTS {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
+                thread::sleep(POLL_INTERVAL);
+            }
+            Err(_) => return Err(Error::ConsentUnreadable),
+        }
+    }
+    command.spawn().map_err(|_| Error::ConsentUnreadable)
+}
+
+fn stop(child: &mut Child) -> Result<()> {
     if child.try_wait().map_err(|_| Error::ConsentUnreadable)?.is_none() {
         child.kill().map_err(|_| Error::ConsentUnreadable)?;
     }

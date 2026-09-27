@@ -26,6 +26,7 @@ export const config = {
   framework: 'mocha',
   reporters: ['spec'],
   logLevel: 'warn',
+  logLevels: { 'tauri-service': 'info' },
   waitforTimeout: ELEMENT_WAIT_MS,
   connectionRetryTimeout: CONNECTION_WAIT_MS,
   mochaOpts: { ui: 'bdd', timeout: FLOW_TIMEOUT_MS },

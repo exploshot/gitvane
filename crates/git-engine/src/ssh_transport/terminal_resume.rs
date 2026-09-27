@@ -35,11 +35,25 @@ pub(super) fn handoff_process_group(
     resume: ChildResume,
     set_foreground: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
-    set_foreground()?;
-    match resume {
-        ChildResume::Always => continue_group(pid),
-        ChildResume::AfterTerminalAccessStop => resume_terminal_stops(pid, terminal_stops(pid)?),
+    if matches!(resume, ChildResume::Always) {
+        if has_terminal_stops(&terminal_stops(pid)?) {
+            set_foreground()?;
+            return continue_group(pid);
+        }
+        continue_group(pid)?;
     }
+    set_foreground()?;
+    resume_terminal_stops(pid, terminal_stops(pid)?)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn has_terminal_stops(stops: &TerminalStops) -> bool {
+    *stops
+}
+
+#[cfg(target_os = "macos")]
+fn has_terminal_stops(stops: &TerminalStops) -> bool {
+    !stops.is_empty()
 }
 
 #[cfg(not(target_os = "macos"))]

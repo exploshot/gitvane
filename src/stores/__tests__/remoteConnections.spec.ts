@@ -104,6 +104,23 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(second).toBe(true)
     expect(commands.registerWindow).toHaveBeenCalledTimes(1)
   })
+
+  it('discards a registration that resolves after the window closes', async () => {
+    let resolveRegister!: (value: { status: 'ok'; data: null }) => void
+    commands.registerWindow.mockReturnValueOnce(new Promise(resolve => { resolveRegister = resolve }))
+    commands.registerWindow.mockResolvedValueOnce({ status: 'ok', data: null })
+    commands.closeWindow.mockResolvedValue({ status: 'ok', data: null })
+    const store = useRemoteConnectionsStore()
+    const registration = store.ensureWindowRegistered()
+
+    await store.closeWindow()
+    resolveRegister({ status: 'ok', data: null })
+    expect(await registration).toBe(false)
+    expect(store.windowRegistered).toBe(false)
+
+    expect(await store.ensureWindowRegistered()).toBe(true)
+    expect(commands.registerWindow).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('useRemoteConnectionsStore applyEvent', () => {

@@ -100,6 +100,7 @@ interface RemoteConnectionsState {
   hostSpecs: Record<string, RemoteHostSpecsState>
   connecting: boolean
   windowRegistered: boolean
+  windowRegistrationGeneration: number
   validationFailure: RemoteConnectValidationFailure | null
   connectFailure: RemoteConnectFailure | null
   connectError: string | null
@@ -111,6 +112,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     hostSpecs: {},
     connecting: false,
     windowRegistered: false,
+    windowRegistrationGeneration: 0,
     validationFailure: null,
     connectFailure: null,
     connectError: null,
@@ -145,14 +147,18 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       if (this.windowRegistered) return true
       const pending = windowRegistrations.get(this)
       if (pending !== undefined) return pending
+      const generation = ++this.windowRegistrationGeneration
       const attempt = (async (): Promise<boolean> => {
         try {
           const result = await commands.registerWindow()
+          if (generation !== this.windowRegistrationGeneration) return false
           if (result.status === 'error') { this.connectError = result.error.message; return false }
           this.windowRegistered = true
           return true
         } catch (reason: unknown) {
-          this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
+          if (generation === this.windowRegistrationGeneration) {
+            this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
+          }
           return false
         } finally {
           windowRegistrations.delete(this)
@@ -341,6 +347,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       return matching.length === 1 && matching[0] !== undefined ? matching[0].endpoint : null
     },
     async closeWindow(): Promise<void> {
+      this.windowRegistrationGeneration += 1
       try {
         await commands.closeWindow()
       } catch (reason: unknown) {

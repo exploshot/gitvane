@@ -6,7 +6,7 @@ import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxSt
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
-import type { PrInboxLastUsedFilter, PrInboxPage, SavedPrInboxFilterDto } from '@/types/generated/bindings'
+import type { IpcError, PrInboxLastUsedFilter, PrInboxPage, Result, SavedPrInboxFilterDto } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   sweepPullRequestInbox: vi.fn(),
@@ -190,6 +190,26 @@ describe('pull request inbox store', () => {
     await store.saveFilter(selected.name)
     expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a', name: selected.name, sortOrder: 0 }))
     expect(store.savedFilters.map((entry) => entry.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps a newer selection when an earlier filter save resolves', async () => {
+    let resolveSave!: (value: Result<SavedPrInboxFilterDto, IpcError>) => void
+    mockCommands.upsertSavedPrInboxFilter.mockReturnValue(new Promise(resolve => { resolveSave = resolve }))
+    const store = usePullRequestInboxStore()
+    const oldFilter = prInboxFilterFromFields({ title: 'old', repository: '' }, true)
+    const newFilter = prInboxFilterFromFields({ title: 'new', repository: '' }, true)
+    await store.applyFilter(oldFilter)
+    const saving = store.saveFilter('Old')
+
+    await store.applyFilter(newFilter)
+    resolveSave(ok({ ...savedFilter('old', 0), filter: oldFilter }))
+    await saving
+
+    expect(store.filter).toEqual(newFilter)
+    expect(store.savedFilterId).toBeNull()
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenLastCalledWith(expect.objectContaining({
+      filter: newFilter, savedFilterId: null,
+    }))
   })
 
   it('switches to the review bucket and remembers it as last used', async () => {

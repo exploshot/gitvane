@@ -264,10 +264,12 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const sortOrder = existing?.sortOrder ?? this.savedFilters.reduce(
         (highest, entry) => Math.max(highest, entry.sortOrder + PR_INBOX_SORT_ORDER_STEP), PR_INBOX_FIRST_SORT_ORDER,
       )
+      const revision = this.selectionRevision
       try {
         const saved = await upsertSavedPrInboxFilter({ id: existing?.id ?? null, name: trimmed, filter: this.filter, sortOrder })
         this.savedFilters = [...this.savedFilters.filter((entry) => entry.id !== saved.id), saved]
           .sort((left, right) => left.sortOrder - right.sortOrder)
+        if (revision !== this.selectionRevision) return
         this.savedFilterId = saved.id
         this.error = null
         await this.rememberFilter()

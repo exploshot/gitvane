@@ -116,6 +116,24 @@ describe('repository commands', () => {
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
     expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.refreshFailed)
   })
+  it('accepts a refresh superseded by a completed repository refresh', async () => {
+    const { actions, repository, refresh } = setup()
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    refresh.mockImplementation(async () => { repository.refreshRevision += 1; return false })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.error.value).toBeNull()
+    expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+  })
+  it('clears a refresh failure once a later repository refresh lands', async () => {
+    const { actions, repository, refresh } = setup()
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    refresh.mockResolvedValue(false)
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.refreshFailed)
+    repository.refreshRevision += 1
+    await nextTick()
+    expect(actions.error.value).toBeNull()
+  })
   it('pushes only to an explicitly chosen remote without force and refuses HEAD deletion', async () => {
     const { actions } = setup()
     mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'upstream', sanitizedUrl: 'https://forge.example/repo' }] })
@@ -181,6 +199,15 @@ it('passes explicit pull policy, surfaces typed divergence and keeps exact refer
   expect(actions.notice.value).toContain('diverged')
   expect(actions.notice.value).not.toBe(REPOSITORY_COMMAND_COPY.completed)
   expect(refresh).toHaveBeenCalledTimes(1)
+})
+
+it('clears the previous pull outcome when reopening pull', async () => {
+  const { actions } = setup()
+  mocks.pullBranch.mockResolvedValue({ status: 'ok', data: pullResult() })
+  await actions.pull('fastForwardOnly')
+  expect(actions.pullOutcome.value?.previousOid).toBe(sha)
+  actions.clearFeedback()
+  expect(actions.pullOutcome.value).toBeNull()
 })
 
 it('reuses the pull query key with an increasing sequence', async () => {

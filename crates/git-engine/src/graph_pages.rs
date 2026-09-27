@@ -59,7 +59,7 @@ const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
-const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v13";
+const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v14";
 const MAX_FRONTIER_COMMITS: usize = 4_096;
 const MAX_DATED_SEEN_COMMITS: usize = 256;
 const MAX_ROOT_ASSOCIATIONS: usize = MAX_FRONTIER_COMMITS * 2;
@@ -122,6 +122,7 @@ struct StreamedLogPosition {
     index: usize,
     lanes: Vec<Option<String>>,
     text_graph: TextGraphState,
+    medium_text_graph: TextGraphState,
     next_graph_commit: Option<TextGraphCommit>,
     walk: Option<ResumeWalk>,
 }
@@ -262,6 +263,7 @@ struct StreamedPageBody {
     layout: Vec<GraphLayoutRow>,
     lanes: Vec<Option<String>>,
     text_graph: TextGraphState,
+    medium_text_graph: TextGraphState,
     next_graph_commit: Option<TextGraphCommit>,
     opening_rails: Vec<Option<usize>>,
     truncated: bool,
@@ -888,6 +890,12 @@ pub fn render_stock_log(
     render_log_slice(command, commits, start, graph, oneline)
 }
 
+pub struct RenderedGraphPage {
+    pub text: String,
+    pub resolved_parents: Vec<Vec<String>>,
+    pub selection_steps: usize,
+}
+
 pub fn render_graph_page(
     repo_path: &str,
     cursor: Option<&GraphCursor>,
@@ -897,7 +905,7 @@ pub fn render_graph_page(
     filter: &LogFilter,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
-    render_graph_page_with_visit_count(
+    render_graph_page_with_details(
         repo_path,
         cursor,
         page,
@@ -906,10 +914,10 @@ pub fn render_graph_page(
         filter,
         environment,
     )
-    .map(|(text, _)| text)
+    .map(|rendered| rendered.text)
 }
 
-pub fn render_graph_page_with_visit_count(
+pub fn render_graph_page_with_details(
     repo_path: &str,
     cursor: Option<&GraphCursor>,
     page: &GraphPage,
@@ -917,7 +925,7 @@ pub fn render_graph_page_with_visit_count(
     hidden_refs: &[String],
     filter: &LogFilter,
     environment: crate::GitEnvironmentPolicy,
-) -> Result<(String, usize), Error> {
+) -> Result<RenderedGraphPage, Error> {
     let mut selection_steps = 0;
     let repo = open_repository(repo_path)?;
     let mut graph = if let Some(cursor) = cursor {
@@ -925,7 +933,8 @@ pub fn render_graph_page_with_visit_count(
             return Err(rejected(cursor, "graph page snapshot changed"));
         }
         let key = streamed_cursor_key(&repo)?;
-        TextGraph::resume(&decode_streamed_position(cursor, &page.snapshot_id, &key)?.text_graph)
+        let position = decode_streamed_position(cursor, &page.snapshot_id, &key)?;
+        TextGraph::resume(if oneline { &position.text_graph } else { &position.medium_text_graph })
     } else {
         TextGraph::default()
     };
@@ -950,7 +959,12 @@ pub fn render_graph_page_with_visit_count(
     for (index, ((node, parents), body)) in
         page.nodes.iter().zip(&visible_parents).zip(&bodies).enumerate()
     {
-        graph.update(&node.sha, parents)?;
+        let parents = parents
+            .iter()
+            .filter(|parent| node.parents.contains(parent))
+            .cloned()
+            .collect::<Vec<_>>();
+        graph.update(&node.sha, &parents)?;
         if !oneline && (index > 0 || cursor.is_some()) {
             let separator = graph.separator_line()?;
             if index > 0 {
@@ -975,13 +989,18 @@ pub fn render_graph_page_with_visit_count(
         }
     }
     if !oneline && page.has_more && !page.nodes.is_empty() {
-        let next =
+        let mut next =
             next_graph_commit.ok_or_else(|| invalid("graph page has no following commit"))?;
+        let next_oid = crate::validation::validated_oid(&next.sha)?;
+        let next_commit =
+            repo.find_commit(next_oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let raw_parents = next_commit.parent_ids().map(|oid| oid.to_string()).collect::<Vec<_>>();
+        next.parents.retain(|parent| raw_parents.contains(parent));
         let mut lookahead = graph.clone();
         lookahead.update(&next.sha, &next.parents)?;
         push_graph_line(&mut text, &lookahead.separator_line()?, "")?;
     }
-    Ok((text, selection_steps))
+    Ok(RenderedGraphPage { text, resolved_parents: visible_parents, selection_steps })
 }
 
 fn visible_graph_parents_batch(
@@ -1000,7 +1019,7 @@ fn visible_graph_parents_batch(
             let oid = crate::validation::validated_oid(parent)?;
             let deadline = Instant::now() + MAX_GRAPH_PARENT_WALK_TIME;
             let selected =
-                exact_graph_parent(repo, oid, hidden_refs, filter, deadline, environment)?;
+                exact_graph_parent(repo, oid, hidden_refs, &[], filter, deadline, environment)?;
             return Ok(vec![selected.into_iter().map(|oid| oid.to_string()).collect()]);
         }
     }
@@ -1284,16 +1303,8 @@ fn first_matching_merged_parents(
             return Err(error);
         }
     };
-    let selected = read_matching_graph_parents(
-        repo,
-        filter,
-        environment,
-        &mut matching,
-        &mut ancestry,
-        roots,
-        deadline,
-        selection_steps,
-    );
+    let selected =
+        read_matching_graph_parents(&mut matching, &mut ancestry, roots, deadline, selection_steps);
     match selected {
         Ok((mut selected, uncertain, shared, matching_done, ancestry_done)) => {
             let matching_result = if matching_done { matching.finish() } else { matching.stop() };
@@ -1318,6 +1329,7 @@ fn exact_graph_parent(
     repo: &Repository,
     root: Oid,
     hidden_refs: &[String],
+    cutoffs: &[Oid],
     filter: &LogFilter,
     deadline: Instant,
     environment: crate::GitEnvironmentPolicy,
@@ -1328,14 +1340,10 @@ fn exact_graph_parent(
         TOPO_ORDER_OPTION.to_owned(),
         format!("--max-count={FIRST_FILTERED_PARENT_COUNT}"),
     ];
-    let command = git_rev_list_command(
-        repo,
-        &options,
-        &[root.to_string()],
-        hidden_refs,
-        filter,
-        environment,
-    )?;
+    let excluded =
+        hidden_refs.iter().cloned().chain(cutoffs.iter().map(Oid::to_string)).collect::<Vec<_>>();
+    let command =
+        git_rev_list_command(repo, &options, &[root.to_string()], &excluded, filter, environment)?;
     let mut stream = GitLogStream::spawn(command)?;
     let mut line = Vec::new();
     let result = stream.read_line_before(&mut line, deadline);
@@ -1359,9 +1367,6 @@ fn exact_graph_parent(
 }
 
 fn read_matching_graph_parents(
-    repo: &Repository,
-    filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
     matching: &mut GitLogStream,
     ancestry: &mut GitLogStream,
     roots: &[Oid],
@@ -1375,11 +1380,13 @@ fn read_matching_graph_parents(
     let mut relations = HashMap::new();
     let mut relation_visits = 0;
     let mut records = HashMap::new();
-    let mut record_times = HashMap::new();
     let mut record_order = Vec::new();
     let mut matching_order = HashMap::new();
     let mut matching_line = Vec::new();
     let mut ancestry_line = Vec::new();
+    let mut matching_done = false;
+    let mut matched_through = None;
+    let mut record_positions = HashMap::new();
     let mut ancestry_done = false;
     for root in roots {
         let mut stack = vec![(*root, None)];
@@ -1399,25 +1406,44 @@ fn read_matching_graph_parents(
                 if batch.is_empty() {
                     break;
                 }
-                let candidates = batch.iter().map(|(oid, _, _)| *oid).collect::<HashSet<_>>();
-                let matches =
-                    graph_matching_oids(repo, &candidates, filter, deadline, environment)?;
-                while !matches.iter().all(|matched| matching_order.contains_key(matched)) {
+                for (record_oid, _, parents) in batch {
+                    record_positions.insert(record_oid, record_order.len());
+                    records.insert(record_oid, (parents, false));
+                    record_order.push(record_oid);
+                }
+            }
+            if let Some(position) = record_positions.get(&oid).copied() {
+                while !matching_done && matched_through.is_none_or(|last| last < position) {
                     if !matching.read_line_before(&mut matching_line, deadline)? {
-                        return Err(invalid(
-                            "filtered graph match is absent from the match stream",
-                        ));
+                        matching_done = true;
+                        break;
                     }
                     let match_oid = parse_walk_record(&matching_line)?.0;
+                    while !records.contains_key(&match_oid) && !ancestry_done {
+                        if !ancestry.read_line_before(&mut ancestry_line, deadline)? {
+                            ancestry_done = true;
+                            break;
+                        }
+                        let (record_oid, _, parents) = parse_walk_record(&ancestry_line)?;
+                        record_positions.insert(record_oid, record_order.len());
+                        records.insert(record_oid, (parents, false));
+                        record_order.push(record_oid);
+                    }
+                    let record = records.get_mut(&match_oid).ok_or_else(|| {
+                        invalid("filtered graph match is absent from the ancestry stream")
+                    })?;
+                    record.1 = true;
                     let order = matching_order.len();
+                    if order >= MAX_GRAPH_PARENT_RECORDS {
+                        return Err(invalid("filtered graph matches exceed the page work budget"));
+                    }
                     if matching_order.insert(match_oid, order).is_some() {
                         return Err(invalid("filtered graph match appears more than once"));
                     }
-                }
-                for (record_oid, record_time, parents) in batch {
-                    records.insert(record_oid, (parents, matches.contains(&record_oid)));
-                    record_times.insert(record_oid, record_time);
-                    record_order.push(record_oid);
+                    matched_through =
+                        Some(*record_positions.get(&match_oid).ok_or_else(|| {
+                            invalid("filtered graph match has no ancestry position")
+                        })?);
                 }
             }
             let Some((parents, matched)) = records.get(&oid) else {
@@ -1495,7 +1521,7 @@ fn read_matching_graph_parents(
         selected.insert(*root, resolved.get(root).copied().flatten());
     }
     if !roots.iter().any(|root| uncertain.contains(root)) {
-        return Ok((selected, Vec::new(), HashMap::new(), false, ancestry_done));
+        return Ok((selected, Vec::new(), HashMap::new(), matching_done, ancestry_done));
     }
     let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
@@ -1535,6 +1561,7 @@ fn read_matching_graph_parents(
         let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
         mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
     }
+    let mut dominated_masks = HashMap::<Oid, Vec<usize>>::new();
     for (index, oid) in record_order.iter().enumerate() {
         if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
@@ -1549,31 +1576,44 @@ fn read_matching_graph_parents(
         }
         for parent in parents {
             let dominated = unique_matches.get(parent).copied().flatten();
-            let mut inherited = vec![0; mask_words];
+            if let Some(candidate) = dominated {
+                if let hash_map::Entry::Vacant(entry) = dominated_masks.entry(candidate) {
+                    let mut dominated_mask = vec![0; mask_words];
+                    for (root_index, root) in uncertain_ids.iter().enumerate() {
+                        if selected.get(root).copied().flatten().is_some_and(|winner| {
+                            winner != candidate
+                                && graph_record_reaches(
+                                    winner,
+                                    candidate,
+                                    &records,
+                                    &mut relations,
+                                    &mut relation_visits,
+                                ) == Some(true)
+                        }) {
+                            dominated_mask[root_index / usize::BITS as usize] |=
+                                1 << (root_index % usize::BITS as usize);
+                        }
+                    }
+                    entry.insert(dominated_mask);
+                }
+            }
+            let mut inherited = mask.clone();
             for (word_index, word) in mask.iter().enumerate() {
-                let mut bits = *word;
+                let excluded = if resolved.get(parent) == Some(&None) {
+                    *word
+                } else if let Some(candidate) = dominated {
+                    let dominated_mask = dominated_masks
+                        .get(&candidate)
+                        .ok_or_else(|| invalid("filtered graph dominance mask is absent"))?;
+                    *word & dominated_mask[word_index]
+                } else {
+                    0
+                };
+                inherited[word_index] &= !excluded;
+                let mut bits = excluded;
                 while bits != 0 {
                     let bit = bits.trailing_zeros() as usize;
-                    let root_index = word_index * usize::BITS as usize + bit;
-                    let dominated_by_root = dominated.is_some_and(|candidate| {
-                        selected.get(&uncertain_ids[root_index]).copied().flatten().is_some_and(
-                            |winner| {
-                                winner != candidate
-                                    && graph_record_reaches(
-                                        winner,
-                                        candidate,
-                                        &records,
-                                        &mut relations,
-                                        &mut relation_visits,
-                                    ) == Some(true)
-                            },
-                        )
-                    });
-                    if dominated_by_root || resolved.get(parent) == Some(&None) {
-                        root_cutoffs[root_index].insert(*parent);
-                    } else {
-                        inherited[word_index] |= 1 << bit;
-                    }
+                    root_cutoffs[word_index * usize::BITS as usize + bit].insert(*parent);
                     bits &= bits - 1;
                 }
             }
@@ -1628,6 +1668,15 @@ fn read_matching_graph_parents(
         let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
         mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
     }
+    let mut cutoff_masks = HashMap::<Oid, Vec<usize>>::new();
+    for (index, root) in roots.iter().enumerate() {
+        if let Some(cutoffs) = uncertain_cutoffs.get(root) {
+            for cutoff in cutoffs {
+                let mask = cutoff_masks.entry(*cutoff).or_insert_with(|| vec![0; mask_words]);
+                mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
+            }
+        }
+    }
     for (index, oid) in record_order.iter().enumerate() {
         if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
             return Err(invalid("filtered graph parent exceeds the page time budget"));
@@ -1638,40 +1687,41 @@ fn read_matching_graph_parents(
         let (parents, matched) =
             records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
         let shared_match = *matched && mask.iter().map(|word| word.count_ones()).sum::<u32>() > 1;
-        for (word_index, word) in mask.iter().enumerate() {
-            let mut bits = *word;
-            while bits != 0 {
-                let bit = bits.trailing_zeros() as usize;
-                let root_index = word_index * usize::BITS as usize + bit;
-                let root = roots[root_index];
-                if *matched && uncertain_cutoffs.contains_key(&root) {
-                    exact.entry(root).or_insert(*oid);
-                    if shared_match {
-                        let winner = selected.get(&root).copied().flatten();
-                        let behind_winner = winner.is_some_and(|winner| {
-                            winner != *oid
-                                && graph_record_reaches(
-                                    winner,
-                                    *oid,
-                                    &records,
-                                    &mut relations,
-                                    &mut relation_visits,
-                                ) == Some(true)
-                        });
-                        if !behind_winner {
-                            shared.insert(root);
+        if *matched {
+            for (word_index, word) in mask.iter().enumerate() {
+                let mut bits = *word;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    let root_index = word_index * usize::BITS as usize + bit;
+                    let root = roots[root_index];
+                    if uncertain_cutoffs.contains_key(&root) {
+                        exact.entry(root).or_insert(*oid);
+                        if shared_match {
+                            let winner = selected.get(&root).copied().flatten();
+                            let behind_winner = winner.is_some_and(|winner| {
+                                winner != *oid
+                                    && graph_record_reaches(
+                                        winner,
+                                        *oid,
+                                        &records,
+                                        &mut relations,
+                                        &mut relation_visits,
+                                    ) == Some(true)
+                            });
+                            if !behind_winner {
+                                shared.insert(root);
+                            }
                         }
                     }
+                    bits &= bits - 1;
                 }
-                for parent in parents {
-                    if !uncertain_cutoffs.get(&root).is_some_and(|cutoffs| cutoffs.contains(parent))
-                    {
-                        let parent_mask =
-                            root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
-                        parent_mask[word_index] |= 1 << bit;
-                    }
-                }
-                bits &= bits - 1;
+            }
+        }
+        for parent in parents {
+            let parent_mask = root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
+            for (word_index, (target, source)) in parent_mask.iter_mut().zip(&mask).enumerate() {
+                let excluded = cutoff_masks.get(parent).map_or(0, |mask| mask[word_index]);
+                *target |= source & !excluded;
             }
         }
     }
@@ -1681,19 +1731,17 @@ fn read_matching_graph_parents(
         &shared,
         &records,
         &record_order,
-        &record_times,
         &unique_matches,
         deadline,
         selection_steps,
     )?;
-    Ok((selected, uncertain_roots, shared, false, ancestry_done))
+    Ok((selected, uncertain_roots, shared, matching_done, ancestry_done))
 }
 
 fn first_shared_graph_parents(
     shared: &HashSet<Oid>,
     records: &HashMap<Oid, (Vec<Oid>, bool)>,
     record_order: &[Oid],
-    record_times: &HashMap<Oid, i64>,
     unique_matches: &HashMap<Oid, Option<Oid>>,
     deadline: Instant,
     selection_steps: &mut usize,
@@ -1769,8 +1817,6 @@ fn first_shared_graph_parents(
     }
     let mut selected = HashMap::new();
     let mut suffix_matches = HashMap::<Oid, Option<Oid>>::new();
-    let mut relations = HashMap::new();
-    let mut relation_visits = 0;
     let record_positions = record_order
         .iter()
         .enumerate()
@@ -1879,26 +1925,18 @@ fn first_shared_graph_parents(
             continue;
         }
         let mut pending = BTreeMap::new();
-        let root_time = record_times
-            .get(root)
-            .ok_or_else(|| invalid("filtered graph ancestry root has no time"))?;
         let mut sequence = 0_usize;
-        pending.insert((std::cmp::Reverse(*root_time), sequence), *root);
+        pending.insert(std::cmp::Reverse(sequence), *root);
         let mut visits = 0_usize;
         let mut winner = None;
         let mut suffixes = Vec::new();
         let mut deferred_matches = BTreeMap::new();
         while !pending.is_empty() || !deferred_matches.is_empty() {
             let ready = deferred_matches.iter().find_map(|(key, candidate)| {
-                let blocked = pending.values().any(|other| {
-                    graph_record_reaches(
-                        *other,
-                        *candidate,
-                        records,
-                        &mut relations,
-                        &mut relation_visits,
-                    ) != Some(false)
-                });
+                let descendants = candidate_descendants
+                    .entry(*candidate)
+                    .or_insert_with(|| graph_record_descendants(*candidate, &children));
+                let blocked = pending.values().any(|other| descendants.contains(other));
                 (!blocked).then_some((*key, *candidate))
             });
             if let Some((key, candidate)) = ready {
@@ -1913,17 +1951,12 @@ fn first_shared_graph_parents(
             if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
             }
-            if pending.is_empty() {
-                if let Some(candidate) = suffix_matches.get(&oid) {
-                    if let Some(candidate) = candidate {
-                        let time = record_times
-                            .get(candidate)
-                            .ok_or_else(|| invalid("filtered graph ancestry match has no time"))?;
-                        sequence += 1;
-                        deferred_matches.insert((std::cmp::Reverse(*time), sequence), *candidate);
-                    }
-                    continue;
+            if let Some(candidate) = suffix_matches.get(&oid) {
+                if let Some(candidate) = candidate {
+                    sequence += 1;
+                    deferred_matches.insert(std::cmp::Reverse(sequence), *candidate);
                 }
+                continue;
             }
             visits += 1;
             *selection_steps += 1;
@@ -1940,11 +1973,8 @@ fn first_shared_graph_parents(
                 .flatten()
                 .or_else(|| linear_matches.get(&oid).copied().flatten())
             {
-                let time = record_times
-                    .get(&candidate)
-                    .ok_or_else(|| invalid("filtered graph ancestry match has no time"))?;
                 sequence += 1;
-                deferred_matches.insert((std::cmp::Reverse(*time), sequence), candidate);
+                deferred_matches.insert(std::cmp::Reverse(sequence), candidate);
                 continue;
             }
             for parent in parents {
@@ -1959,31 +1989,15 @@ fn first_shared_graph_parents(
                 }
                 *count -= 1;
                 if *count == 0 {
-                    let time = record_times
-                        .get(parent)
-                        .ok_or_else(|| invalid("filtered graph ancestry parent has no time"))?;
                     sequence += 1;
-                    pending.insert((std::cmp::Reverse(*time), sequence), *parent);
+                    pending.insert(std::cmp::Reverse(sequence), *parent);
                 }
             }
         }
         if let Some(candidate) = winner {
-            if let hash_map::Entry::Vacant(entry) = candidate_descendants.entry(candidate) {
-                let mut descendants = HashSet::new();
-                let mut pending_descendants = vec![candidate];
-                while let Some(descendant) = pending_descendants.pop() {
-                    if !descendants.insert(descendant) {
-                        continue;
-                    }
-                    if let Some(next) = children.get(&descendant) {
-                        pending_descendants.extend(next);
-                    }
-                }
-                entry.insert(descendants);
-            }
             let descendants = candidate_descendants
-                .get(&candidate)
-                .ok_or_else(|| invalid("filtered graph ancestry descendants are absent"))?;
+                .entry(candidate)
+                .or_insert_with(|| graph_record_descendants(candidate, &children));
             for suffix in suffixes {
                 if descendants.contains(&suffix) {
                     suffix_matches.insert(suffix, Some(candidate));
@@ -2000,6 +2014,19 @@ fn first_shared_graph_parents(
         selected.insert(*root, winner);
     }
     Ok(selected.into_iter().filter(|(root, _)| shared.contains(root)).collect())
+}
+
+fn graph_record_descendants(candidate: Oid, children: &HashMap<Oid, Vec<Oid>>) -> HashSet<Oid> {
+    let mut descendants = HashSet::new();
+    let mut pending = vec![candidate];
+    while let Some(descendant) = pending.pop() {
+        if descendants.insert(descendant) {
+            if let Some(next) = children.get(&descendant) {
+                pending.extend(next);
+            }
+        }
+    }
+    descendants
 }
 
 fn graph_record_reaches(
@@ -2882,6 +2909,7 @@ fn rooted_cursor_fits_dated(dated: &DatedWalk) -> Result<bool, Error> {
         index: MAX_NODES,
         lanes: Vec::new(),
         text_graph: TextGraphState::default(),
+        medium_text_graph: TextGraphState::default(),
         next_graph_commit: None,
         walk: Some(ResumeWalk::Dated(dated.clone())),
     };
@@ -3602,6 +3630,7 @@ impl GraphPageStore {
                 index: 0,
                 lanes: Vec::new(),
                 text_graph: TextGraphState::default(),
+                medium_text_graph: TextGraphState::default(),
                 next_graph_commit: None,
                 walk: None,
             };
@@ -3669,6 +3698,7 @@ impl GraphPageStore {
                 index: next_index,
                 lanes: body.lanes,
                 text_graph: body.text_graph,
+                medium_text_graph: body.medium_text_graph,
                 next_graph_commit: body.next_graph_commit,
                 walk: body.walk,
             })
@@ -3763,6 +3793,7 @@ impl GraphPageStore {
                 index: 0,
                 lanes: Vec::new(),
                 text_graph: TextGraphState::default(),
+                medium_text_graph: TextGraphState::default(),
                 next_graph_commit: None,
                 walk: None,
             }
@@ -3779,6 +3810,7 @@ impl GraphPageStore {
             layout,
             lanes,
             text_graph,
+            medium_text_graph,
             next_graph_commit,
             opening_rails,
             truncated,
@@ -3818,6 +3850,7 @@ impl GraphPageStore {
                     index: next,
                     lanes,
                     text_graph,
+                    medium_text_graph,
                     next_graph_commit,
                     walk: resume,
                 },
@@ -4031,6 +4064,7 @@ impl GraphPageStore {
         nodes.truncate(end);
         let has_more = end > 0 && end < oids.len();
         let mut text_graph = TextGraph::resume(&position.text_graph);
+        let mut medium_text_graph = TextGraph::resume(&position.medium_text_graph);
         let next_graph_commit = if walk.graph {
             let mut parent_rows = nodes.iter().map(|node| node.parents.clone()).collect::<Vec<_>>();
             let next_oid = if has_more {
@@ -4064,13 +4098,26 @@ impl GraphPageStore {
                 None => None,
             };
             for (node, parents) in nodes.iter().zip(&visible_parents) {
-                text_graph.advance(&node.sha, parents)?;
+                let parents = parents
+                    .iter()
+                    .filter(|parent| node.parents.contains(parent))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                text_graph.advance(&node.sha, &parents)?;
+                medium_text_graph.update(&node.sha, &parents)?;
+                if position.index > 0 || node.sha != nodes[0].sha {
+                    medium_text_graph.separator_line()?;
+                }
+                while !medium_text_graph.is_finished() {
+                    medium_text_graph.next_line()?;
+                }
             }
             next_graph_commit
         } else {
             None
         };
         let text_graph = text_graph.state()?;
+        let medium_text_graph = medium_text_graph.state()?;
         let resumed = position.index > 0;
         let boundary = end.checked_sub(1).and_then(|row| oids.get(row).map(|oid| (row, *oid)));
         let next_walk = match (boundary, &plan) {
@@ -4109,6 +4156,7 @@ impl GraphPageStore {
             layout,
             lanes,
             text_graph,
+            medium_text_graph,
             next_graph_commit,
             opening_rails,
             truncated,
@@ -4619,6 +4667,7 @@ fn decode_streamed_position(
         || index == 0
         || state.lanes.len() > MAX_SEED_TIPS
         || !state.text_graph.is_well_formed(MAX_SEED_TIPS)
+        || !state.medium_text_graph.is_well_formed(MAX_SEED_TIPS)
         || state.next_graph_commit.as_ref().is_some_and(|next| !next.is_well_formed())
         || state.lanes.iter().flatten().any(|oid| Oid::from_str(oid).is_err())
         || state.walk.as_ref().is_some_and(|walk| !walk.is_well_formed())

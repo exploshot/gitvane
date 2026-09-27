@@ -784,7 +784,12 @@ fn map_pipeline_page(page: Page<Value>, expected_head: &str) -> Result<Page<Chec
             items.push(parse_pipeline(value, expected_head)?);
         }
     }
-    Ok(Page { items, next: page.next, rate_limit: page.rate_limit })
+    Ok(Page {
+        items,
+        next: page.next,
+        rate_limit: page.rate_limit,
+        visited_pages: page.visited_pages,
+    })
 }
 
 pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {

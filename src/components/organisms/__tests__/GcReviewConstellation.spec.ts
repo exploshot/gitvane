@@ -587,10 +587,20 @@ describe('GcReviewConstellation', () => {
 
   it('docks the minimap outside the viewport through fit, step navigation and collapse', async () => {
     const plan = largeAnalysis()
+    plan.stacks = plan.files.map((file) => reviewStack({
+      id: `stack-${file.id}`,
+      title: file.path,
+      fileIds: [file.id],
+    }))
+    plan.fileTree = plan.stacks.map((stack) => ({ stackId: stack.id, tree: { branches: [] } }))
     expect(plan.files.length).toBeGreaterThanOrEqual(REVIEW_CANVAS_MINIMAP.minNodes)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
     await nextTick()
     const minimap = wrapper.get('.review-canvas-minimap')
+    const stacks = wrapper.get('.review-rail-stacks')
+    expect(stacks.findAll('[data-review-stack]')).toHaveLength(LARGE_FILE_COUNT + 1)
+    expect(stacks.element.previousElementSibling).toBe(wrapper.get('.review-rail-density').element)
+    expect(stacks.element.nextElementSibling).toBe(minimap.element)
     expect(minimap.element.closest('.review-rail')).toBe(wrapper.get('.review-rail').element)
     expect(minimap.element.closest('.review-canvas')).toBeNull()
     api(wrapper).zoomToFit()
@@ -604,6 +614,8 @@ describe('GcReviewConstellation', () => {
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect((surface.element as SVGSVGElement).style.display).toBe('none')
+    expect(stacks.findAll('[data-review-stack]')).toHaveLength(LARGE_FILE_COUNT + 1)
+    expect(stacks.element.nextElementSibling).toBe(minimap.element)
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect((surface.element as SVGSVGElement).style.display).toBe('')

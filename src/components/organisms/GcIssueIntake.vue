@@ -23,6 +23,10 @@ let request = 0
 const choice = computed(() => choices.value.find(item => item.value === selected.value))
 const issues = computed<TrackerIssuePreview[]>(() => outcome.value?.kind === 'fresh' || outcome.value?.kind === 'stale' ? outcome.value.issues : [])
 const failure = computed<TrackerIssueListFailure | null>(() => outcome.value?.kind === 'unavailable' || outcome.value?.kind === 'stale' ? outcome.value.reason : null)
+function failureCopy(reason: TrackerIssueListFailure): string {
+  if (typeof reason === 'string') return copy[reason]
+  return `${copy.rateLimited} ${reason.rateLimited.retryAfterSeconds} ${copy.retrySeconds}`
+}
 
 async function load(): Promise<void> {
   const token = ++request
@@ -106,8 +110,8 @@ async function start(issue: TrackerIssuePreview): Promise<void> {
       <p v-if="loading" role="status">{{ copy.loading }}</p>
       <p v-if="outcome?.kind === 'missingMapping'" role="alert">{{ copy.missingMapping }}</p>
       <p v-if="ipcError" role="alert">{{ ipcError.code }}: {{ ipcError.message }}</p>
-      <p v-if="failure && outcome?.kind === 'unavailable'" role="alert">{{ copy[failure] }}</p>
-      <p v-if="outcome?.kind === 'stale'" role="status">{{ copy.stale }} {{ new Date(outcome.fetchedAtMillis).toLocaleString(UI_LOCALE) }}. {{ copy[outcome.reason] }}</p>
+      <p v-if="failure && outcome?.kind === 'unavailable'" role="alert">{{ failureCopy(failure) }}</p>
+      <p v-if="outcome?.kind === 'stale'" role="status">{{ copy.stale }} {{ new Date(outcome.fetchedAtMillis).toLocaleString(UI_LOCALE) }}. {{ failureCopy(outcome.reason) }}</p>
       <p v-if="actionMessage" role="status">{{ actionMessage }}</p>
       <p v-if="outcome && (outcome.kind === 'fresh' || outcome.kind === 'stale') && issues.length === 0">{{ copy.empty }}</p>
       <ul v-if="issues.length">

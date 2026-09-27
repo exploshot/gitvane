@@ -12,6 +12,7 @@ pub mod gitlab;
 mod gitlab_inbox;
 mod gitlab_signal;
 mod gitlab_sync;
+mod issue_retry_after;
 pub mod issue_tracker;
 pub mod oauth;
 mod provider_link;

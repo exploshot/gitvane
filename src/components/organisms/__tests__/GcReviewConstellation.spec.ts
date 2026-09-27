@@ -19,6 +19,7 @@ import {
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RELATION_EDGES,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
+  REVIEW_CANVAS_MINIMAP,
   REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
   REVIEW_CANVAS_WINDOW_THRESHOLD,
   REVIEW_CANVAS_TILE_FONT_PX,
@@ -584,6 +585,27 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.find('.review-canvas-minimap').exists()).toBe(true)
   })
 
+  it('docks the minimap outside the viewport through fit, step navigation and collapse', async () => {
+    const plan = largeAnalysis()
+    expect(plan.files.length).toBeGreaterThanOrEqual(REVIEW_CANVAS_MINIMAP.minNodes)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    const minimap = wrapper.get('.review-canvas-minimap')
+    expect(minimap.element.closest('.review-rail')).toBe(wrapper.get('.review-rail').element)
+    expect(minimap.element.closest('.review-canvas')).toBeNull()
+    api(wrapper).zoomToFit()
+    await nextTick()
+    api(wrapper).nextFile()
+    await nextTick()
+    const toggle = minimap.get('button')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    await toggle.trigger('click')
+    expect(minimap.get('svg').isVisible()).toBe(false)
+    await toggle.trigger('click')
+    expect(minimap.get('svg').isVisible()).toBe(true)
+    expect(minimap.element.closest('.review-canvas')).toBeNull()
+  })
+
   it('pans the stage from a canvas drag and captures the pointer', async () => {
     const wrapper = canvas()
     const element = canvasElement(wrapper)
@@ -905,7 +927,7 @@ describe('constellation QA regressions', () => {
       weight: REVIEW_RELATION_KIND_WEIGHTS[RELATION_EDGE_TEST_KIND],
       evidence: { kind: 'sharedSymbol', symbol: 'shared' },
     }]
-    expect(plan.files.length).toBeGreaterThan(REVIEW_CANVAS_WINDOW_THRESHOLD / 2)
+    expect(plan.files.length).toBeGreaterThanOrEqual(REVIEW_CANVAS_MINIMAP.minNodes)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
     await nextTick()
     await wrapper.get('[data-review-canvas-node="file:file-0"]').trigger('mouseenter')
@@ -933,6 +955,11 @@ describe('constellation QA regressions', () => {
     const overview = wrapper.findAll('.review-canvas-overview')
     expect(overview.length).toBeGreaterThan(0)
     expect(overview.length).toBeLessThanOrEqual(3)
+    for (const path of overview) {
+      expect(path.attributes('fill')).toBe('var(--gc-review-node-bg)')
+      expect(path.attributes('stroke')).toMatch(/^var\(--gc-review-(primary|secondary|skim)\)$/)
+      expect(path.attributes('stroke-width')).toBe('var(--gc-size-2)')
+    }
     expect(overview.reduce((total, path) => {
       const commands = path.attributes('d')
       if (commands === undefined) throw new Error('Missing overview path commands')

@@ -5,6 +5,7 @@ use shared_errors::Result;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::sql::error::{sql_err, sql_failure};
+use crate::sql::limits::DURABLE_RECORD_LIST_LIMIT;
 
 const OVERSIZED_OPERATION: &str = "durable_oversized";
 const OVER_BUDGET_READ_BYTES: usize = DURABLE_RECORD_BUDGET_BYTES + 1;
@@ -66,7 +67,7 @@ pub(crate) fn list(
     table: &'static str,
 ) -> Result<Vec<DurableRecordRow>> {
     diesel::sql_query(format!(
-        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} ORDER BY record_key"
+        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
     ))
         .load(connection)
         .map_err(sql_err("durable_list", table))
@@ -80,7 +81,7 @@ pub(crate) fn list_prefix(
 ) -> Result<Vec<DurableRecordRow>> {
     diesel::sql_query(format!(
         "SELECT record_key, substr(CAST(payload AS BLOB), 1, {OVER_BUDGET_READ_BYTES}) AS payload FROM {table} WHERE record_key >= ?1 \
-         AND record_key < ?2 ORDER BY record_key"
+         AND record_key < ?2 ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
     ))
     .bind::<Text, _>(prefix)
     .bind::<Text, _>(&prefix_upper_bound(prefix)?)

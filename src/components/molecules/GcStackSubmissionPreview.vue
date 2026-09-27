@@ -34,8 +34,8 @@ function remoteTipLabel(tip: StackSubmissionRemoteTip | undefined): string {
 }
 
 function leaseFenceLabel(branchName: string): string {
-  const action = props.preview?.plannedActions.find((entry) => entry.kind === 'leasePush' && entry.layer.branchName === branchName)
-  return remoteTipLabel(action?.kind === 'leasePush' ? action.leaseFence : undefined)
+  const observed = props.preview?.observedRemoteTips.find((entry) => entry.branchName === branchName)
+  return remoteTipLabel(observed?.tip)
 }
 
 function actionLabel(action: StackSubmissionAction): string {

@@ -242,6 +242,31 @@ fn plan_omits_a_layer_whose_remote_already_holds_the_local_tip() {
 }
 
 #[test]
+fn plan_preserves_observed_tips_for_up_to_date_layers_without_lease_pushes() {
+    let observations = no_push();
+    let preview = plan(
+        vec![StackProviderSyncStep::RetargetChangeRequestBase {
+            change_request: key(PR_B),
+            branch_name: B.to_string(),
+            target_branch: A.to_string(),
+        }],
+        observations.clone(),
+    );
+    assert_eq!(preview.layers_bottom_to_top.len(), 3);
+    assert_eq!(preview.observed_remote_tips, observations);
+    assert_eq!(preview.planned_actions.len(), 1);
+    assert!(matches!(preview.planned_actions[0], StackSubmissionAction::RetargetBase { .. }));
+    for layer in &preview.layers_bottom_to_top {
+        let observed = preview
+            .observed_remote_tips
+            .iter()
+            .find(|observed| observed.branch_name == layer.branch_name)
+            .expect("each preview layer retains its observed remote tip");
+        assert_eq!(observed.tip, StackSubmissionRemoteTip::AtOid { oid: layer.tip_oid.clone() });
+    }
+}
+
+#[test]
 fn plan_maps_retarget_steps_to_the_layer_binding_and_projected_base() {
     let preview = plan(
         vec![StackProviderSyncStep::RetargetChangeRequestBase {

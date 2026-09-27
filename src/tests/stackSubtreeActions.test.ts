@@ -1,7 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
-import { STACK_REFUSAL_COPY } from '@/constants/stacks'
+import { STACK_COPY, STACK_REFUSAL_COPY } from '@/constants/stacks'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isStackScopeExclusion, skippedStackBranches } from '@/composables/useStackPlan'
@@ -40,6 +40,34 @@ beforeEach(() => {
 })
 
 describe('subtree stack actions', () => {
+  it.each([false, true])('renders the observed tip independently of a planned push (%s)', (hasPush) => {
+    const preview = submissionPreview()
+    const layer = preview.layersBottomToTop[0]
+    preview.observedRemoteTips = [
+      { branchName: 'feature/other', tip: { kind: 'absent' } },
+      { branchName: layer.branchName, tip: { kind: 'atOid', oid: layer.tipOid } },
+    ]
+    preview.plannedActions = hasPush ? preview.plannedActions : []
+    const wrapper = mount(GcStackSubmissionPreview, { props: { preview, receipt: null, busy: false } })
+    expect(wrapper.findAll('[data-stack-lease-branch]')).toHaveLength(1)
+    expect(wrapper.get(`[data-stack-lease-branch="${rootBranch}"]`).text()).toBe(layer.tipOid)
+    expect(wrapper.get(`[data-stack-observed-branch="${rootBranch}"]`).text()).toBe(layer.tipOid)
+    expect(wrapper.text()).not.toContain(STACK_COPY.submissionLeaseMissing)
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('distinguishes an absent branch from an unavailable observation with a planned push (%s)', async (hasPush) => {
+    const preview = submissionPreview()
+    preview.plannedActions = hasPush ? preview.plannedActions : []
+    const wrapper = mount(GcStackSubmissionPreview, { props: { preview, receipt: null, busy: false } })
+    expect(wrapper.get(`[data-stack-lease-branch="${rootBranch}"]`).text()).toBe(STACK_COPY.submissionLeaseAbsent)
+    expect(wrapper.text()).not.toContain(STACK_COPY.submissionLeaseMissing)
+    await wrapper.setProps({ preview: { ...preview, observedRemoteTips: [] } })
+    expect(wrapper.get(`[data-stack-lease-branch="${rootBranch}"]`).text()).toBe(STACK_COPY.submissionLeaseMissing)
+    expect(wrapper.get(`[data-stack-observed-branch="${rootBranch}"]`).text()).toBe(STACK_COPY.submissionLeaseMissing)
+    wrapper.unmount()
+  })
+
   it('distinguishes durable subtree exclusions from user skips', () => {
     const operation = stackOperationFixture({ steps: [] })
     const excluded = {

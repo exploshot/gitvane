@@ -5,6 +5,8 @@ use std::io::{self, ErrorKind};
 #[path = "../src/ssh_spawn.rs"]
 mod ssh_spawn;
 
+const EXPECTED_SPAWN_ATTEMPTS: usize = 4;
+
 #[test]
 fn executable_file_busy_is_retried_until_spawn_succeeds() {
     let mut attempts = 0;
@@ -24,6 +26,7 @@ fn executable_file_busy_is_retried_until_spawn_succeeds() {
 
 #[test]
 fn executable_file_busy_stops_after_the_bounded_attempts() {
+    assert_eq!(ssh_spawn::SPAWN_ATTEMPTS, EXPECTED_SPAWN_ATTEMPTS);
     let mut attempts = 0;
     let error = ssh_spawn::spawn_with_retry(|| -> io::Result<()> {
         attempts += 1;
@@ -32,7 +35,7 @@ fn executable_file_busy_stops_after_the_bounded_attempts() {
     .unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::ExecutableFileBusy);
-    assert_eq!(attempts, ssh_spawn::SPAWN_ATTEMPTS);
+    assert_eq!(attempts, EXPECTED_SPAWN_ATTEMPTS);
 }
 
 #[test]

@@ -319,7 +319,7 @@ fn late_terminal_stop_session(root: &Path) {
         Ok(())
     })
     .unwrap();
-    assert!(!resume_late_terminal_stops(pid).unwrap());
+    assert!(!resume_late_terminal_stops(pid, || panic!("unexpected foreground handoff")).unwrap());
     std::fs::write(root.join("late-stop-now"), "ready").unwrap();
     let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG;
     let deadline = Instant::now() + TIMEOUT;
@@ -331,7 +331,7 @@ fn late_terminal_stop_session(root: &Path) {
         assert!(Instant::now() < deadline, "late terminal stop was not observed");
         std::thread::sleep(POLL_INTERVAL);
     }
-    assert!(resume_terminal_access_stop(pid, libc::SIGTTIN).unwrap());
+    assert!(resume_terminal_access_stop(pid, libc::SIGTTIN, || Ok(())).unwrap());
     let deadline = Instant::now() + CHILD_EXIT_TIMEOUT;
     loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -381,12 +381,15 @@ fn drive_late_ssh_child(root: &Path) {
     std::fs::write(root.join("drive-late-pid"), std::process::id().to_string()).unwrap();
     std::fs::write(root.join("drive-late-ready"), "ready").unwrap();
     wait_for_file(&root.join(DRIVE_LATE_READ));
-    assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, unsafe { libc::getpgrp() });
-    assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGTTIN) }, 0);
-    assert_eq!(observed_continue_count(), 1);
+    let foreground_group = unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) };
+    assert_ne!(foreground_group, -1);
+    assert_ne!(foreground_group, unsafe { libc::getpgrp() });
+    assert_eq!(CONTINUE_COUNT.load(Ordering::SeqCst), 0);
     let mut input = [0; INPUT.len()];
     terminal.read_exact(&mut input).unwrap();
     assert_eq!(input.as_slice(), INPUT);
+    assert_eq!(observed_continue_count(), 1);
+    assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, unsafe { libc::getpgrp() });
     std::fs::write(root.join("drive-late-completed"), "ready").unwrap();
 }
 
@@ -408,7 +411,12 @@ fn process_stopped(pid: i32) -> bool {
 
 #[cfg(target_os = "linux")]
 fn process_stopped(pid: i32) -> bool {
-    proc_state(pid) == "T"
+    const STOP_SIGNAL_INDEX: usize = 49;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let mut fields = stat.rsplit_once(") ").unwrap().1.split_whitespace();
+    let state = fields.next().unwrap();
+    let signal: i32 = fields.nth(STOP_SIGNAL_INDEX - 1).unwrap().parse().unwrap();
+    state == "T" && signal == libc::SIGTTIN
 }
 
 fn drive_late_terminal_session(root: &Path) {
@@ -452,6 +460,8 @@ fn drive_late_terminal_session(root: &Path) {
             let ssh_pid: i32 =
                 std::fs::read_to_string(root.join("drive-late-pid")).unwrap().parse().unwrap();
             assert_eq!(unsafe { libc::getpgid(ssh_pid) }, git_group);
+            assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), own_group) }, 0);
+            assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, own_group);
             std::fs::write(root.join(DRIVE_LATE_READ), "ready").unwrap();
             let deadline = Instant::now() + TIMEOUT;
             while !process_stopped(ssh_pid) {
@@ -459,7 +469,8 @@ fn drive_late_terminal_session(root: &Path) {
                 std::thread::yield_now();
             }
             std::fs::write(root.join(DRIVE_LATE_STOPPED), "ready").unwrap();
-            assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, git_group);
+            assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, own_group);
+            assert!(!root.join("drive-late-completed").exists());
             triggered.set(true);
             Ok(())
         },
@@ -763,7 +774,10 @@ fn direct_terminal_stop_does_not_resume_explicitly_stopped_grandchild(signal: i3
         assert!(Instant::now() < deadline, "direct child did not stop on SIGTTIN");
         std::thread::sleep(POLL_INTERVAL);
     }
-    let resumed = resume_terminal_access_stop(direct, libc::SIGTTIN).unwrap();
+    let resumed = resume_terminal_access_stop(direct, libc::SIGTTIN, || {
+        panic!("explicit stop must veto foreground handoff")
+    })
+    .unwrap();
     let direct_stop =
         waitid(WaitId::Pid(direct), options).unwrap().and_then(|status| status.stopping_signal());
     #[cfg(target_os = "linux")]

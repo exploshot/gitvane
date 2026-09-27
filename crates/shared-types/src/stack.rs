@@ -159,6 +159,7 @@ pub enum StackUnimportableReason {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackUnimportableItem {
     pub branch_name: String,
+    pub parent_branch: Option<String>,
     pub reason: StackUnimportableReason,
 }
 

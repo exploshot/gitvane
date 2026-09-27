@@ -1,3 +1,6 @@
+import { mount, flushPromises } from '@vue/test-utils'
+import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
+import { STACK_REFUSAL_COPY } from '@/constants/stacks'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isStackScopeExclusion, skippedStackBranches } from '@/composables/useStackPlan'
@@ -91,6 +94,23 @@ describe('subtree stack actions', () => {
     expect(rendered).not.toBeNull()
     await store.confirmSubmission(repoPath, rendered!)
     expect(mocks.confirmStackSubmission).toHaveBeenCalledWith({ repoPath, preview }, expect.any(Object))
+  })
+
+  it('shows a typed unavailable ancestor base refusal for subtree submission', async () => {
+    const store = setup()
+    for (const action of ['load', 'loadRecoveries', 'loadRestorePoints', 'detectImportable', 'checkUpstreamMerges', 'loadJoinNavigation', 'reconcile'] as const) {
+      vi.spyOn(store, action).mockResolvedValue(undefined)
+    }
+    store.repoState(repoPath).loadState = 'ready'
+    const wrapper = mount(GcStackPanel, { props: { repoPath } })
+    mocks.previewStackSubmission.mockResolvedValue({ status: 'error', error: {
+      code: 'stack', message: 'private backend detail', refusal: { kind: 'stack', reason: 'stackSubmissionBaseUnavailable' },
+    } })
+    expect(await store.previewSubmission(repoPath, stack, rootBranch)).toBe(false)
+    await flushPromises()
+    expect(wrapper.get('[data-stack-submission-preview-error]').text()).toContain(STACK_REFUSAL_COPY.stackSubmissionBaseUnavailable)
+    expect(wrapper.text()).not.toContain('private backend detail')
+    wrapper.unmount()
   })
 
   it('rejects whole-stack responses to scoped preview requests', async () => {

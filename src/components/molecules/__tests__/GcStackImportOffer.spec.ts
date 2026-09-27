@@ -308,8 +308,8 @@ describe('foreign stack import offer priority', () => {
     await wrapper.get('[data-stack-open-import-preview]').trigger('click')
     expect(wrapper.find('[data-stack-import-mini]').exists()).toBe(false)
     expect(wrapper.findAllComponents(GcStackLaneGraph)).toHaveLength(1)
-    expect(wrapper.getComponent(GcStackLaneGraph).props('unimportableBranches')).toEqual(
-      preview.unimportable.map((item) => item.branchName),
+    expect(wrapper.getComponent(GcStackLaneGraph).props('unimportableItems')).toEqual(
+      preview.unimportable,
     )
     expect(wrapper.findAll('[data-stack-import-node]')).toHaveLength(preview.stacks[0]!.nodes.length)
     expect(wrapper.findAll('[data-stack-import-unimportable]')).toHaveLength(2)

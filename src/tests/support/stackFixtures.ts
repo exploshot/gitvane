@@ -354,8 +354,8 @@ export function graphiteImportPreviewFixture(overrides: Partial<StackImportPrevi
       }),
     ],
     unimportable: [
-      { branchName: 'feature/orphan', reason: 'parentMissing' },
-      { branchName: 'feature/gone', reason: 'branchMissing' },
+      { branchName: 'feature/orphan', parentBranch: null, reason: 'parentMissing' },
+      { branchName: 'feature/gone', parentBranch: null, reason: 'branchMissing' },
     ],
     membershipChoices: [
       { branchName: 'feature/a', existingStackId: LINEAR_STACK_ID, importedStackId: 'stack-imported-1', keep: 'imported' },

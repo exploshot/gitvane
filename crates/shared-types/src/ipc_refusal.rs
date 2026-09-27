@@ -550,6 +550,7 @@ pub enum IpcStackRefusal {
     StackSubmissionInterrupted,
     StackSubmissionProviderAccountUnavailable,
     StackSubmissionUnboundChangeRequest,
+    StackSubmissionBaseUnavailable,
 }
 
 impl From<&shared_errors::StackRejection> for IpcStackRefusal {
@@ -772,6 +773,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::StackSubmissionProviderAccountUnavailable { .. } => {
                 Self::StackSubmissionProviderAccountUnavailable
+            }
+            shared_errors::StackRejection::StackSubmissionBaseUnavailable { .. } => {
+                Self::StackSubmissionBaseUnavailable
             }
             shared_errors::StackRejection::StackSubmissionUnboundChangeRequest { .. } => {
                 Self::StackSubmissionUnboundChangeRequest

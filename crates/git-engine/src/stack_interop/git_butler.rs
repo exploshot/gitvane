@@ -379,6 +379,7 @@ fn stacks(
             if head.archived {
                 skipped.push(StackUnimportableItem {
                     branch_name: head.name,
+                    parent_branch: Some(parent.clone()),
                     reason: StackUnimportableReason::BranchArchived,
                 });
                 continue;

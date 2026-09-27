@@ -16,8 +16,6 @@ use crate::{
     validation::{canonical_oid, validated_oid},
 };
 
-const CROSS_SCOPE_NATIVE_CHAIN: &str =
-    "native stack creation includes branches outside the selected subtree";
 const MISSING_REMOTE_TIP: &str = "submission preview has no observation for a stack branch";
 const DUPLICATE_REMOTE_TIP: &str = "submission preview has duplicate remote observations";
 const INVALID_REMOTE_TIP: &str = "submission preview remote tip is not a canonical object ID";
@@ -82,12 +80,13 @@ pub fn plan_stack_subtree_submission(
             });
         }
     }
+    validate_existing_chain_bases(validated, projection, &selected, &tips)?;
     let mut provider_sync_steps = Vec::new();
     for step in &sync.steps {
         let action = map_step(validated, projection, step)?;
-        if action_in_scope(&action, &selected)? {
+        if let Some((action, step)) = scoped_action(action, step, &selected)? {
             planned_actions.push(action);
-            provider_sync_steps.push(step.clone());
+            provider_sync_steps.push(step);
         }
     }
     if planned_actions.is_empty() {
@@ -162,24 +161,79 @@ pub fn verify_submission_preview_is_current(
     Ok(())
 }
 
-fn action_in_scope(
-    action: &StackSubmissionAction,
+fn validate_existing_chain_bases(
+    validated: &ValidatedStack,
+    projection: &StackProviderProjection,
     selected: &BTreeSet<String>,
-) -> Result<bool, Error> {
-    match action {
-        StackSubmissionAction::LeasePush { layer, .. } => Ok(selected.contains(&layer.branch_name)),
-        StackSubmissionAction::RetargetBase { branch_name, .. }
-        | StackSubmissionAction::UnstackPullRequest { branch_name, .. }
-        | StackSubmissionAction::AddToNativeStack { branch_name, .. } => {
-            Ok(selected.contains(branch_name))
+    tips: &BTreeMap<&str, &StackSubmissionRemoteTip>,
+) -> Result<(), Error> {
+    for chain in projection.native_chains.iter().chain(&projection.base_chains) {
+        if !chain.bottom_to_top_branches.iter().any(|branch| selected.contains(branch)) {
+            continue;
         }
-        StackSubmissionAction::CreateNativeStack { projected_chain, .. } => {
-            let branches = &projected_chain.bottom_to_top_branches;
-            let included = branches.iter().filter(|branch| selected.contains(*branch)).count();
-            if included > 0 && included != branches.len() {
-                return Err(Error::Validation { reason: CROSS_SCOPE_NATIVE_CHAIN.to_string() });
+        for branch in
+            chain.bottom_to_top_branches.iter().take_while(|branch| !selected.contains(*branch))
+        {
+            let node = validated
+                .ordered_nodes()
+                .iter()
+                .find(|node| node.branch_name == *branch)
+                .ok_or_else(|| stale(validated))?;
+            let remote_exists = matches!(tips.get(branch.as_str()), Some(StackSubmissionRemoteTip::AtOid { oid }) if *oid == node.tip_oid);
+            let request_exists = node.provider_binding.as_ref().is_some_and(|binding| {
+                binding.state == shared_types::provider::ProviderRequestState::Open
+                    && binding.last_seen_head_oid == node.tip_oid
+            });
+            if !remote_exists && !request_exists {
+                return Err(rejected(StackRejection::StackSubmissionBaseUnavailable {
+                    branch_name: branch.clone(),
+                }));
             }
-            Ok(included > 0)
+        }
+    }
+    Ok(())
+}
+
+fn scoped_action(
+    action: StackSubmissionAction,
+    step: &StackProviderSyncStep,
+    selected: &BTreeSet<String>,
+) -> Result<Option<(StackSubmissionAction, StackProviderSyncStep)>, Error> {
+    match action {
+        StackSubmissionAction::CreateNativeStack { projected_chain, bindings } => {
+            let included: Vec<_> = projected_chain
+                .bottom_to_top_branches
+                .into_iter()
+                .zip(bindings)
+                .filter(|(branch, _)| selected.contains(branch))
+                .collect();
+            if included.is_empty() {
+                return Ok(None);
+            }
+            let StackProviderSyncStep::CreateNativeStack { repository, .. } = step else {
+                return Err(Error::Validation { reason: MISSING_PROJECTED_CHAIN.to_string() });
+            };
+            let pull_requests_bottom_to_top =
+                included.iter().map(|(_, binding)| binding.change_request_number).collect();
+            let (branches, bindings) = included.into_iter().unzip();
+            Ok(Some((
+                StackSubmissionAction::CreateNativeStack {
+                    projected_chain: StackProjectedChain { bottom_to_top_branches: branches },
+                    bindings,
+                },
+                StackProviderSyncStep::CreateNativeStack {
+                    repository: repository.clone(),
+                    pull_requests_bottom_to_top,
+                },
+            )))
+        }
+        StackSubmissionAction::LeasePush { ref layer, .. } => {
+            Ok(selected.contains(&layer.branch_name).then(|| (action, step.clone())))
+        }
+        StackSubmissionAction::RetargetBase { ref branch_name, .. }
+        | StackSubmissionAction::UnstackPullRequest { ref branch_name, .. }
+        | StackSubmissionAction::AddToNativeStack { ref branch_name, .. } => {
+            Ok(selected.contains(branch_name).then(|| (action, step.clone())))
         }
     }
 }

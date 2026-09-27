@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { Stack } from '@/types/generated/bindings'
+import type { Stack, StackUnimportableItem } from '@/types/generated/bindings'
 import { computeStackLaneLayout, type StackLaneEdge, type StackLaneRow } from '@/composables/stackLaneLayout'
 import { STACK_GRAPH, STACK_GRAPH_COPY } from '@/constants/stackGraph'
 
@@ -9,8 +9,8 @@ const props = withDefaults(defineProps<{
   compact?: boolean
   nodeColors?: Readonly<Record<string, string>>
   selectedBranch?: string | null
-  unimportableBranches?: readonly string[]
-}>(), { compact: false, nodeColors: () => ({}), selectedBranch: null, unimportableBranches: () => [] })
+  unimportableItems?: readonly StackUnimportableItem[]
+}>(), { compact: false, nodeColors: () => ({}), selectedBranch: null, unimportableItems: () => [] })
 const emit = defineEmits<{ select: [branchName: string] }>()
 const collapsed = ref<Set<string>>(new Set())
 const graph = ref<HTMLElement | null>(null)
@@ -32,7 +32,7 @@ watch(() => props.selectedBranch, (branchName) => {
   }
   collapsed.value = next
 })
-const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value))
+const layout = computed(() => computeStackLaneLayout(props.stack, collapsed.value, props.unimportableItems))
 const tabBranch = computed(() => {
   const preferred = focusedBranch.value ?? props.selectedBranch
   return layout.value.rows.find((row) => row.branchName === preferred)?.branchName
@@ -59,7 +59,7 @@ function onKeydown(event: KeyboardEvent, row: StackLaneRow): void {
       break
     case 'ArrowRight':
       if (row.collapsed) toggle(row.branchName)
-      else target = props.stack.edges.find((edge) => edge.primary && edge.parentBranch === row.branchName)?.childBranch
+      else target = layout.value.rows.find((candidate) => candidate.parentBranch === row.branchName)?.branchName
       break
     case 'Enter':
     case ' ': emit('select', row.branchName); break
@@ -104,15 +104,15 @@ function toggle(branchName: string): void {
     <div role="rowgroup" class="stack-lane-graph__body" :style="{ '--lane-width': `${width}px`, '--row-height': `${STACK_GRAPH.rowHeight}px` }">
       <svg class="stack-lane-graph__lanes" :width="width" :height="height" aria-hidden="true">
         <path v-for="edge in layout.edges" :key="`${edge.childBranch}:${edge.parentBranch}`"
-          :d="path(edge)" class="stack-lane-graph__edge"
-          :class="{ 'is-secondary': !edge.primary, 'is-unimportable': unimportableBranches.includes(edge.childBranch) }" />
+          :data-stack-edge-child="edge.childBranch" :data-stack-edge-parent="edge.parentBranch" :d="path(edge)" class="stack-lane-graph__edge"
+          :class="{ 'is-secondary': !edge.primary, 'is-unimportable': unimportableItems.some((item) => item.branchName === edge.childBranch) }" />
         <circle v-for="row in layout.rows" :key="row.branchName"
           :cx="x(row.lane)" :cy="y(row.row)" :r="STACK_GRAPH.nodeRadius"
           :style="{ '--node-color': nodeColors[row.branchName] }"
-          class="stack-lane-graph__node" :class="{ 'is-selected': selectedBranch === row.branchName, 'is-unimportable': unimportableBranches.includes(row.branchName) }" />
+          class="stack-lane-graph__node" :class="{ 'is-selected': selectedBranch === row.branchName, 'is-unimportable': unimportableItems.some((item) => item.branchName === row.branchName) }" />
       </svg>
       <div v-for="row in layout.rows" :key="row.branchName" class="stack-lane-graph__row"
-        :class="{ 'is-selected': selectedBranch === row.branchName, 'is-trunk': row.node === null }"
+        :class="{ 'is-selected': selectedBranch === row.branchName, 'is-trunk': row.branchName === stack.trunkBranch }"
         :data-branch="row.branchName" role="row" :aria-level="row.level"
         :aria-selected="selectedBranch === row.branchName"
         :aria-expanded="row.descendantCount > 0 ? !row.collapsed : undefined"
@@ -126,7 +126,7 @@ function toggle(branchName: string): void {
           <button class="stack-lane-graph__name" type="button" tabindex="-1" :aria-pressed="selectedBranch === row.branchName" :title="row.branchName" @click="focusBranch(row.branchName); emit('select', row.branchName)">{{ row.branchName }}</button>
           <span v-if="row.collapsed" class="stack-lane-graph__folded">+{{ row.descendantCount }} {{ STACK_GRAPH_COPY.folded }}</span>
         </div>
-        <div v-if="!compact || $slots.state" role="gridcell" class="stack-lane-graph__state"><slot name="state" :row="row"><span v-if="row.node === null">{{ STACK_GRAPH_COPY.trunk }}</span></slot></div>
+        <div v-if="!compact || $slots.state" role="gridcell" class="stack-lane-graph__state"><slot name="state" :row="row"><span v-if="row.branchName === stack.trunkBranch">{{ STACK_GRAPH_COPY.trunk }}</span></slot></div>
         <div v-if="$slots.details" role="gridcell" class="stack-lane-graph__details"><slot name="details" :row="row" /></div>
       </div>
     </div>

@@ -22,6 +22,43 @@ describe('computeStackLaneLayout', () => {
     layout.edges.forEach((edge) => expect(edge.childRow).toBeLessThan(edge.parentRow))
   })
 
+  it('draws excluded branches and parents without turning them into importable nodes', () => {
+    const layout = computeStackLaneLayout(fork, new Set(), [
+      { branchName: 'bad-fork', parentBranch: 'a', reason: 'forkNotAncestor' },
+      { branchName: 'blocked-child', parentBranch: 'bad-fork', reason: 'parentMissing' },
+      { branchName: 'missing-parent', parentBranch: 'unknown', reason: 'parentMissing' },
+    ])
+    expect(layout.rows).toHaveLength(fork.nodes.length + 5)
+    const edge = layout.edges.find((entry) => entry.childBranch === 'bad-fork')
+    expect(edge?.parentBranch).toBe('a')
+    expect(edge?.childRow).toBeLessThan(edge!.parentRow)
+    expect(layout.rows.find((row) => row.branchName === 'bad-fork')).toMatchObject({ node: null, step: null, parentBranch: 'a' })
+    expect(layout.edges.find((entry) => entry.childBranch === 'blocked-child')?.parentBranch).toBe('bad-fork')
+    expect(layout.edges.find((entry) => entry.childBranch === 'missing-parent')?.parentBranch).toBe('unknown')
+  })
+
+  it('keeps excluded cyclic topology visible as dashed review edges without accepting the cycle', () => {
+    const layout = computeStackLaneLayout(fork, new Set(), [
+      { branchName: 'x', parentBranch: 'y', reason: 'shapeUnsupported' },
+      { branchName: 'y', parentBranch: 'x', reason: 'shapeUnsupported' },
+    ])
+    expect(layout.rows).toHaveLength(fork.nodes.length + 3)
+    expect(layout.edges.filter((edge) => ['x', 'y'].includes(edge.childBranch))).toHaveLength(2)
+  })
+
+  it('deduplicates archived records and keeps conflicting excluded edges out of the primary tree', () => {
+    const layout = computeStackLaneLayout(fork, new Set(), [
+      { branchName: 'a', parentBranch: 'main', reason: 'branchArchived' },
+      { branchName: 'a', parentBranch: 'e', reason: 'branchArchived' },
+      { branchName: 'old', parentBranch: 'a', reason: 'branchArchived' },
+      { branchName: 'old', parentBranch: 'a', reason: 'branchArchived' },
+    ])
+    expect(layout.rows).toHaveLength(fork.nodes.length + 2)
+    expect(layout.edges.filter((edge) => edge.childBranch === 'old')).toHaveLength(1)
+    expect(layout.edges.filter((edge) => edge.childBranch === 'a')).toHaveLength(2)
+    expect(layout.edges.find((edge) => edge.childBranch === 'a' && edge.parentBranch === 'e')?.primary).toBe(false)
+  })
+
   it('always puts the trunk in the bottom row', () => {
     const layout = computeStackLaneLayout(fork)
     expect(layout.rows).toHaveLength(fork.nodes.length + 1)

@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { useStacksStore } from '@/stores/stacks'
-import { STACK_NODE_VERDICT_LABELS } from '@/constants/stacks'
+import { STACK_NODE_VERDICT_LABELS, STACK_UNIMPORTABLE_REASON_LABELS } from '@/constants/stacks'
 import { STACK_OUTCOME_LABELS, STACK_VERDICT_COLORS } from '@/constants/stackView'
 import { diamondStackFixture, graphiteImportPreviewFixture, stackNodePreview, stackPreviewFixture } from '@/tests/support/stackFixtures'
 import type { StackNodeOutcome } from '@/types/generated/bindings'
@@ -52,6 +52,25 @@ describe('stack panel review regressions', () => {
     const review = wrapper.get('#stack-import-review [data-ui="stacks.import-preview"]')
     expect(review.isVisible()).toBe(true)
     expect(wrapper.get('[data-stack-build-preview]').isVisible()).toBe(false)
+  })
+
+  it('draws the excluded Graphite branch and recorded fork edge in the import review', async () => {
+    const { state, wrapper } = setup()
+    const preview = graphiteImportPreviewFixture({ unimportable: [
+      { branchName: 'feature/bad-fork', parentBranch: 'feature/a', reason: 'forkNotAncestor' },
+    ] })
+    state.importDetection = { kind: 'importable', tool: 'graphite', preview }
+    await flushPromises()
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+    await flushPromises()
+    const review = wrapper.get('#stack-import-review [data-ui="stacks.import-preview"]')
+    expect(review.findAll('[data-branch="feature/bad-fork"]')).toHaveLength(1)
+    expect(review.get('[data-branch="feature/bad-fork"]').text()).toContain(STACK_UNIMPORTABLE_REASON_LABELS.forkNotAncestor)
+    const edge = review.get('path[data-stack-edge-child="feature/bad-fork"]')
+    expect(edge.attributes('data-stack-edge-parent')).toBe('feature/a')
+    expect(edge.classes()).toContain('is-unimportable')
+    expect(review.findAll('circle.is-unimportable')).toHaveLength(1)
+    expect(preview.stacks.flatMap((stack) => stack.nodes).some((node) => node.branchName === 'feature/bad-fork')).toBe(false)
   })
 
   it.each(outcomes)('renders known $kind reconciliation without Not checked', async (outcome) => {

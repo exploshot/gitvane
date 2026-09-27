@@ -1,4 +1,4 @@
-import type { Stack, StackNode } from '@/types/generated/bindings'
+import type { Stack, StackNode, StackUnimportableItem } from '@/types/generated/bindings'
 import { STACK_GRAPH, STACK_GRAPH_COPY } from '@/constants/stackGraph'
 import { orderStackNodes } from '@/composables/useStackPlan'
 
@@ -34,22 +34,56 @@ export interface StackLaneLayout {
 export function computeStackLaneLayout(
   stack: Pick<Stack, 'nodes' | 'edges' | 'trunkBranch' | 'nativeChainOverrides'>,
   collapsedBranches: ReadonlySet<string> = new Set(),
+  excluded: readonly StackUnimportableItem[] = [],
 ): StackLaneLayout {
-  const nodes = new Map(stack.nodes.map((node) => [node.branchName, node]))
+  const nodes = new Map<string, StackNode | null>(stack.nodes.map((node) => [node.branchName, node]))
+  for (const item of excluded) {
+    if (!nodes.has(item.branchName)) nodes.set(item.branchName, null)
+    if (item.parentBranch !== null && item.parentBranch !== stack.trunkBranch && !nodes.has(item.parentBranch)) {
+      nodes.set(item.parentBranch, null)
+    }
+  }
+  const recordedParents = new Map([
+    ...stack.edges.filter((edge) => edge.primary).map((edge) => [edge.childBranch, edge.parentBranch] as const),
+    ...excluded.map((item) => [item.branchName, item.parentBranch] as const),
+  ])
+  const primaryChildren = new Set(stack.edges.filter((edge) => edge.primary).map((edge) => edge.childBranch))
+  const edgeParents = new Map<string, Set<string>>()
+  for (const edge of stack.edges) {
+    const parents = edgeParents.get(edge.childBranch) ?? new Set<string>()
+    parents.add(edge.parentBranch)
+    edgeParents.set(edge.childBranch, parents)
+  }
+  const displayEdges = [...stack.edges, ...excluded.flatMap((item) => {
+    if (item.parentBranch === null) return []
+    const knownParents = edgeParents.get(item.branchName) ?? new Set<string>()
+    if (knownParents.has(item.parentBranch)) return []
+    knownParents.add(item.parentBranch)
+    edgeParents.set(item.branchName, knownParents)
+    const visited = new Set([item.branchName])
+    let ancestor: string | null | undefined = item.parentBranch
+    while (ancestor !== null && ancestor !== undefined && !visited.has(ancestor)) {
+      visited.add(ancestor)
+      ancestor = recordedParents.get(ancestor)
+    }
+    const primary = !primaryChildren.has(item.branchName) && (ancestor === null || ancestor === undefined)
+    if (primary) primaryChildren.add(item.branchName)
+    return [{ childBranch: item.branchName, parentBranch: item.parentBranch, primary }]
+  })]
   const children = new Map<string, string[]>()
   const parents = new Map<string, string>()
-  for (const edge of stack.edges.filter((edge) => edge.primary)) {
+  for (const edge of displayEdges.filter((edge) => edge.primary)) {
     if (parents.has(edge.childBranch)) throw new Error(STACK_GRAPH_COPY.multipleParents)
     parents.set(edge.childBranch, edge.parentBranch)
     const siblings = children.get(edge.parentBranch) ?? []
     siblings.push(edge.childBranch)
     children.set(edge.parentBranch, siblings)
   }
-  const orphanRoots = stack.nodes.filter((node) => {
-    const parent = parents.get(node.branchName)
-    return node.branchName !== stack.trunkBranch && parent !== stack.trunkBranch &&
+  const orphanRoots = [...nodes.keys()].filter((branchName) => {
+    const parent = parents.get(branchName)
+    return branchName !== stack.trunkBranch && parent !== stack.trunkBranch &&
       (parent === undefined || !nodes.has(parent))
-  }).map((node) => node.branchName)
+  })
   const visited = new Set<string>()
   const active = new Set<string>()
   const steps = new Map(orderStackNodes(stack).filter((node) => node.branchName !== stack.trunkBranch)
@@ -84,7 +118,7 @@ export function computeStackLaneLayout(
     return {
       branchName,
       node: nodes.get(branchName) ?? null,
-      parentBranch: parents.get(branchName) ?? null,
+      parentBranch: parents.get(branchName) ?? excluded.find((item) => item.branchName === branchName)?.parentBranch ?? null,
       step: steps.get(branchName) ?? null,
       row,
       level,
@@ -132,7 +166,7 @@ export function computeStackLaneLayout(
     place(branchName)
   }
   const edges: StackLaneEdge[] = []
-  for (const edge of stack.edges) {
+  for (const edge of displayEdges) {
     const child = rowByBranch.get(edge.childBranch)
     const parent = rowByBranch.get(edge.parentBranch)
     if (child === undefined || parent === undefined) continue

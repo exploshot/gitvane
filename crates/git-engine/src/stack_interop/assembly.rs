@@ -67,6 +67,7 @@ pub(crate) fn build_preview(
     };
     outcome.unimportable.extend(shared.iter().map(|branch_name| StackUnimportableItem {
         branch_name: branch_name.clone(),
+        parent_branch: shared_branch_parent(&foreign_stacks, branch_name),
         reason: StackUnimportableReason::BranchInSeveralStacks,
     }));
     let mut stacks = Vec::new();
@@ -205,6 +206,19 @@ pub(crate) fn build_plan(
     })
 }
 
+fn shared_branch_parent(foreign_stacks: &[ForeignStack], branch_name: &str) -> Option<String> {
+    let parents: BTreeSet<&String> = foreign_stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .filter(|branch| branch.name == branch_name)
+        .map(|branch| &branch.parent)
+        .collect();
+    if parents.len() != 1 {
+        return None;
+    }
+    parents.into_iter().next().cloned()
+}
+
 fn shared_branches(foreign_stacks: &[ForeignStack]) -> BTreeSet<String> {
     let mut stack_count_by_branch: BTreeMap<&str, usize> = BTreeMap::new();
     for foreign in foreign_stacks {
@@ -266,9 +280,11 @@ fn assemble_stack(
                     assembled.frozen_branches.push(branch.name.clone());
                 }
             }
-            Err(reason) => outcome
-                .unimportable
-                .push(StackUnimportableItem { branch_name: branch.name.clone(), reason }),
+            Err(reason) => outcome.unimportable.push(StackUnimportableItem {
+                branch_name: branch.name.clone(),
+                parent_branch: Some(branch.parent.clone()),
+                reason,
+            }),
         }
     }
     Ok(assembled)

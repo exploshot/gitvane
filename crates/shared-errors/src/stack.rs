@@ -272,4 +272,6 @@ pub enum StackRejection {
     StackSubmissionProviderAccountUnavailable { account_id: String },
     #[error("change request {change_request_number} has no stack provider binding")]
     StackSubmissionUnboundChangeRequest { change_request_number: u64 },
+    #[error("outside ancestor '{branch_name}' has no current published branch or open change request to use as a base")]
+    StackSubmissionBaseUnavailable { branch_name: String },
 }

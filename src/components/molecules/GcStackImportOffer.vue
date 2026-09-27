@@ -46,6 +46,23 @@ const importableStackCount = computed(() => detection.value.kind === 'importable
       stack.nodes.some((node) => !alreadyImported(stack.id, node.branchName))).length
   : 0)
 
+const reviewGraphs = computed(() => {
+  if (detection.value.kind !== 'importable') return []
+  const { stacks: incoming, unimportable } = detection.value.preview
+  const owner = (branchName: string): string | undefined => {
+    const visited = new Set<string>()
+    let current: string | null = branchName
+    while (current !== null && !visited.has(current)) {
+      visited.add(current)
+      const stack = incoming.find((entry) => entry.trunkBranch === current || entry.nodes.some((node) => node.branchName === current))
+      if (stack !== undefined) return stack.id
+      current = unimportable.find((item) => item.branchName === current)?.parentBranch ?? null
+    }
+    return incoming[0]?.id
+  }
+  return incoming.map((stack) => ({ stack, excluded: unimportable.filter((item) => owner(item.branchName) === stack.id) }))
+})
+
 const keepByChoice = ref<Record<string, StackMembershipKeep>>({})
 
 function choiceKey(choice: StackMembershipChoice): string {
@@ -123,7 +140,7 @@ function dismissHandoff(): void {
       <p class="min-w-0 flex-1 text-gc-12_5 text-tx">{{ STACK_COPY.importOfferHeading(FOREIGN_STACK_TOOL_LABELS[detection.tool]) }}</p>
       <p class="text-gc-11_5 text-tx3">{{ detection.preview.snapshot.location }}</p>
       <div class="stack-import-mini" data-stack-import-mini>
-        <GcStackLaneGraph v-for="stack in detection.preview.stacks" :key="stack.id" :stack="stack" compact />
+        <GcStackLaneGraph v-for="{ stack, excluded } in reviewGraphs" :key="stack.id" :stack="stack" :unimportable-items="excluded" compact />
       </div>
       <div class="flex flex-wrap gap-gc-8">
         <GcButton data-stack-open-import-preview variant="primary" @click="openPreview">{{ STACK_COPY.importOfferAction }}</GcButton>
@@ -137,21 +154,25 @@ function dismissHandoff(): void {
         <p data-stack-import-stack-count class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewStacks(importableStackCount) }}</p>
 
         <p class="stack-import-banner">{{ STACK_IMPORT_VIEW_COPY.handoff }}</p>
-        <section v-for="stack in detection.preview.stacks" :key="stack.id" :data-stack-import-tree="stack.id" class="stack-import-tree">
+        <section v-for="{ stack, excluded } in reviewGraphs" :key="stack.id" :data-stack-import-tree="stack.id" class="stack-import-tree">
           <div class="stack-import-tree-heading">
             <span>{{ STACK_COPY.importTrunk(stack.trunkBranch) }}</span>
             <span>{{ STACK_IMPORT_VIEW_COPY.membership }}</span>
             <span>{{ STACK_IMPORT_VIEW_COPY.providerBinding }}</span>
           </div>
-          <GcStackLaneGraph :stack="stack" :unimportable-branches="detection.preview.unimportable.map((item) => item.branchName)">
+          <GcStackLaneGraph :stack="stack" :unimportable-items="excluded">
             <template #state="{ row }">
-              <span v-if="row.node !== null">
+              <span v-if="excluded.some((item) => item.branchName === row.branchName)" class="text-red">
+                {{ excluded.filter((item) => item.branchName === row.branchName).map((item) => STACK_UNIMPORTABLE_REASON_LABELS[item.reason]).join(', ') }}
+              </span>
+              <span v-else-if="row.node !== null">
                 <span v-if="alreadyImported(stack.id, row.branchName)" :data-stack-import-retained="row.branchName" class="ml-gc-4 text-tx3">{{ STACK_COPY.importPreviewAlreadyImported }}</span>
                 <span v-else-if="membershipChoices.some((choice) => choice.importedStackId === stack.id && choice.branchName === row.branchName)" class="text-amber">{{ membershipLabel(stack.id, row.branchName) }}</span>
                 <span v-else class="text-green">{{ STACK_IMPORT_VIEW_COPY.newBranch }}</span>
               </span>
             </template>
             <template #details="{ row }">
+              <span v-if="row.node === null && row.parentBranch !== null">{{ STACK_COPY.importParent(row.parentBranch, true) }}</span>
               <div v-if="row.node !== null" :data-stack-import-node="row.branchName" class="stack-import-node-details">
                 <span v-for="edge in stack.edges.filter((entry) => entry.childBranch === row.branchName)" :key="edge.parentBranch" :data-stack-import-parent="edge.parentBranch">
                   {{ STACK_COPY.importParent(edge.parentBranch, edge.primary) }}

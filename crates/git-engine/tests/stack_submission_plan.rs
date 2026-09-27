@@ -573,8 +573,8 @@ fn subtree_submission_preserves_parent_context_and_limits_layers_and_actions() {
 }
 
 #[test]
-fn subtree_submission_rejects_native_creation_that_changes_an_unselected_parent() {
-    let error = plan_stack_subtree_submission(
+fn subtree_submission_creates_only_selected_native_members_on_existing_parent_pr() {
+    let preview = plan_stack_subtree_submission(
         &validated(REPOSITORY_IDENTITY),
         &projection(),
         &sync(vec![StackProviderSyncStep::CreateNativeStack {
@@ -585,8 +585,76 @@ fn subtree_submission_rejects_native_creation_that_changes_an_unselected_parent(
         &all_absent(),
         Some(B),
     )
+    .unwrap();
+    assert_eq!(preview.layers_bottom_to_top.len(), 2);
+    assert_eq!(preview.planned_actions.len(), 3);
+    assert_eq!(
+        preview.provider_sync_steps,
+        vec![StackProviderSyncStep::CreateNativeStack {
+            repository: repository(),
+            pull_requests_bottom_to_top: vec![PR_B, PR_C],
+        }]
+    );
+    assert!(
+        matches!(&preview.planned_actions[2], StackSubmissionAction::CreateNativeStack { projected_chain, bindings }
+        if projected_chain.bottom_to_top_branches == [B, C] && bindings.iter().map(|binding| binding.change_request_number).collect::<Vec<_>>() == [PR_B, PR_C])
+    );
+    assert_eq!(preview.provider_projection, projection());
+}
+
+#[test]
+fn subtree_submission_reuses_an_existing_native_stack_without_adding_the_ancestor() {
+    let step = StackProviderSyncStep::AddToNativeStack {
+        pull_request: key(PR_B),
+        stack_number: STACK_NUMBER,
+    };
+    let preview = plan_stack_subtree_submission(
+        &validated(REPOSITORY_IDENTITY),
+        &projection(),
+        &sync(vec![step.clone()]),
+        REMOTE,
+        &no_push(),
+        Some(B),
+    )
+    .unwrap();
+    assert_eq!(preview.planned_actions.len(), 1);
+    assert_eq!(preview.provider_sync_steps, vec![step]);
+}
+
+#[test]
+fn subtree_submission_requires_a_published_base_when_ancestor_pr_is_closed() {
+    let mut stack = candidate(REPOSITORY_IDENTITY);
+    stack.nodes[0].provider_binding.as_mut().unwrap().state = ProviderRequestState::Closed;
+    let stack = validate_stack(&stack, &AllAncestry).unwrap();
+    let steps = vec![StackProviderSyncStep::CreateNativeStack {
+        repository: repository(),
+        pull_requests_bottom_to_top: vec![PR_A, PR_B, PR_C],
+    }];
+    let error = plan_stack_subtree_submission(
+        &stack,
+        &projection(),
+        &sync(steps.clone()),
+        REMOTE,
+        &all_absent(),
+        Some(B),
+    )
     .unwrap_err();
-    assert!(matches!(error, Error::Validation { .. }));
+    assert!(
+        matches!(error, Error::Stack { reason: StackRejection::StackSubmissionBaseUnavailable { branch_name } } if branch_name == A)
+    );
+    let preview = plan_stack_subtree_submission(
+        &stack,
+        &projection(),
+        &sync(steps),
+        REMOTE,
+        &no_push(),
+        Some(B),
+    )
+    .unwrap();
+    assert_eq!(preview.planned_actions.len(), 1);
+    assert!(
+        matches!(&preview.planned_actions[0], StackSubmissionAction::CreateNativeStack { bindings, .. } if bindings.len() == 2)
+    );
 }
 
 #[test]

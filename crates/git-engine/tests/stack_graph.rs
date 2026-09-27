@@ -962,12 +962,17 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackSubmissionUnboundChangeRequest { .. } => 86,
         StackRejection::CheckedOutBranchMissing { .. } => 87,
         StackRejection::RestackCarriedBranchAdvanced { .. } => 88,
+        StackRejection::StackSubmissionBaseUnavailable { .. } => 89,
     }
 }
 
 #[test]
 fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
     let contract_only = [
+        (
+            StackRejection::StackSubmissionBaseUnavailable { branch_name: BRANCH_A.to_string() },
+            BRANCH_A.to_string(),
+        ),
         (
             StackRejection::ReparentEdgeMismatch {
                 stack_id: "stale-stack".to_string(),

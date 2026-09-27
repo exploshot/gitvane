@@ -4,8 +4,8 @@ use shared_errors::{BranchIntegrationRejection, Error, StashMutationRefusal};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
-const STACK_REFUSAL_VARIANTS: usize = 89;
-const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 5;
+const STACK_REFUSAL_VARIANTS: usize = 90;
+const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 6;
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
     let message = error.to_string();
@@ -486,6 +486,10 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
 fn stack_submission_refusals_preserve_codes_and_serialize_only_discriminants() {
     use shared_errors::StackRejection as Reason;
     let cases = [
+        (
+            Reason::StackSubmissionBaseUnavailable { branch_name: "private-branch".into() },
+            "stackSubmissionBaseUnavailable",
+        ),
         (
             Reason::StackSubmissionNothingToSubmit { stack_id: "private-stack".into() },
             "stackSubmissionNothingToSubmit",

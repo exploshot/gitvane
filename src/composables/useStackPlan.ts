@@ -506,3 +506,29 @@ export function foreignDetectionDigest(detection: ForeignStackDetection): string
 export interface StackForeignStackSource {
   detect(repoPath: string): Promise<ForeignStackDetection>
 }
+
+export function skippedStackBranches(operation: StackOperation, stack: Stack | null): { roots: string[]; branches: Set<string> } {
+  const roots = [...new Set(operation.steps.filter((step) => step.state === 'skipped').map((step) => step.branchName))]
+  const originalTips = new Map<string, string>()
+  const finalTips = new Map<string, string>()
+  for (const step of [...operation.steps].sort((left, right) => left.ordinal - right.ordinal)) {
+    if (step.action.kind !== 'refUpdate') continue
+    if (!originalTips.has(step.branchName)) originalTips.set(step.branchName, step.action.expectedOid)
+    if (step.state === 'applied') finalTips.set(step.branchName, step.action.newOid)
+  }
+  const branches = new Set(roots)
+  if (stack !== null && stack.id === operation.stackId) {
+    const pending = [...roots]
+    while (pending.length > 0) {
+      const parent = pending.pop()
+      for (const edge of stack.edges) {
+        if (edge.parentBranch !== parent || branches.has(edge.childBranch)) continue
+        const finalTip = finalTips.get(edge.childBranch)
+        if (finalTip !== undefined && finalTip !== originalTips.get(edge.childBranch)) continue
+        branches.add(edge.childBranch)
+        pending.push(edge.childBranch)
+      }
+    }
+  }
+  return { roots, branches }
+}

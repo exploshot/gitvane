@@ -1700,3 +1700,112 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
   })
 })
+
+describe('stack QA regressions', () => {
+  it('NGG-909 exposes a skipped subtree and lets the user preview a retry', async () => {
+    const skippedOperation = stackOperationFixture()
+    const root = skippedOperation.steps.find((step) => step.branchName === 'feature/b')
+    if (root === undefined) throw new Error('Missing skipped root fixture')
+    root.state = 'skipped'
+    root.resolution = null
+    if (root.action.kind !== 'refUpdate') throw new Error('Missing ref update')
+    root.action.newOid = root.action.expectedOid
+    skippedOperation.steps = skippedOperation.steps.filter((step) => step.branchName !== 'feature/join')
+    const paused = pausedStackOperationFixture([stackPause('feature/b', { blockedDescendants: ['feature/join', 'feature/d'] })])
+    const { wrapper } = await appliedRestack(paused)
+    mockCommands.skipStackRestackNode.mockResolvedValue(ok(skippedOperation))
+    await wrapper.get('[data-stack-skip]').trigger('click')
+    await flushPromises()
+    const rows = wrapper.findAll('[data-stack-skipped]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.map((row) => row.attributes('data-stack-skipped')))
+      .toEqual(['feature/b', 'feature/join', 'feature/d'])
+    expect(wrapper.get('[data-stack-operation-state="completed"]').text())
+      .toContain('feature/b and 2 descendants')
+    expect(wrapper.get('[data-stack-operation-state="completed"]').classes()).not.toContain('bg-passed')
+    expect(wrapper.get('[data-stack-build-preview]').text()).toBe(STACK_COPY.retrySkipped)
+    mockCommands.previewStackRestack.mockClear()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.previewStackRestack).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])('NGG-909 excludes replayed descendants after skip (carried owner: %s)', async (carriedOwner) => {
+    const operation = stackOperationFixture()
+    expect(operation.steps.length).toBeGreaterThan(0)
+    const root = operation.steps.find((step) => step.branchName === 'feature/b')
+    if (root === undefined || root.action.kind !== 'refUpdate') throw new Error('Missing root ref update')
+    const skipped = {
+      ...root, ordinal: operation.steps.length, state: 'skipped' as const, resolution: null,
+      action: { ...root.action, newOid: root.action.expectedOid },
+    }
+    if (carriedOwner) {
+      operation.steps.push(skipped, {
+        ...root, ordinal: skipped.ordinal + 1, resolution: null,
+        action: { ...root.action, expectedOid: root.action.newOid, newOid: root.action.expectedOid },
+      })
+    } else {
+      operation.steps = operation.steps.filter((step) => step !== root)
+      operation.steps.push(skipped)
+    }
+    const paused = pausedStackOperationFixture([stackPause('feature/b', { blockedDescendants: ['feature/join', 'feature/d'] })])
+    const { wrapper } = await appliedRestack(paused)
+    mockCommands.skipStackRestackNode.mockResolvedValue(ok(operation))
+    await wrapper.get('[data-stack-skip]').trigger('click')
+    await flushPromises()
+
+    const rows = stackRows(wrapper)
+    expect(rows.length).toBe(diamondStackFixture().nodes.length)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-stack-skipped]').map((row) => row.attributes('data-stack-skipped')))
+      .toEqual(['feature/b'])
+    const replayed = rows.find((row) => row.props('branchName') === 'feature/join')
+    if (replayed === undefined) throw new Error('Missing replayed descendant row')
+    expect(replayed.props('resolutionTier')).toBe('structural')
+    expect(wrapper.get('[data-stack-operation-state="completed"]').text())
+      .toBe(STACK_COPY.completedWithSkipped('feature/b', 0))
+    expect(wrapper.get('[data-stack-build-preview]').text()).toBe(STACK_COPY.retrySkipped)
+  })
+
+  it('NGG-912 names saved branches even after the stack has disappeared', async () => {
+    const operation = stackOperationFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([{
+      operationId: operation.id, stackId: operation.stackId,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+      writtenAtUnixMs: operation.updatedAtUnixMs, status: { kind: 'restorable' },
+    }]))
+    const { wrapper } = panel()
+    await flushPromises()
+    const title = wrapper.get('[data-stack-restore-title]')
+    expect(title.text()).toBe('Before restack of feature/b (1 branch)')
+    expect(title.text()).not.toContain(operation.id)
+    expect(title.text()).not.toContain(operation.stackId)
+    expect(title.attributes('title')).toContain(operation.id)
+  })
+
+  it('NGG-913 shows every import branch, parent and linked request before confirmation', async () => {
+    const stack = diamondStackFixture()
+    const preview = graphiteImportPreviewFixture({ stacks: [stack] })
+    const { wrapper } = await importPreviewPanel(preview)
+    const tree = wrapper.get(`[data-stack-import-tree="${stack.id}"]`)
+    expect(stack.nodes.length).toBeGreaterThan(0)
+    expect(stack.edges.length).toBeGreaterThan(stack.nodes.length)
+    expect(tree.findAll('[data-stack-import-node]')).toHaveLength(stack.nodes.length)
+    expect(tree.findAll('[data-stack-import-parent]')).toHaveLength(stack.edges.length)
+    expect(tree.text()).toContain('Trunk: main')
+    for (const edge of stack.edges) {
+      expect(tree.get(`[data-stack-import-node="${edge.childBranch}"]`).text())
+        .toContain(STACK_COPY.importParent(edge.parentBranch, edge.primary))
+    }
+    const bound = stack.nodes.filter((node) => node.providerBinding !== null)
+    expect(bound.length).toBeGreaterThan(0)
+    for (const node of bound) {
+      if (node.providerBinding === null) throw new Error('Missing binding')
+      expect(tree.get(`[data-stack-import-node="${node.branchName}"]`).text())
+        .toContain(STACK_COPY.importPreviewBindingHint(node.branchName, node.providerBinding.changeRequestNumber))
+    }
+    expect(tree.get('[data-stack-import-node="feature/a"]').text()).toContain('101')
+    expect(mockCommands.confirmStackImport).not.toHaveBeenCalled()
+  })
+})

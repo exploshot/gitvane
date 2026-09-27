@@ -11,6 +11,7 @@ import {
   STACK_IMPORT_VERIFICATION_REASON_LABELS,
   STACK_UNIMPORTABLE_REASON_LABELS,
 } from '@/constants/stacks'
+import { orderStackNodes } from '@/composables/useStackPlan'
 import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
 import type { StackMembershipChoice, StackMembershipKeep } from '@/types/generated/bindings'
 
@@ -115,6 +116,22 @@ function dismissHandoff(): void {
     <section v-else data-ui="stacks.import-preview" :aria-label="STACK_COPY.importPreviewHeading" class="flex flex-col gap-gc-8">
       <GcSectionLabel :label="STACK_COPY.importPreviewHeading" />
       <p data-stack-import-stack-count class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewStacks(detection.preview.stacks.length) }}</p>
+
+      <section v-for="stack in detection.preview.stacks" :key="stack.id" :data-stack-import-tree="stack.id" class="flex flex-col gap-gc-4">
+        <p class="text-gc-12_5 font-semibold text-tx">{{ STACK_COPY.importTrunk(stack.trunkBranch) }}</p>
+        <ul class="flex flex-col gap-gc-4">
+          <li v-for="node in orderStackNodes(stack)" :key="node.branchName" :data-stack-import-node="node.branchName" class="text-gc-12 text-tx2">
+            <span class="font-mono">{{ node.branchName }}</span>
+            <p v-for="edge in stack.edges.filter((entry) => entry.childBranch === node.branchName)" :key="edge.parentBranch" :data-stack-import-parent="edge.parentBranch">
+              {{ STACK_COPY.importParent(edge.parentBranch, edge.primary) }}
+            </p>
+            <p v-if="node.providerBinding !== null">{{ STACK_COPY.importPreviewBindingHint(node.branchName, node.providerBinding.changeRequestNumber) }}</p>
+            <p v-for="hint in detection.preview.bindingHints.filter((entry) => entry.branchName === node.branchName && entry.changeRequestNumber !== node.providerBinding?.changeRequestNumber)" :key="hint.changeRequestNumber">
+              {{ STACK_COPY.importPreviewBindingHint(node.branchName, hint.changeRequestNumber) }}
+            </p>
+          </li>
+        </ul>
+      </section>
 
       <template v-if="detection.preview.unimportable.length > 0">
         <p data-stack-import-unimportable-count class="text-gc-12_5 text-tx2">

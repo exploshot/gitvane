@@ -1095,8 +1095,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             &self.lines,
             seeds,
         )?;
-        let (mut moves, skip_restore) =
-            self.branch_moves(&outcomes, target_line, &target, &blocked)?;
+        let mut moves = self.branch_moves(&outcomes, target_line, &target, &blocked)?;
         let staged = provisional_targets(&self.repository, &self.operation.id)?;
         if stops.is_empty() {
             for entry in &outcomes {
@@ -1145,7 +1144,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let is_repaused = matches!(target, Target::Repaused { .. });
         let skipped = matches!(target, Target::Skipped);
         let (pauses, settled_site) =
-            self.rebuilt_pauses(previous_pauses, target_line, target, &stops, skip_restore)?;
+            self.rebuilt_pauses(previous_pauses, target_line, target, &stops)?;
         self.commit_moves(
             CommitMoves { moves, checkouts, halts, tiers, pauses, settled_site },
             &stops,
@@ -1197,7 +1196,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         target_line: &RestackLine,
         target: &Target,
         blocked: &BTreeSet<String>,
-    ) -> Result<(Vec<BranchMove>, Option<Oid>), Error> {
+    ) -> Result<Vec<BranchMove>, Error> {
         let mut moves = rewritten_moves(outcomes, |line| self.expected_tip(line))?;
         for entry in outcomes {
             if blocked.contains(&entry.line.branch_name)
@@ -1229,7 +1228,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         if matches!(target, Target::Skipped) {
             self.refuse_resetting_carried_advances(&moves)?;
         }
-        Ok((moves, skip_restore))
+        Ok(moves)
     }
 
     fn rebuilt_pauses(
@@ -1238,7 +1237,6 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         target_line: &RestackLine,
         target: Target,
         stops: &[Stop],
-        skip_restore: Option<Oid>,
     ) -> Result<(Vec<StackPause>, Option<String>), Error> {
         let mut pauses: Vec<StackPause> = Vec::with_capacity(previous_pauses.len());
         for mut pause in previous_pauses {
@@ -1266,7 +1264,6 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             }
             Target::Replay => None,
             Target::Resolved { .. } => Some(target_line.branch_name.clone()),
-            Target::Skipped if skip_restore.is_some() => Some(target_line.branch_name.clone()),
             Target::Skipped => {
                 let skipped = BranchMove {
                     branch_name: target_line.branch_name.clone(),

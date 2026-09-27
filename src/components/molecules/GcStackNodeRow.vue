@@ -30,6 +30,7 @@ import type {
 const props = defineProps<{
   branchName: string
   verdict: StackNodePreviewVerdict
+  skipped?: boolean
   paused?: boolean
   frozen?: boolean
   trailingOid?: string
@@ -106,6 +107,7 @@ const resolutionProvenance = computed(() => props.resolutionTier === 'structural
       :tone="STACK_JOIN_GATE_TONES[joinGate]" :label="STACK_JOIN_GATE_LABELS[joinGate]"
       :title="joinExplanation"
     />
-    <GcStatusPill :tone="STACK_NODE_VERDICT_TONES[verdict]" :label="STACK_NODE_VERDICT_LABELS[verdict]" />
+    <GcStatusPill v-if="skipped" :data-stack-skipped="branchName" tone="running" :label="STACK_COPY.skippedBranch" />
+    <GcStatusPill v-else :tone="STACK_NODE_VERDICT_TONES[verdict]" :label="STACK_NODE_VERDICT_LABELS[verdict]" />
   </li>
 </template>

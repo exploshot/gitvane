@@ -83,6 +83,9 @@ const WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR: &str = "worktree path has no exist
 const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a directory";
 const WORKTREE_PATH_TARGETS_METADATA: &str = "worktree path targets repository metadata";
 const WORKTREE_PATH_INSIDE_REPOSITORY: &str = "worktree path must be outside the repository";
+const WORKTREE_PATH_ALREADY_USED: &str = "worktree path is already used by a linked worktree";
+const WORKTREE_PATH_INSIDE_LINKED_WORKTREE: &str =
+    "worktree path must be outside existing linked worktrees";
 const WORKTREE_PATH_TRAVERSAL: &str = "worktree path must not contain parent components";
 const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
@@ -1566,9 +1569,16 @@ fn resolve_outside_repository_path(
             .join(input_path)
     };
     let target = canonicalize_missing_target(&candidate, operation)?;
+    if target.starts_with(&root) {
+        return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
+    }
     for record in worktree_records(repo)? {
-        if target.starts_with(Path::new(&record.path)) {
-            return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
+        let registered_path = Path::new(&record.path);
+        if target == registered_path {
+            return Err(invalid_worktree(operation, WORKTREE_PATH_ALREADY_USED));
+        }
+        if target.starts_with(registered_path) {
+            return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_LINKED_WORKTREE));
         }
     }
     Ok(target)

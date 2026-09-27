@@ -46,6 +46,8 @@ mod cleanup_structure;
 mod clone_process;
 #[path = "../commit.rs"]
 mod commit;
+#[path = "../commit_subprocess_environment.rs"]
+mod commit_subprocess_environment;
 #[path = "../commit_row_actions.rs"]
 mod commit_row_actions;
 #[path = "../commit_graph.rs"]

@@ -31,6 +31,7 @@ defineExpose({ openBranch })
 
 function close(): void { active.value = null; trigger.value?.focus() }
 async function openBranch(start: string): Promise<void> {
+  actions.clearFeedback()
   active.value = 'branch'
   startPoint.value = start
   await nextTick()
@@ -39,6 +40,7 @@ async function openBranch(start: string): Promise<void> {
 async function toggle(kind: NonNullable<typeof active.value>, event: MouseEvent): Promise<void> {
   if (kind === 'commit' && props.inlineCommit) { active.value = null; emit('focusCommit'); return }
   if (active.value === kind) { close(); return }
+  actions.clearFeedback()
   trigger.value = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
   active.value = kind
   if (kind === 'pull') pullPolicy.value = ''

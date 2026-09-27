@@ -340,6 +340,34 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)
   })
 
+  it('shows a backend refusal after a concurrent refresh advances worktree generation', async () => {
+    const store = await readyStore()
+    const pending = deferred<Result<WorktreeState, IpcError>>()
+    commands.addWorktree.mockReturnValueOnce(pending.promise)
+    const mutation = store.addWorktree('linked', '../outside', 'feature')
+    store.worktreeGeneration += 1
+    const refused = { code: 'worktree', message: 'Path contains a disallowed component' }
+    pending.resolve({ status: 'error', error: refused })
+    expect(await mutation).toBe(false)
+    expect(store.worktreeError).toEqual(refused)
+    expect(store.worktreeMutationPending).toBe(false)
+  })
+
+  it('reports a created worktree when a refresh supersedes the follow-up list', async () => {
+    const store = await readyStore()
+    const pending = deferred<Result<Worktree[], IpcError>>()
+    commands.listWorktrees.mockReturnValueOnce(pending.promise)
+    const mutation = store.addWorktree('linked', 'linked', 'feature')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    store.worktreeGeneration += 1
+    store.worktreeLoadState = 'ready'
+    pending.resolve({ status: 'ok', data: records })
+    expect(await mutation).toBe(true)
+    expect(store.worktreeMutationPending).toBe(false)
+  })
+
   it('keeps prunable records visible when their missing directory prevents status loading', async () => {
     commands.getWorktreeStates.mockResolvedValue({ status: 'error', error: failure })
     const store = await readyStore()

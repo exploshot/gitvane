@@ -116,6 +116,24 @@ describe('repository commands', () => {
     expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
     expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.refreshFailed)
   })
+  it('accepts a refresh superseded by a completed repository refresh', async () => {
+    const { actions, repository, refresh } = setup()
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    refresh.mockImplementation(async () => { repository.refreshRevision += 1; return false })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.error.value).toBeNull()
+    expect(actions.notice.value).toBe(REPOSITORY_COMMAND_COPY.completed)
+  })
+  it('clears a refresh failure once a later repository refresh lands', async () => {
+    const { actions, repository, refresh } = setup()
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    refresh.mockResolvedValue(false)
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.refreshFailed)
+    repository.refreshRevision += 1
+    await nextTick()
+    expect(actions.error.value).toBeNull()
+  })
   it('pushes only to an explicitly chosen remote without force and refuses HEAD deletion', async () => {
     const { actions } = setup()
     mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'upstream', sanitizedUrl: 'https://forge.example/repo' }] })

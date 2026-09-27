@@ -44,7 +44,12 @@ export function useRepositoryCommands() {
     epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; commitOutput.value = []; remotes.value = []; remotesLoading.value = false; pullOutcome.value = null; pullJob.value = null
     fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
   })
+  watch(() => repository.refreshRevision, () => {
+    if (error.value === copy.refreshFailed) error.value = null
+  })
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
+
+  function clearFeedback(): void { error.value = null; notice.value = null }
 
   async function execute(action: (path: string) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
     if (busy.value) return false
@@ -61,7 +66,7 @@ export function useRepositoryCommands() {
     }
     repository.cancelRepositoryRefresh(scope)
     original.state.stagingPending[REPOSITORY_COMMAND_LOCK] = true
-    pending.value = true; error.value = null; notice.value = null
+    pending.value = true; clearFeedback()
     try {
       const result = await action(path)
       const slice = current()
@@ -77,9 +82,10 @@ export function useRepositoryCommands() {
         return false
       }
       if (epoch === requestEpoch) onValid?.(result.data)
+      const revision = repository.refreshRevision
       const refreshed = await repository.refreshRepository(scope)
       if (epoch !== requestEpoch || current() === null) return false
-      if (!refreshed) { error.value = copy.refreshFailed; return true }
+      if (!refreshed && repository.refreshRevision === revision) { error.value = copy.refreshFailed; return true }
       notice.value = copy.completed
       return true
     } catch (reason: unknown) {
@@ -192,5 +198,5 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
     }
   }
-  return { pending, busy, error, notice, commitOutput, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
+  return { pending, busy, error, notice, commitOutput, remotes, remotesLoading, stagedCount, deletableBranches, clearFeedback, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
 }

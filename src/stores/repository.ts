@@ -1228,14 +1228,16 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab.state.branchCheckoutPending || tab.state.worktreeMutationPending || tab.state.stagingPending['repository-command']) return false
       this.cancelRepositoryRefresh(scope)
       const repoPath = tab.state.repoPath
-      const generation = ++tab.handles.worktreeGeneration
+      const loadGeneration = tab.handles.loadGeneration
+      ++tab.handles.worktreeGeneration
       tab.state.worktreeMutationPending = true
       tab.state.worktreeConfirmation = null
       tab.state.worktreeError = null
       try {
         const result = await operation()
         const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return false
+        if (live === null || loadGeneration !== live.handles.loadGeneration || repoPath !== live.state.repoPath
+          || !live.state.worktreeMutationPending) return false
         if (result.status === 'error') {
           live.state.worktreeError = result.error
           return false
@@ -1248,16 +1250,17 @@ export const useRepositoryStore = defineStore('repository', {
         await this.loadWorktrees(scope)
         const settled = this.resolveTab(scope)
         if (settled === null) return false
-        return generation + 1 === settled.handles.worktreeGeneration && repoPath === settled.state.repoPath
+        return loadGeneration === settled.handles.loadGeneration && repoPath === settled.state.repoPath
           && settled.state.worktreeLoadState === 'ready'
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return false
+        if (live === null || loadGeneration !== live.handles.loadGeneration || repoPath !== live.state.repoPath
+          || !live.state.worktreeMutationPending) return false
         live.state.worktreeError = worktreeError(reason)
         return false
       } finally {
         const live = this.resolveTab(scope)
-        if (live !== null && generation === live.handles.worktreeGeneration && repoPath === live.state.repoPath) {
+        if (live !== null && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath) {
           live.state.worktreeMutationPending = false
         }
       }

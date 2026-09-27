@@ -2,6 +2,7 @@ use crate::common;
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use common::{scratch_repo_path, test_signature};
 use git2::{Commit, Repository};
@@ -17,6 +18,10 @@ const EXPECTED_INDEPENDENT_BRANCHES: usize = 4;
 const DISTINCT_LOCAL_TIPS: usize = 65;
 const DIVERGENT_CHAIN_LENGTH: usize = 12;
 const MANY_RECENT_BRANCHES: usize = 24;
+const SHORT_DIVERGENT_HISTORY: usize = 256;
+const LONG_DIVERGENT_HISTORY: usize = 1024;
+const MAX_SCALING_FACTOR: u128 = 9;
+const SCALING_SAMPLES: usize = 3;
 const OBJECT_DIRECTORY_PREFIX_LENGTH: usize = 2;
 const REMOTE_BRANCH: &str = "origin/main";
 
@@ -550,16 +555,117 @@ fn merge_with_upstream_first_parent_counts_only_side_and_merge() {
 }
 
 #[test]
-fn shared_reachability_is_pruned_before_loading_commit() {
+fn criss_cross_merge_bases_prune_corrupt_shared_history() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let base = fixture.commit("base", &[&root]);
+    let left = fixture.commit("left", &[&base]);
+    let right = fixture.commit("right", &[&base]);
+    let left_merge = fixture.commit("left-merge", &[&left, &right]);
+    let right_merge = fixture.commit("right-merge", &[&right, &left]);
+    let local = fixture.commit("local", &[&left_merge]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", right_merge.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("local", &local);
+    corrupt_loose_object(&fixture.repo, root.id());
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("shared ancestry must not be loaded");
+    assert_eq!(branches.len(), 2);
+    let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
+    assert_eq!((branch.ahead, branch.behind), (2, 1));
+
     let source = include_str!("../src/branches.rs");
-    let traversal =
-        source.split_once("fn collect_reachability(").expect("reachability traversal must exist").1;
-    let ancestor_check =
-        traversal.find("graph_descendant_of").expect("the opposite tip must prove shared ancestry");
-    let shared_guard = traversal.find("if !active {").expect("shared commits must be pruned");
-    let commit_load = traversal.find("repo.find_commit(oid)").expect("active commits must be read");
-    assert!(ancestor_check < shared_guard);
-    assert!(shared_guard < commit_load);
+    let file = syn::parse_file(source).expect("branch source must parse");
+    let mut calls = CountCalls::default();
+    calls.visit_file(&file);
+    assert_eq!(calls.merge_base_queries, 1);
+    assert_eq!(calls.descendant_checks, 0);
+}
+
+#[test]
+fn shared_local_tip_keeps_each_upstream_boundary_independent() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("root", &[]);
+    let old = fixture.commit("old", &[&root]);
+    let base = fixture.commit("base", &[&old]);
+    let local = fixture.commit("local", &[&base]);
+    let recent_upstream = fixture.commit("recent-upstream", &[&base]);
+    let old_upstream = fixture.commit("old-upstream", &[&old]);
+
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    for (name, commit) in [("recent", &recent_upstream), ("old", &old_upstream)] {
+        fixture
+            .repo
+            .reference(&format!("refs/remotes/origin/{name}"), commit.id(), false, "test upstream")
+            .expect("remote branch must be created");
+    }
+    for (name, upstream) in [("recent", "origin/recent"), ("old", "origin/old")] {
+        let mut branch = fixture.repo.branch(name, &local, false).expect("branch must be created");
+        branch.set_upstream(Some(upstream)).expect("upstream must be set");
+    }
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let branches = list_branches(path).expect("branches must list");
+    assert_eq!(branches.len(), 4);
+    for (name, expected) in [("recent", (1, 1)), ("old", (2, 1))] {
+        let branch = branches.iter().find(|branch| branch.name == name).expect("tracked branch");
+        assert_eq!((branch.ahead, branch.behind), expected, "{name}");
+    }
+}
+
+fn listing_time_for_divergent_depth(depth: usize) -> Duration {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[]);
+    let mut local = fixture.commit("local-0", &[&base]);
+    let mut upstream = fixture.commit("upstream-0", &[&base]);
+    for index in 1..depth {
+        local = fixture.commit(&format!("local-{index}"), &[&local]);
+        upstream = fixture.commit(&format!("upstream-{index}"), &[&upstream]);
+    }
+    fixture
+        .repo
+        .remote("origin", "https://example.test/repository.git")
+        .expect("remote must be configured");
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", upstream.id(), false, "test upstream")
+        .expect("remote branch must be created");
+    fixture.tracked_branch("local", &local);
+
+    let path = fixture.path.to_str().expect("test path must be UTF-8");
+    let mut samples = Vec::new();
+    for _ in 0..SCALING_SAMPLES {
+        let start = Instant::now();
+        let branches = list_branches(path).expect("branches must list");
+        samples.push(start.elapsed());
+        assert_eq!(branches.len(), 2);
+        let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
+        assert_eq!((branch.ahead, branch.behind), (depth as u32, depth as u32));
+    }
+    assert_eq!(samples.len(), SCALING_SAMPLES);
+    samples.sort();
+    samples[0]
+}
+
+#[test]
+fn divergent_branch_listing_scales_with_history_length() {
+    let short = listing_time_for_divergent_depth(SHORT_DIVERGENT_HISTORY);
+    let long = listing_time_for_divergent_depth(LONG_DIVERGENT_HISTORY);
+    assert!(
+        long.as_nanos() <= short.as_nanos() * MAX_SCALING_FACTOR,
+        "listing grew from {short:?} to {long:?}"
+    );
 }
 
 #[test]
@@ -611,6 +717,8 @@ struct CountCalls {
     batched_bases: usize,
     pair_references: usize,
     sparse_mask_steps: usize,
+    merge_base_queries: usize,
+    descendant_checks: usize,
 }
 
 impl<'ast> Visit<'ast> for CountCalls {
@@ -622,6 +730,8 @@ impl<'ast> Visit<'ast> for CountCalls {
             "merge_base" => self.pair_bases += 1,
             "merge_base_many" => self.batched_bases += 1,
             "trailing_zeros" => self.sparse_mask_steps += 1,
+            "merge_bases" => self.merge_base_queries += 1,
+            "graph_descendant_of" => self.descendant_checks += 1,
             _ => {}
         }
         syn::visit::visit_expr_method_call(self, call);

@@ -20,19 +20,26 @@ pub enum MergeCommand {
         no_ff: bool,
         #[arg(short = 'm', help = "Use this merge commit message", value_parser = crate::parse_text)]
         message: Option<String>,
+        #[arg(long, help = "Remove the merged local branch and its clean worktree")]
+        cleanup: bool,
     },
     #[command(about = "Complete a merge after resolving conflicts")]
-    Continue,
+    Continue {
+        #[arg(long, help = "Remove the merged local branch and its clean worktree")]
+        cleanup: bool,
+    },
     #[command(about = "Abort the merge and restore the previous state")]
     Abort,
 }
 
 pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failure> {
     let (operation, command_name) = match command {
-        MergeCommand::Start { revision, no_ff, message } => {
-            (MutationOperation::StartMerge { revision, no_ff, message }, START_COMMAND)
+        MergeCommand::Start { revision, no_ff, message, cleanup } => {
+            (MutationOperation::StartMerge { revision, no_ff, message, cleanup }, START_COMMAND)
         }
-        MergeCommand::Continue => (MutationOperation::ContinueMerge {}, CONTINUE_COMMAND),
+        MergeCommand::Continue { cleanup } => {
+            (MutationOperation::ContinueMerge { cleanup }, CONTINUE_COMMAND)
+        }
         MergeCommand::Abort => (MutationOperation::AbortMerge {}, ABORT_COMMAND),
     };
     let result = target.mutate(operation).await?;

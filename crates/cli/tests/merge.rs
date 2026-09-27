@@ -10,6 +10,198 @@ use std::process::{Command, Stdio};
 
 const OURS: &str = "ours";
 const THEIRS: &str = "theirs";
+
+#[test]
+fn merge_cleanup_removes_a_fast_forward_branch_and_reports_it() {
+    let fixture = common::repository();
+    let original_branch = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(THEIRS, &base, false).unwrap();
+    fixture.repo.set_head("refs/heads/theirs").unwrap();
+    commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    fixture.repo.set_head(&original_branch).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["data"]["cleanup"]["branchDeleted"], true);
+    assert!(fixture.repo.find_branch(THEIRS, git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn merge_cleanup_rejects_a_commit_revision_before_merge() {
+    let fixture = common::repository();
+    let before = fixture.repo.head().unwrap().target().unwrap();
+    let (exit, reply) =
+        json_in(&fixture.path, ["merge", "start", &before.to_string(), "--cleanup"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(before));
+}
+
+#[test]
+fn merge_cleanup_creates_merge_commit_and_removes_branch() {
+    let (fixture, _, theirs) = conflicting();
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert!(fixture.repo.find_branch(THEIRS, git2::BranchType::Local).is_ok());
+    let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--ours"]);
+    assert_eq!(exit, 0, "{resolved}");
+    let (exit, reply) = json_in(&fixture.path, ["merge", "continue"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["data"]["cleanup"]["branchDeleted"], true);
+    assert!(fixture.repo.find_branch(THEIRS, git2::BranchType::Local).is_err());
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_count(), 2);
+    assert_eq!(head.parent_id(1).unwrap(), theirs);
+}
+
+#[test]
+fn merge_continue_cleanup_can_be_requested_after_a_plain_start() {
+    let (fixture, _, _) = conflicting();
+    let (exit, _) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_ne!(exit, 0);
+    let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--ours"]);
+    assert_eq!(exit, 0, "{resolved}");
+    let (exit, reply) = json_in(&fixture.path, ["merge", "continue", "--cleanup"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["data"]["cleanup"]["branchDeleted"], true);
+}
+
+#[test]
+fn merge_cleanup_with_no_ff_creates_commit_before_deleting_branch() {
+    let fixture = common::repository();
+    let original_branch = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(THEIRS, &base, false).unwrap();
+    fixture.repo.set_head("refs/heads/theirs").unwrap();
+    let merged_tip = commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    fixture.repo.set_head(&original_branch).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("user.name", AUTHOR).unwrap();
+    config.set_str("user.email", EMAIL).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--no-ff", "--cleanup"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["data"]["cleanup"]["branchDeleted"], true);
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_count(), 2);
+    assert_eq!(head.parent_id(1).unwrap(), merged_tip);
+}
+
+#[test]
+fn merge_abort_never_cleans_up_recorded_branch() {
+    let (fixture, _, _) = conflicting();
+    let (exit, _) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
+    assert_ne!(exit, 0);
+    let (exit, reply) = json_in(&fixture.path, ["merge", "abort"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert!(fixture.repo.find_branch(THEIRS, git2::BranchType::Local).is_ok());
+    assert_eq!(reply["result"]["data"]["cleanup"]["branchDeleted"], false);
+}
+
+#[test]
+fn merge_cleanup_rejects_tags_and_the_current_branch() {
+    let fixture = common::repository();
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    fixture.repo.tag_lightweight("v1", head.as_object(), false).unwrap();
+    fixture.repo.reference("refs/remotes/origin/topic", head.id(), false, "test").unwrap();
+    let (exit, tagged) = json_in(&fixture.path, ["merge", "start", "v1", "--cleanup"]);
+    assert_ne!(exit, 0, "{tagged}");
+    let (exit, remote) = json_in(&fixture.path, ["merge", "start", "origin/topic", "--cleanup"]);
+    assert_ne!(exit, 0, "{remote}");
+    let current = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let (exit, current_reply) = json_in(&fixture.path, ["merge", "start", &current, "--cleanup"]);
+    assert_ne!(exit, 0, "{current_reply}");
+    assert!(fixture.repo.find_branch(&current, git2::BranchType::Local).is_ok());
+}
+
+fn linked_merge_fixture() -> (common::Fixture, std::path::PathBuf) {
+    let fixture = common::repository();
+    let linked = fixture.temp.path().join("finished-branch");
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", "-b", THEIRS])
+        .arg(&linked)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let linked_repo = Repository::open(&linked).unwrap();
+    commit_file(&linked_repo, &linked, THEIRS_CONTENT, THEIRS);
+    (fixture, linked)
+}
+
+#[test]
+fn merge_cleanup_removes_clean_linked_worktree_and_branch() {
+    let (fixture, linked) = linked_merge_fixture();
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"]["data"]["cleanup"]["branchDeleted"], true);
+    assert_eq!(reply["result"]["data"]["cleanup"]["worktreeRemoved"].as_str(), linked.to_str());
+    assert!(!linked.exists());
+    assert!(fixture.repo.find_branch(THEIRS, git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn merge_cleanup_dirty_linked_worktree_keeps_branch_after_merge() {
+    let (fixture, linked) = linked_merge_fixture();
+    Repository::open(&linked)
+        .unwrap()
+        .config()
+        .unwrap()
+        .set_str("status.showUntrackedFiles", "no")
+        .unwrap();
+    std::fs::write(linked.join("untracked.txt"), "keep\n").unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "worktree_remove_dirty", "refused");
+    assert!(linked.join("untracked.txt").exists());
+    assert!(fixture.repo.find_branch(THEIRS, git2::BranchType::Local).is_ok());
+    assert_eq!(
+        fixture.repo.head().unwrap().target(),
+        Some(Repository::open(&linked).unwrap().head().unwrap().target().unwrap())
+    );
+}
+
+#[test]
+fn merge_cleanup_locked_linked_worktree_keeps_branch_after_merge() {
+    let (fixture, linked) = linked_merge_fixture();
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .arg("worktree")
+        .arg("lock")
+        .arg(&linked)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "worktree_remove_locked", "refused");
+    assert!(linked.exists());
+    assert!(fixture.repo.find_branch(THEIRS, git2::BranchType::Local).is_ok());
+}
+
+#[test]
+fn merge_cleanup_refuses_another_worktree_operation_before_removal() {
+    let (fixture, linked) = linked_merge_fixture();
+    let busy = fixture.temp.path().join("busy-worktree");
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "add", "-b", "busy"])
+        .arg(&busy)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let busy_repo = Repository::open(&busy).unwrap();
+    std::fs::write(busy_repo.path().join("MERGE_HEAD"), format!("{}\n", fixture.head)).unwrap();
+    assert_eq!(busy_repo.state(), RepositoryState::Merge);
+    let (exit, reply) = json_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "branch_mutation_refused", "refused");
+    assert!(linked.exists());
+    assert!(fixture.repo.find_branch(THEIRS, git2::BranchType::Local).is_ok());
+}
 const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
 const STRUCTURAL_PATH: &str = "sample.rs";

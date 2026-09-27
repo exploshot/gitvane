@@ -29,6 +29,7 @@ mod local_pull_request_merge;
 #[cfg(unix)]
 pub mod managed_review;
 mod merge;
+mod merge_cleanup;
 mod native_rebase;
 pub mod network_timeouts;
 mod patch;
@@ -149,6 +150,11 @@ pub use local_pull_request_merge::{
 pub use merge::{
     abort_merge, continue_merge, start_merge, structurally_resolved_merge_paths, MergeOutcome,
     MergeStatus,
+};
+pub use merge_cleanup::{
+    cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
+    read_merge_cleanup_record, record_merge_cleanup, validate_merge_cleanup_branch,
+    MergeCleanupCandidate,
 };
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,

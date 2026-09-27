@@ -14,5 +14,15 @@ pub fn render(outcome: &MergeOutcome) -> String {
         MergeStatus::UpToDate => UP_TO_DATE,
         MergeStatus::Aborted => ABORTED,
     };
-    format!("{status} {}\n", outcome.head_oid)
+    let mut output = format!("{status} {}\n", outcome.head_oid);
+    if outcome.cleanup.branch_deleted {
+        output.push_str("merged branch deleted\n");
+    }
+    if let Some(path) = &outcome.cleanup.worktree_removed {
+        output.push_str(&format!("worktree removed: {path}\n"));
+    }
+    if let Some(reason) = &outcome.cleanup.skipped_reason {
+        output.push_str(&format!("cleanup skipped: {reason}\n"));
+    }
+    output
 }

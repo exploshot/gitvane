@@ -338,12 +338,9 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
-  it('mounts the detail pane inside the constellation detail column only once the pane shortcut asks for it', async () => {
+  it('mounts the selected section detail pane inside the constellation by default', async () => {
     const wrapper = await mountConstellationWorkspace()
-    expect(wrapper.findComponent(GcReviewDetailPane).exists()).toBe(false)
-
-    press(shortcutKey('toggleDetailPane'))
-    await flushPromises()
+    expect(wrapper.findComponent(GcReviewDetailPane).exists()).toBe(true)
 
     const tabId = useWorkspaceStore().activeTab?.id
     expect(tabId).toBeDefined()

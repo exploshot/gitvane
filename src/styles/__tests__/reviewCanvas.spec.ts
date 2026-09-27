@@ -67,12 +67,14 @@ describe('constellation graphics', () => {
     expect(required(density, 'flex')).toBe('none')
   })
 
-  it('reserves a non-shrinking opaque minimap slot below the scrollable stack list', () => {
+  it('docks the opaque minimap in the canvas without intercepting other controls', () => {
     const styles = componentStyles()
     const tokens = declarations(parseCss(readFileSync(resolve(TOKENS_PATH), 'utf8')), ':root')
     const minimap = declarations(styles, '.review-canvas-minimap-slot')
-    expect(required(minimap, 'flex')).toBe('none')
-    expect(required(minimap, 'margin-top')).toBe('auto')
+    expect(required(minimap, 'position')).toBe('absolute')
+    expect(required(minimap, 'bottom')).toBe('var(--gc-size-10)')
+    expect(required(minimap, 'right')).toBe('var(--gc-size-10)')
+    expect(required(minimap, 'pointer-events')).toBe('auto')
     expect(resolveColor(required(minimap, 'background'), tokens)).toMatch(/^#[0-9a-f]{6}$/i)
   })
 

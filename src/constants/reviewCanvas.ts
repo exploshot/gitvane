@@ -1,12 +1,12 @@
 import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
-import type { ReviewRelationKind } from '@/types/generated/bindings'
+import type { ReviewDensity, ReviewRelationKind } from '@/types/generated/bindings'
 
 export const REVIEW_CANVAS_FILE_WIDTH_PX = 264
 export const REVIEW_CANVAS_FILE_HEIGHT_PX = 60
 export const REVIEW_CANVAS_CARD_WIDTH_PX = 288
-export const REVIEW_CANVAS_CARD_HEIGHT_PX = 168
+export const REVIEW_CANVAS_CARD_HEIGHT_PX = 192
 export const REVIEW_CANVAS_FOLD_WIDTH_PX = 240
-export const REVIEW_CANVAS_FOLD_HEIGHT_PX = 104
+export const REVIEW_CANVAS_FOLD_HEIGHT_PX = 48
 export const REVIEW_CANVAS_COLUMN_GAP_PX = 28
 export const REVIEW_CANVAS_ROW_GAP_PX = 64
 export const REVIEW_CANVAS_PADDING_PX = 32
@@ -25,6 +25,7 @@ export const REVIEW_CANVAS_TILE_FONT_PX = 12
 export const REVIEW_CANVAS_TILE_LABEL_MIN_WIDTH_PX = 80
 export const REVIEW_CANVAS_TILE_LABEL_MIN_HEIGHT_PX = 24
 export const REVIEW_CANVAS_EDGE_DETAIL_ZOOM = 0.5
+export const REVIEW_CANVAS_EDGE_LABEL_MAX_CHARS = 42
 export const REVIEW_CANVAS_CULL_MARGIN_PX = 480
 export const REVIEW_CANVAS_MAX_RENDERED_NODES = 400
 export const REVIEW_CANVAS_PAN_WHEEL_FACTOR = 1
@@ -34,7 +35,7 @@ export const REVIEW_CANVAS_DRAG_THRESHOLD_PX = 4
 export const REVIEW_CANVAS_MINIMAP = {
   width: 180,
   height: 120,
-  minNodes: 40,
+  minNodes: 1,
 } as const
 
 export const REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX = 640
@@ -85,4 +86,24 @@ export function reviewRelationKindOpacity(kind: ReviewRelationKind): number {
   const maxWeight = Math.max(...Object.values(REVIEW_RELATION_KIND_WEIGHTS))
   return REVIEW_CANVAS_RELATION_EDGE_MIN_OPACITY
     + (weight / maxWeight) * (1 - REVIEW_CANVAS_RELATION_EDGE_MIN_OPACITY)
+}
+
+export const REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY: Readonly<Record<ReviewDensity, number>> = {
+  '0.1x': 68,
+  '1x': REVIEW_CANVAS_CARD_HEIGHT_PX,
+  '10x': 320,
+}
+export const REVIEW_CANVAS_CARD_PREVIEW_LINES = 4
+export const REVIEW_CANVAS_CARD_SKELETON_LINES = 4
+export const REVIEW_CANVAS_CARD_COPY = {
+  pathLine: (path: string, line: number | null) => line === null ? path : `${path}:${line}`,
+  step: (step: number) => `Review step ${step}`,
+  folded: (count: number) => `${count} folded`,
+  unfold: (count: number) => `Unfold ${count} sections`,
+} as const
+
+export const REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY: Readonly<Record<ReviewDensity, number>> = {
+  '0.1x': 180,
+  '1x': REVIEW_CANVAS_CARD_WIDTH_PX,
+  '10x': 420,
 }

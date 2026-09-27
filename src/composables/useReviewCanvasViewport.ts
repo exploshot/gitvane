@@ -63,10 +63,8 @@ function clampZoom(value: number, minimum = REVIEW_CANVAS_ZOOM_MIN): number {
 }
 
 function clampAxis(value: number, scaledContentSize: number, viewportSize: number): number {
-  const minValue = REVIEW_CANVAS_FIT_PADDING_PX - scaledContentSize
-  const maxValue = viewportSize - REVIEW_CANVAS_FIT_PADDING_PX
-  if (minValue > maxValue) return (minValue + maxValue) / 2
-  return Math.min(Math.max(value, minValue), maxValue)
+  if (scaledContentSize <= viewportSize) return (viewportSize - scaledContentSize) / 2
+  return Math.min(0, Math.max(viewportSize - scaledContentSize, value))
 }
 
 function scrollableAncestor(target: EventTarget | null): HTMLElement | null {

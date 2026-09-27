@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
-import { REVIEW_FILE_TREE_PATH_SEPARATOR } from '@/constants/reviewFileTree'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnchor, ReviewSection } from '@/types/generated/bindings'
 
@@ -76,7 +75,7 @@ describe('GcReviewCanvasCard typography', () => {
 
     const titleRule = ruleBody(sourceOf(CARD_SOURCE), '.review-canvas-title')
     expect(titleRule.length).toBeGreaterThan(0)
-    expect(titleRule).toContain('-webkit-line-clamp: var(--gc-review-card-title-lines)')
+    expect(titleRule).toContain('-webkit-line-clamp: 2')
     expect(titleRule).toContain('word-break: normal')
     expect(titleRule).not.toContain('white-space: nowrap')
 
@@ -86,40 +85,21 @@ describe('GcReviewCanvasCard typography', () => {
     expect(nodeTitleRule).not.toContain('white-space: nowrap')
   })
 
-  it('keeps the filename visible and breaks the directory path only between segments', () => {
+  it('keeps the complete file and line location reachable through a tooltip', () => {
     const wrapper = card()
-    const segments = LONG_PATH.split(REVIEW_FILE_TREE_PATH_SEPARATOR)
-    const filename = segments[segments.length - 1]
-    const directories = segments.slice(0, -1)
-
-    expect(directories.length).toBeGreaterThan(SINGLE_LINE)
-
-    const basename = wrapper.get('.review-canvas-basename')
-    expect(basename.text()).toBe(filename)
-    expect(basename.attributes('title')).toBe(filename)
-
-    const dirname = wrapper.get('.review-canvas-dirname')
-    expect(dirname.attributes('title')).toBe(directories.join(REVIEW_FILE_TREE_PATH_SEPARATOR))
-    expect(dirname.text()).toBe(directories.join(REVIEW_FILE_TREE_PATH_SEPARATOR))
-
-    const rendered = wrapper.findAll('.review-canvas-dirname-segment')
-    expect(rendered).toHaveLength(directories.length)
-    for (const [index, node] of rendered.entries()) {
-      const directory = directories[index]
-      if (directory === undefined) throw new Error('Missing directory segment')
-      expect(node.text()).toBe(index === 0 ? directory : `${REVIEW_FILE_TREE_PATH_SEPARATOR}${directory}`)
-    }
-
-    const dirnameRule = ruleBody(sourceOf(CARD_SOURCE), '.review-canvas-dirname')
-    expect(dirnameRule.length).toBeGreaterThan(0)
-    expect(dirnameRule).toContain('word-break: keep-all')
-    expect(dirnameRule).not.toContain('text-overflow: ellipsis')
+    const location = wrapper.get('.review-canvas-path')
+    expect(location.text()).toBe(`${LONG_PATH}:12`)
+    expect(location.attributes('title')).toBe(`${LONG_PATH}:12`)
+    const pathRule = ruleBody(sourceOf(CARD_SOURCE), '.review-canvas-path')
+    expect(pathRule.length).toBeGreaterThan(0)
+    expect(pathRule).toContain('text-overflow: ellipsis')
+    expect(pathRule).toContain('white-space: nowrap')
   })
 
-  it('gives the explanation a tooltip and reads the long-diff action from the copy constants', () => {
+  it('keeps the explanation accessible and reads the long-diff action from the copy constants', () => {
     const wrapper = card()
 
-    expect(wrapper.get('.review-canvas-explanation').attributes('title')).toBe(LONG_EXPLANATION)
+    expect(wrapper.get('.review-canvas-surface').attributes('aria-label')).toContain(LONG_EXPLANATION)
 
     const button = wrapper.get('.review-canvas-open-detail')
     expect(button.attributes('aria-label')).toBe(REVIEW_DETAIL_PANE_COPY.openFullDiff)
@@ -160,8 +140,8 @@ describe('constellation contrast and containment regressions', () => {
     if (foreground === undefined || background === undefined) throw new Error('Missing card color tokens')
     expect((luminance(foreground) + 0.05) / (luminance(background) + 0.05)).toBeGreaterThanOrEqual(4.5)
     const wrapper = card()
-    const metadata = wrapper.findAll('.review-canvas-anchors, .review-canvas-explanation, .review-canvas-dirname')
-    expect(metadata.length).toBeGreaterThan(1)
+    const metadata = wrapper.findAll('.review-canvas-path')
+    expect(metadata).toHaveLength(1)
     for (const element of metadata) {
       const selector = `.${element.classes()[0]}`
       expect(declarationsOf(CARD_SOURCE, selector).get('color')).toBe('var(--gc-tx2)')

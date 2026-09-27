@@ -15,15 +15,19 @@ interface MinimapDot {
   key: string
   x: number
   y: number
+  width: number
+  height: number
+  selected: boolean
   priority: ReviewCanvasMinimapNode['priority']
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
+  selectedId?: string | null
   nodes: readonly ReviewCanvasMinimapNode[]
   contentWidth: number
   contentHeight: number
   visibleRect: ReviewCanvasRect
-}>()
+}>(), { selectedId: null })
 const emit = defineEmits<{ center: [point: ReviewCanvasPoint] }>()
 
 const open = ref(true)
@@ -45,23 +49,29 @@ const dots = computed<readonly MinimapDot[]>(() => {
     const y = Math.round((node.y + node.height / 2) * factor / REVIEW_CANVAS_MINIMAP_DOT_PX) * REVIEW_CANVAS_MINIMAP_DOT_PX
     const key = `${x}:${y}`
     const current = buckets.get(key)
-    if (current === undefined || REVIEW_PRIORITY_ORDER.indexOf(node.priority) < REVIEW_PRIORITY_ORDER.indexOf(current.priority)) {
-      buckets.set(key, { key, x, y, priority: node.priority })
+    if (current === undefined || node.id === props.selectedId
+      || !current.selected && REVIEW_PRIORITY_ORDER.indexOf(node.priority) < REVIEW_PRIORITY_ORDER.indexOf(current.priority)) {
+      buckets.set(key, { key, x: node.x * factor, y: node.y * factor,
+        width: Math.max(REVIEW_CANVAS_MINIMAP_DOT_PX, node.width * factor),
+        height: Math.max(REVIEW_CANVAS_MINIMAP_DOT_PX, node.height * factor),
+        selected: node.id === props.selectedId, priority: node.priority })
     }
   }
   const all = [...buckets.values()]
   if (all.length <= REVIEW_CANVAS_MAX_RENDERED_NODES) return all
   return all
-    .sort((left, right) => REVIEW_PRIORITY_ORDER.indexOf(left.priority) - REVIEW_PRIORITY_ORDER.indexOf(right.priority))
+    .sort((left, right) => Number(right.selected) - Number(left.selected) || REVIEW_PRIORITY_ORDER.indexOf(left.priority) - REVIEW_PRIORITY_ORDER.indexOf(right.priority))
     .slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
 })
 
-const viewportBox = computed(() => ({
-  x: props.visibleRect.left * scale.value,
-  y: props.visibleRect.top * scale.value,
-  width: props.visibleRect.width * scale.value,
-  height: props.visibleRect.height * scale.value,
-}))
+const viewportBox = computed(() => {
+  const left = Math.max(0, props.visibleRect.left)
+  const top = Math.max(0, props.visibleRect.top)
+  const right = Math.min(props.contentWidth, props.visibleRect.left + props.visibleRect.width)
+  const bottom = Math.min(props.contentHeight, props.visibleRect.top + props.visibleRect.height)
+  return { x: left * scale.value, y: top * scale.value,
+    width: Math.max(0, right - left) * scale.value, height: Math.max(0, bottom - top) * scale.value }
+})
 
 function centerFromEvent(event: PointerEvent): void {
   const element = surface.value
@@ -107,11 +117,11 @@ function onPointerMove(event: PointerEvent): void {
       <rect
         v-for="dot in dots"
         :key="dot.key"
-        :class="`minimap-dot-${dot.priority}`"
+        :class="[`minimap-dot-${dot.priority}`, { selected: dot.selected }]"
         :x="dot.x"
         :y="dot.y"
-        :width="REVIEW_CANVAS_MINIMAP_DOT_PX"
-        :height="REVIEW_CANVAS_MINIMAP_DOT_PX"
+        :width="dot.width"
+        :height="dot.height"
       />
       <rect
         class="minimap-viewport"
@@ -156,6 +166,7 @@ function onPointerMove(event: PointerEvent): void {
 .minimap-dot-primary { fill: var(--gc-review-primary); }
 .minimap-dot-secondary { fill: var(--gc-review-secondary); }
 .minimap-dot-skim { fill: var(--gc-review-skim); }
+.selected { fill: var(--gc-ac); stroke: var(--gc-ac2); }
 .minimap-viewport {
   fill: none;
   stroke: var(--gc-review-minimap-viewport);

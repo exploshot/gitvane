@@ -51,11 +51,11 @@ export function reviewShortcutKeyLabel(key: string): string {
 }
 
 export const REVIEW_SHORTCUTS: readonly ReviewShortcut[] = [
-  { id: 'modeFiles', group: 'view', keys: ['1'], description: 'Switch to the Files view' },
-  { id: 'modeComments', group: 'view', keys: ['2'], description: 'Switch to the Comments view' },
-  { id: 'modeConstellation', group: 'view', keys: ['3'], description: 'Switch to the Constellation view' },
-  { id: 'nextNode', group: 'navigation', keys: ['j', 'ArrowDown'], description: 'Select the next node' },
-  { id: 'previousNode', group: 'navigation', keys: ['k', 'ArrowUp'], description: 'Select the previous node' },
+  { id: 'modeFiles', group: 'view', keys: ['1'], description: 'Skim density in Constellation; otherwise switch to Files' },
+  { id: 'modeComments', group: 'view', keys: ['2'], description: 'Standard density in Constellation; otherwise switch to Comments' },
+  { id: 'modeConstellation', group: 'view', keys: ['3'], description: 'Everything density in Constellation; otherwise switch to Constellation' },
+  { id: 'nextNode', group: 'navigation', keys: ['j', 'J', 'ArrowDown'], description: 'Select the next node' },
+  { id: 'previousNode', group: 'navigation', keys: ['k', 'K', 'ArrowUp'], description: 'Select the previous node' },
   { id: 'nextSibling', group: 'navigation', keys: ['l', 'ArrowRight'], description: 'Select the next sibling in the tree' },
   { id: 'previousSibling', group: 'navigation', keys: ['h', 'ArrowLeft'], description: 'Select the previous sibling in the tree' },
   { id: 'nextFile', group: 'navigation', keys: [']'], description: 'Select the next file' },
@@ -69,7 +69,7 @@ export const REVIEW_SHORTCUTS: readonly ReviewShortcut[] = [
   { id: 'zoomOut', group: 'view', keys: ['-'], description: 'Zoom out' },
   { id: 'zoomToFit', group: 'view', keys: ['0', 'f'], description: 'Fit the whole layout to view' },
   { id: 'toggleDetailPane', group: 'diff', keys: ['\\'], description: 'Collapse or expand the detail pane' },
-  { id: 'maximizeDetailPane', group: 'diff', keys: ['m'], description: 'Maximize or restore the detail pane' },
+  { id: 'maximizeDetailPane', group: 'diff', keys: ['m', 'M'], description: 'Mark read in Constellation; otherwise maximize or restore the detail pane' },
   { id: 'openShortcutSheet', group: 'view', keys: ['?'], description: 'Show keyboard shortcuts' },
   { id: 'nextHunk', group: 'navigation', keys: [], description: 'Step to the next hunk inside an expanded node before crossing to the next node' },
   { id: 'previousHunk', group: 'navigation', keys: [], description: 'Step to the previous hunk inside an expanded node before crossing to the previous node' },

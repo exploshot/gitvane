@@ -1,3 +1,5 @@
+import { watch } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,7 +14,7 @@ import {
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { reviewAnalysisMessage, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
-import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
+import { reviewAnalysis, reviewFile } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
@@ -216,6 +218,40 @@ describe('review analysis store', () => {
     await selected
     expect(store.selectedAnchor).toBeNull()
     expect(store.selectedDiff).toBeNull()
+    expect(store.fileDiffs).toEqual({})
+  })
+
+  it('shares an in-flight file request between section selections', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    let resolveDiff!: (value: unknown) => void
+    mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { resolveDiff = resolve }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const first = store.selectAnchor(anchor(), 'runtime')
+    const lastAnchor = anchor({ lineStart: 3, lineEnd: 4 })
+    const second = store.selectAnchor(lastAnchor, 'runtime')
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    resolveDiff(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+    await Promise.all([first, second])
+    expect(store.selectedAnchor).toEqual(lastAnchor)
+    expect(store.selectedDiff).not.toBeNull()
+    expect(store.diffLoading).toBe(false)
+  })
+
+  it('reuses a loaded exact file diff when another section in that file is selected', async () => {
+    const plan = analysis()
+    plan.files = [reviewFile({ id: 'runtime', path: 'src/request.ts', previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Request',
+      lineCoverage: { kind: 'complete' }, sectionTree: null })]
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.selectAnchor(anchor(), 'runtime')
+    await store.selectAnchor(anchor({ lineStart: 3, lineEnd: 4 }), 'runtime')
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    expect(store.selectedAnchor?.lineStart).toBe(3)
+    expect(store.selectedDiff).not.toBeNull()
   })
 
   it('states why an anchor from an earlier revision cannot load', async () => {
@@ -360,4 +396,118 @@ it('over-budget preparation stays failed and has distinct recovery copy', async 
     ...error, refusal: { kind: 'reviewRepository', reason: { kind: 'offline' } },
   }))
   expect(offline.message).not.toContain(REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY)
+})
+
+function visibleDiffAnalysis(): ReviewAnalysis {
+  const plan = analysis()
+  plan.files = ['a', 'b', 'c'].map(id => reviewFile({
+    id, path: `src/${id}.ts`, previousPath: null, reviewPriority: 'primary',
+    changeKind: 'runtime', explanation: id, lineCoverage: { kind: 'complete' }, sectionTree: null,
+  }))
+  return plan
+}
+
+it('serializes visible diffs, drops superseded pending files and shares selection requests', async () => {
+  const plan = visibleDiffAnalysis()
+  expect(plan.files).toHaveLength(3)
+  mockCommands.getReviewAnalysis.mockResolvedValue(ok(plan))
+  const finish: Array<(value: unknown) => void> = []
+  mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finish.push(resolve) }))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const loadingStates: Array<boolean | undefined> = []
+  const stop = watch(() => store.fileDiffs.a?.loading, value => { loadingStates.push(value) })
+  const first = store.requestVisibleFileDiffs(['a', 'b'])
+  await flushPromises()
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+  expect(store.fileDiffs.a?.loading).toBe(true)
+  const selected = store.selectAnchor(anchor({ filePath: 'src/a.ts' }), 'a')
+  const latest = store.requestVisibleFileDiffs(['c'])
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+  finish[0]!(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+  await flushPromises()
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(2)
+  expect(mockCommands.getReviewFileDiff.mock.calls.map(call => call[1])).toEqual(['a', 'c'])
+  expect(store.fileDiffs.b).toBeUndefined()
+  finish[1]!(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+  await Promise.all([first, selected, latest])
+  expect(store.fileDiffs.a?.diff).not.toBeNull()
+  expect(store.fileDiffs.c?.loading).toBe(false)
+  expect(store.selectedAnchor?.filePath).toBe('src/a.ts')
+  expect(loadingStates).toEqual([true, false])
+  stop()
+})
+
+it('uses prefetched file diffs after clearing the selected detail', async () => {
+  mockCommands.getReviewAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  await store.requestVisibleFileDiffs(['a'])
+  store.clearSelectedDiff()
+  await store.selectAnchor(anchor({ filePath: 'src/a.ts' }), 'a')
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+  expect(store.selectedDiff).toEqual(store.fileDiffs.a?.diff)
+})
+
+it('records per-file failures without retrying on each visibility update', async () => {
+  mockCommands.getReviewAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  mockCommands.getReviewFileDiff.mockRejectedValue(new Error('Diff unavailable'))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  await store.requestVisibleFileDiffs(['a'])
+  await store.requestVisibleFileDiffs(['a'])
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+  expect(store.fileDiffs.a).toEqual({ diff: null, loading: false, error: 'Diff unavailable' })
+})
+
+it('drops stale prefetch results and queued files after a scope change', async () => {
+  const plan = visibleDiffAnalysis()
+  mockCommands.getReviewAnalysis.mockResolvedValue(ok(plan))
+  let finish!: (value: unknown) => void
+  mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const pending = store.requestVisibleFileDiffs(['a', 'b'])
+  await flushPromises()
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+  mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
+  await store.load(review, '3'.repeat(40))
+  finish(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+  await pending
+  expect(store.fileDiffs).toEqual({})
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+})
+
+it('does not issue queued selected-file IPC after its scope expires', async () => {
+  mockCommands.getReviewAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  let finish!: (value: unknown) => void
+  mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const prefetch = store.requestVisibleFileDiffs(['a'])
+  await flushPromises()
+  const selected = store.selectAnchor(anchor({ filePath: 'src/b.ts' }), 'b')
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+  mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
+  await store.load(review, '3'.repeat(40))
+  finish(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+  await Promise.all([prefetch, selected])
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+  expect(store.fileDiffs).toEqual({})
+  expect(store.selectedDiff).toBeNull()
+})
+
+it('restarts prefetch when visible files arrive during worker shutdown', async () => {
+  mockCommands.getReviewAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  const empty = store.requestVisibleFileDiffs([])
+  await Promise.resolve()
+  const visible = store.requestVisibleFileDiffs(['a'])
+  await Promise.all([empty, visible])
+  expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+  expect(store.fileDiffs.a?.diff).not.toBeNull()
+  expect(store.fileDiffs.a?.loading).toBe(false)
 })

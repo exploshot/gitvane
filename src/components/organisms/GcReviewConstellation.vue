@@ -12,7 +12,10 @@ import GcReviewDensityControl from '@/components/molecules/GcReviewDensityContro
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { reviewCanvasRectIntersects, useReviewCanvasViewport } from '@/composables/useReviewCanvasViewport'
-import { useReviewConstellationLayout } from '@/composables/useReviewConstellationLayout'
+import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout, reviewSelectionFallback } from '@/composables/useReviewConstellationLayout'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
+import type { ReviewFileDiffRecord } from '@/stores/reviewAnalysis'
+import { REVIEW_CONSTELLATION_DESIGN_COPY as designCopy } from '@/constants/reviewConstellation'
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import type {
   ReviewCanvasCard,
@@ -35,7 +38,10 @@ import {
 } from '@/constants/reviewAnalysis'
 import {
   REVIEW_CANVAS_CULL_MARGIN_PX,
+  REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY,
+  REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY,
   REVIEW_CANVAS_EDGE_DETAIL_ZOOM,
+  REVIEW_CANVAS_EDGE_LABEL_MAX_CHARS,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
@@ -61,6 +67,7 @@ import type {
   ReviewDensity,
   ReviewNodeId,
   ReviewSection,
+  ReviewFile,
   ReviewStack,
   SetReviewDensityRequest,
   SetReviewNodeExpandedRequest,
@@ -79,7 +86,6 @@ interface ReviewDetailOpenRequest {
 }
 
 const ESCAPE_KEY = 'Escape'
-const GROUP_FOCUS_ZOOM = 0.8
 
 const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
@@ -93,6 +99,7 @@ const props = withDefaults(defineProps<{
   error?: string | null
   canRecover?: boolean
   recovering?: boolean
+  fileDiffs?: Readonly<Record<string, ReviewFileDiffRecord>>
   nodeDiff?: DiffFile | null
   nodeDiffLoading?: boolean
   nodeDiffError?: string | null
@@ -112,6 +119,7 @@ const props = withDefaults(defineProps<{
   error: null,
   canRecover: false,
   recovering: false,
+  fileDiffs: () => ({}),
   nodeDiff: null,
   nodeDiffLoading: false,
   nodeDiffError: null,
@@ -127,6 +135,8 @@ const emit = defineEmits<{
   dependencyDetails: [anchor: HTMLElement | null]
   openDetail: [request: ReviewDetailOpenRequest]
   selectAnchor: [anchor: ReviewAnchor]
+  selectNode: [node: ReviewNodeId]
+  requestFileDiffs: [fileIds: readonly string[]]
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
   selectStack: [stack: ReviewStack | null]
@@ -137,11 +147,12 @@ const emit = defineEmits<{
 defineSlots<{ detail?(): unknown }>()
 
 const expandedCardIds = ref<readonly string[]>([])
-const anchorIndexes = ref<ReadonlyMap<string, number>>(new Map())
 const retainedDiffs = ref<ReadonlyMap<string, DiffFile>>(new Map())
-const stepIndex = ref(0)
+const selectedId = ref<string | null>(null)
+const pendingNodeId = ref<string | null>(null)
+const marks = useReviewMarksStore()
 const announcement = ref('')
-const sourceFileIds = ref<readonly string[]>([])
+const layoutMode = ref<'tree' | 'source'>('tree')
 const canvasRef = ref<HTMLElement | null>(null)
 const hoveredNodeId = ref<string | null>(null)
 const pendingStackFocus = ref(false)
@@ -149,22 +160,40 @@ const pendingStackFocus = ref(false)
 const view = useReviewDensity(() => props.analysis, () => props.density, () => props.expandedNodes)
 const nodeSizes = computed<ReadonlyMap<string, ReviewCanvasNodeSize>>(() => {
   const sizes = new Map<string, ReviewCanvasNodeSize>()
+  for (const file of props.analysis?.files ?? []) {
+    for (const section of file.sectionTree?.sections ?? []) {
+      sizes.set(`section:${file.id}:${section.id}`, {
+        width: REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY[props.density],
+        height: REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY[props.density],
+      })
+    }
+  }
   for (const id of expandedCardIds.value) {
     sizes.set(id, { width: REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, height: REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX })
   }
   return sizes
 })
-const { constellation, layout } = useReviewConstellationLayout(
-  () => props.analysis,
-  () => view.visibleFiles.value,
-  () => view.visibleSections.value,
-  () => view.foldGroups.value,
-  () => props.selectedStackId,
-  () => nodeSizes.value,
-)
+const constellation = computed(() => buildReviewConstellation(
+  props.analysis, view.visibleFiles.value, view.visibleSections.value,
+  view.foldGroups.value, null, nodeSizes.value,
+))
+const fullConstellation = computed(() => buildReviewConstellation(
+  props.analysis, props.analysis?.files ?? [],
+  new Map((props.analysis?.files ?? []).map(file => [file.id, file.sectionTree?.sections ?? []])),
+  [], null, nodeSizes.value,
+))
+const layout = computed(() => {
+  const nodes = props.density === '0.1x' || props.selectedStackId === null
+    ? constellation.value.nodes
+    : constellation.value.nodes.filter(node => node.stackId === props.selectedStackId)
+  return layoutMode.value === 'source'
+    ? computeReviewSourceLayout(nodes)
+    : computeReviewCanvasLayout(nodes, constellation.value.relations)
+})
 const viewport = useReviewCanvasViewport(() => ({ width: layout.value.width, height: layout.value.height }))
 
 const steps = computed(() => constellation.value.steps)
+const stepIndex = computed(() => Math.max(0, selectedId.value === null ? 0 : steps.value.indexOf(selectedId.value)))
 const stepTotal = computed(() => steps.value.length)
 const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepIndex.value + 1, stepTotal.value)))
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
@@ -172,10 +201,11 @@ const busy = computed(() => props.loading || props.analyzing)
 const busyLabel = computed(() => props.phase === null
   ? (props.analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading)
   : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
-const currentStepId = computed<string | null>(() => steps.value[stepIndex.value] ?? null)
+const currentStepId = computed(() => selectedId.value)
 const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])
 const stackNumber = computed(() => {
-  const index = stacks.value.findIndex((stack) => stack.id === props.selectedStackId)
+  const selectedStack = currentStepId.value === null ? null : stackForStep(currentStepId.value)
+  const index = stacks.value.findIndex((stack) => stack.id === (selectedStack?.id ?? props.selectedStackId))
   return index >= 0 ? index + 1 : 0
 })
 const positionLabel = computed(() => REVIEW_CANVAS_ARIA.positionPill(
@@ -201,15 +231,6 @@ function primaryAction(): void {
   if (props.canRecover) emit('recover')
   else emit('analyze')
 }
-
-const sectionByStep = computed(() => {
-  const sections = new Map<string, ReviewSection>()
-  for (const step of steps.value) {
-    const card = constellation.value.cards.get(step)
-    if (card !== undefined && card.kind === 'section') sections.set(step, card.section)
-  }
-  return sections
-})
 
 const pathByFileId = computed(() => {
   const paths = new Map<string, string>()
@@ -269,6 +290,15 @@ const placedCards = computed<readonly PlacedCard[]>(() => {
   }
   return placed
 })
+
+const previewFileIds = computed(() => props.density === '0.1x' ? [] : [...new Set(placedCards.value.flatMap(({ card }) =>
+  card.kind === 'section' ? [card.fileId] : []))])
+watch(() => ({ scope: props.analysis?.scope, fileIds: previewFileIds.value }), (current, previous) => {
+  if (previous !== undefined && current.scope === previous.scope
+    && current.fileIds.length === previous.fileIds.length
+    && current.fileIds.every((id, index) => id === previous.fileIds[index])) return
+  emit('requestFileDiffs', current.fileIds)
+}, { immediate: true })
 
 const visibleNodeIds = computed(() => new Set(visibleNodes.value.map((node) => node.id)))
 const visibleEdges = computed(() => layout.value.edges.filter((edge) =>
@@ -372,7 +402,7 @@ function activateCompactCard(card: ReviewCanvasCard): void {
     return
   }
   viewport.setZoom(1)
-  if (card.kind === 'section') activateSection(card.section)
+  goToStep(steps.value.indexOf(card.id))
   focusNode(card.id, true)
 }
 
@@ -384,23 +414,13 @@ function anchorOf(section: ReviewSection): ReviewAnchor | null {
   return section.changedLineRanges[0] ?? null
 }
 
-function anchorIndexOf(nodeId: string): number {
-  return anchorIndexes.value.get(nodeId) ?? 0
-}
-
-function setAnchorIndex(nodeId: string, index: number): void {
-  anchorIndexes.value = new Map(anchorIndexes.value).set(nodeId, index)
-}
-
-function selectedAnchorFor(nodeId: string, section: ReviewSection): ReviewAnchor | null {
-  return section.changedLineRanges[anchorIndexOf(nodeId)] ?? anchorOf(section)
-}
-
 function isExpanded(nodeId: string): boolean {
   return expandedCardIds.value.includes(nodeId)
 }
 
 function diffFor(fileId: string): DiffFile | null {
+  const cached = props.fileDiffs[fileId]?.diff
+  if (cached !== undefined && cached !== null) return cached
   const path = pathByFileId.value.get(fileId)
   if (path === undefined) return null
   return retainedDiffs.value.get(path) ?? null
@@ -412,14 +432,14 @@ function hasLongDiff(diff: DiffFile | null): boolean {
 
 function emitDetailOpen(trigger: HTMLElement, nodeId: string, section: ReviewSection, diff: DiffFile | null): void {
   if (diff === null) return
-  activateSection(section)
+  goToStep(steps.value.indexOf(nodeId))
   const node = trigger.closest<HTMLElement>('[data-review-canvas-node]') ?? trigger
   const bounds = node.getBoundingClientRect()
   emit('openDetail', {
     trigger,
     origin: { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height },
     diff,
-    anchor: selectedAnchorFor(nodeId, section),
+    anchor: anchorOf(section),
   })
 }
 
@@ -427,13 +447,7 @@ function openDetailFromCanvasTrigger(trigger: HTMLElement, nodeId: string, secti
   emitDetailOpen(trigger, nodeId, section, diff)
 }
 
-function commentCountFor(fileId: string): number {
-  const path = pathByFileId.value.get(fileId)
-  if (path === undefined) return 0
-  return props.comments.filter((comment) => comment.path === path).length
-}
-
-function focusNode(id: string, force = false, defer = true): void {
+function focusNode(id: string, force = true, defer = true): void {
   const focus = (): void => {
     const node = layout.value.nodes.find((candidate) => candidate.id === id)
     if (node !== undefined) viewport.centerOn(nodeRect(node), true, force)
@@ -445,47 +459,46 @@ function focusNode(id: string, force = false, defer = true): void {
 function firstStepForStack(stack: ReviewStack | null): string | null {
   return steps.value.find((id) => {
     const card = constellation.value.cards.get(id)
-    return card?.kind === 'section'
-      && card.section.changedLineRanges.length > 0
-      && (stack === null || stack.fileIds.includes(card.fileId))
+    if (card === undefined || card.kind === 'fold') return false
+    const fileId = card.kind === 'section' ? card.fileId : card.file.id
+    return stack === null || stack.fileIds.includes(fileId)
   }) ?? null
 }
 
 function focusStack(stack: ReviewStack | null): void {
   const id = firstStepForStack(stack)
-  if (id === null) return
-  const index = steps.value.indexOf(id)
-  if (index >= 0) {
-    stepIndex.value = index
-    const card = constellation.value.cards.get(id)
-    if (card?.kind === 'section') {
-      setAnchorIndex(id, 0)
-      const anchor = selectedAnchorFor(id, card.section)
-      if (anchor !== null) emit('selectAnchor', anchor)
-    }
+  if (id === null) {
+    const fileId = stack?.fileIds[0]
+    if (fileId !== undefined) selectNode({ kind: 'file', fileId })
+    return
   }
-  viewport.setZoom(GROUP_FOCUS_ZOOM)
-  focusNode(id, true)
+  viewport.setZoom(1)
+  goToStep(steps.value.indexOf(id))
 }
 
 function goToStep(index: number): void {
   if (stepTotal.value === 0) return
   const clamped = Math.min(Math.max(index, 0), stepTotal.value - 1)
-  stepIndex.value = clamped
+  selectedId.value = steps.value[clamped] ?? null
   const id = steps.value[clamped]
   if (id === undefined) return
-  const section = sectionByStep.value.get(id)
-  if (section === undefined) return
-  const anchor = selectedAnchorFor(id, section)
-  if (anchor !== null) emit('selectAnchor', anchor)
-  announcement.value = copy.movedTo(section.title, clamped + 1, stepTotal.value)
-  const restoreDetail = simplified.value
+  const card = constellation.value.cards.get(id)
+  if (card === undefined || card.kind === 'fold') return
+  if (card.kind === 'section') {
+    emit('selectNode', { kind: 'section', fileId: card.fileId, sectionId: card.section.id })
+    const anchor = anchorOf(card.section)
+    if (anchor !== null) emit('selectAnchor', anchor)
+  } else emit('selectNode', { kind: 'file', fileId: card.file.id })
+  const stack = stackForStep(id)
+  if (props.selectedStackId !== null && stack !== null && props.selectedStackId !== stack.id) emit('selectStack', stack)
+  announcement.value = copy.movedTo(card.kind === 'section' ? card.section.title : card.file.path, clamped + 1, stepTotal.value)
+  const restoreDetail = simplified.value && props.density !== '0.1x'
   if (restoreDetail) viewport.setZoom(1)
-  focusNode(id, restoreDetail)
+  focusNode(id, true)
 }
 
 function stackForStep(id: string): ReviewStack | null {
-  const node = layout.value.nodes.find((candidate) => candidate.id === id)
+  const node = constellation.value.nodes.find((candidate) => candidate.id === id)
   return stacks.value.find((stack) => stack.id === node?.stackId) ?? null
 }
 
@@ -496,56 +509,14 @@ function adjacentStack(direction: number): ReviewStack | null {
   return stacks.value[index + direction] ?? null
 }
 
-function remainingAnchors(nodeId: string, direction: number): boolean {
-  if (!isExpanded(nodeId)) return false
-  const section = sectionByStep.value.get(nodeId)
-  if (section === undefined) return false
-  const next = anchorIndexOf(nodeId) + direction
-  return next >= 0 && next < section.changedLineRanges.length
-}
-
-function neighbourStep(nodeId: string, direction: number): number | null {
-  const index = steps.value.indexOf(nodeId)
-  if (index < 0) return null
-  const target = index + direction
-  const targetId = steps.value[target]
-  if (targetId === undefined) return null
-  if (stackForStep(nodeId)?.id !== stackForStep(targetId)?.id) return null
-  return target
-}
-
 function stepFrom(nodeId: string, direction: number): void {
-  if (remainingAnchors(nodeId, direction)) {
-    const section = sectionByStep.value.get(nodeId)
-    if (section === undefined) return
-    const next = anchorIndexOf(nodeId) + direction
-    setAnchorIndex(nodeId, next)
-    const anchor = section.changedLineRanges[next]
-    if (anchor !== undefined) emit('selectAnchor', anchor)
-    announcement.value = nodeCopy.anchorPosition(next + 1, section.changedLineRanges.length)
-    return
-  }
-  const neighbour = neighbourStep(nodeId, direction)
-  if (neighbour !== null) {
-    goToStep(neighbour)
-    return
-  }
-  const stack = adjacentStack(direction)
-  if (stack === null) return
-  announcement.value = nodeCopy.crossToStack(stack.title)
-  pendingStackFocus.value = true
-  emit('selectStack', stack)
+  const index = steps.value.indexOf(nodeId)
+  if (index >= 0) goToStep(index + direction)
 }
 
 function stepDisabled(nodeId: string, direction: number): boolean {
-  return !remainingAnchors(nodeId, direction)
-    && neighbourStep(nodeId, direction) === null
-    && adjacentStack(direction) === null
-}
-
-function activateSection(section: ReviewSection): void {
-  const index = steps.value.findIndex((step) => sectionByStep.value.get(step)?.id === section.id)
-  if (index >= 0) goToStep(index)
+  const index = steps.value.indexOf(nodeId) + direction
+  return index < 0 || index >= steps.value.length
 }
 
 const fileStartIndexes = computed<readonly number[]>(() => {
@@ -553,9 +524,10 @@ const fileStartIndexes = computed<readonly number[]>(() => {
   let currentFileId: string | null = null
   steps.value.forEach((step, index) => {
     const card = constellation.value.cards.get(step)
-    if (card === undefined || card.kind !== 'section') return
-    if (card.fileId !== currentFileId) {
-      currentFileId = card.fileId
+    if (card === undefined || card.kind === 'fold') return
+    const fileId = card.kind === 'section' ? card.fileId : card.file.id
+    if (fileId !== currentFileId) {
+      currentFileId = fileId
       starts.push(index)
     }
   })
@@ -584,15 +556,6 @@ function nextFile(): void {
 }
 
 function goToFileStep(index: number): void {
-  const id = steps.value[index]
-  if (id === undefined) return
-  const stack = stackForStep(id)
-  if (stack !== null && currentStepId.value !== null && stack.id !== stackForStep(currentStepId.value)?.id) {
-    announcement.value = nodeCopy.crossToStack(stack.title)
-    pendingStackFocus.value = true
-    emit('selectStack', stack)
-    return
-  }
   goToStep(index)
 }
 
@@ -641,21 +604,70 @@ function chooseDensity(density: ReviewDensity): void {
   emit('setDensity', { providerAccountId: scope.providerAccountId, density })
 }
 
-function isSourceView(fileId: string): boolean {
-  return sourceFileIds.value.includes(fileId)
+function selectNode(node: ReviewNodeId): void {
+  const file = props.analysis?.files.find(file => file.id === node.fileId)
+  const scope = props.analysis?.scope
+  if (file === undefined || scope === undefined) return
+  const id = node.kind === 'section' ? `section:${file.id}:${node.sectionId}`
+    : fullConstellation.value.fileNodeIds.find(id => {
+      const card = fullConstellation.value.cards.get(id)
+      return card?.kind === 'section' ? card.fileId === file.id : card?.kind === 'file' && card.file.id === file.id
+    })
+  if (id === undefined) return
+  const index = steps.value.indexOf(id)
+  if (index >= 0) { goToStep(index); return }
+  const card = fullConstellation.value.cards.get(id)
+  if (card === undefined || card.kind === 'fold') return
+  pendingNodeId.value = id
+  const nodeId: ReviewNodeId = card.kind === 'file' ? { kind: 'file', fileId: card.file.id }
+    : { kind: 'section', fileId: card.fileId, sectionId: card.section.id }
+  emit('setNodeExpanded', { scope, nodeId, expanded: true })
 }
 
-function showSource(fileId: string): void {
-  if (!isSourceView(fileId)) sourceFileIds.value = [...sourceFileIds.value, fileId]
-  const first = (view.visibleSections.value.get(fileId) ?? [])[0]
-  if (first === undefined) return
-  const anchor = anchorOf(first)
-  if (anchor !== null) emit('selectAnchor', anchor)
+function selectFile(file: ReviewFile): void {
+  selectNode({ kind: 'file', fileId: file.id })
 }
 
-function showTree(fileId: string): void {
-  sourceFileIds.value = sourceFileIds.value.filter((candidate) => candidate !== fileId)
+function markCurrentRead(): void {
+  const card = selectedId.value === null ? undefined : constellation.value.cards.get(selectedId.value)
+  if (card?.kind === 'section') void marks.toggle({ kind: 'section', fileId: card.fileId, sectionId: card.section.id })
+  else if (card?.kind === 'file') void marks.toggle({ kind: 'file', fileId: card.file.id })
 }
+
+const selectedFileId = computed(() => {
+  const card = selectedId.value === null ? undefined : constellation.value.cards.get(selectedId.value)
+  return card?.kind === 'section' ? card.fileId : card?.kind === 'file' ? card.file.id : null
+})
+const foldedSectionIds = computed(() => {
+  const visible = new Set(steps.value)
+  return fullConstellation.value.steps.filter(id => !visible.has(id))
+})
+const olderSections = computed(() => marks.marks.olderHead.filter(mark =>
+  mark.nodeId.kind === 'section'
+  && fullConstellation.value.cards.has(`section:${mark.nodeId.fileId}:${mark.nodeId.sectionId}`)
+  && marks.status(mark.nodeId) === 'olderHead'))
+function showOlderSection(): void {
+  const mark = olderSections.value[0]
+  if (mark !== undefined) selectNode(mark.nodeId)
+}
+const groupLabels = computed(() => {
+  const groups = new Map<string, { id: string; title: string; left: number; top: number; width: number }>()
+  for (const node of layout.value.nodes) {
+    const card = constellation.value.cards.get(node.id)
+    const source = layoutMode.value === 'source'
+    const fileId = card?.kind === 'section' ? card.fileId : card?.kind === 'file' ? card.file.id : card?.group.nodeIds[0]?.fileId ?? null
+    const id = source ? fileId : node.stackId
+    if (id === undefined || id === null) continue
+    const title = source ? pathByFileId.value.get(id) : stacks.value.find(stack => stack.id === id)?.title
+    if (title === undefined) continue
+    const previous = groups.get(id)
+    const left = Math.min(previous?.left ?? node.x, node.x)
+    const right = Math.max(previous === undefined ? node.x + node.width : previous.left + previous.width, node.x + node.width)
+    groups.set(id, { id, title, left, width: right - left,
+      top: source ? Math.min(previous?.top ?? node.y, node.y) : Math.max(previous?.top ?? 0, node.y + node.height) })
+  }
+  return [...groups.values()]
+})
 
 function canvasCenter(): { x: number; y: number } {
   const bounds = canvasRef.value?.getBoundingClientRect()
@@ -711,30 +723,42 @@ watch(() => props.nodeDiff, (diff) => {
 
 function focusMeasuredCanvas(stackFocus: boolean): void {
   if (!measured.value) return
+  if (props.density === '0.1x') { viewport.fitToView(); return }
   if (stackFocus) {
     focusStack(stacks.value.find((stack) => stack.id === props.selectedStackId) ?? null)
     return
   }
   viewport.setZoom(1)
   const targetStep = steps.value[stepIndex.value]
-  if (targetStep !== undefined) focusNode(targetStep, false, false)
+  if (targetStep !== undefined) focusNode(targetStep, true, false)
 }
 
-watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density] as const, ([, stackId], [, previousStackId]) => {
-  const selectedStepId = stackId === previousStackId ? currentStepId.value : null
-  const stackFocus = pendingStackFocus.value
-  pendingStackFocus.value = false
-  announcement.value = ''
-  expandedCardIds.value = []
-  anchorIndexes.value = new Map()
+watch(() => props.analysis?.scope, () => {
+  selectedId.value = null
+  pendingNodeId.value = null
   retainedDiffs.value = new Map()
-  const retainedIndex = selectedStepId === null ? -1 : steps.value.indexOf(selectedStepId)
-  stepIndex.value = retainedIndex >= 0 ? retainedIndex : 0
-  if (!measured.value) {
-    pendingStackFocus.value = stackFocus
+  expandedCardIds.value = []
+})
+watch(steps, () => {
+  const pendingIndex = pendingNodeId.value === null ? -1 : steps.value.indexOf(pendingNodeId.value)
+  if (pendingIndex >= 0) {
+    pendingNodeId.value = null
+    goToStep(pendingIndex)
     return
   }
-  focusMeasuredCanvas(stackFocus)
+  const fallback = reviewSelectionFallback(selectedId.value, fullConstellation.value.nodes, new Set(steps.value))
+  const stack = stacks.value.find(stack => stack.id === props.selectedStackId) ?? null
+  const id = fallback ?? firstStepForStack(stack) ?? steps.value[0] ?? null
+  if (id !== null) goToStep(steps.value.indexOf(id))
+  else selectedId.value = null
+}, { immediate: true })
+watch(() => props.selectedStackId, (stackId) => {
+  const currentStack = selectedId.value === null ? null : stackForStep(selectedId.value)
+  if (stackId !== null && currentStack?.id !== stackId) focusStack(stacks.value.find(stack => stack.id === stackId) ?? null)
+})
+watch([layoutMode, () => props.density], () => {
+  if (props.density === '0.1x') { void nextTick(viewport.fitToView); return }
+  if (selectedId.value !== null) focusNode(selectedId.value, true)
 })
 
 watch(measured, (isMeasured, wasMeasured) => {
@@ -752,6 +776,9 @@ onMounted(() => {
 })
 
 defineExpose({
+  chooseDensity,
+  markCurrentRead,
+  selectNode,
   nextStep,
   previousStep,
   nextFile,
@@ -787,17 +814,11 @@ defineExpose({
         v-if="analysis"
         class="review-rail-stacks"
         :analysis="analysis"
-        :selected-stack-id="selectedStackId"
+        :selected-stack-id="selectedStackId ?? (currentStepId === null ? null : stackForStep(currentStepId)?.id ?? null)"
+        :selected-file-id="selectedFileId"
+        :folded-section-ids="foldedSectionIds"
+        @select-file="selectFile"
         @select="chooseStack"
-      />
-      <GcReviewCanvasMinimap
-        v-if="minimapVisible && !busy"
-        class="review-canvas-minimap-slot"
-        :nodes="minimapNodes"
-        :content-width="layout.width"
-        :content-height="layout.height"
-        :visible-rect="viewport.visibleRect.value"
-        @center="centerFromMinimap"
       />
     </aside>
     <section
@@ -857,6 +878,9 @@ defineExpose({
           :aria-label="REVIEW_CANVAS_ARIA.tree"
           :style="stageStyle"
         >
+          <div v-for="group in groupLabels" :key="group.id" class="review-stack-label"
+            :class="{ source: layoutMode === 'source' }"
+            :style="{ left: `${group.left}px`, top: `${group.top}px`, width: `${group.width}px` }">{{ group.title }}</div>
           <svg
             class="review-constellation-edges"
             :width="layout.width"
@@ -891,8 +915,12 @@ defineExpose({
               class="review-constellation-edge"
               :class="{ active: activeEdgeIds.has(edge.id) }"
               :d="detailedEdges ? edge.path : edge.straightPath"
-              :marker-end="detailedEdges ? 'url(#review-constellation-arrow)' : undefined"
+              marker-end="url(#review-constellation-arrow)"
             />
+            <text v-for="edge in visibleEdges.filter(edge => detailedEdges && density !== '0.1x' && edge.explanation !== null)" :key="`label:${edge.id}`"
+              class="review-edge-label" :x="edge.labelX" :y="edge.labelY">
+              <title>{{ edge.explanation }}</title>{{ designCopy.edgeLabel(edge.explanation ?? '', REVIEW_CANVAS_EDGE_LABEL_MAX_CHARS) }}
+            </text>
             <path
               v-for="edge in visibleRelationEdges"
               :key="edge.id"
@@ -935,44 +963,31 @@ defineExpose({
               v-else-if="placed.card.kind === 'file'"
               class="review-constellation-file"
               :data-review-canvas-file="placed.card.file.id"
+              @click="goToStep(steps.indexOf(placed.node.id))"
             >
               <span class="review-constellation-path">
+                {{ steps.indexOf(placed.node.id) + 1 }} ·
                 {{ placed.card.file.path }}
               </span>
-              <div
-                class="review-constellation-view"
-                role="group"
-                :aria-label="copy.viewToggle(placed.card.file.path)"
-              >
-                <button
-                  type="button"
-                  :aria-pressed="!isSourceView(placed.card.file.id)"
-                  @click="showTree(placed.card.file.id)"
-                >
-                  {{ copy.treeView }}
-                </button>
-                <button
-                  type="button"
-                  :aria-pressed="isSourceView(placed.card.file.id)"
-                  @click="showSource(placed.card.file.id)"
-                >
-                  {{ copy.sourceView }}
-                </button>
-              </div>
+
             </div>
             <template v-else-if="placed.card.kind === 'section'">
               <GcReviewCanvasCard
                 :section="placed.card.section"
+                :density="density"
+                :step-number="steps.indexOf(placed.node.id) + 1"
+                :diff="diffFor(placed.card.fileId)"
+                :diff-loading="props.fileDiffs[placed.card.fileId]?.loading ?? (placed.card.fileId === selectedFileId && nodeDiffLoading)"
+                :diff-error="props.fileDiffs[placed.card.fileId]?.error ?? (placed.card.fileId === selectedFileId ? nodeDiffError : null)"
                 :file-id="placed.card.fileId"
                 :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
                 :active="placed.node.id === currentStepId"
                 :current="placed.node.id === currentStepId"
                 :expanded="isExpanded(placed.node.id)"
-                :comment-count="commentCountFor(placed.card.fileId)"
                 :step-prev-disabled="stepDisabled(placed.node.id, -1)"
                 :step-next-disabled="stepDisabled(placed.node.id, 1)"
                 :full-detail-available="hasLongDiff(diffFor(placed.card.fileId))"
-                @activate="activateSection"
+                @activate="goToStep(steps.indexOf(placed.node.id))"
                 @update:expanded="toggleExpanded(placed.node.id)"
                 @step-prev="stepFrom(placed.node.id, -1)"
                 @step-next="stepFrom(placed.node.id, 1)"
@@ -984,14 +999,14 @@ defineExpose({
                     data-review-canvas-diff
                   >
                     <p
-                      v-if="nodeDiffError"
+                      v-if="props.fileDiffs[placed.card.fileId]?.error || (nodeDiffError && placed.card.fileId === selectedFileId)"
                       role="alert"
                       class="review-canvas-node-diff-error"
                     >
-                      {{ nodeDiffError }}
+                      {{ props.fileDiffs[placed.card.fileId]?.error ?? nodeDiffError }}
                     </p>
                     <p
-                      v-else-if="nodeDiffLoading && diffFor(placed.card.fileId) === null"
+                      v-else-if="diffFor(placed.card.fileId) === null"
                       role="status"
                     >
                       {{ nodeCopy.diffLoading }}
@@ -1008,7 +1023,7 @@ defineExpose({
                         :changed-ranges="placed.card.section.changedLineRanges"
                         :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
                         :context-key="placed.node.id"
-                        :selected-anchor="selectedAnchorFor(placed.node.id, placed.card.section)"
+                        :selected-anchor="anchorOf(placed.card.section)"
                         :review-tab-id="reviewTabId"
                         :base-oid="baseOid"
                         :head-oid="headOid"
@@ -1038,6 +1053,28 @@ defineExpose({
         </div>
         </div>
         <div class="review-canvas-overlay">
+          <div class="review-canvas-toolbar">
+            <span>{{ density === '0.1x' ? designCopy.wholeReview : stacks.find(stack => stack.id === selectedStackId)?.title ?? designCopy.wholeReview }}</span>
+            <div class="review-constellation-view" role="group" :aria-label="designCopy.layout">
+              <button type="button" :aria-pressed="layoutMode === 'tree'" @click="layoutMode = 'tree'">{{ copy.treeView }}</button>
+              <button type="button" :aria-pressed="layoutMode === 'source'" @click="layoutMode = 'source'">{{ designCopy.sourceOrder }}</button>
+            </div>
+          </div>
+          <div v-if="olderSections.length > 0" class="review-rereview-banner" role="status">
+            <span>{{ designCopy.olderHead(olderSections.length) }}</span>
+            <button type="button" @click="showOlderSection">{{ designCopy.showOlderSection }}</button>
+          </div>
+      <GcReviewCanvasMinimap
+        v-if="minimapVisible && !busy"
+        class="review-canvas-minimap-slot"
+        :nodes="minimapNodes"
+        :selected-id="currentStepId"
+        :content-width="layout.width"
+        :content-height="layout.height"
+        :visible-rect="viewport.visibleRect.value"
+        @center="centerFromMinimap"
+      />
+
           <div
             class="review-canvas-zoom"
             role="group"
@@ -1131,8 +1168,7 @@ defineExpose({
   overflow: hidden;
   background: var(--gc-review-canvas-bg);
   background-image:
-    linear-gradient(to right, var(--gc-review-canvas-grid) var(--gc-size-1), transparent var(--gc-size-1)),
-    linear-gradient(to bottom, var(--gc-review-canvas-grid) var(--gc-size-1), transparent var(--gc-size-1));
+    radial-gradient(var(--gc-review-canvas-grid) var(--gc-size-1), transparent var(--gc-size-1));
   background-size: var(--gc-review-canvas-grid-size) var(--gc-review-canvas-grid-size);
   touch-action: none;
 }
@@ -1152,6 +1188,9 @@ defineExpose({
   pointer-events: none;
 }
 .review-canvas-zoom {
+  position: absolute;
+  top: var(--gc-size-48);
+  right: var(--gc-size-10);
   display: inline-flex;
   gap: var(--gc-size-2);
   border: var(--gc-size-1) solid var(--gc-bd);
@@ -1173,9 +1212,10 @@ defineExpose({
 .review-canvas-zoom button:hover { background: var(--gc-elev2); color: var(--gc-tx); }
 .review-canvas-zoom button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 .review-canvas-minimap-slot {
-  align-self: center;
-  flex: none;
-  margin-top: auto;
+  position: absolute;
+  bottom: var(--gc-size-10);
+  right: var(--gc-size-10);
+  pointer-events: auto;
   background: var(--gc-panel);
 }
 .review-constellation-error {
@@ -1206,6 +1246,9 @@ defineExpose({
   text-align: center;
 }
 .review-constellation-step {
+  position: absolute;
+  bottom: var(--gc-size-10);
+  left: var(--gc-size-10);
   justify-self: start;
   border: var(--gc-size-1) solid var(--gc-bd);
   border-radius: var(--gc-review-overlay-radius);
@@ -1338,4 +1381,24 @@ defineExpose({
   .review-rail { display: none; }
   .review-detail-column { position: absolute; inset: 0; z-index: 4; }
 }
+.review-canvas-toolbar {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; gap: var(--gc-size-12); padding: var(--gc-size-8);
+  border-bottom: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel);
+  font-size: var(--gc-size-12); pointer-events: auto;
+}
+.review-rereview-banner {
+  position: absolute; top: var(--gc-size-48); left: var(--gc-size-16);
+  display: flex; gap: var(--gc-size-12); max-width: calc(100% - var(--gc-size-96));
+  padding: var(--gc-size-8); border: var(--gc-size-1) solid var(--gc-amber);
+  border-radius: var(--gc-size-8); background: var(--gc-panel); color: var(--gc-amber);
+  font-size: var(--gc-size-12); pointer-events: auto;
+}
+.review-stack-label {
+  position: absolute; padding-top: var(--gc-size-8); overflow: hidden;
+  border-top: var(--gc-size-1) solid var(--gc-bd);
+  color: var(--gc-tx2); font-size: var(--gc-size-11); text-overflow: ellipsis; white-space: nowrap;
+}
+.review-stack-label.source { transform: translateY(-100%); border-top: 0; padding-bottom: var(--gc-size-8); }
+.review-edge-label { fill: var(--gc-tx2); font-size: var(--gc-size-10); text-anchor: middle; paint-order: stroke; stroke: var(--gc-review-canvas-bg); stroke-width: var(--gc-size-4); stroke-linejoin: round; }
 </style>

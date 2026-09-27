@@ -53,7 +53,7 @@ describe('GcReviewCanvasMinimap', () => {
     expect(wrapper.findAll('.minimap-dot-primary')).toHaveLength(1)
     expect(wrapper.findAll('.minimap-dot-secondary')).toHaveLength(1)
     expect(wrapper.findAll('.minimap-dot-skim')).toHaveLength(0)
-    expect(dots.every((dot) => dot.attributes('width') === `${REVIEW_CANVAS_MINIMAP_DOT_PX}`)).toBe(true)
+    expect(dots.every((dot) => dot.attributes('width') === `${Math.max(REVIEW_CANVAS_MINIMAP_DOT_PX, NODE_SIZE_PX * scale)}`)).toBe(true)
   })
 
   it('scales the viewport rectangle into minimap space', () => {
@@ -62,6 +62,18 @@ describe('GcReviewCanvasMinimap', () => {
     expect(box.attributes('y')).toBe(`${VISIBLE_TOP * scale}`)
     expect(box.attributes('width')).toBe(`${VISIBLE_WIDTH * scale}`)
     expect(box.attributes('height')).toBe(`${VISIBLE_HEIGHT * scale}`)
+  })
+
+  it('keeps the selected card visible in its bucket and clips the viewport to the world', async () => {
+    const wrapper = minimap()
+    await wrapper.setProps({ selectedId: 'skim-neighbour', visibleRect: { left: -100, top: -100, width: 3000, height: 3000 } })
+    expect(wrapper.findAll('.selected')).toHaveLength(1)
+    expect(wrapper.get('.selected').classes()).toContain('minimap-dot-skim')
+    const box = wrapper.get('[data-minimap-viewport]')
+    expect(box.attributes('x')).toBe('0')
+    expect(box.attributes('y')).toBe('0')
+    expect(box.attributes('width')).toBe(`${CONTENT_WIDTH_PX * scale}`)
+    expect(box.attributes('height')).toBe(`${CONTENT_HEIGHT_PX * scale}`)
   })
 
   it('asks the canvas to centre on the pressed point in layout coordinates', async () => {

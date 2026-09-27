@@ -10,9 +10,7 @@ import {
   REVIEW_CANVAS_FILE_WIDTH_PX,
   REVIEW_CANVAS_FOLD_HEIGHT_PX,
   REVIEW_CANVAS_FOLD_WIDTH_PX,
-  REVIEW_CANVAS_LAYOUT_ASPECT_RATIO,
   REVIEW_CANVAS_MAX_RELATION_EDGES,
-  REVIEW_CANVAS_MIN_COLUMN_HEIGHT_PX,
   REVIEW_CANVAS_PADDING_PX,
   REVIEW_CANVAS_ROW_GAP_PX,
 } from '@/constants/reviewCanvas'
@@ -51,6 +49,8 @@ export interface ReviewCanvasNodeInput {
   roleRank: number
   stackId?: string
   stackOrder?: number
+  explanation?: string
+  sourceOrder?: number
 }
 
 export interface ReviewCanvasNode extends ReviewCanvasNodeInput {
@@ -65,6 +65,9 @@ export interface ReviewCanvasEdge {
   childId: string
   path: string
   straightPath: string
+  explanation: string | null
+  labelX: number
+  labelY: number
 }
 
 export interface ReviewCanvasRelationInput {
@@ -213,54 +216,37 @@ function treeOrder(inputs: readonly ReviewCanvasNodeInput[]): ReviewCanvasNode[]
   return ordered
 }
 
-function treeEdgePath(
-  parent: ReviewCanvasNode,
-  child: ReviewCanvasNode,
-  columnRights: ReadonlyMap<string, number>,
-  stackTop: number,
-): string {
-  const startX = parent.x + parent.width
-  const startY = parent.y + parent.height / 2
-  const endX = child.x + child.width + REVIEW_CANVAS_ARROW_GAP_PX
-  const endY = child.y + child.height / 2
-  const startGutter = (columnRights.get(parent.id) ?? startX) + REVIEW_CANVAS_COLUMN_GAP_PX / 2
-  const endGutter = (columnRights.get(child.id) ?? endX) + REVIEW_CANVAS_COLUMN_GAP_PX / 2
-  if (parent.x === child.x) {
-    return `M ${startX} ${startY} H ${startGutter} V ${endY} H ${endX}`
-  }
-  const topGutter = stackTop - REVIEW_CANVAS_ROW_GAP_PX / 2
-  return `M ${startX} ${startY} H ${startGutter} V ${topGutter} H ${endGutter} V ${endY} H ${endX}`
+function treeEdgePath(parent: ReviewCanvasNode, child: ReviewCanvasNode): string {
+  const startX = parent.x + parent.width / 2
+  const endX = child.x + child.width / 2
+  const endY = child.y + child.height + REVIEW_CANVAS_ARROW_GAP_PX
+  const middleY = (parent.y + endY) / 2
+  return `M ${startX} ${parent.y} V ${middleY} H ${endX} V ${endY}`
 }
 
-function relationEdgePath(
-  from: ReviewCanvasNode,
-  to: ReviewCanvasNode,
-  columnRights: ReadonlyMap<string, number>,
-  stackTops: ReadonlyMap<string, number>,
-): string {
-  const gutterOf = (node: ReviewCanvasNode): number => {
-    const right = columnRights.get(node.id)
-    if (right === undefined) throw new RangeError(node.id)
-    return right + REVIEW_CANVAS_COLUMN_GAP_PX / 2
+function layoutEdges(nodes: readonly ReviewCanvasNode[], relations: readonly ReviewCanvasRelationInput[]) {
+  const placed = new Map(nodes.map((node) => [node.id, node]))
+  const edges: ReviewCanvasEdge[] = []
+  for (const node of nodes) {
+    if (node.parentId === null) continue
+    const parent = placed.get(node.parentId)
+    if (parent === undefined) throw new RangeError(node.parentId)
+    const path = treeEdgePath(parent, node)
+    edges.push({
+      id: `${parent.id}->${node.id}`, parentId: parent.id, childId: node.id,
+      path, straightPath: path, explanation: node.explanation ?? null,
+      labelX: node.x + node.width / 2,
+      labelY: (parent.y + node.y + node.height) / 2,
+    })
   }
-  const topOf = (node: ReviewCanvasNode): number => {
-    const top = stackTops.get(node.id)
-    if (top === undefined) throw new RangeError(node.id)
-    return top - REVIEW_CANVAS_ROW_GAP_PX / 2
+  const relationEdges: ReviewCanvasRelationEdge[] = []
+  for (const relation of relations) {
+    const from = placed.get(relation.fromId)
+    const to = placed.get(relation.toId)
+    if (from === undefined || to === undefined) continue
+    relationEdges.push({ ...relation, path: treeEdgePath(from, to) })
   }
-  const startX = from.x + from.width
-  const startY = from.y + from.height / 2
-  const endX = to.x + to.width
-  const endY = to.y + to.height / 2
-  const startGutter = gutterOf(from)
-  const endGutter = gutterOf(to)
-  const startTop = topOf(from)
-  const endTop = topOf(to)
-  const outside = REVIEW_CANVAS_PADDING_PX / 2
-  const bridge = startTop === endTop
-    ? `H ${endGutter}`
-    : `H ${outside} V ${endTop} H ${endGutter}`
-  return `M ${startX} ${startY} H ${startGutter} V ${startTop} ${bridge} V ${endY} H ${endX}`
+  return { edges, relationEdges }
 }
 
 export function computeReviewCanvasLayout(
@@ -268,101 +254,98 @@ export function computeReviewCanvasLayout(
   relations: readonly ReviewCanvasRelationInput[] = [],
 ): ReviewCanvasLayout {
   if (inputs.length === 0) return emptyLayout()
-  const groups = new Map<string, ReviewCanvasNode[]>()
-  for (const node of treeOrder(inputs)) {
-    const key = node.stackId ?? ''
-    const group = groups.get(key)
-    if (group === undefined) groups.set(key, [node])
-    else group.push(node)
+  const ordered = treeOrder(inputs)
+  if (ordered.length !== inputs.length) throw new RangeError('review-tree')
+  const children = childrenByParent(inputs)
+  const byId = new Map(ordered.map((node) => [node.id, node]))
+  const spans = new Map<string, number>()
+  const slotWidth = Math.max(...inputs.map((node) => node.width))
+  const measure = (node: ReviewCanvasNodeInput): number => {
+    const descendants = children.get(node.id) ?? []
+    const childrenWidth = descendants.reduce((total, child) => total + measure(child), 0)
+      + Math.max(0, descendants.length - 1) * REVIEW_CANVAS_COLUMN_GAP_PX
+    const span = Math.max(slotWidth, childrenWidth)
+    spans.set(node.id, span)
+    return span
   }
-  const clusters = [...groups.values()].map((nodes) => {
-    const columnWidth = Math.max(...nodes.map((node) => node.width))
-    const area = nodes.reduce((total, node) => total
-      + (columnWidth + REVIEW_CANVAS_COLUMN_GAP_PX) * (node.height + REVIEW_CANVAS_ROW_GAP_PX), 0)
-    const columnHeight = Math.max(
-      REVIEW_CANVAS_MIN_COLUMN_HEIGHT_PX,
-      Math.max(...nodes.map((node) => node.height)),
-      Math.sqrt(area / REVIEW_CANVAS_LAYOUT_ASPECT_RATIO),
-    )
-    let x = 0
-    let y = 0
-    let height = 0
-    for (const node of nodes) {
-      if (y > 0 && y + node.height > columnHeight) {
-        x += columnWidth + REVIEW_CANVAS_COLUMN_GAP_PX
-        y = 0
-      }
-      node.x = x
-      node.y = y
-      height = Math.max(height, y + node.height)
-      y += node.height + REVIEW_CANVAS_ROW_GAP_PX
+  const roots = children.get(null) ?? []
+  for (const root of roots) measure(root)
+  const levelHeights = new Map<number, number>()
+  for (const node of ordered) levelHeights.set(node.depth, Math.max(levelHeights.get(node.depth) ?? 0, node.height))
+  const levelBottoms = new Map<number, number>()
+  let height = REVIEW_CANVAS_PADDING_PX
+  for (let depth = Math.max(...levelHeights.keys()); depth >= 0; depth -= 1) {
+    const levelHeight = levelHeights.get(depth)
+    if (levelHeight === undefined) throw new RangeError(String(depth))
+    height += levelHeight
+    levelBottoms.set(depth, height)
+    if (depth > 0) height += REVIEW_CANVAS_ROW_GAP_PX
+  }
+  const spanOf = (id: string): number => {
+    const span = spans.get(id)
+    if (span === undefined) throw new RangeError(id)
+    return span
+  }
+  const place = (input: ReviewCanvasNodeInput, left: number): void => {
+    const node = byId.get(input.id)
+    if (node === undefined) throw new RangeError(input.id)
+    const bottom = levelBottoms.get(node.depth)
+    if (bottom === undefined) throw new RangeError(node.id)
+    node.y = bottom - node.height
+    const descendants = children.get(node.id) ?? []
+    const childrenWidth = descendants.reduce((total, child) => total + spanOf(child.id), 0)
+      + Math.max(0, descendants.length - 1) * REVIEW_CANVAS_COLUMN_GAP_PX
+    let childLeft = left + (spanOf(node.id) - childrenWidth) / 2
+    for (const child of descendants) {
+      place(child, childLeft)
+      childLeft += spanOf(child.id) + REVIEW_CANVAS_COLUMN_GAP_PX
     }
-    return { nodes, width: x + columnWidth, height, columnWidth }
-  })
-  const area = clusters.reduce((total, cluster) => total
-    + (cluster.width + REVIEW_CANVAS_COLUMN_GAP_PX) * (cluster.height + REVIEW_CANVAS_ROW_GAP_PX), 0)
-  const rowWidth = Math.max(
-    ...clusters.map((cluster) => cluster.width),
-    Math.sqrt(area * REVIEW_CANVAS_LAYOUT_ASPECT_RATIO),
-  )
-  const nodes: ReviewCanvasNode[] = []
-  const stackTops = new Map<string, number>()
-  const columnRights = new Map<string, number>()
-  let x = REVIEW_CANVAS_PADDING_PX
+    const centers = descendants.map((child) => {
+      const placed = byId.get(child.id)
+      if (placed === undefined) throw new RangeError(child.id)
+      return placed.x + placed.width / 2
+    })
+    const center = centers.length === 0 ? left + spanOf(node.id) / 2
+      : (Math.min(...centers) + Math.max(...centers)) / 2
+    node.x = center - node.width / 2
+  }
+  let left = REVIEW_CANVAS_PADDING_PX
+  for (const root of roots) {
+    place(root, left)
+    left += spanOf(root.id) + REVIEW_CANVAS_COLUMN_GAP_PX
+  }
+  return {
+    nodes: ordered, ...layoutEdges(ordered, relations),
+    width: left - REVIEW_CANVAS_COLUMN_GAP_PX + REVIEW_CANVAS_PADDING_PX,
+    height: height + REVIEW_CANVAS_PADDING_PX,
+  }
+}
+
+export function computeReviewSourceLayout(inputs: readonly ReviewCanvasNodeInput[]): ReviewCanvasLayout {
+  if (inputs.length === 0) return emptyLayout()
   let y = REVIEW_CANVAS_PADDING_PX
-  let rowHeight = 0
-  let width = 0
-  let height = 0
-  for (const cluster of clusters) {
-    if (x > REVIEW_CANVAS_PADDING_PX && x + cluster.width > rowWidth + REVIEW_CANVAS_PADDING_PX) {
-      x = REVIEW_CANVAS_PADDING_PX
-      y += rowHeight + REVIEW_CANVAS_ROW_GAP_PX
-      rowHeight = 0
-    }
-    for (const node of cluster.nodes) {
-      node.x += x
-      node.y += y
-      nodes.push(node)
-      stackTops.set(node.id, y)
-      columnRights.set(node.id, node.x + cluster.columnWidth)
-    }
-    width = Math.max(width, x + cluster.width + REVIEW_CANVAS_PADDING_PX)
-    height = Math.max(height, y + cluster.height + REVIEW_CANVAS_PADDING_PX)
-    rowHeight = Math.max(rowHeight, cluster.height)
-    x += cluster.width + REVIEW_CANVAS_COLUMN_GAP_PX
-  }
-
-  const placed = new Map(nodes.map((node) => [node.id, node]))
-  const edges: ReviewCanvasEdge[] = []
-  for (const node of nodes) {
-    if (node.parentId === null) continue
-    const parent = placed.get(node.parentId)
-    if (parent === undefined) continue
-    const path = treeEdgePath(parent, node, columnRights, stackTops.get(node.id) ?? node.y)
-    edges.push({
-      id: `${parent.id}->${node.id}`,
-      parentId: parent.id,
-      childId: node.id,
-      path,
-      straightPath: path,
+  const nodes = [...inputs].sort((left, right) => (left.sourceOrder ?? left.order) - (right.sourceOrder ?? right.order))
+    .map((node) => {
+      const placed = { ...node, depth: 0, x: REVIEW_CANVAS_PADDING_PX, y }
+      y += node.height + REVIEW_CANVAS_ROW_GAP_PX
+      return placed
     })
+  return {
+    nodes, edges: [], relationEdges: [],
+    width: Math.max(...nodes.map((node) => node.width)) + REVIEW_CANVAS_PADDING_PX * 2,
+    height: y - REVIEW_CANVAS_ROW_GAP_PX + REVIEW_CANVAS_PADDING_PX,
   }
+}
 
-  const relationEdges: ReviewCanvasRelationEdge[] = []
-  for (const relation of relations) {
-    const from = placed.get(relation.fromId)
-    const to = placed.get(relation.toId)
-    if (from === undefined || to === undefined) continue
-    relationEdges.push({
-      id: relation.id,
-      fromId: relation.fromId,
-      toId: relation.toId,
-      kind: relation.kind,
-      path: relationEdgePath(from, to, columnRights, stackTops),
-    })
-  }
-
-  return { nodes, edges, relationEdges, width, height }
+export function reviewSelectionFallback(
+  selectedId: string | null,
+  fullNodes: readonly ReviewCanvasNodeInput[],
+  visibleIds: ReadonlySet<string>,
+): string | null {
+  if (selectedId === null) return null
+  if (visibleIds.has(selectedId)) return selectedId
+  const parents = new Map(fullNodes.flatMap((node) => node.parentId === null ? [] : [[node.id, node.parentId] as const]))
+  return nearestVisibleParentId(selectedId, parents, visibleIds) ?? null
 }
 
 function sectionParents(file: ReviewFile): Map<string, string> {
@@ -430,7 +413,13 @@ function orderedReviewTree<T extends Pick<ReviewFile, 'id' | 'ranking'>>(
 function fullTreeNodeOrders(analysis: ReviewAnalysis): ReadonlyMap<string, number> {
   const orders = new Map<string, number>()
   const fileBranches = analysis.fileTree.flatMap((stack) => stack.tree.branches)
-  for (const file of orderedReviewTree(analysis.files, fileBranches)) {
+  const filesById = new Map(analysis.files.map((file) => [file.id, file]))
+  const files = analysis.stacks.flatMap((stack) => orderedReviewTree(stack.fileIds.map((id) => {
+    const file = filesById.get(id)
+    if (file === undefined) throw new RangeError(id)
+    return file
+  }), fileBranches))
+  for (const file of files) {
     orders.set(reviewCanvasFileNodeId(file.id), orders.size)
     const sections = orderedReviewTree(file.sectionTree?.sections ?? [], file.sectionTree?.branches ?? [])
     for (const section of sections) {
@@ -438,6 +427,66 @@ function fullTreeNodeOrders(analysis: ReviewAnalysis): ReadonlyMap<string, numbe
     }
   }
   return orders
+}
+
+function aggregateCanvasFolds(
+  nodes: readonly ReviewCanvasNodeInput[],
+  cards: Map<string, ReviewCanvasCard>,
+): { nodes: ReviewCanvasNodeInput[]; aliases: ReadonlyMap<string, string> } {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const originalCards = new Map(cards)
+  const groups = new Map<string, ReviewCanvasNodeInput>()
+  const aliases = new Map<string, string>()
+  const result = nodes.filter((node) => node.kind !== 'fold')
+  for (const node of nodes) {
+    if (node.kind !== 'fold') continue
+    let parentId = node.parentId
+    const visited = new Set([node.id])
+    while (parentId !== null) {
+      if (visited.has(parentId)) throw new RangeError(parentId)
+      visited.add(parentId)
+      const parent = byId.get(parentId)
+      if (parent === undefined) throw new RangeError(parentId)
+      if (parent.kind !== 'fold') break
+      parentId = parent.parentId
+    }
+    const groupId = parentId ?? `stack:${node.stackId ?? ''}`
+    const id = reviewCanvasFoldNodeId(groupId)
+    aliases.set(node.id, id)
+    const card = originalCards.get(node.id)
+    if (card?.kind !== 'fold') throw new RangeError(node.id)
+    const previous = groups.get(id)
+    if (previous === undefined) {
+      groups.set(id, { ...node, id, parentId })
+      cards.set(id, { ...card, id, group: { ...card.group, id: groupId } })
+    } else {
+      const previousCard = cards.get(id)
+      if (previousCard?.kind !== 'fold') throw new RangeError(id)
+      const nodeIds = new Map([...previousCard.group.nodeIds, ...card.group.nodeIds]
+        .map((nodeId) => [relationEndpointNodeId(nodeId), nodeId]))
+      cards.set(id, {
+        ...previousCard,
+        previewTitle: node.order < previous.order ? card.previewTitle : previousCard.previewTitle,
+        group: {
+          ...previousCard.group,
+          nodeIds: [...nodeIds.values()],
+          branchCount: previousCard.group.branchCount + card.group.branchCount,
+          sectionCount: previousCard.group.sectionCount + card.group.sectionCount,
+          changedLineCount: previousCard.group.changedLineCount + card.group.changedLineCount,
+        },
+      })
+      previous.order = Math.min(previous.order, node.order)
+      if (previous.sourceOrder !== undefined && node.sourceOrder !== undefined) {
+        previous.sourceOrder = Math.min(previous.sourceOrder, node.sourceOrder)
+      }
+    }
+  }
+  for (const [oldId, id] of aliases) if (oldId !== id && !groups.has(oldId)) cards.delete(oldId)
+  result.push(...groups.values())
+  for (const node of result) {
+    if (node.parentId !== null) node.parentId = aliases.get(node.parentId) ?? node.parentId
+  }
+  return { nodes: result, aliases }
 }
 
 export function buildReviewConstellation(
@@ -463,6 +512,15 @@ export function buildReviewConstellation(
   const files = stackFileIds === null ? visibleFiles : visibleFiles.filter((file) => stackFileIds.has(file.id))
   const fileIds = new Set(files.map((file) => file.id))
   const fileParents = fileTreeParents(analysis.fileTree)
+  const sourceOrders = new Map<string, number>()
+  for (const file of analysis.files) {
+    sourceOrders.set(reviewCanvasFileNodeId(file.id), sourceOrders.size)
+    for (const section of [...(file.sectionTree?.sections ?? [])].sort((left, right) =>
+      Math.min(...left.changedLineRanges.map((range) => range.lineStart))
+      - Math.min(...right.changedLineRanges.map((range) => range.lineStart)))) {
+      sourceOrders.set(reviewCanvasSectionNodeId(file.id, section.id), sourceOrders.size)
+    }
+  }
   const nodeOrders = fullTreeNodeOrders(analysis)
   const orderOf = (id: string): number => {
     const order = nodeOrders.get(id)
@@ -485,6 +543,8 @@ export function buildReviewConstellation(
       id,
       parentId,
       order: orderOf(id),
+      sourceOrder: sourceOrders.get(id),
+      explanation: analysis.fileTree.flatMap((tree) => tree.tree.branches).find((branch) => branch.childId === file.id)?.explanation,
       ...stackOf(file.id),
       kind: 'file',
       roleRank: REVIEW_ROLE_RANK[file.ranking.role],
@@ -505,6 +565,8 @@ export function buildReviewConstellation(
         id: sectionNodeId,
         parentId,
         order: orderOf(sectionNodeId),
+        sourceOrder: sourceOrders.get(sectionNodeId),
+        explanation: file.sectionTree?.branches.find((branch) => branch.childId === section.id)?.explanation,
         ...stackOf(file.id),
         kind: 'section',
         roleRank: REVIEW_ROLE_RANK[section.ranking.role],
@@ -516,12 +578,14 @@ export function buildReviewConstellation(
 
   foldGroups.forEach((group) => {
     const id = reviewCanvasFoldNodeId(group.id)
-    const attachesToFile = fileIds.has(group.parentId)
+    const parentNodeId = group.parentNodeId === undefined || group.parentNodeId === null ? null : relationEndpointNodeId(group.parentNodeId)
+    const attachesToFile = fileIds.has(group.parentId) || parentNodeId !== null
     if (!attachesToFile && stackFileIds !== null && group.parentId !== selectedStackId) return
-    const groupStack = attachesToFile ? stackOf(group.parentId) : {
+    const groupStack = attachesToFile ? stackOf(group.parentNodeId?.fileId ?? group.parentId) : {
       stackId: group.parentId,
       stackOrder: analysis.stacks.findIndex((stack) => stack.id === group.parentId),
     }
+    if (selectedStackId !== null && groupStack.stackId !== selectedStackId) return
     const firstNode = group.nodeIds[0]
     if (firstNode === undefined) throw new RangeError(group.id)
     const previewTitle = firstNode.kind === 'file'
@@ -530,8 +594,13 @@ export function buildReviewConstellation(
         .find((section) => section.id === firstNode.sectionId)?.title ?? null
     nodes.push({
       id,
-      parentId: attachesToFile ? reviewCanvasFileNodeId(group.parentId) : null,
+      parentId: parentNodeId ?? (attachesToFile ? reviewCanvasFileNodeId(group.parentId) : null),
       order: Math.min(...group.nodeIds.map((node) => orderOf(relationEndpointNodeId(node)))),
+      sourceOrder: Math.min(...group.nodeIds.map((node) => {
+        const order = sourceOrders.get(relationEndpointNodeId(node))
+        if (order === undefined) throw new RangeError(group.id)
+        return order
+      })),
       ...groupStack,
       kind: 'fold',
       roleRank: REVIEW_ROLE_RANK.isolated,
@@ -540,16 +609,53 @@ export function buildReviewConstellation(
     cards.set(id, { kind: 'fold', id, group, previewTitle })
   })
 
-  const ordered = treeOrder(nodes)
-  steps.push(...ordered.filter((node) => node.kind === 'section').map((node) => node.id))
-  fileNodeIds.push(...ordered.filter((node) => node.kind === 'file').map((node) => node.id))
-
-  const { relations, droppedRelationCount, overflowRelationCount } = buildRelations(
+  const representativeIds = new Map<string, string>()
+  for (const file of files) {
+    const fileId = reviewCanvasFileNodeId(file.id)
+    const roots = nodes.filter((node) => node.kind === 'section' && node.parentId === fileId)
+      .sort((left, right) => left.order - right.order)
+    const entry = roots[0] ?? (file.sectionTree !== null && file.sectionTree.sections.length > 0
+      ? nodes.find((node) => {
+        const card = cards.get(node.id)
+        return card?.kind === 'fold' && card.group.nodeIds.some((nodeId) => nodeId.kind === 'section' && nodeId.fileId === file.id)
+      }) : undefined)
+    representativeIds.set(fileId, entry?.id ?? fileId)
+    if (entry === undefined) continue
+    const fileNode = nodes.find((node) => node.id === fileId)
+    if (fileNode === undefined) throw new RangeError(fileId)
+    entry.parentId = fileNode.parentId
+    entry.explanation = fileNode.explanation
+    for (const root of roots.slice(1)) root.parentId = fileNode.parentId
+    cards.delete(fileId)
+  }
+  const canvasNodes = nodes.filter((node) => representativeIds.get(node.id) === undefined || representativeIds.get(node.id) === node.id)
+  for (const node of canvasNodes) {
+    if (node.parentId !== null) node.parentId = representativeIds.get(node.parentId) ?? node.parentId
+  }
+  const aggregated = aggregateCanvasFolds(canvasNodes, cards)
+  const representativeOf = (id: string): string => {
+    const representative = representativeIds.get(id) ?? id
+    return aggregated.aliases.get(representative) ?? representative
+  }
+  const ordered = treeOrder(aggregated.nodes)
+  steps.push(...ordered.filter((node) => node.kind === 'section' || node.kind === 'file').map((node) => node.id))
+  fileNodeIds.push(...files.slice().sort((left, right) => orderOf(reviewCanvasFileNodeId(left.id)) - orderOf(reviewCanvasFileNodeId(right.id)))
+    .map((file) => {
+      const representative = representativeIds.get(reviewCanvasFileNodeId(file.id))
+      if (representative === undefined) throw new RangeError(file.id)
+      return representativeOf(representative)
+    }))
+  const { relations: originalRelations, droppedRelationCount, overflowRelationCount } = buildRelations(
     analysis.relations,
     new Set(nodes.map((node) => node.id)),
   )
+  const relations = originalRelations.map((relation) => ({
+    ...relation,
+    fromId: representativeOf(relation.fromId),
+    toId: representativeOf(relation.toId),
+  })).filter((relation) => relation.fromId !== relation.toId)
 
-  return { nodes, cards, steps, fileNodeIds, relations, droppedRelationCount, overflowRelationCount }
+  return { nodes: aggregated.nodes, cards, steps, fileNodeIds: [...new Set(fileNodeIds)], relations, droppedRelationCount, overflowRelationCount }
 }
 
 export interface ReviewConstellationView {
@@ -564,6 +670,7 @@ export function useReviewConstellationLayout(
   foldGroups: () => readonly ReviewFoldGroup[],
   selectedStackId: () => string | null,
   nodeSizes: () => ReviewCanvasNodeSizes = () => NO_NODE_SIZE_OVERRIDES,
+  layoutMode: () => 'tree' | 'source' = () => 'tree',
 ): ReviewConstellationView {
   const constellation = computed(() => buildReviewConstellation(
     analysis(),
@@ -575,6 +682,8 @@ export function useReviewConstellationLayout(
   ))
   return {
     constellation,
-    layout: computed(() => computeReviewCanvasLayout(constellation.value.nodes, constellation.value.relations)),
+    layout: computed(() => layoutMode() === 'source'
+      ? computeReviewSourceLayout(constellation.value.nodes)
+      : computeReviewCanvasLayout(constellation.value.nodes, constellation.value.relations)),
   }
 }

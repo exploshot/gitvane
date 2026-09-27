@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewFile, ReviewStack } from '@/types/generated/bindings'
@@ -73,4 +74,32 @@ describe('GcReviewStackRail', () => {
     await allRow.trigger('click')
     expect(wrapper.emitted('select')?.[0]).toEqual([null])
   })
+})
+
+it('shows only the selected stack explanation and files with navigation', async () => {
+  const fixture = analysis(2)
+  expect(fixture.files).toHaveLength(2)
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: 'stack-0' } })
+  expect(wrapper.findAll('.review-stack-explanation')).toHaveLength(1)
+  expect(wrapper.findAll('[data-review-file]')).toHaveLength(1)
+  await wrapper.get('[data-review-file="stack-0"]').trigger('click')
+  expect(wrapper.emitted('selectFile')?.[0]).toEqual([fixture.files[0]])
+})
+
+it('mutes an unrelated stack', () => {
+  const fixture = analysis(1)
+  fixture.stacks[0]!.cohesion = { kind: 'unrelated' }
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: null } })
+  expect(wrapper.get('[data-review-stack="stack-0"]').classes()).toContain('review-stack-row--unrelated')
+})
+
+it('counts section marks and per-file folds without an extra file mark', () => {
+  const fixture = analysis(1)
+  const file = fixture.files[0]!
+  file.sectionTree = { branches: [], sections: [{ id: 'section', title: 'Section', reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Why', changedLineRanges: [], ranking: file.ranking }] }
+  useReviewMarksStore().marks.current = [{ headOid: fixture.scope.headOid, nodeId: { kind: 'section', fileId: file.id, sectionId: 'section' } }]
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: 'stack-0', foldedSectionIds: ['section:stack-0:section'] } })
+  expect(wrapper.get('[data-review-progress]').text()).toBe('1 of 1 reviewed')
+  expect(wrapper.get('[data-review-file]').text()).toContain('1 folded')
+  expect(wrapper.get('[data-review-file]').attributes('data-reviewed')).toBe('true')
 })

@@ -95,6 +95,8 @@ pub enum MutationOperation {
         name: String,
         worktree_path: String,
         branch_name: String,
+        #[serde(default)]
+        outside_repository: bool,
     },
     AddWorktreeFromStart {
         name: String,
@@ -790,9 +792,21 @@ fn dispatch_mutation(
             Ok(MutationResult::AbortMerge(outcome))
         }
 
-        MutationOperation::AddWorktree { name, worktree_path, branch_name } => {
-            git_engine::add_worktree(path, &name, &worktree_path, &branch_name, environment)
-                .map(MutationResult::AddWorktree)
+        MutationOperation::AddWorktree { name, worktree_path, branch_name, outside_repository } => {
+            let placement = if outside_repository {
+                git_engine::WorktreePlacement::OutsideRepository
+            } else {
+                git_engine::WorktreePlacement::ContainedInRepository
+            };
+            git_engine::add_worktree_with_placement(
+                path,
+                &name,
+                &worktree_path,
+                &branch_name,
+                placement,
+                environment,
+            )
+            .map(MutationResult::AddWorktree)
         }
         MutationOperation::AddWorktreeFromStart {
             name,

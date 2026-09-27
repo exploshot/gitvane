@@ -82,6 +82,8 @@ const WORKTREE_PATH_HAS_NO_PARENT: &str = "worktree path has no parent";
 const WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR: &str = "worktree path has no existing ancestor";
 const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a directory";
 const WORKTREE_PATH_TARGETS_METADATA: &str = "worktree path targets repository metadata";
+const WORKTREE_PATH_INSIDE_REPOSITORY: &str = "worktree path must be outside the repository";
+const WORKTREE_PATH_TRAVERSAL: &str = "worktree path must not contain parent components";
 const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
 const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
@@ -104,6 +106,7 @@ const MAX_GIT_DIAGNOSTIC_CHARS: usize = 4096;
 pub enum WorktreePlacement {
     ContainedInRepository,
     UserChosenPath,
+    OutsideRepository,
 }
 
 static NEXT_DETACH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -1485,6 +1488,9 @@ fn resolve_add_worktree_path(
             canonicalize_missing_target(&target, ADD_OPERATION)?
         }
         WorktreePlacement::UserChosenPath => resolve_user_chosen_path(repo, input, ADD_OPERATION)?,
+        WorktreePlacement::OutsideRepository => {
+            resolve_outside_repository_path(repo, input, ADD_OPERATION)?
+        }
     };
     let gitdir = if repo.is_worktree() {
         let main = main_repository(repo)?;
@@ -1529,6 +1535,43 @@ fn resolve_user_chosen_path(
     let candidate =
         if input_path.is_absolute() { input_path.to_path_buf() } else { root.join(input_path) };
     canonicalize_missing_target(&candidate, operation)
+}
+
+fn resolve_outside_repository_path(
+    repo: &Repository,
+    input: &str,
+    operation: &'static str,
+) -> Result<PathBuf, Error> {
+    let input_path = Path::new(input);
+    if input_path.as_os_str().is_empty() {
+        return Err(invalid_worktree(operation, EMPTY_WORKTREE_PATH));
+    }
+    if input.chars().any(char::is_control) {
+        return Err(invalid_worktree(operation, CONTROL_WORKTREE_PATH));
+    }
+    if input_path.components().any(|component| component == Component::ParentDir) {
+        return Err(invalid_worktree(operation, WORKTREE_PATH_TRAVERSAL));
+    }
+    let root = if repo.is_worktree() {
+        let main = main_repository(repo)?;
+        canonicalize_path(&repository_workdir(&main)?, operation)?
+    } else {
+        canonicalize_path(&repository_workdir(repo)?, operation)?
+    };
+    let candidate = if input_path.is_absolute() {
+        input_path.to_path_buf()
+    } else {
+        root.parent()
+            .ok_or_else(|| invalid_worktree(operation, WORKTREE_PATH_HAS_NO_PARENT))?
+            .join(input_path)
+    };
+    let target = canonicalize_missing_target(&candidate, operation)?;
+    for record in worktree_records(repo)? {
+        if target.starts_with(Path::new(&record.path)) {
+            return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
+        }
+    }
+    Ok(target)
 }
 
 fn canonicalize_missing_target(

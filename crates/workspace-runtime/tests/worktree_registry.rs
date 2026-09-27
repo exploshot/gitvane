@@ -35,6 +35,66 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, Gi
 }
 
 #[tokio::test]
+async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
+    let (root, path, scope, scheduler) = fixture();
+    let created = execute_mutation(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        MutationOperation::AddWorktree {
+            name: "qa-wt".into(),
+            worktree_path: "qa-wt".into(),
+            branch_name: "qa-branch".into(),
+            outside_repository: true,
+        },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+    let expected = root.path().canonicalize().unwrap().join("qa-wt");
+    assert_eq!(created.worktree.path, expected.to_str().unwrap());
+    assert!(expected.join(".git").is_file());
+    let repo = git2::Repository::open(&path).unwrap();
+    assert!(repo.index().unwrap().len() >= 1);
+    let status = git_engine::get_repository_status(path.to_str().unwrap()).unwrap();
+    assert!(status.entries.is_empty());
+
+    let traversal = execute_mutation(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        MutationOperation::AddWorktree {
+            name: "escape".into(),
+            worktree_path: "../escape".into(),
+            branch_name: "escape".into(),
+            outside_repository: true,
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(traversal, Err(Error::Worktree { .. })));
+    assert!(!root.path().join("escape").exists());
+
+    let inside = execute_mutation(
+        scope,
+        &scheduler,
+        path.clone(),
+        MutationOperation::AddWorktree {
+            name: "inside".into(),
+            worktree_path: path.join("inside").to_str().unwrap().into(),
+            branch_name: "inside".into(),
+            outside_repository: true,
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(inside, Err(Error::Worktree { .. })));
+    assert!(!path.join("inside").exists());
+}
+
+#[tokio::test]
 async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     let (_root, path, scope, scheduler) = fixture();
     macro_rules! mutate {
@@ -59,7 +119,8 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     let created = mutate!(MutationOperation::AddWorktree {
         name: "linked".into(),
         worktree_path: "linked".into(),
-        branch_name: "topic".into()
+        branch_name: "topic".into(),
+        outside_repository: false,
     })
     .unwrap()
     .into_add_worktree()
@@ -106,7 +167,8 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     let second = mutate!(MutationOperation::AddWorktree {
         name: "second".into(),
         worktree_path: "second".into(),
-        branch_name: "second".into()
+        branch_name: "second".into(),
+        outside_repository: false,
     })
     .unwrap()
     .into_add_worktree()
@@ -127,7 +189,8 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     let stale = mutate!(MutationOperation::AddWorktree {
         name: "stale".into(),
         worktree_path: "stale".into(),
-        branch_name: "stale".into()
+        branch_name: "stale".into(),
+        outside_repository: false,
     })
     .unwrap()
     .into_add_worktree()
@@ -164,7 +227,8 @@ async fn linked_worktree_state_reads_never_invalidate_a_concurrent_admission() {
     let created = mutate!(MutationOperation::AddWorktree {
         name: "linked".into(),
         worktree_path: "linked".into(),
-        branch_name: "topic".into()
+        branch_name: "topic".into(),
+        outside_repository: false,
     })
     .unwrap()
     .into_add_worktree()

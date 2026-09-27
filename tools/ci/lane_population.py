@@ -19,10 +19,10 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1830),
+    'git-engine': ('git_engine_integration', 1832),
     'store': ('store_integration', 528),
     'ngg': ('ngg_integration', 390),
-    'providers': ('providers_integration', 577),
+    'providers': ('providers_integration', 578),
     'shared-types': ('shared_types_integration', 285),
     'workspace-runtime': ('workspace_runtime_integration', 236),
     'gitvane-cli': ('gitvane_cli_integration', 522),
@@ -55,7 +55,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': 'c26b86088e57225ad62883954dd79444a423fc6518e749fda2729d84351068a3',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1829),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1831),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 527),
 }
 REQUIRED_TEST_NAMES = {
@@ -207,7 +207,11 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:
-            raise ValueError(f'{identity}: discovered test names differ from approved inventory')
+            raise ValueError(
+                f'{identity}: discovered test names differ from approved inventory; '
+                f'expected digest {expected_digest}, actual digest {actual_digest}, '
+                f'discovered count {len(names)}'
+            )
     print(f'lane population: {package} discovered {expected} tests')
 
 

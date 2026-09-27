@@ -38,7 +38,3 @@ tempfile = { workspace = true }
 [[test]]
 name = "providers_integration"
 path = "tests/providers/main.rs"
-
-[[test]]
-name = "release_backoff"
-path = "tests/release_backoff.rs"

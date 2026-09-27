@@ -1,4 +1,3 @@
-use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -10,6 +9,7 @@ use shared_types::remote_connect::SSH_CONFIG_PORT;
 use shared_types::remote_consent::RemoteDeploymentTarget;
 
 use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
+use crate::ssh_spawn::spawn_with_retry;
 
 #[path = "ssh_destination_capture.rs"]
 mod capture;
@@ -20,7 +20,6 @@ type Result<T> = std::result::Result<T, Error>;
 const CONFIG_LIMIT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 // see NGG-861/NGG-455: a forked sibling holding a write fd gives ETXTBSY.
-const SPAWN_ATTEMPTS: usize = 4;
 
 pub fn resolve_ssh_deployment_target(
     ssh_binary: &Path,
@@ -35,7 +34,7 @@ pub fn resolve_ssh_deployment_target(
         command.arg("-l").arg(user);
     }
     command.arg("--").arg(target.host()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = spawn(&mut command)?;
+    let mut child = spawn_with_retry(|| command.spawn()).map_err(|_| Error::ConsentUnreadable)?;
     let mut stdout = match child.stdout.take() {
         Some(stdout) => stdout,
         None => {
@@ -117,19 +116,6 @@ pub fn resolve_ssh_deployment_target(
     .and_then(|target| target.with_proxy_command(proxy_command))
     .and_then(|target| target.with_proxy_jump(proxy_jump))
     .map_err(|_| Error::ConsentUnreadable)
-}
-
-fn spawn(command: &mut Command) -> Result<Child> {
-    for _ in 1..SPAWN_ATTEMPTS {
-        match command.spawn() {
-            Ok(child) => return Ok(child),
-            Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
-                thread::sleep(POLL_INTERVAL);
-            }
-            Err(_) => return Err(Error::ConsentUnreadable),
-        }
-    }
-    command.spawn().map_err(|_| Error::ConsentUnreadable)
 }
 
 fn stop(child: &mut Child) -> Result<()> {

@@ -298,6 +298,8 @@ interface ConstellationApi {
   nextFile(): void
   previousFile(): void
   zoomIn(): void
+  zoomOut(): void
+  zoomToFit(): void
 }
 
 function api(wrapper: Canvas): ConstellationApi {
@@ -321,8 +323,8 @@ function stageTransform(wrapper: Canvas): string {
 }
 
 function stageTranslate(wrapper: Canvas): { x: number; y: number } {
-  const matched = /translate3d\((-?[\d.]+)px, (-?[\d.]+)px, 0\)/.exec(stageTransform(wrapper))
-  if (matched === null) throw new Error(`NGG-486: the stage carries no translate3d in ${stageTransform(wrapper)}`)
+  const matched = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(stageTransform(wrapper))
+  if (matched === null) throw new Error(`NGG-486: the stage carries no translate in ${stageTransform(wrapper)}`)
   return { x: Number(matched[1]), y: Number(matched[2]) }
 }
 
@@ -583,13 +585,13 @@ describe('GcReviewConstellation', () => {
     const element = canvasElement(wrapper)
     const capture = vi.fn()
     element.setPointerCapture = capture
-    expect(stageTransform(wrapper)).toContain('translate3d(0px, 0px, 0)')
+    expect(stageTransform(wrapper)).toContain('translate(0px, 0px)')
     element.dispatchEvent(pointerEvent('pointerdown', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X, clientY: DRAG_ORIGIN_Y, buttons: 1 }))
     element.dispatchEvent(pointerEvent('pointermove', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X + DRAG_DISTANCE_X, clientY: DRAG_ORIGIN_Y + DRAG_DISTANCE_Y, buttons: 1 }))
     element.dispatchEvent(pointerEvent('pointerup', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X + DRAG_DISTANCE_X, clientY: DRAG_ORIGIN_Y + DRAG_DISTANCE_Y, buttons: 1 }))
     await nextTick()
     expect(capture).toHaveBeenCalledWith(POINTER_ID)
-    expect(stageTransform(wrapper)).toContain(`translate3d(${DRAG_DISTANCE_X}px, ${DRAG_DISTANCE_Y}px, 0)`)
+    expect(stageTransform(wrapper)).toContain(`translate(${DRAG_DISTANCE_X}px, ${DRAG_DISTANCE_Y}px)`)
   })
 
   it('keeps a tremble under the drag threshold from stealing the card click', async () => {
@@ -614,7 +616,7 @@ describe('GcReviewConstellation', () => {
     await nextTick()
     expect(zoom.defaultPrevented).toBe(true)
     expect(element.scrollTop).toBe(0)
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`zoom: ${REVIEW_CANVAS_ZOOM_STEP}`)
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`scale(${REVIEW_CANVAS_ZOOM_STEP})`)
     expect(wrapper.get('.review-canvas-zoom').attributes('aria-label'))
       .toBe(REVIEW_CANVAS_ARIA.zoomPercent(Math.round(REVIEW_CANVAS_ZOOM_STEP * PERCENT)))
     const zoomedTranslate = stageTranslate(wrapper)
@@ -628,7 +630,7 @@ describe('GcReviewConstellation', () => {
     expect(pannedTranslate.y).toBeCloseTo(zoomedTranslate.y - WHEEL_DELTA_PX)
   })
 
-  it('lays out card size and position at each zoom without a scaled transform layer', async () => {
+  it('scales card boxes and text together around the pointer without CSS zoom', async () => {
     const wrapper = canvas()
     const node = wrapper.get('[data-review-canvas-card="handler"]').element.closest<HTMLElement>('[data-review-canvas-node]')
     expect(node).not.toBeNull()
@@ -639,16 +641,20 @@ describe('GcReviewConstellation', () => {
     const height = Number.parseFloat(node.style.height)
     const before = stageTranslate(wrapper)
     const stage = wrapper.get('.review-canvas-stage')
-    expect(stage.element instanceof HTMLElement ? stage.element.style.zoom : '').toBe('1')
+    expect((stage.element as HTMLElement).style.transform).toBe('scale(1)')
+    expect(stage.attributes('style')).not.toMatch(/(?:^|;)\s*zoom\s*:/)
 
     canvasElement(wrapper).dispatchEvent(wheelEvent(-WHEEL_DELTA_PX, true))
     await nextTick()
 
-    const zoom = Number((stage.element as HTMLElement).style.zoom)
+    const scale = /scale\(([^)]+)\)/.exec((stage.element as HTMLElement).style.transform)
+    expect(scale).not.toBeNull()
+    const zoom = Number(scale?.[1])
     const after = stageTranslate(wrapper)
     expect(zoom).toBeCloseTo(REVIEW_CANVAS_ZOOM_STEP)
     expect(stageTransform(wrapper)).not.toContain('scale(')
-    expect(stage.attributes('style')).not.toContain('transform')
+    expect((stage.element as HTMLElement).style.transformOrigin).toBe('top left')
+    expect(stage.attributes('style')).not.toMatch(/(?:^|;)\s*zoom\s*:/)
     expect(after.x + left * zoom).toBeCloseTo(VIEWPORT_WIDTH_PX / 2 + (left + before.x - VIEWPORT_WIDTH_PX / 2) * zoom)
     expect(after.y + top * zoom).toBeCloseTo(VIEWPORT_HEIGHT_PX / 2 + (top + before.y - VIEWPORT_HEIGHT_PX / 2) * zoom)
     expect(width * zoom).toBeGreaterThan(width)
@@ -661,11 +667,12 @@ describe('GcReviewConstellation', () => {
     api(wrapper).zoomIn()
     DelayedResizeObserverStub.flush()
     await nextTick()
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`zoom: ${REVIEW_CANVAS_ZOOM_STEP}`)
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`scale(${REVIEW_CANVAS_ZOOM_STEP})`)
   })
 
   it('drives relation-edge opacity through a custom property so the active class always wins', async () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: analysisWithRelation(), density: '10x' } })
+    await wrapper.get('[data-review-canvas-node="file:runtime"]').trigger('mouseenter')
     const edge = wrapper.get('.review-constellation-relation-edge')
     const style = edge.attributes('style') ?? ''
     expect(style).not.toMatch(/(?:^|;)\s*opacity\s*:/)
@@ -839,5 +846,135 @@ describe('GcReviewConstellation', () => {
     await guide.get('.review-canvas-step-next').trigger('click')
     expect(wrapper.emitted('selectStack')?.[0]).toEqual([stacks[1]])
     expect(announcement(wrapper)).toBe(REVIEW_CANVAS_NODE_COPY.crossToStack('Bundle'))
+  })
+})
+
+describe('constellation QA regressions', () => {
+  it('uses bounded compact tiles for every card kind below readable zoom and restores details on activation', async () => {
+    const wrapper = canvas('1x')
+    await nextTick()
+    const nodes = wrapper.findAll('[data-review-canvas-node]')
+    expect(nodes.length).toBeGreaterThan(2)
+    expect(wrapper.find('[data-review-fold]').exists()).toBe(true)
+    for (let step = 0; step < 3; step += 1) api(wrapper).zoomOut()
+    await nextTick()
+    const tiles = wrapper.findAll('.review-canvas-tile')
+    expect(tiles).toHaveLength(nodes.length)
+    expect(wrapper.findAll('.review-canvas-surface')).toHaveLength(0)
+    expect(wrapper.findAll('.review-fold-badges')).toHaveLength(0)
+    expect(wrapper.findAll('.review-constellation-view')).toHaveLength(0)
+    const section = wrapper.get('[data-review-canvas-node="section:runtime:handler"] .review-canvas-tile')
+    expect(section.attributes('aria-label')).toBe(sectionOf('handler')?.title)
+    await section.trigger('click')
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
+    expect(card(wrapper, 'handler').exists()).toBe(true)
+    expect(lastAnchor(wrapper)).toEqual(sectionOf('handler')?.changedLineRanges[0])
+  })
+
+  it('draws only relations incident to the hovered or focused node', async () => {
+    const plan = analysisWithRelation()
+    plan.relations = [...plan.relations, {
+      fromNodeId: { kind: 'file', fileId: 'bundle' },
+      toNodeId: { kind: 'file', fileId: 'docs' },
+      kind: RELATION_EDGE_TEST_KIND,
+      weight: REVIEW_RELATION_KIND_WEIGHTS[RELATION_EDGE_TEST_KIND],
+      evidence: { kind: 'sharedSymbol', symbol: 'other' },
+    }]
+    expect(plan.relations.length).toBeGreaterThan(1)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)
+    const runtime = wrapper.get('[data-review-canvas-node="file:runtime"]')
+    await runtime.trigger('mouseenter')
+    expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(1)
+    expect(wrapper.get('.review-constellation-relation-edge').classes()).toContain('active')
+    await runtime.trigger('mouseleave')
+    expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)
+  })
+
+  it('omits a focused relation when both endpoints are outside the actual viewport', async () => {
+    const plan = largeAnalysis()
+    plan.relations = [{
+      fromNodeId: { kind: 'file', fileId: 'file-0' },
+      toNodeId: { kind: 'file', fileId: 'file-1' },
+      kind: RELATION_EDGE_TEST_KIND,
+      weight: REVIEW_RELATION_KIND_WEIGHTS[RELATION_EDGE_TEST_KIND],
+      evidence: { kind: 'sharedSymbol', symbol: 'shared' },
+    }]
+    expect(plan.files.length).toBeGreaterThan(REVIEW_CANVAS_WINDOW_THRESHOLD / 2)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    await wrapper.get('[data-review-canvas-node="file:file-0"]').trigger('mouseenter')
+    expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(1)
+    canvasElement(wrapper).dispatchEvent(wheelEvent(100000, false))
+    await nextTick()
+    expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)
+  })
+
+  it('shows the complete compact overview even when full cards would exceed the render cap', async () => {
+    const files = Array.from({ length: REVIEW_CANVAS_MAX_RENDERED_NODES }, (_, index) => largeFile(index))
+    const plan = {
+      ...largeAnalysis(),
+      files,
+      stacks: [reviewStack({ id: 'everything', title: 'Everything', explanation: 'Overview.', fileIds: files.map((file) => file.id) })],
+    }
+    const expected = visible('10x', plan)
+    const population = expected.files.length + expected.sections.length
+    expect(population).toBeGreaterThan(REVIEW_CANVAS_MAX_RENDERED_NODES)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    api(wrapper).zoomToFit()
+    await nextTick()
+    expect(wrapper.findAll('.review-canvas-tile')).toHaveLength(population)
+  })
+
+  it('selects the next stack explicitly instead of jumping across the all-stack canvas', async () => {
+    const plan = analysis()
+    const stacks = [
+      reviewStack({ id: 'runtime-only', title: 'Runtime', explanation: 'Runtime first.', fileIds: ['runtime'] }),
+      reviewStack({ id: 'docs-only', title: 'Docs', explanation: 'Guide next.', fileIds: ['docs'] }),
+    ]
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: { ...plan, stacks }, density: '10x' } })
+    const current = wrapper.get('[data-review-canvas-node="section:runtime:handler"]')
+    expect(current.attributes('aria-selected')).toBe('true')
+    api(wrapper).nextFile()
+    await nextTick()
+    expect(wrapper.emitted('selectStack')?.[0]).toEqual([stacks[1]])
+    expect(current.attributes('aria-selected')).toBe('true')
+    expect(announcement(wrapper)).toBe(REVIEW_CANVAS_NODE_COPY.crossToStack('Docs'))
+  })
+
+  it('starts at the first tree step when the next stack replaces a nonzero step index', async () => {
+    const plan = analysis()
+    const stacks = [
+      reviewStack({ id: 'runtime-only', title: 'Runtime', explanation: 'Runtime first.', fileIds: ['runtime'] }),
+      reviewStack({ id: 'support', title: 'Support', explanation: 'Guide then bundle.', fileIds: ['docs', 'bundle'] }),
+    ]
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: { ...plan, stacks }, density: '10x', selectedStackId: 'runtime-only' },
+    })
+    expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(2)
+    await card(wrapper, 'handler').get('.review-canvas-step-next').trigger('click')
+    await card(wrapper, 'validation').get('.review-canvas-step-next').trigger('click')
+    expect(wrapper.emitted('selectStack')?.[0]).toEqual([stacks[1]])
+    await wrapper.setProps({ selectedStackId: 'support' })
+    await nextTick()
+    expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(2)
+    expect(wrapper.get('[data-review-canvas-node="section:docs:guide"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(1, 2))
+  })
+
+  it('aligns rendered pan offsets to device pixels at native scale', async () => {
+    vi.stubGlobal('devicePixelRatio', 2)
+    const wrapper = canvas()
+    await nextTick()
+    const element = canvasElement(wrapper)
+    element.dispatchEvent(new WheelEvent('wheel', { deltaX: 0.27, deltaY: 0.38, bubbles: true, cancelable: true }))
+    await nextTick()
+    const position = stageTranslate(wrapper)
+    expect(Number.isInteger(position.x * window.devicePixelRatio)).toBe(true)
+    expect(Number.isInteger(position.y * window.devicePixelRatio)).toBe(true)
+    expect(stageTransform(wrapper)).not.toContain('translate3d')
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
   })
 })

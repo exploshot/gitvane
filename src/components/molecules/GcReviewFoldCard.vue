@@ -48,6 +48,8 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
   display: grid;
   gap: var(--gc-size-4);
   width: 100%;
+  height: 100%;
+  overflow: hidden;
   border: var(--gc-size-1) dashed var(--gc-review-node-border);
   border-radius: var(--gc-review-node-radius);
   background: var(--gc-panel);
@@ -57,7 +59,7 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
 .review-fold-card:hover { border-color: var(--gc-ac); background: var(--gc-acbg); }
 .review-fold-card:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 .review-fold-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-4); }
-.review-fold-summary { color: var(--gc-tx3); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
+.review-fold-summary { color: var(--gc-tx2); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
 .review-fold-preview {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -65,5 +67,5 @@ const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, pr
   color: var(--gc-tx2);
   font-size: var(--gc-size-10_5);
 }
-.review-fold-unfold { display: flex; justify-content: center; color: var(--gc-tx3); }
+.review-fold-unfold { display: flex; justify-content: center; color: var(--gc-tx2); }
 </style>

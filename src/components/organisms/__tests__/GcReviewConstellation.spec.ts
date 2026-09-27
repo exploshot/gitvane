@@ -298,6 +298,7 @@ function canvas(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNo
 type Canvas = ReturnType<typeof canvas>
 
 interface ConstellationApi {
+  nextStep(): void
   nextFile(): void
   previousFile(): void
   zoomIn(): void
@@ -914,7 +915,7 @@ describe('constellation QA regressions', () => {
     expect(wrapper.findAll('.review-constellation-relation-edge')).toHaveLength(0)
   })
 
-  it('bounds mounted compact cards while retaining every node in the overview', async () => {
+  it('bounds mounted compact cards while keeping the last selected step accessible in the fitted overview', async () => {
     const files = Array.from({ length: REVIEW_CANVAS_MAX_RENDERED_NODES }, (_, index) => largeFile(index))
     const plan = {
       ...largeAnalysis(),
@@ -933,6 +934,58 @@ describe('constellation QA regressions', () => {
     expect(overview.length).toBeGreaterThan(0)
     expect(overview.length).toBeLessThanOrEqual(3)
     expect(overview.reduce((total, path) => total + (path.attributes('d').match(/M /g)?.length ?? 0), 0)).toBe(population)
+    const initiallyMounted = new Set(wrapper.findAll('[data-review-canvas-node]').map((node) => node.attributes('data-review-canvas-node')))
+    expect(initiallyMounted.size).toBe(REVIEW_CANVAS_MAX_RENDERED_NODES)
+    expect(expected.sections.length).toBeGreaterThan(1)
+    for (let step = 1; step < expected.sections.length; step += 1) api(wrapper).nextFile()
+    await nextTick()
+    await nextTick()
+    const selected = wrapper.get('[data-review-canvas-node][aria-selected="true"]')
+    const selectedId = selected.attributes('data-review-canvas-node')
+    expect(initiallyMounted.has(selectedId)).toBe(false)
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(expected.sections.length, expected.sections.length))
+    api(wrapper).zoomToFit()
+    await nextTick()
+    expect(wrapper.findAll('.review-canvas-tile')).toHaveLength(REVIEW_CANVAS_MAX_RENDERED_NODES)
+    const fittedSelection = wrapper.get('[data-review-canvas-node][aria-selected="true"]')
+    expect(fittedSelection.attributes('data-review-canvas-node')).toBe(selectedId)
+    await fittedSelection.get('.review-canvas-tile').trigger('click')
+    await nextTick()
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
+    expect(wrapper.get('[data-review-canvas-node][aria-selected="true"]').find('[data-review-canvas-card]').exists()).toBe(true)
+    api(wrapper).zoomToFit()
+    await nextTick()
+    api(wrapper).previousFile()
+    await nextTick()
+    await nextTick()
+    const previous = wrapper.get('[data-review-canvas-node][aria-selected="true"]')
+    expect(initiallyMounted.has(previous.attributes('data-review-canvas-node'))).toBe(false)
+    expect(previous.attributes('data-review-canvas-node')).not.toBe(selectedId)
+    expect(previous.find('[data-review-canvas-card]').exists()).toBe(true)
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
+  })
+
+  it.each(['nextStep', 'nextFile'] as const)('restores readable centered details on %s when the target is already inside the fitted viewport', async (navigate) => {
+    const plan = largeAnalysis()
+    const population = visible('10x', plan)
+    expect(population.sections.length).toBeGreaterThan(1)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    api(wrapper).zoomToFit()
+    await nextTick()
+    expect(wrapper.findAll('.review-canvas-tile').length).toBeGreaterThan(1)
+    api(wrapper)[navigate]()
+    await nextTick()
+    await nextTick()
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(2, population.sections.length))
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
+    const selected = wrapper.get('[data-review-canvas-node][aria-selected="true"]')
+    expect(selected.find('[data-review-canvas-card]').exists()).toBe(true)
+    const node = selected.element as HTMLElement
+    const pan = stageTranslate(wrapper)
+    expect(parseFloat(node.style.left) + parseFloat(node.style.width) / 2 + pan.x).toBeCloseTo(VIEWPORT_WIDTH_PX / 2, 0)
+    expect(parseFloat(node.style.top) + parseFloat(node.style.height) / 2 + pan.y).toBeCloseTo(VIEWPORT_HEIGHT_PX / 2, 0)
+    expect(lastAnchor(wrapper)?.filePath).toBe(population.sections[1]?.changedLineRanges[0]?.filePath)
   })
 
   it('uses legible labels or text-free tiles when fitting 240 files', async () => {

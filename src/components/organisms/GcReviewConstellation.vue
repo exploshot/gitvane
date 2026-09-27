@@ -252,9 +252,13 @@ const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => {
     height: rect.height + REVIEW_CANVAS_CULL_MARGIN_PX * 2,
   }
   const kept = layout.value.nodes.filter((node) => reviewCanvasRectIntersects(culled, nodeRect(node)))
-  return kept.length > REVIEW_CANVAS_MAX_RENDERED_NODES
-    ? kept.slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
-    : kept
+  if (kept.length <= REVIEW_CANVAS_MAX_RENDERED_NODES) return kept
+  const selected = kept.find((node) => node.id === currentStepId.value)
+  const mounted = kept.slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES)
+  if (selected !== undefined && !mounted.includes(selected)) {
+    mounted[mounted.length - 1] = selected
+  }
+  return mounted
 })
 
 const placedCards = computed<readonly PlacedCard[]>(() => {
@@ -475,7 +479,9 @@ function goToStep(index: number): void {
   const anchor = selectedAnchorFor(id, section)
   if (anchor !== null) emit('selectAnchor', anchor)
   announcement.value = copy.movedTo(section.title, clamped + 1, stepTotal.value)
-  focusNode(id)
+  const restoreDetail = simplified.value
+  if (restoreDetail) viewport.setZoom(1)
+  focusNode(id, restoreDetail)
 }
 
 function stackForStep(id: string): ReviewStack | null {

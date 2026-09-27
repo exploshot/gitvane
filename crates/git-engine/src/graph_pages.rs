@@ -1830,24 +1830,18 @@ fn first_shared_graph_parents(
                 .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
             selection_visited.insert(oid);
             suffixes.push(oid);
-            if let Some(Some(candidate)) = unique_matches.get(&oid) {
-                let blocked = pending.values().any(|other| {
-                    graph_record_reaches(
-                        *other,
-                        *candidate,
-                        records,
-                        &mut relations,
-                        &mut relation_visits,
-                    ) != Some(false)
-                });
-                if !blocked {
-                    winner = Some(*candidate);
-                    break;
-                }
-            }
-            if let Some(candidate) = linear_matches.get(&oid).copied().flatten() {
-                winner = Some(candidate);
-                break;
+            if let Some(candidate) = unique_matches
+                .get(&oid)
+                .copied()
+                .flatten()
+                .or_else(|| linear_matches.get(&oid).copied().flatten())
+            {
+                let time = record_times
+                    .get(&candidate)
+                    .ok_or_else(|| invalid("filtered graph ancestry match has no time"))?;
+                sequence += 1;
+                deferred_matches.insert((std::cmp::Reverse(*time), sequence), candidate);
+                continue;
             }
             for parent in parents {
                 let Some(counts) = indegree.get_mut(parent) else {

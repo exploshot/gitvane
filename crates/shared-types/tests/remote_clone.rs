@@ -247,8 +247,8 @@ fn clone_urls_refuse_every_documented_reason() {
             "https://fixture.example.test/srv/../etc/repo",
             RemoteCloneRefusal::InvalidUrl,
         ),
-        case("ext-helper", "ext::payload", RemoteCloneRefusal::InvalidUrl),
-        case("arbitrary-helper", "foo::bar", RemoteCloneRefusal::InvalidUrl),
+        case("ext-helper", "ext::payload", RemoteCloneRefusal::UnsupportedTransport),
+        case("arbitrary-helper", "foo::bar", RemoteCloneRefusal::UnsupportedTransport),
     ];
     assert_table(cases, &URL_REFUSAL_REASONS, refuse_url);
 }

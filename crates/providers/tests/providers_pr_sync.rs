@@ -1640,7 +1640,7 @@ async fn a_gitlab_link_header_repeating_a_fetched_page_is_rejected() {
     let err = result.unwrap_err();
     assert!(matches!(
         err,
-        Error::Validation { reason } if reason == "pagination cursor repeated a fetched page"
+        Error::Validation { reason } if reason == "pagination cursor repeated the provider page"
     ));
     transport.assert_exhausted(1);
 }

@@ -920,6 +920,21 @@ fn schema_nine_fixture_preserves_configuration_and_creates_missing_registry_befo
 fn schema_one_fixture_creates_later_durable_tables_before_coordinator_import() {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), false);
+    let signature = shared_types::Signature {
+        name: "Fixture".into(),
+        email: "fixture@example.test".into(),
+        timestamp: 1,
+        offset_minutes: 0,
+    };
+    let node = shared_types::CommitNode {
+        sha: "1".repeat(40),
+        parents: Vec::new(),
+        author: signature.clone(),
+        committer: signature,
+        summary: "preserved".into(),
+        body: None,
+    };
+    store::put_cached_commit_nodes(&database, "repository", std::slice::from_ref(&node)).unwrap();
     let write = database.begin_write().unwrap();
     for table in [
         store::WORKTREE_VIEW_STATE_TABLE,
@@ -935,11 +950,6 @@ fn schema_one_fixture_creates_later_durable_tables_before_coordinator_import() {
     ] {
         assert!(write.delete_table(table).unwrap());
     }
-    write
-        .open_table(store::COMMIT_NODE_CACHE_TABLE)
-        .unwrap()
-        .insert(b"preserved".as_slice(), b"cache".as_slice())
-        .unwrap();
     write.open_table(store::META_TABLE).unwrap().insert(store::SCHEMA_VERSION_KEY, 1).unwrap();
     write.commit().unwrap();
     let sql = store::open_app_sql_store(root.path()).unwrap();
@@ -954,9 +964,12 @@ fn schema_one_fixture_creates_later_durable_tables_before_coordinator_import() {
             .unwrap();
         assert_eq!(rows, 0, "schema-one fixture must create empty SQL {table}");
     }
+    let restored =
+        store::get_cached_commit_nodes(&database, "repository", std::slice::from_ref(&node.sha))
+            .unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].summary, node.summary);
     let read = database.begin_read().unwrap();
-    let nodes = read.open_table(store::COMMIT_NODE_CACHE_TABLE).unwrap();
-    assert_eq!(nodes.get(b"preserved".as_slice()).unwrap().unwrap().value(), b"cache");
     let meta = read.open_table(store::META_TABLE).unwrap();
     assert_eq!(meta.get(store::SCHEMA_VERSION_KEY).unwrap().unwrap().value(), 12);
 }

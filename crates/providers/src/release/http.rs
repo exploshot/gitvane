@@ -56,6 +56,7 @@ impl ReleaseHttpRequest {
 
 pub trait ReleaseHttp: Send + Sync {
     fn get(&self, request: ReleaseHttpRequest) -> ReleaseHttpFuture<'_, ReleaseResponse>;
+    fn request_schedule(&self) -> &Mutex<Option<Instant>>;
 }
 
 pub struct RegistryReleaseTransport<H> {
@@ -79,7 +80,7 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
                 Ecosystem::Npm => NPM_ACCEPT,
             }),
         );
-        let mut next = NEXT_REQUEST.lock().await;
+        let mut next = self.http.request_schedule().lock().await;
         if let Some(deadline) = *next {
             tokio::time::sleep_until(deadline).await;
         }
@@ -167,6 +168,10 @@ impl ReleaseBody for ResponseBody {
 }
 
 impl ReleaseHttp for ReqwestReleaseHttp {
+    fn request_schedule(&self) -> &Mutex<Option<Instant>> {
+        &NEXT_REQUEST
+    }
+
     fn get(&self, request: ReleaseHttpRequest) -> ReleaseHttpFuture<'_, ReleaseResponse> {
         Box::pin(async move {
             let ReleaseHttpRequest { ecosystem, url, headers } = request;

@@ -6,11 +6,11 @@ use shared_types::MergeCleanup;
 use crate::command_failure::bounded_failure_detail;
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge::command;
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::worktrees::{get_worktree_state, list_worktrees};
 
 const OPERATION: &str = "merge_cleanup";
-const LOCAL_PREFIX: &str = "refs/heads/";
 const RECORD: &str = "gitvane-merge-cleanup.json";
 const MERGE_HEAD: &str = "MERGE_HEAD";
 const CURRENT_BRANCH: &str = "the current branch cannot be cleaned up";
@@ -103,7 +103,7 @@ pub fn validate_merge_cleanup_branch(
     revision: &str,
 ) -> Result<MergeCleanupCandidate, Error> {
     let repo = open_repository(repo_path)?;
-    let name = match revision.strip_prefix(LOCAL_PREFIX) {
+    let name = match revision.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         Some(name) => name,
         None => revision,
     };
@@ -118,7 +118,7 @@ pub fn validate_merge_cleanup_branch(
         }
     })?;
     let branch_ref = branch.get().name().map_err(|error| git_err(OPERATION, error))?;
-    if branch_ref != format!("{LOCAL_PREFIX}{name}") {
+    if branch_ref != format!("{LOCAL_BRANCH_REF_PREFIX}{name}") {
         return Err(refused(revision, NOT_LOCAL_BRANCH));
     }
     let head = repo.head().map_err(|error| git_err(OPERATION, error))?;
@@ -222,8 +222,7 @@ pub fn cleanup_merged_branch(
     let mut bound = None;
     for worktree in &worktrees {
         if worktree.path != repo_path {
-            let other =
-                Repository::open(&worktree.path).map_err(|error| git_err(OPERATION, error))?;
+            let other = open_repository(&worktree.path)?;
             if other.state() != RepositoryState::Clean {
                 return Err(Error::BranchMutationRefused {
                     branch_name: candidate.branch_name.clone(),
@@ -239,18 +238,17 @@ pub fn cleanup_merged_branch(
             if state.worktree.locked {
                 return Err(Error::WorktreeRemoveLocked { worktree_path: worktree.path.clone() });
             }
-            let linked =
-                Repository::open(&worktree.path).map_err(|error| git_err(OPERATION, error))?;
+            let linked = open_repository(&worktree.path)?;
             if linked_worktree_is_dirty(&linked, environment)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: worktree.path.clone() });
             }
             bound = Some(worktree.path.clone());
         }
     }
-    let branch_ref = format!("{LOCAL_PREFIX}{}", candidate.branch_name);
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
     let mut delete = command(&repo, environment)?;
     if let Some(path) = &bound {
-        let linked = Repository::open(path).map_err(|error| git_err(OPERATION, error))?;
+        let linked = open_repository(path)?;
         linked.set_head_detached(tip).map_err(|error| git_err(OPERATION, error))?;
     }
     let deletion = delete
@@ -273,14 +271,14 @@ pub fn cleanup_merged_branch(
         });
     if let Err(error) = deletion {
         if let Some(path) = &bound {
-            let linked = Repository::open(path).map_err(|error| git_err(OPERATION, error))?;
+            let linked = open_repository(path)?;
             linked.set_head(&branch_ref).map_err(|error| git_err(OPERATION, error))?;
         }
         return Err(error);
     }
     if let Some(path) = &bound {
         let removal = (|| -> Result<(), Error> {
-            let linked = Repository::open(path).map_err(|error| git_err(OPERATION, error))?;
+            let linked = open_repository(path)?;
             if linked.state() != RepositoryState::Clean {
                 return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
             }
@@ -312,7 +310,7 @@ pub fn cleanup_merged_branch(
                     format!("{removal_error}; branch restoration failed: {restoration_error}"),
                 ));
             }
-            let linked = Repository::open(path).map_err(|error| {
+            let linked = open_repository(path).map_err(|error| {
                 partial_failure(
                     path,
                     &candidate.branch_name,

@@ -24,7 +24,7 @@ use providers::oauth::session::{
 };
 use providers::transport::{
     conditional::ValidatorCapture, origin::InstanceOrigin, pagination::PageCursor, ApiClient,
-    HttpTransport, ReqwestTransport, TransportConfig,
+    HttpTransport, ReqwestTransport, TransportConfig, REPEATED_PROVIDER_PAGE,
 };
 use shared_errors::Error;
 use shared_types::provider::*;
@@ -499,7 +499,15 @@ impl ProviderService {
         let mut matching_fork = false;
 
         for page_number in 0..MAX_REMOTE_BRANCH_REVIEW_PAGES {
-            let page = connection.adapter.requests(&identity, cursor).await?;
+            let page = match connection.adapter.requests(&identity, cursor).await {
+                Ok(page) => page,
+                Err(Error::Validation { reason }) if reason == REPEATED_PROVIDER_PAGE => {
+                    return Ok(remote_branch_review_unavailable(
+                        RemoteBranchReviewUnavailableReason::RepeatedInventoryCursor,
+                    ));
+                }
+                Err(error) => return Err(error),
+            };
             for request in page.items {
                 if request.state != domain::ChangeRequestState::Open
                     || request.source.ref_name != source_branch

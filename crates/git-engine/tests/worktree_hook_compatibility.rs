@@ -7,6 +7,7 @@ use crate::common::script_fixture;
 const GIT: &str = "git";
 const EXPECTED_ADD_PATH_COUNT: usize = 3;
 const FILE_CONTENT: &str = "committed\n";
+const ISOLATED_WORKTREE_HOOK_TEST: &str = "GITVANE_WORKTREE_HOOK_ISOLATED";
 
 fn git(directory: &Path, args: &[&str]) {
     let output = Command::new(GIT).arg("-C").arg(directory).args(args).output().expect("git runs");
@@ -15,6 +16,25 @@ fn git(directory: &Path, args: &[&str]) {
 
 #[test]
 fn worktree_add_paths_succeed_without_hook_or_git_hook_subcommand() {
+    if env::var_os(ISOLATED_WORKTREE_HOOK_TEST).is_none() {
+        let output = Command::new(env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "worktree_hook_compatibility::worktree_add_paths_succeed_without_hook_or_git_hook_subcommand",
+                "--nocapture",
+            ])
+            .env(ISOLATED_WORKTREE_HOOK_TEST, "1")
+            .output()
+            .expect("isolated fixture runs");
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
     let root = tempfile::tempdir().expect("temporary directory exists");
     git(root.path(), &["init", "-q", "-b", "main"]);
     git(root.path(), &["config", "user.name", "Test"]);

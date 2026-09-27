@@ -427,7 +427,7 @@ fn collect_reachability(
                     for base in &pair_bases[pair_index] {
                         for parent in &parents {
                             let boundaries = match merge_boundaries.entry((*base, *parent)) {
-                                std::collections::hash_map::Entry::Occupied(entry) => entry.get(),
+                                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                                 std::collections::hash_map::Entry::Vacant(entry) => {
                                     let bases = match repo.merge_bases(*base, *parent) {
                                         Ok(bases) => bases.iter().copied().collect(),

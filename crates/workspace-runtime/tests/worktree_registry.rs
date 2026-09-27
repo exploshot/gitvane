@@ -159,6 +159,49 @@ async fn gui_worktree_creation_from_linked_checkout_uses_main_checkout_sibling()
 }
 
 #[tokio::test]
+async fn gui_worktree_creation_rejects_target_inside_external_linked_checkout() {
+    let (root, path, scope, scheduler) = fixture();
+    let linked = execute_mutation(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        MutationOperation::AddWorktree {
+            name: "external-linked".into(),
+            worktree_path: "external-linked".into(),
+            branch_name: "external-linked".into(),
+            outside_repository: true,
+        },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+    let linked_path = std::path::PathBuf::from(&linked.worktree.path);
+    assert_eq!(linked_path, root.path().canonicalize().unwrap().join("external-linked"));
+    scope.admit(&linked_path).unwrap();
+    let nested_path = linked_path.join("nested");
+    let rejected = execute_mutation(
+        scope,
+        &scheduler,
+        linked_path.clone(),
+        MutationOperation::AddWorktree {
+            name: "nested".into(),
+            worktree_path: nested_path.to_str().unwrap().into(),
+            branch_name: "nested".into(),
+            outside_repository: true,
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(rejected, Err(Error::Worktree { .. })));
+    assert!(!nested_path.exists());
+    let status = git_engine::get_repository_status(linked_path.to_str().unwrap()).unwrap();
+    assert!(git2::Repository::open(&linked_path).unwrap().index().unwrap().len() >= 1);
+    assert!(status.entries.is_empty());
+}
+
+#[tokio::test]
 async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     let (_root, path, scope, scheduler) = fixture();
     macro_rules! mutate {

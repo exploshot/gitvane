@@ -1566,8 +1566,10 @@ fn resolve_outside_repository_path(
             .join(input_path)
     };
     let target = canonicalize_missing_target(&candidate, operation)?;
-    if target.starts_with(&root) {
-        return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
+    for record in worktree_records(repo)? {
+        if target.starts_with(Path::new(&record.path)) {
+            return Err(invalid_worktree(operation, WORKTREE_PATH_INSIDE_REPOSITORY));
+        }
     }
     Ok(target)
 }

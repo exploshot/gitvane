@@ -30,7 +30,7 @@ import type { PrInboxAccountStatus, PrInboxRow } from '@/types/generated/binding
 const store = usePullRequestInboxStore()
 const {
   bucket, rows, counts, loading, syncing, error, syncError, accountStatuses, reconnectAccounts, neverSyncedAccounts, failedAccounts,
-  accountTruncated, page, filter, filterFields, savedFilterId, savedFilters, rejectedFilterCount,
+  accountTruncated, page, filter, filterFields, savedFilterId, savedFilters, rejectedFilterCount, pendingSaveCount,
   rankingError,
 } = storeToRefs(store)
 const { accounts } = storeToRefs(useProvidersStore())
@@ -160,7 +160,7 @@ async function saveFilter(): Promise<void> {
           </div>
           <label class="pr-inbox-field">{{ copy.filterName }}<input v-model="filterName" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH"></label>
           <div class="pr-inbox-filter-actions">
-            <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
+            <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0 || pendingSaveCount > 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
             <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
           </div>
         </form>

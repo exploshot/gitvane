@@ -311,6 +311,21 @@ describe('GcPullRequestInbox', () => {
     expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenLastCalledWith({ bucket: 'authored', filter, savedFilterId: 'saved-1', updatedAt: 0 })
   })
 
+  it('disables saving while a filter save is pending', async () => {
+    let resolveSave!: (value: unknown) => void
+    mockCommands.upsertSavedPrInboxFilter.mockImplementation(() => new Promise((resolve) => { resolveSave = resolve }))
+    const wrapper = await mountInbox()
+    await wrapper.get('[data-ui="pr-inbox.filter-name"]').setValue('Pending')
+    const button = wrapper.get('[data-ui="pr-inbox.filter-save"]')
+    await button.trigger('click')
+
+    expect(button.attributes('disabled')).toBeDefined()
+    resolveSave(ok({ id: 'saved-1', name: 'Pending', filter: prInboxFilterFromFields({ title: '', repository: '' }, true), sortOrder: 0, updatedAt: 5, origin: 'custom' }))
+    await flushPromises()
+    await wrapper.get('[data-ui="pr-inbox.filter-name"]').setValue('Another')
+    expect(button.attributes('disabled')).toBeUndefined()
+  })
+
   it('mounts from the cache without forcing a provider sweep', async () => {
     const first = await mountInbox()
     first.unmount()

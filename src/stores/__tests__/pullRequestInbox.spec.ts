@@ -212,6 +212,40 @@ describe('pull request inbox store', () => {
     }))
   })
 
+  it('ignores a save failure after the selection changes', async () => {
+    let rejectSave!: (reason: Error) => void
+    mockCommands.upsertSavedPrInboxFilter.mockReturnValue(new Promise((_resolve, reject) => { rejectSave = reject }))
+    const store = usePullRequestInboxStore()
+    await store.applyFilter(prInboxFilterFromFields({ title: 'old', repository: '' }, true))
+    const saving = store.saveFilter('Old')
+
+    await store.applyFilter(prInboxFilterFromFields({ title: 'new', repository: '' }, true))
+    rejectSave(new Error('Old save failed'))
+    await saving
+
+    expect(store.error).toBeNull()
+    expect(store.savedFilterId).toBeNull()
+  })
+
+  it('keeps the later save when the earlier save resolves last', async () => {
+    const pending: Array<(value: Result<SavedPrInboxFilterDto, IpcError>) => void> = []
+    mockCommands.upsertSavedPrInboxFilter.mockImplementation(() => new Promise((resolve) => { pending.push(resolve) }))
+    const store = usePullRequestInboxStore()
+    const first = store.saveFilter('First')
+    const second = store.saveFilter('Second')
+    expect(pending).toHaveLength(2)
+
+    pending[1]?.(ok({ ...savedFilter('second', 1), name: 'Second' }))
+    await second
+    pending[0]?.(ok({ ...savedFilter('first', 0), name: 'First' }))
+    await first
+
+    expect(store.savedFilterId).toBe('second')
+    expect(store.savedFilters.map((entry) => entry.id)).toEqual(['second'])
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledTimes(1)
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledWith(expect.objectContaining({ savedFilterId: 'second' }))
+  })
+
   it('switches to the review bucket and remembers it as last used', async () => {
     const store = usePullRequestInboxStore()
     await store.initialize()

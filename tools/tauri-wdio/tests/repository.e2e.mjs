@@ -60,9 +60,15 @@ async function worktreePaths() {
   return listing.split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length))
 }
 
+async function refuseOnCloneStartError() {
+  const refusal = await browser.$('[data-ui="clone-modal.local-start-error"]')
+  if (await refusal.isExisting()) throw new Error(`local clone start refused: ${await refusal.getText()}`)
+}
+
 async function acceptCloneConsent() {
   if (process.platform === 'darwin') {
     await browser.waitUntil(async () => {
+      await refuseOnCloneStartError()
       try {
         await exec('osascript', ['-e',
           'tell application "System Events" to tell process "ngg" to click button "Yes" of sheet 1 of window 1'])
@@ -78,6 +84,7 @@ async function acceptCloneConsent() {
   if (process.platform !== 'linux') throw new Error(`Unsupported native dialog platform: ${process.platform}`)
   let dialogWindow
   await browser.waitUntil(async () => {
+    await refuseOnCloneStartError()
     try {
       const { stdout } = await exec('xdotool', ['search', '--onlyvisible', '--name', `^${CLONE_CONSENT_TITLE}$`])
       const windows = stdout.trim().split('\n')
@@ -165,6 +172,10 @@ async function prepareConflictingRebase() {
 }
 
 describe('real binary repository workflow', () => {
+  before(async () => {
+    await browser.switchToWindow(await browser.getWindowHandle())
+  })
+
   it('passes canonical fixture paths to the app', async () => {
     assert.equal(repo, await realpath(repo))
     assert.equal(remote, await realpath(remote))

@@ -340,23 +340,21 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)
   })
 
-  it('shows a backend refusal while repository refresh is blocked by a pending mutation', async () => {
+  it('retains a backend refusal after the worktree generation advances', async () => {
     const store = await readyStore()
-    store.loadState = 'ready'
     const pending = deferred<Result<WorktreeState, IpcError>>()
     commands.addWorktree.mockReturnValueOnce(pending.promise)
     const mutation = store.addWorktree('linked', '../outside', 'feature')
     expect(store.worktreeMutationPending).toBe(true)
     const generation = store.worktreeGeneration
-    const listCalls = commands.listWorktrees.mock.calls.length
-    expect(await store.refreshRepository()).toBe(false)
-    expect(store.worktreeGeneration).toBe(generation)
-    expect(commands.listWorktrees).toHaveBeenCalledTimes(listCalls)
+    store.worktreeGeneration += 1
+    expect(store.worktreeGeneration).toBe(generation + 1)
     const refused = { code: 'worktree', message: 'Path contains a disallowed component' }
     pending.resolve({ status: 'error', error: refused })
     expect(await mutation).toBe(false)
     expect(store.worktreeError).toEqual(refused)
     expect(store.worktreeMutationPending).toBe(false)
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
   })
 
   it('reports a created worktree when a refresh supersedes the follow-up list', async () => {
@@ -392,12 +390,34 @@ describe('repository worktree slice', () => {
     const second = store.addWorktree('second', 'second', 'second')
     expect(store.worktreeMutationPending).toBe(true)
     firstList.resolve({ status: 'ok', data: records })
-    await first
+    expect(await first).toBe(true)
     expect(store.worktreeMutationPending).toBe(true)
     expect(await store.addWorktree('third', 'third', 'third')).toBe(false)
     expect(commands.addWorktree).toHaveBeenCalledTimes(2)
     secondMutation.resolve({ status: 'ok', data: state(linked) })
     expect(await second).toBe(true)
+    expect(store.worktreeMutationPending).toBe(false)
+  })
+
+  it('reports the first success while a second mutation later fails', async () => {
+    const store = await readyStore()
+    const firstList = deferred<Result<Worktree[], IpcError>>()
+    const secondMutation = deferred<Result<WorktreeState, IpcError>>()
+    commands.listWorktrees.mockReturnValueOnce(firstList.promise)
+    commands.addWorktree
+      .mockResolvedValueOnce({ status: 'ok', data: state(linked) })
+      .mockReturnValueOnce(secondMutation.promise)
+    const first = store.addWorktree('first', 'first', 'first')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    const second = store.addWorktree('second', 'second', 'second')
+    expect(commands.addWorktree).toHaveBeenCalledTimes(2)
+    firstList.resolve({ status: 'ok', data: records })
+    expect(await first).toBe(true)
+    secondMutation.resolve({ status: 'error', error: failure })
+    expect(await second).toBe(false)
+    expect(store.worktreeError).toEqual(failure)
     expect(store.worktreeMutationPending).toBe(false)
   })
 

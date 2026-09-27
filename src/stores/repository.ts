@@ -1256,8 +1256,11 @@ export const useRepositoryStore = defineStore('repository', {
         await this.loadWorktrees(scope)
         const settled = this.resolveTab(scope)
         if (settled === null) return false
-        return loadGeneration === settled.handles.loadGeneration && repoPath === settled.state.repoPath
-          && settled.state.worktreeLoadState === 'ready'
+        if (loadGeneration !== settled.handles.loadGeneration || repoPath !== settled.state.repoPath) return false
+        if (mutationGeneration !== settled.handles.worktreeMutationGeneration) {
+          return settled.state.worktreeLoadState !== 'idle'
+        }
+        return settled.state.worktreeLoadState === 'ready'
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live === null || loadGeneration !== live.handles.loadGeneration || repoPath !== live.state.repoPath

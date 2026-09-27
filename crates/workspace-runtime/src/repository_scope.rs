@@ -1,9 +1,11 @@
 use shared_types::endpoint::parse_repository_endpoint;
-use shared_types::{RepositoryEndpoint, RepositoryIdentity, RepositoryIdentityError};
+use shared_types::{
+    RebaseRecoveryEntry, RepositoryEndpoint, RepositoryIdentity, RepositoryIdentityError,
+};
 use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 #[cfg(unix)]
 use std::sync::RwLockReadGuard;
@@ -468,7 +470,10 @@ impl RepositoryScope {
         Ok(())
     }
 
-    fn authorize_repository(&self, path: &Path) -> shared_errors::Result<AuthorizedGrant> {
+    fn authorize_registered_repository(
+        &self,
+        path: &Path,
+    ) -> shared_errors::Result<AuthorizedGrant> {
         let metadata = path.metadata().map_err(|error| error.kind());
         let metadata = match metadata {
             Ok(metadata) => metadata,
@@ -498,6 +503,40 @@ impl RepositoryScope {
                 Ok(grant)
             }
             None => Err(refuse_repository(path)),
+        }
+    }
+
+    fn authorize_retained_sequencer(&self, path: &Path) -> shared_errors::Result<AuthorizedGrant> {
+        if !path.is_absolute()
+            || path.components().any(|component| matches!(component, Component::ParentDir))
+            || path.canonicalize().map_err(|_| refuse_repository(path))? != path
+        {
+            return Err(refuse_repository(path));
+        }
+        for (_, entry) in self.list()? {
+            let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
+            let recoveries =
+                git_engine::list_rebase_recoveries(source).map_err(|_| refuse_repository(path))?;
+            let recorded = recoveries.entries.iter().any(|recovery| {
+                matches!(recovery, RebaseRecoveryEntry::Available(state)
+                    if state.execution.pause.as_ref().is_some_and(|pause|
+                        Path::new(&pause.sequencer_path) == path))
+            });
+            if recorded {
+                return self
+                    .authorize_registered_repository(&entry.canonical)
+                    .map_err(|_| refuse_repository(path));
+            }
+        }
+        Err(refuse_repository(path))
+    }
+
+    fn authorize_repository(&self, path: &Path) -> shared_errors::Result<AuthorizedGrant> {
+        match self.authorize_registered_repository(path) {
+            Err(shared_errors::Error::RepositoryNotInSession { .. }) => {
+                self.authorize_retained_sequencer(path)
+            }
+            result => result,
         }
     }
 

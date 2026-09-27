@@ -2,9 +2,8 @@ use std::sync::Arc;
 
 use gitvane_core::provider_adapter::ReviewSubmission;
 use gitvane_core::review_drafts::{
-    apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
-    confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
-    plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl, resolve_review_draft_anchors,
+    compute_anchor_context_hash_in_repository, confirm_review_draft_submission_impl,
+    delete_draft_comment_impl, discard_review_draft_impl, reopen_unconfirmed_review_draft_impl,
     save_review_draft_impl, submit_review_draft_impl, ConnectedAccountIdentity,
     ReviewDraftProvider, ReviewProviderFuture,
 };
@@ -13,8 +12,8 @@ use providers::contract::time::SystemClock;
 use shared_errors::Error;
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
-    AnchorContextHashRequest, ReconcileReviewDraftAnchorsResponse, ReviewDraftDto,
-    SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+    AnchorContextHashRequest, ReviewDraftDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt,
+    SubmitReviewDraftRequest,
 };
 use tauri::State;
 
@@ -34,8 +33,8 @@ impl ReviewDraftProvider for ProviderService {
         &self,
         repository: ProviderRepository,
         number: u64,
-        base_oid: String,
         expected_head: String,
+        expected_base: String,
         verdict: ReviewVerdict,
         body: String,
         comments: Vec<DraftComment>,
@@ -45,8 +44,8 @@ impl ReviewDraftProvider for ProviderService {
             repository,
             ReviewSubmission {
                 number,
-                base_oid: Some(base_oid),
                 expected_head,
+                expected_base: Some(expected_base),
                 verdict,
                 body,
                 comments,
@@ -121,28 +120,6 @@ pub async fn submit_review_draft(
     submit_review_draft_impl(&store, provider.inner().as_ref(), &SystemClock, request)
         .await
         .map_err(review_draft_error)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn reconcile_review_draft_anchors(
-    store: State<'_, Arc<store::SqlStore>>,
-    review_draft_id: String,
-    repo_path: String,
-) -> Result<ReconcileReviewDraftAnchorsResponse, IpcError> {
-    let plan =
-        plan_review_draft_anchors(&store, review_draft_id).await.map_err(review_draft_error)?;
-    let requests = plan.stale_requests();
-    let base_oid = plan.base_oid.clone();
-    let head_oid = plan.head_oid.clone();
-    let workdir = repo_path.clone();
-    let resolutions = run_repository_operation(repo_path, GitOperationKind::Read, move || {
-        resolve_review_draft_anchors(workdir, base_oid, head_oid, requests)
-    })
-    .await?;
-    apply_review_draft_anchors(&store, plan, resolutions, &SystemClock)
-        .await
-        .map_err(IpcError::from)
 }
 
 // see NGG-342

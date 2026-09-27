@@ -8,7 +8,6 @@ const commands = vi.hoisted(() => ({
   createLocalPullRequest: vi.fn(),
   openLocalPullRequest: vi.fn(),
   listLocalPullRequests: vi.fn(),
-  advanceLocalPullRequest: vi.fn(),
   readLocalPullRequestDiff: vi.fn(),
 }))
 

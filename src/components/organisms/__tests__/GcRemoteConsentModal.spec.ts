@@ -185,24 +185,49 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.emitted('decline')).toBeUndefined()
   })
 
-  it('keeps the newly opened host when an earlier preparation finishes last', async () => {
-    let finishFirst: (value: unknown) => void = () => { throw new Error('missing first preparation') }
-    commands.prepareRemoteDeploymentConsent.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
+  it('discards a late prepare for a closed target before approving the newly opened target', async () => {
+    const targetB: RemoteDeploymentTarget = { ...TARGET, host: 'box-backup' }
+    const requestB: RemoteDeploymentConsentRequest = { ...REQUEST, host: targetB.host }
+    let resolveA!: (value: { status: 'ok'; data: RemoteDeploymentConsentRequest }) => void
+    let resolveB!: (value: { status: 'ok'; data: RemoteDeploymentConsentRequest }) => void
+    commands.prepareRemoteDeploymentConsent
+      .mockImplementationOnce(() => new Promise(resolve => { resolveA = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveB = resolve }))
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({
+      status: 'ok', data: { ...requestB, grantedAtUnixSeconds: 1_700_000_000 },
+    })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
     await nextTick()
-    const nextTarget = { ...TARGET, host: 'next-host' }
-    const nextRequest = { ...REQUEST, host: nextTarget.host }
-    commands.prepareRemoteDeploymentConsent.mockResolvedValueOnce({ status: 'ok', data: nextRequest })
-    await wrapper.setProps({ open: false })
-    await wrapper.setProps({ open: true, target: nextTarget })
+    await wrapper.setProps({ open: false, target: null })
+    await wrapper.setProps({ open: true, target: targetB })
+    resolveB({ status: 'ok', data: requestB })
     await flushPromises()
-    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(nextTarget.host)
-    finishFirst({ status: 'ok', data: REQUEST })
+    resolveA({ status: 'ok', data: REQUEST })
     await flushPromises()
-    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(nextTarget.host)
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(targetB.host)
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(targetB)
+    expect(wrapper.emitted('approve')).toHaveLength(1)
   })
 
-  it('does not approve after declining while a grant is pending', async () => {
+  it('keeps the latest prepare when the same target closes and reopens', async () => {
+    const latestRequest: RemoteDeploymentConsentRequest = { ...REQUEST, remoteStagingPath: '~/.gitvane-stage-new' }
+    let resolveFirst!: (value: { status: 'ok'; data: RemoteDeploymentConsentRequest }) => void
+    commands.prepareRemoteDeploymentConsent
+      .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ status: 'ok', data: latestRequest })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await nextTick()
+    await wrapper.setProps({ open: false, target: null })
+    await wrapper.setProps({ open: true, target: TARGET })
+    await flushPromises()
+    resolveFirst({ status: 'ok', data: REQUEST })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.staging-path"]').text()).toBe(latestRequest.remoteStagingPath)
+  })
+
+  it('does not approve a reopened target after declining while a grant is pending', async () => {
     let finishGrant: (value: unknown) => void = () => { throw new Error('missing grant') }
     commands.grantRemoteDeploymentConsent.mockImplementationOnce(() => new Promise((resolve) => { finishGrant = resolve }))
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
@@ -211,6 +236,9 @@ describe('GcRemoteConsentModal', () => {
     expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledOnce()
     await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
     await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(TARGET.host)
     finishGrant({ status: 'ok', data: { ...REQUEST, grantedAtUnixSeconds: 1_700_000_000 } })
     await flushPromises()
     expect(wrapper.emitted('decline')).toHaveLength(1)

@@ -93,12 +93,8 @@ const mockCommands = vi.hoisted(() => ({
   listIncompleteStackOperations: vi.fn(),
   listRecoverableStackOperations: vi.fn(),
   listStackRestorePoints: vi.fn(),
-  createStack: vi.fn(),
-  updateStack: vi.fn(),
-  deleteStack: vi.fn(),
   previewStackImport: vi.fn(),
   confirmStackImport: vi.fn(),
-  reconcileStack: vi.fn(),
   detectStackMerge: vi.fn(),
   reparentStackOntoMergedUpstream: vi.fn(),
   resetBranch: vi.fn(),
@@ -158,11 +154,7 @@ const MUTATING_COMMANDS = [
   mockCommands.abortStackRestack,
   mockCommands.restoreStackBackup,
   mockCommands.refreshStackRestoreCheckouts,
-  mockCommands.createStack,
-  mockCommands.updateStack,
-  mockCommands.deleteStack,
   mockCommands.confirmStackImport,
-  mockCommands.reconcileStack,
   mockCommands.reparentStackOntoMergedUpstream,
   mockCommands.resetBranch,
   mockCommands.pushBranch,
@@ -565,7 +557,6 @@ describe('useStacksStore', () => {
     expect(mockCommands.reparentStackOntoMergedUpstream).toHaveBeenCalledWith(
       repoPath, stack.id, probe.edge, probe.upstreamBranch, NODE_A_SHA, mergedDetectionFixture(),
     )
-    expect(mockCommands.updateStack).not.toHaveBeenCalled()
     expect(mutatingCalls()).toBe(1)
     expect(mockCommands.listStacksForRepository).toHaveBeenCalledTimes(1)
     const written = store.stateFor(repoPath).stacks.find((candidate) => candidate.id === stack.id) as Stack
@@ -591,7 +582,6 @@ describe('useStacksStore', () => {
 
     expect(await store.reparentOntoMergedUpstream(repoPath)).toBe(false)
 
-    expect(mockCommands.updateStack).not.toHaveBeenCalled()
     expect(store.stateFor(repoPath).upstreamMergeBanner).not.toBeNull()
     expect(store.stateFor(repoPath).upstreamMergeReparentedEdge).toBeNull()
     const error = store.stateFor(repoPath).upstreamMergeReparentError
@@ -613,7 +603,6 @@ describe('useStacksStore', () => {
     await store.checkUpstreamMerges(repoPath, tips)
 
     expect(await store.reparentOntoMergedUpstream(repoPath)).toBe(false)
-    expect(mockCommands.updateStack).not.toHaveBeenCalled()
     expect(store.stateFor(repoPath).upstreamMergeReparentError?.code).toBe('validation')
   })
 

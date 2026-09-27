@@ -1,5 +1,21 @@
-const EXPECTED_COMMAND_COUNT: usize = 253;
+const EXPECTED_COMMAND_COUNT: usize = 232;
 const COMMAND_SIGNATURE_PREFIX: &str = "async ";
+
+#[test]
+fn unused_ipc_regression_is_in_the_integration_target() {
+    let entrypoint = syn::parse_file(include_str!("ngg/main.rs"))
+        .expect("integration test entrypoint must parse");
+    let modules: Vec<_> = entrypoint
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Mod(module) => Some(module.ident.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(modules.len() >= 40, "integration test population changed");
+    assert!(modules.iter().any(|name| name == "unused_ipc_commands"));
+}
 
 #[test]
 fn registered_command_signatures_match_the_specta_export() {

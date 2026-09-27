@@ -1,12 +1,15 @@
 import { ref } from 'vue'
 
 import { worktreeError } from '@/composables/useWorktrees'
+import { remoteDeploymentConsentKey } from '@/constants/remoteDeploymentConsent'
 import { commands } from '@/types/generated/bindings'
 import type {
   IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 } from '@/types/generated/bindings'
 
 export function useRemoteDeploymentConsent() {
+  let prepareGeneration = 0
+  let activeTargetKey: string | null = null
   const preparing = ref(false)
   const request = ref<RemoteDeploymentConsentRequest | null>(null)
   const prepareError = ref<IpcError | null>(null)
@@ -21,25 +24,42 @@ export function useRemoteDeploymentConsent() {
 
   const revokingKey = ref<string | null>(null)
   const staleKey = ref<string | null>(null)
-  let prepareGeneration = 0
+
+  function targetKey(target: RemoteDeploymentTarget): string {
+    return JSON.stringify([target.schemaVersion, remoteDeploymentConsentKey(target)])
+  }
+
+  function invalidatePrepare(): void {
+    prepareGeneration += 1
+    activeTargetKey = null
+    preparing.value = false
+    prepareError.value = null
+    request.value = null
+  }
+
+  function matchesRequest(target: RemoteDeploymentTarget | null): boolean {
+    return target !== null && request.value !== null && activeTargetKey === targetKey(target)
+  }
 
   async function prepare(target: RemoteDeploymentTarget): Promise<RemoteDeploymentConsentRequest | null> {
     const generation = ++prepareGeneration
+    const key = targetKey(target)
+    activeTargetKey = key
     preparing.value = true
     prepareError.value = null
     request.value = null
     try {
       const result = await commands.prepareRemoteDeploymentConsent(target)
-      if (generation !== prepareGeneration) return null
+      if (generation !== prepareGeneration || activeTargetKey !== key) return null
       if (result.status === 'error') { prepareError.value = result.error; return null }
       request.value = result.data
       return result.data
     } catch (reason: unknown) {
-      if (generation !== prepareGeneration) return null
+      if (generation !== prepareGeneration || activeTargetKey !== key) return null
       prepareError.value = worktreeError(reason)
       return null
     } finally {
-      if (generation === prepareGeneration) preparing.value = false
+      if (generation === prepareGeneration && activeTargetKey === key) preparing.value = false
     }
   }
 
@@ -92,7 +112,7 @@ export function useRemoteDeploymentConsent() {
   }
 
   return {
-    preparing, request, prepareError, prepare,
+    preparing, request, prepareError, prepare, invalidatePrepare, matchesRequest,
     granting, grantError, grant,
     grants, unreadableCount, listing, listError, list,
     revokingKey, staleKey, revoke,

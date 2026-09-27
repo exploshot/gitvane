@@ -1,12 +1,11 @@
 use shared_errors::Error;
 use shared_types::{
-    CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalCommitOid,
-    LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRecord,
-    LocalPullRequestRevisionOid, LocalPullRequestState, LocalRepositoryIdentity,
-    LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment, LocalReviewThread,
-    LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
-    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
-    ResolveLocalReviewThreadRequest,
+    ListLocalReviewThreadsRequest, LocalCommitOid, LocalPullRequestId, LocalPullRequestProjection,
+    LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestState,
+    LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment,
+    LocalReviewThread, LocalReviewThreadListOutcome, LocalReviewThreadListing,
+    LocalReviewThreadMutation, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
+    ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
 };
 use tauri::Window;
 
@@ -163,28 +162,6 @@ pub fn mutation_outcome(
     }
 }
 
-fn create_local_review_thread_impl(
-    path: std::path::PathBuf,
-    request: CreateLocalReviewThreadRequest,
-    projection_store: &store::SqlStore,
-) -> Result<LocalReviewThreadMutationOutcome, Error> {
-    let (repo_path, identity) = repository_identity(&path)?;
-    let engine = git_engine::CreateLocalReviewThreadRequest {
-        id: git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?,
-        expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
-        thread_id: request.thread_id,
-        comment_id: request.comment_id,
-        author: author(request.author),
-        body: request.body,
-        created_at: request.created_at,
-        file_path: request.file_path,
-        side: request.side,
-        line: request.line,
-    };
-    let outcome = git_engine::create_local_review_thread(repo_path, &engine)?;
-    Ok(mutation_outcome(outcome, |value| publish(projection_store, identity, value)))
-}
-
 fn reply_local_review_thread_impl(
     path: std::path::PathBuf,
     request: ReplyLocalReviewThreadRequest,
@@ -243,21 +220,6 @@ fn list_local_review_threads_impl(
             Ok(LocalReviewThreadListOutcome::Refused { reason: review_thread_refusal(reason) })
         }
     }
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn create_local_review_thread(
-    request: CreateLocalReviewThreadRequest,
-    window: Window,
-) -> Result<LocalReviewThreadMutationOutcome, IpcError> {
-    let projection_store = store(&window)?;
-    let repo_path = request.repository_path.clone();
-    run_custom_repository_mutation(repo_path, move |path, checkpoint| {
-        checkpoint()?;
-        create_local_review_thread_impl(path, request, projection_store.as_ref())
-    })
-    .await
 }
 
 #[tauri::command]

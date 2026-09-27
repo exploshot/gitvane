@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -50,10 +51,17 @@ const GITLAB_CHANGES_UNSUPPORTED: &str =
     "This GitLab adapter does not support request-changes reviews.";
 const GITLAB_VERDICT_UNSUPPORTED: &str =
     "This GitLab adapter does not support that review verdict.";
+const GITLAB_EMPTY_REVIEW: &str = "A GitLab review needs a comment";
 const GITHUB_APPROVALS_UNSUPPORTED: &str = "GitHub approvals are not a separate capability";
 const FORK_SOURCE_UNAVAILABLE: &str = "Pull request source repository is unavailable";
 const FORK_SOURCE_PATH_UNAVAILABLE: &str = "Pull request source repository path is unavailable";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
+const GITLAB_REVIEW_PATH_MISSING: &str = "Review comment path is absent from the GitLab diff";
+const GITLAB_REVIEW_PATH_DUPLICATE: &str = "GitLab diff repeats a review comment path";
+const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a page";
+const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
+const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
+const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
@@ -557,8 +565,8 @@ pub fn review_permitted(kind: identity::ProviderKind, granted: Option<&[String]>
 
 pub struct ReviewSubmission {
     pub number: u64,
-    pub base_oid: Option<String>,
     pub expected_head: String,
+    pub expected_base: Option<String>,
     pub verdict: domain::ReviewVerdict,
     pub body: String,
     pub comments: Vec<domain::DraftComment>,
@@ -570,7 +578,8 @@ pub async fn submit_review(
     repository: &ProviderRepository,
     submission: ReviewSubmission,
 ) -> Result<ProviderReviewReceipt, Error> {
-    let ReviewSubmission { number, base_oid, expected_head, verdict, body, comments } = submission;
+    let ReviewSubmission { number, expected_head, expected_base, verdict, body, comments } =
+        submission;
     if !can_review {
         return Err(invalid(READ_ONLY_OAUTH));
     }
@@ -592,62 +601,67 @@ pub async fn submit_review(
                 .await?,
             |review| review.id,
         )),
-        Adapter::GitLab(adapter) => match verdict {
-            domain::ReviewVerdict::Commented => {
-                let has_comments = !comments.is_empty();
-                domain::ReviewDraft {
-                    body: body.clone(),
-                    verdict,
-                    commit_oid: Some(expected_head.clone()),
-                    comments: comments.clone(),
-                }
-                .validated()?;
-                let discussion_receipt = submit_gitlab_discussions(
-                    adapter,
-                    &repository,
-                    number,
-                    base_oid.as_deref(),
-                    &expected_head,
-                    comments,
-                )
-                .await?;
-                if !discussion_receipt.confirmed || body.is_empty() {
-                    return Ok(discussion_receipt);
-                }
-                let comment = adapter
-                    .submit_comment(&repository, number, &expected_head, &body)
-                    .await
-                    .map_err(|source| partial_review_error(source, has_comments))?;
-                Ok(receipt(comment, |comment| comment.id))
-            }
-            domain::ReviewVerdict::Approved => {
-                let has_comments = !comments.is_empty();
-                if !body.trim().is_empty() {
+        Adapter::GitLab(adapter) => {
+            match verdict {
+                domain::ReviewVerdict::Commented => {}
+                domain::ReviewVerdict::Approved if body.trim().is_empty() => {}
+                domain::ReviewVerdict::Approved => {
                     return Err(invalid(GITLAB_APPROVAL_BODY_UNSUPPORTED));
                 }
-                let discussion_receipt = submit_gitlab_discussions(
-                    adapter,
-                    &repository,
-                    number,
-                    base_oid.as_deref(),
-                    &expected_head,
-                    comments,
-                )
-                .await?;
-                if !discussion_receipt.confirmed {
-                    return Ok(discussion_receipt);
+                domain::ReviewVerdict::ChangesRequested => {
+                    return Err(invalid(GITLAB_CHANGES_UNSUPPORTED));
                 }
-                let approval = adapter
-                    .approve(&repository, number, &expected_head)
-                    .await
-                    .map_err(|source| partial_review_error(source, has_comments))?;
-                Ok(receipt(approval, |_| number.to_string()))
+                domain::ReviewVerdict::Pending | domain::ReviewVerdict::Dismissed => {
+                    return Err(invalid(GITLAB_VERDICT_UNSUPPORTED));
+                }
             }
-            domain::ReviewVerdict::ChangesRequested => Err(invalid(GITLAB_CHANGES_UNSUPPORTED)),
-            domain::ReviewVerdict::Pending | domain::ReviewVerdict::Dismissed => {
-                Err(invalid(GITLAB_VERDICT_UNSUPPORTED))
+            domain::ReviewDraft {
+                body: body.clone(),
+                verdict,
+                commit_oid: Some(expected_head.clone()),
+                comments: comments.clone(),
             }
-        },
+            .validated()?;
+            let has_comments = !comments.is_empty();
+            let discussion_receipt = submit_gitlab_discussions(
+                adapter,
+                &repository,
+                number,
+                expected_base.as_deref(),
+                &expected_head,
+                comments,
+            )
+            .await?;
+            if !discussion_receipt.confirmed {
+                return Ok(discussion_receipt);
+            }
+            match verdict {
+                domain::ReviewVerdict::Commented if body.is_empty() => {
+                    if has_comments {
+                        Ok(discussion_receipt)
+                    } else {
+                        Err(invalid(GITLAB_EMPTY_REVIEW))
+                    }
+                }
+                domain::ReviewVerdict::Commented => {
+                    let comment = adapter
+                        .submit_comment(&repository, number, &expected_head, &body)
+                        .await
+                        .map_err(|source| partial_review_error(source, has_comments))?;
+                    Ok(receipt(comment, |comment| comment.id))
+                }
+                domain::ReviewVerdict::Approved => {
+                    let approval = adapter
+                        .approve(&repository, number, &expected_head)
+                        .await
+                        .map_err(|source| partial_review_error(source, has_comments))?;
+                    Ok(receipt(approval, |_| number.to_string()))
+                }
+                domain::ReviewVerdict::ChangesRequested
+                | domain::ReviewVerdict::Pending
+                | domain::ReviewVerdict::Dismissed => Err(invalid(GITLAB_VERDICT_UNSUPPORTED)),
+            }
+        }
     }
 }
 
@@ -655,7 +669,7 @@ async fn submit_gitlab_discussions(
     adapter: &GitlabAdapter,
     repository: &identity::RepositoryIdentity,
     number: u64,
-    base_oid: Option<&str>,
+    expected_base: Option<&str>,
     expected_head: &str,
     comments: Vec<domain::DraftComment>,
 ) -> Result<ProviderReviewReceipt, Error> {
@@ -666,27 +680,44 @@ async fn submit_gitlab_discussions(
             detail: CONFIRMED_REVIEW_DETAIL.to_owned(),
         });
     }
-    let base_oid = base_oid.ok_or_else(|| invalid("review diff base is missing"))?;
-    let version = adapter.review_diff_version(repository, number, base_oid, expected_head).await?;
-    let mut files = Vec::new();
+    let expected_base = expected_base.ok_or_else(|| invalid(GITLAB_REVIEW_BASE_MISSING))?;
+    let version =
+        adapter.review_diff_version(repository, number, expected_head, expected_base).await?;
+    let wanted: HashSet<&str> = comments.iter().map(|comment| comment.path.as_str()).collect();
+    let mut paths = HashMap::with_capacity(wanted.len());
     let mut cursor = PageCursor::First;
-    loop {
+    let mut visited = HashSet::new();
+    let mut complete = false;
+    for _ in 0..MAX_GITLAB_REVIEW_FILE_PAGES {
         let page = adapter.changed_files(repository, number, cursor).await?;
-        let next_cursor = page.cursor();
-        files.extend(page.items);
-        match next_cursor {
-            Some(next) => cursor = next,
-            None => break,
+        for file in page.items {
+            if wanted.contains(file.path.as_str())
+                && paths.insert(file.path, file.previous_path).is_some()
+            {
+                return Err(invalid(GITLAB_REVIEW_PATH_DUPLICATE));
+            }
         }
+        match page.next {
+            Some(next) if visited.insert(next.to_string()) => cursor = PageCursor::Next(next),
+            Some(_) => return Err(invalid(GITLAB_REVIEW_PAGE_REPEATED)),
+            None => {
+                complete = true;
+                break;
+            }
+        }
+    }
+    if !complete {
+        return Err(invalid(GITLAB_REVIEW_PAGE_LIMIT));
+    }
+    if paths.len() != wanted.len() {
+        return Err(invalid(GITLAB_REVIEW_PATH_MISSING));
     }
     let mut last_receipt = None;
     for comment in comments {
-        let previous_path = files
-            .iter()
-            .find(|file| file.path == comment.path)
-            .and_then(|file| file.previous_path.as_deref());
+        let previous_path =
+            paths.get(&comment.path).ok_or_else(|| invalid(GITLAB_REVIEW_PATH_MISSING))?;
         let discussion = adapter
-            .submit_discussion(repository, number, &version, comment, previous_path)
+            .submit_discussion(repository, number, &version, comment, previous_path.as_deref())
             .await
             .map_err(|source| partial_review_error(source, last_receipt.is_some()))?;
         let discussion_receipt = receipt(discussion, |thread| thread.id);
@@ -695,7 +726,7 @@ async fn submit_gitlab_discussions(
         }
         last_receipt = Some(discussion_receipt);
     }
-    last_receipt.ok_or_else(|| invalid("review has no discussions"))
+    last_receipt.ok_or_else(|| invalid(GITLAB_EMPTY_REVIEW))
 }
 
 fn partial_review_error(source: Error, prior_write_confirmed: bool) -> Error {

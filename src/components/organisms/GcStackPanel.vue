@@ -20,6 +20,7 @@ import {
   STACK_ABORTABLE_OPERATION_STATES,
   STACK_ANCHOR_VERDICT_EXPLAINERS,
   STACK_COPY,
+  STACK_LIST_LABEL,
   STACK_OPERATION_STATE_LABELS,
   STACK_OPERATION_STATE_TONES,
   STACK_RESTORE_POINT_CHECKOUT_STALE,
@@ -355,7 +356,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
             data-stack-empty
           />
           <template v-else>
-            <nav aria-label="Stacks" data-ui="stacks.list" class="flex flex-col gap-gc-4">
+            <nav :aria-label="STACK_LIST_LABEL" data-ui="stacks.list" class="flex flex-col gap-gc-4">
               <button
                 v-for="candidate in state.stacks" :key="candidate.id" type="button"
                 :data-stack-id="candidate.id" :aria-pressed="candidate.id === stack?.id"

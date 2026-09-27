@@ -53,6 +53,29 @@ function luminance(color: string): number {
 }
 
 describe('constellation graphics', () => {
+  it('contains overflowing stack rows in a shrinking scroll region between fixed rail controls', () => {
+    const styles = componentStyles()
+    const rail = declarations(styles, '.review-rail')
+    const stacks = declarations(styles, '.review-rail-stacks')
+    const density = declarations(styles, '.review-rail-density')
+    expect(required(rail, 'min-height')).toBe('0')
+    expect(required(rail, 'flex-direction')).toBe('column')
+    expect(required(stacks, 'min-height')).toBe('0')
+    expect(required(stacks, 'flex')).toBe('1 1 auto')
+    expect(required(stacks, 'overflow-y')).toBe('auto')
+    expect(required(stacks, 'align-content')).toBe('start')
+    expect(required(density, 'flex')).toBe('none')
+  })
+
+  it('reserves a non-shrinking opaque minimap slot below the scrollable stack list', () => {
+    const styles = componentStyles()
+    const tokens = declarations(parseCss(readFileSync(resolve(TOKENS_PATH), 'utf8')), ':root')
+    const minimap = declarations(styles, '.review-canvas-minimap-slot')
+    expect(required(minimap, 'flex')).toBe('none')
+    expect(required(minimap, 'margin-top')).toBe('auto')
+    expect(resolveColor(required(minimap, 'background'), tokens)).toMatch(/^#[0-9a-f]{6}$/i)
+  })
+
   it('keeps idle tree connectors at 3:1 contrast against the canvas and distinct from the active path', () => {
     const tokens = declarations(parseCss(readFileSync(resolve(TOKENS_PATH), 'utf8')), ':root')
     const styles = componentStyles()

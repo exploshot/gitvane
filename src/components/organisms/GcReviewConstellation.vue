@@ -776,6 +776,7 @@ defineExpose({
       :aria-label="copy.toolbar"
     >
       <GcReviewDensityControl
+        class="review-rail-density"
         :density="density"
         :shown="view.visibleCount.value"
         :folded="view.foldedCount.value"
@@ -1116,7 +1117,13 @@ defineExpose({
   padding: var(--gc-size-8);
   overflow-y: auto;
 }
-.review-rail-stacks { min-height: 0; }
+.review-rail-density { flex: none; }
+.review-rail-stacks {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  align-content: start;
+}
 .review-canvas {
   position: relative;
   min-width: 0;
@@ -1165,7 +1172,12 @@ defineExpose({
 }
 .review-canvas-zoom button:hover { background: var(--gc-elev2); color: var(--gc-tx); }
 .review-canvas-zoom button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
-.review-canvas-minimap-slot { align-self: center; flex: none; margin-top: auto; }
+.review-canvas-minimap-slot {
+  align-self: center;
+  flex: none;
+  margin-top: auto;
+  background: var(--gc-panel);
+}
 .review-constellation-error {
   display: flex;
   align-items: center;

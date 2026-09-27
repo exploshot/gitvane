@@ -87,7 +87,7 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         let mut response = self.http.get(ReleaseHttpRequest { ecosystem, url, headers }).await?;
         if response.status == StatusCode::TOO_MANY_REQUESTS {
             let (retry_after_seconds, delay) =
-                release_retry_delay_seconds(ecosystem, &response.headers);
+                release_retry_delay_seconds(ecosystem, &response.headers)?;
             *next = Some(Instant::now() + Duration::from_secs(delay));
             return Err(rejected(DependencyInsightsRejection::ReleaseRateLimited {
                 ecosystem: ecosystem.name().to_owned(),
@@ -255,16 +255,13 @@ fn retry_after(ecosystem: Ecosystem, headers: &HeaderMap) -> Result<Option<u64>>
 pub fn release_retry_delay_seconds(
     ecosystem: Ecosystem,
     headers: &HeaderMap,
-) -> (Option<u64>, u64) {
-    let retry_after_seconds = match retry_after(ecosystem, headers) {
-        Ok(seconds) => seconds,
-        Err(_) => None,
-    };
-    let seconds = match retry_after_seconds {
-        Some(seconds) => seconds,
-        None => FALLBACK_RETRY_DELAY_SECONDS,
-    };
-    (retry_after_seconds, seconds.clamp(RELEASE_REQUEST_INTERVAL_SECONDS, MAX_RETRY_DELAY_SECONDS))
+) -> Result<(Option<u64>, u64)> {
+    let retry_after_seconds = retry_after(ecosystem, headers)?;
+    let seconds = retry_after_seconds.map_or(FALLBACK_RETRY_DELAY_SECONDS, std::convert::identity);
+    Ok((
+        retry_after_seconds,
+        seconds.clamp(RELEASE_REQUEST_INTERVAL_SECONDS, MAX_RETRY_DELAY_SECONDS),
+    ))
 }
 
 fn failed(ecosystem: Ecosystem, detail: &str) -> shared_errors::Error {

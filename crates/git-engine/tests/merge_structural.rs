@@ -100,8 +100,14 @@ fn failed_merge_hook_preserves_stderr_after_oversized_stdout() {
         .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let error = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None)
-        .expect_err("hook refuses merge commit");
+    let error = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("hook refuses merge commit");
     match error {
         shared_errors::Error::Git { detail, .. } => {
             assert!(detail.contains(MERGE_HOOK_STDOUT), "{detail}");

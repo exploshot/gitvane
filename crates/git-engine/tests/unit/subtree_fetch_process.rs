@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use git2::Repository;
 
 use super::{
-    fetch, run, transport_settings, FETCH_REF, PRIVATE_CONFIG_MODE, STDERR_LIMIT, TRANSPORT_CONFIG,
+    fetch, run, transport_settings, FetchOptions, FETCH_REF, PRIVATE_CONFIG_MODE, STDERR_LIMIT,
+    TRANSPORT_CONFIG,
 };
 
 const OPERATION: &str = "subtree_fetch_test";
@@ -266,10 +267,12 @@ fn sensitive_transport_settings_reach_git_without_entering_process_arguments() {
         "vendor/source",
         &script,
         repository.path(),
-        "http://127.0.0.1/repo",
-        "main",
-        BUDGET,
-        &transport,
+        FetchOptions {
+            url: "http://127.0.0.1/repo",
+            git_ref: "main",
+            budget: BUDGET,
+            transport: &transport,
+        },
     )
     .unwrap();
     let mode =
@@ -292,10 +295,12 @@ fn deadline_closes_descendant_held_stderr_and_stops_descendant_work() {
         "vendor/source",
         &script,
         directory.path(),
-        "http://127.0.0.1/repo",
-        "main",
-        BUDGET,
-        &[],
+        FetchOptions {
+            url: "http://127.0.0.1/repo",
+            git_ref: "main",
+            budget: BUDGET,
+            transport: &[],
+        },
     )
     .unwrap_err();
     assert!(matches!(error, shared_errors::Error::Validation { .. }), "{error:?}");
@@ -318,10 +323,12 @@ fn stderr_capture_is_bounded_and_failure_has_no_leftover_private_ref() {
         "vendor/source",
         &script,
         repo.path(),
-        "http://127.0.0.1/repo",
-        "main",
-        Duration::from_secs(5),
-        &[],
+        FetchOptions {
+            url: "http://127.0.0.1/repo",
+            git_ref: "main",
+            budget: Duration::from_secs(5),
+            transport: &[],
+        },
     )
     .unwrap_err();
     assert!(matches!(&error, shared_errors::Error::Git { detail, .. }

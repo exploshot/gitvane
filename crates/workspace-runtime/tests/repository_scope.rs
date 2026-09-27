@@ -55,7 +55,13 @@ fn conflicted_rebase(path: &Path) -> std::path::PathBuf {
             .unwrap();
     assert_eq!(plan.steps.len(), REPLAY_STEP_COUNT);
     plan.steps[0].action = RebaseAction::Drop;
-    match git_engine::execute_rebase_plan(path.to_str().unwrap(), plan).unwrap_err() {
+    match git_engine::execute_rebase_plan(
+        path.to_str().unwrap(),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err()
+    {
         Error::RebaseConflict { sequencer_path, .. } => sequencer_path,
         error => panic!("expected rebase conflict, got {error:?}"),
     }

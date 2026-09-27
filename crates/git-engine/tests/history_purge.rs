@@ -1257,7 +1257,7 @@ fn purge_gitignore_append_keeps_writes_to_existing_inode() {
         add_to_gitignore: true,
     };
 
-    purge_history(path, &request).unwrap();
+    purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     collaborator.write_all(b"collaborator-rule\n").unwrap();
     collaborator.sync_all().unwrap();
 
@@ -1288,7 +1288,7 @@ fn purge_refuses_gitignore_symlink_before_changing_refs() {
         add_to_gitignore: true,
     };
 
-    let result = purge_history(path, &request);
+    let result = purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited);
 
     assert!(matches!(result, Err(Error::Validation { .. })));
     assert_eq!(fs::read(target).unwrap(), b"external\n");

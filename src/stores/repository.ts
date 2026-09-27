@@ -178,7 +178,7 @@ export interface RepositoryTabSlice {
 }
 
 function retirePendingWorktreeReload(tab: RepositoryTabSlice): void {
-  if (tab.state.worktreeLoadState !== 'loading') return
+  if (tab.state.worktreeLoadState !== 'loading' && tab.state.worktreeLoadState !== 'error') return
   ++tab.handles.worktreeGeneration
   tab.state.worktreeLoadState = tab.state.worktreeRows.length > 0 ? 'ready' : 'idle'
 }
@@ -989,13 +989,13 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return
         if (result.status === 'error') {
           live.state.worktreeError = result.error
-          live.state.worktreeRows = []
+          if (!live.state.worktreeMutationPending) live.state.worktreeRows = []
           live.state.worktreeLoadState = 'error'
           return
         }
         if (!isWorktreeList(result.data)) {
           live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
-          live.state.worktreeRows = []
+          if (!live.state.worktreeMutationPending) live.state.worktreeRows = []
           live.state.worktreeLoadState = 'error'
           return
         }

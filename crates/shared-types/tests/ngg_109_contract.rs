@@ -351,7 +351,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             worktree_removed: Some("/tmp/worktree".into()),
             skipped_reason: None,
         },
-        ["branchDeleted", "worktreeRemoved"]
+        ["branchDeleted", "skippedReason", "worktreeRemoved"]
     );
     check!(
         PushRefspecRequest,

@@ -212,7 +212,14 @@ pub(super) fn effective_fetch_url(
     remote_name: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
-    let urls = configured_urls(repo_path, remote_name, false, environment)?;
+    let urls = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        let mut command = git(repo_path, false, &SshTransport::UserConfig, environment)?;
+        command.arg(LS_REMOTE).arg(GET_URL).arg(ARGUMENT_END).arg(remote_name);
+        let output = run(&mut command, LS_REMOTE, &|| false, None, false, None)?;
+        parse_urls(output.stdout)?
+    } else {
+        configured_urls(repo_path, remote_name, false, environment)?
+    };
     urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
 }
 
@@ -241,11 +248,15 @@ fn configured_urls(
     }
     command.arg(ARGUMENT_END).arg(remote_name);
     let output = run(&mut command, REMOTE, &|| false, None, false, None)?;
-    let urls = String::from_utf8(output.stdout)
-        .map_err(|_| Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })?;
-    if push && urls.lines().all(str::is_empty) {
+    if push && output.stdout.iter().all(|byte| *byte == b'\n') {
         return configured_urls(repo_path, remote_name, false, environment);
     }
+    parse_urls(output.stdout)
+}
+
+fn parse_urls(stdout: Vec<u8>) -> Result<Vec<String>, Error> {
+    let urls = String::from_utf8(stdout)
+        .map_err(|_| Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })?;
     if !urls.ends_with(REMOTE_URL_LINE_END) {
         return Err(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID });
     }

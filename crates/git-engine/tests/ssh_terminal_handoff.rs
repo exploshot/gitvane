@@ -32,6 +32,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TIMEOUT: Duration = Duration::from_secs(5);
 const CHILD_EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const PTY_READ_BYTES: usize = 4096;
 const INPUT: &[u8] = b"passphrase\n";
 const FETCH_REFSPEC: &str = "+refs/heads/main:refs/remotes/origin/main";
 const TEST_REMOTE: &str = "git@example.test:repository.git";
@@ -183,16 +184,12 @@ fn git_child(root: &Path) {
     unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
     let mut grandchild = child_command("ssh", root).spawn().unwrap();
     std::fs::write(root.join("grandchild-pid"), grandchild.id().to_string()).unwrap();
+    let pid = Pid::from_raw(grandchild.id() as i32).unwrap();
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     let deadline = Instant::now() + TIMEOUT;
     loop {
-        let mut status = 0;
-        let result = unsafe {
-            libc::waitpid(grandchild.id() as i32, &mut status, libc::WUNTRACED | libc::WNOHANG)
-        };
-        assert!(result >= 0);
-        if result == grandchild.id() as i32 {
-            assert!(libc::WIFSTOPPED(status));
-            assert_eq!(libc::WSTOPSIG(status), libc::SIGTTIN);
+        let status = waitid(WaitId::Pid(pid), options).unwrap();
+        if status.as_ref().and_then(|status| status.stopping_signal()) == Some(libc::SIGTTIN) {
             break;
         }
         assert!(Instant::now() < deadline, "SSH grandchild did not stop on the tty");
@@ -461,6 +458,19 @@ fn drive_late_terminal_session(root: &Path) {
     assert_eq!(unsafe { libc::tcgetpgrp(terminal.as_raw_fd()) }, own_group);
 }
 
+fn drain_pty_output(terminal: &mut File, output: &mut Vec<u8>) {
+    let mut buffer = [0; PTY_READ_BYTES];
+    loop {
+        match terminal.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(bytes) => output.extend_from_slice(&buffer[..bytes]),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return,
+            Err(error) if error.raw_os_error() == Some(libc::EIO) => return,
+            Err(error) => panic!("PTY output unreadable: {error}"),
+        }
+    }
+}
+
 fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) {
     let mut master = -1;
     let mut slave = -1;
@@ -494,14 +504,27 @@ fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) 
     }
     let mut session = command.spawn().unwrap();
     let mut terminal = unsafe { File::from_raw_fd(master) };
+    let flags = unsafe { libc::fcntl(terminal.as_raw_fd(), libc::F_GETFL) };
+    assert_ne!(flags, -1);
+    assert_ne!(
+        unsafe { libc::fcntl(terminal.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) },
+        -1
+    );
     wait_for_file(&root.join(ready));
     if let Some(input) = input {
         terminal.write_all(input).unwrap();
     }
+    let mut output = Vec::new();
     let deadline = Instant::now() + TIMEOUT;
     loop {
+        drain_pty_output(&mut terminal, &mut output);
         if let Some(status) = session.try_wait().unwrap() {
-            assert!(status.success(), "session child failed: {status}");
+            drain_pty_output(&mut terminal, &mut output);
+            assert!(
+                status.success(),
+                "session child failed: {status}; PTY output: {}",
+                String::from_utf8_lossy(&output)
+            );
             break;
         }
         if Instant::now() >= deadline {

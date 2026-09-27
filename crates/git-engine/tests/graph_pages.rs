@@ -5326,16 +5326,15 @@ fn additional_root_does_not_change_a_merge_parents_first_match() {
     fixture.tip("refs/heads/side", side_tip);
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let mut page = streamed_page(
+    let page = streamed_page(
         &store,
         &fixture,
         &[main_tip.to_string(), side_tip.to_string()],
         &filter,
         true,
         None,
-        2 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+        2,
     );
-    page.nodes.retain(|node| node.sha == main_tip.to_string() || node.sha == side_tip.to_string());
     assert_eq!(page.nodes.len(), 2);
     let output = Command::new("git")
         .args([
@@ -5398,16 +5397,15 @@ fn matching_root_still_delays_another_merges_filtered_parent() {
     fixture.tip("refs/heads/side", side_tip);
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let mut page = streamed_page(
+    let page = streamed_page(
         &store,
         &fixture,
         &[main_tip.to_string(), side_tip.to_string()],
         &filter,
         true,
         None,
-        2 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+        2,
     );
-    page.nodes.retain(|node| node.sha == main_tip.to_string() || node.sha == side_tip.to_string());
     assert_eq!(page.nodes.len(), 2);
     let output = Command::new("git")
         .args([
@@ -5473,16 +5471,15 @@ fn disjoint_root_does_not_choose_another_merges_filtered_parent() {
     fixture.tip("refs/heads/side", side_tip);
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let mut page = streamed_page(
+    let page = streamed_page(
         &store,
         &fixture,
         &[main_tip.to_string(), side_tip.to_string()],
         &filter,
         true,
         None,
-        2 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+        2,
     );
-    page.nodes.retain(|node| node.sha == main_tip.to_string() || node.sha == side_tip.to_string());
     assert_eq!(page.nodes.len(), 2);
     let mut expected_page = page.clone();
     for (tip, parent) in [(main_tip, merge), (side_tip, other_merge)] {
@@ -5685,16 +5682,15 @@ fn ambiguous_filtered_parents_reuse_shared_unmatched_ancestry() {
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
     let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
     let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
-    let mut page = streamed_page(
+    let page = streamed_page(
         &store,
         &fixture,
         &positive,
         &filter,
         true,
         None,
-        CONVERGED_FILTERED_PARENTS as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+        CONVERGED_FILTERED_PARENTS as u32,
     );
-    page.nodes.retain(|node| positive.contains(&node.sha));
     assert_eq!(page.nodes.len(), CONVERGED_FILTERED_PARENTS);
     let mut expected_page = page.clone();
     for (tip, merge) in tips.iter().zip(&merges) {

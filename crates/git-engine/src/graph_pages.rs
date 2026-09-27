@@ -1262,8 +1262,16 @@ fn first_matching_merged_parents(
             return Err(error);
         }
     };
-    let selected =
-        read_matching_graph_parents(&mut matching, &mut ancestry, roots, deadline, selection_steps);
+    let selected = read_matching_graph_parents(
+        repo,
+        filter,
+        environment,
+        &mut matching,
+        &mut ancestry,
+        roots,
+        deadline,
+        selection_steps,
+    );
     match selected {
         Ok((mut selected, uncertain, shared, matching_done, ancestry_done)) => {
             let matching_result = if matching_done { matching.finish() } else { matching.stop() };
@@ -1329,6 +1337,9 @@ fn exact_graph_parent(
 }
 
 fn read_matching_graph_parents(
+    repo: &Repository,
+    filter: &LogFilter,
+    environment: crate::GitEnvironmentPolicy,
     matching: &mut GitLogStream,
     ancestry: &mut GitLogStream,
     roots: &[Oid],
@@ -1347,16 +1358,6 @@ fn read_matching_graph_parents(
     let mut matching_order = HashMap::new();
     let mut matching_line = Vec::new();
     let mut ancestry_line = Vec::new();
-    let mut next_match = if matching.read_line_before(&mut matching_line, deadline)? {
-        Some(parse_walk_record(&matching_line)?.0)
-    } else {
-        None
-    };
-    if next_match.is_none() {
-        let selected = roots.iter().copied().map(|root| (root, None)).collect();
-        return Ok((selected, Vec::new(), HashMap::new(), true, false));
-    }
-    let mut advance_match = false;
     let mut ancestry_done = false;
     for root in roots {
         let mut stack = vec![(*root, None)];
@@ -1365,30 +1366,37 @@ fn read_matching_graph_parents(
                 continue;
             }
             while !records.contains_key(&oid) && !ancestry_done {
-                if !ancestry.read_line_before(&mut ancestry_line, deadline)? {
-                    ancestry_done = true;
+                let mut batch = Vec::new();
+                for _ in 0..MAX_GRAPH_PARENT_LOOKAHEAD {
+                    if !ancestry.read_line_before(&mut ancestry_line, deadline)? {
+                        ancestry_done = true;
+                        break;
+                    }
+                    batch.push(parse_walk_record(&ancestry_line)?);
+                }
+                if batch.is_empty() {
                     break;
                 }
-                if advance_match {
-                    next_match = if matching.read_line_before(&mut matching_line, deadline)? {
-                        Some(parse_walk_record(&matching_line)?.0)
-                    } else {
-                        None
-                    };
-                    advance_match = false;
-                }
-                let (record_oid, record_time, parents) = parse_walk_record(&ancestry_line)?;
-                let matched = next_match == Some(record_oid);
-                if matched {
+                let candidates = batch.iter().map(|(oid, _, _)| *oid).collect::<HashSet<_>>();
+                let matches =
+                    graph_matching_oids(repo, &candidates, filter, deadline, environment)?;
+                while !matches.iter().all(|matched| matching_order.contains_key(matched)) {
+                    if !matching.read_line_before(&mut matching_line, deadline)? {
+                        return Err(invalid(
+                            "filtered graph match is absent from the match stream",
+                        ));
+                    }
+                    let match_oid = parse_walk_record(&matching_line)?.0;
                     let order = matching_order.len();
-                    if matching_order.insert(record_oid, order).is_some() {
+                    if matching_order.insert(match_oid, order).is_some() {
                         return Err(invalid("filtered graph match appears more than once"));
                     }
-                    advance_match = true;
                 }
-                records.insert(record_oid, (parents, matched));
-                record_times.insert(record_oid, record_time);
-                record_order.push(record_oid);
+                for (record_oid, record_time, parents) in batch {
+                    records.insert(record_oid, (parents, matches.contains(&record_oid)));
+                    record_times.insert(record_oid, record_time);
+                    record_order.push(record_oid);
+                }
             }
             let Some((parents, matched)) = records.get(&oid) else {
                 resolved.insert(oid, None);
@@ -1464,17 +1472,8 @@ fn read_matching_graph_parents(
         }
         selected.insert(*root, resolved.get(root).copied().flatten());
     }
-    if ancestry_done && next_match.is_some() {
-        return Err(invalid("filtered graph parent is absent from ancestry"));
-    }
     if !roots.iter().any(|root| uncertain.contains(root)) {
-        return Ok((
-            selected,
-            Vec::new(),
-            HashMap::new(),
-            next_match.is_none() && !advance_match,
-            ancestry_done,
-        ));
+        return Ok((selected, Vec::new(), HashMap::new(), false, ancestry_done));
     }
     let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
     for (index, oid) in record_order.iter().rev().enumerate() {
@@ -1665,7 +1664,7 @@ fn read_matching_graph_parents(
         deadline,
         selection_steps,
     )?;
-    Ok((selected, uncertain_roots, shared, next_match.is_none() && !advance_match, ancestry_done))
+    Ok((selected, uncertain_roots, shared, false, ancestry_done))
 }
 
 fn first_shared_graph_parents(

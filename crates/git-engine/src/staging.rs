@@ -1,6 +1,6 @@
 use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
-use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -146,17 +146,23 @@ pub fn unstage_paths_with_retry(
             let tree = commit.tree().map_err(|err| staging_err("head_tree", err))?;
             original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
         }
+        let mut matching_paths = BTreeSet::new();
         for path in paths {
             validated_index_entry_path(&repo, path)?;
             let relative = crate::validation::validated_path(path)?;
-            if original.get_path(&relative, 0).is_none()
-                && !INDEX_STAGES.iter().any(|stage| index.get_path(&relative, *stage).is_some())
-            {
+            let mut matched = false;
+            for entry in original.iter().chain(index.iter()) {
+                let candidate = Path::new(OsStr::from_bytes(&entry.path));
+                if candidate == relative.as_path() || candidate.starts_with(&relative) {
+                    matching_paths.insert(candidate.to_path_buf());
+                    matched = true;
+                }
+            }
+            if !matched {
                 return Err(Error::StagePathspecUnmatched { path: path.clone() });
             }
         }
-        for path in paths {
-            let relative = crate::validation::validated_path(path)?;
+        for relative in matching_paths {
             let original_entry = original.get_path(&relative, 0);
             match original_entry {
                 Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,

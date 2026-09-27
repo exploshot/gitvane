@@ -1,5 +1,6 @@
 use git2::{build::CheckoutBuilder, Index, Repository, RepositoryState};
 use git_engine::{get_merge_conflicts, start_merge, MergeStatus};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const PATH: &str = "sample.rs";
@@ -7,6 +8,7 @@ const BRANCH: &str = "theirs";
 const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const CORPUS: &str = "tests/fixtures/stack_restack_source";
 const OVERSIZED_PADDING_BYTES: usize = 2 * 1024 * 1024;
+const MERGE_HOOK_STDOUT: &str = "pre-merge-commit stdout failure reason";
 
 fn refreshed_index(repo: &Repository) -> Index {
     let mut index = repo.index().unwrap();
@@ -67,6 +69,37 @@ fn scenario_contents_at(
     repo.config().unwrap().set_bool(ENABLEMENT_KEY, enabled).unwrap();
     drop(base);
     (temp, repo)
+}
+
+#[test]
+fn failed_merge_hook_reports_stdout_detail() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    repo.config().unwrap().set_str("user.name", "Merge Fixture").unwrap();
+    repo.config().unwrap().set_str("user.email", "merge@example.invalid").unwrap();
+    commit_file_at(&repo, "base.txt", "base\n");
+    let original_head = repo.head().unwrap().name().unwrap().to_owned();
+    let base = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.branch(BRANCH, &base, false).unwrap();
+    commit_file_at(&repo, "ours.txt", "ours\n");
+    repo.set_head(&format!("refs/heads/{BRANCH}")).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    commit_file_at(&repo, "theirs.txt", "theirs\n");
+    repo.set_head(&original_head).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let hook = repo.path().join("hooks/pre-merge-commit");
+    std::fs::write(&hook, format!("#!/bin/sh\nprintf '%s\\n' '{MERGE_HOOK_STDOUT}'\nexit 1\n"))
+        .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let error = start_merge(directory.path().to_str().unwrap(), BRANCH, false, None)
+        .expect_err("hook refuses merge commit");
+    match error {
+        shared_errors::Error::Git { detail, .. } => {
+            assert!(detail.contains(MERGE_HOOK_STDOUT), "{detail}");
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
 }
 
 #[test]

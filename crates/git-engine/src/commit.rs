@@ -169,8 +169,12 @@ fn write_commit(
         .output()
         .map_err(|error| commit_error(&error.to_string()))?;
     if !output.status.success() {
-        let detail: String =
-            String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
+        let detail = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        let detail: String = detail.trim().chars().take(MAX_ERROR_CHARS).collect();
         return Err(commit_error(if detail.is_empty() { COMMIT_FAILED } else { &detail }));
     }
     let head = repo.head().map_err(|error| git_err("repo_head", error))?;

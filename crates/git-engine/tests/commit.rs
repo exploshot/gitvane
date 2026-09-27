@@ -27,6 +27,7 @@ const FIRST_PARENT: usize = 0;
 const HOOK_OUTPUT_CHILD_ENV: &str = "GITVANE_HOOK_OUTPUT_CHILD";
 const HOOK_STDOUT: &str = "hook stdout marker";
 const HOOK_STDERR: &str = "hook stderr marker";
+const HOOK_FAILURE_STDOUT: &str = "pre-commit stdout failure reason";
 
 fn request() -> CommitRequest {
     CommitRequest {
@@ -144,6 +145,24 @@ fn hook_output_child() {
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     stage(repo, LOCAL_CONTENT);
     create_commit(repo_path(repo), &request()).unwrap();
+}
+
+#[test]
+fn failed_commit_hook_reports_stdout_detail() {
+    let fixture = BareRemoteFixture::new("commit-hook-stdout-failure");
+    let repo = &fixture.local;
+    let hook = repo.path().join("hooks/pre-commit");
+    std::fs::write(&hook, format!("#!/bin/sh\nprintf '%s\\n' '{HOOK_FAILURE_STDOUT}'\nexit 1\n"))
+        .expect("hook writable");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
+        .expect("hook executable");
+    stage(repo, LOCAL_CONTENT);
+
+    let error = create_commit(repo_path(repo), &request()).expect_err("hook refuses commit");
+    match error {
+        Error::Commit { detail } => assert!(detail.contains(HOOK_FAILURE_STDOUT), "{detail}"),
+        other => panic!("unexpected error: {other:?}"),
+    }
 }
 
 #[test]

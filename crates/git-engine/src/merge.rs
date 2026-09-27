@@ -285,7 +285,11 @@ fn process_error(detail: String) -> Error {
 }
 
 fn output_error(output: &Output) -> Error {
-    let detail = String::from_utf8_lossy(&output.stderr);
-    let bounded = detail.chars().take(MAX_ERROR_CHARS).collect();
+    let detail = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout).trim(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    let bounded = detail.trim().chars().take(MAX_ERROR_CHARS).collect();
     process_error(bounded)
 }

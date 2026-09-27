@@ -357,6 +357,45 @@ fn malformed_legacy_rows_abort_before_any_sql_state_is_written() {
 }
 
 #[test]
+fn legacy_import_stops_before_reading_later_rows_after_sql_conflict() {
+    const ROWS_BEYOND_RENDEZVOUS: usize = 16;
+    let root = tempfile::tempdir().unwrap();
+    let (database, path) = legacy_database(root.path(), false);
+    let write = database.begin_write().unwrap();
+    {
+        let mut table = write.open_table(store::ACCOUNT_REGISTRY_TABLE).unwrap();
+        let payload = prefixed(&AccountRegistry::default());
+        for index in 0..ROWS_BEYOND_RENDEZVOUS {
+            table.insert(format!("registry-{index:02}").as_str(), payload.as_slice()).unwrap();
+        }
+        table.insert("zz-malformed", &[1_u8, b'{'][..]).unwrap();
+        const EXISTING_AND_MALFORMED_ROWS: usize = 2;
+        assert_eq!(
+            table.len().unwrap() as usize,
+            ROWS_BEYOND_RENDEZVOUS + EXISTING_AND_MALFORMED_ROWS
+        );
+    }
+    write.commit().unwrap();
+    let sql = store::open_app_sql_store(root.path()).unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO durable_app_settings (record_key, payload) VALUES (?1, ?2)",
+            (store::APP_SETTINGS_CURRENT_KEY, vec![255_u8]),
+        )
+        .unwrap();
+    let error = store::migrate_legacy_durable_state(&database, &sql, &path).unwrap_err();
+    assert!(matches!(
+        error,
+        shared_errors::Error::Store { operation: "durable_put_if_absent_or_same", .. }
+    ));
+    let imported: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(imported, 0);
+}
+
+#[test]
 fn populated_legacy_state_imports_once_and_never_replays_a_revoked_gui_grant() {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), false);

@@ -37,6 +37,7 @@ export const CONFLICT_COPY = {
   submitFailed: 'Applying the resolutions failed. Your merged edits are kept.',
   loadFailed: 'The merge conflict request failed.',
   merging: (theirs: string, ours: string) => `merging ${theirs} into ${ours}`,
+  rebasing: (source: string, target: string) => `rebasing ${source} onto ${target}`,
   resolvedOf: (resolved: number, total: number) => `${resolved} of ${total} files resolved`,
   remaining: (count: number) => count === HUNK_STEP ? '1 conflict remaining' : `${count} conflicts remaining`,
   hunkPosition: (index: number, total: number) => `Hunk ${index} of ${total}`,

@@ -102,6 +102,8 @@ export const CONTEXT_MENU_COPY = {
     editFile: 'Edit file',
     deleteFile: 'Delete file',
     checkout: (ref: string) => `Checkout ${ref}`,
+    mergeIntoCurrent: 'Merge into current',
+    rebaseCurrentOnto: 'Rebase current onto',
     createWorktreeFrom: (ref: string) => `Create worktree from ${ref}`,
     resetRef: (name: string) => `Reset ${name} to this commit`,
     renameRef: (name: string) => `Rename ${name}`,

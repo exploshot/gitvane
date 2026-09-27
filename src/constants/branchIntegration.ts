@@ -1,7 +1,17 @@
-import type { BranchIntegrationBlockReason } from '@/types/generated/bindings'
+import type { BranchIntegrationBlockReason, BranchIntegrationOperation } from '@/types/generated/bindings'
+
+const LOCAL_BRANCH_PREFIX = 'refs/heads/'
+
+export function integrationBranchName(reference: string): string {
+  return reference.startsWith(LOCAL_BRANCH_PREFIX) ? reference.slice(LOCAL_BRANCH_PREFIX.length) : reference
+}
+
+function commits(count: number): string {
+  return `${count} ${count === 1 ? 'commit' : 'commits'}`
+}
 
 export const BRANCH_INTEGRATION_COPY = {
-  title: (source: string, target: string) => `Integrate ${source} into ${target}`,
+  title: (source: string, target: string) => `Integrate ${integrationBranchName(source)} into ${integrationBranchName(target)}`,
   resultTitle: 'Branch integration result',
   fastForward: 'Fast-forward',
   merge: 'Merge',
@@ -11,7 +21,7 @@ export const BRANCH_INTEGRATION_COPY = {
   targetUnavailable: 'This branch cannot accept the drop.',
   previewFailed: 'Could not inspect branch targets.',
   recoveryFailed: 'Could not recover branch integration sessions.',
-  resumeSession: (source: string, target: string) => `Resume ${source} into ${target}`,
+  resumeSession: (source: string, target: string) => `Resume ${integrationBranchName(source)} into ${integrationBranchName(target)}`,
   operationFailed: 'Could not integrate these branches.',
   continueFailed: 'Could not complete the merge.',
   abortFailed: 'Could not abort the merge.',
@@ -20,16 +30,21 @@ export const BRANCH_INTEGRATION_COPY = {
   undoFailed: 'Could not undo the branch integration.',
   cancel: 'Cancel',
   confirm: 'Run operation',
-  moved: (count: number) => `${count} commits will move`,
-  moreCommits: (count: number) => `${count} more commits`,
+  moved: (count: number) => `${commits(count)} will be integrated`,
+  moreCommits: (count: number) => `${commits(count)} more`,
   loadMoreCommits: 'Show more commits',
   loadingCommits: 'Loading commits…',
   commitListFailed: 'Could not load the remaining commits.',
-  applied: (operation: string, count: number, branch: string) => `${operation} completed on ${branch}; ${count} commits moved.`,
+  applied: (operation: BranchIntegrationOperation, count: number, branch: string) => {
+    const name = integrationBranchName(branch)
+    if (operation === 'merge') return `Merge completed on ${name}; ${commits(count)} integrated and a merge commit created.`
+    if (operation === 'rebase') return `Rebase completed on ${name}; ${commits(count)} replayed.`
+    return `Fast-forward completed on ${name}; ${commits(count)} integrated.`
+  },
   undo: 'Undo integration',
   undoReference: (reference: string) => `Reflog entry: ${reference}`,
-  undone: (branch: string) => `Integration undone on ${branch}.`,
-  conflicted: (path: string) => `Conflicts need resolution in ${path}.`,
+  undone: (branch: string) => `Integration undone on ${integrationBranchName(branch)}.`,
+  conflicted: 'Conflicts need resolution. Open conflict resolution to continue.',
   inspectConflicts: 'Open conflict resolution',
   continueRebase: 'Continue rebase',
   abortRebase: 'Abort rebase',

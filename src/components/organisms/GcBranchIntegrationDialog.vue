@@ -54,7 +54,7 @@ function close(): void {
         {{ copy.moreCommits(integration.movedCommitCount - integration.movedCommitIds.length) }}
       </button>
       <div class="mt-gc-8 flex flex-col gap-gc-6" role="radiogroup" :aria-label="copy.title(integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)">
-        <label v-for="operation in BRANCH_INTEGRATION_OPERATIONS" :key="operation" class="gc-settings-row" :data-integration-option="operation">
+        <label v-for="operation in BRANCH_INTEGRATION_OPERATIONS" :key="operation" class="flex items-center gap-gc-8 px-gc-8 py-gc-6" :data-integration-option="operation">
           <input v-model="selected" type="radio" :value="operation" :disabled="reason(operation) !== null || integration.pending">
           <span>{{ label(operation) }}</span>
           <span v-if="reason(operation) !== null" class="text-red" data-integration-disabled-reason>{{ reason(operation) }}</span>
@@ -67,7 +67,7 @@ function close(): void {
       </div>
     </template>
     <template v-else-if="integration.outcome?.kind === 'applied'">
-      <p role="status" data-integration-result>{{ copy.applied(label(integration.outcome.operation), integration.outcome.movedCommits, integration.outcome.branchRef) }}</p>
+      <p role="status" data-integration-result>{{ copy.applied(integration.outcome.operation, integration.outcome.movedCommits, integration.outcome.branchRef) }}</p>
       <ul data-integration-moved-commits class="mt-gc-8 max-h-gc-150 overflow-y-auto font-mono text-gc-11">
         <li v-for="oid in integration.movedCommitIds" :key="oid">{{ oid }}</li>
       </ul>
@@ -88,7 +88,7 @@ function close(): void {
       <button type="button" class="gc-settings-button mt-gc-12" @click="close">{{ copy.dismiss }}</button>
     </template>
     <template v-else-if="integration.outcome?.kind === 'conflicted'">
-      <p role="alert" data-integration-conflict>{{ copy.conflicted(integration.outcome.worktreePath) }}</p>
+      <p role="alert" data-integration-conflict>{{ copy.conflicted }}</p>
       <p v-for="path in integration.outcome.paths" :key="path" class="font-mono text-gc-11">{{ path }}</p>
       <button type="button" class="gc-settings-button mt-gc-12" data-integration-inspect-conflicts @click="emit('inspectConflicts', integration.outcome.worktreePath, integration.outcome.sourceWorktreePath); close()">{{ copy.inspectConflicts }}</button>
     </template>

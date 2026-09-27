@@ -10,6 +10,7 @@ import type { BranchIntegrationCandidate, BranchIntegrationDefault, BranchIntegr
 interface Choice {
   preview: BranchIntegrationPreview
   candidate: BranchIntegrationCandidate
+  requestedOperation?: BranchIntegrationOperation
 }
 
 interface BranchIntegrationState {
@@ -54,7 +55,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
   getters: {
     selectedOperation(state): BranchIntegrationOperation | null {
       if (state.choice === null) return null
-      return defaultOperation(state.choice, useSettingsStore().settings.branchIntegration.defaultOperation)
+      return state.choice.requestedOperation ?? defaultOperation(state.choice, useSettingsStore().settings.branchIntegration.defaultOperation)
     },
   },
   actions: {
@@ -176,6 +177,35 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       if (!this.showMenu) {
         await this.run(selected)
       }
+    },
+    async choose(source: BranchRef, targetRef: string, operation: BranchIntegrationOperation): Promise<void> {
+      if (this.pending || source.kind !== 'localBranch') return
+      await this.start(source)
+      const preview = this.preview
+      if (this.dragging?.fullName !== source.fullName) return
+      const candidate = preview?.candidates.find(item => item.targetRef === targetRef)
+      if (preview === null) { this.end(); return }
+      if (candidate === undefined) {
+        this.error = BRANCH_INTEGRATION_COPY.targetUnavailable
+        this.end()
+        return
+      }
+      const block = operation === 'rebase' ? candidate.rebaseReason : candidate.blockedReason
+      if (block !== null) {
+        this.error = branchIntegrationReason(block)
+        this.end()
+        return
+      }
+      this.choice = { candidate, preview, requestedOperation: operation }
+      this.movedRequest = {
+        sourceRef: preview.sourceRef, targetRef: candidate.targetRef,
+        expectedSourceOid: preview.sourceOid, expectedTargetOid: candidate.targetOid,
+        operation,
+      }
+      this.movedCommitIds = candidate.movedCommitIds
+      this.movedCommitCount = candidate.sourceCommitCount
+      this.end()
+      this.showMenu = true
     },
     cancel(): void { this.choice = null; this.showMenu = false; this.movedRequest = null },
     dismiss(): void { this.outcome = null; this.error = null },

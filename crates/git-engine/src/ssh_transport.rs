@@ -33,7 +33,10 @@ use shared_types::{
 #[path = "ssh_transport/terminal_resume.rs"]
 mod terminal_resume;
 
-use terminal_resume::{handoff_process_group, ChildResume, SSH_TRANSPORT_FAILED};
+use terminal_resume::{
+    handoff_process_group, resume_late_terminal_stops, resume_terminal_access_stop, ChildResume,
+    SSH_TRANSPORT_FAILED,
+};
 
 const GIT: &str = "git";
 const SSH: &str = "ssh";
@@ -1299,7 +1302,7 @@ fn set_terminal_group(terminal: &File, group: libc::pid_t) -> Result<(), Error> 
     Ok(())
 }
 
-fn child_stopped(child: &Child) -> Result<bool, Error> {
+fn child_stopped(child: &Child) -> Result<Option<i32>, Error> {
     let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
     let result = unsafe {
         libc::waitid(
@@ -1312,7 +1315,10 @@ fn child_stopped(child: &Child) -> Result<bool, Error> {
     if result == -1 {
         return Err(transport_failed());
     }
-    Ok(info.si_signo != 0)
+    if info.si_signo == 0 {
+        return Ok(None);
+    }
+    Ok(Some(unsafe { info.si_status() }))
 }
 
 fn terminate(child: &mut Child) -> Result<(), Error> {
@@ -1353,7 +1359,11 @@ fn drive(
             drain(&mut stderr, &mut err, STDERR_LIMIT, false)?;
             return Ok(Output { status, stdout: out, stderr: err });
         }
-        if child_stopped(child)? {
+        if let Some(signal) = child_stopped(child)? {
+            if foreground.is_some() && resume_terminal_access_stop(child_pid(child)?, signal)? {
+                last_progress = Instant::now();
+                continue;
+            }
             if let Some(foreground) = foreground.as_ref() {
                 foreground.suspend_child(child)?;
                 last_progress = Instant::now();
@@ -1368,6 +1378,10 @@ fn drive(
                 }
             }
             return Err(Error::RemoteTransport { reason: SSH_COMMAND_STOPPED });
+        }
+        if foreground.is_some() && resume_late_terminal_stops(child_pid(child)?)? {
+            last_progress = Instant::now();
+            continue;
         }
         if cancelled() {
             return Err(Error::RemoteTransport { reason: SSH_COMMAND_CANCELLED });

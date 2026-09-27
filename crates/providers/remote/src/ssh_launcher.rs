@@ -1,4 +1,5 @@
 use crate::ssh_invocation::{add_pinned_host, add_port, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_spawn::spawn_with_retry;
 use crate::Cancellation;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
@@ -60,7 +61,8 @@ impl SshDaemonLauncher {
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| io(Phase::Launch, "runtime", std::io::Error::other(error)))?;
         let mut command = command(&config, receipt)?;
-        let child = command.spawn().map_err(|error| io(Phase::Launch, "spawn_launcher", error))?;
+        let child = spawn_with_retry(|| command.spawn())
+            .map_err(|error| io(Phase::Launch, "spawn_launcher", error))?;
         let stop = Cancellation::default();
         let (sender, state) = watch::channel(State::Running);
         let worker_stop = stop.clone();

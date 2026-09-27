@@ -1299,6 +1299,7 @@ fn read_matching_graph_parents(
     let mut relations = HashMap::new();
     let mut relation_visits = 0;
     let mut records = HashMap::new();
+    let mut record_times = HashMap::new();
     let mut record_order = Vec::new();
     let mut matching_order = HashMap::new();
     let mut matching_line = Vec::new();
@@ -1321,9 +1322,10 @@ fn read_matching_graph_parents(
                     ancestry_done = true;
                     break;
                 }
-                let (record_oid, _, parents) = parse_walk_record(&ancestry_line)?;
+                let (record_oid, record_time, parents) = parse_walk_record(&ancestry_line)?;
                 let matched = next_match == Some(record_oid);
                 records.insert(record_oid, (parents, matched));
+                record_times.insert(record_oid, record_time);
                 record_order.push(record_oid);
                 if matched {
                     matching_order.insert(record_oid, matching_count);
@@ -1598,8 +1600,14 @@ fn read_matching_graph_parents(
     }
     let uncertain_roots =
         uncertain_ids.into_iter().map(|root| (root, exact.get(&root).copied())).collect();
-    let shared =
-        first_shared_graph_parents(&shared, &records, &record_order, &unique_matches, deadline)?;
+    let shared = first_shared_graph_parents(
+        &shared,
+        &records,
+        &record_order,
+        &record_times,
+        &unique_matches,
+        deadline,
+    )?;
     Ok((selected, uncertain_roots, shared, next_match.is_none(), ancestry_done))
 }
 
@@ -1607,6 +1615,7 @@ fn first_shared_graph_parents(
     shared: &HashSet<Oid>,
     records: &HashMap<Oid, (Vec<Oid>, bool)>,
     record_order: &[Oid],
+    record_times: &HashMap<Oid, i64>,
     unique_matches: &HashMap<Oid, Option<Oid>>,
     deadline: Instant,
 ) -> Result<MatchingParents, Error> {
@@ -1765,16 +1774,51 @@ fn first_shared_graph_parents(
             continue;
         }
         let mut pending = BTreeMap::new();
-        let root_position = record_positions
+        let root_time = record_times
             .get(root)
-            .ok_or_else(|| invalid("filtered graph ancestry root has no order"))?;
-        pending.insert(*root_position, *root);
+            .ok_or_else(|| invalid("filtered graph ancestry root has no time"))?;
+        let mut sequence = 0_usize;
+        pending.insert((std::cmp::Reverse(*root_time), sequence), *root);
         let mut visits = 0_usize;
         let mut winner = None;
         let mut suffixes = Vec::new();
-        while let Some((_, oid)) = pending.pop_first() {
+        let mut deferred_matches = BTreeMap::new();
+        while !pending.is_empty() || !deferred_matches.is_empty() {
+            let ready = deferred_matches.iter().find_map(|(key, candidate)| {
+                let blocked = pending.values().any(|other| {
+                    graph_record_reaches(
+                        *other,
+                        *candidate,
+                        records,
+                        &mut relations,
+                        &mut relation_visits,
+                    ) != Some(false)
+                });
+                (!blocked).then_some((*key, *candidate))
+            });
+            if let Some((key, candidate)) = ready {
+                if pending.first_key_value().is_none_or(|(next, _)| key <= *next) {
+                    winner = Some(candidate);
+                    break;
+                }
+            }
+            let Some((_, oid)) = pending.pop_first() else {
+                return Err(invalid("filtered graph ancestry candidate remains blocked"));
+            };
             if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                 return Err(invalid("filtered graph parent exceeds the page time budget"));
+            }
+            if let Some(candidate) =
+                selection_visited.contains(&oid).then(|| suffix_matches.get(&oid)).flatten()
+            {
+                if let Some(candidate) = candidate {
+                    let time = record_times
+                        .get(candidate)
+                        .ok_or_else(|| invalid("filtered graph ancestry match has no time"))?;
+                    sequence += 1;
+                    deferred_matches.insert((std::cmp::Reverse(*time), sequence), *candidate);
+                }
+                continue;
             }
             visits += 1;
             selection_steps += 1;
@@ -1786,23 +1830,6 @@ fn first_shared_graph_parents(
                 .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
             selection_visited.insert(oid);
             suffixes.push(oid);
-            if let Some(candidate) = suffix_matches.get(&oid) {
-                let blocked = candidate.is_some_and(|candidate| {
-                    pending.values().any(|other| {
-                        graph_record_reaches(
-                            *other,
-                            candidate,
-                            records,
-                            &mut relations,
-                            &mut relation_visits,
-                        ) != Some(false)
-                    })
-                });
-                if !blocked && (candidate.is_some() || pending.is_empty()) {
-                    winner = *candidate;
-                    break;
-                }
-            }
             if let Some(Some(candidate)) = unique_matches.get(&oid) {
                 let blocked = pending.values().any(|other| {
                     graph_record_reaches(
@@ -1834,10 +1861,11 @@ fn first_shared_graph_parents(
                 }
                 *count -= 1;
                 if *count == 0 {
-                    let position = record_positions
+                    let time = record_times
                         .get(parent)
-                        .ok_or_else(|| invalid("filtered graph ancestry parent has no order"))?;
-                    pending.insert(*position, *parent);
+                        .ok_or_else(|| invalid("filtered graph ancestry parent has no time"))?;
+                    sequence += 1;
+                    pending.insert((std::cmp::Reverse(*time), sequence), *parent);
                 }
             }
         }
@@ -1859,8 +1887,10 @@ fn first_shared_graph_parents(
                 .get(&candidate)
                 .ok_or_else(|| invalid("filtered graph ancestry descendants are absent"))?;
             for suffix in suffixes {
-                if selection_visited.contains(&suffix) && descendants.contains(&suffix) {
+                if descendants.contains(&suffix) {
                     suffix_matches.insert(suffix, Some(candidate));
+                } else if let Some(Some(unique)) = unique_matches.get(&suffix) {
+                    suffix_matches.insert(suffix, Some(*unique));
                 }
             }
         } else {

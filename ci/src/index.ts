@@ -1123,7 +1123,7 @@ export class Ci {
       .withExec(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund'])
       .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
       .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
-      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); set -- $(dpkg -L "$package" | grep -E "^/usr/bin/[^/]+$" | grep -vx "/usr/bin/${TAURI_STRUCTURAL_HELPER}"); test "$#" -eq 1; export GITVANE_E2E_APP_BINARY="$1"; dbus-run-session -- xvfb-run -a node run.mjs`])
+      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | grep -E "^/usr/bin/[^/]+$" > /tmp/bundle-binaries; grep -v "/${TAURI_STRUCTURAL_HELPER}" /tmp/bundle-binaries > /tmp/app-binary || :; test "$(wc -l < /tmp/app-binary)" -eq 1 || { cat /tmp/bundle-binaries >&2; exit 1; }; export GITVANE_E2E_APP_BINARY="$(cat /tmp/app-binary)"; dbus-run-session -- xvfb-run -a node run.mjs`])
       .stdout()
   }
 

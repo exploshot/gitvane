@@ -1,6 +1,8 @@
 pub mod bare_remote;
 #[cfg(unix)]
 pub mod script_fixture;
+#[cfg(unix)]
+pub mod terminal_sync;
 
 use std::{
     ffi::OsStr,

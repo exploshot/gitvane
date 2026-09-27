@@ -9,6 +9,8 @@ const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const CORPUS: &str = "tests/fixtures/stack_restack_source";
 const OVERSIZED_PADDING_BYTES: usize = 2 * 1024 * 1024;
 const MERGE_HOOK_STDOUT: &str = "pre-merge-commit stdout failure reason";
+const MERGE_HOOK_STDERR: &str = "pre-merge-commit stderr failure reason";
+const OVERSIZED_HOOK_STDOUT_CHARS: usize = 4097;
 
 fn refreshed_index(repo: &Repository) -> Index {
     let mut index = repo.index().unwrap();
@@ -72,7 +74,7 @@ fn scenario_contents_at(
 }
 
 #[test]
-fn failed_merge_hook_reports_stdout_detail() {
+fn failed_merge_hook_preserves_stderr_after_oversized_stdout() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
     repo.config().unwrap().set_str("user.name", "Merge Fixture").unwrap();
@@ -88,7 +90,13 @@ fn failed_merge_hook_reports_stdout_detail() {
     repo.set_head(&original_head).unwrap();
     repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     let hook = repo.path().join("hooks/pre-merge-commit");
-    std::fs::write(&hook, format!("#!/bin/sh\nprintf '%s\\n' '{MERGE_HOOK_STDOUT}'\nexit 1\n"))
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' '{MERGE_HOOK_STDOUT}'\nprintf '%s\\n' '{}'\nprintf '%s\\n' '{MERGE_HOOK_STDERR}' >&2\nexit 1\n",
+            "x".repeat(OVERSIZED_HOOK_STDOUT_CHARS)
+        ),
+    )
         .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -97,6 +105,7 @@ fn failed_merge_hook_reports_stdout_detail() {
     match error {
         shared_errors::Error::Git { detail, .. } => {
             assert!(detail.contains(MERGE_HOOK_STDOUT), "{detail}");
+            assert!(detail.contains(MERGE_HOOK_STDERR), "{detail}");
         }
         other => panic!("unexpected error: {other:?}"),
     }

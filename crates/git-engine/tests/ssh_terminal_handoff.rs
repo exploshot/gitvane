@@ -28,6 +28,8 @@ use terminal_resume::{
 const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
 const ROOT_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_ROOT";
 const TEST_NAME: &str = "ssh_terminal_handoff::ssh_grandchild_terminal_access_handoff";
+const DRIVE_LATE_SESSION: &str = "drive-late-session";
+const DRIVE_LATE_STOPPED: &str = "drive-late-stopped";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TIMEOUT: Duration = Duration::from_secs(5);
 const CHILD_EXIT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -446,6 +448,7 @@ fn drive_late_terminal_session(root: &Path) {
                 assert!(Instant::now() < deadline, "SSH did not stop on terminal read");
                 std::thread::sleep(POLL_INTERVAL);
             }
+            std::fs::write(root.join(DRIVE_LATE_STOPPED), "ready").unwrap();
             assert_eq!(unsafe { libc::tcsetpgrp(terminal.as_raw_fd(), git_group) }, 0);
             triggered.set(true);
             Ok(())
@@ -512,6 +515,9 @@ fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) 
     );
     wait_for_file(&root.join(ready));
     if let Some(input) = input {
+        if stage == DRIVE_LATE_SESSION {
+            wait_for_file(&root.join(DRIVE_LATE_STOPPED));
+        }
         terminal.write_all(input).unwrap();
     }
     let mut output = Vec::new();
@@ -567,7 +573,7 @@ fn ssh_grandchild_terminal_access_handoff() {
             late_terminal_stop_child(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
-        Ok("drive-late-session") => {
+        Ok(DRIVE_LATE_SESSION) => {
             drive_late_terminal_session(&PathBuf::from(std::env::var(ROOT_ENV).unwrap()));
             return;
         }
@@ -630,7 +636,7 @@ fn late_terminal_access_stop_after_handoff_resumes() {
 #[test]
 fn late_terminal_access_stop_during_drive_resumes() {
     let temp = tempfile::tempdir().unwrap();
-    run_pty_session(temp.path(), "drive-late-session", "drive-late-ready", Some(INPUT));
+    run_pty_session(temp.path(), DRIVE_LATE_SESSION, "drive-late-ready", Some(INPUT));
 }
 
 #[test]

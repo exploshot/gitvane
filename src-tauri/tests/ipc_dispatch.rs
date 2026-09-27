@@ -30,6 +30,7 @@ async fn get_repository_change_token(repo_path: String) -> Result<String, IpcErr
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
 const WORKER_DEADLINE: Duration = Duration::from_secs(20);
+const HEAVY_READ_SLOTS: usize = 2;
 
 const LIB_MODULE: &str = "src/lib.rs";
 const COLLECT_COMMANDS_MACRO: &str = "collect_commands";
@@ -245,45 +246,57 @@ async fn a_heavy_read_leaves_the_runtime_and_ordinary_commands_responsive() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn abandoning_a_heavy_read_does_not_release_its_slot_before_work_finishes() {
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let first = tokio::spawn(run_git_operation(GitOperationKind::HeavyRead, move || {
-        started_tx.send(()).expect("report first worker start");
-        release_rx.recv_timeout(WORKER_DEADLINE).expect("release first worker");
-        Ok(())
-    }));
-    tokio::time::timeout(TEST_DEADLINE, started_rx)
-        .await
-        .expect("first worker starts")
-        .expect("first worker reports start");
+    let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut held = Vec::new();
+    for _ in 0..HEAVY_READ_SLOTS {
+        let (release_tx, release_rx) = mpsc::channel();
+        let started_tx = started_tx.clone();
+        let worker = tokio::spawn(run_git_operation(GitOperationKind::HeavyRead, move || {
+            started_tx.send(()).expect("report held worker start");
+            release_rx.recv_timeout(WORKER_DEADLINE).expect("release held worker");
+            Ok(())
+        }));
+        held.push((release_tx, worker));
+    }
+    tokio::time::timeout(TEST_DEADLINE, async {
+        for _ in 0..held.len() {
+            started_rx.recv().await.expect("held worker reports start");
+        }
+    })
+    .await
+    .expect("held workers start");
 
-    let (second_tx, second_rx) = mpsc::channel();
-    let mut second = Box::pin(run_git_operation(GitOperationKind::HeavyRead, move || {
-        second_tx.send(()).expect("report second worker start");
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let mut waiting = Box::pin(run_git_operation(GitOperationKind::HeavyRead, move || {
+        waiting_tx.send(()).expect("report waiting worker start");
         Ok(())
     }));
     poll_fn(|context| {
-        assert!(second.as_mut().poll(context).is_pending());
+        assert!(waiting.as_mut().poll(context).is_pending());
         Poll::Ready(())
     })
     .await;
-    assert!(matches!(second_rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert!(matches!(waiting_rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
 
-    first.abort();
-    assert!(first.await.expect_err("caller task cancelled").is_cancelled());
+    let (abandoned_release, abandoned_worker) = held.remove(0);
+    abandoned_worker.abort();
+    assert!(abandoned_worker.await.expect_err("caller task cancelled").is_cancelled());
     poll_fn(|context| {
-        assert!(second.as_mut().poll(context).is_pending());
+        assert!(waiting.as_mut().poll(context).is_pending());
         Poll::Ready(())
     })
     .await;
-    assert!(matches!(second_rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    release_tx.send(()).expect("first worker still awaiting release");
-    tokio::time::timeout(TEST_DEADLINE, second)
+    assert!(matches!(waiting_rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    abandoned_release.send(()).expect("abandoned worker still awaiting release");
+    let (other_release, other_worker) = held.pop().expect("other held worker exists");
+    other_release.send(()).expect("other worker still awaiting release");
+    tokio::time::timeout(TEST_DEADLINE, waiting)
         .await
-        .expect("second worker obtains the released slot")
-        .expect("second worker completes");
-    second_rx.try_recv().expect("exactly one second worker started");
-    assert!(matches!(second_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+        .expect("waiting worker obtains a released slot")
+        .expect("waiting worker completes");
+    waiting_rx.try_recv().expect("exactly one waiting worker started");
+    assert!(matches!(waiting_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+    other_worker.await.expect("other worker task").expect("other worker completed");
 }
 
 #[tokio::test]

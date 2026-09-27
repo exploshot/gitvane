@@ -633,6 +633,19 @@ export class Ci {
   }
 
   @func()
+  async packageTests(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    packageName: string,
+    testTarget: string,
+    filter: string = '',
+  ): Promise<string> {
+    const filterArgs = filter.length === 0 ? [] : ['--', filter]
+    return this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source))))
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs])
+      .stdout()
+  }
+
+  @func()
   async cargoSnapshotTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string): Promise<string> {
     if (runId.length === 0) throw new Error('Cargo snapshot acceptance run ID is required')
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))

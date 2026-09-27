@@ -212,7 +212,13 @@ pub(super) fn effective_fetch_url(
     remote_name: &str,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<String, Error> {
-    let urls = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+    let repository = crate::repository::open_repository(repo_path)?;
+    let caller_only_remote = match repository.find_remote(remote_name) {
+        Ok(_) => false,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => true,
+        Err(error) => return Err(crate::repository::git_err(REMOTE, error)),
+    };
+    let urls = if environment == crate::GitEnvironmentPolicy::HonourCaller && caller_only_remote {
         let mut command = git(repo_path, false, &SshTransport::UserConfig, environment)?;
         command.arg(LS_REMOTE).arg(GET_URL).arg(ARGUMENT_END).arg(remote_name);
         let output = run(&mut command, LS_REMOTE, &|| false, None, false, None)?;

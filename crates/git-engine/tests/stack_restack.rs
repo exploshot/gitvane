@@ -73,6 +73,7 @@ const TRUNK_REMOVAL_MESSAGE: &str = "remove tracked file";
 const TRUNK_CONTENT: &str = "trunk moved\n";
 const BRANCH_CONTENT: &str = "branch edit\n";
 const RESOLVED_CONTENT: &str = "resolved by hand\n";
+const RESTACK_GIT_CONFIG_TRAVERSAL: &str = "../../config";
 const SECOND_CONTENT: &str = "second branch edit\n";
 const INJECTED_FAULT: &str = "injected journal fault";
 const UNTRACKED_FILE: &str = "scratch.txt";
@@ -954,6 +955,83 @@ fn apply_with(
 
 fn apply_conflicted(scenario: &Scenario, journal: &mut RecordingJournal) -> StackOperation {
     apply_with(scenario, &(), journal).unwrap()
+}
+
+#[test]
+fn gui_resolves_a_restack_conflict_in_a_worktree_under_the_git_directory() {
+    let scenario = conflicted_tree_scenario("restack-gui-conflict");
+    let root = scenario.repo().path().join(git_engine::STACK_RESTACK_WORKTREE_DIR_NAME);
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+    let operation = apply_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+    let pauses = paused(&operation);
+    let population = pauses.len();
+    assert!(population >= ONE_PAUSE);
+    assert_eq!(population, ONE_PAUSE);
+    let pause = &pauses[0];
+    let conflicts = git_engine::get_merge_conflicts(&pause.worktree_path).unwrap();
+    let conflict_population = conflicts.len();
+    assert!(conflict_population >= 1);
+    assert_eq!(conflict_population, pause.conflicted_paths.len());
+    let git_config = scenario.repo().path().join("config");
+    let config_before = fs::read(&git_config).unwrap();
+    let traversal = [shared_types::ConflictResolution {
+        path: "../config".to_string(),
+        choice: shared_types::ConflictResolutionChoice::Merged {
+            content: RESOLVED_CONTENT.as_bytes().to_vec(),
+        },
+    }];
+    let refused =
+        git_engine::resolve_merge_conflicts(&pause.worktree_path, &traversal).unwrap_err();
+    assert!(matches!(refused, Error::Validation { .. }));
+    assert_eq!(fs::read(&git_config).unwrap(), config_before);
+    assert_eq!(
+        Path::new(&pause.worktree_path).join(RESTACK_GIT_CONFIG_TRAVERSAL).canonicalize().unwrap(),
+        git_config.canonicalize().unwrap()
+    );
+    let metadata_traversal = [shared_types::ConflictResolution {
+        path: RESTACK_GIT_CONFIG_TRAVERSAL.to_string(),
+        choice: shared_types::ConflictResolutionChoice::Merged {
+            content: RESOLVED_CONTENT.as_bytes().to_vec(),
+        },
+    }];
+    let refused =
+        git_engine::resolve_merge_conflicts(&pause.worktree_path, &metadata_traversal).unwrap_err();
+    assert!(matches!(
+        refused,
+        Error::Validation { reason }
+            if reason == format!(
+                "path '{RESTACK_GIT_CONFIG_TRAVERSAL}' contains a disallowed path component"
+            )
+    ));
+    assert_eq!(fs::read(&git_config).unwrap(), config_before);
+    let resolutions = conflicts
+        .into_iter()
+        .map(|conflict| shared_types::ConflictResolution {
+            path: conflict.path,
+            choice: shared_types::ConflictResolutionChoice::Merged {
+                content: RESOLVED_CONTENT.as_bytes().to_vec(),
+            },
+        })
+        .collect::<Vec<_>>();
+    git_engine::resolve_merge_conflicts(&pause.worktree_path, &resolutions).unwrap();
+    let completed = continue_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &operation,
+        &pause.branch_name,
+        &mut journal,
+    )
+    .unwrap();
+    assert!(matches!(completed.state, StackOperationState::Completed));
 }
 
 fn repeat_original_restack(scenario: &Scenario, journal: &mut RecordingJournal) -> StackOperation {

@@ -24,6 +24,7 @@ const PULL_REBASE_CONFIG: &str = "pull.rebase";
 const BRANCH_REBASE_CONFIG_SUFFIX: &str = ".rebase";
 const PULL_FF_CONFIG: &str = "pull.ff";
 const FF_ONLY: &str = "only";
+const REBASE_MERGES: &str = "merges";
 
 #[derive(PartialEq, Eq)]
 enum PullFastForward {
@@ -38,6 +39,7 @@ fn configured_pull_bool(
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<bool>, Error> {
     match configured_pull_value(repo, key, environment)? {
+        Some(value) if value == REBASE_MERGES => Ok(Some(true)),
         Some(value) => {
             git2::Config::parse_bool(value).map(Some).map_err(|error| git_err(PULL, error))
         }

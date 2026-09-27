@@ -3,6 +3,7 @@ use crate::common;
 use std::{
     fs,
     path::Path,
+    process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -85,6 +86,163 @@ const TAG_NOOP_FIXTURE: &str = "remotes-tag-noop";
 const LIGHTWEIGHT_TAG_NAME: &str = "v1";
 const ANNOTATED_TAG_NAME: &str = "v2";
 const ANNOTATED_TAG_MESSAGE: &str = "release";
+const CALLER_FETCH_CASE: &str = "GITVANE_CALLER_FETCH_CASE";
+const CALLER_REFSPEC: &str = "+refs/heads/side:refs/remotes/origin/side";
+const CALLER_TRACKING: &str = "refs/remotes/origin/side";
+const CALLER_SIDE: &str = "refs/heads/side";
+
+fn caller_fetch_child(test: &str, values: &[(&str, String)]) {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", test, "--nocapture"]);
+    command.env(CALLER_FETCH_CASE, test);
+    command.env("GIT_CONFIG_COUNT", values.len().to_string());
+    for (index, (key, value)) in values.iter().enumerate() {
+        command.env(format!("GIT_CONFIG_KEY_{index}"), key);
+        command.env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn caller_fetch_refspec_matches_stock_git() {
+    const TEST: &str = "caller_fetch_refspec_matches_stock_git";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(TEST, &[(ORIGIN_FETCH_CONFIG_KEY, CALLER_REFSPEC.into())]);
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-fetch-refspec");
+    let stock_path = fixture.root().join("stock-refspec");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    let oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture.remote.reference(CALLER_SIDE, oid, true, "fixture").unwrap();
+    let stock_output =
+        Command::new("git").arg("-C").arg(&stock_path).args(["fetch", ORIGIN]).output().unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let refspecs = git_engine::configured_fetch_refspecs(
+        repo_path(&fixture),
+        ORIGIN,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert!(refspecs.iter().any(|value| value == CALLER_REFSPEC));
+    let request = FetchRequest { refspecs, ..fetch_request() };
+    fetch_remote(
+        repo_path(&fixture),
+        &request,
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.local.refname_to_id(CALLER_TRACKING).unwrap(),
+        stock.refname_to_id(CALLER_TRACKING).unwrap()
+    );
+}
+
+#[test]
+fn caller_only_remote_fetches_like_stock_git() {
+    const TEST: &str = "caller_only_remote_fetches_like_stock_git";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(
+            TEST,
+            &[
+                ("remote.caller.url", "placeholder".into()),
+                ("remote.caller.fetch", "+refs/heads/main:refs/remotes/caller/main".into()),
+            ],
+        );
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-only-remote");
+    std::env::set_var("GIT_CONFIG_VALUE_0", fixture.remote.path());
+    let stock_path = fixture.root().join("stock-caller-only");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    let stock_output =
+        Command::new("git").arg("-C").arg(&stock_path).args(["fetch", "caller"]).output().unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let refspecs = git_engine::configured_fetch_refspecs(
+        repo_path(&fixture),
+        "caller",
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    let request =
+        FetchRequest { remote_name: "caller".into(), refspecs, prune: false, download_tags: false };
+    fetch_remote(
+        repo_path(&fixture),
+        &request,
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.local.refname_to_id("refs/remotes/caller/main").unwrap(),
+        stock.refname_to_id("refs/remotes/caller/main").unwrap()
+    );
+}
+
+#[test]
+fn caller_fetch_prune_matches_stock_git() {
+    const TEST: &str = "caller_fetch_prune_matches_stock_git";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(TEST, &[("fetch.prune", "true".into())]);
+        return;
+    }
+    assert_prune_matches_stock_git("caller-fetch-prune");
+}
+
+#[test]
+fn caller_remote_prune_matches_stock_git() {
+    const TEST: &str = "caller_remote_prune_matches_stock_git";
+    if std::env::var_os(CALLER_FETCH_CASE).is_none() {
+        caller_fetch_child(TEST, &[("remote.origin.prune", "true".into())]);
+        return;
+    }
+    assert_prune_matches_stock_git("caller-remote-prune");
+}
+
+fn assert_prune_matches_stock_git(name: &str) {
+    let fixture = BareRemoteFixture::new(name);
+    let stock_path = fixture.root().join("stock-prune");
+    let stock =
+        git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();
+    let oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture.remote.reference(CALLER_SIDE, oid, true, "fixture").unwrap();
+    for repo in [&fixture.local, &stock] {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repo.workdir().unwrap())
+            .args(["fetch", ORIGIN])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(repo.find_reference(CALLER_TRACKING).is_ok());
+    }
+    fixture.remote.find_reference(CALLER_SIDE).unwrap().delete().unwrap();
+    let stock_output =
+        Command::new("git").arg("-C").arg(&stock_path).args(["fetch", ORIGIN]).output().unwrap();
+    assert!(stock_output.status.success(), "{stock_output:?}");
+    let refspecs = git_engine::configured_fetch_refspecs(
+        repo_path(&fixture),
+        ORIGIN,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    let request = FetchRequest { refspecs, ..fetch_request() };
+    fetch_remote(
+        repo_path(&fixture),
+        &request,
+        &CountingCredentialSource::default(),
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.local.find_reference(CALLER_TRACKING).is_ok(),
+        stock.find_reference(CALLER_TRACKING).is_ok()
+    );
+}
 
 #[derive(Default)]
 struct CountingCredentialSource {

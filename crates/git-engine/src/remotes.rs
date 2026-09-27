@@ -13,6 +13,7 @@ use shared_errors::{DispatchPhase, Error, PushRejection};
 
 use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
+    git_environment::caller_fetch_values,
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remote_guard::{
@@ -86,6 +87,8 @@ const LOCAL_TAG_REF_PREFIX: &str = "refs/tags/";
 const TAG_OPT_SUFFIX: &str = ".tagOpt";
 const PRUNE_CONFIG_SUFFIX: &str = ".prune";
 const FETCH_PRUNE_CONFIG: &str = "fetch.prune";
+const FETCH_CONFIG_SUFFIX: &str = ".fetch";
+const INVALID_FETCH_PRUNE: &str = "fetch prune configuration is not a boolean";
 const TAG_OPT_ALL: &str = "--tags";
 const TAG_OPT_NONE: &str = "--no-tags";
 const INVALID_TAG_OPT: &str = "remote tagOpt must be --tags or --no-tags";
@@ -634,16 +637,30 @@ fn fetch_remote_inner(
     if cancelled() {
         return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
     }
-    let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
+    let configured_remote = match repo.find_remote(&remote_name) {
+        Ok(remote) => Some(remote),
+        Err(error)
+            if error.code() == ErrorCode::NotFound
+                && environment == crate::GitEnvironmentPolicy::HonourCaller =>
+        {
+            None
+        }
+        Err(error) => return Err(git_err(OP_FIND_REMOTE, error)),
+    };
     let tag_policy = fetch_tag_policy(&repo, &remote_name, request.download_tags)?;
-    let prune = request.prune || configured_fetch_prune(&repo, &remote_name)?;
-    let configured_url = fetch_url(&remote)?.to_owned();
-    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller
-        || ssh_transport::is_ssh(&configured_url)?
-    {
+    let prune = request.prune || configured_fetch_prune(&repo, &remote_name, environment)?;
+    let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller {
         ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
     } else {
-        configured_url.clone()
+        let remote = configured_remote
+            .as_ref()
+            .ok_or_else(|| Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() })?;
+        let configured_url = fetch_url(remote)?;
+        if ssh_transport::is_ssh(configured_url)? {
+            ssh_transport::effective_fetch_url(repo_path, &remote_name, environment)?
+        } else {
+            configured_url.to_owned()
+        }
     };
     if ssh_transport::is_ssh(&effective_url)? {
         let mut effective_request = request.clone();
@@ -656,11 +673,13 @@ fn fetch_remote_inner(
             ssh_transport::FetchControl { tag_policy, cancelled, checkpoint, source },
         );
     }
-    if effective_url != configured_url {
-        remote = repo
-            .remote_anonymous(&effective_url)
-            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
-    }
+    let mut remote = if environment == crate::GitEnvironmentPolicy::HonourCaller {
+        repo.remote_anonymous(&effective_url)
+            .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?
+    } else {
+        configured_remote
+            .ok_or_else(|| Error::Validation { reason: INVALID_EFFECTIVE_REMOTE_URL.to_owned() })?
+    };
     let session = RemoteSession::open(fetch_url(&remote)?, source)?;
     let updates: Cell<Vec<RefUpdate>> = Cell::new(Vec::new());
     let interrupted = Cell::new(false);
@@ -847,19 +866,36 @@ fn reaches_fetched_commit(repo: &Repository, fetched: &[Oid], commit: Oid) -> Re
     Ok(false)
 }
 
-fn configured_fetch_prune(repo: &Repository, remote_name: &str) -> Result<bool, Error> {
-    let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
+fn configured_fetch_prune(
+    repo: &Repository,
+    remote_name: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<bool, Error> {
     let remote_key = format!("remote.{remote_name}{PRUNE_CONFIG_SUFFIX}");
-    match config.get_bool(&remote_key) {
-        Ok(prune) => Ok(prune),
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            match config.get_bool(FETCH_PRUNE_CONFIG) {
-                Ok(prune) => Ok(prune),
-                Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
-                Err(error) => Err(git_err(OP_FETCH, error)),
+    if environment == crate::GitEnvironmentPolicy::ScrubInherited {
+        let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
+        return match config.get_bool(&remote_key) {
+            Ok(prune) => Ok(prune),
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                match config.get_bool(FETCH_PRUNE_CONFIG) {
+                    Ok(prune) => Ok(prune),
+                    Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+                    Err(error) => Err(git_err(OP_FETCH, error)),
+                }
             }
-        }
-        Err(error) => Err(git_err(OP_FETCH, error)),
+            Err(error) => Err(git_err(OP_FETCH, error)),
+        };
+    }
+    let remote_values = caller_fetch_values(repo, &remote_key, environment)?;
+    let values = if remote_values.is_empty() {
+        caller_fetch_values(repo, FETCH_PRUNE_CONFIG, environment)?
+    } else {
+        remote_values
+    };
+    match values.last() {
+        Some(value) => git2::Config::parse_bool(value)
+            .map_err(|_| Error::Validation { reason: INVALID_FETCH_PRUNE.to_owned() }),
+        None => Ok(false),
     }
 }
 
@@ -882,15 +918,24 @@ fn fetch_tag_policy(
     }
 }
 
-pub fn configured_fetch_refspecs(repo_path: &str, remote_name: &str) -> Result<Vec<String>, Error> {
+pub fn configured_fetch_refspecs(
+    repo_path: &str,
+    remote_name: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
     let name = validated_remote_name(remote_name)?;
-    let remote = repo.find_remote(&name).map_err(|error| git_err(OP_FIND_REMOTE, error))?;
-    remote
-        .refspecs()
-        .filter(|spec| spec.direction() == Direction::Fetch)
-        .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_FETCH, error)))
-        .collect()
+    if environment == crate::GitEnvironmentPolicy::ScrubInherited {
+        let remote = repo.find_remote(&name).map_err(|error| git_err(OP_FIND_REMOTE, error))?;
+        return remote
+            .refspecs()
+            .filter(|spec| spec.direction() == Direction::Fetch)
+            .map(|spec| spec.str().map(str::to_owned).map_err(|error| git_err(OP_FETCH, error)))
+            .collect();
+    }
+    ssh_transport::effective_fetch_url(repo_path, &name, environment)?;
+    let key = format!("remote.{name}{FETCH_CONFIG_SUFFIX}");
+    caller_fetch_values(&repo, &key, environment)
 }
 
 pub fn push_branch(

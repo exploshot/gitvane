@@ -609,7 +609,7 @@ fn dispatch_read(
             git_engine::show_remote(path, &name, environment).map(ReadResult::RemoteShow)
         }
         ReadOperation::ConfiguredFetchRefspecs { remote_name } => {
-            git_engine::configured_fetch_refspecs(path, &remote_name)
+            git_engine::configured_fetch_refspecs(path, &remote_name, environment)
                 .map(ReadResult::ConfiguredFetchRefspecs)
         }
         ReadOperation::ConfiguredPullPolicy {} => {

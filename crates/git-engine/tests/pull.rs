@@ -17,6 +17,41 @@ const USER_NAME_KEY: &str = "user.name";
 const USER_EMAIL_KEY: &str = "user.email";
 const COMMITTER_NAME: &str = "Pull fixture";
 const COMMITTER_EMAIL: &str = "pull@example.test";
+const CALLER_PULL_REBASE_CASE: &str = "GITVANE_CALLER_PULL_REBASE_CASE";
+
+#[test]
+fn caller_pull_rebase_merges_selects_rebase_like_git() {
+    const TEST: &str = "caller_pull_rebase_merges_selects_rebase_like_git";
+    if std::env::var_os(CALLER_PULL_REBASE_CASE).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CALLER_PULL_REBASE_CASE, "1")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "pull.rebase")
+            .env("GIT_CONFIG_VALUE_0", "merges")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let fixture = BareRemoteFixture::new("caller-pull-rebase-merges");
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(path(&fixture))
+        .args(["config", "--get", "pull.rebase"])
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{stock:?}");
+    assert_eq!(stock.stdout, b"merges\n");
+    assert_eq!(
+        git_engine::configured_pull_policy(
+            path(&fixture),
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )
+        .unwrap(),
+        Some(PullPolicy::Rebase)
+    );
+}
 
 #[derive(Default)]
 struct Credentials(AtomicUsize);

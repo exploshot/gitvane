@@ -16,6 +16,7 @@ import type {
 export type StackTone = StatusTone
 
 export const STACK_LIST_LABEL = 'Stacks'
+export const STACK_NODE_INDENT_PX = 16
 
 export const STACK_IMPORT_VERIFICATION_REASON_LABELS = {
   noRemote: 'No usable Git remote was found.',
@@ -296,6 +297,11 @@ export const STACK_UPSTREAM_MERGE_SCAN_LIMIT = 24
 export const STACK_GRAPH_LABEL_MAX_CHARS = 18
 
 export const STACK_COPY = {
+  importHandoffDismiss: 'Dismiss',
+  nodeNotChecked: 'Not checked',
+  operationHistory: 'Last operation details',
+  parentBranches: (branches: string) => `Parent: ${branches}`,
+  trunkBranch: (branch: string) => `Trunk: ${branch}`,
   heading: 'Stacked PRs',
   idle: 'Open a repository to see its stacks.',
   loading: 'Loading stacks…',
@@ -446,6 +452,8 @@ export const STACK_COPY = {
   importConfirm: 'Import',
   importing: 'Importing…',
   importFailed: 'Import failed.',
+  importDetectionFailed: 'Could not check for additional stacks.',
+  importDetectionRetry: 'Check again',
   importHandoff: (tool: string) => `Now managed by GitVane; ${tool} metadata was left unchanged; further ${tool} changes are not picked up.`,
   reimportOffer: 'The foreign stack changed. Review the updated import preview.',
 

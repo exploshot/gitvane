@@ -17,15 +17,17 @@ const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
 ];
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
-const COMMIT_IDENTITY_VARIABLES: [&str; 6] = [
+const COMMIT_IDENTITY_VARIABLES: [&str; 7] = [
     "GIT_AUTHOR_NAME",
     "GIT_AUTHOR_EMAIL",
     "GIT_AUTHOR_DATE",
     "GIT_COMMITTER_NAME",
     "GIT_COMMITTER_EMAIL",
     "GIT_COMMITTER_DATE",
+    "EMAIL",
 ];
-const COMMAND_CONFIG_VARIABLES: [&str; 2] = ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"];
+const COMMAND_CONFIG_VARIABLES: [&str; 3] =
+    ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL"];
 
 pub(crate) fn scrub_repository_location(
     command: &mut Command,

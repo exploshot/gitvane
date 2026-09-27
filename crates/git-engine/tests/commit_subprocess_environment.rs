@@ -1,5 +1,7 @@
 use std::{path::Path, process::Command};
 
+#[cfg(unix)]
+use git2::Config;
 use git2::{build::CheckoutBuilder, Oid, Repository, Signature, Time};
 use git_engine::{amend_commit, create_commit, revert_commit, run_native_rebase, start_merge};
 use shared_types::{CommitRequest, RevertRequest, Signature as RequestSignature};
@@ -20,6 +22,10 @@ const CONFIG_PARAMETERS_CASE: &str = "config-parameters";
 const HOOK_MARKER: &str = "hook-ran";
 const CONFIG_OVERRIDE_COUNT: &str = "3";
 const DISABLED_HOOKS_PATH: &str = "/dev/null";
+#[cfg(unix)]
+const EMAIL_CASE: &str = "email";
+#[cfg(unix)]
+const GLOBAL_CONFIG_CASE: &str = "global-config";
 #[cfg(unix)]
 const HOOK_EXECUTABLE_MODE: u32 = 0o755;
 
@@ -57,6 +63,148 @@ fn poisoned_child(test: &str, case: &str) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[cfg(unix)]
+fn isolated_child(test: &str, case: &str) {
+    let directory = tempfile::tempdir().expect("isolated home");
+    let home = directory.path();
+    let marker = home.join(HOOK_MARKER);
+    let mut command = Command::new(std::env::current_exe().expect("test executable"));
+    command
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD_CASE, case)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .env_remove("GIT_CONFIG_SYSTEM")
+        .env_remove("GIT_AUTHOR_NAME")
+        .env_remove("GIT_AUTHOR_EMAIL")
+        .env_remove("GIT_COMMITTER_NAME")
+        .env_remove("GIT_COMMITTER_EMAIL");
+    if case == EMAIL_CASE {
+        command.env("EMAIL", POISON_EMAIL);
+    } else {
+        let hooks = home.join("hooks");
+        std::fs::create_dir_all(&hooks).expect("global hooks directory");
+        let hook = hooks.join("pre-commit");
+        std::fs::write(&hook, format!("#!/bin/sh\nprintf ran > '{}'\n", marker.display()))
+            .expect("global hook");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
+            .expect("executable global hook");
+        std::fs::write(
+            home.join(".gitconfig"),
+            format!(
+                "[user]\n\tname = {CONFIGURED_NAME}\n\temail = {CONFIGURED_EMAIL}\n[core]\n\thooksPath = {}\n",
+                hooks.display()
+            ),
+        )
+        .expect("user global config");
+        let poison = home.join("daemon.gitconfig");
+        std::fs::write(
+            &poison,
+            format!(
+                "[user]\n\tname = {POISON_NAME}\n\temail = {POISON_EMAIL}\n[core]\n\thooksPath = {DISABLED_HOOKS_PATH}\n"
+            ),
+        )
+        .expect("daemon global config");
+        command
+            .env_remove("EMAIL")
+            .env("GIT_CONFIG_GLOBAL", poison)
+            .env("GITVANE_GLOBAL_HOOK_MARKER", marker);
+    }
+    let output = command.output().expect("isolated child execution");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_does_not_use_daemon_email_without_repository_email() {
+    if std::env::var_os(CHILD_CASE).is_none() {
+        isolated_child(
+            "commit_subprocess_environment::commit_does_not_use_daemon_email_without_repository_email",
+            EMAIL_CASE,
+        );
+        return;
+    }
+    let (directory, repository) = fixture();
+    let base = commit(&repository, "base");
+    Config::open(&repository.path().join("config"))
+        .expect("local config")
+        .remove("user.email")
+        .expect("remove repository email");
+    std::fs::write(directory.path().join(PATH), "next").expect("write change");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new(PATH)).expect("stage change");
+    index.write().expect("write index");
+    let request = CommitRequest {
+        message: "request commit".to_owned(),
+        author: RequestSignature {
+            name: CONFIGURED_NAME.to_owned(),
+            email: CONFIGURED_EMAIL.to_owned(),
+            timestamp: FIXTURE_TIMESTAMP,
+            offset_minutes: 0,
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    match create_commit(directory.path().to_str().expect("path"), &request) {
+        Ok(outcome) => {
+            let created = repository
+                .find_commit(Oid::from_str(&outcome.commit_oid).expect("commit oid"))
+                .expect("created commit");
+            assert_ne!(created.committer().email(), Some(POISON_EMAIL));
+        }
+        Err(_) => assert_eq!(repository.head().expect("head").target(), Some(base)),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn commit_uses_user_global_config_and_hook_instead_of_daemon_global_config() {
+    if std::env::var_os(CHILD_CASE).is_none() {
+        isolated_child(
+            "commit_subprocess_environment::commit_uses_user_global_config_and_hook_instead_of_daemon_global_config",
+            GLOBAL_CONFIG_CASE,
+        );
+        return;
+    }
+    let (directory, repository) = fixture();
+    commit(&repository, "base");
+    let mut config = Config::open(&repository.path().join("config")).expect("local config");
+    config.remove("user.name").expect("remove repository name");
+    config.remove("user.email").expect("remove repository email");
+    drop(config);
+    std::fs::write(directory.path().join(PATH), "next").expect("write change");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new(PATH)).expect("stage change");
+    index.write().expect("write index");
+    let request = CommitRequest {
+        message: "request commit".to_owned(),
+        author: RequestSignature {
+            name: CONFIGURED_NAME.to_owned(),
+            email: CONFIGURED_EMAIL.to_owned(),
+            timestamp: FIXTURE_TIMESTAMP,
+            offset_minutes: 0,
+        },
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    let outcome = create_commit(directory.path().to_str().expect("path"), &request)
+        .expect("commit with user global config");
+    let oid = Oid::from_str(&outcome.commit_oid).expect("commit oid");
+    assert_configured_commit(&repository, oid, false);
+    let marker = std::env::var_os("GITVANE_GLOBAL_HOOK_MARKER").expect("hook marker");
+    assert_eq!(std::fs::read_to_string(marker).expect("user global hook ran"), "ran");
 }
 
 #[cfg(unix)]

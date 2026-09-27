@@ -193,7 +193,7 @@ fn scan_terminal_stops(group: Pid) -> Result<Option<TerminalStops>, Error> {
                     raw_pid,
                     libc::PROC_PIDTBSDINFO,
                     0,
-                    (&mut info as *mut _).cast(),
+                    (&mut info as *mut libc::proc_bsdinfo).cast(),
                     info_bytes,
                 )
             };

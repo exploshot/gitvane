@@ -75,6 +75,8 @@ const OVER_BUDGET_EQUAL_DATE_MERGES: usize = 65;
 const AMBIGUOUS_ROOT_PAGE_MULTIPLIER: u32 = 4;
 const DISTANT_MERGE_CHAIN_LENGTH: usize = 10_001;
 const DISTANT_SHARED_MATCH_CHAIN_LENGTH: usize = 20_000;
+const SHARED_MERGE_CHAIN_LENGTH: usize = 10_000;
+const SHARED_MERGE_ROOTS: usize = 128;
 const DISTANT_MERGE_INTERVAL: usize = 1_024;
 const DISTANT_FILTERED_BRANCH_LENGTH: usize = 5_001;
 const DISTANT_FILTERED_BRANCHES: usize = 2;
@@ -4406,6 +4408,65 @@ fn distant_shared_match_batch_does_not_restart_root_walks() {
     let rendered =
         git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
     assert!(!rendered.is_empty());
+}
+
+#[test]
+fn shared_merge_ancestry_is_resolved_once_for_many_roots() {
+    let fixture = Fixture::new();
+    let base = fixture.commit_as(0, &[], "shared match", ALICE);
+    let mut shared = base;
+    for index in 0..SHARED_MERGE_CHAIN_LENGTH {
+        let side = fixture.commit_as(index as i64 + 1, &[shared], "side", BOB);
+        shared = fixture.commit_as(index as i64 + 1, &[shared, side], "shared merge", BOB);
+    }
+    let mut tips = Vec::new();
+    for index in 0..SHARED_MERGE_ROOTS {
+        let side = fixture.commit_as(1, &[base], &format!("root side {index}"), BOB);
+        let root = fixture.commit_as(
+            SHARED_MERGE_CHAIN_LENGTH as i64 + 1,
+            &[shared, side],
+            &format!("root merge {index}"),
+            BOB,
+        );
+        tips.push(fixture.commit_as(
+            SHARED_MERGE_CHAIN_LENGTH as i64 + 2,
+            &[root],
+            &format!("tip {index}"),
+            ALICE,
+        ));
+    }
+    assert_eq!(tips.len(), SHARED_MERGE_ROOTS);
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter { author: Some(ALICE.to_owned()), ..LogFilter::default() };
+    let store = GraphPageStore::new_portable(GraphPageLimits::default()).unwrap();
+    let mut page = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &filter,
+        true,
+        None,
+        SHARED_MERGE_ROOTS as u32 * AMBIGUOUS_ROOT_PAGE_MULTIPLIER,
+    );
+    page.nodes.retain(|node| positive.contains(&node.sha));
+    assert_eq!(page.nodes.len(), SHARED_MERGE_ROOTS);
+    let mut expected_page = page.clone();
+    for node in &mut expected_page.nodes {
+        assert_eq!(node.parents.len(), 1);
+        node.parents = vec![base.to_string()];
+    }
+    let actual =
+        git_engine::render_graph_page(fixture.path(), None, &page, true, &[], &filter).unwrap();
+    let expected = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &expected_page,
+        true,
+        &[],
+        &LogFilter::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
 }
 
 #[test]

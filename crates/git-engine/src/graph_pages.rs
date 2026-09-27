@@ -1680,6 +1680,7 @@ fn first_shared_graph_parents(
         linear_matches.insert(*oid, candidate);
     }
     let mut selected = HashMap::new();
+    let mut suffix_matches = HashMap::<Oid, Option<Oid>>::new();
     for roots in roots.chunks(usize::BITS as usize) {
         let mask_words = roots.len().div_ceil(usize::BITS as usize);
         let mut reachable = HashMap::<Oid, Vec<usize>>::new();
@@ -1736,6 +1737,7 @@ fn first_shared_graph_parents(
             let mut pending = vec![*root];
             let mut visits = 0_usize;
             let mut winner = None;
+            let mut suffixes = Vec::new();
             while let Some(oid) = pending.pop() {
                 if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD) && Instant::now() >= deadline {
                     return Err(invalid("filtered graph parent exceeds the page time budget"));
@@ -1744,6 +1746,13 @@ fn first_shared_graph_parents(
                 let (parents, _) = records
                     .get(&oid)
                     .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
+                if pending.is_empty() {
+                    suffixes.push(oid);
+                    if let Some(candidate) = suffix_matches.get(&oid) {
+                        winner = *candidate;
+                        break;
+                    }
+                }
                 if let Some(candidate) = linear_matches.get(&oid).copied().flatten() {
                     winner = Some(candidate);
                     break;
@@ -1763,6 +1772,9 @@ fn first_shared_graph_parents(
                         pending.push(*parent);
                     }
                 }
+            }
+            for suffix in suffixes {
+                suffix_matches.insert(suffix, winner);
             }
             selected.insert(*root, winner);
         }

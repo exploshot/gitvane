@@ -256,6 +256,7 @@ pub struct ManagedReviewTransferProgress {
 pub struct ManagedReviewControl {
     cancelled: Arc<AtomicBool>,
     deadline: Instant,
+    checkpoint: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
     progress: Arc<Mutex<ManagedReviewTransferProgress>>,
 }
 impl Default for ManagedReviewControl {
@@ -266,6 +267,7 @@ impl Default for ManagedReviewControl {
 impl ManagedReviewControl {
     pub fn new() -> Self {
         Self {
+            checkpoint: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: Instant::now() + FETCH_DEADLINE,
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
@@ -273,15 +275,22 @@ impl ManagedReviewControl {
     }
     pub fn with_deadline(deadline: Instant) -> Self {
         Self {
+            checkpoint: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: deadline.min(Instant::now() + FETCH_DEADLINE),
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
         }
     }
+    pub fn with_checkpoint(checkpoint: Arc<dyn Fn() -> Result<()> + Send + Sync>) -> Self {
+        Self { checkpoint: Some(checkpoint), ..Self::new() }
+    }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
     }
     pub fn check(&self) -> Result<()> {
+        if let Some(checkpoint) = &self.checkpoint {
+            checkpoint()?;
+        }
         if self.cancelled.load(Ordering::Acquire) {
             return Err(refused(Rejection::Interrupted));
         }
@@ -471,7 +480,11 @@ impl Lock {
         loop {
             control.check()?;
             match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => return Ok(Self(fd)),
+                Ok(()) => {
+                    let lock = Self(fd);
+                    control.check()?;
+                    return Ok(lock);
+                }
                 Err(Errno::WOULDBLOCK) => std::thread::sleep(LOCK_POLL_INTERVAL),
                 Err(error) => return Err(storage(error)),
             }
@@ -503,14 +516,12 @@ struct Flight {
 }
 static FLIGHTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<Flight>>>> = OnceLock::new();
 #[cfg(debug_assertions)]
-/// Callback type used by the managed-review staging test seam.
 pub type PreStageHook = dyn Fn(&ManagedReviewRoot, &ManagedReviewKey) + Send + Sync;
 
 #[cfg(debug_assertions)]
 static PRE_STAGE_HOOK: OnceLock<Mutex<Option<Arc<PreStageHook>>>> = OnceLock::new();
 
 #[cfg(debug_assertions)]
-/// Installs a test-only observation hook for staging publication.
 pub fn managed_review_set_pre_stage_hook(hook: Option<Arc<PreStageHook>>) -> Result<()> {
     let mut current = PRE_STAGE_HOOK.get_or_init(|| Mutex::new(None)).lock().map_err(storage)?;
     *current = hook;
@@ -518,13 +529,11 @@ pub fn managed_review_set_pre_stage_hook(hook: Option<Arc<PreStageHook>>) -> Res
 }
 
 #[cfg(debug_assertions)]
-/// Reports whether the managed-review root lock is currently available.
 pub fn managed_review_root_lock_available(root: &ManagedReviewRoot) -> Result<bool> {
     Ok(Lock::try_acquire(&root.directory)?.is_some())
 }
 
 #[cfg(debug_assertions)]
-/// Reports whether a request's staging marker currently exists.
 pub fn managed_review_stage_exists(
     root: &ManagedReviewRoot,
     key: &ManagedReviewKey,
@@ -782,7 +791,15 @@ pub fn open_managed_review_repository(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
 ) -> Result<ManagedReviewLease> {
-    with_managed_review_repository(root, request, false, |path| {
+    open_managed_review_repository_controlled(root, request, &ManagedReviewControl::new())
+}
+
+pub fn open_managed_review_repository_controlled(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+) -> Result<ManagedReviewLease> {
+    with_managed_review_repository_controlled(root, request, false, control, |path| {
         let directory = open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
         lease(root, path.to_owned(), directory)
     })
@@ -794,25 +811,37 @@ pub fn with_managed_review_repository<T>(
     successful_analysis: bool,
     operation: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
+    with_managed_review_repository_controlled(
+        root,
+        request,
+        successful_analysis,
+        &ManagedReviewControl::new(),
+        operation,
+    )
+}
+
+pub fn with_managed_review_repository_controlled<T>(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    successful_analysis: bool,
+    control: &ManagedReviewControl,
+    operation: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
     request.kind()?;
-    let control = ManagedReviewControl::new();
-    let root_lock = Lock::acquire(&root.directory, &control)?;
+    let root_lock = Lock::acquire(&root.directory, control)?;
     verify_binding(&root.path, &root.directory)?;
     let host = child_directory(&root.directory, request.key.host(), false)?;
     let directory = child_directory(&host, request.key.remote_id(), false)?;
     let path = root.path.join(request.key.host()).join(request.key.remote_id());
     verify_binding(&path, &directory)?;
     drop(root_lock);
-    let _repository_lock = Lock::acquire(&directory, &control)?;
+    let _repository_lock = Lock::acquire(&directory, control)?;
     verify_binding(&path, &directory)?;
-    if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
-        return Err(budget(Budget::DiskBytes));
-    }
     let repo = open_verified(&directory, &path, request)?;
     if !pinned(&repo, request)? {
         return Err(refused(Rejection::MissingCommit));
     }
-    verify_pair(&repo, request, &control)?;
+    control.check()?;
     let result = operation(&path)?;
     if successful_analysis {
         storage::mark_analysis(&directory)?;
@@ -863,10 +892,6 @@ fn open_verified(
         return Err(refused(Rejection::CorruptRepository));
     }
 
-    let measured = usage(directory)?;
-    if measured.bytes > MAX_REPOSITORY_BYTES {
-        return Err(budget(Budget::DiskBytes));
-    }
     let fd = openat(directory, CONFIG_NAME, FILE_FLAGS, Mode::empty()).map_err(storage)?;
     let mut content = String::new();
     File::from(fd).take(MAX_CONFIG_BYTES + 1).read_to_string(&mut content).map_err(corrupt)?;

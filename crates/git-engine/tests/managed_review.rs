@@ -1239,3 +1239,73 @@ fn all_leased_repositories_refuse_budget_until_a_lease_is_released() {
     .unwrap();
     assert_eq!(fixture.calls.load(Ordering::SeqCst), calls + 1);
 }
+
+#[test]
+fn card_read_does_not_scan_repository_disk_usage() {
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+    let before = managed_review_full_scan_count();
+    let opened = open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    assert_eq!(opened.path(), lease.path());
+    let diff = git_engine::managed_review::with_managed_review_repository(
+        &fixture.root,
+        &fixture.request,
+        false,
+        |path| {
+            checked_review_file_diff(
+                path.to_str().unwrap(),
+                &fixture.request.base.to_string(),
+                &fixture.request.head.to_string(),
+                "file.txt",
+                None,
+                &|| Ok(()),
+            )
+        },
+    )
+    .unwrap();
+    assert!(diff.is_some());
+    assert_eq!(managed_review_full_scan_count() - before, 0);
+}
+
+#[test]
+fn managed_read_checks_cancellation_after_acquiring_root_lock() {
+    use git_engine::managed_review::{
+        managed_review_root_lock_available, with_managed_review_repository_controlled,
+    };
+    let fixture = Fixture::new();
+    let lease = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    assert!(lease.path().is_dir());
+    let root = fixture.root.clone();
+    let checks = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&checks);
+    let control = ManagedReviewControl::with_checkpoint(Arc::new(move || {
+        observed.fetch_add(1, Ordering::SeqCst);
+        if !managed_review_root_lock_available(&root)? {
+            return Err(Error::ReviewRepository { reason: Rejection::Interrupted });
+        }
+        Ok(())
+    }));
+    let result = with_managed_review_repository_controlled(
+        &fixture.root,
+        &fixture.request,
+        false,
+        &control,
+        |_| panic!("cancelled resolution must not run the card projection"),
+    );
+    assert_eq!(reason::<()>(result), Rejection::Interrupted);
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    assert!(managed_review_root_lock_available(&fixture.root).unwrap());
+}

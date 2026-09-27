@@ -92,6 +92,7 @@ struct ResolvedReviewFile {
     scope: ReviewAnalysisScope,
     file: ReviewFile,
     repository: Arc<ResolvedReviewRepository>,
+    repository_record: store::ProviderRepositoryRecord,
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -1120,7 +1121,9 @@ async fn resolve_review_file(
     store: &store::SqlStore,
     provider: &ProviderService,
     service: &ReviewRepositoryService,
+    context: &crate::ipc::dispatch::JobContext,
 ) -> Result<Option<ResolvedReviewFile>, IpcError> {
+    context.checkpoint().map_err(IpcError::from)?;
     require_scope_account(provider, &scope).await?;
     let Some(analysis) = store.get_review_analysis(scope.clone()).await.map_err(IpcError::from)?
     else {
@@ -1188,10 +1191,15 @@ async fn resolve_review_file(
             let number = u64::try_from(pull_request.number)
                 .map_err(|_| IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)))?;
             let request = managed_request(&identity, &scope, number).map_err(IpcError::from)?;
-            service.open(request, scope.clone()).await?
+            service.open(request, scope.clone(), context.clone()).await?
         }
     };
-    Ok(Some(ResolvedReviewFile { scope, file, repository: Arc::new(access) }))
+    Ok(Some(ResolvedReviewFile {
+        scope,
+        file,
+        repository: Arc::new(access),
+        repository_record: repository,
+    }))
 }
 
 pub(crate) async fn get_review_file_diff_impl(
@@ -1202,40 +1210,92 @@ pub(crate) async fn get_review_file_diff_impl(
     provider: &ProviderService,
     service: &ReviewRepositoryService,
 ) -> Result<Option<shared_types::DiffFile>, IpcError> {
-    scheduler().supersede_reads(&job).map_err(IpcError::from)?;
+    scheduler()
+        .run_read_async(job, |context| async move {
+            Ok(get_review_file_diff_within(scope, file_id, store, provider, service, context).await)
+        })
+        .await
+        .map_err(IpcError::from)?
+}
+
+async fn get_review_file_diff_within(
+    scope: ReviewAnalysisScope,
+    file_id: String,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+    context: crate::ipc::dispatch::JobContext,
+) -> Result<Option<DiffFile>, IpcError> {
     let Some(resolved) =
-        resolve_review_file(scope.clone(), &file_id, store, provider, service).await?
+        resolve_review_file(scope.clone(), &file_id, store, provider, service, &context).await?
     else {
         return Ok(None);
     };
+    context.checkpoint().map_err(IpcError::from)?;
     let projection_scope = resolved.scope.clone();
-    let scope_for_projection = projection_scope.clone();
     let projection_file = resolved.file.clone();
-    let file_for_projection = projection_file.clone();
-    let repository_path = resolved.repository.path_string().map_err(IpcError::from)?;
     let diff = resolved
         .repository
-        .run_job(job, move |_, context| {
-            project_review_file(
-                &repository_path,
-                &scope_for_projection,
-                &file_for_projection,
-                &|| context.checkpoint(),
-            )
+        .run_in_context(context.clone(), move |path, context| {
+            let repository_path = path
+                .to_str()
+                .ok_or_else(|| repository_refused(ReviewRepositoryRejection::UnsafeDirectory))?;
+            project_review_file(repository_path, &projection_scope, &projection_file, &|| {
+                context.checkpoint()
+            })
         })
         .await?;
-    let Some(diff) = diff else { return Ok(None) };
-    let Some(current) = resolve_review_file(scope, &file_id, store, provider, service).await?
+    context.checkpoint().map_err(IpcError::from)?;
+    require_scope_account(provider, &scope).await?;
+    let current = store
+        .current_review_analysis_scope(store::ReviewPublicationSelector {
+            provider_account_id: scope.provider_account_id.clone(),
+            provider_repository_id: scope.provider_repository_id.clone(),
+            pull_request_id: scope.pull_request_id.clone(),
+        })
+        .await
+        .map_err(IpcError::from)?;
+    if current.as_ref() != Some(&scope) {
+        return Ok(None);
+    }
+    let Some(current_analysis) =
+        store.get_review_analysis(scope.clone()).await.map_err(IpcError::from)?
     else {
         return Ok(None);
     };
-    if current.file != projection_file
-        || current.scope != projection_scope
-        || !current.repository.same_identity(&resolved.repository)
+    if !current_analysis.files.iter().any(|file| file == &resolved.file) {
+        return Ok(None);
+    }
+    let pull_request_id = store::RecordId::parse(&scope.pull_request_id).map_err(IpcError::from)?;
+    let Some(pull_request) =
+        store.find_pull_request(pull_request_id).await.map_err(IpcError::from)?
+    else {
+        return Ok(None);
+    };
+    if pull_request.state != store::PullRequestState::Open
+        || pull_request.head_oid.as_str() != scope.head_oid
     {
         return Ok(None);
     }
-    Ok(Some(diff))
+    let repository_id =
+        store::RecordId::parse(&scope.provider_repository_id).map_err(IpcError::from)?;
+    let current_repository =
+        store.find_provider_repository(repository_id.clone()).await.map_err(IpcError::from)?;
+    if current_repository.as_ref() != Some(&resolved.repository_record)
+        || pull_request.provider_repository_id != repository_id
+    {
+        return Ok(None);
+    }
+    let linked = linked_repository(store, &repository_id).await?;
+    match (resolved.repository.as_ref(), linked) {
+        (ResolvedReviewRepository::Linked { .. }, Some(current))
+            if resolved.repository.same_identity(&current) =>
+        {
+            Ok(diff)
+        }
+        (ResolvedReviewRepository::Managed { .. }, None) => Ok(diff),
+        _ => Ok(None),
+    }
 }
 
 #[tauri::command]

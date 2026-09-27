@@ -323,33 +323,6 @@ impl GitScheduler {
         })
     }
 
-    pub fn supersede_reads(&self, job: &JobId) -> Result<(), Error> {
-        validate_job(job)?;
-        if job.query_key == ANONYMOUS_QUERY {
-            return Err(invalid("job query key is reserved"));
-        }
-        let state = lock(&self.inner.state)?;
-        if state.closed {
-            return Err(ipc(CLOSED));
-        }
-        for (id, record) in &state.records {
-            if id.query_key == job.query_key
-                && id.sequence < job.sequence
-                && !matches!(
-                    record.kind,
-                    GitOperationKind::Mutation | GitOperationKind::TransportMutation
-                )
-            {
-                request_cancellation(
-                    record,
-                    JobCancellationReason::SupersededByNewerRequest,
-                    RunningMutationPolicy::Leave,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
     pub fn cancel(&self, request: &JobCancelRequest) -> Result<JobProgress, Error> {
         if request.reason != JobCancellationReason::RequestedByUser {
             return Err(invalid("only user-requested cancellation may be submitted"));
@@ -414,6 +387,48 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
         self.submit(kind, MutationInterruption::Unsupported, repository, job, operation).await
+    }
+
+    pub async fn run_read_async<T, F, Fut>(&self, job: JobId, operation: F) -> Result<T, Error>
+    where
+        T: Serialize,
+        F: FnOnce(JobContext) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Error>>,
+    {
+        let RegisteredJob { record, .. } = self.register(
+            GitOperationKind::Read,
+            MutationInterruption::Unsupported,
+            None,
+            Some(job),
+        )?;
+        let _guard = AsyncReadGuard(Arc::clone(&record));
+        acquire(Arc::clone(&self.inner.reads), &record).await?;
+        let context = JobContext { record: Arc::clone(&record) };
+        let _permits = {
+            let mut state = lock(&record.state)?;
+            if let Some(reason) = state.cancellation {
+                return Err(cancelled_error(&state.progress.job, reason));
+            }
+            state.progress.phase = JobPhase::Running;
+            (
+                state.admission.take().ok_or_else(|| invalid("read admission is missing"))?,
+                std::mem::take(&mut state.acquired_slots),
+            )
+        };
+        let result = tokio::select! {
+            biased;
+            _ = record.notify.notified() => {
+                context.checkpoint()?;
+                Err(invalid("read notification without cancellation"))
+            }
+            result = operation(context.clone()) => result.and_then(|value| {
+                context.checkpoint()?;
+                check_result(&value, self.inner.limits.result_bytes)?;
+                Ok(value)
+            }),
+        };
+        finish(&record, &result)?;
+        result
     }
 
     pub async fn run_mutation<T, F>(
@@ -744,6 +759,27 @@ impl Drop for MutationCompletion {
             Ok(1) => self.inner.mutations_drained.notify_waiters(),
             Ok(_) => {}
             Err(_) => eprintln!("Git mutation completion count is inconsistent"),
+        }
+    }
+}
+
+struct AsyncReadGuard(Arc<Record>);
+
+impl Drop for AsyncReadGuard {
+    fn drop(&mut self) {
+        if let Err(error) = request_cancellation(
+            &self.0,
+            JobCancellationReason::RequestedByUser,
+            RunningMutationPolicy::Leave,
+        ) {
+            eprintln!("{error}");
+            return;
+        }
+        let context = JobContext { record: Arc::clone(&self.0) };
+        if let Err(error) = context.checkpoint() {
+            if !matches!(error, Error::JobCancelled { .. }) {
+                eprintln!("{error}");
+            }
         }
     }
 }

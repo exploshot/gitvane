@@ -1179,38 +1179,46 @@ async fn superseded_review_diff_burst_reclaims_admission_and_slot_waiters() {
 }
 
 #[tokio::test]
-async fn early_read_supersession_requires_a_newer_sequence_and_preserves_mutations() {
-    let kinds = [GitOperationKind::Read, GitOperationKind::Mutation];
-    let sequences = [0, 1, NEWER_SEQUENCE];
-    let mut checked = 0;
-    for kind in kinds {
-        for sequence in sequences {
-            let scheduler = GitScheduler::default();
-            let id = job("early-review-diff");
-            let (running, started, release) =
-                hold_read_as(scheduler.clone(), kind, "early-review-repository", id.clone());
-            tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
-            scheduler
-                .supersede_reads(&JobId { query_key: id.query_key.clone(), sequence })
-                .unwrap();
-            release.send(()).unwrap();
-            let result = running.await.unwrap();
-            if kind == GitOperationKind::Read && sequence > id.sequence {
-                assert!(matches!(result, Err(Error::JobCancelled { .. })));
-            } else {
-                result.unwrap();
-            }
-            scheduler
-                .run(
-                    GitOperationKind::Read,
-                    None,
-                    Some(JobId { query_key: id.query_key, sequence: NEWER_SEQUENCE }),
-                    |_| Ok(()),
-                )
-                .await
-                .unwrap();
-            checked += 1;
-        }
-    }
-    assert_eq!(checked, 6);
+async fn superseded_async_resolution_releases_capacity_and_cancels_its_context() {
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let job = |sequence| JobId { query_key: "async-review-resolution".to_owned(), sequence };
+    let (send_context, receive_context) = tokio::sync::oneshot::channel();
+    let old = scheduler.run_read_async(job(1), |context| async move {
+        send_context.send(context).ok().expect("context receiver");
+        std::future::pending::<Result<(), Error>>().await
+    });
+    tokio::pin!(old);
+    let context = tokio::select! {
+        result = &mut old => panic!("resolution completed unexpectedly: {result:?}"),
+        context = receive_context => context.unwrap(),
+    };
+    let newest = scheduler.run_read_async(job(2), |context| async move {
+        context.checkpoint()?;
+        Ok(())
+    });
+    let (old, newest) =
+        tokio::time::timeout(DEADLINE, async { tokio::join!(old, newest) }).await.unwrap();
+    assert!(matches!(old, Err(Error::JobCancelled { .. })));
+    newest.unwrap();
+    assert!(matches!(context.checkpoint(), Err(Error::JobCancelled { .. })));
+    assert!(matches!(scheduler.poll(&job(1)).unwrap().phase, JobPhase::Cancelled { .. }));
+    assert_eq!(scheduler.poll(&job(2)).unwrap().phase, JobPhase::Succeeded);
+}
+
+#[tokio::test]
+async fn dropping_async_resolution_cancels_detached_blocking_context() {
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let job = JobId { query_key: "dropped-review-resolution".to_owned(), sequence: 1 };
+    let (send_context, receive_context) = tokio::sync::oneshot::channel();
+    let mut read = Box::pin(scheduler.run_read_async(job.clone(), |context| async move {
+        send_context.send(context).ok().expect("context receiver");
+        std::future::pending::<Result<(), Error>>().await
+    }));
+    let context = tokio::select! {
+        result = &mut read => panic!("resolution completed unexpectedly: {result:?}"),
+        context = receive_context => context.unwrap(),
+    };
+    drop(read);
+    assert!(matches!(context.checkpoint(), Err(Error::JobCancelled { .. })));
+    assert!(matches!(scheduler.poll(&job).unwrap().phase, JobPhase::Cancelled { .. }));
 }

@@ -3,15 +3,15 @@ use std::sync::Arc;
 
 use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
 use shared_errors::{Error, ReviewRepositoryRejection};
-use shared_types::{JobId, ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
+use shared_types::{ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
 use tauri::ipc::Channel;
 use workspace_runtime::repository_scope::RepositoryAdmission;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::managed_review::{
     find_review_sandbox, new_review_control, open_review_root, open_review_sandbox,
-    prepare_review_sandbox, run_review_sandbox, CredentialSource, ManagedReviewControl,
-    ManagedReviewLease, ManagedReviewRequest, ManagedReviewRoot,
+    prepare_review_sandbox, run_review_sandbox, run_review_sandbox_controlled, CredentialSource,
+    ManagedReviewControl, ManagedReviewLease, ManagedReviewRequest, ManagedReviewRoot,
 };
 use crate::ipc::dispatch::{
     admitted_worktree_for_common_directory, repository_scope, scheduler, GitOperationKind,
@@ -32,6 +32,8 @@ pub struct ReviewRepositoryService {
     app_data_dir: PathBuf,
     #[cfg(debug_assertions)]
     preparer: Option<Arc<PreparationDriver>>,
+    #[cfg(debug_assertions)]
+    opener: Option<Arc<PreparationDriver>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -147,23 +149,43 @@ impl ReviewRepositoryService {
             app_data_dir,
             #[cfg(debug_assertions)]
             preparer: None,
+            #[cfg(debug_assertions)]
+            opener: None,
         }
     }
 
     #[cfg(debug_assertions)]
     pub fn with_preparer(app_data_dir: PathBuf, preparer: Arc<PreparationDriver>) -> Self {
-        Self { app_data_dir, preparer: Some(preparer) }
+        Self { app_data_dir, preparer: Some(preparer), opener: None }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn with_opener(mut self, opener: Arc<PreparationDriver>) -> Self {
+        self.opener = Some(opener);
+        self
     }
 
     pub(crate) async fn open(
         &self,
         request: ManagedReviewRequest,
         scope: ReviewAnalysisScope,
+        context: JobContext,
     ) -> Result<ResolvedReviewRepository, IpcError> {
         let app_data_dir = self.app_data_dir.clone();
+        #[cfg(debug_assertions)]
+        let opener = self.opener.clone();
         blocking(move || {
+            context.checkpoint()?;
             let root = Arc::new(open_review_root(&app_data_dir)?);
-            let lease = open_review_sandbox(&root, &request)?;
+            let control =
+                ManagedReviewControl::with_checkpoint(Arc::new(move || context.checkpoint()));
+            #[cfg(debug_assertions)]
+            let lease = match opener {
+                Some(driver) => driver(&root, &request, &control)?,
+                None => open_review_sandbox(&root, &request, &control)?,
+            };
+            #[cfg(not(debug_assertions))]
+            let lease = open_review_sandbox(&root, &request, &control)?;
             Ok(ResolvedReviewRepository::Managed {
                 lease: Arc::new(lease),
                 root,
@@ -270,25 +292,50 @@ impl ResolvedReviewRepository {
         self: &Arc<Self>,
         operation: impl FnOnce(&Path) -> shared_errors::Result<T> + Send + 'static,
     ) -> Result<T, IpcError> {
-        self.run_checked(false, None, move |path, _| operation(path)).await
+        self.run_checked(false, move |path, _| operation(path)).await
     }
 
     pub(crate) async fn analyzed(self: &Arc<Self>) -> Result<(), IpcError> {
-        self.run_checked(true, None, |_, _| Ok(())).await
+        self.run_checked(true, |_, _| Ok(())).await
     }
 
-    pub(crate) async fn run_job<T: serde::Serialize + Send + 'static>(
+    pub(crate) async fn run_in_context<T: Send + 'static>(
         self: &Arc<Self>,
-        job: JobId,
+        context: JobContext,
         operation: impl FnOnce(&Path, &JobContext) -> shared_errors::Result<T> + Send + 'static,
     ) -> Result<T, IpcError> {
-        self.run_checked(false, Some(job), operation).await
+        let repository = Arc::clone(self);
+        blocking(move || {
+            context.checkpoint()?;
+            match repository.as_ref() {
+                Self::Linked { admission, .. } => {
+                    repository_scope().validate_repository_admission(admission)?;
+                    admission.with_binding(|| {
+                        context.checkpoint()?;
+                        operation(repository.path(), &context)
+                    })
+                }
+                Self::Managed { root, request, .. } => {
+                    let checkpoint = context.clone();
+                    let control = ManagedReviewControl::with_checkpoint(Arc::new(move || {
+                        checkpoint.checkpoint()
+                    }));
+                    run_review_sandbox_controlled(root, request, &control, |path| {
+                        context.checkpoint()?;
+                        if path != repository.path() {
+                            return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
+                        }
+                        operation(path, &context)
+                    })
+                }
+            }
+        })
+        .await
     }
 
     async fn run_checked<T: serde::Serialize + Send + 'static>(
         self: &Arc<Self>,
         successful_analysis: bool,
-        job: Option<JobId>,
         operation: impl FnOnce(&Path, &JobContext) -> shared_errors::Result<T> + Send + 'static,
     ) -> Result<T, IpcError> {
         let repository = Arc::clone(self);
@@ -297,7 +344,7 @@ impl ResolvedReviewRepository {
             Self::Managed { lease, .. } => lease.path().to_path_buf(),
         };
         scheduler()
-            .run(GitOperationKind::Read, Some(repository_key), job, move |context| {
+            .run(GitOperationKind::Read, Some(repository_key), None, move |context| {
                 context.checkpoint()?;
                 let result = match repository.as_ref() {
                     Self::Linked { admission, .. } => {

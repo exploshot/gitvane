@@ -361,7 +361,7 @@ fn child_directory(parent: &OwnedFd, name: &str, create: bool) -> Result<OwnedFd
             refused(Rejection::UnsafeDirectory)
         }
     })?;
-    let info = fstat(&directory).map_err(storage)?;
+    let info = record_stat(|| fstat(&directory)).map_err(storage)?;
     if info.st_mode & GROUP_OTHER_PERMISSIONS != 0
         || info.st_uid != rustix::process::geteuid().as_raw()
     {
@@ -372,8 +372,8 @@ fn child_directory(parent: &OwnedFd, name: &str, create: bool) -> Result<OwnedFd
 fn verify_binding(path: &Path, directory: &OwnedFd) -> Result<()> {
     let actual = open(path, DIRECTORY_FLAGS, Mode::empty())
         .map_err(|_| refused(Rejection::UnsafeDirectory))?;
-    let expected = fstat(directory).map_err(storage)?;
-    let actual = fstat(&actual).map_err(storage)?;
+    let expected = record_stat(|| fstat(directory)).map_err(storage)?;
+    let actual = record_stat(|| fstat(&actual)).map_err(storage)?;
     if actual.st_dev != expected.st_dev || actual.st_ino != expected.st_ino {
         return Err(refused(Rejection::UnsafeDirectory));
     }
@@ -387,7 +387,21 @@ struct DiskUsage {
 #[cfg(debug_assertions)]
 thread_local! {
     static FULL_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
+    static STAT_COUNT: Cell<usize> = const { Cell::new(0) };
 }
+fn record_stat<T, E>(
+    operation: impl FnOnce() -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    #[cfg(debug_assertions)]
+    STAT_COUNT.with(|count| count.set(count.get() + 1));
+    operation()
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_stat_count() -> usize {
+    STAT_COUNT.with(Cell::get)
+}
+
 fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
     #[cfg(debug_assertions)]
     if depth == 0 {
@@ -396,7 +410,7 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
     if depth > MAX_DIRECTORY_DEPTH {
         return Err(budget(Budget::TreeDepth));
     }
-    let directory_info = fstat(directory).map_err(storage)?;
+    let directory_info = record_stat(|| fstat(directory)).map_err(storage)?;
     usage.bytes = usage
         .bytes
         .checked_add(allocated_bytes(&directory_info)?)
@@ -411,7 +425,8 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
         if usage.entries > MAX_DIRECTORY_ENTRIES {
             return Err(budget(Budget::TreeEntries));
         }
-        let info = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(storage)?;
+        let info =
+            record_stat(|| statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)).map_err(storage)?;
         let kind = FileType::from_raw_mode(info.st_mode);
         if kind == FileType::Directory {
             let child = openat(directory, name, DIRECTORY_FLAGS, Mode::empty())
@@ -853,7 +868,7 @@ pub fn with_managed_review_repository_controlled<T>(
     Ok(result)
 }
 fn exists(directory: &OwnedFd, name: &str) -> Result<bool> {
-    match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+    match record_stat(|| statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)) {
         Ok(_) => Ok(true),
         Err(Errno::NOENT) => Ok(false),
         Err(error) => Err(storage(error)),
@@ -1104,7 +1119,7 @@ fn copy_commit(
 }
 
 fn loose_object_usage(objects: &OwnedFd, prefix: &str, filename: &str) -> Result<DiskUsage> {
-    let objects_bytes = allocated_bytes(&fstat(objects).map_err(storage)?)?;
+    let objects_bytes = allocated_bytes(&record_stat(|| fstat(objects)).map_err(storage)?)?;
     let directory = match openat(objects, prefix, DIRECTORY_FLAGS, Mode::empty()) {
         Ok(directory) => directory,
         Err(Errno::NOENT) => return Ok(DiskUsage { bytes: objects_bytes, entries: 0 }),
@@ -1112,11 +1127,11 @@ fn loose_object_usage(objects: &OwnedFd, prefix: &str, filename: &str) -> Result
     };
     let mut result = DiskUsage {
         bytes: objects_bytes
-            .checked_add(allocated_bytes(&fstat(&directory).map_err(storage)?)?)
+            .checked_add(allocated_bytes(&record_stat(|| fstat(&directory)).map_err(storage)?)?)
             .ok_or_else(|| budget(Budget::DiskBytes))?,
         entries: 1,
     };
-    match statat(&directory, filename, AtFlags::SYMLINK_NOFOLLOW) {
+    match record_stat(|| statat(&directory, filename, AtFlags::SYMLINK_NOFOLLOW)) {
         Ok(info) => {
             result.bytes = result
                 .bytes

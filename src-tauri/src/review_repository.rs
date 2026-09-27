@@ -79,32 +79,27 @@ pub(crate) fn progress(
 
 pub(crate) async fn blocking<T: Send + 'static>(
     operation: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
-) -> Result<T, IpcError> {
+) -> shared_errors::Result<T> {
     tokio::task::spawn_blocking(operation)
         .await
-        .map_err(|_| IpcError::from(refused(ReviewRepositoryRejection::Interrupted)))?
-        .map_err(IpcError::from)
+        .map_err(|_| refused(ReviewRepositoryRejection::Interrupted))?
 }
 
 pub(crate) async fn linked_repository(
     store: &store::SqlStore,
     repository_id: &store::RecordId,
-) -> Result<Option<ResolvedReviewRepository>, IpcError> {
-    let Some(link) = store
-        .find_repository_provider_link_by_provider_repository(repository_id.clone())
-        .await
-        .map_err(IpcError::from)?
+) -> shared_errors::Result<Option<ResolvedReviewRepository>> {
+    let Some(link) =
+        store.find_repository_provider_link_by_provider_repository(repository_id.clone()).await?
     else {
         return Ok(None);
     };
     let local = store
         .find_repository(link.local_repository_id.clone())
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::from(refused(ReviewRepositoryRejection::IdentityMismatch)))?;
-    let path = admitted_worktree_for_common_directory(Path::new(local.canonical_git_dir.as_str()))
-        .map_err(IpcError::from)?;
-    let admission = repository_scope().admit(&path).map_err(IpcError::from)?;
+        .await?
+        .ok_or_else(|| refused(ReviewRepositoryRejection::IdentityMismatch))?;
+    let path = admitted_worktree_for_common_directory(Path::new(local.canonical_git_dir.as_str()))?;
+    let admission = repository_scope().admit(&path)?;
     Ok(Some(ResolvedReviewRepository::Linked {
         admission,
         link_identity: ReviewLinkIdentity {
@@ -170,7 +165,7 @@ impl ReviewRepositoryService {
         request: ManagedReviewRequest,
         scope: ReviewAnalysisScope,
         context: JobContext,
-    ) -> Result<ResolvedReviewRepository, IpcError> {
+    ) -> shared_errors::Result<ResolvedReviewRepository> {
         let app_data_dir = self.app_data_dir.clone();
         #[cfg(debug_assertions)]
         let opener = self.opener.clone();
@@ -215,6 +210,7 @@ impl ReviewRepositoryService {
             }))
         })
         .await
+        .map_err(IpcError::from)
     }
 
     pub(crate) async fn prepare(
@@ -246,7 +242,7 @@ impl ReviewRepositoryService {
         })
         .await;
         drop(cancellation);
-        result
+        result.map_err(IpcError::from)
     }
 }
 
@@ -303,7 +299,7 @@ impl ResolvedReviewRepository {
         self: &Arc<Self>,
         context: JobContext,
         operation: impl FnOnce(&Path, &JobContext) -> shared_errors::Result<T> + Send + 'static,
-    ) -> Result<T, IpcError> {
+    ) -> shared_errors::Result<T> {
         let repository = Arc::clone(self);
         blocking(move || {
             context.checkpoint()?;

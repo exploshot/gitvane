@@ -1923,3 +1923,30 @@ async fn superseded_card_blocked_in_resolution_does_not_delay_newest_card() {
     assert!(newest.unwrap().is_some());
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn failed_card_read_is_recorded_as_failed() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.unwrap();
+    assert!(analysis.files.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    let service = fixture.service.with_opener(Arc::new(|_, _, _| {
+        Err(repository_refused(ReviewRepositoryRejection::StorageUnavailable))
+    }));
+    let job = JobId { query_key: "failed-card-read".to_owned(), sequence: 1 };
+    let error = get_review_file_diff_impl(
+        analysis.scope.clone(),
+        analysis.files[0].id.clone(),
+        job.clone(),
+        &fixture.store,
+        &fixture.provider,
+        &service,
+    )
+    .await
+    .expect_err("repository failure must fail the card read");
+    let expected = repository_refused(ReviewRepositoryRejection::StorageUnavailable);
+    assert_eq!(error, IpcError::from(&expected));
+    match scheduler().poll(&job).unwrap().phase {
+        shared_types::JobPhase::Failed { detail } => assert_eq!(detail, expected.to_string()),
+        phase => panic!("failed card read was recorded as {phase:?}"),
+    }
+}

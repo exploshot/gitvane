@@ -19,8 +19,9 @@ use git_engine::{
     managed_review::{
         ensure_managed_review_repository_with_driver as ensure, managed_review_account_copy_bytes,
         managed_review_copy_commit_with_budget, managed_review_full_scan_count,
-        managed_review_matching_fallback_refs, managed_review_waiter_count, FETCH_DEPTH,
-        MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
+        managed_review_matching_fallback_refs, managed_review_stat_count,
+        managed_review_waiter_count, FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS,
+        MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
     },
     open_managed_review_repository, ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote,
     ManagedReviewRequest, ManagedReviewRoot,
@@ -1242,37 +1243,57 @@ fn all_leased_repositories_refuse_budget_until_a_lease_is_released() {
 
 #[test]
 fn card_read_does_not_scan_repository_disk_usage() {
-    const BASE_FILES: usize = 1983;
-    let fixture = Fixture::with_base_files(BASE_FILES);
-    let lease = ensure(
-        &fixture.root,
-        &fixture.request,
-        &ManagedReviewControl::new(),
-        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
-    )
-    .unwrap();
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
-    let before = managed_review_full_scan_count();
-    let opened = open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
-    assert_eq!(opened.path(), lease.path());
-    let diff = git_engine::managed_review::with_managed_review_repository(
-        &fixture.root,
-        &fixture.request,
-        false,
-        |path| {
-            checked_review_file_diff(
-                path.to_str().unwrap(),
-                &fixture.request.base.to_string(),
-                &fixture.request.head.to_string(),
-                "file.txt",
-                None,
-                &|| Ok(()),
-            )
-        },
-    )
-    .unwrap();
-    assert!(diff.is_some());
-    assert_eq!(managed_review_full_scan_count() - before, 0);
+    const POPULATIONS: [usize; 2] = [1, 1983];
+    let counts = POPULATIONS.map(|base_files| {
+        let fixture = Fixture::with_base_files(base_files);
+        let lease = ensure(
+            &fixture.root,
+            &fixture.request,
+            &ManagedReviewControl::new(),
+            &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+        )
+        .unwrap();
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+        let entries = lease.path().join("objects/info");
+        for index in 0..base_files {
+            fs::write(entries.join(format!("card-stat-fixture-{index}")), b"fixture").unwrap();
+        }
+        assert_eq!(fs::read_dir(&entries).unwrap().count(), base_files);
+        let preparation_stats = managed_review_stat_count();
+        git_engine::managed_review::with_managed_review_repository(
+            &fixture.root,
+            &fixture.request,
+            true,
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(managed_review_stat_count() - preparation_stats >= base_files);
+        let before = managed_review_full_scan_count();
+        let stats_before = managed_review_stat_count();
+        let opened = open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+        assert_eq!(opened.path(), lease.path());
+        let diff = git_engine::managed_review::with_managed_review_repository(
+            &fixture.root,
+            &fixture.request,
+            false,
+            |path| {
+                checked_review_file_diff(
+                    path.to_str().unwrap(),
+                    &fixture.request.base.to_string(),
+                    &fixture.request.head.to_string(),
+                    "file.txt",
+                    None,
+                    &|| Ok(()),
+                )
+            },
+        )
+        .unwrap();
+        assert!(diff.is_some());
+        assert_eq!(managed_review_full_scan_count() - before, 0);
+        managed_review_stat_count() - stats_before
+    });
+    assert!(counts[0] > 0, "stat instrumentation must observe managed card reads");
+    assert_eq!(counts[0], counts[1], "card stat counts must not scale with repository size");
 }
 
 #[test]
@@ -1330,7 +1351,7 @@ fn card_read_refuses_repository_that_grew_past_disk_budget() {
 }
 
 #[test]
-fn card_read_refuses_in_place_growth_without_directory_change() {
+fn card_read_reuses_usage_until_object_directory_changes() {
     let fixture = Fixture::new();
     let lease = ensure(
         &fixture.root,
@@ -1345,6 +1366,10 @@ fn card_read_refuses_in_place_growth_without_directory_change() {
     let before = fs::metadata(&pack).unwrap().modified().unwrap();
     oversized.set_len(MAX_REPOSITORY_BYTES + 1).unwrap();
     assert_eq!(fs::metadata(&pack).unwrap().modified().unwrap(), before);
+    let scans = managed_review_full_scan_count();
+    open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
+    assert_eq!(managed_review_full_scan_count(), scans);
+    fs::create_dir(lease.path().join("objects/00")).unwrap();
     assert_eq!(
         reason(open_managed_review_repository(&fixture.root, &fixture.request)),
         Rejection::OverBudget { resource: Budget::DiskBytes }

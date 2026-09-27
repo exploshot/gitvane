@@ -12,8 +12,8 @@ struct Stamp {
 
 impl Stamp {
     fn read(path: &Path) -> Result<Self> {
-        let info = std::fs::symlink_metadata(path).map_err(storage)?;
-        if info.file_type().is_symlink() {
+        let info = record_stat(|| std::fs::symlink_metadata(path)).map_err(storage)?;
+        if !info.is_dir() {
             return Err(refused(Rejection::UnsafeDirectory));
         }
         Ok(Self {
@@ -26,9 +26,15 @@ impl Stamp {
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct ObjectDirectoryStamps {
+    objects: Stamp,
+    pack: Stamp,
+}
+
 struct RecordedUsage {
     bytes: u64,
-    stamps: BTreeMap<PathBuf, Stamp>,
+    stamps: ObjectDirectoryStamps,
 }
 
 static USAGE: OnceLock<Mutex<BTreeMap<PathBuf, RecordedUsage>>> = OnceLock::new();
@@ -37,30 +43,12 @@ fn records() -> &'static Mutex<BTreeMap<PathBuf, RecordedUsage>> {
     USAGE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-fn snapshot(path: &Path) -> Result<BTreeMap<PathBuf, Stamp>> {
-    let mut stamps = BTreeMap::new();
-    let mut pending = vec![(path.to_owned(), 0)];
-    let mut entries = 0;
-    while let Some((directory, depth)) = pending.pop() {
-        if depth > MAX_DIRECTORY_DEPTH {
-            return Err(budget(Budget::TreeDepth));
-        }
-        stamps.insert(directory.clone(), Stamp::read(&directory)?);
-        for entry in std::fs::read_dir(&directory).map_err(storage)? {
-            let entry = entry.map_err(storage)?;
-            entries += 1;
-            if entries > MAX_DIRECTORY_ENTRIES {
-                return Err(budget(Budget::TreeEntries));
-            }
-            let entry_path = entry.path();
-            if entry.file_type().map_err(storage)?.is_dir() {
-                pending.push((entry_path, depth + 1));
-            } else {
-                stamps.insert(entry_path.clone(), Stamp::read(&entry_path)?);
-            }
-        }
-    }
-    Ok(stamps)
+fn snapshot(path: &Path) -> Result<ObjectDirectoryStamps> {
+    let objects = path.join("objects");
+    Ok(ObjectDirectoryStamps {
+        objects: Stamp::read(&objects)?,
+        pack: Stamp::read(&objects.join("pack"))?,
+    })
 }
 
 pub(super) fn measure(path: &Path, directory: &OwnedFd) -> Result<()> {
@@ -85,18 +73,7 @@ pub(super) fn check(path: &Path, directory: &OwnedFd) -> Result<()> {
     {
         let records = records().lock().map_err(storage)?;
         if let Some(record) = records.get(path) {
-            let mut unchanged = true;
-            for (entry, stamp) in &record.stamps {
-                match Stamp::read(entry) {
-                    Ok(current) if current == *stamp => {}
-                    Ok(_) => {
-                        unchanged = false;
-                        break;
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-            if unchanged {
+            if snapshot(path)? == record.stamps {
                 if record.bytes > MAX_REPOSITORY_BYTES {
                     return Err(budget(Budget::DiskBytes));
                 }

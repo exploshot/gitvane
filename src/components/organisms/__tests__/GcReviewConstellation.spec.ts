@@ -357,6 +357,10 @@ function canvasElement(wrapper: Canvas): HTMLElement {
   return wrapper.get('.review-canvas').element as HTMLElement
 }
 
+function stageZoom(wrapper: Canvas): number {
+  return Number((wrapper.get('.review-canvas-stage').element as HTMLElement).style.zoom)
+}
+
 function stageTransform(wrapper: Canvas): string {
   return wrapper.get('.review-canvas-pan').attributes('style') ?? ''
 }
@@ -735,7 +739,7 @@ describe('GcReviewConstellation', () => {
     await nextTick()
     expect(zoom.defaultPrevented).toBe(true)
     expect(element.scrollTop).toBe(0)
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`scale(${REVIEW_CANVAS_ZOOM_STEP})`)
+    expect(stageZoom(wrapper)).toBeCloseTo(REVIEW_CANVAS_ZOOM_STEP)
     expect(wrapper.get('.review-canvas-zoom').attributes('aria-label'))
       .toBe(REVIEW_CANVAS_ARIA.zoomPercent(Math.round(REVIEW_CANVAS_ZOOM_STEP * PERCENT)))
     const zoomedTranslate = stageTranslate(wrapper)
@@ -762,20 +766,17 @@ describe('GcReviewConstellation', () => {
     const height = Number.parseFloat(node.style.height)
     const before = stageTranslate(wrapper)
     const stage = wrapper.get('.review-canvas-stage')
-    expect((stage.element as HTMLElement).style.transform).toBe('scale(1)')
-    expect(stage.attributes('style')).not.toMatch(/(?:^|;)\s*zoom\s*:/)
+    expect(stageZoom(wrapper)).toBe(1)
+    expect((stage.element as HTMLElement).style.transform).toBe('')
 
     canvasElement(wrapper).dispatchEvent(wheelEvent(-WHEEL_DELTA_PX, true))
     await nextTick()
 
-    const scale = /scale\(([^)]+)\)/.exec((stage.element as HTMLElement).style.transform)
-    expect(scale).not.toBeNull()
-    const zoom = Number(scale?.[1])
+    const zoom = stageZoom(wrapper)
     const after = stageTranslate(wrapper)
     expect(zoom).toBeCloseTo(REVIEW_CANVAS_ZOOM_STEP)
     expect(stageTransform(wrapper)).not.toContain('scale(')
-    expect((stage.element as HTMLElement).style.transformOrigin).toBe('top left')
-    expect(stage.attributes('style')).not.toMatch(/(?:^|;)\s*zoom\s*:/)
+    expect((stage.element as HTMLElement).style.transform).toBe('')
     const pixelRatio = window.devicePixelRatio
     expect(pixelRatio).toBeGreaterThan(0)
     const anchoredX = VIEWPORT_WIDTH_PX / 2 + (before.x - VIEWPORT_WIDTH_PX / 2) * zoom
@@ -792,7 +793,7 @@ describe('GcReviewConstellation', () => {
     api(wrapper).zoomIn()
     DelayedResizeObserverStub.flush()
     await nextTick()
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`scale(${REVIEW_CANVAS_ZOOM_STEP})`)
+    expect(stageZoom(wrapper)).toBeCloseTo(REVIEW_CANVAS_ZOOM_STEP)
   })
 
   it('drives relation-edge opacity through a custom property so the active class always wins', async () => {
@@ -985,7 +986,7 @@ describe('constellation QA regressions', () => {
     const section = wrapper.get('[data-review-canvas-node="section:runtime:handler"] .review-canvas-tile')
     expect(section.attributes('aria-label')).toBe(sectionOf('handler')?.title)
     await section.trigger('click')
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
+    expect(stageZoom(wrapper)).toBe(1)
     expect(wrapper.find('[data-review-canvas-card="handler"]').exists()).toBe(true)
     expect(lastAnchor(wrapper)).toEqual(sectionOf('handler')?.changedLineRanges[0])
   })
@@ -1075,7 +1076,7 @@ describe('constellation QA regressions', () => {
     expect(fittedSelection.attributes('data-review-canvas-node')).toBe(selectedId)
     await fittedSelection.get('.review-canvas-tile').trigger('click')
     await nextTick()
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
+    expect(stageZoom(wrapper)).toBe(1)
     expect(wrapper.get('[data-review-canvas-node][aria-selected="true"]').find('[data-review-canvas-card]').exists()).toBe(true)
     api(wrapper).zoomToFit()
     await nextTick()
@@ -1086,7 +1087,7 @@ describe('constellation QA regressions', () => {
     expect(initiallyMounted.has(previous.attributes('data-review-canvas-node'))).toBe(false)
     expect(previous.attributes('data-review-canvas-node')).not.toBe(selectedId)
     expect(previous.find('[data-review-canvas-card]').exists()).toBe(true)
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
+    expect(stageZoom(wrapper)).toBe(1)
   })
 
   it.each(['nextStep', 'nextFile'] as const)('restores readable centered details on %s when the target is already inside the fitted viewport', async (navigate) => {
@@ -1102,7 +1103,7 @@ describe('constellation QA regressions', () => {
     await nextTick()
     await nextTick()
     expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(2, population.sections.length))
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
+    expect(stageZoom(wrapper)).toBe(1)
     const selected = wrapper.get('[data-review-canvas-node][aria-selected="true"]')
     expect(selected.find('[data-review-canvas-card]').exists()).toBe(true)
     const node = selected.element as HTMLElement
@@ -1217,6 +1218,6 @@ describe('constellation QA regressions', () => {
     expect(Number.isInteger(position.x * window.devicePixelRatio)).toBe(true)
     expect(Number.isInteger(position.y * window.devicePixelRatio)).toBe(true)
     expect(stageTransform(wrapper)).not.toContain('translate3d')
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain('scale(1)')
+    expect(stageZoom(wrapper)).toBe(1)
   })
 })

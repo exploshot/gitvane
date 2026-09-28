@@ -379,8 +379,7 @@ const panStyle = computed(() => {
 const stageStyle = computed(() => ({
   width: `${layout.value.width}px`,
   height: `${layout.value.height}px`,
-  transform: `scale(${viewport.zoom.value})`,
-  transformOrigin: 'top left',
+  zoom: `${viewport.zoom.value}`,
 }))
 
 function compactTitle(card: ReviewCanvasCard): string {

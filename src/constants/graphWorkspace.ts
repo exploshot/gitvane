@@ -4,7 +4,7 @@ export const GRAPH_COLUMN_IDS = ['refs', 'graph', 'message', 'author', 'when', '
 export type GraphColumnId = typeof GRAPH_COLUMN_IDS[number]
 export type GraphColumnWidths = Record<GraphColumnId, number>
 export const GRAPH_COLUMN_DEFAULTS: GraphColumnWidths = {
-  refs: 160, graph: COMMIT_GRAPH_RAIL_WIDTH_PX, message: 320, author: 120, when: 64, sha: 74,
+  refs: 160, graph: COMMIT_GRAPH_RAIL_WIDTH_PX, message: 360, author: 112, when: 64, sha: 74,
 }
 export const GRAPH_COLUMN_MINIMUMS: GraphColumnWidths = {
   refs: 80, graph: COMMIT_GRAPH_RAIL_WIDTH_PX, message: 180, author: 80, when: 48, sha: 56,

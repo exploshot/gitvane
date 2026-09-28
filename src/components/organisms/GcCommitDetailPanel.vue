@@ -22,6 +22,7 @@ import { CONTEXT_MENU_COPY, disabledItem, menuItem, menuSeparator } from '@/cons
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { DIFF_COPY } from '@/constants/diff'
 import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
+import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 
@@ -32,7 +33,7 @@ const emit = defineEmits<{ navigate: [sha: string]; selectFile: [path: string] }
 const store = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
 const {
-  selectedCommit, selectedPath, selectedDiffFile,
+  selectedCommit, selectedSha, selectedPath, selectedDiffFile,
   commitDiffFileSummaries, commitDiffLoadState, commitDiffError,
 } = storeToRefs(store)
 
@@ -120,11 +121,14 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
     ref="fileList"
     class="flex w-gc-392 shrink-0 flex-col overflow-y-auto border-l border-bd bg-panel"
   >
-    <GcEmptyState
-      v-if="selectedCommit === undefined"
-      icon="clock"
-      :line="REPOSITORY_COPY.noSelection"
-    />
+    <div v-if="selectedCommit === undefined">
+      <GcEmptyState
+        icon="clock"
+        :line="selectedSha === null ? REPOSITORY_COPY.noSelection : REPOSITORY_INSPECTOR_COPY.selectedCommitUnavailable"
+        :detail="selectedSha === null ? undefined : REPOSITORY_INSPECTOR_COPY.selectedCommitGuidance"
+      />
+      <p v-if="selectedSha !== null" class="break-all px-gc-16 pb-gc-12 font-mono text-gc-11_5 text-tx2">{{ selectedSha }}</p>
+    </div>
     <template v-else>
       <div class="px-gc-16 pt-gc-16">
         <h2 class="text-gc-14_5 font-semibold leading-gc-subject text-tx">
@@ -195,10 +199,11 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         >
           {{ COMMIT_HASH_COPY.mergeExplanation }}
         </p>
-        <p class="my-gc-12 whitespace-pre-wrap text-gc-12_5 leading-gc-commit-body text-tx2">
-          <GcIssueText :text="selectedCommit.body ?? REPOSITORY_COPY.noBody" />
+        <p v-if="selectedCommit.body" class="my-gc-12 whitespace-pre-wrap text-gc-12_5 leading-gc-commit-body text-tx2">
+          <GcIssueText :text="selectedCommit.body" />
         </p>
       </div>
+      <h3 class="mt-gc-12 border-t border-bd px-gc-16 pt-gc-12 text-gc-13 font-semibold text-tx">{{ REPOSITORY_INSPECTOR_COPY.changedFiles }}</h3>
       <p
         v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0"
         class="px-gc-16 py-gc-12 text-gc-12 text-tx3"

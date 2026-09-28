@@ -61,6 +61,7 @@ import { REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/reposi
 import { REPO_LAYOUT, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { STASH_COPY } from '@/constants/stash'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
@@ -239,6 +240,9 @@ const comparisonLabel = computed(() => inspectionPath.value !== null
 const comparisonTarget = computed(() => inspectionPath.value !== null ? null
   : selectedSha.value === null ? diffTarget.value
     : repository.selectedCommit === undefined ? null : commitDiffTarget(repository.selectedCommit))
+const inspectorHeading = computed(() => submodulePath.value !== null ? SUBMODULE_COPY.inspector
+  : inspectionPath.value !== null ? copy.worktree
+    : selectedSha.value !== null ? REPOSITORY_INSPECTOR_COPY.commitDetails : REPOSITORY_INSPECTOR_COPY.workingChanges)
 const inspectorEntries = computed(() => inspectionPath.value !== null ? inspectionFiles.value : diffFileSummaries.value)
 const fileQuery = ref('')
 const workingComparison = computed<WorkingComparison>(() => inspectionPath.value !== null ? inspectionComparison.value : diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex')
@@ -264,6 +268,7 @@ watch(() => [repository.activeTabId, repoPath.value, inspectionPath.value], (cur
 const changeCount = computed(() => status.value?.entries.filter(entry => entry.indexStatus !== 'ignored' && entry.worktreeStatus !== 'ignored').length ?? 0)
 
 async function focusCommit(): Promise<void> {
+  shell.navigate({ view: 'repository', surface: 'graph' })
   inspection.close()
   submodules.clearInspection()
   repository.selectUncommitted()
@@ -596,7 +601,8 @@ async function restoreScroll(state: Pick<NormalizedWorktreeViewState, 'graphScro
 }
 async function restoreView(state: NormalizedWorktreeViewState, current: () => boolean): Promise<string | null> {
   if (!current()) return null
-  let missing = false
+  const notices = new Set<string>()
+  let deferredCommit = false
   const scopedTab = repository.activeTabId
   const worktreeLoadState = repository.worktreeLoadState
   const worktreeRows = repository.worktreeRows
@@ -613,42 +619,57 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
     if (candidate !== undefined || worktreeLoadState !== 'ready') {
       await inspection.inspect(state.inspection.path, state.inspection)
       if (!current()) return null
-      if (worktreeLoadState !== 'ready' || candidate?.error !== null) missing = true
-      if (inspectionError.value !== null) missing = true
+      if (worktreeLoadState !== 'ready' || candidate?.error !== null) notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
+      if (inspectionError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
       if (inspectionError.value?.code === 'repository_path_unavailable') {
         inspection.close()
-        missing = true
+        notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
       } else if (inspectionError.value !== null) {
         inspectionSelectedPath.value = state.inspection.selectedPath
       } else if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) {
         inspectionSelectedPath.value = state.inspection.selectedPath
       } else if (state.inspection.selectedPath !== null) {
         inspectionSelectedPath.value = null
-        missing = true
+        notices.add(VIEW_STATE_COPY.fileUnavailable(state.inspection.selectedPath))
       }
+    } else {
+      notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
     }
-  } else if (state.selectedSha !== null && repository.commitGraph.some(commit => commit.sha === state.selectedSha)) {
-    await repository.selectCommit(state.selectedSha, scopedTab)
-    if (!current()) return null
-    if (repository.commitDiffError?.code === 'repository_path_unavailable') {
-      repository.selectUncommitted(scopedTab)
-      missing = true
+  } else if (state.selectedSha !== null && state.surface === 'history') {
+    const knownCommit = repository.commitGraph.some(commit => commit.sha === state.selectedSha)
+      || repository.indexedCommits.some(commit => commit.sha === state.selectedSha)
+    if (knownCommit) {
+      await repository.selectCommit(state.selectedSha, scopedTab)
+      if (!current()) return null
+      if (repository.commitDiffError !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
+      else if (state.workingPath !== null && repository.commitDiffFileSummaries.some(entry => diffFilePath(entry) === state.workingPath)) {
+        await repository.selectPath(state.workingPath, scopedTab)
+        if (!current()) return null
+        if (repository.commitDiffError !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
+      } else if (state.workingPath !== null) notices.add(VIEW_STATE_COPY.fileUnavailable(state.workingPath))
+    } else {
+      repository.resetCommitDiff(scopedTab)
+      repository.selectedSha = state.selectedSha
+      graphReveal.value = { kind: 'commit', sha: state.selectedSha }
+      search.value = ''
+      deferredCommit = true
+      notices.add(VIEW_STATE_COPY.commitNotLoaded(state.selectedSha))
+      if (state.workingPath !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
     }
-    if (state.workingPath !== null && repository.commitDiffFileSummaries.some(entry => diffFilePath(entry) === state.workingPath)) await repository.selectPath(state.workingPath, scopedTab)
-    else if (state.workingPath !== null) missing = true
   } else {
-    if (state.selectedSha !== null) { missing = true; graphReveal.value = { kind: 'commit', sha: state.selectedSha } }
     repository.selectUncommitted(scopedTab)
     repository.setDiffTarget({ kind: state.workingComparison }, scopedTab)
     if (state.surface === 'changes' || state.workingPath !== null) {
       await repository.loadDiff(false, scopedTab)
       if (!current()) return null
-      if (state.workingPath !== null && diffFileSummaries.value.some(entry => diffFilePath(entry) === state.workingPath)) {
+      if (diffError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
+      else if (state.workingPath !== null && diffFileSummaries.value.some(entry => diffFilePath(entry) === state.workingPath)) {
         await repository.selectDiffPath(state.workingPath, scopedTab)
         if (!current()) return null
+        if (diffError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
         workingPath.value = state.workingPath
         workingRowKey.value = statusRows.value.find(row => row.key === state.workingRowKey && row.entry.path === state.workingPath)?.key ?? null
-      } else if (state.workingPath !== null) missing = true
+      } else if (state.workingPath !== null) notices.add(VIEW_STATE_COPY.fileUnavailable(state.workingPath))
     }
   }
   if (!current()) return null
@@ -660,19 +681,19 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   rightCollapsed.value = state.layout.inspectorCollapsed
   diffClosed.value = state.layout.diffClosed
   tab.value = state.surface
-  if (state.graphReveal !== null) {
+  if (state.graphReveal !== null && !deferredCommit) {
     const reveal = state.graphReveal
     if (reveal.kind === 'commit') {
-      if (!repository.commitGraph.some(commit => commit.sha === reveal.sha)) missing = true
+      if (!repository.commitGraph.some(commit => commit.sha === reveal.sha) && !repository.indexedCommits.some(commit => commit.sha === reveal.sha)) notices.add(VIEW_STATE_COPY.commitNotLoaded(reveal.sha))
       graphReveal.value = reveal
     } else {
       const row = worktreeRows.find(entry => entry.worktree.path === reveal.path)
-      if (worktreeLoadState !== 'ready' || (row !== undefined && row.error !== null)) missing = true
+      if (worktreeLoadState !== 'ready' || (row !== undefined && row.error !== null)) notices.add(VIEW_STATE_COPY.worktreeUnavailable(reveal.path))
       if (worktreeLoadState !== 'ready' || row !== undefined) graphReveal.value = reveal
     }
   }
   await restoreScroll(state, current)
-  return missing ? VIEW_STATE_COPY.missing : null
+  return notices.size > 0 ? [...notices].join(' ') : null
 }
 const viewPersistence = useWorktreeViewPersistence({
   key: computed(() => repoPath.value === null ? null : JSON.stringify([repository.activeTabId, repoPath.value, repository.loadGeneration])),
@@ -806,8 +827,8 @@ watch(tab, async value => {
         <GcResizeHandle v-if="!leftCollapsed" v-model="leftWidth" :min="REPO_LAYOUT.minExplorer" :max="REPO_LAYOUT.maxExplorer" :label="copy.resizeExplorer" />
         <GcIsland as="section" class="repo-center" :aria-label="copy.history">
           <div class="repo-viewbar">
-            <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ copy.history }}</button>
-            <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
+            <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ REPOSITORY_INSPECTOR_COPY.commits }}</button>
+            <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ REPOSITORY_INSPECTOR_COPY.workingChanges }} <small>{{ changeCount }}</small></button>
             <button v-if="tab === 'history' && repoPath !== null" type="button" data-ui="repo.history.purge" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button>
             <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
           </div>
@@ -830,7 +851,7 @@ watch(tab, async value => {
         </GcIsland>
         <GcResizeHandle v-if="!rightCollapsed" v-model="rightWidth" :direction="-1" :min="REPO_LAYOUT.minInspector" :max="REPO_LAYOUT.maxInspector" :label="copy.resizeInspector" />
         <GcIsland as="aside" class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
-          <header><button data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed"><GcIcon :name="rightCollapsed ? 'chevronsLeft' : 'chevronsRight'" aria-hidden="true" /></button><span v-if="!rightCollapsed">{{ submodulePath ? SUBMODULE_COPY.inspector : inspectionPath ? copy.worktree : copy.inspector }}</span></header>
+          <header><button data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed"><GcIcon :name="rightCollapsed ? 'chevronsLeft' : 'chevronsRight'" aria-hidden="true" /></button><span v-if="!rightCollapsed">{{ inspectorHeading }}</span></header>
           <div v-if="submodulePath !== null" v-show="!rightCollapsed" class="inspector-content" :aria-busy="submoduleInspectState === 'loading'">
             <GcSubmoduleInspector :path="submodulePath" :entry="submoduleEntry" :inspection="submoduleInspection"
               :state="submoduleInspectState" :error="submoduleInspectError" :issues="submodules.issuesFor(submodulePath)" :openable="submoduleOpenable"
@@ -842,7 +863,7 @@ watch(tab, async value => {
               @init="initSubmodule" @sync-url="syncSubmoduleUrl" @update="updateSubmodule" @remove="removeSubmodule"
               @pull-subtree="pullSubtree" />
           </div>
-          <div v-else ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'">
+          <div v-else ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : selectedSha !== null ? commitDiffLoadState === 'loading' : diffLoadState === 'loading'">
             <template v-if="inspectionPath !== null">
               <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ visibleRepositoryText(inspectionPath) }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button data-ui="inspection.open-worktree" class="inline-flex items-center gap-gc-3" @click="openInspectedWorktree()"><span>{{ copy.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></button><small>{{ copy.inspecting }}</small><p v-if="inspectedWorktreeOpenError" role="alert" data-ui="inspection.open-worktree-error" class="text-red">{{ inspectedWorktreeOpenError }}</p></template></div>
             </template>

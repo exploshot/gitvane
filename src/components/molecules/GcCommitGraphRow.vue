@@ -269,7 +269,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
   <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :draggable="reorderModifierHeld"
     :actions="commitActions()" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     @open="startPullRequest.check()" @close="startPullRequest.close()"
-    class="graph-hover-row grid items-center border-b border-bd2 text-gc-12"
+    class="commit-row graph-hover-row grid items-center border-b text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
     @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null); issueText?.leave($event)" @click="onRowClick" @contextmenu="issueText?.dismiss()" @select="chooseCommitAction">
     <span data-ref-column @mouseenter="issueText?.dismiss()" @focusin="issueText?.dismiss()" :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
@@ -293,8 +293,8 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       <span class="min-w-0 truncate px-gc-8 text-gc-11 text-tx3">{{ when }}</span>
       <span :title="commit.sha" :class="selected ? 'text-ac2' : 'text-tx3'" class="min-w-0 truncate px-gc-8 font-mono text-gc-10_5">{{ shortSha }}</span>
     </button>
-    <GcIssueText ref="issueText" :text="commit.summary" :class="selected ? 'font-semibold' : ''"
-      class="pointer-events-none relative z-10 col-start-3 row-start-1 min-w-0 truncate px-gc-8 text-tx" />
+    <GcIssueText ref="issueText" :text="commit.summary" :class="selected ? 'font-semibold' : 'font-medium'"
+      class="pointer-events-none relative z-10 col-start-3 row-start-1 min-w-0 truncate px-gc-8 text-gc-13 text-tx" />
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
       @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)" />
@@ -304,3 +304,8 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     </span>
   </GcContextMenu>
 </template>
+
+<style scoped>
+.commit-row { border-color: color-mix(in srgb, var(--gc-bd2) 45%, transparent); }
+.commit-row[data-selected="true"] { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-ac); }
+</style>

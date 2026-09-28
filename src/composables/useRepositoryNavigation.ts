@@ -76,13 +76,23 @@ export function useRepositoryNavigation() {
     await repository.loadRepository(repoPath, tabId)
   }
 
+  function hydrateRestoredTab(tabId: TabId): void {
+    const tab = workspace.tabFor(tabId)
+    if (tab?.kind !== 'repository') return
+    const target = repository.resolveTab(tabId)
+    if (target === null || target.state.loadState !== 'idle' || target.state.branchCheckoutPending) return
+    void repository.loadRepository(tab.repoPath, tabId)
+  }
+
   function activateTab(tabId: TabId): boolean {
     if (!workspace.activateTab(tabId)) return false
     shell.navigate({ view: workspace.tabFor(tabId)?.kind === 'review' ? 'review' : 'repository', surface: shell.repositorySurface })
+    hydrateRestoredTab(tabId)
     return true
   }
 
   function closeTab(tabId: TabId): TabId | null {
+    const closingActiveTab = workspace.activeTabId === tabId
     const closingPath = workspace.tabFor(tabId)?.repoPath
     const successor = workspace.closeTab(tabId)
     if (closingPath !== undefined && closingPath !== null) {
@@ -95,6 +105,7 @@ export function useRepositoryNavigation() {
     if (successor === null) shell.navigate({ view: 'home', surface: shell.repositorySurface })
     else if (workspace.activeTabId === successor && (shell.activeView === 'repository' || shell.activeView === 'review')) {
       shell.navigate({ view: workspace.tabFor(successor)?.kind === 'review' ? 'review' : 'repository', surface: shell.repositorySurface })
+      if (closingActiveTab) hydrateRestoredTab(successor)
     }
     return successor
   }

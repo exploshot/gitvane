@@ -417,7 +417,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         >
       </div>
 
-      <GcWorkspaceSection :label="EXPLORER_COPY.pinned">
+      <GcWorkspaceSection :label="EXPLORER_COPY.pinned" class="current-branch-section">
         <div v-if="pinned" data-ui="explorer-pinned-ref">
           <GcExplorerRefRow
             :branch="pinned"
@@ -685,3 +685,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
     </Teleport>
   </aside>
 </template>
+
+<style scoped>
+.current-branch-section { margin: var(--gc-size-12) var(--gc-size-4) var(--gc-size-8); padding-bottom: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd2); border-radius: var(--gc-size-6); background: color-mix(in srgb, var(--gc-teal) 4%, var(--gc-panel)); }
+</style>

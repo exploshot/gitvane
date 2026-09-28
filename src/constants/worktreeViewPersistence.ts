@@ -6,6 +6,10 @@ export const VIEW_STATE_COPY = {
   restoring: 'Restoring workspace view…', restoreFailed: 'Could not restore the saved workspace view.',
   saveFailed: 'Could not save the workspace view.', invalid: 'The saved workspace view is invalid.',
   missing: 'Some saved selections are no longer available and were not restored.',
+  commitNotLoaded: (sha: string) => `Saved commit ${sha} is not in the loaded history yet.`,
+  fileUnavailable: (path: string) => `Saved file “${path}” is not in the current comparison.`,
+  comparisonUnavailable: 'The saved comparison could not be loaded.',
+  worktreeUnavailable: (path: string) => `The saved worktree selection “${path}” could not be restored.`,
   retry: 'Retry view storage',
   errorCode: 'Error code', noErrorDetails: 'No error details were returned.',
 } as const

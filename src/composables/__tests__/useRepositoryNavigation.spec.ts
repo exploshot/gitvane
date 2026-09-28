@@ -29,6 +29,114 @@ beforeEach(() => { setActivePinia(createPinia()) })
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('useRepositoryNavigation', () => {
+  it('hydrates an idle restored tab once and preserves its saved surface', () => {
+    const repository = useRepositoryStore()
+    const workspace = useWorkspaceStore()
+    const shell = useShellStore()
+    const restored = workspace.openRepositoryTab(SLOW_REPO)
+    shell.repositorySurface = 'history'
+    workspace.openRepositoryTab(SECOND_REPO)
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
+      repository.$patch({ repoPath: path, loadState: 'loading' })
+    })
+    const navigation = useRepositoryNavigation()
+
+    expect(navigation.activateTab(restored)).toBe(true)
+    expect(navigation.activateTab(restored)).toBe(true)
+
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledWith(SLOW_REPO, restored)
+    expect(shell.activeView).toBe('repository')
+    expect(shell.repositorySurface).toBe('history')
+  })
+
+  it.each([
+    { loadState: 'ready' as const, branchCheckoutPending: false },
+    { loadState: 'loading' as const, branchCheckoutPending: false },
+    { loadState: 'idle' as const, branchCheckoutPending: true },
+    { loadState: 'error' as const, branchCheckoutPending: false },
+  ])('does not reload an activated tab in $loadState with checkout pending $branchCheckoutPending', (state) => {
+    const repository = useRepositoryStore()
+    const workspace = useWorkspaceStore()
+    const restored = workspace.openRepositoryTab(SLOW_REPO)
+    repository.$patch({ repoPath: SLOW_REPO, ...state })
+    workspace.openRepositoryTab(SECOND_REPO)
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+
+    expect(useRepositoryNavigation().activateTab(restored)).toBe(true)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('does not load a repository when activating a local review tab', () => {
+    const repository = useRepositoryStore()
+    const workspace = useWorkspaceStore()
+    const review = workspace.openLocalReviewTab({ repoPath: SLOW_REPO, localPullRequestId: 'review-1' }, 'Review')
+    workspace.openRepositoryTab(SECOND_REPO)
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+
+    expect(useRepositoryNavigation().activateTab(review)).toBe(true)
+    expect(useShellStore().activeView).toBe('review')
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('hydrates the idle successor when closing the active repository tab', () => {
+    const repository = useRepositoryStore()
+    const workspace = useWorkspaceStore()
+    const shell = useShellStore()
+    const restored = workspace.openRepositoryTab(SLOW_REPO)
+    shell.repositorySurface = 'history'
+    const closing = workspace.openRepositoryTab(SECOND_REPO)
+    shell.activeView = 'repository'
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+
+    expect(useRepositoryNavigation().closeTab(closing)).toBe(restored)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledWith(SLOW_REPO, restored)
+    expect(shell.repositorySurface).toBe('history')
+  })
+
+  it('does not start hydration when closing an inactive tab', () => {
+    const repository = useRepositoryStore()
+    const workspace = useWorkspaceStore()
+    const closing = workspace.openRepositoryTab(SLOW_REPO)
+    const active = workspace.openRepositoryTab(SECOND_REPO)
+    useShellStore().activeView = 'repository'
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+
+    expect(useRepositoryNavigation().closeTab(closing)).toBe(active)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it.each(['switch', 'close'] as const)('does not navigate back after a restored tab load completes following %s', async (action) => {
+    const repository = useRepositoryStore()
+    const workspace = useWorkspaceStore()
+    const shell = useShellStore()
+    const restored = workspace.openRepositoryTab(SLOW_REPO)
+    const other = workspace.openRepositoryTab(SECOND_REPO)
+    repository.$patch({ repoPath: SECOND_REPO, loadState: 'ready' })
+    let complete: () => void = () => { throw new Error('Load not started') }
+    const pending = new Promise<void>((resolve) => { complete = resolve })
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation((path) => {
+      repository.$patch({ repoPath: path, loadState: 'loading' })
+      return pending
+    })
+    const navigation = useRepositoryNavigation()
+    navigation.activateTab(restored)
+
+    if (action === 'switch') navigation.activateTab(other)
+    else navigation.closeTab(restored)
+    shell.navigate({ view: 'home', surface: shell.repositorySurface })
+    complete()
+    await pending
+
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledWith(SLOW_REPO, restored)
+    expect(workspace.activeTabId).toBe(other)
+    expect(repository.repoPath).toBe(SECOND_REPO)
+    expect(shell.activeView).toBe('home')
+    if (action === 'close') expect(workspace.tabFor(restored)).toBeNull()
+  })
+
   it('resumes the current repository without resetting its commit, file or tool selection', async () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: 'commit', selectedPath: 'src/file.ts' })

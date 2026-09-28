@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { toRaw } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import {
@@ -303,14 +304,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const lastUsed = {
         bucket: this.bucket, filter: this.filter, savedFilterId: this.savedFilterId, updatedAt: PR_INBOX_SERVER_STAMPED_AT,
       }
-      const write = (lastUsedWrites.get(this) ?? Promise.resolve()).then(async () => {
+      const write = (lastUsedWrites.get(toRaw(this)) ?? Promise.resolve()).then(async () => {
         try {
           await setPrInboxLastUsedFilter(lastUsed)
         } catch (reason: unknown) {
           this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
         }
       })
-      lastUsedWrites.set(this, write)
+      lastUsedWrites.set(toRaw(this), write)
       return write
     },
     openRow(row: PrInboxRow): void {

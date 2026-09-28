@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { toRaw } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import {
@@ -146,10 +147,10 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
   actions: {
     async ensureWindowRegistered(): Promise<boolean> {
       if (this.windowRegistered) return true
-      const pending = windowRegistrations.get(this)
+      const pending = windowRegistrations.get(toRaw(this))
       if (pending !== undefined) return pending
       const generation = ++this.windowRegistrationGeneration
-      const closing = windowClosures.get(this)
+      const closing = windowClosures.get(toRaw(this))
       const attempt = (async (): Promise<boolean> => {
         try {
           if (closing !== undefined) await closing
@@ -166,9 +167,9 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           return false
         }
       })()
-      windowRegistrations.set(this, attempt)
+      windowRegistrations.set(toRaw(this), attempt)
       void attempt.then(() => {
-        if (windowRegistrations.get(this) === attempt) windowRegistrations.delete(this)
+        if (windowRegistrations.get(toRaw(this)) === attempt) windowRegistrations.delete(toRaw(this))
       })
       return attempt
     },
@@ -209,8 +210,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           }
         }
         let catalog = result.data
-        const pending = earlyEvents.get(this) ?? []
-        earlyEvents.delete(this)
+        const pending = earlyEvents.get(toRaw(this)) ?? []
+        earlyEvents.delete(toRaw(this))
         for (const event of pending) {
           this.applyEvent(event)
           if (event.event.type === 'reconnected') {
@@ -226,7 +227,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         return null
       } finally {
         this.connecting = false
-        earlyEvents.delete(this)
+        earlyEvents.delete(toRaw(this))
       }
     },
     // see NGG-264: there is no session-resume IPC - this always opens a brand
@@ -240,8 +241,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       const record = this.connections[event.endpoint]
       if (record === undefined) {
         if (this.connecting && event.event.type !== 'invalidated') {
-          const pending = earlyEvents.get(this) ?? []
-          if (pending.length < MAX_EARLY_EVENTS) earlyEvents.set(this, [...pending, event])
+          const pending = earlyEvents.get(toRaw(this)) ?? []
+          if (pending.length < MAX_EARLY_EVENTS) earlyEvents.set(toRaw(this), [...pending, event])
         }
         return
       }
@@ -354,9 +355,9 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     async closeWindow(): Promise<void> {
       this.windowRegistrationGeneration += 1
       this.windowRegistered = false
-      const pending = windowRegistrations.get(this)
-      windowRegistrations.delete(this)
-      const previousClose = windowClosures.get(this)
+      const pending = windowRegistrations.get(toRaw(this))
+      windowRegistrations.delete(toRaw(this))
+      const previousClose = windowClosures.get(toRaw(this))
       const closing = (async (): Promise<void> => {
         try {
           if (previousClose !== undefined) await previousClose
@@ -370,11 +371,11 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           this.windowRegistered = false
         }
       })()
-      windowClosures.set(this, closing)
+      windowClosures.set(toRaw(this), closing)
       try {
         await closing
       } finally {
-        if (windowClosures.get(this) === closing) windowClosures.delete(this)
+        if (windowClosures.get(toRaw(this)) === closing) windowClosures.delete(toRaw(this))
       }
     },
   },

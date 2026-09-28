@@ -210,6 +210,20 @@ describe('NGG-939 review card request supersession', () => {
     expect(store.selectedDiff?.newPath).toBe('first.ts')
   })
 
+  it('serializes cards when each action receives its own tracking proxy of the store', async () => {
+    const first = deferred<DiffFile>()
+    api.getReviewFileDiff.mockReturnValueOnce(first.promise).mockResolvedValueOnce(diff('second'))
+    const store = activate()
+    const tracked = () => new Proxy(store, {})
+    const firstCard = tracked().ensureFileDiff('first')
+    const secondCard = tracked().ensureFileDiff('second')
+    expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    first.resolve(diff('first'))
+    await Promise.all([firstCard, secondCard])
+    expect(api.getReviewFileDiff).toHaveBeenCalledTimes(2)
+    expect(store.active.fileDiffs.second?.diff?.newPath).toBe('second.ts')
+  })
+
   it('validates the anchor scope before reusing a cached file', async () => {
     api.getReviewFileDiff.mockResolvedValue(diff('first'))
     const store = activate()

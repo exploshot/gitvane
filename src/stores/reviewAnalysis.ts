@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { markRaw } from 'vue'
+import { markRaw, toRaw } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
@@ -216,7 +216,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   actions: {
     invalidateFileDiffRequests(): void {
       this.fileDiffGeneration += 1
-      const pending = diffRequests.get(this)
+      const pending = diffRequests.get(toRaw(this))
       if (pending !== undefined) {
         for (const request of pending.values()) request.state.loading = false
         pending.clear()
@@ -230,10 +230,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scope = analysis.scope
       const scopeKey = reviewAnalysisScopeKey(scope)
       const key = JSON.stringify([scopeKey, fileId])
-      let requests = diffRequests.get(this)
+      let requests = diffRequests.get(toRaw(this))
       if (requests === undefined) {
         requests = new Map()
-        diffRequests.set(this, requests)
+        diffRequests.set(toRaw(this), requests)
       }
       const pending = requests.get(key)
       if (pending !== undefined) return pending.promise
@@ -261,21 +261,21 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
         return state
       }
-      const previous = fileDiffQueues.get(this)
+      const previous = fileDiffQueues.get(toRaw(this))
       const promise = previous === undefined ? fetch() : previous.then(fetch, fetch)
       const entry = { state, promise }
       requests.set(key, entry)
-      fileDiffQueues.set(this, promise)
+      fileDiffQueues.set(toRaw(this), promise)
       try {
         return await promise
       } finally {
         if (requests.get(key) === entry) requests.delete(key)
-        if (fileDiffQueues.get(this) === promise) fileDiffQueues.delete(this)
+        if (fileDiffQueues.get(toRaw(this)) === promise) fileDiffQueues.delete(toRaw(this))
       }
     },
     async requestVisibleFileDiffs(fileIds: readonly string[]): Promise<void> {
       this.visibleDiffFileIds = [...new Set(fileIds)]
-      const previous = prefetchWorkers.get(this)
+      const previous = prefetchWorkers.get(toRaw(this))
       if (previous !== undefined) return previous
       const run = async (): Promise<void> => {
         while (this.active.analysis !== null) {
@@ -286,13 +286,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
       }
       const worker = Promise.resolve().then(run).finally(() => {
-        prefetchWorkers.delete(this)
+        prefetchWorkers.delete(toRaw(this))
         const files = this.active.analysis?.files ?? []
         if (this.visibleDiffFileIds.some(id => files.some(file => file.id === id) && needsFileDiff(this.active.fileDiffs[id]))) {
           return this.requestVisibleFileDiffs(this.visibleDiffFileIds)
         }
       })
-      prefetchWorkers.set(this, worker)
+      prefetchWorkers.set(toRaw(this), worker)
       return worker
     },
     clearSelectedDiff(): void {
@@ -434,9 +434,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           }
         }
       }
-      const previousWrite = densityWrites.get(this)
+      const previousWrite = densityWrites.get(toRaw(this))
       const saving = previousWrite === undefined ? write() : previousWrite.then(write)
-      densityWrites.set(this, saving)
+      densityWrites.set(toRaw(this), saving)
       await saving
     },
     async updateNodeExpanded(request: SetReviewNodeExpandedRequest): Promise<void> {
@@ -451,9 +451,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (this.activeScopeKey === scopeKey) fail(record, reason)
         }
       }
-      const previous = expansionWrites.get(this)
+      const previous = expansionWrites.get(toRaw(this))
       const saving = previous === undefined ? write() : previous.then(write)
-      expansionWrites.set(this, saving)
+      expansionWrites.set(toRaw(this), saving)
       await saving
     },
     async selectAnchor(anchor: ReviewAnchor, fileId: string): Promise<void> {

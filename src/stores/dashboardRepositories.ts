@@ -1,5 +1,7 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 
 import { dashboardRepositorySummary, isDashboardBranches, isDashboardRepositoryStatus } from '@/composables/dashboardRepositorySummary'
 import type { DashboardRepositorySnapshot } from '@/composables/dashboardRepositorySummary'
@@ -11,9 +13,13 @@ import { DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashb
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type { RepositoryGrantList } from '@/types/generated/bindings'
 import { errorMessage } from '@/utils/ipcError'
+
+const FOCUS_REFRESH_TOAST_KEY = 'dashboard-focus-refresh'
+const disposeInstances = new Set<() => void>()
 
 function unavailable(message: string, detail: string | null = null): DashboardRepositorySnapshot {
   return { phase: 'unavailable', status: null, branches: null, checkedAt: null, message, detail }
@@ -31,6 +37,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   const workspace = useWorkspaceStore()
   const recent = useRecentRepositories()
   const connections = useRemoteConnectionsStore()
+  const toasts = useToastStore()
   const snapshots = ref<Record<string, DashboardRepositorySnapshot>>({})
   const refreshing = ref(false)
   const active = ref(false)
@@ -38,6 +45,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   let epoch = 0
   let pending: Promise<void> | null = null
   let refreshRequested = false
+  let disposed = false
+  let stopNativeFocus: (() => void) | null = null
 
   function openState(path: string) {
     const tab = workspace.repositoryTabFor(path)
@@ -47,14 +56,14 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   }
 
   function snapshotFor(path: string): DashboardRepositorySnapshot {
-    const state = openState(path)
-    if (state === null) {
-      const snapshot = snapshots.value[path]
-      if (snapshot === undefined) return unavailable(isRemoteRepository(path) ? WORKSPACE_COPY.remoteClosed : WORKSPACE_COPY.notChecked)
+    const snapshot = snapshots.value[path]
+    if (!isRemoteRepository(path) && snapshot !== undefined) {
       if (snapshot.phase === 'loading' && !refreshing.value) return snapshot.status === null ? unavailable(WORKSPACE_COPY.notChecked)
         : { ...snapshot, phase: 'stale', message: WORKSPACE_COPY.snapshot }
       return snapshot
     }
+    const state = openState(path)
+    if (state === null) return unavailable(isRemoteRepository(path) ? WORKSPACE_COPY.remoteClosed : WORKSPACE_COPY.notChecked)
     const status = isDashboardRepositoryStatus(state.status) ? state.status : null
     const branches = state.branchLoadError === null && isDashboardBranches(state.branches) ? state.branches : null
     const failure = state.error ?? state.stagingError ?? state.refreshError
@@ -71,7 +80,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
 
   const rows = computed(() => recent.displayRepositories.map((entry) => {
     const snapshot = snapshotFor(entry.path)
-    return { ...entry, ...snapshot, summary: dashboardRepositorySummary(snapshot), source: openState(entry.path) === null ? 'snapshot' : 'open' }
+    const source = snapshots.value[entry.path] !== undefined || openState(entry.path) === null ? 'snapshot' : 'open'
+    return { ...entry, ...snapshot, summary: dashboardRepositorySummary(snapshot), source }
   }))
   const statusIssues = computed(() => rows.value.filter((row) => row.phase === 'stale' || row.phase === 'unavailable'))
 
@@ -87,7 +97,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   }
 
   async function readSnapshot(path: string, generation: number): Promise<void> {
-    const current = () => active.value && epoch === generation && openState(path) === null
+    const current = () => !disposed && active.value && epoch === generation
       && recent.repositories.some((entry) => entry.path === path)
     if (!current()) return
     const previous = snapshots.value[path]
@@ -129,8 +139,11 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
 
   async function refreshBatch(generation: number): Promise<void> {
     const paths = [...new Set(recent.repositories.map((entry) => entry.path))]
-      .filter((path) => openState(path) === null && !isRemoteRepository(path))
+      .filter((path) => !isRemoteRepository(path))
     if (paths.length === 0) return
+    for (const path of paths) {
+      snapshots.value[path] = { ...snapshotFor(path), phase: 'loading', message: WORKSPACE_COPY.checking, detail: null }
+    }
     let grants: Set<string> | null = null
     let grantError: string | null = null
     let unreadableGrants = false
@@ -145,14 +158,15 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     } catch (reason: unknown) {
       grantError = errorMessage(reason, WORKSPACE_COPY.accessUnavailable)
     }
-    if (!active.value || epoch !== generation) return
+    if (disposed || !active.value || epoch !== generation) return
     const queue: string[] = []
     for (const path of paths) {
       if (grants?.has(path)) queue.push(path)
+      else if (openState(path) !== null) delete snapshots.value[path]
       else fail(path, grants === null || unreadableGrants ? WORKSPACE_COPY.accessUnavailable : WORKSPACE_COPY.openToCheck, grantError)
     }
     async function worker(): Promise<void> {
-      while (active.value && epoch === generation) {
+      while (!disposed && active.value && epoch === generation) {
         const path = queue.shift()
         if (path === undefined) return
         await readSnapshot(path, generation)
@@ -164,25 +178,26 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   async function runRefreshes(): Promise<void> {
     refreshing.value = true
     try {
-      while (active.value && refreshRequested) {
+      while (!disposed && active.value && refreshRequested) {
         refreshRequested = false
         await refreshBatch(++epoch)
       }
     } finally {
-      refreshing.value = false
+      if (!disposed) refreshing.value = false
       pending = null
     }
   }
 
   function refresh(): Promise<void> {
-    if (!active.value) return Promise.resolve()
-    if (pending !== null) return pending
+    if (disposed || !active.value) return Promise.resolve()
     refreshRequested = true
+    if (pending !== null) return pending
     pending = runRefreshes()
     return pending
   }
 
   function activate(): void {
+    if (disposed) return
     active.value = true
     refreshRequested = true
     if (pending === null) void refresh()
@@ -199,14 +214,72 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     }
   }
 
-  watch(() => JSON.stringify(recent.repositories.map((entry) => entry.path)), () => {
+  function wake(): void {
+    if (!disposed && active.value && document.visibilityState === 'visible') void refresh()
+  }
+
+  window.addEventListener('focus', wake)
+  document.addEventListener('visibilitychange', wake)
+  if (isTauri()) {
+    void getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+      if (focused) wake()
+    }).then(stop => {
+      if (disposed) stop()
+      else {
+        stopNativeFocus = stop
+        toasts.remove(FOCUS_REFRESH_TOAST_KEY)
+      }
+    }).catch((reason: unknown) => {
+      if (disposed) return
+      toasts.show({ key: FOCUS_REFRESH_TOAST_KEY, kind: 'warning', message: WORKSPACE_COPY.focusRefreshUnavailable,
+        details: errorMessage(reason, WORKSPACE_COPY.focusRefreshUnavailable) })
+    })
+  }
+
+  const stopOpenStates = watch(() => recent.repositories.filter((entry) => !isRemoteRepository(entry.path)).map((entry) => {
+    const state = openState(entry.path)
+    return { path: entry.path, status: state?.status, branches: state?.branches,
+      error: state?.error, refreshError: state?.refreshError, stagingError: state?.stagingError }
+  }), (next, previous) => {
+    const changed = next.length !== previous.length || next.some((state, index) => {
+      const before = previous[index]
+      return before === undefined || state.path !== before.path || state.status !== before.status
+        || state.branches !== before.branches || state.error !== before.error
+        || state.refreshError !== before.refreshError || state.stagingError !== before.stagingError
+    })
+    if (changed && active.value) void refresh()
+  })
+
+  const stopRecentPaths = watch(() => JSON.stringify(recent.repositories.map((entry) => entry.path)), () => {
     if (!active.value) return
     epoch += 1
     refreshRequested = true
     if (pending === null) void refresh()
   })
 
+  function dispose(): void {
+    if (disposed) return
+    disposed = true
+    refreshRequested = false
+    refreshing.value = false
+    epoch += 1
+    stopNativeFocus?.()
+    window.removeEventListener('focus', wake)
+    document.removeEventListener('visibilitychange', wake)
+    stopOpenStates()
+    stopRecentPaths()
+    disposeInstances.delete(dispose)
+  }
+
+  disposeInstances.add(dispose)
+  onScopeDispose(dispose)
+
   return { snapshots, rows, statusIssues, statusIssueRequest, showStatusIssues, refreshing, active, activate, deactivate, refresh }
 })
 
-if (import.meta.hot) import.meta.hot.accept(acceptHMRUpdate(useDashboardRepositoriesStore, import.meta.hot))
+if (import.meta.hot) {
+  import.meta.hot.accept(acceptHMRUpdate(useDashboardRepositoriesStore, import.meta.hot))
+  import.meta.hot.dispose(() => {
+    for (const dispose of disposeInstances) dispose()
+  })
+}

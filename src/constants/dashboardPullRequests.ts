@@ -11,6 +11,7 @@ export const DASHBOARD_PR_COPY = {
   viewAll: 'View all pull requests',
   draft: 'Draft',
   updated: (relative: string) => `Updated ${relative}`,
+  account: (identity: string) => `Account: ${identity}`,
   details: 'Technical details',
   unavailable: 'Couldn’t load pull requests. Refresh to try again.',
   refreshFailed: 'Couldn’t refresh pull requests. Showing the last loaded results.',

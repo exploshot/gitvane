@@ -21,6 +21,7 @@ export const WORKSPACE_COPY = {
   inspectBranch: 'Inspect branches',
   refresh: 'Refresh',
   refreshing: 'Refreshing…',
+  focusRefreshUnavailable: 'Automatic refresh on app focus is unavailable. Use Refresh to update repository status.',
   checking: 'Checking status…',
   notChecked: 'Status not checked',
   openToCheck: 'Open to load status',

@@ -93,20 +93,20 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
         <div class="dashboard-pr-list px-gc-16 pb-gc-12 focus-visible:outline focus-visible:outline-ac" role="region" :aria-label="copy.heading[group.bucket]" tabindex="0">
           <ul v-if="group.page && group.page.items.length">
             <li v-for="row in group.page.items" :key="JSON.stringify([row.connectionId, row.repositoryRemoteId, row.pullRequest.number])" class="dashboard-pr-item">
-              <button type="button" class="dashboard-pr-row group w-full rounded-gc-6 px-gc-8 py-gc-12 text-left hover:bg-elev focus-visible:bg-elev focus-visible:outline focus-visible:outline-ac" :title="row.pullRequest.title" @click="inbox.openRow(row)">
+              <button type="button" class="dashboard-pr-row group w-full rounded-gc-6 px-gc-8 py-gc-8 text-left hover:bg-elev focus-visible:bg-elev focus-visible:outline focus-visible:outline-ac" :title="row.pullRequest.title" @click="inbox.openRow(row)">
                 <span class="flex items-start gap-gc-8">
                   <span class="dashboard-pr-title min-w-0 flex-1 text-gc-13 font-semibold text-tx">{{ row.pullRequest.title }}</span>
                   <GcIcon name="chevronRight" size="branch" class="mt-gc-4 text-tx2 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
                 </span>
                 <span class="mt-gc-4 flex min-w-0 items-center gap-gc-8 text-gc-12 text-tx2">
-                  <span class="truncate" :title="row.repositoryFullPath">{{ row.repositoryFullPath }}</span>
+                  <span class="min-w-0 truncate" :title="row.repositoryFullPath">{{ row.repositoryFullPath }}</span>
                   <span class="shrink-0 font-semibold">#{{ row.pullRequest.number }}</span>
+                  <span :class="accounts.length > 1 ? 'min-w-0 truncate' : 'sr-only'" :title="copy.account(accountLabel(row.connectionId))">{{ copy.account(accountLabel(row.connectionId)) }}</span>
+                  <span v-if="updatedLabel(row.pullRequest.providerUpdatedAt) !== null" class="ml-auto shrink-0">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
                 </span>
-                <span class="mt-gc-8 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">
-                  <span class="truncate" :title="accountLabel(row.connectionId)">{{ accountLabel(row.connectionId) }}</span>
+                <span v-if="row.isDraft || row.pullRequest.reviewDecision !== null" class="mt-gc-4 flex flex-wrap items-center gap-x-gc-8 gap-y-gc-4 text-gc-12 text-tx2">
                   <GcStatusPill v-if="row.isDraft" tone="draft" :label="copy.draft" />
                   <GcStatusPill v-if="row.pullRequest.reviewDecision !== null" :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]" :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]" />
-                  <span v-if="updatedLabel(row.pullRequest.providerUpdatedAt) !== null" class="ml-auto shrink-0">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
                 </span>
               </button>
             </li>

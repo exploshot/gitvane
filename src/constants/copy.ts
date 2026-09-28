@@ -74,6 +74,7 @@ export const SHELL_COPY = {
   repositorySourceMenu: 'More ways to add a repository',
   clone: 'Clone',
   noRepository: 'No repository open',
+  workspaceOverview: 'Workspace overview',
   encoding: 'UTF-8',
   clean: 'clean',
   detached: 'Detached HEAD',

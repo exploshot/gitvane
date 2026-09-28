@@ -438,6 +438,7 @@ function openDetailFromCanvasTrigger(trigger: HTMLElement, nodeId: string, secti
 
 function focusNode(id: string, force = true, defer = true): void {
   const focus = (): void => {
+    if (!measured.value) return
     const node = layout.value.nodes.find((candidate) => candidate.id === id)
     if (node !== undefined) viewport.centerOn(nodeRect(node), true, force)
   }

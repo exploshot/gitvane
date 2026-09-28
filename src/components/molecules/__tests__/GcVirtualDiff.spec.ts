@@ -499,6 +499,22 @@ describe('GcVirtualDiff', () => {
     expect(scroller.container.scrollTop).toBe(0)
   })
 
+  it('scrolls an external container to a first-line anchor while the diff sits below its visible top', async () => {
+    const scroller = externalScroller()
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [largeHunk()], scrollContainer: scroller.container, stickyHeader: scroller.header } })
+    await nextTick()
+    scroller.follow(wrapper.get('.diff-viewport').element)
+    scroller.container.scrollTop = 0
+    await wrapper.setProps({ selectedAnchor: {
+      filePath: 'after.ts', side: 'new', lineStart: 1, lineEnd: 1,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40),
+      contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64),
+    } })
+    await nextTick()
+    await nextTick()
+    expect(scroller.container.scrollTop).toBe(200 - 48)
+  })
+
   it('anchors an external scroll container when a line above the visible window grows', async () => {
     const observers = installRowObservers()
     const scroller = externalScroller()

@@ -74,16 +74,18 @@ function syncExternalScroll(): void {
   height.value = Math.max(DIFF_VIEWPORT.rowHeight, container.clientHeight - stickyInset())
   scrollTop.value = clampScroll(externalScrollTop(container, viewport.value))
 }
-function setExternalScroll(container: HTMLElement, top: number): void {
+type ScrollIntent = 'preserve' | 'reveal'
+function setExternalScroll(container: HTMLElement, top: number, intent: ScrollIntent): void {
   if (viewport.value === null) return
   const current = externalScrollTop(container, viewport.value)
-  if (Math.abs(clampScroll(current) - top) < 1) return
+  const settled = intent === 'reveal' ? current : clampScroll(current)
+  if (Math.abs(settled - top) < DIFF_VIEWPORT.externalScrollTolerancePx) return
   container.scrollTop += top - current
 }
-function setScroll(top: number): void {
+function setScroll(top: number, intent: ScrollIntent = 'preserve'): void {
   scrollTop.value = clampScroll(top)
   const nextTop = scrollTop.value
-  if (props.scrollContainer !== null) { setExternalScroll(props.scrollContainer, nextTop); return }
+  if (props.scrollContainer !== null) { setExternalScroll(props.scrollContainer, nextTop, intent); return }
   if (viewport.value !== null) viewport.value.scrollTop = nextTop
   void nextTick(() => {
     if (scrollTop.value === nextTop && viewport.value !== null) viewport.value.scrollTop = nextTop
@@ -169,7 +171,9 @@ watch(viewport, (element) => {
 watch(rows, measureRows, { flush: 'post' })
 watch(() => props.scrollContainer, (container, previous) => {
   previous?.removeEventListener('scroll', syncExternalScroll)
+  if (previous !== null && previous !== undefined) observer?.unobserve(previous)
   container?.addEventListener('scroll', syncExternalScroll, { passive: true })
+  if (container !== null) observer?.observe(container)
   syncExternalScroll()
 }, { immediate: true, flush: 'post' })
 onBeforeUnmount(() => { observer?.disconnect(); rowObserver?.disconnect(); observed.clear(); props.scrollContainer?.removeEventListener('scroll', syncExternalScroll) })
@@ -187,7 +191,7 @@ function revealExpandedLine(): void {
   const viewportBottom = scrollTop.value + height.value
   const elementBottom = element.offsetTop + element.offsetHeight
   if (element.offsetTop < scrollTop.value || elementBottom > viewportBottom) {
-    setScroll(elementBottom - height.value + DIFF_VIEWPORT.rowHeight)
+    setScroll(elementBottom - height.value + DIFF_VIEWPORT.rowHeight, 'reveal')
   }
 }
 function matchesAnchor(line: DiffLine | null): boolean {
@@ -200,7 +204,7 @@ function revealAnchor(): void {
   const anchor = props.selectedAnchor
   if (anchor === null) return
   const index = findDiffAnchorIndex(spans.value, anchor)
-  if (index !== null) setScroll(sizes.value.offset(index) - DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight)
+  if (index !== null) setScroll(sizes.value.offset(index) - DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight, 'reveal')
 }
 watch([spans, () => props.selectedAnchor], () => { void nextTick(revealAnchor) }, { flush: 'post', immediate: true })
 watch(() => props.activeLine, (line) => {

@@ -6,6 +6,7 @@ export const DIFF_VIEWPORT = {
   initialHeight: 480,
   indexBatchSize: 1024,
   yieldDelay: 0,
+  externalScrollTolerancePx: 1,
 } as const
 
 export const DIFF_VIEWPORT_COPY = {

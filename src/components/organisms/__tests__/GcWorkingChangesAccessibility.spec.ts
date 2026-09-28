@@ -1,0 +1,34 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
+
+vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles: vi.fn().mockResolvedValue({ status: 'ok', data: [] }) } }))
+vi.mock('@/composables/useDiffStatsViewport', () => ({ useDiffStatsViewport: () => ({ refresh: vi.fn() }) }))
+enableAutoUnmount(afterEach)
+
+it('keeps each staging action beside an independent native disclosure button', async () => {
+  const mutateFiles = vi.fn()
+  const wrapper = mount(GcWorkingChangesLists, { props: {
+    repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {}, selectedPath: null,
+    loading: false, query: '', revision: 1, stagingEnabled: true, mutateFiles,
+  }, global: { plugins: [createPinia()] } })
+  await flushPromises()
+  const headings = wrapper.findAll('.changes-heading')
+  expect(headings).toHaveLength(2)
+  for (const heading of headings) {
+    const disclosure = heading.get('button[aria-expanded]')
+    const action = heading.get('[data-stage-all], [data-unstage-all]')
+    expect(disclosure.find('button').exists()).toBe(false)
+    expect(disclosure.element.parentElement).toBe(action.element.parentElement)
+    const filesId = disclosure.attributes('aria-controls')
+    expect(filesId).toBeTruthy()
+    const files = wrapper.get(`[id="${filesId}"]`)
+    expect(disclosure.attributes('aria-expanded')).toBe('true')
+    await disclosure.trigger('click')
+    expect(disclosure.attributes('aria-expanded')).toBe('false')
+    expect(files.attributes('style')).toContain('display: none')
+  }
+  expect(mutateFiles).not.toHaveBeenCalled()
+})

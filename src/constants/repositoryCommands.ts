@@ -2,8 +2,15 @@ import type { PullRefusalReason, PullStatus } from '@/types/generated/bindings'
 
 export const REPOSITORY_COMMAND_LOCK = 'repository-command'
 export const SIGNATURE_MILLISECONDS_PER_SECOND = 1000
+export const REPOSITORY_COMMAND_GROUPS = [
+  { label: 'localCommands', commands: ['commit', 'branch'] },
+  { label: 'networkCommands', commands: ['fetch', 'pull', 'push'] },
+] as const
+export const REPOSITORY_COMMAND_PANEL = { width: 480, viewportMargin: 16, gap: 6, minimumHeight: 180 } as const
 export const REPOSITORY_COMMAND_COPY = {
   commit: 'Commit', branch: 'Branch', fetch: 'Fetch', pull: 'Pull', push: 'Push', close: 'Close',
+  localCommands: 'Local repository actions', networkCommands: 'Remote repository actions',
+  workingAction: (action: string) => `${action} in progress…`,
   summary: 'Summary', description: 'Description', authorName: 'Author name', authorEmail: 'Author email',
   authorHint: 'Identity changes here apply only to this commit. Git configuration stays unchanged.',
   commitOptions: 'Commit options', editIdentity: 'Edit author for this commit',

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
-import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_PANEL } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 
@@ -16,8 +16,20 @@ const repository = useRepositoryStore()
 const actions = useRepositoryCommands()
 const { pending, busy, error, notice, remotes, remotesLoading, deletableBranches, pullOutcome, pullJob } = actions
 const active = ref<'commit' | 'branch' | 'fetch' | 'pull' | 'push' | null>(null)
+const pendingAction = ref<typeof active.value>(null)
+const root = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
+const panelId = `repository-command-${useId()}`
+const panelLeft = ref(0)
+const panelTop = ref(0)
+const panelWidth = ref<number>(REPOSITORY_COMMAND_PANEL.width)
+const panelHeight = ref(0)
+const positioned = ref(false)
+const panelStyle = computed(() => ({
+  left: `${panelLeft.value}px`, top: `${panelTop.value}px`, width: `${panelWidth.value}px`,
+  maxHeight: `${panelHeight.value}px`, visibility: positioned.value ? 'visible' as const : 'hidden' as const,
+}))
 const branchName = ref('')
 const startPoint = ref('')
 const deleteTarget = ref('')
@@ -29,15 +41,64 @@ const pullPolicy = ref<PullPolicy | ''>('')
 
 defineExpose({ openBranch })
 
-function close(): void { active.value = null; trigger.value?.focus() }
+function close(restoreFocus = true): void {
+  active.value = null
+  if (restoreFocus && trigger.value?.isConnected) trigger.value.focus()
+}
+function positionPanel(): void {
+  if (active.value === null) return
+  const anchor = trigger.value?.getBoundingClientRect() ?? root.value?.getBoundingClientRect()
+  if (anchor === undefined) return
+  const { viewportMargin, gap, width, minimumHeight } = REPOSITORY_COMMAND_PANEL
+  panelWidth.value = Math.max(0, Math.min(width, window.innerWidth - viewportMargin * 2))
+  panelLeft.value = Math.max(viewportMargin, Math.min(anchor.left, window.innerWidth - panelWidth.value - viewportMargin))
+  panelTop.value = Math.max(viewportMargin, Math.min(anchor.bottom + gap, window.innerHeight - minimumHeight - viewportMargin))
+  panelHeight.value = Math.max(0, window.innerHeight - panelTop.value - viewportMargin)
+  positioned.value = true
+}
+function onOutside(event: Event): void {
+  if (event.target instanceof Node && root.value?.contains(event.target)) return
+  close(false)
+}
+function onScroll(event: Event): void {
+  if (event.target instanceof Node && panel.value?.contains(event.target)) return
+  positionPanel()
+}
+function removeListeners(): void {
+  document.removeEventListener('pointerdown', onOutside)
+  document.removeEventListener('focusin', onOutside)
+  document.removeEventListener('scroll', onScroll, true)
+  window.removeEventListener('resize', positionPanel)
+}
+async function focusPanel(): Promise<void> {
+  const kind = active.value
+  await nextTick()
+  if (active.value !== kind) return
+  positionPanel()
+  await nextTick()
+  if (active.value !== kind) return
+  const field = panel.value?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), select:not(:disabled)')
+  const target = field ?? panel.value?.querySelector<HTMLElement>('button:not(:disabled)')
+  target?.focus()
+}
 async function openBranch(start: string): Promise<void> {
+  if (busy.value) return
   actions.clearFeedback()
+  trigger.value = root.value?.querySelector<HTMLButtonElement>('[data-ui="repo.command.branch"]') ?? null
   active.value = 'branch'
   startPoint.value = start
-  await nextTick()
-  panel.value?.querySelector<HTMLInputElement>('input')?.focus()
+  await focusPanel()
 }
 async function toggle(kind: NonNullable<typeof active.value>, event: MouseEvent): Promise<void> {
+  if (pending.value) {
+    if (pendingAction.value !== kind) return
+    if (active.value === kind) { close(); return }
+    trigger.value = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
+    active.value = kind
+    await focusPanel()
+    return
+  }
+  if (busy.value) return
   if (kind === 'commit' && props.inlineCommit) { actions.clearFeedback(); active.value = null; emit('focusCommit'); return }
   if (active.value === kind) { close(); return }
   actions.clearFeedback()
@@ -45,13 +106,13 @@ async function toggle(kind: NonNullable<typeof active.value>, event: MouseEvent)
   active.value = kind
   if (kind === 'pull') pullPolicy.value = ''
   if (kind === 'branch') startPoint.value = repository.selectedSha ?? repository.currentBranch?.targetSha ?? ''
+  await focusPanel()
+  if (active.value !== kind) return
   if (kind === 'fetch' || kind === 'push') {
     await actions.loadRemotes()
     if (active.value !== kind) return
     remote.value = remotes.value.length === 1 ? remotes.value[0]!.name : ''
   }
-  await nextTick()
-  panel.value?.querySelector<HTMLElement>('input, textarea, select')?.focus()
 }
 async function createBranch(): Promise<void> { if (await actions.createBranch(branchName.value, startPoint.value)) branchName.value = '' }
 async function deleteBranch(): Promise<void> {
@@ -59,6 +120,17 @@ async function deleteBranch(): Promise<void> {
   if (await actions.deleteBranch(deleteTarget.value)) { deleteTarget.value = ''; deleteConfirmed.value = false }
 }
 watch(deleteTarget, () => { deleteConfirmed.value = false })
+watch(pending, value => { pendingAction.value = value ? active.value : null }, { flush: 'sync' })
+watch(active, value => {
+  positioned.value = false
+  removeListeners()
+  if (value === null) return
+  document.addEventListener('pointerdown', onOutside)
+  document.addEventListener('focusin', onOutside)
+  document.addEventListener('scroll', onScroll, true)
+  window.addEventListener('resize', positionPanel)
+}, { flush: 'sync' })
+onBeforeUnmount(removeListeners)
 watch(() => [repository.repoPath, repository.activeTabId], () => {
   active.value = null
   branchName.value = ''; startPoint.value = ''; deleteTarget.value = ''; deleteConfirmed.value = false; remote.value = ''; pullPolicy.value = ''
@@ -66,16 +138,19 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
 </script>
 
 <template>
-  <div class="repository-commands" @keydown.esc.stop.prevent="close">
-    <GcTooltip v-for="kind in ['commit', 'branch', 'fetch', 'pull', 'push'] as const" :key="kind" v-slot="{ describedBy }" :text="copy[kind]">
-      <button type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
-        :disabled="busy" @click="toggle(kind, $event)">{{ copy[kind] }}</button>
-    </GcTooltip>
-    <span v-if="pending" role="status">{{ copy.working }}</span>
+  <div ref="root" class="repository-commands" @keydown.esc.stop.prevent="close()">
+    <div v-for="group in REPOSITORY_COMMAND_GROUPS" :key="group.label" role="group" :aria-label="copy[group.label]" class="command-group">
+      <GcTooltip v-for="kind in group.commands" :key="kind" v-slot="{ describedBy }" :text="copy[kind]">
+        <button type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
+          :aria-controls="active === kind ? panelId : undefined"
+          :disabled="busy && !(pending && pendingAction === kind)" @click="toggle(kind, $event)">{{ copy[kind] }}</button>
+      </GcTooltip>
+    </div>
+    <span v-if="pending" role="status" class="command-pending">{{ pendingAction ? copy.workingAction(copy[pendingAction]) : copy.working }}</span>
     <span v-else-if="notice && active === null" role="status">{{ notice }}</span>
     <span v-if="error && active === null" role="alert" class="command-error">{{ error }}</span>
-    <section v-if="active" ref="panel" class="command-panel" :aria-label="copy[active]">
-      <header><b>{{ copy[active] }}</b><button type="button" @click="close">{{ copy.close }}</button></header>
+    <section v-if="active" :id="panelId" ref="panel" class="command-panel" :style="panelStyle" :aria-label="copy[active]">
+      <header><b>{{ copy[active] }}</b><button type="button" @click="close()">{{ copy.close }}</button></header>
       <p v-if="error" role="alert" class="command-error">{{ error }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <GcCommitComposer v-if="active === 'commit'" />
@@ -127,13 +202,17 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
 </template>
 
 <style scoped>
-.repository-commands { position: relative; display: flex; align-items: center; gap: var(--gc-size-4); }
+.repository-commands { position: relative; display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--gc-size-4); }
+.command-group { display: flex; align-items: center; gap: var(--gc-size-4); }
+.command-group + .command-group { border-left: var(--gc-size-1) solid var(--gc-bd); padding-left: var(--gc-size-8); margin-left: var(--gc-size-4); }
+.command-pending { display: inline-flex; align-items: center; gap: var(--gc-size-6); }
+.command-pending::before { content: ''; width: var(--gc-size-6); height: var(--gc-size-6); border-radius: var(--gc-round); background: var(--gc-amber); }
 .repository-commands > span { color: var(--gc-tx2); font-size: var(--gc-size-11); }
 button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-4); }
 button:hover:not(:disabled) { background: var(--gc-elev); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
-.command-panel { position: absolute; z-index: 40; top: 100%; left: 50%; transform: translateX(-50%); width: min(480px, calc(100vw - 32px)); max-height: 75vh; overflow: auto; padding: var(--gc-size-12); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 8px 24px var(--gc-shadow); }
+.command-panel { position: fixed; z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 var(--gc-size-8) var(--gc-size-24) var(--gc-shadow); }
 header { display: flex; align-items: center; justify-content: space-between; }
 form { display: flex; flex-direction: column; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
 label { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; }

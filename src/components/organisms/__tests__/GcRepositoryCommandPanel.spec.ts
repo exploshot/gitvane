@@ -1,0 +1,115 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
+import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
+import { useRepositoryStore } from '@/stores/repository'
+import type { IpcError, Result } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+enableAutoUnmount(afterEach)
+
+function setup() {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.$patch({ repoPath: '/repo', loadState: 'ready', status: {
+    head: 'main', headSha: 'a'.repeat(40), detached: false, entries: [],
+  } })
+  return mount(GcRepositoryCommands, { attachTo: document.body, global: { plugins: [pinia] } })
+}
+
+beforeEach(() => { vi.resetAllMocks() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+describe('repository command panels', () => {
+  it('focuses the form and returns to its trigger on Escape or Close', async () => {
+    const wrapper = setup()
+    const trigger = wrapper.get<HTMLButtonElement>('[data-ui="repo.command.branch"]')
+    await trigger.trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('input').element)
+    expect(trigger.attributes('aria-controls')).toBe(wrapper.get('.command-panel').attributes('id'))
+    await wrapper.get('input').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+
+    await trigger.trigger('click')
+    await flushPromises()
+    await wrapper.get('.command-panel header button').trigger('click')
+    expect(wrapper.find('.command-panel').exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+  })
+
+  it('dismisses outside pointer and focus interactions without redirecting focus', async () => {
+    const wrapper = setup()
+    const outside = document.createElement('button')
+    document.body.append(outside)
+    try {
+      await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
+      await flushPromises()
+      outside.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      outside.focus()
+      await flushPromises()
+      expect(wrapper.find('.command-panel').exists()).toBe(false)
+      expect(document.activeElement).toBe(outside)
+
+      await wrapper.get('[data-ui="repo.command.branch"]').trigger('click')
+      await flushPromises()
+      outside.focus()
+      await flushPromises()
+      expect(wrapper.find('.command-panel').exists()).toBe(false)
+      expect(document.activeElement).toBe(outside)
+    } finally { outside.remove() }
+  })
+
+  it('keeps a pending command reachable without allowing another command to replace it', async () => {
+    let complete!: (result: Result<null, IpcError>) => void
+    commands.createBranch.mockReturnValue(new Promise<Result<null, IpcError>>(resolve => { complete = resolve }))
+    const wrapper = setup()
+    const branch = wrapper.get('[data-ui="repo.command.branch"]')
+    await branch.trigger('click')
+    await flushPromises()
+    const inputs = wrapper.findAll('input')
+    expect(inputs.length).toBeGreaterThanOrEqual(2)
+    await inputs[0]!.setValue('topic')
+    await inputs[1]!.setValue('a'.repeat(40))
+    await wrapper.get('form').trigger('submit')
+    expect(commands.createBranch).toHaveBeenCalledTimes(1)
+    await wrapper.get('.command-panel header button').trigger('click')
+    expect(wrapper.text()).toContain(copy.workingAction(copy.branch))
+    expect(wrapper.get('[data-ui="repo.command.fetch"]').attributes('disabled')).toBeDefined()
+    expect(branch.attributes('disabled')).toBeUndefined()
+
+    await branch.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.command-panel').attributes('aria-label')).toBe(copy.branch)
+    expect(wrapper.get('input').element).toHaveProperty('value', 'topic')
+    expect(commands.createBranch).toHaveBeenCalledTimes(1)
+    complete({ status: 'error', error: { code: 'git', message: 'Operation refused' } })
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Operation refused')
+  })
+
+  it('keeps the panel inside a narrow viewport and follows its anchor on outer scrolling', async () => {
+    vi.stubGlobal('innerWidth', 300)
+    vi.stubGlobal('innerHeight', 400)
+    const wrapper = setup()
+    const trigger = wrapper.get<HTMLButtonElement>('[data-ui="repo.command.branch"]')
+    const bounds = vi.spyOn(trigger.element, 'getBoundingClientRect')
+    bounds.mockReturnValue(new DOMRect(270, 30, 30, 30))
+    await trigger.trigger('click')
+    await flushPromises()
+    const panel = wrapper.get<HTMLElement>('.command-panel')
+    const before = Number.parseFloat(panel.element.style.top)
+    expect(Number.parseFloat(panel.element.style.left)).toBeGreaterThanOrEqual(0)
+    expect(Number.parseFloat(panel.element.style.left) + Number.parseFloat(panel.element.style.width)).toBeLessThanOrEqual(window.innerWidth)
+    expect(before + Number.parseFloat(panel.element.style.maxHeight)).toBeLessThanOrEqual(window.innerHeight)
+    bounds.mockReturnValue(new DOMRect(270, 80, 30, 30))
+    document.dispatchEvent(new Event('scroll'))
+    await flushPromises()
+    expect(Number.parseFloat(panel.element.style.top)).toBeGreaterThan(before)
+    expect(Number.parseFloat(panel.element.style.top) + Number.parseFloat(panel.element.style.maxHeight)).toBeLessThanOrEqual(window.innerHeight)
+  })
+})

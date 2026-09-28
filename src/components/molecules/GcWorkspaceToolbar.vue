@@ -9,12 +9,12 @@ import GcIsland from '@/components/atoms/GcIsland.vue'
 <style scoped>
 .workspace-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--gc-size-12);
-  height: var(--gc-workspace-toolbar-height);
+  height: auto;
   min-height: var(--gc-workspace-toolbar-height);
-  max-height: var(--gc-workspace-toolbar-height);
   flex: none;
-  padding: 0 var(--gc-size-12);
+  padding: var(--gc-size-4) var(--gc-size-12);
 }
 </style>

@@ -158,7 +158,7 @@ describe('working changes groups', () => {
     await wrapper.setProps({ stagingEnabled: true, mutateFiles })
     await resolve(0, [file('staged.ts')])
     const group = wrapper.get(groupSelector(comparison))
-    const heading = group.get('.changes-heading')
+    const heading = group.get('.changes-disclosure')
     const bulkAction = group.get(action)
     const path = comparison === 'workdirToIndex' ? 'active.ts' : 'staged.ts'
 
@@ -171,7 +171,8 @@ describe('working changes groups', () => {
     }
     expect(mutateFiles).toHaveBeenCalledTimes(2)
 
-    await heading.trigger('keydown', { key: 'Enter' })
+    expect(heading.element.tagName).toBe('BUTTON')
+    await heading.trigger('click')
     expect(heading.attributes('aria-expanded')).toBe('false')
   })
 
@@ -245,8 +246,8 @@ describe('working changes groups', () => {
     expect(wrapper.emitted('update:query')).toEqual([['active']])
     const staged = wrapper.get<HTMLElement>(`${groupSelector('indexToHead')} .changes-files`)
     const unstaged = wrapper.get<HTMLElement>(`${groupSelector('workdirToIndex')} .changes-files`)
-    const stagedHeading = wrapper.get(`${groupSelector('indexToHead')} .changes-heading`)
-    const unstagedHeading = wrapper.get(`${groupSelector('workdirToIndex')} .changes-heading`)
+    const stagedHeading = wrapper.get(`${groupSelector('indexToHead')} .changes-disclosure`)
+    const unstagedHeading = wrapper.get(`${groupSelector('workdirToIndex')} .changes-disclosure`)
     expect(stagedHeading.attributes('aria-expanded')).toBe('true')
     expect(unstagedHeading.attributes('aria-expanded')).toBe('true')
     await stagedHeading.trigger('click')

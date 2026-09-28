@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1887),
+    'git-engine': ('git_engine_integration', 1888),
     'store': ('store_integration', 528),
     'ngg': ('ngg_integration', 391),
     'providers': ('providers_integration', 578),

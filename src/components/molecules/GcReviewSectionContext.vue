@@ -7,6 +7,8 @@ import { REVIEW_DETAIL_PANE_COPY as copy, REVIEW_ROLE_LABELS, REVIEW_SIGNAL_LABE
 import type { ReviewAnalysis, ReviewNodeId } from '@/types/generated/bindings'
 
 const props = defineProps<{ analysis: ReviewAnalysis; nodeId: ReviewNodeId }>()
+type ContextEdge = { parent: ReviewNodeId; child: ReviewNodeId; order: number; explanation?: string }
+type ContextRelation = { relation: ReviewAnalysis['relations'][number]; target: ReviewNodeId }
 const emit = defineEmits<{ selectNode: [node: ReviewNodeId] }>()
 const file = computed(() => {
   const selectedFile = props.analysis.files.find(file => file.id === props.nodeId.fileId)
@@ -34,18 +36,40 @@ function canvasNode(id: string): ReviewNodeId {
   return card.kind === 'file' ? { kind: 'file', fileId: card.file.id }
     : { kind: 'section', fileId: card.fileId, sectionId: card.section.id }
 }
+const fileRepresentatives = computed(() => {
+  const representatives = new Map<string, string>()
+  for (const id of constellation.value.fileNodeIds) {
+    const fileId = canvasNode(id).fileId
+    if (!representatives.has(fileId)) representatives.set(fileId, id)
+  }
+  return representatives
+})
 function representativeId(node: ReviewNodeId): string {
   if (node.kind === 'section') return reviewCanvasSectionNodeId(node.fileId, node.sectionId)
-  const representative = constellation.value.fileNodeIds.find(id => canvasNode(id).fileId === node.fileId)
+  const representative = fileRepresentatives.value.get(node.fileId)
   if (representative === undefined) throw new Error(`Missing review file ${node.fileId}`)
   return representative
 }
+function appendTo<T>(index: Map<string, T[]>, id: string, entry: T): void {
+  const entries = index.get(id)
+  if (entries === undefined) index.set(id, [entry])
+  else entries.push(entry)
+}
 const selectedId = computed(() => representativeId(props.nodeId))
-const edges = computed(() => constellation.value.nodes.flatMap(node => node.parentId === null ? [] : [{
-  parent: canvasNode(node.parentId), child: canvasNode(node.id), order: node.order, explanation: node.explanation,
-}]))
-const parent = computed(() => edges.value.find(edge => representativeId(edge.child) === selectedId.value))
-const children = computed(() => edges.value.filter(edge => representativeId(edge.parent) === selectedId.value).sort((left, right) => left.order - right.order))
+const edgeIndex = computed(() => {
+  const parents = new Map<string, ContextEdge>()
+  const children = new Map<string, ContextEdge[]>()
+  for (const node of constellation.value.nodes) {
+    if (node.parentId === null) continue
+    const edge = { parent: canvasNode(node.parentId), child: canvasNode(node.id), order: node.order, explanation: node.explanation }
+    const childId = representativeId(edge.child)
+    if (!parents.has(childId)) parents.set(childId, edge)
+    appendTo(children, representativeId(edge.parent), edge)
+  }
+  return { parents, children }
+})
+const parent = computed(() => edgeIndex.value.parents.get(selectedId.value))
+const children = computed(() => [...edgeIndex.value.children.get(selectedId.value) ?? []].sort((left, right) => left.order - right.order))
 function title(node: ReviewNodeId): string {
   const target = props.analysis.files.find(file => file.id === node.fileId)
   if (target === undefined) throw new Error(`Missing review file ${node.fileId}`)
@@ -54,14 +78,18 @@ function title(node: ReviewNodeId): string {
   if (targetSection === undefined) throw new Error(`Missing review section ${node.sectionId}`)
   return targetSection.title
 }
-const relations = computed(() => props.analysis.relations.flatMap(relation => {
-  const from = representativeId(relation.fromNodeId)
-  const to = representativeId(relation.toNodeId)
-  if (from === to) return []
-  if (from === selectedId.value) return [{ relation, target: canvasNode(to) }]
-  if (to === selectedId.value) return [{ relation, target: canvasNode(from) }]
-  return []
-}))
+const relationIndex = computed(() => {
+  const index = new Map<string, ContextRelation[]>()
+  for (const relation of props.analysis.relations) {
+    const from = representativeId(relation.fromNodeId)
+    const to = representativeId(relation.toNodeId)
+    if (from === to) continue
+    appendTo(index, from, { relation, target: canvasNode(to) })
+    appendTo(index, to, { relation, target: canvasNode(from) })
+  }
+  return index
+})
+const relations = computed(() => relationIndex.value.get(selectedId.value) ?? [])
 const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(signal => signal.value.kind === 'available') ?? [])
 </script>
 

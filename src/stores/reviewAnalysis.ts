@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
@@ -365,7 +366,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         const record = this.activate(analysis.scope)
         record.phase = null
         record.repositoryRefusal = null
-        record.analysis = analysis
+        record.analysis = markRaw(analysis)
         record.loading = false
         record.error = null
         record.recovery = null
@@ -401,7 +402,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         const record = this.activate(analysis.scope)
         record.phase = null
         record.repositoryRefusal = null
-        record.analysis = analysis
+        record.analysis = markRaw(analysis)
         record.error = null
         record.recovery = null
         record.analyzing = false

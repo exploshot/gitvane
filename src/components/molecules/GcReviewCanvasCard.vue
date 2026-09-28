@@ -131,7 +131,7 @@ function openFullDetail(event: MouseEvent): void {
       :disabled="stepPrevDisabled"
       @click="emit('stepPrev')"
     >
-      <GcIcon name="chevronLeft" size="tiny" />
+      <GcIcon name="chevronLeft" />
     </button>
     <button
       type="button"
@@ -140,7 +140,7 @@ function openFullDetail(event: MouseEvent): void {
       :disabled="stepNextDisabled"
       @click="emit('stepNext')"
     >
-      <GcIcon name="chevronRight" size="tiny" />
+      <GcIcon name="chevronRight" />
     </button>
     <button
       type="button"
@@ -247,19 +247,28 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-step {
   position: absolute;
   top: 50%;
+  z-index: 1;
   display: grid;
   place-items: center;
-  width: var(--gc-size-18);
-  height: var(--gc-size-18);
+  width: var(--gc-size-28);
+  height: var(--gc-size-28);
   transform: translateY(-50%);
   border: var(--gc-size-1) solid var(--gc-bd2);
   border-radius: 50%;
-  background: var(--gc-panel);
-  color: var(--gc-tx2);
+  background: var(--gc-elev2);
+  box-shadow: 0 var(--gc-size-2) var(--gc-size-8) var(--gc-shadow);
+  color: var(--gc-tx);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.review-canvas-step:disabled { opacity: 0.4; cursor: not-allowed; }
-.review-canvas-step-prev { left: calc(var(--gc-size-18) * -0.5); }
-.review-canvas-step-next { right: calc(var(--gc-size-18) * -0.5); }
+.review-canvas-card.current .review-canvas-step,
+.review-canvas-card:hover .review-canvas-step,
+.review-canvas-step:focus-visible { opacity: 1; pointer-events: auto; }
+.review-canvas-step:not(:disabled):hover { border-color: var(--gc-ac); color: var(--gc-ac2); }
+.review-canvas-card .review-canvas-step:disabled { opacity: 0; pointer-events: none; }
+.review-canvas-step-prev { left: calc(var(--gc-size-28) * -0.5); }
+.review-canvas-step-next { right: calc(var(--gc-size-28) * -0.5); }
 .review-canvas-expand {
   position: absolute;
   bottom: calc(var(--gc-size-18) * -0.5);
@@ -283,6 +292,7 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-card[data-density='0.1x'] .review-canvas-heading :deep(.gc-review-kind-badge) { font-size: var(--gc-size-9); padding: 0 var(--gc-size-4); }
 .review-canvas-card[data-density='0.1x'] .review-canvas-actions { padding-top: var(--gc-size-6); }
 .review-canvas-preview :deep(.diff-line-body) { height: var(--gc-size-24); line-height: var(--gc-size-24); }
+.review-canvas-preview :deep([data-content]) { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .review-canvas-step-number {
   display: inline-flex;
   align-items: center;

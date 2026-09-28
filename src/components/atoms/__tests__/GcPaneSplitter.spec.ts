@@ -35,6 +35,22 @@ describe('GcPaneSplitter', () => {
     expect(wrapper.emitted('update:width')?.[3]).toEqual([960])
   })
 
+  it('resizes from the drag origin so the pane grows as the pointer moves left', async () => {
+    const wrapper = mountSplitter(480)
+    const separator = wrapper.get('[role="separator"]')
+    const element = separator.element as HTMLElement
+    element.setPointerCapture = () => undefined
+
+    await separator.trigger('pointerdown', { pointerId: 1, button: 0, clientX: 1000 })
+    await separator.trigger('pointermove', { pointerId: 1, clientX: 900 })
+    await separator.trigger('pointermove', { pointerId: 1, clientX: 700 })
+    await separator.trigger('pointermove', { pointerId: 1, clientX: 1100 })
+    await separator.trigger('pointerup', { pointerId: 1 })
+    await separator.trigger('pointermove', { pointerId: 1, clientX: 0 })
+
+    expect(wrapper.emitted('update:width')).toEqual([[580], [780], [380]])
+  })
+
   it('resets to the default width on double-click and toggles collapse on enter/space', async () => {
     const wrapper = mountSplitter(700)
     const separator = wrapper.get('[role="separator"]')

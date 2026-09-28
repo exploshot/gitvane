@@ -260,7 +260,7 @@ function openFullDetail(event: MouseEvent): void {
   color: var(--gc-tx);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: opacity var(--gc-review-motion) ease, border-color var(--gc-review-motion) ease, color var(--gc-review-motion) ease;
 }
 .review-canvas-card.current .review-canvas-step,
 .review-canvas-card:hover .review-canvas-step,

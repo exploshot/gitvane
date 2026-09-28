@@ -19,17 +19,19 @@ function clamp(value: number): number {
 }
 
 const dragPointerId = ref<number | null>(null)
+const dragOrigin = ref({ clientX: 0, width: 0 })
 
 function onPointerDown(event: PointerEvent): void {
   if (props.disabled || event.button !== 0 || !(event.currentTarget instanceof HTMLElement)) return
   event.preventDefault()
   dragPointerId.value = event.pointerId
+  dragOrigin.value = { clientX: event.clientX, width: props.width }
   event.currentTarget.setPointerCapture(event.pointerId)
 }
 
 function onPointerMove(event: PointerEvent): void {
   if (dragPointerId.value !== event.pointerId) return
-  emit('update:width', clamp(props.width - event.movementX))
+  emit('update:width', clamp(Math.round(dragOrigin.value.width + dragOrigin.value.clientX - event.clientX)))
 }
 
 function onPointerUp(event: PointerEvent): void {

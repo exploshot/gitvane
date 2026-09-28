@@ -26,6 +26,9 @@ export const REVIEW_DETAIL_PANE_COPY = {
   role: 'Role',
   order: 'Order',
   relations: 'Relations',
+  route: 'Route and relations',
+  routeSummary: (parents: number, children: number, relations: number) =>
+    `${parents === 0 ? 'Entry point' : 'Reached from 1'} · leads to ${children} · ${relations} relations`,
   files: 'Files in this stack',
   folded: (count: number) => `${count} folded`,
   fileChanges: (added: number, removed: number) => `+${added} / −${removed}`,

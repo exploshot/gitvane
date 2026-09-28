@@ -7,10 +7,11 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
+import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
-import { GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
+import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
@@ -81,6 +82,20 @@ function commandLabel(actions: readonly ContextMenuAction[], id: string): string
 }
 
 describe('GcCommitGraphHeader', () => {
+  it('keeps collapsed tracks aligned without hidden resize targets', () => {
+    const widths = { ...GRAPH_COLUMN_DEFAULTS, when: 0, author: 0 }
+    const wrapper = mount(GcCommitGraphHeader, { props: { widths } })
+    expect(wrapper.findAll('[data-graph-column]')).toHaveLength(6)
+    expect(wrapper.findAllComponents(GcResizeHandle)).toHaveLength(4)
+    for (const column of ['when', 'author']) {
+      const cell = wrapper.get(`[data-graph-column="${column}"]`)
+      expect(cell.attributes('aria-hidden')).toBe('true')
+      expect(cell.findComponent(GcResizeHandle).exists()).toBe(false)
+      expect(cell.classes()).not.toContain('px-gc-8')
+    }
+    expect(wrapper.attributes('style')).toContain(`${widths.message}px 0px 0px ${widths.sha}px`)
+  })
+
   it('names the six aligned repository columns in order', () => {
     const wrapper = mount(GcCommitGraphHeader)
     const columns = wrapper.findAll('span')

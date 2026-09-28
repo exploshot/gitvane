@@ -3,6 +3,8 @@ import { COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/co
 export const GRAPH_COLUMN_IDS = ['refs', 'graph', 'message', 'author', 'when', 'sha'] as const
 export type GraphColumnId = typeof GRAPH_COLUMN_IDS[number]
 export type GraphColumnWidths = Record<GraphColumnId, number>
+export const GRAPH_METADATA_COLLAPSE_ORDER = ['when', 'author', 'sha'] as const satisfies readonly GraphColumnId[]
+export const GRAPH_COLUMN_SHRINK_ORDER = ['when', 'author', 'sha', 'graph', 'message', 'refs'] as const satisfies readonly GraphColumnId[]
 export const GRAPH_COLUMN_DEFAULTS: GraphColumnWidths = {
   refs: 160, graph: COMMIT_GRAPH_RAIL_WIDTH_PX, message: 360, author: 112, when: 64, sha: 74,
 }

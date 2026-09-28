@@ -284,14 +284,15 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       </button>
     </span>
     <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
+      :title="`${commit.summary}\n${author}\n${commit.sha}`"
       :aria-label="commit.summary" :aria-current="selected ? 'true' : undefined" @mouseenter="issueText?.enter($event)" @keydown="issueText?.focusCard($event)" @focus="issueText?.enter($event)" @blur="issueText?.leave($event)"
       class="row-start-1 col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
       :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
       <span aria-hidden="true" />
       <span aria-hidden="true" class="invisible min-w-0 truncate px-gc-8">{{ commit.summary }}</span>
-      <span :title="author" class="min-w-0 truncate px-gc-8 text-gc-11 text-tx2">{{ author }}</span>
-      <span class="min-w-0 truncate px-gc-8 text-gc-11 text-tx3">{{ when }}</span>
-      <span :title="commit.sha" :class="selected ? 'text-ac2' : 'text-tx3'" class="min-w-0 truncate px-gc-8 font-mono text-gc-10_5">{{ shortSha }}</span>
+      <span :title="author" data-graph-column="author" :class="widths.author === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx2">{{ author }}</span>
+      <span data-graph-column="when" :class="widths.when === 0 ? 'invisible overflow-hidden' : 'px-gc-8'" class="min-w-0 truncate text-gc-11 text-tx3">{{ when }}</span>
+      <span :title="commit.sha" data-graph-column="sha" :class="[selected ? 'text-ac2' : 'text-tx3', widths.sha === 0 ? 'invisible overflow-hidden' : 'px-gc-8']" class="min-w-0 truncate font-mono text-gc-10_5">{{ shortSha }}</span>
     </button>
     <GcIssueText ref="issueText" :text="commit.summary" :class="selected ? 'font-semibold' : 'font-medium'"
       class="pointer-events-none relative z-10 col-start-3 row-start-1 min-w-0 truncate px-gc-8 text-gc-13 text-tx" />

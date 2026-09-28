@@ -12,10 +12,7 @@ export function useScrollbarWidth(
   onResize: ScrollbarResizeHandler = () => {},
 ): Ref<number> {
   const width = ref(0)
-  let observer: ResizeObserver | null = null
-  watch(element, (current) => {
-    observer?.disconnect()
-    observer = null
+  const stop = watch(element, (current, _, onCleanup) => {
     if (current === null) {
       width.value = 0
       return
@@ -23,12 +20,27 @@ export function useScrollbarWidth(
     width.value = measureScrollbarWidth(current)
     onResize(current, null)
     if (typeof ResizeObserver !== 'function') return
-    observer = new ResizeObserver((entries) => {
-      width.value = measureScrollbarWidth(current)
-      onResize(current, entries)
+    let active = true
+    let frame: number | null = null
+    let latestEntries: readonly ResizeObserverEntry[] = []
+    const observer = new ResizeObserver(entries => {
+      if (!active) return
+      latestEntries = entries
+      if (frame !== null) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        if (!active) return
+        width.value = measureScrollbarWidth(current)
+        onResize(current, latestEntries)
+      })
+    })
+    onCleanup(() => {
+      active = false
+      observer.disconnect()
+      if (frame !== null) cancelAnimationFrame(frame)
     })
     observer.observe(current)
   })
-  onBeforeUnmount(() => { observer?.disconnect() })
+  onBeforeUnmount(stop)
   return width
 }

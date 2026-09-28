@@ -316,19 +316,29 @@ const seedFilter = computed(() => graphSeedFilterFor(store.repoPath))
 const { commitGraph, commitGraphLayout, refsBySha, selectedSha, loadState, status, repoPath, worktreeRows, worktreeLoadState, stagingError } = storeToRefs(store)
 const { widths, requiredRail, availableWidth, resize } = useGraphColumns()
 const panelRef = ref<HTMLElement | null>(null)
-let resizeObserver: ResizeObserver | null = null
 const scrollbarWidth = ref(0)
-watch([panelRef, scrollbarWidth], ([panel]) => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
+const stopMeasuring = watch([panelRef, scrollbarWidth], ([panel], _, onCleanup) => {
   if (panel === null) return
   const measure = () => { availableWidth.value = Math.max(0, panel.clientWidth - scrollbarWidth.value) }
   measure()
   if (typeof ResizeObserver !== 'function') return
-  resizeObserver = new ResizeObserver(measure)
-  resizeObserver.observe(panel)
+  let active = true
+  let frame: number | null = null
+  const observer = new ResizeObserver(() => {
+    if (!active || frame !== null) return
+    frame = requestAnimationFrame(() => {
+      frame = null
+      if (active) measure()
+    })
+  })
+  onCleanup(() => {
+    active = false
+    observer.disconnect()
+    if (frame !== null) cancelAnimationFrame(frame)
+  })
+  observer.observe(panel)
 })
-onBeforeUnmount(() => { resizeObserver?.disconnect() })
+onBeforeUnmount(stopMeasuring)
 const currentRemoteWorktreePath = computed(() => (
   repoPath.value !== null && isRemoteRepository(repoPath.value)
     ? remoteConnections.recordFor(repoPath.value)?.path ?? null

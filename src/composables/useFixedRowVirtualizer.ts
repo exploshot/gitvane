@@ -20,24 +20,35 @@ export function useFixedRowVirtualizer<T>(
   const containerRef = ref<HTMLElement | null>(null)
   const scrollTop = ref(0)
   const viewportHeight = ref(0)
-  let observer: ResizeObserver | null = null
-
-  watch(containerRef, (current) => {
-    observer?.disconnect()
-    observer = null
+  const stop = watch(containerRef, (current, _, onCleanup) => {
     if (current === null) {
       viewportHeight.value = 0
       return
     }
     viewportHeight.value = current.clientHeight
     if (typeof ResizeObserver !== 'function') return
-    observer = new ResizeObserver((entries) => {
-      const entry = entries[0]
-      if (entry !== undefined) viewportHeight.value = entry.contentRect.height
+    let active = true
+    let frame: number | null = null
+    let latestHeight = viewportHeight.value
+    const observer = new ResizeObserver(entries => {
+      if (!active) return
+      const entry = entries.find(candidate => candidate.target === current)
+      if (entry === undefined) return
+      latestHeight = entry.contentRect.height
+      if (frame !== null) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        if (active) viewportHeight.value = latestHeight
+      })
+    })
+    onCleanup(() => {
+      active = false
+      observer.disconnect()
+      if (frame !== null) cancelAnimationFrame(frame)
     })
     observer.observe(current)
   })
-  onBeforeUnmount(() => observer?.disconnect())
+  onBeforeUnmount(stop)
 
   function onScroll(event: Event): void {
     scrollTop.value = (event.target as HTMLElement).scrollTop

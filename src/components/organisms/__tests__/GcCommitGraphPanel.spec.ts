@@ -31,6 +31,7 @@ vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigatio
 const { useRepositoryStore } = await import('@/stores/repository')
 
 enableAutoUnmount(afterEach)
+afterEach(() => vi.unstubAllGlobals())
 
 const INDEXED_NAME = 'GcIndexedCommitGraph'
 const LIST_NAME = 'GcCommitGraphList'
@@ -180,6 +181,58 @@ describe('GcCommitGraphPanel', () => {
     expect(wrapper.findComponent(GcCommitGraphHeader).exists()).toBe(true)
     expect(wrapper.text()).not.toMatch(/Load more history|Locate commit|Restart history|Cancel loading/)
     expect(wrapper.find('[data-graph-overflow-summary]').exists()).toBe(false)
+  })
+
+  it('coalesces viewport width updates while preserving header alignment and cancelling unmounted work', async () => {
+    const observers: ResizeObserverCallback[] = []
+    const frames = new Map<number, FrameRequestCallback>()
+    let sequence = 0
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) { observers.push(callback) }
+      observe = vi.fn()
+      disconnect = disconnect
+    })
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      const id = ++sequence
+      frames.set(id, callback)
+      return id
+    })
+    const cancel = vi.fn((id: number) => { frames.delete(id) })
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, loadState: 'ready' })
+    await nextTick()
+    expect(observers).toHaveLength(1)
+    const header = wrapper.getComponent(GcCommitGraphHeader)
+    const initial = { ...header.props('widths') }
+    let width = 900
+    const readWidth = vi.fn(() => width)
+    const panelElement = wrapper.element
+    Object.defineProperty(panelElement, 'clientWidth', { configurable: true, get: readWidth })
+    const deliver = () => observers[0]!([{ target: panelElement } as ResizeObserverEntry], {} as ResizeObserver)
+    deliver()
+    width = 1600
+    deliver()
+    expect(frames.size).toBe(1)
+    expect(readWidth).not.toHaveBeenCalled()
+    expect(header.props('widths')).toEqual(initial)
+    const pending = [...frames.values()]
+    frames.clear()
+    for (const callback of pending) callback(performance.now())
+    await nextTick()
+    expect(readWidth).toHaveBeenCalledTimes(1)
+    expect(header.props('widths')).not.toEqual(initial)
+    expect(wrapper.getComponent({ name: INDEXED_NAME }).props('widths')).toEqual(header.props('widths'))
+    deliver()
+    expect(frames.size).toBe(1)
+    wrapper.unmount()
+    expect(frames.size).toBe(0)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(disconnect).toHaveBeenCalledTimes(1)
+    deliver()
+    expect(frames.size).toBe(0)
+    expect(readWidth).toHaveBeenCalledTimes(1)
   })
 
   it('keeps header and virtualized rows aligned after resizing a column', async () => {

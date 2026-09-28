@@ -12,7 +12,6 @@ import { STAGING_COPY } from '@/constants/staging'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS } from '@/constants/repositoryStatus'
-import { WORKING_TREE_COLUMN_IDS, WORKING_TREE_COPY } from '@/constants/workingTree'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed,
@@ -132,22 +131,35 @@ describe('GcRepositoryStatusPanel', () => {
     expect(rowHosts).toHaveLength(EXPECTED_ROW_COUNT)
   })
 
-  it('collapses every empty group to nothing behind the shared column header', async () => {
+  it('shows a compact known-clean state without empty search and table controls', async () => {
     const { store, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
     expect(wrapper.text()).toContain(REPOSITORY_STATUS_COPY.clean)
-    const header = wrapper.get('[data-working-tree-header]')
-    const columns = header.findAll('[role="columnheader"]')
-    expect(columns).toHaveLength(WORKING_TREE_COLUMN_IDS.length)
-    expect(columns.map((column) => column.text())).toEqual(WORKING_TREE_COLUMN_IDS.map((column) => WORKING_TREE_COPY.columns[column]))
+    expect(wrapper.get('[data-ui="working-tree-notice"]').attributes('role')).toBe('status')
+    expect(wrapper.find('[data-working-tree-header]').exists()).toBe(false)
+    expect(wrapper.find('[data-file-search]').exists()).toBe(false)
     expect(REPOSITORY_STATUS_GROUPS.length).toBeGreaterThan(0)
     for (const group of REPOSITORY_STATUS_GROUPS) {
       expect(wrapper.findAll(`[data-status-group="${group}"]`)).toHaveLength(0)
       expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.groups[group])
     }
     expect(wrapper.findAllComponents(GcWorkingTreeRow)).toHaveLength(0)
+  })
+
+  it('never announces clean while status is loading, unknown or failed', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, loadState: 'loading', status: emptyStatus })
+    await nextTick()
+    expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
+    store.$patch({ loadState: 'ready', status: null })
+    await nextTick()
+    expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
+    store.$patch({ status: emptyStatus, stagingError: { code: 'git', message: 'Status read failed' } })
+    await nextTick()
+    expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
+    expect(wrapper.get('[role="alert"]').text()).toContain('Status read failed')
   })
 
   it('expresses group membership per row at the History row height', async () => {

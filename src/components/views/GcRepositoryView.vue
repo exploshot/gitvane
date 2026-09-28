@@ -4,6 +4,7 @@ import { commitDiffTarget, isWorkingDiffTarget } from '@/composables/useDiffTarg
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 
+import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
@@ -58,7 +59,7 @@ import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
-import { REPO_LAYOUT, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
+import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
@@ -193,6 +194,32 @@ const diffScrollLeft = ref(0)
 const graphReveal = ref<GraphRevealTarget | null>(null)
 const focused = ref(false)
 const diffClosed = ref(false)
+const columnsElement = ref<HTMLElement | null>(null)
+const columnsHeight = ref<number | null>(null)
+watch(columnsElement, (element, _, onCleanup) => {
+  columnsHeight.value = element !== null && element.clientHeight > 0 ? element.clientHeight : null
+  if (element === null || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(entries => {
+    const entry = entries.find(item => item.target === element)
+    if (entry !== undefined && entry.contentRect.height > 0) columnsHeight.value = entry.contentRect.height
+  })
+  observer.observe(element)
+  onCleanup(() => observer.disconnect())
+})
+const availableDiffHeight = computed(() => columnsHeight.value === null ? REPO_LAYOUT.maxDiff
+  : Math.max(REPO_LAYOUT.minDiff, Math.min(REPO_LAYOUT.maxDiff, columnsHeight.value
+    - Math.min(REPO_LAYOUT.minGraph, columnsHeight.value * REPO_LAYOUT.graphHeightRatio)
+    - REPO_LAYOUT.viewbar - RESIZE_HANDLE_MIN_HIT_AREA_PX)))
+const displayedDiffHeight = computed(() => Math.min(diffHeight.value, availableDiffHeight.value))
+function returnCollapsedPaneFocus(pane: keyof typeof REPO_PANE_FOCUS): void {
+  const selectors = REPO_PANE_FOCUS[pane]
+  const region = workspaceElement.value?.querySelector(selectors.pane)
+  if (region?.contains(document.activeElement) !== true) return
+  void nextTick(() => workspaceElement.value?.querySelector<HTMLElement>(selectors.toggle)?.focus())
+}
+watch(leftCollapsed, collapsed => { if (collapsed) returnCollapsedPaneFocus('explorer') })
+watch(rightCollapsed, collapsed => { if (collapsed) returnCollapsedPaneFocus('inspector') })
+
 const workingPath = ref<string | null>(null)
 const workingRowKey = ref<string | null>(null)
 const { rows: statusRows } = useWorkingTreeRows()
@@ -227,6 +254,7 @@ const paneError = computed(() => inspectionPath.value !== null ? inspectionError
   : selectedSha.value !== null ? commitDiffError.value : diffError.value)
 const showDiff = computed(() => repoPath.value !== null && !diffClosed.value && (filePath.value !== null
   || (selectedSha.value !== null || inspectionPath.value !== null) && (paneLoading.value || paneError.value !== null)))
+const expandedDiff = computed(() => focused.value && showDiff.value)
 const canStage = computed(() => inspectionPath.value === null && selectedSha.value === null && isWorkingDiffTarget(diffTarget.value))
 const canEditSource = computed(() => canStage.value && diffTarget.value.kind === 'workdirToIndex')
 const saveWorkingFile: SaveWorkingFile = (path, content, version) => repository.saveWorkingFile(path, content, version)
@@ -542,7 +570,19 @@ watch(() => [repository.activeTabId, repository.activeTabEpoch, repoPath.value, 
     if (repoPath.value === null) return
     void submodules.reload()
   }, { immediate: true })
-function closeDiff(): void { diffClosed.value = true; focused.value = false }
+function closeDiff(): void {
+  const restoreFocus = workspaceElement.value?.querySelector(REPO_DIFF_RETURN_FOCUS.diff)?.contains(document.activeElement) === true
+  diffClosed.value = true
+  focused.value = false
+  if (!restoreFocus) return
+  void nextTick(() => {
+    const selected = tab.value === 'changes' ? REPO_DIFF_RETURN_FOCUS.workingFile
+      : !rightCollapsed.value ? REPO_DIFF_RETURN_FOCUS.historicalFile : null
+    const selectedElement = selected === null ? null : workspaceElement.value?.querySelector<HTMLElement>(selected)
+    const target = selectedElement ?? workspaceElement.value?.querySelector<HTMLElement>(REPO_DIFF_RETURN_FOCUS[tab.value])
+    target?.focus()
+  })
+}
 async function retryDiff(): Promise<void> {
   if (inspectionPath.value !== null) {
     if (inspectionLoading.value) return
@@ -883,8 +923,8 @@ watch(tab, async value => {
         <button v-for="destination in REPOSITORY_SURFACES" :key="destination.id" :data-repository-surface="destination.id"
           :aria-pressed="surface === destination.id" @click="shell.navigate({ view: 'repository', surface: destination.id })">{{ destination.id === 'graph' ? copy.history : destination.label }}</button>
       </nav>
-      <div v-if="surface === 'graph'" class="repo-columns">
-        <GcIsland class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
+      <div v-if="surface === 'graph'" ref="columnsElement" class="repo-columns">
+        <GcIsland v-show="!expandedDiff" class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
           <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
             :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
             :submodule-issues="submoduleIssues"
@@ -901,12 +941,15 @@ watch(tab, async value => {
             <template v-if="managingWorktrees" #worktrees><GcWorktreeManager :initial-branch="worktreeInitialBranch" /></template>
           </GcWorkspaceSidebar>
         </GcIsland>
-        <GcResizeHandle v-if="!leftCollapsed" v-model="leftWidth" :min="REPO_LAYOUT.minExplorer" :max="REPO_LAYOUT.maxExplorer" :label="copy.resizeExplorer" />
+        <GcResizeHandle v-if="!leftCollapsed && !expandedDiff" v-model="leftWidth" :min="REPO_LAYOUT.minExplorer" :max="REPO_LAYOUT.maxExplorer" :label="copy.resizeExplorer" />
         <GcIsland as="section" class="repo-center" :aria-label="copy.history">
           <div class="repo-viewbar">
             <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ REPOSITORY_INSPECTOR_COPY.commits }}</button>
             <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ REPOSITORY_INSPECTOR_COPY.workingChanges }} <small>{{ changeCount ?? copy.unknownCount }}</small></button>
-            <button v-if="tab === 'history' && repoPath !== null" type="button" data-ui="repo.history.purge" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button>
+            <GcMenuButton v-if="tab === 'history' && repoPath !== null" :label="copy.historyActions" data-ui="repo.history.actions" trigger-class="p-gc-4" panel-class="min-w-gc-210">
+              <span aria-hidden="true">⋯</span>
+              <template #panel><button type="button" role="menuitem" data-ui="repo.history.purge" class="text-red" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button></template>
+            </GcMenuButton>
             <input v-if="tab === 'history'" v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope">
           </div>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
@@ -914,8 +957,8 @@ watch(tab, async value => {
             <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>
           <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
-          <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
-          <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
+          <GcResizeHandle v-if="showDiff && !focused" :model-value="displayedDiffHeight" axis="y" @update:model-value="diffHeight = $event" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="availableDiffHeight" :label="copy.resizeDiff" />
+          <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${displayedDiffHeight}px` }">
             <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused" @retry="retryDiff">
               <template #actions="{ selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
@@ -926,8 +969,8 @@ watch(tab, async value => {
             </GcRepositoryDiffPanel>
           </div>
         </GcIsland>
-        <GcResizeHandle v-if="!rightCollapsed" v-model="rightWidth" :direction="-1" :min="REPO_LAYOUT.minInspector" :max="REPO_LAYOUT.maxInspector" :label="copy.resizeInspector" />
-        <GcIsland as="aside" class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
+        <GcResizeHandle v-if="!rightCollapsed && !expandedDiff" v-model="rightWidth" :direction="-1" :min="REPO_LAYOUT.minInspector" :max="REPO_LAYOUT.maxInspector" :label="copy.resizeInspector" />
+        <GcIsland v-show="!expandedDiff" as="aside" class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
           <header><button data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed"><GcIcon :name="rightCollapsed ? 'chevronsLeft' : 'chevronsRight'" aria-hidden="true" /></button><span v-if="!rightCollapsed">{{ inspectorHeading }}</span></header>
           <div v-if="submodulePath !== null" v-show="!rightCollapsed" class="inspector-content" :aria-busy="submoduleInspectState === 'loading'">
             <GcSubmoduleInspector :path="submodulePath" :entry="submoduleEntry" :inspection="submoduleInspection"
@@ -1022,32 +1065,32 @@ watch(tab, async value => {
 .refresh-note { font-size: var(--gc-size-11); color: var(--gc-tx2); white-space: nowrap; }
 .refresh-error { flex: none; padding: var(--gc-size-4) var(--gc-size-12); color: var(--gc-red); overflow-wrap: anywhere; }
 .parent-link { flex: none; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-11); color: var(--gc-tx2); }
-.repo-tools { display: flex; margin: 0 auto; }
+.repo-tools { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: var(--gc-size-4); margin: 0 auto; }
 button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-3); }
 button:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-acbg); color: var(--gc-ac2); }
 button:disabled { opacity: .4; cursor: default; }
 .remote-label { display: flex; gap: var(--gc-size-6); align-items: center; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx2); }
 .repo-body { gap: var(--gc-island-gap); display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.repo-surfaces { min-height: var(--gc-size-30); display: flex; gap: var(--gc-size-6); padding: var(--gc-size-2) var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx2); flex: none; font-size: var(--gc-size-11); }
+.repo-surfaces { min-height: var(--gc-size-30); display: flex; gap: var(--gc-size-6); padding: var(--gc-size-2) var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd2); color: var(--gc-tx2); flex: none; font-size: var(--gc-size-11); }
 .repo-columns { display: flex; flex: 1; min-height: 0; overflow: auto; }
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }
 .repo-center { display: flex; flex-direction: column; min-width: var(--gc-size-280); min-height: 0; flex: 1; overflow: hidden; }
-.repo-viewbar { height: var(--gc-size-36); display: flex; align-items: center; gap: var(--gc-size-5); padding: var(--gc-size-3) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); flex: none; }
-.repo-viewbar input { margin-left: auto; background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-3) var(--gc-size-8); width: min(var(--gc-size-260),45%); min-width: var(--gc-size-90); border-radius: var(--gc-size-3); font-size: var(--gc-size-11); }
+.repo-viewbar { min-height: var(--gc-size-36); flex-wrap: wrap; display: flex; align-items: center; gap: var(--gc-size-5); padding: var(--gc-size-3) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd2); flex: none; }
+.repo-viewbar input { margin-left: auto; background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-3) var(--gc-size-8); width: min(var(--gc-size-260),45%); min-width: var(--gc-size-90); border-radius: var(--gc-size-3); font-size: var(--gc-size-12); }
 .repo-viewbar small { padding: 0 var(--gc-size-4); background: var(--gc-elev2); border-radius: var(--gc-size-3); }
 .working-changes { min-height: 0; flex: 1; overflow: hidden; display: flex; }
 .repo-diff-slot { flex: none; min-height: var(--gc-size-140); max-height: calc(100% - var(--gc-size-75)); }
 .repo-diff-slot.focused { flex: 1; max-height: none; }
 .repo-inspector { display: flex; flex-direction: column; }
-.repo-inspector>header { display: flex; align-items: center; gap: var(--gc-size-10); height: var(--gc-size-36); border-bottom: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-4); color: var(--gc-tx2); flex: none; }
+.repo-inspector>header { display: flex; align-items: center; gap: var(--gc-size-10); height: var(--gc-size-36); border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-4); color: var(--gc-tx2); flex: none; }
 .inspector-content { flex: 1; min-height: 0; overflow: auto; }
 .inspector-content :deep(aside) { width: 100%; border: 0; background: transparent; }
-.inspection-summary { padding: var(--gc-size-14) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.inspection-summary { padding: var(--gc-size-14) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
 .inspection-summary p { overflow-wrap: anywhere; font-size: var(--gc-size-11); color: var(--gc-tx2); margin: var(--gc-size-8) 0; }
 .inspection-summary small { display: block; color: var(--gc-tx2); margin-top: var(--gc-size-12); }
 .inspection-note { padding: var(--gc-size-12); font-size: var(--gc-size-12); }
-.comparison-tabs { display: flex; gap: var(--gc-size-6); padding: var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.comparison-tabs { display: flex; gap: var(--gc-size-6); padding: var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
 .hunk-actions { padding: var(--gc-size-4) var(--gc-size-12); }
 .hunk-actions :deep(button) { height: var(--gc-size-24); font-size: var(--gc-size-11); border-radius: var(--gc-size-3); }
-@media(max-width:1000px) { .repo-toolbar .repo-tools button:disabled { display: none; } .remote-label { max-width: var(--gc-size-150); } }
+@media(max-width:1000px) { .remote-label { max-width: var(--gc-size-150); } }
 </style>

@@ -65,10 +65,11 @@ beforeEach(() => {
   commands.listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [] }) })
 })
 
-function mountView() {
+function mountView(attach = false) {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
   const wrapper = mount(GcRepositoryView, {
+    attachTo: attach ? document.body : undefined,
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
   })
   return { store, wrapper, pinia }
@@ -110,7 +111,13 @@ describe('GcRepositoryView', () => {
     const { store, wrapper, pinia } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', selectedPath: '.env' })
     await nextTick()
-    await wrapper.get('[data-ui="repo.history.purge"]').trigger('click')
+    expect(wrapper.find('[data-ui="repo.history.purge"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="repo.history.actions"] [data-ui="menu-button.trigger"]').trigger('click')
+    await nextTick()
+    const action = document.querySelector<HTMLButtonElement>('[data-ui="repo.history.purge"]')
+    expect(action).not.toBeNull()
+    action!.click()
+    await nextTick()
     const purge = useHistoryPurgeStore(pinia)
     expect(purge.repoPath).toBe('/repo')
     expect(purge.pathsText).toBe('.env')
@@ -699,6 +706,74 @@ describe('GcRepositoryView', () => {
     expect(commands.listBranches).not.toHaveBeenCalled()
     expect(commands.listWorktrees).not.toHaveBeenCalled()
   })
+  it('returns keyboard focus to pane toggles when their content is collapsed', async () => {
+    const { wrapper, store } = mountView(true)
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: childCommit.sha,
+      commitGraph: [childCommit], commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
+    await flushPromises()
+    const explorerInput = wrapper.get<HTMLInputElement>('.explorer-column input')
+    explorerInput.element.focus()
+    expect(document.activeElement).toBe(explorerInput.element)
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('toggleCollapsed')
+    await nextTick()
+    await nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="explorer-toggle-collapse"]').element)
+    const inspectorInput = wrapper.get<HTMLInputElement>('.repo-inspector [data-file-search]')
+    inspectorInput.element.focus()
+    expect(document.activeElement).toBe(inspectorInput.element)
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    await nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.inspector.toggle"]').element)
+  })
+
+  it('restores requested pane widths and collapse choices after expanded diff', async () => {
+    const { wrapper, store } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: childCommit.sha,
+      commitGraph: [childCommit], commitDiffFileSummaries: summaries([diffFile]),
+      commitDiffFiles: [diffFile], selectedPath: diffFile.newPath, commitDiffLoadState: 'ready' })
+    await flushPromises()
+    const paneHandles = () => wrapper.findAllComponents(GcResizeHandle)
+      .filter(handle => handle.element.matches('.repo-columns > .gc-resize-handle, .repo-center > .gc-resize-handle'))
+    const resize = paneHandles()
+    expect(resize).toHaveLength(3)
+    resize[0].vm.$emit('update:modelValue', 280)
+    resize[1].vm.$emit('update:modelValue', 240)
+    resize[2].vm.$emit('update:modelValue', 410)
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
+    await nextTick()
+    expect(wrapper.get('.explorer-column').isVisible()).toBe(false)
+    expect(wrapper.get('.repo-inspector').isVisible()).toBe(false)
+    expect(paneHandles()).toHaveLength(0)
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
+    await nextTick()
+    expect(wrapper.get('.explorer-column').isVisible()).toBe(true)
+    expect(wrapper.get('.explorer-column').attributes('style')).toContain('280px')
+    expect(wrapper.get('.repo-inspector').isVisible()).toBe(true)
+    expect(wrapper.get('[data-ui="repo.inspector.toggle"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('.repo-diff-slot').attributes('style')).toContain('240px')
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    expect(wrapper.get('.repo-inspector').attributes('style')).toContain('410px')
+  })
+
+  it('returns focus to the selected historical file when closing its expanded diff', async () => {
+    const { wrapper, store } = mountView(true)
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: childCommit.sha,
+      commitGraph: [childCommit], commitDiffFileSummaries: summaries([diffFile]),
+      commitDiffFiles: [diffFile], selectedPath: diffFile.newPath, commitDiffLoadState: 'ready' })
+    await flushPromises()
+    wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
+    await nextTick()
+    const close = wrapper.get<HTMLButtonElement>('[data-ui="repo.diff.close"]')
+    close.element.focus()
+    expect(document.activeElement).toBe(close.element)
+    await close.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-ui="repo.diff"]').exists()).toBe(false)
+    expect(wrapper.get('.repo-inspector').isVisible()).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('.repo-inspector [data-commit-file-row][data-selected="true"]').element)
+  })
+
   it('keeps both pane expand buttons inside their collapsed columns', async () => {
     const { wrapper } = mountView()
     await wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('toggleCollapsed')
@@ -709,7 +784,7 @@ describe('GcRepositoryView', () => {
     expect(wrapper.get('.repo-inspector').attributes('style')).toContain('44px')
     expect(wrapper.get('[data-ui="repo.inspector.toggle"]').attributes('aria-label')).toBe('Expand inspector')
     await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
-    expect(wrapper.get('.repo-inspector').attributes('style')).toContain('320px')
+    expect(wrapper.get('.repo-inspector').attributes('style')).toContain(`${REPO_LAYOUT.inspector}px`)
   })
 
   it('reloads a tab whose refresh settled while it was parked', async () => {

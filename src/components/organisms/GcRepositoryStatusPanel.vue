@@ -10,6 +10,7 @@ import type { ContextMenuAction } from '@/constants/contextMenu'
 import { useFuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
 import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
 import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcWorkingTreeHeader from '@/components/molecules/GcWorkingTreeHeader.vue'
@@ -41,6 +42,7 @@ watch(() => [store.activeTabId, store.repoPath], (current, previous) => {
   query.value = '' })
 const listRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = useScrollbarWidth(listRef)
+const knownClean = computed(() => loadState.value === 'ready' && valid.value && clean.value && stagingError.value === null && !stagingBatch.value.pending)
 const bulkPending = computed(() => stagingBatch.value.pending)
 const bulkProgress = computed(() => stagingBatch.value.progress)
 const bulkFailures = computed(() => stagingBatch.value.failures)
@@ -128,11 +130,12 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
       </div>
       <p v-if="workdirFileError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <template v-if="loadState === 'ready' && valid">
-      <GcFileSearch v-model="query" :matched="filtered.length" :total="rows.length" />
+      <GcFileSearch v-if="!knownClean" v-model="query" :matched="filtered.length" :total="rows.length" />
       <p v-if="!clean && query.trim() && !filtered.length" class="p-gc-12 text-gc-12 text-tx3">{{ FILE_SEARCH_COPY.empty }}</p>
-      <GcWorkingTreeHeader :style="{ marginRight: `${scrollbarWidth}px` }" />
-      <div v-if="clean" data-ui="working-tree-notice" class="min-h-0 flex-1 overflow-y-auto">
-        <GcEmptyState icon="check" :line="REPOSITORY_STATUS_COPY.clean" />
+      <GcWorkingTreeHeader v-if="!knownClean" :style="{ marginRight: `${scrollbarWidth}px` }" />
+      <div v-if="knownClean" data-ui="working-tree-notice" role="status" class="flex items-center gap-gc-8 px-gc-14 py-gc-12 text-gc-12 text-tx2">
+        <GcIcon name="check" size="row" class="text-green" aria-hidden="true" />
+        <span>{{ REPOSITORY_STATUS_COPY.clean }}</span>
       </div>
       <ul v-else ref="listRef" data-ui="working-tree-scroll" class="min-h-0 flex-1 overflow-y-auto">
         <template v-for="group in REPOSITORY_STATUS_GROUPS" :key="group">

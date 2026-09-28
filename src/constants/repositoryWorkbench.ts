@@ -1,7 +1,7 @@
 export const REPO_LAYOUT = {
-  explorer: 220, inspector: 320, diff: 300, rail: 44,
+  explorer: 220, inspector: 360, diff: 360, rail: 44,
   minExplorer: 160, maxExplorer: 420, minInspector: 230, maxInspector: 520,
-  minDiff: 140, maxDiff: 640, resizeStep: 12,
+  minDiff: 140, maxDiff: 640, minGraph: 180, graphHeightRatio: 0.25, viewbar: 36, resizeStep: 12,
 } as const
 
 // NGG-276: GcResizeHandle's gutter width and pointer hit area (must stay
@@ -18,6 +18,7 @@ export const WORKBENCH_COPY = {
   transportUnavailable: 'Remote operations are not connected yet.',
   inspector: 'Selection', collapseInspector: 'Collapse inspector', expandInspector: 'Expand inspector',
   resizeExplorer: 'Resize Explorer', resizeInspector: 'Resize inspector', resizeDiff: 'Resize diff',
+  historyActions: 'History actions',
   closeDiff: 'Close diff', focusDiff: 'Expand diff', restoreDiff: 'Restore graph',
   unified: 'Unified', split: 'Split', staged: 'Staged', unstaged: 'Unstaged',
   loading: 'Loading changes…', retry: 'Retry', empty: 'No changes in this comparison.',
@@ -41,3 +42,16 @@ export const REPO_SETTINGS_TABS = ['general', 'integrations', 'agents', 'rules',
 export type RepoSettingsTab = typeof REPO_SETTINGS_TABS[number]
 export type WorkingComparison = 'workdirToIndex' | 'indexToHead'
 export type DiffMode = 'unified' | 'split'
+
+export const REPO_PANE_FOCUS = {
+  explorer: { pane: '.explorer-column', toggle: '[data-ui="explorer-toggle-collapse"]' },
+  inspector: { pane: '.repo-inspector', toggle: '[data-ui="repo.inspector.toggle"]' },
+} as const
+
+export const REPO_DIFF_RETURN_FOCUS = {
+  diff: '[data-ui="repo.diff"]',
+  historicalFile: '.repo-inspector [data-commit-file-row][data-selected="true"]',
+  workingFile: '.working-changes [data-working-tree-row][data-selected="true"] > button',
+  history: '[data-ui="repo.history"]',
+  changes: '[data-ui="repo.changes"]',
+} as const

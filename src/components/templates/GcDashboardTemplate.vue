@@ -15,7 +15,7 @@
 
 <style scoped>
 .dashboard-stage { height: 100%; min-height: 0; display: flex; flex-direction: column; }
-.dashboard-content { display: flex; flex: 1; flex-direction: column; gap: var(--gc-size-20); min-height: 0; overflow: auto; padding: var(--gc-size-12); }
+.dashboard-content { --gc-dashboard-columns: minmax(0, 1.08fr) minmax(0, 1fr); display: flex; flex: 1; flex-direction: column; gap: var(--gc-size-16); min-height: 0; overflow: auto; padding: var(--gc-size-16); }
 .dashboard-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--gc-size-20); min-width: 0; }
 .dashboard-repositories, .dashboard-attention, .dashboard-connections { display: flex; min-width: 0; }
 .dashboard-aside { display: flex; flex-direction: column; gap: var(--gc-size-20); min-width: 0; }
@@ -28,7 +28,8 @@
   .dashboard-content { overflow: hidden; }
   .dashboard-grid { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
   .dashboard-repositories, .dashboard-aside, .dashboard-attention, .dashboard-connections { min-height: 0; }
-  .dashboard-attention-with-connections { max-height: 40%; }
+  .dashboard-repositories { align-items: flex-start; }
+  .dashboard-attention-with-connections { max-height: 32%; }
   .dashboard-connections { flex: 1; }
 }
 </style>

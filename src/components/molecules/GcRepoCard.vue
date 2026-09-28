@@ -11,7 +11,8 @@ withDefaults(defineProps<{
   openedAtIso: string
   active?: boolean
   disabled?: boolean
-}>(), { active: false, disabled: false })
+  statusTone?: 'clean' | 'changed' | 'conflicted' | 'unknown'
+}>(), { active: false, disabled: false, statusTone: 'unknown' })
 
 defineEmits<{ open: [] }>()
 
@@ -25,8 +26,8 @@ const statusId = useId()
     <span class="repo-identity">
       <GcIcon name="folder" size="card" class="shrink-0 text-tx2" />
       <span class="min-w-0 flex-1">
-        <span class="flex min-w-0 items-center gap-gc-8"><span class="min-w-0 truncate text-gc-13 font-semibold">{{ name }}</span><span v-if="active" class="shrink-0 text-gc-11 text-tx2">{{ WORKSPACE_COPY.active }}</span></span>
-        <span :id="pathId" :title="path" class="mt-gc-4 block truncate text-gc-12 text-tx2">{{ path }}</span>
+        <span class="flex min-w-0 items-center gap-gc-8"><span class="repo-status-dot" :class="`repo-status-${statusTone}`" aria-hidden="true" /><span class="min-w-0 truncate text-gc-13 font-semibold">{{ name }}</span><span v-if="active" class="shrink-0 text-gc-11 text-tx2">{{ WORKSPACE_COPY.active }}</span></span>
+        <span :id="pathId" :title="path" class="repo-path mt-gc-4 block truncate text-gc-12">{{ path }}</span>
         <span :id="statusId" class="block text-gc-11 text-tx2"><slot name="status" /></span>
       </span>
     </span>
@@ -53,8 +54,13 @@ const statusId = useId()
 </template>
 
 <style scoped>
-.repo-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gc-size-8) var(--gc-size-16); align-items: center; padding: var(--gc-size-12) var(--gc-size-16); }
+.repo-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gc-size-8) var(--gc-size-16); align-items: center; padding: var(--gc-size-12) var(--gc-size-16); transition: background-color var(--gc-review-motion) ease-out; }
 .repo-identity { grid-column: 1 / 3; grid-row: 1; display: flex; align-items: center; gap: var(--gc-size-12); min-width: 0; }
+.repo-status-dot { width: var(--gc-size-6); height: var(--gc-size-6); flex: none; border-radius: 50%; background: var(--gc-tx3); }
+.repo-status-clean { background: var(--gc-green); }
+.repo-status-changed { background: var(--gc-amber); }
+.repo-status-conflicted { background: var(--gc-red); }
+.repo-path { color: var(--gc-tx2); }
 .repo-metric { grid-row: 2; min-width: 0; font-size: var(--gc-size-12); }
 .repo-branch { grid-column: 1; }
 .repo-changes { grid-column: 2; }
@@ -62,8 +68,17 @@ const statusId = useId()
 .repo-metric-label { display: block; margin-bottom: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-11); }
 .repo-metric-value { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: var(--gc-size-4); overflow-wrap: anywhere; }
 .repo-actions { grid-column: 3; grid-row: 1; display: flex; flex-direction: column; align-items: flex-end; gap: var(--gc-size-6); }
-.repo-open { min-width: var(--gc-size-74); }
+.repo-open { min-width: var(--gc-size-74); transition: opacity var(--gc-review-motion) ease-out; }
 .repo-freshness { color: var(--gc-tx2); font-size: var(--gc-size-11); text-align: right; overflow-wrap: anywhere; }
+
+@media (hover: hover) and (pointer: fine) {
+  .repo-open { opacity: 0; }
+  .repo-row:hover .repo-open, .repo-row:focus-within .repo-open { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .repo-row, .repo-open { transition: none; }
+}
 
 @container recent-repositories (min-width: 52rem) {
   .repo-row { grid-template-columns: var(--gc-dashboard-row-columns); }

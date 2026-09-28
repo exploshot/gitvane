@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import { DIFF_COPY } from '@/constants/diff'
 
 const { getDiffContext } = vi.hoisted(() => ({ getDiffContext: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffContext } }))
@@ -14,6 +16,46 @@ const file = { ...diffFile, context: { id: 'a'.repeat(40), target: { kind: 'work
 const props = { file, path: 'after.ts', repoPath: '/inspected-worktree', comparison: 'Working tree to index', contextKey: 'repo-a', focused: false }
 
 describe('repository diff context', () => {
+  it('keeps the current viewport and text visible while refresh disables selection and editing', async () => {
+    const wrapper = mount(GcRepositoryDiffPanel, {
+      props: { ...props, selectable: true, editable: true, save: vi.fn() },
+      slots: { actions: '<button data-mutation-action>Stage hunk</button>' },
+    })
+    const viewport = wrapper.get('.diff-viewport').element
+    viewport.scrollTop = 96
+    expect(wrapper.findAllComponents(GcDiffLine)).toHaveLength(mixedHunk.lines.length)
+    expect(mixedHunk.lines.length).toBeGreaterThan(0)
+    expect(wrapper.getComponent(GcVirtualDiff).props('selectionDisabled')).toBe(false)
+    expect(wrapper.findAll('[data-mutation-action]').length).toBeGreaterThan(0)
+    await wrapper.setProps({ loading: true })
+    expect(wrapper.get('.diff-viewport').element).toBe(viewport)
+    expect(viewport.scrollTop).toBe(96)
+    expect(wrapper.text()).toContain('removed')
+    expect(wrapper.get('[data-ui="repo.diff.refreshing"]').text()).toBe(DIFF_COPY.refreshing)
+    expect(wrapper.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="repo.diff"]').attributes('aria-busy')).toBe('true')
+    expect(wrapper.getComponent(GcVirtualDiff).props('selectionDisabled')).toBe(true)
+    expect(wrapper.get('[data-ui="repo.diff.edit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-mutation-action]').exists()).toBe(false)
+    await wrapper.setProps({ loading: false })
+    expect(wrapper.get('.diff-viewport').element).toBe(viewport)
+    expect(wrapper.getComponent(GcVirtualDiff).props('selectionDisabled')).toBe(false)
+    expect(wrapper.get('[data-ui="repo.diff.edit"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.findAll('[data-mutation-action]').length).toBeGreaterThan(0)
+    expect(wrapper.find('[data-ui="repo.diff.refreshing"]').exists()).toBe(false)
+  })
+
+  it('shows the full loader when a new file selection has no retained body', async () => {
+    const wrapper = mount(GcRepositoryDiffPanel, { props })
+    await wrapper.setProps({ loading: true, file: undefined, path: 'another.ts' })
+    expect(wrapper.findComponent(GcVirtualDiff).exists()).toBe(false)
+    expect(wrapper.get('[data-ui="repo.diff.loading"]').text()).toBe(DIFF_COPY.loading)
+    expect(wrapper.find('[data-ui="repo.diff.refreshing"]').exists()).toBe(false)
+    await wrapper.setProps({ loading: false, error: { code: 'diff', message: 'Comparison unavailable' } })
+    expect(wrapper.get('[data-ui="repo.diff.error"]').text()).toContain('Comparison unavailable')
+    expect(wrapper.findComponent(GcVirtualDiff).exists()).toBe(false)
+  })
+
   it('loads preceding source from the inspected worktree and hides only added context on Show less', async () => {
     getDiffContext.mockImplementation(async (_path, request) => ({ status: 'ok', data: Array.from({ length: request.count }, (_, index) => {
       const content = `actual source ${request.oldStart + index}\n`

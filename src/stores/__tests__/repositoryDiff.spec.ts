@@ -36,7 +36,7 @@ beforeEach(() => {
 })
 
 describe('repository diff slice', () => {
-  it.each(['success', 'error', 'rejection'] as const)('ignores stale %s after a newer request resolves first', async (outcome) => {
+  it.each(['success', 'error', 'rejection'] as const)('releases stale %s before admitting the newer request', async (outcome) => {
     const older = deferred()
     const newer = deferred()
     listDiffFiles.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
@@ -47,13 +47,11 @@ describe('repository diff slice', () => {
     const newRequest = store.loadDiff()
     const currentFile = { ...diffFile, newPath: 'current.ts' }
     newer.resolve({ status: 'ok', data: [currentFile] })
-    await newRequest
-    expect(store.diffFiles.length).toBeGreaterThan(0)
-    expect(store.diffFiles).toEqual([currentFile])
+    expect(listDiffFiles).toHaveBeenCalledTimes(1)
     if (outcome === 'success') older.resolve({ status: 'ok', data: [diffFile] })
     else if (outcome === 'error') older.resolve({ status: 'error', error: { code: 'diff', message: 'stale' } })
     else older.reject(new Error('stale transport'))
-    await oldRequest
+    await Promise.all([oldRequest, newRequest])
     expect(listDiffFiles).toHaveBeenCalledTimes(2)
     expect(store.diffFiles.length).toBeGreaterThan(0)
     expect(store.diffFiles).toEqual([currentFile])

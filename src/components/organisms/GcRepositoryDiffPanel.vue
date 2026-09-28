@@ -117,6 +117,9 @@ function onInput(event: Event): void {
         {{ comparison }}
       </span>
       <div class="diff-actions">
+        <span v-if="loading && file !== undefined && !error" role="status" data-ui="repo.diff.refreshing" class="read-only">
+          {{ DIFF_COPY.refreshing }}
+        </span>
         <span
           v-if="editable !== true"
           class="read-only"
@@ -257,7 +260,7 @@ function onInput(event: Event): void {
       </div>
     </section>
     <div
-      v-else-if="loading || error || file === undefined"
+      v-else-if="error || file === undefined"
       class="code-scroll"
     >
       <p
@@ -314,13 +317,14 @@ function onInput(event: Event): void {
             :context-key="diffContextKey"
             :gaps="gaps"
             :selectable="selectable"
-            :selection-disabled="selectionDisabled"
+            :selection-disabled="selectionDisabled || loading || error != null"
             @dependency-interaction="interact"
             @expand-context="context.expand"
             @less-context="context.showLess"
           >
             <template #actions="{ hunk, selection, selectedCount }">
               <slot
+                v-if="!loading && !error"
                 name="actions"
                 :hunk="hunk"
                 :selection="selection"
@@ -339,12 +343,13 @@ function onInput(event: Event): void {
         :context-key="diffContextKey"
         :gaps="gaps"
         :selectable="selectable"
-        :selection-disabled="selectionDisabled"
+        :selection-disabled="selectionDisabled || loading || error != null"
         @expand-context="context.expand"
         @less-context="context.showLess"
       >
         <template #actions="{ hunk, selection, selectedCount }">
           <slot
+            v-if="!loading && !error"
             name="actions"
             :hunk="hunk"
             :selection="selection"

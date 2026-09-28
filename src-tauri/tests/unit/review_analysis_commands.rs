@@ -1951,6 +1951,7 @@ async fn failed_card_read_is_recorded_as_failed() {
     }
 }
 
+const CARD_BUDGET: std::time::Duration = std::time::Duration::from_millis(80);
 const CARD_LINE_LIMIT: usize = 400;
 const TICKET_FILE_COUNT: usize = 1983;
 const MINIMUM_DISTINCT_CARD_BLOBS: usize = 2000;
@@ -2116,6 +2117,58 @@ async fn ipc_card_reads_bound_analysis_loads_and_verifications_with_ticket_sized
         .unwrap();
         let lines: usize = diff.hunks.iter().map(|hunk| hunk.lines.len()).sum();
         assert!(lines > 0 && lines < CARD_LINE_LIMIT);
+        assert_eq!(
+            git_engine::managed_review::managed_review_repository_verification_count(&managed_path)
+                .unwrap(),
+            verification_count,
+            "card reads must never verify the commit pair"
+        );
+    }
+    assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, 1);
+}
+
+#[tokio::test]
+#[ignore = "NGG-939: opt-in card-read timing measurement"]
+async fn measures_ipc_card_read_budget_with_ticket_sized_analysis() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = publish_card_fixture(&fixture, TICKET_FILE_COUNT, "large-review").await;
+    let source = git2::Repository::open(&fixture.worktree).unwrap();
+    let base = source
+        .find_commit(git2::Oid::from_str(&analysis.scope.base_oid).unwrap())
+        .unwrap()
+        .tree()
+        .unwrap();
+    let head = source
+        .find_commit(git2::Oid::from_str(&analysis.scope.head_oid).unwrap())
+        .unwrap()
+        .tree()
+        .unwrap();
+    let blobs: BTreeSet<_> = base.iter().chain(head.iter()).map(|entry| entry.id()).collect();
+    assert!(blobs.len() >= MINIMUM_DISTINCT_CARD_BLOBS);
+    assert_eq!(blobs.len(), base.len() + head.len());
+    let managed_path = fixture.directory.path().join("app").join(MANAGED_FIXTURE_PATH);
+    let verification_count =
+        git_engine::managed_review::managed_review_repository_verification_count(&managed_path)
+            .unwrap();
+    assert!(verification_count > 0);
+    let initial_loads = fixture.store.review_analysis_load_count();
+    for (sequence, index) in [(1, 0), (2, 0), (3, TICKET_FILE_COUNT - 1)] {
+        let started = std::time::Instant::now();
+        let diff = get_review_file_diff_impl(
+            analysis.scope.clone(),
+            analysis.files[index].id.clone(),
+            JobId { query_key: "ipc-card-budget".to_owned(), sequence },
+            &fixture.store,
+            &fixture.provider,
+            &fixture.service,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let elapsed = started.elapsed();
+        let lines: usize = diff.hunks.iter().map(|hunk| hunk.lines.len()).sum();
+        assert!(lines > 0 && lines < CARD_LINE_LIMIT);
+        assert!(elapsed <= CARD_BUDGET, "IPC card read {sequence}: {elapsed:?}");
         assert_eq!(
             git_engine::managed_review::managed_review_repository_verification_count(&managed_path)
                 .unwrap(),

@@ -307,6 +307,7 @@ function onInput(event: Event): void {
         <template #default="{ decorations, interact }">
           <GcVirtualDiff
             :key="path"
+            :file-path="path"
             :decorations="decorations"
             :hunks="file.hunks"
             :mode="mode"
@@ -332,6 +333,7 @@ function onInput(event: Event): void {
       <GcVirtualDiff
         v-else
         :key="path"
+        :file-path="path"
         :hunks="file.hunks"
         :mode="mode"
         :context-key="diffContextKey"

@@ -11,6 +11,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import { DiffRowHeights } from '@/composables/diffRowHeights'
 import { findDiffAnchorIndex, useDiffViewport, visibleDiffRows } from '@/composables/useDiffViewport'
 import { useDiffLineSelection } from '@/composables/useDiffLineSelection'
+import { diffSyntaxLanguage, visibleWordEmphasis } from '@/composables/diffPresentation'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextGap } from '@/constants/diffContext'
@@ -20,7 +21,7 @@ import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorConte
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine, HunkSelection, ReviewAnchor } from '@/types/generated/bindings'
 
-const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; decorations?: DependencyDecorations; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; scrollContainer?: HTMLElement | null; stickyHeader?: HTMLElement | null }>(), { mode: 'unified', bounded: false, scrollContainer: null, stickyHeader: null, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null, activeLine: null })
+const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; decorations?: DependencyDecorations; filePath?: string; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; scrollContainer?: HTMLElement | null; stickyHeader?: HTMLElement | null }>(), { filePath: '', mode: 'unified', bounded: false, scrollContainer: null, stickyHeader: null, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null, activeLine: null })
 const emit = defineEmits<{ dependencyInteraction: [interaction: DependencyTokenInteraction]; expandContext: [id: number, direction: 'up' | 'down']; lessContext: [id: number] }>()
 defineSlots<{
   actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown
@@ -37,6 +38,9 @@ const sizes = shallowRef(new DiffRowHeights(rowCount.value, DIFF_VIEWPORT.rowHei
 const measurementRevision = ref(0)
 let observer: ResizeObserver | null = null
 let rowObserver: ResizeObserver | null = null
+let measurementFrame: number | null = null
+let viewportMeasurementPending = false
+let disposed = false
 let viewportWidth = 0
 let expandedRevealPending = false
 const observed = new Set<Element>()
@@ -48,6 +52,8 @@ const rows = computed(() => {
   )
 })
 const contentHeight = computed(() => { void measurementRevision.value; return sizes.value.offset(rowCount.value) })
+const syntaxLanguage = computed(() => diffSyntaxLanguage(props.filePath))
+const wordEmphasis = computed(() => visibleWordEmphasis(props.filePath === '' ? [] : rows.value))
 const hunkBounds = computed(() => {
   const bounds = new Map<DiffHunk, { bodyStart: number; end: number }>()
   for (const span of spans.value) {
@@ -135,6 +141,31 @@ function measureElements(elements: readonly Element[]): void {
     void nextTick(revealExpandedLine)
   }
 }
+function cancelMeasurements(): void {
+  if (measurementFrame !== null) cancelAnimationFrame(measurementFrame)
+  measurementFrame = null
+  viewportMeasurementPending = false
+}
+function scheduleMeasurements(element: HTMLElement, includeViewport = false): void {
+  if (disposed || viewport.value !== element) return
+  viewportMeasurementPending = viewportMeasurementPending || includeViewport
+  if (measurementFrame !== null) return
+  measurementFrame = requestAnimationFrame(() => {
+    measurementFrame = null
+    const measureViewport = viewportMeasurementPending
+    viewportMeasurementPending = false
+    if (disposed || viewport.value !== element) return
+    if (measureViewport) {
+      if (props.scrollContainer === null && element.clientHeight > 0) height.value = element.clientHeight
+      syncExternalScroll()
+      if (viewportWidth !== element.clientWidth) {
+        viewportWidth = element.clientWidth
+        resetMeasurements()
+      }
+    }
+    measureRows()
+  })
+}
 function measureRows(): void {
   if (viewport.value === null) return
   const elements = [...viewport.value.querySelectorAll('[data-row-index]')]
@@ -157,6 +188,7 @@ watch([contentHeight, preparing, height], () => {
   if (!preparing.value) setScroll(scrollTop.value)
 }, { flush: 'post' })
 watch(viewport, (element) => {
+  cancelMeasurements()
   observer?.disconnect()
   rowObserver?.disconnect()
   observed.clear()
@@ -167,15 +199,8 @@ watch(viewport, (element) => {
   syncExternalScroll()
   viewportWidth = element.clientWidth
   if (typeof ResizeObserver === 'function') {
-    rowObserver = new ResizeObserver(entries => measureElements(entries.map(entry => entry.target)))
-    observer = new ResizeObserver(() => {
-      if (props.scrollContainer === null && element.clientHeight > 0) height.value = element.clientHeight
-      syncExternalScroll()
-      if (viewportWidth !== element.clientWidth) {
-        viewportWidth = element.clientWidth
-        resetMeasurements()
-      }
-    })
+    rowObserver = new ResizeObserver(() => scheduleMeasurements(element))
+    observer = new ResizeObserver(() => scheduleMeasurements(element, true))
     observer.observe(element)
     if (props.scrollContainer !== null) observer.observe(props.scrollContainer)
   }
@@ -190,7 +215,7 @@ watch(() => props.scrollContainer, (container, previous) => {
   if (container !== null) observer?.observe(container)
   syncExternalScroll()
 }, { immediate: true, flush: 'post' })
-onBeforeUnmount(() => { observer?.disconnect(); rowObserver?.disconnect(); observed.clear(); props.scrollContainer?.removeEventListener('scroll', syncExternalScroll) })
+onBeforeUnmount(() => { disposed = true; cancelMeasurements(); observer?.disconnect(); rowObserver?.disconnect(); observed.clear(); props.scrollContainer?.removeEventListener('scroll', syncExternalScroll) })
 function onScroll(event: Event): void { if (props.scrollContainer === null) scrollTop.value = (event.target as HTMLElement).scrollTop }
 function matchesExpandedLine(line: DiffLine | null): boolean {
   const active = props.activeLine
@@ -255,7 +280,7 @@ watch(() => props.activeLine, (line) => {
         <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.line), 'active-line': matchesExpandedLine(row.line) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.line) ? '' : undefined">
           <div class="diff-line-row">
             <GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.line" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" />
-            <GcDiffLine :line="row.line" :decorations="decorations" @dependency-interaction="emit('dependencyInteraction', $event)" class="line-content">
+            <GcDiffLine :line="row.line" :decorations="decorations" :language="syntaxLanguage" :changed="wordEmphasis.get(row.line)" @dependency-interaction="emit('dependencyInteraction', $event)" class="line-content">
               <template #gutter><slot name="line-affordance" :line="row.line" /></template>
             </GcDiffLine>
           </div>
@@ -275,7 +300,7 @@ watch(() => props.activeLine, (line) => {
             <span class="line-number" :aria-label="side.label">{{ side.number }}</span>
             <span class="origin-marker" :aria-label="side.line ? DIFF_COPY.origins[side.line.origin] : undefined">{{ side.line ? DIFF_ORIGINS[side.line.origin].marker : '' }}</span>
             <slot v-if="side.line" name="line-affordance" :line="side.line" />
-            <GcDependencySegments :line="side.line" :decorations="decorations" @dependency-interaction="emit('dependencyInteraction', $event)" />
+            <GcDependencySegments :line="side.line" :decorations="decorations" :language="syntaxLanguage" :changed="side.line === null ? null : wordEmphasis.get(side.line)" @dependency-interaction="emit('dependencyInteraction', $event)" />
           </div>
           <div
             v-if="row.old && row.old !== row.next"

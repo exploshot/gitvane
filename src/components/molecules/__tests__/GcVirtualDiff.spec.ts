@@ -446,6 +446,52 @@ describe('GcVirtualDiff', () => {
     expect(wrapper.find('[data-context-less]').exists()).toBe(false)
   })
 
+  it('coalesces viewport and row deliveries before applying their latest measurements', async () => {
+    const observers = installRowObservers()
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], mode: 'split' } })
+    await nextTick()
+    const rows = wrapper.findAll('[data-split-row]')
+    expect(rows.length).toBeGreaterThan(1)
+    const viewport = wrapper.get('.diff-viewport').element
+    const first = rows[0]!.element
+    const previousTop = rows[1]!.attributes('style')
+    Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 900 })
+    layoutHeight(first, 96)
+    observers.emit(first)
+    observers.emit(viewport)
+    layoutHeight(first, 120)
+    observers.emit(first)
+    expect(observers.frames.size).toBe(1)
+    expect(rows[1]!.attributes('style')).toBe(previousTop)
+    await observers.flush()
+    expect(rows[1]!.attributes('style')).toContain(`top: ${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight + 120}px`)
+    layoutHeight(first, 144)
+    observers.emit(first)
+    expect(observers.frames.size).toBe(1)
+    await observers.flush()
+    expect(rows[1]!.attributes('style')).toContain(`top: ${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight + 144}px`)
+  })
+
+  it('cancels queued measurements and ignores late observer delivery after unmount', async () => {
+    const observers = installRowObservers()
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk] } })
+    await nextTick()
+    const first = wrapper.get('[data-row-index="1"]').element
+    const rowObserver = observers.instances.find(observer => observer.targets.has(first))
+    expect(rowObserver).toBeDefined()
+    const readHeight = vi.fn(() => 120)
+    Object.defineProperty(first, 'offsetHeight', { configurable: true, get: readHeight })
+    observers.emit(first)
+    expect(observers.frames.size).toBe(1)
+    wrapper.unmount()
+    expect(observers.frames.size).toBe(0)
+    expect(observers.cancelFrame).toHaveBeenCalledTimes(1)
+    rowObserver!.callback([{ target: first } as ResizeObserverEntry], rowObserver as unknown as ResizeObserver)
+    await observers.flush()
+    expect(observers.frames.size).toBe(0)
+    expect(readHeight).not.toHaveBeenCalled()
+  })
+
   it('measures wrapped split pairs and moves the following row below the tallest cell', async () => {
     const observers = installRowObservers()
     const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], mode: 'split' } })
@@ -455,7 +501,7 @@ describe('GcVirtualDiff', () => {
     const first = rows[0]!.element
     layoutHeight(first, 120)
     observers.emit(first)
-    await nextTick()
+    await observers.flush()
     expect(rows[1]!.attributes('style')).toContain(`top: ${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight + 120}px`)
     expect(wrapper.get('.diff-content').attributes('style')).toContain(`height: ${(rows.length + DIFF_VIEWPORT.headerRows - 1) * DIFF_VIEWPORT.rowHeight + 120}px`)
     wrapper.unmount()
@@ -473,7 +519,7 @@ describe('GcVirtualDiff', () => {
     const preceding = wrapper.get('[data-row-index="99"]').element
     layoutHeight(preceding, 96)
     observers.emit(preceding)
-    await nextTick()
+    await observers.flush()
     expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100 + 72)
     expect(wrapper.get('[data-row-index="100"]').attributes('style')).toContain(`top: ${viewport.element.scrollTop}px`)
     expect(wrapper.findAllComponents(GcDiffLine).length).toBeLessThan(100)
@@ -487,7 +533,7 @@ describe('GcVirtualDiff', () => {
     vi.spyOn(first, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect)
     layoutHeight(first, 48)
     observers.emit(first)
-    await nextTick()
+    await observers.flush()
     expect(wrapper.get('[data-row-index="2"]').attributes('style')).toContain(`top: ${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight + 48}px`)
   })
 
@@ -545,7 +591,7 @@ describe('GcVirtualDiff', () => {
     const preceding = wrapper.get('[data-row-index="99"]').element
     layoutHeight(preceding, 96)
     observers.emit(preceding)
-    await nextTick()
+    await observers.flush()
     expect(scroller.container.scrollTop).toBe(before + 72)
   })
 
@@ -625,7 +671,7 @@ describe('GcVirtualDiff', () => {
     layoutHeight(header, 72)
     observers.emit(gapElement)
     observers.emit(header)
-    await nextTick()
+    await observers.flush()
 
     const viewport = wrapper.get('.diff-viewport')
     viewport.element.scrollTop = 119
@@ -712,6 +758,15 @@ describe('GcVirtualDiff', () => {
 
 function installRowObservers() {
   const instances: TestObserver[] = []
+  const frames = new Map<number, FrameRequestCallback>()
+  let sequence = 0
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    const id = ++sequence
+    frames.set(id, callback)
+    return id
+  })
+  const cancelFrame = vi.fn((id: number) => { frames.delete(id) })
+  vi.stubGlobal('cancelAnimationFrame', cancelFrame)
   class TestObserver {
     readonly targets = new Set<Element>()
     readonly disconnect = vi.fn(() => this.targets.clear())
@@ -722,6 +777,14 @@ function installRowObservers() {
   vi.stubGlobal('ResizeObserver', TestObserver)
   return {
     instances,
+    frames,
+    cancelFrame,
+    async flush(): Promise<void> {
+      const pending = [...frames.values()]
+      frames.clear()
+      for (const callback of pending) callback(performance.now())
+      await nextTick()
+    },
     emit(target: Element): void {
       const matching = instances.filter(observer => observer.targets.has(target))
       expect(matching.length).toBeGreaterThan(0)

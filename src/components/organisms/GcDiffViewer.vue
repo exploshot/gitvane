@@ -111,10 +111,10 @@ function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
             <p v-else-if="selectedFile.hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.noHunks }}</p>
             <GcDependencyDiffInsights v-else-if="dependencyContext !== null && repoPath !== null" :context="dependencyContext">
               <template #default="{ decorations, interact }">
-                <GcVirtualDiff :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :decorations="decorations" :context-key="diffContextKey" :gaps="gaps" bounded @dependency-interaction="interact" @expand-context="context.expand" @less-context="context.showLess" />
+                <GcVirtualDiff :key="selectedPath ?? ''" :file-path="selectedPath ?? ''" :hunks="selectedFile.hunks" :decorations="decorations" :context-key="diffContextKey" :gaps="gaps" bounded @dependency-interaction="interact" @expand-context="context.expand" @less-context="context.showLess" />
               </template>
             </GcDependencyDiffInsights>
-            <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" :gaps="gaps" :selectable="isWorkingDiffTarget(diffTarget)" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" bounded @expand-context="context.expand" @less-context="context.showLess">
+            <GcVirtualDiff v-else :key="selectedPath ?? ''" :file-path="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" :gaps="gaps" :selectable="isWorkingDiffTarget(diffTarget)" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" bounded @expand-context="context.expand" @less-context="context.showLess">
                 <template #actions="{ selection, selectedCount }">
                   <div v-if="selection !== null && isWorkingDiffTarget(diffTarget)" class="flex gap-gc-8 p-gc-6">
                     <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" @click="store.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">

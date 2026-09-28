@@ -57,6 +57,7 @@ const dependencyContext = computed<DependencyDiffContext>(() => {
       <template #default="{ decorations, interact }">
         <GcVirtualDiff
           :key="path"
+          :file-path="path"
           :hunks="file.hunks"
           :context-key="path"
           :decorations="decorations"
@@ -68,6 +69,7 @@ const dependencyContext = computed<DependencyDiffContext>(() => {
     <GcVirtualDiff
       v-else
       :key="path"
+      :file-path="path"
       :hunks="file.hunks"
       :context-key="path"
       bounded

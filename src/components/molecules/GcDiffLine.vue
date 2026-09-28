@@ -3,8 +3,10 @@ import GcDependencySegments from '@/components/atoms/GcDependencySegments.vue'
 import type { DependencyDecorations, DependencyTokenInteraction } from '@/constants/dependencyInsights'
 import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
 import type { DiffLine } from '@/types/generated/bindings'
+import type { DiffTextRange } from '@/composables/diffPresentation'
+import type { DiffSyntaxLanguage } from '@/constants/diffPresentation'
 
-defineProps<{ line: DiffLine; decorations?: DependencyDecorations }>()
+defineProps<{ line: DiffLine; decorations?: DependencyDecorations; language?: DiffSyntaxLanguage | null; changed?: DiffTextRange | null }>()
 const emit = defineEmits<{ dependencyInteraction: [interaction: DependencyTokenInteraction] }>()
 
 defineSlots<{ gutter?(): unknown }>()
@@ -16,7 +18,7 @@ defineSlots<{ gutter?(): unknown }>()
     <span :aria-label="DIFF_COPY.newLine" data-new-line class="diff-gutter shrink-0 select-none px-gc-6 text-right text-tx3">{{ line.newLineno }}</span>
     <span :aria-label="DIFF_COPY.origins[line.origin]" data-origin-marker class="w-gc-20 shrink-0 select-none whitespace-pre text-center">{{ DIFF_ORIGINS[line.origin].marker }}</span>
     <slot name="gutter" />
-    <GcDependencySegments :line="line" :decorations="decorations" @dependency-interaction="emit('dependencyInteraction', $event)" />
+    <GcDependencySegments :line="line" :decorations="decorations" :language="language" :changed="changed" @dependency-interaction="emit('dependencyInteraction', $event)" />
   </div>
 </template>
 

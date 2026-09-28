@@ -86,6 +86,10 @@ watch(() => [props.viewerKey, props.baseOid, props.headOid, props.diff?.context?
 const paneId = 'gc-review-detail-pane'
 const headerRef = ref<HTMLElement | null>(null)
 const containerRef = ref<HTMLElement | null>(null)
+const bodyRef = ref<HTMLElement | null>(null)
+const fileHeaderRef = ref<InstanceType<typeof GcDiffFileHeader> | null>(null)
+const fileHeaderElement = computed<HTMLElement | null>(() => fileHeaderRef.value?.$el ?? null)
+watch(() => props.viewerKey, () => { bodyRef.value?.scrollTo({ top: 0 }) })
 const opening = ref(false)
 const closing = ref(false)
 const motionVars = ref<Record<string, string>>({})
@@ -302,6 +306,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
       />
       <div
         v-show="!dependencyContent"
+        ref="bodyRef"
         class="review-detail-pane-body"
         :aria-busy="loading"
       >
@@ -360,6 +365,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
           />
           <template v-else>
             <GcDiffFileHeader
+              ref="fileHeaderRef"
               class="review-detail-pane-file-header"
               :file="diff"
             />
@@ -395,7 +401,8 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             </p>
             <GcReviewCommentableDiff
               v-else
-              class="review-detail-pane-diff"
+              :scroll-container="bodyRef"
+              :sticky-header="fileHeaderElement"
               :hunks="diff.hunks"
               embedded-dependency-pane
               :path="diff.newPath ?? diff.oldPath ?? ''"
@@ -471,7 +478,6 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
 .review-detail-pane-icon-button:hover { color: var(--gc-tx); }
 .review-detail-pane-body { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: auto; }
 .review-detail-pane-file-header { position: sticky; top: 0; z-index: 2; border-top: var(--gc-size-1) solid var(--gc-bd); }
-.review-detail-pane-diff { flex: 1; min-height: 0; }
 .review-detail-pane-busy { display: grid; gap: var(--gc-size-10); padding: var(--gc-size-8); }
 .review-detail-pane-busy p { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .review-detail-pane-note {

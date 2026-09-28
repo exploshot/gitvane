@@ -311,7 +311,7 @@ function publishedResolved(line: DiffLine): boolean {
 </template>
 
 <style scoped>
-.review-commentable-diff-shell { display: grid; min-height: 0; gap: var(--gc-size-6); }
+.review-commentable-diff-shell { display: grid; flex: none; min-height: 0; gap: var(--gc-size-6); }
 .review-scoped-diff-notice {
   display: flex;
   flex-wrap: wrap;

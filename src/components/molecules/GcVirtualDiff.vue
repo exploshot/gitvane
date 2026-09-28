@@ -20,7 +20,7 @@ import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorConte
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine, HunkSelection, ReviewAnchor } from '@/types/generated/bindings'
 
-const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; decorations?: DependencyDecorations; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null }>(), { mode: 'unified', bounded: false, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null, activeLine: null })
+const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; decorations?: DependencyDecorations; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null; scrollContainer?: HTMLElement | null; stickyHeader?: HTMLElement | null }>(), { mode: 'unified', bounded: false, scrollContainer: null, stickyHeader: null, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null, activeLine: null })
 const emit = defineEmits<{ dependencyInteraction: [interaction: DependencyTokenInteraction]; expandContext: [id: number, direction: 'up' | 'down']; lessContext: [id: number] }>()
 defineSlots<{
   actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown
@@ -63,15 +63,34 @@ const pinnedHeader = computed<string | null>(() => {
   return pinned
 })
 function rowTop(index: number): string { return `${sizes.value.offset(index)}px` }
+function clampScroll(top: number): number { return Math.max(0, Math.min(top, Math.max(0, contentHeight.value - height.value))) }
+function stickyInset(): number { return props.stickyHeader?.offsetHeight ?? 0 }
+function externalScrollTop(container: HTMLElement, element: HTMLElement): number {
+  return stickyInset() + container.getBoundingClientRect().top - element.getBoundingClientRect().top
+}
+function syncExternalScroll(): void {
+  const container = props.scrollContainer
+  if (container === null || viewport.value === null) return
+  height.value = Math.max(DIFF_VIEWPORT.rowHeight, container.clientHeight - stickyInset())
+  scrollTop.value = clampScroll(externalScrollTop(container, viewport.value))
+}
+function setExternalScroll(container: HTMLElement, top: number): void {
+  if (viewport.value === null) return
+  const current = externalScrollTop(container, viewport.value)
+  if (Math.abs(clampScroll(current) - top) < 1) return
+  container.scrollTop += top - current
+}
 function setScroll(top: number): void {
-  scrollTop.value = Math.max(0, Math.min(top, Math.max(0, contentHeight.value - height.value)))
+  scrollTop.value = clampScroll(top)
   const nextTop = scrollTop.value
+  if (props.scrollContainer !== null) { setExternalScroll(props.scrollContainer, nextTop); return }
   if (viewport.value !== null) viewport.value.scrollTop = nextTop
   void nextTick(() => {
     if (scrollTop.value === nextTop && viewport.value !== null) viewport.value.scrollTop = nextTop
   })
 }
 function withAnchor(update: () => void): void {
+  syncExternalScroll()
   const index = sizes.value.indexAt(scrollTop.value)
   const remainder = scrollTop.value - sizes.value.offset(index)
   update()
@@ -82,6 +101,7 @@ function resetMeasurements(): void {
   void nextTick(measureRows)
 }
 function measureElements(elements: readonly Element[]): void {
+  syncExternalScroll()
   const anchorIndex = sizes.value.indexAt(scrollTop.value)
   const anchorRemainder = scrollTop.value - sizes.value.offset(anchorIndex)
   let changed = false
@@ -89,7 +109,7 @@ function measureElements(elements: readonly Element[]): void {
     if (!observed.has(element) || !viewport.value?.contains(element)) continue
     const index = Number(element.getAttribute('data-row-index'))
     const units = (element.hasAttribute('data-diff-hunk') || element.hasAttribute('data-context-gap')) ? DIFF_VIEWPORT.headerRows : 1
-    changed = sizes.value.measure(index, element.getBoundingClientRect().height, units) || changed
+    changed = sizes.value.measure(index, (element as HTMLElement).offsetHeight, units) || changed
   }
   if (!changed) return
   setScroll(sizes.value.offset(anchorIndex) + anchorRemainder)
@@ -113,10 +133,11 @@ function measureRows(): void {
 }
 watch(spans, resetMeasurements)
 watch([() => props.contextKey, () => props.mode], () => {
-  setScroll(0)
+  if (props.scrollContainer === null) setScroll(0)
   if (viewport.value !== null) viewport.value.scrollLeft = 0
 })
 watch([contentHeight, preparing, height], () => {
+  syncExternalScroll()
   if (!preparing.value) setScroll(scrollTop.value)
 }, { flush: 'post' })
 watch(viewport, (element) => {
@@ -126,25 +147,33 @@ watch(viewport, (element) => {
   observer = null
   rowObserver = null
   if (element === null) return
-  if (element.clientHeight > 0) height.value = element.clientHeight
+  if (props.scrollContainer === null && element.clientHeight > 0) height.value = element.clientHeight
+  syncExternalScroll()
   viewportWidth = element.clientWidth
   if (typeof ResizeObserver === 'function') {
     rowObserver = new ResizeObserver(entries => measureElements(entries.map(entry => entry.target)))
     observer = new ResizeObserver(() => {
-      if (element.clientHeight > 0) height.value = element.clientHeight
+      if (props.scrollContainer === null && element.clientHeight > 0) height.value = element.clientHeight
+      syncExternalScroll()
       if (viewportWidth !== element.clientWidth) {
         viewportWidth = element.clientWidth
         resetMeasurements()
       }
     })
     observer.observe(element)
+    if (props.scrollContainer !== null) observer.observe(props.scrollContainer)
   }
   measureRows()
   void nextTick(revealAnchor)
 }, { flush: 'post' })
 watch(rows, measureRows, { flush: 'post' })
-onBeforeUnmount(() => { observer?.disconnect(); rowObserver?.disconnect(); observed.clear() })
-function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLElement).scrollTop }
+watch(() => props.scrollContainer, (container, previous) => {
+  previous?.removeEventListener('scroll', syncExternalScroll)
+  container?.addEventListener('scroll', syncExternalScroll, { passive: true })
+  syncExternalScroll()
+}, { immediate: true, flush: 'post' })
+onBeforeUnmount(() => { observer?.disconnect(); rowObserver?.disconnect(); observed.clear(); props.scrollContainer?.removeEventListener('scroll', syncExternalScroll) })
+function onScroll(event: Event): void { if (props.scrollContainer === null) scrollTop.value = (event.target as HTMLElement).scrollTop }
 function matchesExpandedLine(line: DiffLine | null): boolean {
   const active = props.activeLine
   if (active === null || line === null) return false
@@ -154,6 +183,7 @@ function matchesExpandedLine(line: DiffLine | null): boolean {
 function revealExpandedLine(): void {
   const element = viewport.value?.querySelector('[data-expanded-line]') as HTMLElement | null
   if (element === null || viewport.value === null) return
+  syncExternalScroll()
   const viewportBottom = scrollTop.value + height.value
   const elementBottom = element.offsetTop + element.offsetHeight
   if (element.offsetTop < scrollTop.value || elementBottom > viewportBottom) {
@@ -170,7 +200,7 @@ function revealAnchor(): void {
   const anchor = props.selectedAnchor
   if (anchor === null) return
   const index = findDiffAnchorIndex(spans.value, anchor)
-  if (index !== null) setScroll(sizes.value.offset(index))
+  if (index !== null) setScroll(sizes.value.offset(index) - DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight)
 }
 watch([spans, () => props.selectedAnchor], () => { void nextTick(revealAnchor) }, { flush: 'post', immediate: true })
 watch(() => props.activeLine, (line) => {
@@ -180,7 +210,7 @@ watch(() => props.activeLine, (line) => {
 </script>
 
 <template>
-  <div ref="viewport" class="diff-viewport" :class="{ bounded }" role="region" :aria-label="DIFF_VIEWPORT_COPY.region" :aria-busy="preparing" tabindex="0"
+  <div ref="viewport" class="diff-viewport" :class="{ bounded, external: scrollContainer !== null }" role="region" :aria-label="DIFF_VIEWPORT_COPY.region" :aria-busy="preparing" tabindex="0"
     :style="{ '--diff-row-height': `${DIFF_VIEWPORT.rowHeight}px`, '--diff-header-height': `${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight}px`, '--diff-initial-height': `${DIFF_VIEWPORT.initialHeight}px`, ...(bounded ? { height: `${Math.min(DIFF_VIEWPORT.initialHeight, preparing ? DIFF_VIEWPORT.initialHeight : contentHeight)}px` } : {}) }"
     @scroll="onScroll">
     <p v-if="preparing" role="status" class="diff-preparing p-gc-12 text-tx3" :style="{ top: `${scrollTop}px` }">{{ DIFF_VIEWPORT_COPY.preparing }}</p>
@@ -251,6 +281,7 @@ watch(() => props.activeLine, (line) => {
 .diff-preparing { position: absolute; left: 0; z-index: 3; background: var(--gc-bg); }
 .diff-sticky { position: absolute; left: 0; width: 100%; z-index: 2; pointer-events: none; height: var(--diff-header-height); padding: 0 var(--gc-size-12); background-color: var(--gc-panel); background-image: linear-gradient(var(--gc-diff-hunk-bg), var(--gc-diff-hunk-bg)); color: var(--gc-diff-hunk); font: var(--gc-size-12)/var(--diff-header-height) var(--gc-font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .bounded { max-height: var(--diff-initial-height); }
+.external { height: auto; flex: none; overflow-x: auto; overflow-y: hidden; }
 .diff-content { position: relative; width: 100%; min-width: 0; }
 .hunk-header, .context-gap, .diff-line, .split-row { position: absolute; left: 0; width: 100%; min-width: 0; }
 .hunk-header, .context-gap { min-height: var(--diff-header-height); display: flex; align-items: center; gap: var(--gc-size-12); background: var(--gc-diff-hunk-bg); color: var(--gc-diff-hunk); padding: 0 var(--gc-size-12); }

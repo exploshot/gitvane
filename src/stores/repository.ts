@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { markRaw } from 'vue'
+import { markRaw, toRaw } from 'vue'
 
 import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
@@ -543,7 +543,7 @@ export const useRepositoryStore = defineStore('repository', {
     discardTab(tabId: TabId): void {
       delete this.tabStates[tabId]
       delete this.tabHandles[tabId]
-      refreshEntries(this).delete(tabId)
+      refreshEntries(toRaw(this)).delete(tabId)
       if (this.activeTabId !== tabId) return
       this.activeTabId = null
       this.activeTabEpoch += 1
@@ -653,7 +653,7 @@ export const useRepositoryStore = defineStore('repository', {
       if (repoPath === null || tab.state.loadState !== 'ready' || tab.state.branchCheckoutPending
         || tab.state.worktreeMutationPending
         || Object.values(tab.state.stagingPending).some(Boolean)) return false
-      const entries = refreshEntries(this)
+      const entries = refreshEntries(toRaw(this))
       const entryKey = scope ?? UNATTACHED_TAB_KEY
       const pending = entries.get(entryKey)
       if (pending?.repoPath === repoPath && pending.loadGeneration === loadGeneration

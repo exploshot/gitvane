@@ -244,7 +244,7 @@ describe('GcVirtualDiff', () => {
       contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64),
     } })
     await nextTick()
-    expect(wrapper.get('.diff-viewport').element.scrollTop).toBe((30 - 1 + DIFF_VIEWPORT.headerRows) * DIFF_VIEWPORT.rowHeight)
+    expect(wrapper.get('.diff-viewport').element.scrollTop).toBe((30 - 1) * DIFF_VIEWPORT.rowHeight)
     expect(reads).toBeGreaterThan(0)
     expect(reads).toBeLessThan(lines.length / 2)
   })
@@ -435,7 +435,7 @@ describe('GcVirtualDiff', () => {
     const rows = wrapper.findAll('[data-split-row]')
     expect(rows.length).toBeGreaterThan(1)
     const first = rows[0]!.element
-    vi.spyOn(first, 'getBoundingClientRect').mockReturnValue({ height: 120 } as DOMRect)
+    layoutHeight(first, 120)
     observers.emit(first)
     await nextTick()
     expect(rows[1]!.attributes('style')).toContain(`top: ${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight + 120}px`)
@@ -453,12 +453,66 @@ describe('GcVirtualDiff', () => {
     viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * 100
     await viewport.trigger('scroll')
     const preceding = wrapper.get('[data-row-index="99"]').element
-    vi.spyOn(preceding, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect)
+    layoutHeight(preceding, 96)
     observers.emit(preceding)
     await nextTick()
     expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100 + 72)
     expect(wrapper.get('[data-row-index="100"]').attributes('style')).toContain(`top: ${viewport.element.scrollTop}px`)
     expect(wrapper.findAllComponents(GcDiffLine).length).toBeLessThan(100)
+  })
+
+  it('measures the unzoomed layout height of a row inside a zoomed canvas', async () => {
+    const observers = installRowObservers()
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk] } })
+    await nextTick()
+    const first = wrapper.get('[data-row-index="1"]').element
+    vi.spyOn(first, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect)
+    layoutHeight(first, 48)
+    observers.emit(first)
+    await nextTick()
+    expect(wrapper.get('[data-row-index="2"]').attributes('style')).toContain(`top: ${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight + 48}px`)
+  })
+
+  it('renders the rows under the visible window of an external scroll container', async () => {
+    const scroller = externalScroller()
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [largeHunk()], scrollContainer: scroller.container, stickyHeader: scroller.header } })
+    await nextTick()
+    scroller.follow(wrapper.get('.diff-viewport').element)
+    expect(wrapper.get('.diff-viewport').classes()).toContain('external')
+    scroller.scrollTo(DIFF_VIEWPORT.rowHeight * 100)
+    await nextTick()
+    const indices = wrapper.findAll('[data-row-index]').map(row => Number(row.attributes('data-row-index')))
+    expect(indices.length).toBeGreaterThan(0)
+    expect(Math.min(...indices)).toBeGreaterThan(0)
+    expect(indices).toContain(100)
+  })
+
+  it('keeps an external scroll container still while the diff sits below its visible top', async () => {
+    const scroller = externalScroller()
+    const hunk = largeHunk()
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [hunk], contextKey: 'first', scrollContainer: scroller.container, stickyHeader: scroller.header } })
+    await nextTick()
+    scroller.follow(wrapper.get('.diff-viewport').element)
+    scroller.container.scrollTop = 0
+    await wrapper.setProps({ hunks: [{ ...hunk, lines: hunk.lines.slice(1) }], contextKey: 'second' })
+    await nextTick()
+    expect(scroller.container.scrollTop).toBe(0)
+  })
+
+  it('anchors an external scroll container when a line above the visible window grows', async () => {
+    const observers = installRowObservers()
+    const scroller = externalScroller()
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [largeHunk()], scrollContainer: scroller.container, stickyHeader: scroller.header } })
+    await nextTick()
+    scroller.follow(wrapper.get('.diff-viewport').element)
+    scroller.scrollTo(DIFF_VIEWPORT.rowHeight * 100)
+    await nextTick()
+    const before = scroller.container.scrollTop
+    const preceding = wrapper.get('[data-row-index="99"]').element
+    layoutHeight(preceding, 96)
+    observers.emit(preceding)
+    await nextTick()
+    expect(scroller.container.scrollTop).toBe(before + 72)
   })
 
   it('pins nothing until the hunk header scrolls above the viewport top, then pins exactly one header', async () => {
@@ -534,6 +588,30 @@ function installRowObservers() {
       const matching = instances.filter(observer => observer.targets.has(target))
       expect(matching.length).toBeGreaterThan(0)
       for (const observer of matching) observer.callback([{ target } as ResizeObserverEntry], observer as unknown as ResizeObserver)
+    },
+  }
+}
+
+function layoutHeight(element: Element, height: number): void {
+  Object.defineProperty(element, 'offsetHeight', { configurable: true, value: height })
+}
+
+function externalScroller() {
+  const contextHeight = 200
+  const container = document.createElement('div')
+  const header = document.createElement('div')
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 480 })
+  layoutHeight(header, 48)
+  return {
+    container,
+    header,
+    follow(viewport: Element): void {
+      vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+      vi.spyOn(viewport, 'getBoundingClientRect').mockImplementation(() => ({ top: contextHeight - container.scrollTop }) as DOMRect)
+    },
+    scrollTo(local: number): void {
+      container.scrollTop = local + contextHeight - 48
+      container.dispatchEvent(new Event('scroll'))
     },
   }
 }

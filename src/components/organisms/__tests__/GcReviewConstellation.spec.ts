@@ -909,7 +909,7 @@ describe('GcReviewConstellation', () => {
     }
   })
 
-  it('lets the expanded diff consume the wheel before the canvas pans', async () => {
+  it('scrolls the expanded diff under the wheel and never pans the canvas from inside a card', async () => {
     const wrapper = mount(GcReviewConstellation, {
       props: { analysis: analysis(), density: '10x', fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } } },
     })
@@ -928,7 +928,29 @@ describe('GcReviewConstellation', () => {
     viewport.dispatchEvent(overflowing)
     await nextTick()
     expect(overflowing.defaultPrevented).toBe(true)
-    expect(stageTransform(wrapper)).not.toBe(resting)
+    expect(stageTransform(wrapper)).toBe(resting)
+  })
+
+  it('scrolls the card preview under the wheel instead of panning the canvas', async () => {
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: analysis(), density: '10x', fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } } },
+    })
+    await nextTick()
+    const preview = card(wrapper, 'guide').get('.review-canvas-preview').element as HTMLElement
+    Object.defineProperty(preview, 'scrollHeight', { value: DIFF_SCROLL_HEIGHT_PX, configurable: true })
+    Object.defineProperty(preview, 'clientHeight', { value: DIFF_CLIENT_HEIGHT_PX, configurable: true })
+    const line = preview.querySelector('.diff-line') ?? preview
+    const resting = stageTransform(wrapper)
+    const consumed = wheelEvent(WHEEL_DELTA_PX, false)
+    line.dispatchEvent(consumed)
+    await nextTick()
+    expect(consumed.defaultPrevented).toBe(false)
+    expect(stageTransform(wrapper)).toBe(resting)
+    const atTop = wheelEvent(-WHEEL_DELTA_PX, false)
+    line.dispatchEvent(atTop)
+    await nextTick()
+    expect(atTop.defaultPrevented).toBe(true)
+    expect(stageTransform(wrapper)).toBe(resting)
   })
 
   it('keeps a manual canvas position when an unrelated diff arrives', async () => {

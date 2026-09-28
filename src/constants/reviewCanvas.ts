@@ -42,7 +42,9 @@ export const REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX = 640
 export const REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX = 480
 export const REVIEW_CARD_LONG_DIFF_LINE_THRESHOLD = 15
 
-export const REVIEW_CANVAS_SCROLLABLE_SELECTOR = '.diff-viewport'
+export const REVIEW_CANVAS_SCROLLABLE_SELECTOR = '.diff-viewport, .review-canvas-preview, .review-canvas-expanded'
+
+export const REVIEW_CANVAS_CARD_SELECTOR = '.review-canvas-card'
 
 export const REVIEW_CANVAS_PAN_BLOCKED_SELECTOR = [
   'a[href]',

@@ -3,6 +3,7 @@ import type { ComputedRef, Ref } from 'vue'
 
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import {
+  REVIEW_CANVAS_CARD_SELECTOR,
   REVIEW_CANVAS_CENTER_MOTION_MS,
   REVIEW_CANVAS_DRAG_THRESHOLD_PX,
   REVIEW_CANVAS_FIT_PADDING_PX,
@@ -67,14 +68,30 @@ function clampAxis(value: number, scaledContentSize: number, viewportSize: numbe
   return Math.min(0, Math.max(viewportSize - scaledContentSize, value))
 }
 
-function scrollableAncestor(target: EventTarget | null): HTMLElement | null {
+function enclosingCard(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof Element)) return null
-  return target.closest<HTMLElement>(REVIEW_CANVAS_SCROLLABLE_SELECTOR)
+  return target.closest<HTMLElement>(REVIEW_CANVAS_CARD_SELECTOR)
 }
 
-function wheelConsumedByScrollable(element: HTMLElement, deltaY: number): boolean {
-  if (deltaY < 0) return element.scrollTop > 0
-  if (deltaY > 0) return element.scrollTop + element.clientHeight < element.scrollHeight
+function axisConsumesWheel(offset: number, extent: number, total: number, delta: number): boolean {
+  if (delta < 0) return offset > 0
+  if (delta > 0) return offset + extent < total
+  return false
+}
+
+function wheelConsumedByScrollable(element: HTMLElement, event: WheelEvent): boolean {
+  return axisConsumesWheel(element.scrollTop, element.clientHeight, element.scrollHeight, event.deltaY)
+    || axisConsumesWheel(element.scrollLeft, element.clientWidth, element.scrollWidth, event.deltaX)
+}
+
+function wheelScrollsInsideCard(event: WheelEvent, card: HTMLElement): boolean {
+  let element = event.target instanceof Element ? event.target : null
+  while (element !== null && card.contains(element)) {
+    const scrollable = element.closest<HTMLElement>(REVIEW_CANVAS_SCROLLABLE_SELECTOR)
+    if (scrollable === null || !card.contains(scrollable)) return false
+    if (wheelConsumedByScrollable(scrollable, event)) return true
+    element = scrollable.parentElement
+  }
   return false
 }
 
@@ -275,9 +292,10 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
       zoomAt(factor, event.clientX, event.clientY)
       return
     }
-    const scrollable = scrollableAncestor(event.target)
-    if (scrollable !== null && wheelConsumedByScrollable(scrollable, event.deltaY)) return
+    const card = enclosingCard(event.target)
+    if (card !== null && wheelScrollsInsideCard(event, card)) return
     event.preventDefault()
+    if (card !== null) return
     const delta = wheelDelta(event)
     panBy(-delta.x, -delta.y)
   }

@@ -49,12 +49,13 @@ defineExpose({ show, close })
   <div data-ui="global-search">
     <button
       type="button" data-ui="global-search.trigger"
-      class="flex h-gc-34 w-gc-300 items-center gap-gc-9 rounded-gc-9 border border-bd bg-panel px-gc-12 text-tx3 hover:bg-elev"
+      :aria-label="GLOBAL_SEARCH_COPY.title" :title="SHELL_COPY.search"
+      class="flex h-gc-32 w-gc-32 items-center justify-center gap-gc-8 rounded-gc-7 border border-bd bg-panel text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac xl:w-gc-260 xl:justify-start xl:px-gc-10"
       @click="show"
     >
       <GcIcon name="search" size="control" />
-      <span class="text-gc-12_5">{{ SHELL_COPY.search }}</span>
-      <kbd class="ml-auto font-mono text-gc-11">{{ SHELL_COPY.shortcut }}</kbd>
+      <span class="hidden min-w-0 truncate text-gc-12_5 xl:inline">{{ SHELL_COPY.search }}</span>
+      <kbd aria-hidden="true" class="ml-auto hidden shrink-0 font-mono text-gc-11 xl:inline">{{ SHELL_COPY.shortcut }}</kbd>
     </button>
     <GcModal :open="open" :title="GLOBAL_SEARCH_COPY.title" @close="close">
       <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8" @keydown="onListKeydown">

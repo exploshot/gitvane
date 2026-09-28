@@ -22,7 +22,13 @@ onBeforeUnmount(clear)
   <div class="pointer-events-auto flex items-start gap-gc-8 rounded-gc-6 border bg-panel p-gc-12 shadow-lg" :class="toast.kind === 'error' ? 'border-red' : toast.kind === 'warning' ? 'border-amber' : 'border-green'"
     :role="toast.kind === 'error' ? 'alert' : 'status'" aria-atomic="true" :data-toast-kind="toast.kind"
     @mouseenter="hovered = true" @mouseleave="hovered = false" @focusin="focused = true" @focusout="blur">
-    <span class="min-w-0 flex-1 break-words text-gc-13 text-tx">{{ toast.message }}</span>
+    <div class="min-w-0 flex-1 break-words text-gc-13 text-tx">
+      <p>{{ toast.message }}</p>
+      <details v-if="toast.details" class="mt-gc-8 text-tx2">
+        <summary class="cursor-pointer">{{ TOAST_COPY.details }}</summary>
+        <p class="mt-gc-8 whitespace-pre-wrap">{{ toast.details }}</p>
+      </details>
+    </div>
     <button v-if="toast.action" type="button" class="shrink-0 text-ac underline" :disabled="toast.busy" @click="store.act(toast.id)">{{ toast.action.label }}</button>
     <button type="button" class="shrink-0 text-tx3" :aria-label="TOAST_COPY.dismiss" @click="store.dismiss(toast.id)"><GcIcon name="x" aria-hidden="true" /></button>
   </div>

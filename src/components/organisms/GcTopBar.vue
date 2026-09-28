@@ -36,19 +36,18 @@ function reopenCloneOnRemoteTab(): void {
 </script>
 
 <template>
-  <header data-tauri-drag-region class="flex h-full items-center gap-[var(--gc-shell-topbar-gap)] border-b border-bd bg-topbar px-[var(--gc-shell-topbar-padding-x)]">
-    <span class="text-gc-15 font-bold">{{ SHELL_COPY.brand }}</span>
+  <header data-tauri-drag-region class="flex h-full min-w-0 items-center gap-[var(--gc-shell-topbar-gap)] bg-topbar px-[var(--gc-shell-topbar-padding-x)]">
     <GcNavigationHistory />
     <GcWorkspaceTabs />
     <div data-tauri-drag-region :class="TOPBAR_DRAG_REGION_CLASSES" />
-    <GcGlobalSearch class="hidden lg:flex" />
+    <GcGlobalSearch class="shrink-0" />
     <span v-if="error" role="alert" class="text-gc-12 text-red">{{ error }}</span>
-    <div role="group" :aria-label="SHELL_COPY.openRepositoryGroup" data-ui="repo-source.group" class="inline-flex h-gc-36 divide-x divide-bd overflow-hidden rounded-gc-9 border border-bd">
-      <GcButton ref="openButton" data-ui="repo-source.open" class="!h-full !rounded-none !border-0" :disabled="opening" @click="() => openRepository()">
+    <div role="group" :aria-label="SHELL_COPY.openRepositoryGroup" data-ui="repo-source.group" class="inline-flex h-gc-32 shrink-0 divide-x divide-bd overflow-hidden rounded-gc-7 border border-bd bg-elev">
+      <GcButton ref="openButton" data-ui="repo-source.open" class="!h-full !rounded-none !border-0 !px-gc-12 !font-medium !text-tx hover:bg-elev2" :disabled="opening" @click="() => openRepository()">
         <GcIcon name="folder" size="control" />
         {{ SHELL_COPY.open }}
       </GcButton>
-      <GcMenuButton :label="SHELL_COPY.repositorySourceMenu" trigger-class="!h-full !rounded-none !border-0 px-gc-10" panel-class="min-w-gc-258">
+      <GcMenuButton :label="SHELL_COPY.repositorySourceMenu" trigger-class="!h-full !w-gc-30 !rounded-none !border-0 !px-0 text-tx2 hover:bg-elev2" panel-class="min-w-gc-258">
         <GcIcon name="chevron" size="tiny" />
         <template #panel>
           <div class="flex flex-col gap-gc-2" role="none">

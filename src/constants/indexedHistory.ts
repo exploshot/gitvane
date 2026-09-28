@@ -12,6 +12,7 @@ export const INDEX_COPY = {
   rangeUnavailable: 'History range unavailable',
   invalidStatus: 'Invalid history index status',
   indexUnavailable: 'History index unavailable',
+  historyLoadFailed: 'Couldn’t load commit history. Try loading it again.',
   indexed: 'unique commits indexed',
   indexing: 'Indexing…',
   indexingDetail: 'Counts commits across the current history’s branches and tags, counting each commit once. You can keep browsing.',

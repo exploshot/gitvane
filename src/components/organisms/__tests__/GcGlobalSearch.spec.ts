@@ -85,6 +85,20 @@ describe('GcGlobalSearch', () => {
     expect(wrapper.classes()).toEqual(expect.arrayContaining(['hidden', 'lg:flex']))
   })
 
+  it('keeps an accessible icon trigger that opens and focuses search when its visible label is hidden', async () => {
+    const wrapper = mountSearch()
+    const trigger = wrapper.get('[data-ui="global-search.trigger"]')
+    expect(trigger.attributes('aria-label')).toBe(GLOBAL_SEARCH_COPY.title)
+    expect(trigger.classes()).not.toContain('hidden')
+    expect(trigger.get('span').classes()).toContain('hidden')
+    await trigger.trigger('click')
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="global-search.input"]').element)
+    await wrapper.get('[data-ui="global-search.body"]').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
+  })
+
   it('opens and focuses the query input on Cmd+K from anywhere', async () => {
     const wrapper = mountSearch()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))

@@ -19,8 +19,8 @@ withDefaults(defineProps<{ edgeToEdge?: boolean }>(), { edgeToEdge: false })
 
 <style scoped>
 .app-shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-.shell-titlebar { height: var(--gc-shell-topbar-height); flex: none; background: var(--gc-topbar); }
-.shell-titlebar.shell-macos { padding-left: var(--gc-shell-rail-width); }
+.shell-titlebar { height: var(--gc-shell-topbar-height); flex: none; border-bottom: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-topbar); }
+.shell-titlebar.shell-macos { padding-left: var(--gc-shell-native-controls-inset); }
 .shell-layout { display: flex; flex: 1; min-height: 0; }
 .shell-rail { flex: none; }
 .shell-stage { flex: 1; min-width: 0; min-height: 0; overflow: hidden; padding: var(--gc-island-gap); }

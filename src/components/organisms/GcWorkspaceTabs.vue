@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -14,17 +14,13 @@ import {
   NEW_TAB_ICON,
   NO_TAB_INDEX,
   PREVIOUS_TAB_OFFSET,
-  TAB_MOVE_INDEX_OFFSET,
   WORKSPACE_TABS_LAYOUT_CLASSES,
   WORKSPACE_TAB_COPY,
-  WORKSPACE_TAB_DROP_INDICATOR_CLASSES,
   WORKSPACE_TAB_ERROR_CLASSES,
-  WORKSPACE_TAB_FIRST_INDEX,
-  WORKSPACE_TAB_SEPARATOR_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useShellStore } from '@/stores/shell'
-import type { TabId, WorkspaceTab } from '@/stores/workspace'
+import type { TabId } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const DASHBOARD_MEMBER_ID = 'dashboard'
@@ -41,11 +37,8 @@ const dashboardRef = ref<HTMLButtonElement | null>(null)
 const stripRef = ref<HTMLDivElement | null>(null)
 const tabRefs = new Map<TabId, InstanceType<typeof GcWorkspaceTab>>()
 
-const orderedTabs = computed<WorkspaceTab[]>(() => {
-  if (!drag.dragActive.value) return tabs.value
-  const byId = drag.order.value.map((id) => workspace.tabFor(id))
-  return byId.filter((tab): tab is WorkspaceTab => tab !== null && tab !== undefined)
-})
+let activePointerId: number | null = null
+let suppressPointerClick = false
 
 function setTabRef(tabId: TabId, instance: Element | ComponentPublicInstance | null): void {
   if (instance === null) {
@@ -89,6 +82,7 @@ function focusSuccessorAfterClose(closedIndex: number): void {
 }
 
 function closeTab(tabId: TabId): void {
+  cancelDrag()
   const closedIndex = tabs.value.findIndex((tab) => tab.id === tabId)
   navigation.closeTab(tabId)
   void nextTick(() => focusSuccessorAfterClose(closedIndex))
@@ -108,43 +102,73 @@ function tabRects(): TabDragRect[] {
 }
 
 function onWindowPointerMove(event: PointerEvent): void {
+  if (event.pointerId !== activePointerId) return
   drag.move(event.clientX, event.clientY)
+  if (drag.dragActive.value) {
+    event.preventDefault()
+    suppressPointerClick = true
+  }
 }
 
 function detachWindowDragListeners(): void {
   window.removeEventListener('pointermove', onWindowPointerMove)
   window.removeEventListener('pointerup', onWindowPointerUp)
-  window.removeEventListener('pointercancel', onWindowPointerUp)
+  window.removeEventListener('pointercancel', onWindowPointerCancel)
+  window.removeEventListener('blur', cancelDrag)
+  window.removeEventListener('resize', cancelDrag)
+  window.removeEventListener('keydown', onWindowKeydown)
+  activePointerId = null
 }
 
-function onWindowPointerUp(): void {
+function onWindowPointerUp(event: PointerEvent): void {
+  if (event.pointerId !== activePointerId) return
   const result = drag.end()
   detachWindowDragListeners()
   if (result !== null) workspace.moveTab(result.id, result.toIndex)
 }
 
-function onTabDragStart(tabId: TabId, event: PointerEvent): void {
-  drag.begin(tabId, event.clientX, event.clientY, tabRects(), tabs.value.map((tab) => tab.id))
-  window.addEventListener('pointermove', onWindowPointerMove)
-  window.addEventListener('pointerup', onWindowPointerUp)
-  window.addEventListener('pointercancel', onWindowPointerUp)
+function cancelDrag(): void {
+  drag.cancel()
+  detachWindowDragListeners()
 }
 
-onBeforeUnmount(detachWindowDragListeners)
+function onWindowPointerCancel(event: PointerEvent): void {
+  if (event.pointerId === activePointerId) cancelDrag()
+}
+
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  cancelDrag()
+}
+
+function onClickCapture(event: MouseEvent): void {
+  if (!suppressPointerClick || event.detail === 0) return
+  suppressPointerClick = false
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function onTabDragStart(tabId: TabId, event: PointerEvent): void {
+  if (activePointerId !== null) return
+  activePointerId = event.pointerId
+  drag.begin(tabId, event.clientX, event.clientY, tabRects(), tabs.value.map((tab) => tab.id))
+  window.addEventListener('pointermove', onWindowPointerMove, { passive: false })
+  window.addEventListener('pointerup', onWindowPointerUp)
+  window.addEventListener('pointercancel', onWindowPointerCancel)
+  window.addEventListener('blur', cancelDrag)
+  window.addEventListener('resize', cancelDrag)
+  window.addEventListener('keydown', onWindowKeydown)
+}
+
+onBeforeUnmount(cancelDrag)
 
 function moveTabByDelta(tabId: TabId, delta: number): void {
+  cancelDrag()
   const fromIndex = tabs.value.findIndex((tab) => tab.id === tabId)
   if (fromIndex === NO_TAB_INDEX) return
   const moved = workspace.moveTab(tabId, fromIndex + delta)
   if (moved) void nextTick(() => focusTab(tabId))
-}
-
-function showSeparatorBefore(index: number): boolean {
-  if (index === WORKSPACE_TAB_FIRST_INDEX || drag.dragActive.value) return false
-  const tab = orderedTabs.value[index]
-  const previous = orderedTabs.value[index - TAB_MOVE_INDEX_OFFSET]
-  if (tab === undefined || previous === undefined) return false
-  return !isTabCurrent(tab.id) && !isTabCurrent(previous.id)
 }
 </script>
 
@@ -152,6 +176,8 @@ function showSeparatorBefore(index: number): boolean {
   <nav
     :aria-label="WORKSPACE_TAB_COPY.openWorkspacesLabel"
     :class="WORKSPACE_TABS_LAYOUT_CLASSES"
+    @pointerdown.capture="suppressPointerClick = false"
+    @click.capture="onClickCapture"
   >
     <button
       ref="dashboardRef"
@@ -160,30 +186,21 @@ function showSeparatorBefore(index: number): boolean {
       :data-member-id="DASHBOARD_MEMBER_ID"
       :aria-current="isDashboardCurrent() ? 'true' : undefined"
       :class="isDashboardCurrent() ? WORKSPACE_TAB_SURFACE_CLASSES.current : WORKSPACE_TAB_SURFACE_CLASSES.inactive"
-      class="flex h-full shrink-0 items-center gap-[var(--gc-shell-tab-gap)] border-b-2 px-[var(--gc-shell-tab-padding-x)] text-gc-12 focus-visible:outline focus-visible:outline-ac"
+      class="flex h-full shrink-0 items-center gap-[var(--gc-shell-tab-gap)] border px-[var(--gc-shell-tab-padding-x)] text-gc-12 font-medium focus-visible:outline focus-visible:outline-ac"
       @click="selectDashboard"
     >
       <GcIcon :name="DASHBOARD_TAB_ICON" size="branch" />
       {{ WORKSPACE_TAB_COPY.dashboardLabel }}
     </button>
-    <div ref="stripRef" class="flex min-w-0 flex-1 overflow-x-auto">
-      <template v-for="(tab, index) in orderedTabs" :key="tab.id">
-        <div
-          v-if="drag.dragActive.value && drag.draggingId.value === tab.id"
-          data-ui="workspace-tab-drop-indicator"
-          :class="WORKSPACE_TAB_DROP_INDICATOR_CLASSES"
-        />
-        <div
-          v-if="showSeparatorBefore(index)"
-          data-ui="workspace-tab-separator"
-          :class="WORKSPACE_TAB_SEPARATOR_CLASSES"
-        />
+    <div ref="stripRef" class="workspace-tab-strip flex min-w-0 flex-1 gap-gc-8 overflow-x-auto" @scroll="cancelDrag">
+      <template v-for="tab in tabs" :key="tab.id">
         <GcWorkspaceTab
           :ref="(instance) => setTabRef(tab.id, instance)"
           :tab="tab"
           :current="isTabCurrent(tab.id)"
           :dragging="drag.dragActive.value && drag.draggingId.value === tab.id"
-          :drag-offset-x="drag.draggingId.value === tab.id ? drag.offsetX.value : 0"
+          :reordering="drag.dragActive.value"
+          :drag-offset-x="drag.displacementFor(tab.id)"
           @select="selectTab(tab.id)"
           @close="closeTab(tab.id)"
           @move="moveTabByDelta(tab.id, $event)"
@@ -197,7 +214,7 @@ function showSeparatorBefore(index: number): boolean {
       :title="WORKSPACE_TAB_COPY.newTabLabel"
       :aria-label="WORKSPACE_TAB_COPY.newTabLabel"
       :disabled="opening"
-      class="flex h-gc-24 w-gc-24 shrink-0 items-center justify-center self-center rounded-gc-4 bg-transparent text-tx3 hover:bg-elev2 focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
+      class="flex h-gc-32 w-gc-32 shrink-0 items-center justify-center self-center rounded-gc-7 bg-transparent text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
       @click="() => openRepository()"
     >
       <GcIcon :name="NEW_TAB_ICON" size="branch" />
@@ -213,3 +230,8 @@ function showSeparatorBefore(index: number): boolean {
     </p>
   </nav>
 </template>
+
+<style scoped>
+.workspace-tab-strip { scrollbar-width: none; }
+.workspace-tab-strip::-webkit-scrollbar { display: none; }
+</style>

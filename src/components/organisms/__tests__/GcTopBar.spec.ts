@@ -183,6 +183,13 @@ describe('GcTopBar drag region', () => {
     for (const layoutClass of TABS_LAYOUT_CLASSES) expect(tabs.classList.contains(layoutClass)).toBe(true)
   })
 
+  it('keeps search discoverable in the toolbar at narrow widths', () => {
+    const { wrapper } = setup()
+    const search = wrapper.get('[data-ui="global-search"]')
+    expect(search.classes()).not.toContain('hidden')
+    expect(search.get(GLOBAL_SEARCH_SELECTOR).attributes('aria-label')).toBeTruthy()
+  })
+
   it('keeps every interactive control out of the drag predicate', () => {
     const { wrapper, workspace } = setup()
     expect(wrapper.element.tagName).toBe('HEADER')

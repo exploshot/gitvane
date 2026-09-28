@@ -24,7 +24,6 @@ export const TAB_MOVE_INDEX_OFFSET = 1
 export const TAB_MOVE_INSERT_DELETE_COUNT = 0
 export const TAB_MOVE_LEFT_DELTA = -1
 export const TAB_MOVE_RIGHT_DELTA = 1
-export const WORKSPACE_TAB_FIRST_INDEX = 0
 
 export const TAB_DRAG_THRESHOLD_PX = 4
 export const TAB_DRAG_CENTER_DIVISOR = 2
@@ -45,20 +44,18 @@ export const NEW_TAB_ICON: IconName = 'plus'
 
 export const CLASS_SEPARATOR = ' '
 export const UNAVAILABLE_TAB_DIM_CLASS = 'opacity-dimmed'
-export const WORKSPACE_TABS_LAYOUT_CLASSES = 'flex h-full min-w-0 shrink items-stretch'
+export const WORKSPACE_TABS_LAYOUT_CLASSES = 'flex h-gc-32 min-w-0 shrink items-stretch gap-gc-8'
 export const WORKSPACE_TAB_SURFACE_CLASSES = {
-  current: 'rounded-t-gc-8 border-b-panel bg-panel text-tx',
-  inactive: 'border-transparent text-tx3 hover:bg-elev2',
+  current: 'rounded-gc-7 border-bd bg-elev2 text-tx shadow-sm',
+  inactive: 'rounded-gc-7 border-transparent text-tx2 hover:bg-elev',
 } as const
 export const WORKSPACE_TAB_ERROR_CLASSES = 'min-w-0 max-w-xs shrink self-center truncate px-[var(--gc-shell-tab-padding-x)] text-gc-11 text-red'
 
 export const WORKSPACE_TAB_MIN_WIDTH_CLASS = 'min-w-gc-150'
 export const WORKSPACE_TAB_REMOTE_WIDTH_CLASS = 'min-w-gc-280 max-w-gc-280'
 export const WORKSPACE_TAB_MAX_WIDTH_CLASS = 'max-w-gc-238'
-export const WORKSPACE_TAB_DRAG_TRANSITION_CLASS = 'transition-transform duration-150'
-export const WORKSPACE_TAB_DRAGGING_CLASSES = 'z-10 cursor-grabbing shadow-lg'
-export const WORKSPACE_TAB_DROP_INDICATOR_CLASSES = 'h-full w-gc-2 shrink-0 self-stretch rounded-gc-1 bg-ac'
-export const WORKSPACE_TAB_SEPARATOR_CLASSES = 'h-full w-gc-1 shrink-0 self-center bg-bd'
+export const WORKSPACE_TAB_DRAG_TRANSITION_CLASS = 'transition-transform duration-150 motion-reduce:transition-none'
+export const WORKSPACE_TAB_DRAGGING_CLASSES = 'relative z-10 cursor-grabbing !border-bd !bg-elev2 shadow-lg'
 export const WORKSPACE_TAB_CLOSE_HIDDEN_CLASS = 'opacity-0'
 export const WORKSPACE_TAB_CLOSE_VISIBLE_CLASSES = 'group-hover:opacity-100 focus-visible:opacity-100'
 

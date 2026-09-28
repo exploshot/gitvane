@@ -212,6 +212,7 @@
   --gc-size-44: 44px;
   --gc-size-48: 48px;
   --gc-size-56: 56px;
+  --gc-size-52: 52px;
   --gc-size-60: 60px;
   --gc-size-64: 64px;
   --gc-size-72: 72px;
@@ -242,9 +243,10 @@
   --gc-line-diff: 1.7;
   --gc-dashboard-columns: 1.35fr 1fr;
   --gc-icon-stroke: 1.7;
-  --gc-shell-topbar-height: var(--gc-size-60);
-  --gc-shell-topbar-gap: var(--gc-size-14);
-  --gc-shell-topbar-padding-x: var(--gc-size-28);
+  --gc-shell-topbar-height: var(--gc-size-52);
+  --gc-shell-native-controls-inset: var(--gc-size-72);
+  --gc-shell-topbar-gap: var(--gc-size-10);
+  --gc-shell-topbar-padding-x: var(--gc-size-16);
   --gc-shell-statusbar-height: var(--gc-size-28);
   --gc-shell-statusbar-gap: var(--gc-size-14);
   --gc-shell-statusbar-padding-x: var(--gc-size-14);
@@ -260,7 +262,6 @@
 }
 
 [data-gc-density='compact'] {
-  --gc-shell-topbar-height: var(--gc-size-44);
   --gc-shell-topbar-gap: var(--gc-size-7);
   --gc-shell-topbar-padding-x: var(--gc-size-16);
   --gc-shell-statusbar-height: var(--gc-size-20);

@@ -10,11 +10,12 @@ const { canGoBack, canGoForward } = storeToRefs(shell)
 </script>
 
 <template>
-  <div class="flex items-center gap-gc-4">
+  <div class="flex shrink-0 items-center gap-gc-2">
     <button
       type="button"
       data-ui="navigation-history.back"
       :aria-label="NAVIGATION_COPY.back"
+      :title="NAVIGATION_COPY.back"
       :disabled="!canGoBack"
       :class="NAVIGATION_HISTORY_BUTTON_CLASSES"
       @click="shell.goBack()"
@@ -25,6 +26,7 @@ const { canGoBack, canGoForward } = storeToRefs(shell)
       type="button"
       data-ui="navigation-history.forward"
       :aria-label="NAVIGATION_COPY.forward"
+      :title="NAVIGATION_COPY.forward"
       :disabled="!canGoForward"
       :class="NAVIGATION_HISTORY_BUTTON_CLASSES"
       @click="shell.goForward()"

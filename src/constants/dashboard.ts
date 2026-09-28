@@ -1,19 +1,17 @@
-import type { IconName } from '@/constants/shell'
-
 export const WORKSPACE_COPY = {
-  title: 'Your workspace',
+  title: 'Workspace',
   recent: 'Recent repositories',
   resume: 'Resume',
   open: 'Open repository',
-  active: 'Current workspace',
+  openRecent: 'Open',
+  active: 'Current',
   filter: 'Filter repositories by name or path',
   noMatches: 'No repositories match your search.',
   attention: 'Needs your attention',
-  scope: 'Current repository · last loaded status',
   idle: 'Open a repository to see local changes and conflicts.',
   loading: 'Loading repository status…',
   unavailable: 'Repository status is unavailable.',
-  clear: 'No local changes or conflicts in the loaded status.',
+  clear: 'Working tree is clean.',
   retry: 'Retry repository',
   changes: (count: number) => `${count} ${count === 1 ? 'file has' : 'files have'} uncommitted changes`,
   conflicts: (count: number) => `${count} ${count === 1 ? 'file needs' : 'files need'} conflict resolution`,
@@ -21,12 +19,74 @@ export const WORKSPACE_COPY = {
   resolve: 'Resolve conflicts',
   detached: 'This workspace has a detached HEAD',
   inspectBranch: 'Inspect branches',
-  connections: 'Workflow integrations',
-  notAvailable: 'Not available yet',
-  sourceScope: 'Only the current repository has loaded status. Other recent entries show their last-opened date.',
+  refresh: 'Refresh',
+  refreshing: 'Refreshing…',
+  checking: 'Checking status…',
+  notChecked: 'Status not checked',
+  openToCheck: 'Open to load status',
+  remoteClosed: 'Open this remote repository to load status',
+  accessUnavailable: 'Repository access is unavailable',
+  stale: 'Last known status · refresh unavailable',
+  branchUnavailable: 'Branch comparison unavailable',
+  noUpstream: 'No upstream',
+  synchronized: 'Up to date with upstream',
+  detachedHead: 'Detached HEAD',
+  unbornHead: 'No commits yet',
+  cleanSummary: 'Clean',
+  previousClean: 'Previously clean',
+  changedFiles: (count: number) => `${count} changed ${count === 1 ? 'file' : 'files'}`,
+  conflictFiles: (count: number) => `${count} ${count === 1 ? 'conflict' : 'conflicts'}`,
+  ahead: (count: number) => `${count} ahead`,
+  behind: (count: number) => `${count} behind`,
+  checked: (time: string) => `Checked ${time}`,
+  knownClear: 'No changes or conflicts in the available status.',
+  partialAttention: 'Some repositories could not be checked. Their status is shown in the list.',
+  noStatus: 'No repository status is available yet.',
+  snapshot: 'Last checked status',
+  invalidSummary: 'Repository status could not be read.',
+  invalidGrantResponse: 'Repository access response is invalid.',
+  invalidStatusResponse: 'Working-tree status response is invalid.',
+  invalidBranchesResponse: 'Branch comparison response is invalid.',
+} as const
+
+export const DASHBOARD_SUMMARY_CONCURRENCY = 2
+export const DASHBOARD_CHECKED_TIME_FORMAT = { hour: 'numeric', minute: '2-digit' } as const
+
+export const DASHBOARD_ATTENTION_COPY = {
+  conflicts: 'Conflicts',
+  changes: 'Uncommitted changes',
+  branches: 'Branch state',
+  clear: 'No local changes or conflicts need attention.',
+  partialClear: 'No changes or conflicts in the checked repositories.',
+  empty: 'Open a repository to see changes and conflicts here.',
+  unavailable: 'Repository status is unavailable. Open a repository from the list to try again.',
+  checking: 'Checking repositories…',
+  incomplete: (count: number) => `${count} ${count === 1 ? 'repository needs' : 'repositories need'} a status update.`,
+  showIncomplete: (count: number) => `Show ${count} ${count === 1 ? 'repository' : 'repositories'}`,
+  statusFilter: 'Needs a status update',
+  clearStatusFilter: 'Show all repositories',
+  statusFilterClear: 'No unavailable or out-of-date statuses.',
+  pending: 'Opening…',
+  openFailed: 'The repository could not be opened. Try opening it from the repository list.',
+  actionLabel: (action: string, repository: string) => `${action} in ${repository}`,
+} as const
+
+export const DASHBOARD_ROW_COPY = {
+  repository: 'Repository',
+  branch: 'Branch',
+  changes: 'Changes',
+  sync: 'Sync',
+  action: 'Action',
+  unknown: '—',
+  synchronized: 'Up to date',
+  previouslySynchronized: 'Previously up to date',
+  openTab: 'From open tab',
+  lastOpened: (date: string) => `Last opened ${date}`,
 } as const
 
 export const DASHBOARD_CONNECTION_COPY = {
+  title: 'Pull requests & reviews',
+  openReviews: 'View pull requests',
   accountsConnected: (count: number) => `${count} ${count === 1 ? 'account' : 'accounts'} connected`,
   connected: (accounts: string) => `Connected as ${accounts}.`,
   notConnected: 'Not connected',
@@ -62,9 +122,3 @@ export function dashboardReviewsState(state: DashboardProviderState): DashboardC
     actionable: false,
   }
 }
-
-export const DASHBOARD_CONNECTIONS = [
-  { id: 'issues', icon: 'tag', title: 'Assigned issues', detail: 'Issue-provider integration is not connected to the desktop app.' },
-  { id: 'reviews', icon: 'pullRequests', title: 'Pull requests & reviews' },
-  { id: 'agents', icon: 'agents', title: 'Agents', detail: 'The AgentQ prototype is separate. Desktop agent runs and dispatch are not connected yet.' },
-] as const satisfies readonly { id: string; icon: IconName; title: string; detail?: string }[]

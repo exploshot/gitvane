@@ -31,7 +31,7 @@ const PICKED_REPO = '/Volumes/repos/gitvane'
 const DECORATIVE_ICONS_PER_MEMBER = 1
 const DASHBOARD_MEMBER_COUNT = 1
 const NEW_TAB_CONTROL_COUNT = 1
-const TAB_SURFACE_CLASS = 'border-b-2'
+const TAB_SURFACE_CLASS = 'border'
 const CURRENT_TAB_SURFACE_CLASSES = WORKSPACE_TAB_SURFACE_CLASSES.current.split(CLASS_SEPARATOR)
 const SURFACE_SELECTOR = '[data-ui="workspace-tab"]'
 const MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
@@ -281,10 +281,13 @@ describe('GcWorkspaceTabs', () => {
       expect(surface.find(CLOSE_SELECTOR).exists()).toBe(true)
       expect(surface.classes()).toContain(TAB_SURFACE_CLASS)
       expect(member.classes()).not.toContain(TAB_SURFACE_CLASS)
-      for (const surfaceClass of CURRENT_TAB_SURFACE_CLASSES) {
+      const surfaceClasses = WORKSPACE_TAB_SURFACE_CLASSES[tab.id === target.id ? 'current' : 'inactive'].split(CLASS_SEPARATOR)
+      expect(surfaceClasses.length).toBeGreaterThan(0)
+      for (const surfaceClass of surfaceClasses) {
         expect(member.classes()).not.toContain(surfaceClass)
-        expect(surface.classes().includes(surfaceClass)).toBe(tab.id === target.id)
+        expect(surface.classes()).toContain(surfaceClass)
       }
+      expect(member.attributes('aria-current')).toBe(tab.id === target.id ? 'true' : undefined)
       for (const icon of surface.findAll('svg')) expect(icon.attributes('aria-hidden')).toBe('true')
     }
   })

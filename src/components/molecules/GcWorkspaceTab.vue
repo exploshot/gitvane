@@ -36,8 +36,8 @@ import type { WorkspaceTab } from '@/stores/workspace'
 const CLOSE_BUTTON_SELECTOR = '[data-ui="workspace-tab-close"]'
 
 const props = withDefaults(
-  defineProps<{ tab: WorkspaceTab; current: boolean; dragging?: boolean; dragOffsetX?: number }>(),
-  { dragging: false, dragOffsetX: 0 },
+  defineProps<{ tab: WorkspaceTab; current: boolean; dragging?: boolean; reordering?: boolean; dragOffsetX?: number }>(),
+  { dragging: false, reordering: false, dragOffsetX: 0 },
 )
 const emit = defineEmits<{ select: []; close: []; move: [delta: number]; dragstart: [event: PointerEvent] }>()
 
@@ -88,12 +88,14 @@ defineExpose({ focus })
     :class="[
       props.current ? WORKSPACE_TAB_SURFACE_CLASSES.current : WORKSPACE_TAB_SURFACE_CLASSES.inactive,
       remote ? WORKSPACE_TAB_REMOTE_WIDTH_CLASS : [WORKSPACE_TAB_MIN_WIDTH_CLASS, WORKSPACE_TAB_MAX_WIDTH_CLASS],
-      WORKSPACE_TAB_DRAG_TRANSITION_CLASS,
+      props.reordering && !props.dragging ? WORKSPACE_TAB_DRAG_TRANSITION_CLASS : '',
       props.dragging ? WORKSPACE_TAB_DRAGGING_CLASSES : '',
     ]"
-    :style="props.dragging ? { transform: `translateX(${props.dragOffsetX}px)` } : undefined"
-    class="group flex h-full flex-1 items-stretch border-b-2 pr-[var(--gc-shell-tab-close-inset)]"
+    :style="props.reordering ? { transform: `translateX(${props.dragOffsetX}px)` } : undefined"
+    :draggable="false"
+    class="group flex h-full flex-1 touch-none select-none items-stretch border pr-[var(--gc-shell-tab-close-inset)]"
     @pointerdown="onPointerdown"
+    @dragstart.prevent
   >
     <button
       ref="memberRef"
@@ -101,6 +103,7 @@ defineExpose({ focus })
       data-ui="workspace-tab-member"
       :data-member-id="props.tab.id"
       :aria-current="props.current ? 'true' : undefined"
+      :title="props.reordering ? undefined : displayLabel"
       :class="{ [UNAVAILABLE_TAB_DIM_CLASS]: !props.tab.available }"
       class="flex h-full min-w-0 flex-1 items-center gap-[var(--gc-shell-tab-gap)] bg-transparent pl-[var(--gc-shell-tab-padding-x)] pr-[var(--gc-shell-tab-member-padding-x)] text-gc-12 focus-visible:outline focus-visible:outline-ac"
       @click="emit('select')"
@@ -120,7 +123,7 @@ defineExpose({ focus })
       data-ui="workspace-tab-close"
       :aria-label="WORKSPACE_TAB_COPY.closeTabLabel(displayLabel)"
       :class="[props.current ? '' : WORKSPACE_TAB_CLOSE_HIDDEN_CLASS, WORKSPACE_TAB_CLOSE_VISIBLE_CLASSES]"
-      class="flex h-gc-24 w-gc-24 shrink-0 items-center justify-center self-center rounded-gc-4 bg-transparent text-tx3 hover:bg-elev2 focus-visible:outline focus-visible:outline-ac"
+      class="flex h-gc-24 w-gc-24 shrink-0 items-center justify-center self-center rounded-gc-4 bg-transparent text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac"
       @click="emit('close')"
     >
       <GcIcon name="close" size="tiny" />

@@ -40,7 +40,7 @@ export const NAVIGATION_COPY = {
   forward: 'Go forward',
 } as const
 
-export const NAVIGATION_HISTORY_BUTTON_CLASSES = 'flex h-gc-30 w-gc-30 items-center justify-center rounded-gc-8 text-tx3 hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed'
+export const NAVIGATION_HISTORY_BUTTON_CLASSES = 'flex h-gc-32 w-gc-32 items-center justify-center rounded-gc-7 text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed'
 
 export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
 

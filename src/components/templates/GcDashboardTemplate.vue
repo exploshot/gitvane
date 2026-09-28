@@ -1,22 +1,34 @@
-<script setup lang="ts">
-import GcIsland from '@/components/atoms/GcIsland.vue'
-import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
-</script>
-
 <template>
   <div class="dashboard-stage">
-    <GcWorkspaceToolbar v-if="$slots.toolbar"><slot name="toolbar" /></GcWorkspaceToolbar>
     <div class="dashboard-content">
-      <GcIsland class="flex flex-wrap items-center justify-between gap-gc-12 p-gc-16"><slot name="header" /></GcIsland>
-      <div class="grid min-w-0 grid-cols-1 items-start gap-gc-16 lg:grid-cols-[var(--gc-dashboard-columns)]">
-        <section class="min-w-0"><slot name="repositories" /></section>
-        <div class="flex min-w-0 flex-col gap-gc-16"><slot name="attention" /><slot name="connections" /></div>
+      <header class="flex shrink-0 flex-wrap items-center justify-between gap-gc-12 py-gc-4"><slot name="header" /></header>
+      <div class="dashboard-grid" :class="{ 'dashboard-grid-with-aside': $slots.attention || $slots.connections }">
+        <section class="dashboard-repositories"><slot name="repositories" /></section>
+        <div v-if="$slots.attention || $slots.connections" class="dashboard-aside">
+          <div v-if="$slots.attention" class="dashboard-attention" :class="{ 'dashboard-attention-with-connections': $slots.connections }"><slot name="attention" /></div>
+          <div v-if="$slots.connections" class="dashboard-connections"><slot name="connections" /></div>
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.dashboard-stage { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--gc-island-gap); }
-.dashboard-content { display: flex; flex-direction: column; gap: var(--gc-size-18); min-height: 0; overflow: auto; }
+.dashboard-stage { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.dashboard-content { display: flex; flex: 1; flex-direction: column; gap: var(--gc-size-20); min-height: 0; overflow: auto; padding: var(--gc-size-12); }
+.dashboard-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--gc-size-20); min-width: 0; }
+.dashboard-repositories, .dashboard-attention, .dashboard-connections { display: flex; min-width: 0; }
+.dashboard-aside { display: flex; flex-direction: column; gap: var(--gc-size-20); min-width: 0; }
+
+@media (min-width: 1024px) {
+  .dashboard-grid-with-aside { grid-template-columns: var(--gc-dashboard-columns); }
+}
+
+@media (min-width: 1024px) and (min-height: 720px) {
+  .dashboard-content { overflow: hidden; }
+  .dashboard-grid { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .dashboard-repositories, .dashboard-aside, .dashboard-attention, .dashboard-connections { min-height: 0; }
+  .dashboard-attention-with-connections { max-height: 40%; }
+  .dashboard-connections { flex: 1; }
+}
 </style>

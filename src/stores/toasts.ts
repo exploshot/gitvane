@@ -7,6 +7,7 @@ export interface ToastInput {
   key: string
   kind: ToastKind
   message: string
+  details?: string
   action?: { label: string; run: () => Promise<void> }
 }
 export interface Toast extends ToastInput { id: number; busy: boolean }

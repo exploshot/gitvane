@@ -59,14 +59,23 @@ export function useWorkspaceTabDrag() {
   let originX = TAB_DRAG_OFFSET_ORIGIN
   let originY = TAB_DRAG_OFFSET_ORIGIN
   let originRects: TabDragRect[] = []
+  let originOrder: TabId[] = []
+  let tabGap = TAB_DRAG_OFFSET_ORIGIN
 
   function begin(id: TabId, clientX: number, clientY: number, rects: TabDragRect[], baseOrder: TabId[]): void {
+    if (!rects.some((rect) => rect.id === id)) return
     draggingId.value = id
     dragActive.value = false
     offsetX.value = TAB_DRAG_OFFSET_ORIGIN
     originX = clientX
     originY = clientY
     originRects = rects
+    originOrder = baseOrder.slice()
+    const firstRect = rects[TAB_MOVE_MIN_INDEX]
+    const secondRect = rects[TAB_MOVE_INDEX_OFFSET]
+    tabGap = firstRect !== undefined && secondRect !== undefined
+      ? secondRect.left - firstRect.left - firstRect.width
+      : TAB_DRAG_OFFSET_ORIGIN
     order.value = baseOrder.slice()
   }
 
@@ -76,27 +85,54 @@ export function useWorkspaceTabDrag() {
       if (!hasCrossedDragThreshold(originX, originY, clientX, clientY)) return
       dragActive.value = true
     }
-    offsetX.value = clientX - originX
     const draggedRect = originRects.find((rect) => rect.id === draggingId.value)
-    if (draggedRect === undefined) return
-    const pointerCenterX = draggedRect.left + offsetX.value + draggedRect.width / TAB_DRAG_CENTER_DIVISOR
+    const firstRect = originRects[TAB_MOVE_MIN_INDEX]
+    const lastRect = originRects[originRects.length - TAB_MOVE_INDEX_OFFSET]
+    if (draggedRect === undefined || firstRect === undefined || lastRect === undefined) return
+    const pointerDeltaX = clientX - originX
+    offsetX.value = Math.min(
+      Math.max(pointerDeltaX, firstRect.left - draggedRect.left),
+      lastRect.left + lastRect.width - draggedRect.left - draggedRect.width,
+    )
+    const pointerCenterX = draggedRect.left + pointerDeltaX + draggedRect.width / TAB_DRAG_CENTER_DIVISOR
     const targetIndex = indexForPointerX(originRects, draggingId.value, pointerCenterX)
-    order.value = reorderTabIds(order.value, draggingId.value, targetIndex)
+    order.value = reorderTabIds(originOrder, draggingId.value, targetIndex)
+  }
+
+  function displacementFor(id: TabId): number {
+    if (!dragActive.value) return TAB_DRAG_OFFSET_ORIGIN
+    if (id === draggingId.value) return offsetX.value
+    const firstRect = originRects[TAB_MOVE_MIN_INDEX]
+    const original = originRects.find((rect) => rect.id === id)
+    if (firstRect === undefined || original === undefined) return TAB_DRAG_OFFSET_ORIGIN
+    let left = firstRect.left
+    for (const tabId of order.value) {
+      if (tabId === id) return left - original.left
+      const rect = originRects.find((candidate) => candidate.id === tabId)
+      if (rect !== undefined) left += rect.width + tabGap
+    }
+    return TAB_DRAG_OFFSET_ORIGIN
+  }
+
+  function cancel(): void {
+    draggingId.value = null
+    dragActive.value = false
+    offsetX.value = TAB_DRAG_OFFSET_ORIGIN
+    order.value = []
+    originRects = []
+    originOrder = []
+    tabGap = TAB_DRAG_OFFSET_ORIGIN
   }
 
   function end(): TabDragDrop | null {
     const id = draggingId.value
     const wasActive = dragActive.value
     const finalOrder = order.value
-    draggingId.value = null
-    dragActive.value = false
-    offsetX.value = TAB_DRAG_OFFSET_ORIGIN
-    order.value = []
-    originRects = []
+    cancel()
     if (id === null || !wasActive) return null
     const toIndex = finalOrder.indexOf(id)
     return toIndex === NO_TAB_INDEX ? null : { id, toIndex }
   }
 
-  return { draggingId, dragActive, offsetX, order, begin, move, end }
+  return { draggingId, dragActive, offsetX, order, begin, move, displacementFor, end, cancel }
 }

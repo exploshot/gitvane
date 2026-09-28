@@ -38,11 +38,19 @@ const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; i
 const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.refsBySha].map(([sha, refs]) => [sha, refs.map(ref => [ref.fullName, ref.targetSha, ref.isHead])]), props.worktrees.map(tree => [tree.path, tree.headOid])]))
 const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'), toRef(props, 'pinnedSha'))
 const toasts = useToastStore()
-watch(history.error, error => {
-  const key = `history-index:${props.repositoryKey}`
-  if (error !== null) toasts.show({ key, kind: 'error', message: error })
+watch([() => props.repositoryKey, history.error], ([repositoryKey, error], previous) => {
+  if (previous !== undefined && previous[0] !== repositoryKey) toasts.remove(`history-index:${previous[0]}`)
+  const key = `history-index:${repositoryKey}`
+  if (error !== null) toasts.show({
+    key,
+    kind: 'error',
+    message: INDEX_COPY.historyLoadFailed,
+    details: error,
+    action: { label: INDEX_COPY.retry, run: async () => history.retry() },
+  })
   else toasts.remove(key)
 }, { immediate: true })
+onBeforeUnmount(() => toasts.remove(`history-index:${props.repositoryKey}`))
 const groups = useWorktreeRowGroups(toRef(props, 'repositoryKey'), history.snapshot, history.indexedCount, history.isComplete,
   toRef(props, 'worktrees'), toRef(props, 'commits'), message => {
     const key = `history-wip-positions:${props.repositoryKey}`

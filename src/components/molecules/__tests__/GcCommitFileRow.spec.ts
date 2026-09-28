@@ -6,6 +6,19 @@ import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 
 describe('GcCommitFileRow', () => {
+  it('announces the current file and retains its full path beside the basename presentation', async () => {
+    const path = 'src/components/molecules/row.vue'
+    const file = { oldPath: null, newPath: path, status: 'added' as const }
+    const wrapper = mount(GcCommitFileRow, { props: { file, path, selected: true } })
+    expect(wrapper.get('button').attributes('aria-current')).toBe('true')
+    expect(wrapper.get('[data-file-basename]').text()).toBe('row.vue')
+    expect(wrapper.get('[data-file-directory]').text()).toBe('src/components/molecules/')
+    expect(wrapper.get('.sr-only').text()).toBe(path)
+    expect(wrapper.get(`[title="${path}"]`).exists()).toBe(true)
+    await wrapper.setProps({ selected: false })
+    expect(wrapper.get('button').attributes('aria-current')).toBeUndefined()
+  })
+
   it('shows a selectable metadata row without inventing unloaded line counts', async () => {
     const file = { oldPath: null, newPath: 'vendor/source.ts', status: 'added' as const }
     const wrapper = mount(GcCommitFileRow, { props: { file, path: 'vendor/source.ts', selected: false } })

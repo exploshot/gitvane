@@ -284,7 +284,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       </button>
     </span>
     <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
-      :aria-label="commit.summary" @mouseenter="issueText?.enter($event)" @keydown="issueText?.focusCard($event)" @focus="issueText?.enter($event)" @blur="issueText?.leave($event)"
+      :aria-label="commit.summary" :aria-current="selected ? 'true' : undefined" @mouseenter="issueText?.enter($event)" @keydown="issueText?.focusCard($event)" @focus="issueText?.enter($event)" @blur="issueText?.leave($event)"
       class="row-start-1 col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
       :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
       <span aria-hidden="true" />

@@ -13,6 +13,7 @@ import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
+import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ACTION_IDS, EMITTED_COMMIT_ACTIONS } from '@/constants/commitActions'
@@ -96,6 +97,15 @@ describe('GcCommitGraphHeader', () => {
 })
 
 describe('GcCommitGraphRow', () => {
+  it('exposes current selection on the commit button and clears it when selection moves', async () => {
+    const wrapper = mountRow([], true)
+    const button = wrapper.get(`button[${COMMIT_ROW_SELECT_ATTRIBUTE}]`)
+    expect(button.attributes('aria-current')).toBe('true')
+    expect(button.attributes('aria-label')).toBe(childCommit.summary)
+    await wrapper.setProps({ selected: false })
+    expect(button.attributes('aria-current')).toBeUndefined()
+  })
+
   it('keeps a detached worktree marker separate from unrelated refs', () => {
     const unrelated = makeBranch('v1', childCommit.sha, 'tag')
     const wrapper = mountCommitRow({ refs: [unrelated], worktreePaths: ['/detached'],

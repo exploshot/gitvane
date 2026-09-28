@@ -20,6 +20,16 @@ function mountRow(selected: boolean, interactive = true) {
 }
 
 describe('GcWorkingTreeRow', () => {
+  it('announces the selected file only on an interactive row body', async () => {
+    const wrapper = mountRow(true)
+    expect(wrapper.get('button').attributes('aria-current')).toBe('true')
+    expect(wrapper.get('button').attributes('aria-label')).toBe(WORKING_TREE_COPY.inspect(entry.path))
+    await wrapper.setProps({ selected: false })
+    expect(wrapper.get('button').attributes('aria-current')).toBeUndefined()
+    await wrapper.setProps({ selected: true, interactive: false })
+    expect(wrapper.find('[aria-current]').exists()).toBe(false)
+  })
+
   it('matches the History row height and column discipline', () => {
     const wrapper = mountRow(false)
     expect(wrapper.element.tagName).toBe('LI')

@@ -212,7 +212,7 @@ button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-siz
 button:hover:not(:disabled) { background: var(--gc-elev); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
-.command-panel { position: fixed; z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 var(--gc-size-8) var(--gc-size-24) var(--gc-shadow); }
+.command-panel { position: fixed; z-index: 40; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; white-space: normal; padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 var(--gc-size-8) var(--gc-size-24) var(--gc-shadow); }
 header { display: flex; align-items: center; justify-content: space-between; }
 form { display: flex; flex-direction: column; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
 label { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; }

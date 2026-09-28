@@ -913,8 +913,8 @@ async function tabbedView() {
   return { wrapper, workspace, store, first, second }
 }
 
-async function scrollView(wrapper: Awaited<ReturnType<typeof tabbedView>>['wrapper'], graphTop: number, diffTop: number, diffLeft: number) {
-  const graph = wrapper.get<HTMLElement>('[data-ui="history-scroll"]')
+async function scrollView(wrapper: Awaited<ReturnType<typeof tabbedView>>['wrapper'], graphTop: number, diffTop: number, diffLeft: number, graphHook = 'history-scroll') {
+  const graph = wrapper.get<HTMLElement>(`[data-ui="${graphHook}"]`)
   const diff = wrapper.get<HTMLElement>('.diff-viewport')
   Object.defineProperty(graph.element, 'clientHeight', { configurable: true, value: 200 })
   Object.defineProperty(diff.element, 'clientHeight', { configurable: true, value: 200 })
@@ -926,6 +926,29 @@ async function scrollView(wrapper: Awaited<ReturnType<typeof tabbedView>>['wrapp
 }
 
 describe('repository view tab round trips', () => {
+  it.each([[0, 'history-scroll'], [448, 'history-scroll'], [0, 'indexed-history-scroll'], [448, 'indexed-history-scroll']] as const)('restores history scroll %s from %s without a competing commit reveal', async (scrollTop, graphHook) => {
+    const { wrapper, store } = await tabbedView()
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retainedFile] })
+    expect(store.commitDiffFileSummaries).toHaveLength(2)
+    const graph = wrapper.get<HTMLElement>('[data-ui="history-scroll"]')
+    graph.element.setAttribute('data-ui', graphHook)
+    await scrollView(wrapper, scrollTop, 140, 36, graphHook)
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    await flushPromises()
+    expect(store.selectedSha).toBeNull()
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
+    expect(store.historySelection?.graphScrollTop).toBe(scrollTop)
+    graph.element.scrollTop = 900
+    await wrapper.get('[data-ui="repo.history"]').trigger('click')
+    await flushPromises()
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('retained.ts')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
+    expect(graph.element.scrollTop).toBe(scrollTop)
+    expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollTop).toBe(140)
+    expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollLeft).toBe(36)
+  })
+
   it('silently drops saved inspection and reveal for a pruned worktree', async () => {
     const pinia = createPinia()
     useWorkspaceStore(pinia).openRepositoryTab('/repo-a')

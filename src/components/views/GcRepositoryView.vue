@@ -313,6 +313,7 @@ async function focusCommit(): Promise<void> {
   rememberHistorySelection()
   acceptSelection()
   shell.navigate({ view: 'repository', surface: 'graph' })
+  graphReveal.value = null
   inspection.close()
   submodules.clearInspection()
   repository.selectUncommitted()
@@ -341,6 +342,7 @@ async function showHistory(): Promise<void> {
   const request = historyReturnGeneration
   const owner = repository.activeTabId
   const saved = repository.historySelection
+  graphReveal.value = null
   tab.value = 'history'
   focused.value = false
   if (saved === null || saved.repoPath !== repoPath.value || saved.loadGeneration !== repository.loadGeneration) return
@@ -349,8 +351,8 @@ async function showHistory(): Promise<void> {
     && tab.value === 'history' && selectedSha.value === saved.sha
     && inspectionPath.value === null && submodulePath.value === null
   if (saved.node !== null) repository.rememberIndexedCommit(saved.node, owner)
-  graphReveal.value = { kind: 'commit', sha: saved.sha }
   if (!repository.commitGraph.some(node => node.sha === saved.sha) && !repository.indexedCommits.some(node => node.sha === saved.sha)) {
+    graphReveal.value = { kind: 'commit', sha: saved.sha }
     repository.selectedSha = saved.sha
     return
   }

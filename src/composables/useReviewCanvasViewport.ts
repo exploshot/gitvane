@@ -9,6 +9,7 @@ import {
   REVIEW_CANVAS_FIT_PADDING_PX,
   REVIEW_CANVAS_PAN_BLOCKED_SELECTOR,
   REVIEW_CANVAS_PAN_WHEEL_FACTOR,
+  REVIEW_CANVAS_SCROLL_EDGE_TOLERANCE_PX,
   REVIEW_CANVAS_SCROLLABLE_SELECTOR,
   REVIEW_CANVAS_ZOOM_MAX,
   REVIEW_CANVAS_ZOOM_MIN,
@@ -74,8 +75,8 @@ function enclosingCard(target: EventTarget | null): HTMLElement | null {
 }
 
 function axisConsumesWheel(offset: number, extent: number, total: number, delta: number): boolean {
-  if (delta < 0) return offset > 0
-  if (delta > 0) return offset + extent < total
+  if (delta < 0) return offset > REVIEW_CANVAS_SCROLL_EDGE_TOLERANCE_PX
+  if (delta > 0) return offset + extent < total - REVIEW_CANVAS_SCROLL_EDGE_TOLERANCE_PX
   return false
 }
 

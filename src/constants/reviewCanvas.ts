@@ -44,7 +44,9 @@ export const REVIEW_CARD_LONG_DIFF_LINE_THRESHOLD = 15
 
 export const REVIEW_CANVAS_SCROLLABLE_SELECTOR = '.diff-viewport, .review-canvas-preview, .review-canvas-expanded'
 
-export const REVIEW_CANVAS_CARD_SELECTOR = '.review-canvas-card'
+export const REVIEW_CANVAS_CARD_SELECTOR = '[data-review-canvas-node]'
+
+export const REVIEW_CANVAS_SCROLL_EDGE_TOLERANCE_PX = 1
 
 export const REVIEW_CANVAS_PAN_BLOCKED_SELECTOR = [
   'a[href]',

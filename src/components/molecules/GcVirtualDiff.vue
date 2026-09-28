@@ -75,6 +75,11 @@ function syncExternalScroll(): void {
   scrollTop.value = clampScroll(externalScrollTop(container, viewport.value))
 }
 type ScrollIntent = 'preserve' | 'reveal'
+function visibleScrollTop(): number {
+  const container = props.scrollContainer
+  if (container === null || viewport.value === null) return scrollTop.value
+  return externalScrollTop(container, viewport.value)
+}
 function setExternalScroll(container: HTMLElement, top: number, intent: ScrollIntent): void {
   if (viewport.value === null) return
   const current = externalScrollTop(container, viewport.value)
@@ -188,9 +193,10 @@ function revealExpandedLine(): void {
   const element = viewport.value?.querySelector('[data-expanded-line]') as HTMLElement | null
   if (element === null || viewport.value === null) return
   syncExternalScroll()
-  const viewportBottom = scrollTop.value + height.value
+  const visibleTop = visibleScrollTop()
+  const viewportBottom = visibleTop + height.value
   const elementBottom = element.offsetTop + element.offsetHeight
-  if (element.offsetTop < scrollTop.value || elementBottom > viewportBottom) {
+  if (element.offsetTop < visibleTop || elementBottom > viewportBottom) {
     setScroll(elementBottom - height.value + DIFF_VIEWPORT.rowHeight, 'reveal')
   }
 }

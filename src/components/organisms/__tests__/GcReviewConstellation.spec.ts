@@ -931,6 +931,19 @@ describe('GcReviewConstellation', () => {
     expect(stageTransform(wrapper)).toBe(resting)
   })
 
+  it('never pans the canvas from a wheel over a node without scrollable content', async () => {
+    const wrapper = canvas()
+    for (let step = 0; step < 3; step += 1) api(wrapper).zoomOut()
+    await nextTick()
+    const tile = wrapper.get('.review-canvas-tile').element
+    const resting = stageTransform(wrapper)
+    const wheel = wheelEvent(WHEEL_DELTA_PX, false)
+    tile.dispatchEvent(wheel)
+    await nextTick()
+    expect(wheel.defaultPrevented).toBe(true)
+    expect(stageTransform(wrapper)).toBe(resting)
+  })
+
   it('scrolls the card preview under the wheel instead of panning the canvas', async () => {
     const wrapper = mount(GcReviewConstellation, {
       props: { analysis: analysis(), density: '10x', fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } } },

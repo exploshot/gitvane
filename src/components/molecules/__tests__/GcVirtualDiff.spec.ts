@@ -512,7 +512,7 @@ describe('GcVirtualDiff', () => {
     } })
     await nextTick()
     await nextTick()
-    expect(scroller.container.scrollTop).toBe(200 - 48)
+    expect(scroller.container.scrollTop).toBe(scroller.contextHeight - scroller.headerHeight)
   })
 
   it('anchors an external scroll container when a line above the visible window grows', async () => {
@@ -614,19 +614,22 @@ function layoutHeight(element: Element, height: number): void {
 
 function externalScroller() {
   const contextHeight = 200
+  const headerHeight = 48
   const container = document.createElement('div')
   const header = document.createElement('div')
   Object.defineProperty(container, 'clientHeight', { configurable: true, value: 480 })
-  layoutHeight(header, 48)
+  layoutHeight(header, headerHeight)
   return {
     container,
     header,
+    contextHeight,
+    headerHeight,
     follow(viewport: Element): void {
       vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
       vi.spyOn(viewport, 'getBoundingClientRect').mockImplementation(() => ({ top: contextHeight - container.scrollTop }) as DOMRect)
     },
     scrollTo(local: number): void {
-      container.scrollTop = local + contextHeight - 48
+      container.scrollTop = local + contextHeight - headerHeight
       container.dispatchEvent(new Event('scroll'))
     },
   }

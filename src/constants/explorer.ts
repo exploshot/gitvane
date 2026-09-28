@@ -27,6 +27,8 @@ export const EXPLORER_COPY = {
   retry: 'Retry',
   remoteDetails: (host: string, url: string) => `${host} · ${url}`,
   statusUnknown: 'Status unavailable',
+  branchesLoading: 'Loading branches…',
+  remotesLoading: 'Loading remotes…',
   statusUnknownMarker: '…',
   missing: 'Worktree missing',
   inspectUnloaded: 'View changes',

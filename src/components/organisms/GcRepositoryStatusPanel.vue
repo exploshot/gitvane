@@ -25,15 +25,17 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 
-const props = withDefaults(defineProps<{ selectedKey?: string | null }>(), { selectedKey: null })
+const props = withDefaults(defineProps<{ selectedKey?: string | null; query?: string }>(), { selectedKey: null })
 
-const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup] }>()
+const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup]; 'update:query': [query: string] }>()
 
 const store = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
 const { loadState, error, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
 const { valid, rows, clean } = useWorkingTreeRows()
 const { query, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
+watch(() => props.query, value => { if (value !== undefined) query.value = value }, { immediate: true })
+watch(query, value => emit('update:query', value))
 watch(() => [store.activeTabId, store.repoPath], (current, previous) => {
   if (previous && current.every((value, index) => value === previous[index])) return
   query.value = '' })

@@ -126,7 +126,7 @@ type SidebarProps = InstanceType<typeof GcWorkspaceSidebar>['$props']
 function mountSidebar(open = false, options: { collapsed?: boolean; managingWorktrees?: boolean; slot?: string; submodule?: Partial<SidebarProps>; repoPath?: string } = {}) {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
-  if (open) store.$patch({ repoPath: options.repoPath ?? REPO_PATH, branches: [feature, head, remote, tag], status, loadState: 'ready' })
+  if (open) store.$patch({ repoPath: options.repoPath ?? REPO_PATH, branches: [feature, head, remote, tag], branchesLoaded: true, remoteEntriesLoaded: true, status, loadState: 'ready' })
   const wrapper = mount(GcWorkspaceSidebar, {
     props: { collapsed: options.collapsed, managingWorktrees: options.managingWorktrees, now: NOW, ...options.submodule },
     slots: options.slot === undefined ? {} : { worktrees: options.slot },
@@ -225,6 +225,21 @@ describe('GcWorkspaceSidebar Explorer', () => {
     await flushPromises()
     expect(scroller.element.scrollTop).toBe(125)
     expect(workspace.explorerScrollFor(parent)).toBe(671)
+  })
+
+  it('keeps branch and remote counts unknown until their reads complete', async () => {
+    const { wrapper, store } = mountSidebar(true)
+    store.$patch({ branches: [], branchesLoaded: false, remoteEntriesLoaded: false, loadState: 'loading' })
+    await nextTick()
+    expect(wrapper.text()).toContain(EXPLORER_COPY.branchesLoading)
+    expect(wrapper.text()).toContain(EXPLORER_COPY.remotesLoading)
+    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noBranches)
+    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noRemotes)
+    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noTags)
+    store.$patch({ branchesLoaded: true, remoteEntriesLoaded: true, loadState: 'ready' })
+    await nextTick()
+    expect(wrapper.text()).toContain(REPOSITORY_COPY.noBranches)
+    expect(wrapper.text()).toContain(REPOSITORY_COPY.noRemotes)
   })
 
   it('keeps empty and unavailable data explicit without invoking IPC before a repository opens', async () => {

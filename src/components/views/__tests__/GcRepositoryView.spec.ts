@@ -245,6 +245,40 @@ describe('GcRepositoryView', () => {
     expect(wrapper.find('[data-ui="repo.refresh-retry"]').exists()).toBe(false)
   })
 
+  it.each(['repo.changes', 'repo.command.commit'])('restores the historical selection after %s without exposing hidden history search', async (entry) => {
+    const { store, wrapper } = mountView()
+    const retained = { ...diffFile, oldPath: 'retained.ts', newPath: 'retained.ts' }
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retained] })
+    store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit],
+      commitGraphLayout: graphData([childCommit]).layout })
+    await store.selectCommit(childCommit.sha)
+    await store.selectPath('retained.ts')
+    await flushPromises()
+    expect(store.commitDiffFileSummaries).toHaveLength(2)
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('retained history query')
+    await wrapper.get(`[data-ui="${entry}"]`).trigger('click')
+    await flushPromises()
+    expect(store.selectedSha).toBeNull()
+    expect(wrapper.get('[data-ui="repo.changes"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('.repo-viewbar input[type="search"]').exists()).toBe(false)
+    expect(wrapper.find('.repo-inspector [data-file-search]').exists()).toBe(false)
+    await wrapper.get('[data-ui="repo.history"]').trigger('click')
+    await flushPromises()
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('retained.ts')
+    expect((wrapper.get('.repo-viewbar input[type="search"]').element as HTMLInputElement).value).toBe('retained history query')
+  })
+
+  it('routes a visible historical diff retry through the selected commit action', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit], selectedSha: childCommit.sha,
+      commitDiffLoadState: 'error', commitDiffError: { code: 'git', message: 'History unavailable' } })
+    const retry = vi.spyOn(store, 'retryCommitDiff').mockResolvedValue()
+    await nextTick()
+    await wrapper.get('[data-ui="repo.diff.retry"]').trigger('click')
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['tab', 'sidebar'])('opens working changes from the %s and selects a file diff', async (entry) => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })

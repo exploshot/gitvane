@@ -108,7 +108,7 @@ const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const scrollElement = ref<HTMLElement | null>(null)
 let pendingScroll: { owner: string; offset: number } | null = null
-const { repoPath, displayRepositoryPath, repositoryName, localBranches, remoteBranches, branchLoadError, remoteEntriesError, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+const { repoPath, displayRepositoryPath, repositoryName, localBranches, remoteBranches, branchesLoaded, remoteEntriesLoaded, branchLoadError, remoteEntriesError, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
 const comparisonPath = ref<string | null>(null)
 const comparisonTarget = ref('')
 const comparisonFiles = ref<DiffFile[]>([])
@@ -429,16 +429,18 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
             @create-worktree="emit('createWorktree', $event)"
           />
         </div>
+        <p v-else-if="repoPath !== null && branchLoadError === null && !branchesLoaded" role="status" class="px-gc-12 py-gc-4 text-gc-11 text-tx2">{{ EXPLORER_COPY.branchesLoading }}</p>
         <p v-else-if="branchLoadError === null" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ status?.detached ? REPOSITORY_COPY.detachedHead : REPOSITORY_COPY.noBranches }}
         </p>
       </GcWorkspaceSection>
-      <GcWorkspaceSection :label="REPOSITORY_COPY.local" :meta="branchLoadError === null ? REPOSITORY_COPY.countMeta(branches.length) : undefined">
+      <GcWorkspaceSection :label="REPOSITORY_COPY.local" :meta="branchLoadError === null && branchesLoaded ? REPOSITORY_COPY.countMeta(branches.length) : undefined">
         <div v-if="branchLoadError" role="alert" data-ui="explorer-branches-error" class="break-words px-gc-12 py-gc-4 text-gc-11 text-red">
           <p>{{ REPOSITORY_COPY.branchErrorHeading }}</p>
           <p>{{ branchLoadError.message }}</p>
           <button v-if="repoPath !== null" class="mt-gc-4 underline" data-ui="explorer-branches-retry" @click="store.loadRepository(repoPath)">{{ REPOSITORY_COPY.retry }}</button>
         </div>
+        <p v-else-if="repoPath !== null && !branchesLoaded" role="status" class="px-gc-12 py-gc-4 text-gc-11 text-tx2">{{ EXPLORER_COPY.branchesLoading }}</p>
         <template v-else>
           <GcVirtualRefList
             :branches="branches"
@@ -456,8 +458,9 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.remotes">
-        <GcVirtualRemoteList v-if="branchLoadError === null || remoteEntriesError !== null" :remotes="remotes" :error="remoteEntriesError" @retry="store.loadRemoteEntries()" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
-        <p v-if="branchLoadError === null && remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
+        <GcVirtualRemoteList v-if="branchesLoaded && remoteEntriesLoaded || remoteEntriesError !== null" :remotes="remotes" :error="remoteEntriesError" @retry="store.loadRemoteEntries()" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
+        <p v-else-if="repoPath !== null && branchLoadError === null" role="status" class="px-gc-12 py-gc-4 text-gc-11 text-tx2">{{ EXPLORER_COPY.remotesLoading }}</p>
+        <p v-if="(repoPath === null || branchesLoaded && remoteEntriesLoaded) && branchLoadError === null && remoteEntriesError === null && remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ query.trim() ? EXPLORER_COPY.noMatches : REPOSITORY_COPY.noRemotes }}
         </p>
       </GcWorkspaceSection>
@@ -587,9 +590,10 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         @add="(prefix, remoteUrl, gitRef, squash) => emit('addSubtree', prefix, remoteUrl, gitRef, squash)"
       />
 
-      <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="REPOSITORY_COPY.countMeta(filteredTags.length)">
-        <GcVirtualRefList :branches="filteredTags" @select="emit('selectRef', $event)" />
-        <p v-if="filteredTags.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">{{ tags.length === 0 ? REPOSITORY_COPY.noTags : EXPLORER_COPY.noMatches }}</p>
+      <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="branchesLoaded ? REPOSITORY_COPY.countMeta(filteredTags.length) : undefined">
+        <p v-if="repoPath !== null && !branchesLoaded && branchLoadError === null" role="status" class="px-gc-12 py-gc-4 text-gc-11 text-tx2">{{ EXPLORER_COPY.branchesLoading }}</p>
+        <GcVirtualRefList v-else :branches="filteredTags" @select="emit('selectRef', $event)" />
+        <p v-if="(repoPath === null || branchesLoaded) && branchLoadError === null && filteredTags.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">{{ tags.length === 0 ? REPOSITORY_COPY.noTags : EXPLORER_COPY.noMatches }}</p>
       </GcWorkspaceSection>
       <GcStashSidebarGroup
         :stashes="stashes" :stash-state="stashState" :stash-error="stashError"

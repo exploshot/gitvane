@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, toRef, useId, watch } from 'vue'
 
 import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
+import GcDiffComparisonLabels from '@/components/molecules/GcDiffComparisonLabels.vue'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
@@ -28,7 +29,7 @@ const dependencyContext = computed<DependencyDiffContext | null>(() => {
   }
 })
 const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.comparison, props.path]))
-const emit = defineEmits<{ close: []; focus: [] }>()
+const emit = defineEmits<{ close: []; focus: []; retry: [] }>()
 const mode = ref<DiffMode>('unified')
 const context = useDiffContext(toRef(props, 'file'), computed(() => props.repoPath ?? null))
 const { gaps, hasExpanded, unavailableReason } = context
@@ -158,6 +159,7 @@ function onInput(event: Event): void {
     >
       {{ unavailableReason }}
     </p>
+    <GcDiffComparisonLabels v-if="mode === 'split' && editorPhase === 'closed'" :target="target ?? file?.context?.target ?? null" />
     <section
       v-if="editorPhase !== 'closed'"
       class="source-edit"
@@ -185,6 +187,7 @@ function onInput(event: Event): void {
         class="editor-error"
       >
         {{ error.message }}
+        <button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button>
       </p>
       <p
         v-if="editorError"
@@ -272,6 +275,7 @@ function onInput(event: Event): void {
         class="p-gc-12 text-red"
       >
         {{ error.message }}
+        <button type="button" data-ui="repo.diff.retry" class="ml-gc-8 underline" @click="emit('retry')">{{ copy.retry }}</button>
       </p>
       <p
         v-else

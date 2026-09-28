@@ -41,6 +41,54 @@ beforeEach(() => {
 })
 
 describe('repository store commit selection', () => {
+  it('retries a failed historical list once while excluding concurrent or successful retries', async () => {
+    const store = openStore()
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'List unavailable' } })
+    await store.selectCommit(childCommit.sha)
+    expect(store.commitDiffLoadState).toBe('error')
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    commands.listDiffFiles.mockImplementation(async () => {
+      await pending
+      return { status: 'ok', data: [diffFile] }
+    })
+    const retry = store.retryCommitDiff()
+    await store.retryCommitDiff()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(2)
+    expect(store.commitDiffLoadState).toBe('loading')
+    release()
+    await retry
+    expect(store.commitDiffFileSummaries).toHaveLength(1)
+    expect(store.commitDiffLoadState).toBe('ready')
+    expect(store.commitDiffError).toBeNull()
+    await store.retryCommitDiff()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries only the failed historical file and ignores completion after changing context', async () => {
+    const store = openStore()
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    commands.getDiffFile.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'File unavailable' } })
+    await store.selectCommit(childCommit.sha)
+    expect(store.commitDiffFileSummaries).toHaveLength(1)
+    expect(store.commitDiffLoadState).toBe('error')
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    commands.getDiffFile.mockImplementation(async () => {
+      await pending
+      return { status: 'ok', data: diffFile }
+    })
+    const retry = store.retryCommitDiff()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(2)
+    store.selectUncommitted()
+    release()
+    await retry
+    expect(store.selectedSha).toBeNull()
+    expect(store.commitDiffFiles).toHaveLength(0)
+    expect(store.commitDiffLoadState).toBe('idle')
+  })
+
   it('groups refs by target and splits them by kind', () => {
     const store = useRepositoryStore()
     store.$patch({ repoPath: REPO_PATH, branches: [localBranch, remoteBranch, otherRemoteBranch, tagRef] })
@@ -171,6 +219,11 @@ describe('repository store commit selection', () => {
     await store.selectPath('never/committed.ts')
     expect(store.selectedPath).toBe(SECOND_PATH)
     expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.unknownFile)
+    expect(store.commitDiffLoadState).toBe('error')
+    await store.retryCommitDiff()
+    expect(store.commitDiffLoadState).toBe('ready')
+    expect(store.selectedPath).toBe(SECOND_PATH)
+    expect(store.commitDiffError).toBeNull()
   })
 
   it('clears the commit surface when the working tree is selected', async () => {

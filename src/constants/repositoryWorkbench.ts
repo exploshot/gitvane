@@ -11,7 +11,9 @@ export const RESIZE_HANDLE_MIN_HIT_AREA_PX = 11
 
 export const WORKBENCH_COPY = {
   fileDiffError: (path: string, reason: string) => `${path}: ${reason}`,
-  history: 'History', changes: 'Changes', search: 'Search commits, author, SHA…',
+  history: 'History', changes: 'Changes', search: 'Search loaded commits, author, SHA…',
+  searchScope: 'Searches the loaded history. Commits outside this history are not included.',
+  unknownCount: '…',
   refresh: 'Refresh', fetch: 'Fetch', pull: 'Pull', push: 'Push',
   transportUnavailable: 'Remote operations are not connected yet.',
   inspector: 'Selection', collapseInspector: 'Collapse inspector', expandInspector: 'Expand inspector',

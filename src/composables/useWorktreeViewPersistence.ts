@@ -170,6 +170,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     restoring.value = false
     loaded = true
   }
+  function clearNotice(): void { notice.value = null }
   watch(snapshot, capture, { deep: true, flush: 'sync' })
   watch([adapter.key, adapter.path, adapter.ready], () => { void activate() }, { immediate: true, flush: 'post' })
   async function retry(): Promise<void> {
@@ -182,5 +183,5 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     else { activeKey = null; await activate() }
   }
   onScopeDispose(() => { void flush(); disposed = true; generation += 1; clearTimer() })
-  return { restoring, error, notice, capture, flush, interact, retry }
+  return { restoring, error, notice, capture, flush, interact, retry, clearNotice }
 }

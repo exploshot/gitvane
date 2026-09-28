@@ -113,6 +113,18 @@ export interface WorktreeDraft {
 }
 
 export interface RepositoryTabState {
+  historySelection: {
+    repoPath: string
+    loadGeneration: number
+    sha: string
+    path: string | null
+    node: CommitNode | null
+    graphScrollTop: number
+    diffScrollTop: number
+    diffScrollLeft: number
+  } | null
+  branchesLoaded: boolean
+  remoteEntriesLoaded: boolean
   branchCheckoutPending: boolean
   branchCheckoutError: IpcError | null
   refreshState: RepositoryLoadState
@@ -198,6 +210,9 @@ function emptyWorktreeDraft(): WorktreeDraft {
 
 function initialTabState(): RepositoryTabState {
   return {
+    historySelection: null,
+    branchesLoaded: false,
+    remoteEntriesLoaded: false,
     branchCheckoutPending: false,
     branchCheckoutError: null,
     refreshState: 'idle',
@@ -263,6 +278,9 @@ function initialTabHandles(): RepositoryTabHandles {
 
 function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
   return {
+    historySelection: source.historySelection,
+    branchesLoaded: source.branchesLoaded,
+    remoteEntriesLoaded: source.remoteEntriesLoaded,
     branchCheckoutPending: source.branchCheckoutPending,
     branchCheckoutError: source.branchCheckoutError,
     refreshState: source.refreshState,
@@ -731,6 +749,7 @@ export const useRepositoryStore = defineStore('repository', {
             settled.state.commitGraphLayout = graph.data.layout
           }
           if (!sameBranches) settled.state.branches = branches.data
+          settled.state.branchesLoaded = true
           if (graph !== null) settled.state.graphLoadError = null
           settled.state.branchLoadError = null
           if (!sameStatus) settled.state.status = status.data
@@ -1371,6 +1390,7 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       if (!tab.state.commitDiffFileSummaries.some(file => diffFilePath(file) === path)) {
+        tab.state.commitDiffLoadState = 'error'
         tab.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
         return
       }
@@ -1444,6 +1464,17 @@ export const useRepositoryStore = defineStore('repository', {
         const error = toIpcError(reason, SHELL_COPY.ipcFailed)
         live.state[loadStateKey] = 'error'
         live.state[errorKey] = { ...error, message: WORKBENCH_COPY.fileDiffError(path, error.message) }
+      }
+    },
+    async retryCommitDiff(tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null || tab.state.selectedSha === null || tab.state.commitDiffLoadState !== 'error') return
+      const path = tab.state.selectedPath
+      if (path !== null && tab.state.commitDiffFileSummaries.some(file => diffFilePath(file) === path)) {
+        await this.hydrateDiffFile('commit', scope)
+      } else {
+        await this.loadCommitDiff(scope)
       }
     },
     async loadCommitDiff(tabId: TabId | null = null): Promise<void> {
@@ -1583,6 +1614,7 @@ export const useRepositoryStore = defineStore('repository', {
           return
         }
         live.state.remoteEntries = result.data
+        live.state.remoteEntriesLoaded = true
         live.state.remoteEntriesError = null
       } catch (reason: unknown) {
         const live = current()
@@ -1594,6 +1626,9 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       tab.state.branchCheckoutError = null
+      tab.state.historySelection = null
+      tab.state.branchesLoaded = false
+      tab.state.remoteEntriesLoaded = false
       this.cancelRepositoryRefresh(scope)
       const startupRefreshGeneration = tab.handles.refreshGeneration
       tab.state.refreshState = 'idle'
@@ -1712,6 +1747,7 @@ export const useRepositoryStore = defineStore('repository', {
           return
         }
         live.state.branches = result.data
+        live.state.branchesLoaded = true
       })
       void this.loadRemoteEntries(scope)
       await Promise.all([graphPromise, branchesPromise, statusPromise])

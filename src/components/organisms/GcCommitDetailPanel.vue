@@ -206,15 +206,18 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
       <h3 class="mt-gc-12 border-t border-bd px-gc-16 pt-gc-12 text-gc-13 font-semibold text-tx">{{ REPOSITORY_INSPECTOR_COPY.changedFiles }}</h3>
       <p
         v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0"
+        role="status"
         class="px-gc-16 py-gc-12 text-gc-12 text-tx3"
       >
         {{ DIFF_COPY.loading }}
       </p>
       <p
         v-else-if="commitDiffError !== null && pathedFiles.length === 0"
+        role="alert"
         class="px-gc-16 py-gc-12 text-gc-12 text-red"
       >
         {{ commitDiffError.code }}: {{ commitDiffError.message }}
+        <button type="button" data-commit-diff-retry class="ml-gc-8 underline" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</button>
       </p>
       <GcEmptyState
         v-else-if="pathedFiles.length === 0"
@@ -246,6 +249,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           class="px-gc-16 text-gc-12 text-red"
         >
           {{ commitDiffError.code }}: {{ commitDiffError.message }}
+          <button type="button" data-commit-diff-retry class="ml-gc-8 underline" :disabled="commitDiffLoadState === 'loading'" @click="store.retryCommitDiff()">{{ REPOSITORY_COPY.retry }}</button>
         </p>
         <p
           v-if="workdirFileError"

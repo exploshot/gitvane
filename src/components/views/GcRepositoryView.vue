@@ -265,13 +265,30 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWorkspaceStagingSh
 watch(() => [repository.activeTabId, repoPath.value, inspectionPath.value], (current, previous) => {
   if (previous && current.every((value, index) => value === previous[index])) return
   fileQuery.value = '' })
-const changeCount = computed(() => status.value?.entries.filter(entry => entry.indexStatus !== 'ignored' && entry.worktreeStatus !== 'ignored').length ?? 0)
+const changeCount = computed(() => status.value !== null && stagingError.value === null
+  ? status.value.entries.filter(entry => entry.indexStatus !== 'ignored' && entry.worktreeStatus !== 'ignored').length : null)
+let historyReturnGeneration = 0
+function acceptSelection(): void {
+  historyReturnGeneration += 1
+  viewPersistence.clearNotice()
+}
+function rememberHistorySelection(): void {
+  if (tab.value !== 'history' || repoPath.value === null || selectedSha.value === null) return
+  repository.historySelection = {
+    repoPath: repoPath.value, loadGeneration: repository.loadGeneration,
+    sha: selectedSha.value, path: selectedPath.value, node: repository.selectedCommit ?? null,
+    graphScrollTop: graphScrollTop.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
+  }
+}
 
 async function focusCommit(): Promise<void> {
+  rememberHistorySelection()
+  acceptSelection()
   shell.navigate({ view: 'repository', surface: 'graph' })
   inspection.close()
   submodules.clearInspection()
   repository.selectUncommitted()
+  tab.value = 'changes'
   rightCollapsed.value = false
   focused.value = false
   void repository.loadDiff(true)
@@ -279,6 +296,8 @@ async function focusCommit(): Promise<void> {
   commitComposer.value?.focus()
 }
 async function showChanges(): Promise<void> {
+  rememberHistorySelection()
+  acceptSelection()
   graphReveal.value = null
   inspection.close()
   submodules.clearInspection()
@@ -288,7 +307,36 @@ async function showChanges(): Promise<void> {
   diffClosed.value = false
   await repository.loadDiff()
 }
-function showHistory(): void { tab.value = 'history'; focused.value = false }
+async function showHistory(): Promise<void> {
+  if (tab.value === 'history') return
+  acceptSelection()
+  const request = historyReturnGeneration
+  const owner = repository.activeTabId
+  const saved = repository.historySelection
+  tab.value = 'history'
+  focused.value = false
+  if (saved === null || saved.repoPath !== repoPath.value || saved.loadGeneration !== repository.loadGeneration) return
+  const current = () => request === historyReturnGeneration && repository.activeTabId === owner
+    && repoPath.value === saved.repoPath && repository.loadGeneration === saved.loadGeneration
+    && tab.value === 'history' && selectedSha.value === saved.sha
+    && inspectionPath.value === null && submodulePath.value === null
+  if (saved.node !== null) repository.rememberIndexedCommit(saved.node, owner)
+  graphReveal.value = { kind: 'commit', sha: saved.sha }
+  if (!repository.commitGraph.some(node => node.sha === saved.sha) && !repository.indexedCommits.some(node => node.sha === saved.sha)) {
+    repository.selectedSha = saved.sha
+    return
+  }
+  await repository.selectCommit(saved.sha, owner)
+  if (!current()) return
+  if (saved.path !== null && repository.commitDiffFileSummaries.some(file => diffFilePath(file) === saved.path)) {
+    await repository.selectPath(saved.path, owner)
+    if (!current()) return
+  }
+  graphScrollTop.value = saved.graphScrollTop
+  diffScrollTop.value = saved.diffScrollTop
+  diffScrollLeft.value = saved.diffScrollLeft
+  await restoreScroll(saved, current)
+}
 function createBranchAt(sha: string): void { repositoryCommands.value?.openBranch(sha) }
 async function checkoutBranch(target: string): Promise<void> { await repository.checkoutBranch(target) }
 function createWorktreeFromBranch(branch: string): void {
@@ -297,6 +345,7 @@ function createWorktreeFromBranch(branch: string): void {
 }
 watch(managingWorktrees, (managing) => { if (!managing) worktreeInitialBranch.value = '' })
 async function inspectWorktree(path: string, reveal = false): Promise<void> {
+  acceptSelection()
   submodules.clearInspection()
   graphReveal.value = reveal ? { kind: 'worktree', path } : null
   if (reveal) search.value = ''
@@ -313,6 +362,7 @@ async function inspectWorktree(path: string, reveal = false): Promise<void> {
   await inspection.inspect(path)
 }
 async function selectStatusFile(path: string, group: RepositoryStatusGroup): Promise<void> {
+  acceptSelection()
   submodules.clearInspection()
   repository.setDiffTarget({ kind: group === 'staged' ? 'indexToHead' : 'workdirToIndex' })
   workingPath.value = path
@@ -329,6 +379,7 @@ function selectWorkingFile(path: string): void {
   diffClosed.value = false
 }
 async function selectChangesFile(path: string, comparison: WorkingComparison): Promise<void> {
+  acceptSelection()
   diffClosed.value = false
   if (comparison === workingComparison.value) {
     if (inspectionPath.value !== null) selectInspectedFile(path)
@@ -354,6 +405,7 @@ function mutateWorkingFiles(paths: readonly string[], verb: 'stage' | 'unstage')
 }
 function selectInspectedFile(path: string): void { void inspection.selectFile(path); diffClosed.value = false }
 function selectRef(sha: string): void {
+  acceptSelection()
   stashPreview.value = null
   inspection.close()
   submodules.clearInspection()
@@ -371,6 +423,7 @@ function selectRef(sha: string): void {
   }
 }
 function inspectSubmodule(path: string): void {
+  acceptSelection()
   rightCollapsed.value = false
   void submodules.select(path)
 }
@@ -490,7 +543,28 @@ watch(() => [repository.activeTabId, repository.activeTabEpoch, repoPath.value, 
     void submodules.reload()
   }, { immediate: true })
 function closeDiff(): void { diffClosed.value = true; focused.value = false }
-async function refresh(): Promise<void> { if (repoPath.value !== null) await repository.refreshRepository() }
+async function retryDiff(): Promise<void> {
+  if (inspectionPath.value !== null) {
+    if (inspectionLoading.value) return
+    if (inspectionSelectedPath.value !== null) await inspection.selectFile(inspectionSelectedPath.value)
+    else await inspection.load()
+  } else if (selectedSha.value !== null) await repository.retryCommitDiff()
+  else if (diffLoadState.value === 'error') await repository.loadDiff(true)
+}
+async function refresh(): Promise<void> {
+  const owner = repository.activeTabId
+  const path = repoPath.value
+  if (path === null) return
+  const sha = selectedSha.value
+  const generation = repository.loadGeneration
+  const diffGeneration = repository.commitDiffGeneration
+  const retryHistory = commitDiffLoadState.value === 'error' && sha !== null
+  await repository.refreshRepository(owner)
+  const live = repository.resolveTab(owner)
+  if (retryHistory && (owner !== null || repository.activeTabId === null) && live !== null
+    && live.state.repoPath === path && live.handles.loadGeneration === generation
+    && live.handles.commitDiffGeneration === diffGeneration && live.state.selectedSha === sha) await repository.retryCommitDiff(owner)
+}
 watch(() => [repository.activeTabId, selectedSha.value] as const, ([owner, sha], [previousOwner, previousSha]) => {
   if (owner === previousOwner && sha !== previousSha && sha !== null) { inspection.close(); tab.value = 'history'; diffClosed.value = false; focused.value = false }
 })
@@ -773,7 +847,7 @@ watch(tab, async value => {
         <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
         <GcRepositoryCommands ref="repositoryCommands" inline-commit @focus-commit="focusCommit" />
       </div>
-      <button :title="copy.providerUnknown" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.branchLoadError ? REPOSITORY_COPY.branchErrorHeading : remoteNames.join(', ') || copy.noRemotes }}</button>
+      <button :title="copy.settings" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.branchLoadError ? REPOSITORY_COPY.branchErrorHeading : remoteNames.join(', ') || (repository.remoteEntriesLoaded ? copy.noRemotes : copy.unknownCount) }}</button>
       <span v-if="repository.refreshState === 'loading'" role="status" class="refresh-note">{{ REFRESH_COPY.updating }}</span>
       <button v-if="repository.refreshError" data-ui="repo.refresh-retry" class="refresh-note text-red" :aria-describedby="refreshErrorId" @click="refresh">{{ REFRESH_COPY.retry }}</button>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
@@ -831,18 +905,18 @@ watch(tab, async value => {
         <GcIsland as="section" class="repo-center" :aria-label="copy.history">
           <div class="repo-viewbar">
             <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ REPOSITORY_INSPECTOR_COPY.commits }}</button>
-            <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ REPOSITORY_INSPECTOR_COPY.workingChanges }} <small>{{ changeCount }}</small></button>
+            <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ REPOSITORY_INSPECTOR_COPY.workingChanges }} <small>{{ changeCount ?? copy.unknownCount }}</small></button>
             <button v-if="tab === 'history' && repoPath !== null" type="button" data-ui="repo.history.purge" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button>
-            <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
+            <input v-if="tab === 'history'" v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope">
           </div>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
+          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
-            <GcRepositoryStatusPanel :selected-key="workingRowKey" @select="selectStatusFile" />
+            <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>
           <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
           <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
           <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
-            <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
+            <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused" @retry="retryDiff">
               <template #actions="{ selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
                   <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}</GcButton>
@@ -870,11 +944,11 @@ watch(tab, async value => {
             <template v-if="inspectionPath !== null">
               <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ visibleRepositoryText(inspectionPath) }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button data-ui="inspection.open-worktree" class="inline-flex items-center gap-gc-3" @click="openInspectedWorktree()"><span>{{ copy.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></button><small>{{ copy.inspecting }}</small><p v-if="inspectedWorktreeOpenError" role="alert" data-ui="inspection.open-worktree-error" class="text-red">{{ inspectedWorktreeOpenError }}</p></template></div>
             </template>
-            <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="diffClosed = false" @navigate="selectRef" />
+            <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="acceptSelection(); diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
               <p v-if="inspectionError || inspectionPath === null && diffError" role="alert" class="inspection-note text-red">{{ (inspectionError ?? diffError)?.message }}<button @click="inspectionPath ? inspectionSelectedPath ? inspection.selectFile(inspectionSelectedPath) : inspection.load() : repository.loadDiff(true)">{{ copy.retry }}</button></p>
               <p v-if="stagingError && inspectionPath === null" role="alert" class="inspection-note text-red">{{ stagingError.message }}</p>
-              <GcWorkingChangesLists v-if="(inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
+              <GcWorkingChangesLists v-if="(tab !== 'changes' || inspectionPath !== null) && (inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
                 :repo-path="(inspectionPath !== null ? inspectionOperationPath : repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"
                 :stats="inspectionPath !== null ? inspection.counts.stats.value : workingStats"
                 :active-updating="inspectionPath !== null ? inspection.counts.updating.value : workingCounts.updating.value"

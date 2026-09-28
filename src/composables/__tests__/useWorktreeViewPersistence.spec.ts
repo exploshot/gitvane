@@ -20,7 +20,7 @@ function setup() {
   const path = ref<string | null>('/repo')
   const ready = ref(true)
   const state = ref(fixture())
-  const restore = vi.fn(async (saved: WorktreeViewState) => { state.value = saved; return null })
+  const restore = vi.fn(async (saved: WorktreeViewState): Promise<string | null> => { state.value = saved; return null })
   const scope = effectScope(); scopes.push(scope)
   const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
   return { key, path, state, restore, persistence, scope }
@@ -34,6 +34,18 @@ beforeEach(() => {
 afterEach(async () => { for (const scope of scopes.splice(0)) scope.stop(); await settle(); vi.useRealTimers() })
 
 describe('worktree view persistence', () => {
+  it('clears an obsolete selection notice without clearing persistence recovery errors', async () => {
+    getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: fixture(), recovery: { message: 'Saved state recovery failed' } } })
+    const { restore, persistence } = setup()
+    restore.mockResolvedValue('Saved commit is unavailable')
+    await settle()
+    expect(persistence.notice.value).toBe('Saved commit is unavailable')
+    expect(persistence.error.value).toBe('Saved state recovery failed')
+    persistence.clearNotice()
+    expect(persistence.notice.value).toBeNull()
+    expect(persistence.error.value).toBe('Saved state recovery failed')
+  })
+
   it.each([
     [{ code: 'store_unavailable', message: '' }, 'store_unavailable'],
     ['invalid layout argument', 'invalid layout argument'],
@@ -234,7 +246,7 @@ describe('remote worktree view persistence', () => {
     const path = ref<string | null>(endpoint)
     const ready = ref(true)
     const state = ref(fixture(endpoint))
-    const restore = vi.fn(async (saved: WorktreeViewState) => { state.value = saved; return null })
+    const restore = vi.fn(async (saved: WorktreeViewState): Promise<string | null> => { state.value = saved; return null })
     const scope = effectScope(); scopes.push(scope)
     const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
     return { key, path, state, restore, persistence, scope }

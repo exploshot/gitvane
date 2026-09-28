@@ -779,13 +779,10 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
     repository.selectUncommitted(scopedTab)
     repository.setDiffTarget({ kind: state.workingComparison }, scopedTab)
     if (state.surface === 'changes' || state.workingPath !== null) {
-      await repository.loadDiff(false, scopedTab)
+      await repository.loadDiff(false, scopedTab, state.workingPath)
       if (!current()) return null
       if (diffError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
       else if (state.workingPath !== null && diffFileSummaries.value.some(entry => diffFilePath(entry) === state.workingPath)) {
-        await repository.selectDiffPath(state.workingPath, scopedTab)
-        if (!current()) return null
-        if (diffError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
         workingPath.value = state.workingPath
         workingRowKey.value = statusRows.value.find(row => row.key === state.workingRowKey && row.entry.path === state.workingPath)?.key ?? null
       } else if (state.workingPath !== null) notices.add(VIEW_STATE_COPY.fileUnavailable(state.workingPath))

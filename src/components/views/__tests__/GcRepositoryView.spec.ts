@@ -949,6 +949,51 @@ describe('repository view tab round trips', () => {
     expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollLeft).toBe(36)
   })
 
+  it.each([
+    { label: 'the first file', savedPath: 'after.ts', expectedPath: 'after.ts', target: 'workdirToIndex', missing: false, failed: false },
+    { label: 'a later staged file', savedPath: 'retained.ts', expectedPath: 'retained.ts', target: 'indexToHead', missing: false, failed: false },
+    { label: 'a missing file', savedPath: 'missing.ts', expectedPath: 'after.ts', target: 'workdirToIndex', missing: true, failed: false },
+    { label: 'a file whose hydration fails', savedPath: 'retained.ts', expectedPath: 'retained.ts', target: 'workdirToIndex', missing: false, failed: true },
+  ] as const)('hydrates only once when restoring $label', async ({ savedPath, expectedPath, target, missing, failed }) => {
+    const pinia = createPinia()
+    useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
+    const store = useRepositoryStore(pinia)
+    const toasts = useToastStore(pinia)
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', worktreeRows: [] })
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'changes', search: '', explorerQuery: '',
+      graphReveal: null, selectedSha: null, workingPath: savedPath, workingRowKey: null,
+      workingComparison: target, inspection: null,
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retainedFile] })
+    if (failed) commands.getDiffFile.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Hydration failed' } })
+    mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    await flushPromises()
+
+    expect(commands.getWorktreeViewState).toHaveBeenCalledWith('/repo-a')
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo-a', { kind: target })
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(1)
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo-a', { kind: target }, expectedPath)
+    expect(store.workingDiffPath).toBe(expectedPath)
+    expect(store.diffLoadState).toBe(failed ? 'error' : 'ready')
+    if (failed) expect(store.diffError?.message).toContain('Hydration failed')
+    else {
+      expect(store.diffError).toBeNull()
+      expect(store.diffFiles).toHaveLength(1)
+      expect(store.diffFiles[0]?.newPath).toBe(expectedPath)
+    }
+    const expectedNotice = failed ? VIEW_STATE_COPY.comparisonUnavailable : missing ? VIEW_STATE_COPY.fileUnavailable(savedPath) : null
+    if (expectedNotice === null) expect(toasts.items).toHaveLength(0)
+    else {
+      expect(toasts.items).toHaveLength(1)
+      expect(toasts.items[0]?.message).toBe(expectedNotice)
+    }
+  })
+
   it('silently drops saved inspection and reveal for a pruned worktree', async () => {
     const pinia = createPinia()
     useWorkspaceStore(pinia).openRepositoryTab('/repo-a')

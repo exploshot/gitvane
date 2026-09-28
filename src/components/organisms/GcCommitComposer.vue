@@ -164,7 +164,7 @@ defineExpose({ focus })
 <template>
   <form class="commit-composer" :aria-label="copy.commit" @submit.prevent="commit">
     <p>{{ stagedCount }} {{ copy.staged }}</p>
-    <p v-if="stagedCount === 0">{{ copy.noStaged }}</p>
+    <p v-if="stagedCount === 0 && !amend">{{ copy.noStaged }}</p>
     <p v-if="error" role="alert" class="command-error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <pre v-if="commitOutput.length" role="status" data-ui="commit.output">{{ commitOutput.join('') }}</pre>
@@ -188,7 +188,7 @@ defineExpose({ focus })
       </div>
       <p>{{ copy.authorHint }}</p>
     </details>
-    <button class="command-submit" data-ui="commit.submit" type="submit" :disabled="!active || busy || identityLoading || amendBlocked || stagedCount === 0 || !summary.trim() || !name.trim() || !email.trim()">{{ amend ? copy.amend : copy.commit }}</button>
+    <button class="command-submit" data-ui="commit.submit" type="submit" :disabled="!active || busy || identityLoading || amendBlocked || (!amend && stagedCount === 0) || !summary.trim() || !name.trim() || !email.trim()">{{ amend ? copy.amend : copy.commit }}</button>
   </form>
 </template>
 

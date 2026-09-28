@@ -9,10 +9,10 @@ import { localBranchNameOf, localFullNameOf } from '@/composables/useBranchTarge
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { isWorkingFileSave } from '@/composables/useWorkingFileEditor'
-import { STAGING_COPY, stagingKey } from '@/constants/staging'
+import { emptyFileStagingBatch, STAGING_COPY, stagingKey } from '@/constants/staging'
 import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
 import type { HunkLineSelection } from '@/types/generated/bindings'
-import type { DiscardConfirmation, StagingVerb } from '@/constants/staging'
+import type { DiscardConfirmation, FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { commands } from '@/types/generated/bindings'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
@@ -121,6 +121,7 @@ export interface RepositoryTabState {
   graphRefreshRevision: number
   stagingPending: Record<string, boolean>
   stagingError: IpcError | null
+  stagingBatch: FileStagingBatch
   discardConfirmation: DiscardConfirmation | null
   worktreeRows: WorktreeRow[]
   worktreeLoadState: RepositoryLoadState
@@ -205,6 +206,7 @@ function initialTabState(): RepositoryTabState {
     graphRefreshRevision: 0,
     stagingPending: {},
     stagingError: null,
+    stagingBatch: emptyFileStagingBatch(),
     discardConfirmation: null,
     worktreeRows: [],
     worktreeLoadState: 'idle',
@@ -269,6 +271,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     graphRefreshRevision: source.graphRefreshRevision,
     stagingPending: { ...source.stagingPending },
     stagingError: source.stagingError,
+    stagingBatch: source.stagingBatch,
     discardConfirmation: source.discardConfirmation,
     worktreeRows: source.worktreeRows,
     worktreeLoadState: source.worktreeLoadState,
@@ -829,6 +832,46 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null || generation !== live.handles.statusGeneration
           || repositoryGeneration !== live.handles.loadGeneration) return
         live.state.stagingError = toIpcError(reason, SHELL_COPY.ipcFailed)
+      }
+    },
+    async mutateFiles(paths: readonly string[], verb: StagingVerb, tabId: TabId | null = null): Promise<void> {
+      const owner = tabId ?? this.activeTabId
+      if (owner === null) return
+      const tab = this.resolveTab(owner)
+      if (tab === null || tab.state.repoPath === null || tab.state.stagingBatch.pending) return
+      const repoPath = tab.state.repoPath
+      const generation = tab.handles.loadGeneration
+      const targets = [...new Set(paths)]
+      if (targets.length === 0) return
+      const current = () => {
+        const live = this.resolveTab(owner)
+        return live !== null && live.state.repoPath === repoPath && live.handles.loadGeneration === generation ? live : null
+      }
+      tab.state.stagingBatch = { pending: true, progress: { verb, current: 0, total: targets.length }, failures: [] }
+      try {
+        for (const [index, path] of targets.entries()) {
+          const live = current()
+          if (live === null) return
+          live.state.stagingBatch = { ...live.state.stagingBatch, progress: { verb, current: index + 1, total: targets.length } }
+          let message: string | null = null
+          try {
+            const completed = await this.mutateFile(path, verb, owner)
+            const settled = current()
+            if (settled === null) return
+            if (!completed) message = settled.state.stagingError?.message ?? STAGING_COPY.failed
+          } catch (reason: unknown) {
+            message = toIpcError(reason, STAGING_COPY.failed).message
+          }
+          const settled = current()
+          if (settled === null) return
+          if (message !== null) {
+            settled.state.stagingBatch = { ...settled.state.stagingBatch, failures: [...settled.state.stagingBatch.failures, { path, message }] }
+            return
+          }
+        }
+      } finally {
+        const live = current()
+        if (live !== null) live.state.stagingBatch = { ...live.state.stagingBatch, pending: false, progress: null }
       }
     },
     async mutateFile(path: string, verb: StagingVerb, tabId: TabId | null = null): Promise<boolean> {
@@ -1557,6 +1600,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.refreshError = null
       tab.state.stagingPending = {}
       tab.state.stagingError = null
+      tab.state.stagingBatch = emptyFileStagingBatch()
       const startupStatusGeneration = ++tab.handles.statusGeneration
       this.resetWorktrees(scope)
       this.resetDiff(scope)

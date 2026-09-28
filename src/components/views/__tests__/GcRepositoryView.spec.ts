@@ -75,6 +75,37 @@ function mountView() {
 }
 
 describe('GcRepositoryView', () => {
+  it.each([{ key: '+', verb: 'stage' }, { key: '-', verb: 'unstage' }] as const)('dispatches $verb only for the focused row when another file is selected', async ({ key, verb }) => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null, diffLoadState: 'ready', workingDiffPath: 'selected.ts',
+      diffFileSummaries: [
+        { oldPath: 'selected.ts', newPath: 'selected.ts', status: 'modified' },
+        { oldPath: 'focused.ts', newPath: 'focused.ts', status: 'modified' },
+      ] })
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await nextTick()
+    const inspector = wrapper.get('.repo-inspector')
+    expect(inspector.findAll('[data-comparison="workdirToIndex"] [data-commit-file-row]')).toHaveLength(2)
+    await inspector.get('[data-commit-file-path="focused.ts"]').trigger('keydown', { key })
+
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith('focused.ts', verb)
+    expect(store.workingDiffPath).toBe('selected.ts')
+  })
+
+  it('keeps the selected-file shortcut fallback when no focused row handles it', async () => {
+    const { store } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null, workingDiffPath: 'selected.ts' })
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await nextTick()
+    const event = new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true })
+    window.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith('selected.ts', 'stage')
+  })
+
   it('opens history purge for the selected file', async () => {
     const { store, wrapper, pinia } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', selectedPath: '.env' })

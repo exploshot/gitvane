@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import { storeToRefs } from 'pinia'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcFileSearch from '@/components/molecules/GcFileSearch.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -31,7 +31,7 @@ const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup] 
 
 const store = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
-const { loadState, error, repoPath, status, stagingPending, stagingError } = storeToRefs(store)
+const { loadState, error, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
 const { valid, rows, clean } = useWorkingTreeRows()
 const { query, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
 watch(() => [store.activeTabId, store.repoPath], (current, previous) => {
@@ -39,34 +39,19 @@ watch(() => [store.activeTabId, store.repoPath], (current, previous) => {
   query.value = '' })
 const listRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = useScrollbarWidth(listRef)
-const bulkPending = ref(false)
-const bulkProgress = ref<{ verb: 'stage' | 'unstage'; current: number; total: number } | null>(null)
-const bulkFailures = ref<Array<{ path: string; message: string }>>([])
+const bulkPending = computed(() => stagingBatch.value.pending)
+const bulkProgress = computed(() => stagingBatch.value.progress)
+const bulkFailures = computed(() => stagingBatch.value.failures)
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 
-const stageableRows = () => rows.value.filter(row => row.group !== 'staged')
-const unstageableRows = () => rows.value.filter(row => row.group === 'staged')
+const stageableRows = () => filtered.value.filter(row => row.group !== 'staged')
+const unstageableRows = () => filtered.value.filter(row => row.group === 'staged')
 const rowsForGroup = (group: RepositoryStatusGroup) => filtered.value.filter(row => row.group === group)
 
 async function mutateAll(kind: 'stage' | 'unstage'): Promise<void> {
   if (bulkPending.value) return
   const targets = (kind === 'stage' ? stageableRows() : unstageableRows()).map(row => row.entry.path)
-  if (targets.length === 0) return
-  bulkPending.value = true
-  bulkFailures.value = []
-  bulkProgress.value = { verb: kind, current: 0, total: targets.length }
-  try {
-    for (const [index, path] of targets.entries()) {
-      bulkProgress.value = { verb: kind, current: index + 1, total: targets.length }
-      const completed = await store.mutateFile(path, kind)
-      if (completed) continue
-      const failure = store.stagingError
-      bulkFailures.value.push({ path, message: failure === null ? STAGING_COPY.failed : failure.message })
-    }
-  } finally {
-    bulkPending.value = false
-    bulkProgress.value = null
-  }
+  await store.mutateFiles(targets, kind)
 }
 
 const { labels, unavailable } = CONTEXT_MENU_COPY
@@ -103,10 +88,11 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
 }
 
 function onFileShortcut(event: KeyboardEvent, path: string, group: RepositoryStatusGroup): void {
+  if (event.defaultPrevented) return
   const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
   if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
-  if (bulkPending.value) return
   event.preventDefault()
+  if (bulkPending.value) return
   void chooseFileAction(group === 'staged' || unstage ? 'unstage' : 'stage', path, group)
 }
 
@@ -151,8 +137,8 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
           <li class="border-b border-bd bg-panel">
             <div class="flex h-gc-32 items-center gap-gc-8 px-gc-8 text-gc-11 text-tx2">
               <span>{{ REPOSITORY_STATUS_COPY.groups[group] }} {{ rowsForGroup(group).length }}</span>
-              <GcButton v-if="group === 'unstaged'" size="row" :disabled="bulkPending || stageableRows().length === 0" data-stage-all @click="mutateAll('stage')">{{ STAGING_COPY.stageAll }}</GcButton>
-              <GcButton v-if="group === 'staged'" size="row" :disabled="bulkPending || unstageableRows().length === 0" data-unstage-all @click="mutateAll('unstage')">{{ STAGING_COPY.unstageAll }}</GcButton>
+              <GcButton v-if="group === 'unstaged'" size="row" :disabled="bulkPending || stageableRows().length === 0" data-stage-all @click="mutateAll('stage')">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</GcButton>
+              <GcButton v-if="group === 'staged'" size="row" :disabled="bulkPending || unstageableRows().length === 0" data-unstage-all @click="mutateAll('unstage')">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</GcButton>
             </div>
           </li>
           <GcContextMenu

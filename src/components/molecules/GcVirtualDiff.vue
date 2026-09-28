@@ -48,19 +48,28 @@ const rows = computed(() => {
   )
 })
 const contentHeight = computed(() => { void measurementRevision.value; return sizes.value.offset(rowCount.value) })
-const pinnedHeader = computed<string | null>(() => {
+const hunkBounds = computed(() => {
+  const bounds = new Map<DiffHunk, { bodyStart: number; end: number }>()
+  for (const span of spans.value) {
+    if (span.kind === 'header') {
+      bounds.set(span.hunk, { bodyStart: span.start + span.count, end: span.start + span.count })
+    } else if (span.kind !== 'gap' && span.sourceLines === undefined) {
+      const bound = bounds.get(span.hunk)
+      if (bound !== undefined) bound.end = span.start + span.count
+    }
+  }
+  return bounds
+})
+const pinnedHeader = computed<{ text: string; top: number } | null>(() => {
   void measurementRevision.value
   if (props.hunks.length < DIFF_VIEWPORT.stickyMinimumHunks) return null
   const topIndex = sizes.value.indexAt(scrollTop.value)
-  let pinned: string | null = null
-  let pinnedHeaderIndex = -1
-  for (const row of rows.value) {
-    if (row.index > topIndex) break
-    pinned = row.hunk.header
-    if (row.kind === 'header') pinnedHeaderIndex = row.index
-  }
-  if (pinnedHeaderIndex === topIndex && sizes.value.offset(topIndex) >= scrollTop.value) return null
-  return pinned
+  const row = rows.value.find(candidate => candidate.index === topIndex)
+  if (row === undefined) return null
+  const bound = hunkBounds.value.get(row.hunk)
+  if (bound === undefined || topIndex < bound.bodyStart || topIndex >= bound.end) return null
+  const headerHeight = DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight
+  return { text: row.hunk.header, top: Math.min(scrollTop.value, sizes.value.offset(bound.end) - headerHeight) }
 })
 function rowTop(index: number): string { return `${sizes.value.offset(index)}px` }
 function clampScroll(top: number): number { return Math.max(0, Math.min(top, Math.max(0, contentHeight.value - height.value))) }
@@ -224,7 +233,7 @@ watch(() => props.activeLine, (line) => {
     :style="{ '--diff-row-height': `${DIFF_VIEWPORT.rowHeight}px`, '--diff-header-height': `${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight}px`, '--diff-initial-height': `${DIFF_VIEWPORT.initialHeight}px`, ...(bounded ? { height: `${Math.min(DIFF_VIEWPORT.initialHeight, preparing ? DIFF_VIEWPORT.initialHeight : contentHeight)}px` } : {}) }"
     @scroll="onScroll">
     <p v-if="preparing" role="status" class="diff-preparing p-gc-12 text-tx3" :style="{ top: `${scrollTop}px` }">{{ DIFF_VIEWPORT_COPY.preparing }}</p>
-    <div v-if="!preparing && pinnedHeader !== null" class="diff-sticky" aria-hidden="true" data-diff-sticky :style="{ top: `${scrollTop}px` }">{{ pinnedHeader }}</div>
+    <div v-if="!preparing && pinnedHeader !== null" class="diff-sticky" aria-hidden="true" data-diff-sticky :style="{ top: `${pinnedHeader.top}px` }">{{ pinnedHeader.text }}</div>
     <div class="diff-content" :style="{ height: `${contentHeight}px` }">
       <template v-for="row in rows" :key="row.index">
         <div v-if="row.kind === 'header'" class="hunk-header" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-diff-hunk>

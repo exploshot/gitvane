@@ -7,6 +7,8 @@ export const STAGING_COPY = {
   unstage: 'Unstage',
   stageAll: 'Stage All Changes',
   unstageAll: 'Unstage All Changes',
+  stageFiltered: 'Stage matching files',
+  unstageFiltered: 'Unstage matching files',
   discard: 'Discard hunk',
   cancel: 'Cancel',
   confirm: 'Permanently discard hunk',
@@ -27,6 +29,16 @@ export const STAGING_COPY = {
 } as const
 
 export type StagingVerb = 'stage' | 'unstage'
+
+export interface FileStagingBatch {
+  pending: boolean
+  progress: { verb: StagingVerb; current: number; total: number } | null
+  failures: Array<{ path: string; message: string }>
+}
+
+export function emptyFileStagingBatch(): FileStagingBatch {
+  return { pending: false, progress: null, failures: [] }
+}
 
 export interface DiscardConfirmation {
   id: string

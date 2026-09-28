@@ -127,7 +127,7 @@ export function useRepositoryCommands() {
   // see NGG-136: the receipt reports a confirmed backend commit even when the
   // originating tab is gone; execute keeps its own epoch guards for the view.
   function commit(message: string, name: string, email: string, amend = false, onCommitted?: (commitOid: string) => void): Promise<boolean> {
-    if (!message.trim() || !name.trim() || !email.trim() || stagedCount.value === 0 || amend && !repository.status?.headSha) return invalid()
+    if (!message.trim() || !name.trim() || !email.trim() || (!amend && stagedCount.value === 0) || amend && !repository.status?.headSha) return invalid()
     commitOutput.value = []
     const date = new Date()
     const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / SIGNATURE_MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() }, authorDate: null, committerDate: null, noVerify: false }

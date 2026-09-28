@@ -9,7 +9,7 @@ import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
+import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import type { DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
@@ -154,7 +154,8 @@ describe('working changes groups', () => {
     { comparison: 'indexToHead', action: '[data-unstage-all]', verb: 'unstage' },
   ] as const)('keeps $comparison expanded when its bulk action is activated by keyboard', async ({ comparison, action, verb }) => {
     const wrapper = create()
-    await wrapper.setProps({ stagingEnabled: true })
+    const mutateFiles = vi.fn().mockResolvedValue(undefined)
+    await wrapper.setProps({ stagingEnabled: true, mutateFiles })
     await resolve(0, [file('staged.ts')])
     const group = wrapper.get(groupSelector(comparison))
     const heading = group.get('.changes-heading')
@@ -164,14 +165,32 @@ describe('working changes groups', () => {
     for (const key of ['Enter', ' ']) {
       await bulkAction.trigger('keydown', { key })
       await bulkAction.trigger('click')
-      expect(wrapper.emitted('mutateFile')?.at(-1)).toEqual([path, verb])
+      expect(mutateFiles).toHaveBeenLastCalledWith([path], verb)
       expect(heading.attributes('aria-expanded')).toBe('true')
       expect(group.get<HTMLElement>('.changes-files').element.style.display).not.toBe('none')
     }
-    expect(wrapper.emitted('mutateFile')).toHaveLength(2)
+    expect(mutateFiles).toHaveBeenCalledTimes(2)
 
     await heading.trigger('keydown', { key: 'Enter' })
     expect(heading.attributes('aria-expanded')).toBe('false')
+  })
+
+  it.each([
+    { comparison: 'workdirToIndex', action: '[data-stage-all]', verb: 'stage', label: STAGING_COPY.stageFiltered },
+    { comparison: 'indexToHead', action: '[data-unstage-all]', verb: 'unstage', label: STAGING_COPY.unstageFiltered },
+  ] as const)('delegates only filtered $comparison paths to the owned batch', async ({ comparison, action, verb, label }) => {
+    const wrapper = create()
+    const mutateFiles = vi.fn().mockResolvedValue(undefined)
+    await wrapper.setProps({ stagingEnabled: true, mutateFiles, entries: [file('match.ts'), file('hidden.ts')] })
+    await resolve(0, [file('match.ts'), file('hidden.ts')])
+    expect(rows(wrapper, comparison)).toHaveLength(2)
+    await wrapper.setProps({ query: 'match.ts' })
+    expect(rows(wrapper, comparison)).toHaveLength(1)
+    expect(wrapper.get(action).text()).toBe(label)
+    await wrapper.get(action).trigger('click')
+    expect(mutateFiles).toHaveBeenCalledTimes(1)
+    expect(mutateFiles).toHaveBeenCalledWith(['match.ts'], verb)
+    expect(wrapper.emitted('mutateFile')).toBeUndefined()
   })
 
   it('retains row identity and counts during revision refresh and discards out-of-order results', async () => {

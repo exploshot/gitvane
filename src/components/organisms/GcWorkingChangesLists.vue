@@ -21,6 +21,7 @@ import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
+import type { FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { commands } from '@/types/generated/bindings'
@@ -40,12 +41,14 @@ const props = defineProps<{
   collectionRevision?: number
   stagingEnabled?: boolean
   mutateFile?: (path: string, verb: 'stage' | 'unstage') => Promise<boolean>
+  mutateFiles?: (paths: readonly string[], verb: StagingVerb) => Promise<void>
+  stagingBatch?: FileStagingBatch
 }>()
 const historyPurge = useHistoryPurgeStore()
 const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage']; ignoreFile: [path: string] }>()
-const bulkPending = ref(false)
-const bulkProgress = ref<{ verb: 'stage' | 'unstage'; current: number; total: number } | null>(null)
-const bulkFailures = ref<Array<{ path: string; message: string }>>([])
+const bulkPending = computed(() => props.stagingBatch?.pending === true)
+const bulkProgress = computed(() => props.stagingBatch?.progress ?? null)
+const bulkFailures = computed(() => props.stagingBatch?.failures ?? [])
 const query = computed({ get: () => props.query, set: value => emit('update:query', value) })
 const comparisons: WorkingComparison[] = ['workdirToIndex', 'indexToHead']
 const expanded = ref<Record<WorkingComparison, boolean>>({ workdirToIndex: true, indexToHead: true })
@@ -103,23 +106,10 @@ function prioritizePeer(): void {
 }
 
 async function mutateAll(comparison: WorkingComparison): Promise<void> {
-  if (props.stagingEnabled !== true || bulkPending.value) return
+  if (props.stagingEnabled !== true || bulkPending.value || props.mutateFiles === undefined) return
   const group = groups.value.find(item => item.comparison === comparison)
   if (group === undefined || group.rows.length === 0) return
-  bulkPending.value = true
-  bulkFailures.value = []
-  bulkProgress.value = { verb: comparison === 'indexToHead' ? 'unstage' : 'stage', current: 0, total: group.rows.length }
-  try {
-    for (const [index, row] of group.rows.entries()) {
-      bulkProgress.value = { ...bulkProgress.value, current: index + 1 }
-      const verb = comparison === 'indexToHead' ? 'unstage' : 'stage'
-      const succeeded = props.mutateFile === undefined ? (emit('mutateFile', row.path, verb), true) : await props.mutateFile(row.path, verb)
-      if (!succeeded) bulkFailures.value.push({ path: row.path, message: STAGING_COPY.mutationFailed })
-    }
-  } finally {
-    bulkPending.value = false
-    bulkProgress.value = null
-  }
+  await props.mutateFiles(group.rows.map(row => row.path), comparison === 'indexToHead' ? 'unstage' : 'stage')
 }
 
 const { labels, unavailable } = CONTEXT_MENU_COPY
@@ -158,10 +148,11 @@ async function chooseFileAction(action: string, path: string, comparison: Workin
 }
 
 function onFileShortcut(event: KeyboardEvent, path: string, comparison: WorkingComparison): void {
+  if (event.defaultPrevented) return
   const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
   if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
-  if (props.stagingEnabled !== true || bulkPending.value) return
   event.preventDefault()
+  if (props.stagingEnabled !== true || bulkPending.value) return
   void chooseFileAction(unstage ? 'unstage' : 'stage', path, comparison)
 }
 
@@ -231,8 +222,8 @@ onScopeDispose(() => { generation += 1 })
         <span>{{ group.title }}</span>
         <span class="changes-count">{{ group.total }}</span>
         <span v-if="group.loading" class="changes-loading">{{ copy.loading }}</span>
-        <button v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ STAGING_COPY.stageAll }}</button>
-        <button v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ STAGING_COPY.unstageAll }}</button>
+        <button v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</button>
+        <button v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="mutateFiles === undefined || bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</button>
       </div>
       <div v-show="expanded[group.comparison]" :ref="element => setViewport(group.comparison, element)" class="changes-files" data-diff-stats-list @scroll="virtualRows[group.comparison].onScroll">
         <div class="changes-virtual-space" :style="{ height: `${virtualRows[group.comparison].totalHeightPx.value}px` }">

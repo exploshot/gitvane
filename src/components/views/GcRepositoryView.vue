@@ -253,12 +253,12 @@ function onWorkspaceStagingShortcut(event: KeyboardEvent): void {
   if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
   if (!canStage.value || workingDiffPath.value === null) return
   event.preventDefault()
+  if (repository.stagingBatch.pending) return
   const verb = unstage ? 'unstage' : 'stage'
   void repository.mutateFile(workingDiffPath.value, verb)
 }
 function onWorkspaceKeydown(event: KeyboardEvent): void {
   viewPersistence.interact(event)
-  onWorkspaceStagingShortcut(event)
 }
 onMounted(() => window.addEventListener('keydown', onWorkspaceStagingShortcut))
 onBeforeUnmount(() => window.removeEventListener('keydown', onWorkspaceStagingShortcut))
@@ -348,6 +348,9 @@ async function ignoreWorkingFile(path: string): Promise<void> {
 }
 function mutateWorkingFile(path: string, verb: 'stage' | 'unstage'): Promise<boolean> {
   return repository.mutateFile(path, verb)
+}
+function mutateWorkingFiles(paths: readonly string[], verb: 'stage' | 'unstage'): Promise<void> {
+  return repository.mutateFiles(paths, verb)
 }
 function selectInspectedFile(path: string): void { void inspection.selectFile(path); diffClosed.value = false }
 function selectRef(sha: string): void {
@@ -882,6 +885,7 @@ watch(tab, async value => {
                 @prioritize="paths => inspectionPath !== null ? inspection.counts.prioritize(paths) : workingCounts.prioritize(paths)"
                 @mutate-file="(path, verb) => repository.mutateFile(path, verb)"
                 :mutate-file="mutateWorkingFile"
+                :mutate-files="mutateWorkingFiles" :staging-batch="inspectionPath === null ? repository.stagingBatch : undefined"
                 @ignore-file="ignoreWorkingFile" />
             </template>
           </div>

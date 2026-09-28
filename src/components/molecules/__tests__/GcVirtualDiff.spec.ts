@@ -20,6 +20,24 @@ function largeHunk(): DiffHunk {
   return { ...mixedHunk, oldStart: 1, oldLines: 20_000, newStart: 1, newLines: 20_000, lines: Array.from({ length: 20_000 }, (_, index) => ({ ...mixedHunk.lines[0]!, content: `line ${index + 1}\n`, oldLineno: index + 1, newLineno: index + 1 })) }
 }
 
+function scrollableHunks(): DiffHunk[] {
+  return [10, 100].map(start => ({
+    ...mixedHunk,
+    header: `@@ -${start},40 +${start},40 @@`,
+    oldStart: start,
+    newStart: start,
+    oldLines: 40,
+    newLines: 40,
+    lines: Array.from({ length: 40 }, (_, index) => ({
+      ...mixedHunk.lines[0]!,
+      origin: 'context' as const,
+      content: `line ${start + index}\n`,
+      oldLineno: start + index,
+      newLineno: start + index,
+    })),
+  }))
+}
+
 function withoutVueScope(element: Element): string {
   const clone = element.cloneNode(true) as Element
   for (const node of [clone, ...clone.querySelectorAll('*')]) {
@@ -562,6 +580,110 @@ describe('GcVirtualDiff', () => {
     viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * DIFF_VIEWPORT.overscanRows * 4
     await viewport.trigger('scroll')
     expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+  })
+
+  it.each(['unified', 'split'] as const)('keeps leading expanded context and the first real header unobscured in %s mode', async mode => {
+    const hunks = scrollableHunks()
+    const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 8, head: [], tail: [mixedHunk.lines[0]!], loading: false, error: null, allowUp: true, allowDown: false }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks, mode, gaps: [gap] } })
+    await nextTick()
+    expect(wrapper.findAll('[data-diff-hunk]')).toHaveLength(1)
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    await wrapper.get('[data-context-up]').trigger('click')
+    expect(wrapper.emitted('expandContext')).toEqual([[0, 'up']])
+
+    const viewport = wrapper.get('.diff-viewport')
+    const header = wrapper.get('[data-diff-hunk]').element as HTMLElement
+    const headerTop = Number.parseFloat(header.style.top)
+    expect(headerTop).toBeGreaterThan(DIFF_VIEWPORT.rowHeight)
+    viewport.element.scrollTop = headerTop + 1
+    await viewport.trigger('scroll')
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+
+    viewport.element.scrollTop = headerTop + DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight
+    await viewport.trigger('scroll')
+    expect(wrapper.get('[data-diff-sticky]').text()).toBe(hunks[0]!.header)
+    viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * DIFF_VIEWPORT.overscanRows * 3
+    await viewport.trigger('scroll')
+    expect(wrapper.find(`[data-diff-hunk][data-row-index="${header.dataset.rowIndex}"]`).exists()).toBe(false)
+    expect(wrapper.get('[data-diff-sticky]').text()).toBe(hunks[0]!.header)
+
+    await wrapper.setProps({ mode: mode === 'unified' ? 'split' : 'unified' })
+    expect(viewport.element.scrollTop).toBe(0)
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+  })
+
+  it.each(['unified', 'split'] as const)('uses measured gap and header heights before pinning in %s mode', async mode => {
+    const observers = installRowObservers()
+    const hunks = scrollableHunks()
+    const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 9, head: [], tail: [], loading: false, error: null, allowUp: true, allowDown: false }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks, mode, gaps: [gap] } })
+    await nextTick()
+    const gapElement = wrapper.get('[data-context-gap]').element
+    const header = wrapper.get('[data-diff-hunk]').element
+    layoutHeight(gapElement, 48)
+    layoutHeight(header, 72)
+    observers.emit(gapElement)
+    observers.emit(header)
+    await nextTick()
+
+    const viewport = wrapper.get('.diff-viewport')
+    viewport.element.scrollTop = 119
+    await viewport.trigger('scroll')
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    viewport.element.scrollTop = 120
+    await viewport.trigger('scroll')
+    expect(wrapper.get('[data-diff-sticky]').text()).toBe(hunks[0]!.header)
+    expect(wrapper.get('[data-diff-sticky]').attributes('style')).toContain('top: 120px')
+  })
+
+  it.each(['unified', 'split'] as const)('pushes the previous sticky header away before expanded context and the next hunk in %s mode', async mode => {
+    const hunks = scrollableHunks()
+    const gap: DiffContextGap = { id: 1, oldStart: 50, newStart: 50, count: 49, head: [mixedHunk.lines[0]!], tail: [], loading: false, error: null, allowUp: true, allowDown: true }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks, mode, gaps: [gap] } })
+    await nextTick()
+    const viewport = wrapper.get('.diff-viewport')
+    const firstEnd = (DIFF_VIEWPORT.headerRows + hunks[0]!.lines.length) * DIFF_VIEWPORT.rowHeight
+    viewport.element.scrollTop = firstEnd - DIFF_VIEWPORT.rowHeight / 2
+    await viewport.trigger('scroll')
+    expect(wrapper.get('[data-diff-sticky]').text()).toBe(hunks[0]!.header)
+    expect(wrapper.get('[data-diff-sticky]').attributes('style')).toContain(`top: ${firstEnd - DIFF_VIEWPORT.rowHeight}px`)
+
+    viewport.element.scrollTop = firstEnd
+    await viewport.trigger('scroll')
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    viewport.element.scrollTop += DIFF_VIEWPORT.rowHeight
+    await viewport.trigger('scroll')
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    await wrapper.get('[data-context-down]').trigger('click')
+    expect(wrapper.emitted('expandContext')).toEqual([[1, 'down']])
+
+    const nextHeader = wrapper.findAll('[data-diff-hunk]').find(row => row.text() === hunks[1]!.header)
+    expect(nextHeader).toBeDefined()
+    viewport.element.scrollTop = Number.parseFloat((nextHeader!.element as HTMLElement).style.top)
+    await viewport.trigger('scroll')
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    viewport.element.scrollTop += DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight
+    await viewport.trigger('scroll')
+    expect(wrapper.get('[data-diff-sticky]').text()).toBe(hunks[1]!.header)
+  })
+
+  it('uses the external scroll boundary for the first sticky header', async () => {
+    const scroller = externalScroller()
+    const hunks = scrollableHunks()
+    const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 9, head: [], tail: [], loading: false, error: null, allowUp: true, allowDown: false }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks, gaps: [gap], scrollContainer: scroller.container, stickyHeader: scroller.header } })
+    await nextTick()
+    scroller.follow(wrapper.get('.diff-viewport').element)
+    scroller.scrollTo(0)
+    await nextTick()
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    scroller.scrollTo(DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight)
+    await nextTick()
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    scroller.scrollTo(DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight * 2)
+    await nextTick()
+    expect(wrapper.get('[data-diff-sticky]').text()).toBe(hunks[0]!.header)
   })
 
   it('offsets the first diff row below the hunk header row so nothing is covered at rest', async () => {

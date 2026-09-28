@@ -8,6 +8,7 @@ import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPa
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { workingTreeRowKey } from '@/composables/useWorkingTreeRows'
+import { STAGING_COPY } from '@/constants/staging'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS } from '@/constants/repositoryStatus'
@@ -82,6 +83,23 @@ function mountPanel() {
 }
 
 describe('GcRepositoryStatusPanel', () => {
+  it.each([
+    { query: 'new.ts', selector: '[data-stage-all]', verb: 'stage', path: 'new.ts', label: STAGING_COPY.stageFiltered },
+    { query: 'renamed.ts', selector: '[data-unstage-all]', verb: 'unstage', path: 'renamed.ts', label: STAGING_COPY.unstageFiltered },
+  ] as const)('limits $verb all to files matching the visible search', async ({ query, selector, verb, path, label }) => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, status: changedStatus, loadState: 'ready' })
+    const mutate = vi.spyOn(store, 'mutateFiles').mockResolvedValue()
+    await nextTick()
+    expect(wrapper.findAll('[data-working-tree-row]')).toHaveLength(EXPECTED_ROW_COUNT)
+    await wrapper.get('[data-file-search]').setValue(query)
+    expect(wrapper.findAll('[data-working-tree-row]')).toHaveLength(1)
+    expect(wrapper.get(selector).text()).toBe(label)
+    await wrapper.get(selector).trigger('click')
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith([path], verb)
+  })
+
   it('shows idle state before opening a repository', () => {
     const { wrapper } = mountPanel()
     expect(wrapper.get('section').attributes('aria-label')).toBe(REPOSITORY_STATUS_COPY.heading)

@@ -1805,6 +1805,9 @@ fn continue_restack_refuses_a_submit_operation() {
 async fn subtree_submission_only_pushes_descendants_and_preserves_the_stored_stack() {
     let (fixture, store, provider, credentials, stack) = prepared_fixture().await;
     assert_eq!(fixture.layers.len(), 3);
+    let ancestor = &fixture.layers[0];
+    git(&fixture.local, &["push", "origin", &ancestor.branch_name]);
+    assert_eq!(fixture.remote_tip(&ancestor.branch_name), Some(ancestor.tip_oid.clone()));
     let root_branch = fixture.layers[1].branch_name.clone();
     let repo_path = fixture.local.to_str().unwrap().to_string();
     let preview = preview_stack_submission_impl(
@@ -1838,7 +1841,8 @@ async fn subtree_submission_only_pushes_descendants_and_preserves_the_stored_sta
         error.refusal,
         Some(IpcRefusal::Stack { reason: IpcStackRefusal::StackSubmissionPreviewStale })
     );
-    for layer in &fixture.layers {
+    assert_eq!(fixture.remote_tip(&ancestor.branch_name), Some(ancestor.tip_oid.clone()));
+    for layer in &fixture.layers[1..] {
         assert_eq!(fixture.remote_tip(&layer.branch_name), None);
     }
     let receipt = confirm_stack_submission_impl(
@@ -1852,7 +1856,7 @@ async fn subtree_submission_only_pushes_descendants_and_preserves_the_stored_sta
     .await
     .unwrap();
     assert_eq!(receipt.outcome, StackSubmissionOutcome::Completed);
-    assert_eq!(fixture.remote_tip(&fixture.layers[0].branch_name), None);
+    assert_eq!(fixture.remote_tip(&ancestor.branch_name), Some(ancestor.tip_oid.clone()));
     for layer in &fixture.layers[1..] {
         assert_eq!(fixture.remote_tip(&layer.branch_name), Some(layer.tip_oid.clone()));
     }

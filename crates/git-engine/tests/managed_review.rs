@@ -1479,6 +1479,10 @@ fn card_read_detects_new_loose_object_in_existing_fanout() {
         .unwrap()
         .set_times(fs::FileTimes::new().set_modified(before + Duration::from_secs(1)))
         .unwrap();
+    fs::File::open(&objects)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(objects_modified))
+        .unwrap();
     assert_eq!(fs::metadata(&objects).unwrap().modified().unwrap(), objects_modified);
     open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
     assert_eq!(managed_review_full_scan_count(), scans + 1);

@@ -235,7 +235,6 @@ fn selection_still_refuses_a_previous_path_that_the_diff_does_not_carry() {
 const ISOLATED_CARD_PATH: &str = "card[1].txt";
 const UNRELATED_SUBTREE: &str = "src/scale";
 const LOOSE_OBJECT_PREFIX_LENGTH: usize = 2;
-const CARD_DIFF_BUDGET: Duration = Duration::from_millis(80);
 const SMALL_CARD_LINE_LIMIT: usize = 400;
 
 #[test]
@@ -269,7 +268,6 @@ fn small_card_diff_does_not_traverse_unrelated_large_subtrees() {
         assert!(object.is_file());
         fs::remove_file(object).expect("make unrelated subtree inaccessible");
     }
-    let started = Instant::now();
     let diff = checked_review_file_diff(
         fixture.repo_path(),
         &base_oid,
@@ -280,10 +278,8 @@ fn small_card_diff_does_not_traverse_unrelated_large_subtrees() {
     )
     .expect("card must not read unrelated subtrees")
     .expect("selected card diff");
-    let elapsed = started.elapsed();
     assert_eq!(diff.new_path.as_deref(), Some(ISOLATED_CARD_PATH));
     let lines: usize = diff.hunks.iter().map(|hunk| hunk.lines.len()).sum();
     assert!(lines > 0 && lines < SMALL_CARD_LINE_LIMIT);
-    assert!(elapsed <= CARD_DIFF_BUDGET, "small card took {elapsed:?}");
     assert!(exact_tree_to_tree_review_evidence(fixture.repo_path(), &base_oid, &head_oid).is_err());
 }

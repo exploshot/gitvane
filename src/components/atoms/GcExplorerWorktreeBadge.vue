@@ -26,13 +26,24 @@ const emit = defineEmits<{ inspect: [path: string] }>()
   >
     <GcIcon name="worktree" size="branch" />
     <template v-if="compact">
-      <GcIcon v-if="missing" name="x" aria-hidden="true" size="branch" />
-      <span v-else-if="dirtyCount === null" aria-hidden="true">{{ EXPLORER_COPY.statusUnknownMarker }}</span>
-      <GcIcon v-else-if="dirtyCount === 0" name="check" aria-hidden="true" size="branch" />
-      <span v-else>{{ dirtyCount }}</span>
+      <span class="compact-marker inline-flex" aria-hidden="true">
+        <GcIcon v-if="missing" name="x" size="branch" />
+        <span v-else-if="dirtyCount === null">{{ EXPLORER_COPY.statusUnknownMarker }}</span>
+        <GcIcon v-else-if="dirtyCount === 0" name="check" size="branch" />
+        <span v-else>{{ dirtyCount }}</span>
+      </span>
+      <span class="compact-status" aria-hidden="true">{{ status }}</span>
     </template>
     <span v-else>{{ status }}</span>
   </button>
   </GcTooltip>
   </span>
 </template>
+
+<style scoped>
+.compact-status { display: none; }
+@container explorer-ref (min-width: 320px) {
+  .compact-status { display: inline; max-width: var(--gc-size-120); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .compact-marker { display: none; }
+}
+</style>

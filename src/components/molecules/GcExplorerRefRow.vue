@@ -221,8 +221,8 @@ async function chooseContextAction(action: string): Promise<void> {
   <GcContextMenu :actions="contextActions()" @open="remoteReview.open(); startPullRequest.check()" @close="remoteReview.close(); startPullRequest.close()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" :data-valid-drop="integration.validTarget(branch.fullName)"
       :title="integration.targetReason(branch.fullName) ?? undefined"
-      :draggable="branch.kind === 'localBranch'" class="min-w-0 px-gc-4"
-      :class="[compact ? 'flex h-full items-center' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
+      :draggable="branch.kind === 'localBranch'" class="explorer-ref-row min-w-0 px-gc-4"
+      :class="[compact ? 'flex h-full items-center' : '', worktrees.length === 1 ? 'single-worktree' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
       @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">
       <GcTooltip v-slot="{ describedBy }" :text="trackingDescription" :trigger-class="compact ? 'h-full min-w-0 flex-1' : 'w-full'">
       <GcExplorerAction
@@ -341,6 +341,8 @@ async function chooseContextAction(action: string): Promise<void> {
 </template>
 
 <style scoped>
+.explorer-ref-row { container-type: inline-size; width: 100%; }
+.single-worktree { container-name: explorer-ref; }
 .current-branch-action { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-teal); }
 .branch-tracking { padding-top: var(--gc-size-4); padding-bottom: var(--gc-size-2); }
 </style>

@@ -1,9 +1,13 @@
+import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+
+import GcReviewSectionContext from '@/components/molecules/GcReviewSectionContext.vue'
 
 import {
   buildReviewConstellation,
   computeReviewCanvasLayout,
   computeReviewSourceLayout,
+  reviewCanvasFileNodeId,
   reviewCanvasSectionNodeId,
   reviewSelectionFallback,
 } from '@/composables/useReviewConstellationLayout'
@@ -297,5 +301,37 @@ describe('bottom-root review trees', () => {
     expect(layout.nodes.map((entry) => entry.id)).toEqual(['first-source', 'middle-source', 'later-source'])
     expect(layout.nodes[1]!.y).toBeGreaterThan(layout.nodes[0]!.y + layout.nodes[0]!.height)
     expect(layout.edges).toHaveLength(0)
+  })
+})
+
+function sectionlessParentPlan(): ReviewAnalysis {
+  const base = plan()
+  const child = base.files.find((file) => file.id === 'b')
+  if (child === undefined) throw new Error('fixture file b')
+  return {
+    ...base,
+    stacks: [{ id: 'only', title: 'Only', explanation: 'Only', fileIds: ['parent', 'b'] }],
+    files: [child, { ...child, id: 'parent', path: 'parent.ts', sectionTree: null }],
+    fileTree: [{ stackId: 'only', tree: { branches: [
+      { parentId: 'parent', childId: 'b', order: 0, explanation: 'Parent leads to b' },
+    ] } }],
+  }
+}
+
+describe('files without sections', () => {
+  it('keeps a section-less parent file listed before its sectioned child', () => {
+    const analysis = sectionlessParentPlan()
+    const built = constellation(analysis, 'everything')
+    const parentId = reviewCanvasFileNodeId('parent')
+    expect(built.fileNodeIds).toEqual([parentId, reviewCanvasSectionNodeId('b', 'b-root')])
+    expect(built.cards.get(parentId)?.kind).toBe('file')
+    expect(built.nodes.find((entry) => entry.id === reviewCanvasSectionNodeId('b', 'b-root'))?.parentId).toBe(parentId)
+  })
+
+  it('renders the section context of that parent file', () => {
+    const analysis = sectionlessParentPlan()
+    const wrapper = mount(GcReviewSectionContext, { props: { analysis, nodeId: { kind: 'file', fileId: 'parent' } } })
+    expect(wrapper.find('[data-review-section-context]').text()).toContain('parent.ts')
+    expect(wrapper.text()).toContain('b-root')
   })
 })

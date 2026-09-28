@@ -610,8 +610,10 @@ export function buildReviewConstellation(
   const representativeIds = new Map<string, string>()
   for (const file of files) {
     const fileId = reviewCanvasFileNodeId(file.id)
-    const roots = nodes.filter((node) => node.kind === 'section' && node.parentId === fileId)
-      .sort((left, right) => left.order - right.order)
+    const roots = nodes.filter((node) => {
+      const card = cards.get(node.id)
+      return card?.kind === 'section' && card.fileId === file.id && node.parentId === fileId
+    }).sort((left, right) => left.order - right.order)
     const entry = roots[0] ?? (file.sectionTree !== null && file.sectionTree.sections.length > 0
       ? nodes.find((node) => {
         const card = cards.get(node.id)

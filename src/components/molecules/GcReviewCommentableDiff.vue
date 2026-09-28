@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
@@ -15,7 +15,7 @@ import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
 import { REVIEW_CANVAS_ICONS } from '@/constants/reviewAnalysis'
-import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
+import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_SPLIT_MIN_WIDTH_PX, REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import type { DiffHunk, DiffLine, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
@@ -53,6 +53,19 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ dependencyDetails: [anchor: HTMLElement | null] }>()
 const preferences = useReviewDiffPreferencesStore()
 const wholeFileRevealed = ref(false)
+const shellRef = ref<HTMLElement | null>(null)
+const shellWidth = ref(Number.POSITIVE_INFINITY)
+const splitFits = computed(() => shellWidth.value >= REVIEW_DIFF_SPLIT_MIN_WIDTH_PX)
+const mode = computed(() => splitFits.value ? preferences.mode : 'unified')
+let shellObserver: ResizeObserver | null = null
+onMounted(() => {
+  const shell = shellRef.value
+  if (shell === null || typeof ResizeObserver !== 'function') return
+  shellWidth.value = shell.clientWidth
+  shellObserver = new ResizeObserver(() => { shellWidth.value = shell.clientWidth })
+  shellObserver.observe(shell)
+})
+onBeforeUnmount(() => shellObserver?.disconnect())
 watch(() => [props.contextKey, props.path], () => { wholeFileRevealed.value = false })
 const scoped = computed(() => scopeHunksToChangedRanges(props.hunks, props.changedRanges))
 const renderedHunks = computed(() => wholeFileRevealed.value ? props.hunks : scoped.value.visible)
@@ -138,8 +151,12 @@ function publishedResolved(line: DiffLine): boolean {
 </script>
 
 <template>
-  <div class="review-commentable-diff-shell">
+  <div
+    ref="shellRef"
+    class="review-commentable-diff-shell"
+  >
     <GcSettingsSegmented
+      v-if="splitFits"
       :label="REVIEW_DIFF_COPY.viewMode"
       :model-value="preferences.mode"
       :options="REVIEW_DIFF_MODE_OPTIONS"
@@ -170,7 +187,7 @@ function publishedResolved(line: DiffLine): boolean {
         class="review-commentable-diff"
         :hunks="renderedHunks"
         :decorations="decorations"
-        :mode="preferences.mode"
+        :mode="mode"
         :bounded="bounded"
         :context-key="contextKey"
         :selected-anchor="selectedAnchor"

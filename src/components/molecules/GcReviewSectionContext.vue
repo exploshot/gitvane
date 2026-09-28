@@ -108,17 +108,24 @@ const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(sig
       <h3>{{ copy.leadsTo }}</h3>
       <div v-for="child in children" :key="JSON.stringify(child.child)"><button type="button" @click="emit('selectNode', child.child)">{{ title(child.child) }}</button><p>{{ child.explanation }}</p></div>
     </section>
-    <section><h3>{{ copy.ranking }}</h3><p>{{ copy.role }} <b>{{ REVIEW_ROLE_LABELS[selected.ranking.role] }}</b> · {{ copy.order }} <b>{{ selected.ranking.orderRank + 1 }}</b></p><ul v-if="signals.length"><li v-for="signal in signals" :key="signal.signal">{{ REVIEW_SIGNAL_LABELS[signal.signal] }}: {{ signal.contribution }}</li></ul></section>
-    <section v-if="relations.length"><h3>{{ copy.relations }}</h3><button v-for="(entry, index) in relations" :key="index" type="button" @click="emit('selectNode', entry.target)">{{ REVIEW_RELATION_LABELS[entry.relation.kind] }} · {{ title(entry.target) }}</button></section>
+    <details class="review-section-fold"><summary><h3>{{ copy.ranking }}</h3></summary><p>{{ copy.role }} <b>{{ REVIEW_ROLE_LABELS[selected.ranking.role] }}</b> · {{ copy.order }} <b>{{ selected.ranking.orderRank + 1 }}</b></p><ul v-if="signals.length"><li v-for="signal in signals" :key="signal.signal">{{ REVIEW_SIGNAL_LABELS[signal.signal] }}: {{ signal.contribution }}</li></ul></details>
+    <details v-if="relations.length" class="review-section-fold"><summary><h3>{{ copy.relations }}</h3><span>{{ relations.length }}</span></summary><button v-for="(entry, index) in relations" :key="index" type="button" @click="emit('selectNode', entry.target)">{{ REVIEW_RELATION_LABELS[entry.relation.kind] }} · {{ title(entry.target) }}</button></details>
   </div>
 </template>
 
 <style scoped>
-.review-section-context { flex: none; padding: var(--gc-size-16); color: var(--gc-tx2); font-size: var(--gc-size-12); line-height: var(--gc-line-body); }
+.review-section-context { flex: none; max-height: 45%; overflow: auto; overscroll-behavior: contain; padding: var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx2); font-size: var(--gc-size-12); line-height: var(--gc-line-body); }
 .review-section-badges { display: flex; gap: var(--gc-size-8); }
 h2 { margin-top: var(--gc-size-12); color: var(--gc-tx); font-size: var(--gc-size-16); font-weight: 600; }
 .review-section-path { font-family: var(--gc-font-mono); overflow-wrap: anywhere; }
-section { margin-top: var(--gc-size-16); padding-top: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); }
+section, .review-section-fold { margin-top: var(--gc-size-16); padding-top: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); }
+summary { display: flex; align-items: baseline; gap: var(--gc-size-6); cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: '▸'; color: var(--gc-tx3); font-size: var(--gc-size-10); }
+.review-section-fold[open] > summary::before { content: '▾'; }
+summary h3 { margin-bottom: 0; }
+summary span { color: var(--gc-tx3); font-size: var(--gc-size-11); }
+.review-section-fold[open] > summary { margin-bottom: var(--gc-size-6); }
 h3 { margin-bottom: var(--gc-size-6); color: var(--gc-tx3); font-size: var(--gc-size-11); text-transform: uppercase; letter-spacing: var(--gc-size-1); }
 button { display: block; text-align: left; color: var(--gc-ac2); padding-block: var(--gc-size-4); }
 button:hover { text-decoration: underline; }

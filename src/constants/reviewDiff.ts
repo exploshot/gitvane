@@ -4,6 +4,7 @@ import type { ReviewPriority } from '@/types/generated/bindings'
 export const REVIEW_DIFF_PREFERENCES_KEY = 'gitvane.reviewDiffPreferences.v1'
 export const REVIEW_DIFF_FALLBACK_PATCH_NAME = 'file.patch'
 export const REVIEW_DIFF_DEFAULT_MODE: DiffMode = 'unified'
+export const REVIEW_DIFF_SPLIT_MIN_WIDTH_PX = 720
 export const REVIEW_OPEN_HUNK_LIMIT = 8
 export const REVIEW_FILE_ROW_HEIGHT_PX = 28
 export const REVIEW_FILE_LIST_OVERSCAN_ROWS = 8

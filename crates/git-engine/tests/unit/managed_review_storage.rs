@@ -1,5 +1,6 @@
-use super::require_owned_empty_single_link_file;
-use crate::managed_review::{Error, Rejection};
+use super::{activity_lease, eviction_lease, require_owned_empty_single_link_file};
+use crate::managed_review::{Error, Rejection, DIRECTORY_FLAGS};
+use rustix::fs::Mode;
 use std::{fs::File, os::fd::OwnedFd};
 
 #[test]
@@ -28,4 +29,17 @@ fn owned_empty_single_link_file_check_rejects_content_links_and_directories() {
         require_owned_empty_single_link_file(&directory_fd),
         Err(Error::ReviewRepository { reason: Rejection::UnsafeDirectory })
     ));
+}
+
+#[test]
+fn released_activity_lease_admits_eviction_while_a_forked_descriptor_survives() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    let directory =
+        rustix::fs::open(temp.path(), DIRECTORY_FLAGS, Mode::empty()).expect("open directory");
+    let activity = activity_lease(&directory).expect("activity lease");
+    let inherited = activity.descriptor().try_clone().expect("duplicate descriptor");
+    assert!(eviction_lease(&directory).expect("eviction probe").is_none());
+    drop(activity);
+    assert!(eviction_lease(&directory).expect("eviction probe").is_some());
+    drop(inherited);
 }

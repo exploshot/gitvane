@@ -10,7 +10,7 @@ struct Candidate {
     host: OwnedFd,
     directory: OwnedFd,
     lock: Lock,
-    _activity: OwnedFd,
+    _activity: Lock,
     path: PathBuf,
     name: String,
     bytes: u64,
@@ -75,16 +75,16 @@ fn require_owned_empty_single_link_file(fd: &OwnedFd) -> Result<()> {
 #[path = "../../tests/unit/managed_review_storage.rs"]
 mod tests;
 
-pub(super) fn activity_lease(directory: &OwnedFd) -> Result<OwnedFd> {
+pub(super) fn activity_lease(directory: &OwnedFd) -> Result<Lock> {
     let fd = activity_file(directory)?;
     flock(&fd, FlockOperation::NonBlockingLockShared).map_err(storage)?;
-    Ok(fd)
+    Ok(Lock(fd))
 }
 
-fn eviction_lease(directory: &OwnedFd) -> Result<Option<OwnedFd>> {
+fn eviction_lease(directory: &OwnedFd) -> Result<Option<Lock>> {
     let fd = activity_file(directory)?;
     match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(fd)),
+        Ok(()) => Ok(Some(Lock(fd))),
         Err(Errno::WOULDBLOCK) => Ok(None),
         Err(error) => Err(storage(error)),
     }

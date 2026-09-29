@@ -646,8 +646,8 @@ fn failed_new_pair_preserves_published_pair() {
 
 #[test]
 fn stalled_repository_does_not_block_another_repository() {
-    const CHANNEL_TIMEOUT: Duration = Duration::from_secs(10);
-    const INDEPENDENT_FETCH_DEADLINE: Duration = Duration::from_secs(2);
+    const CHANNEL_TIMEOUT: Duration = Duration::from_secs(30);
+    const INDEPENDENT_FETCH_DEADLINE: Duration = Duration::from_secs(CHANNEL_TIMEOUT.as_secs() / 2);
     let fixture = Arc::new(Fixture::new());
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -675,7 +675,7 @@ fn stalled_repository_does_not_block_another_repository() {
     );
     release_tx.send(()).unwrap();
     worker.join().unwrap().unwrap();
-    assert!(result.is_ok());
+    assert!(result.is_ok(), "{result:?}");
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
 }
 

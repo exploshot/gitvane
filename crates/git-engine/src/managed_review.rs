@@ -343,7 +343,7 @@ impl ManagedReviewRoot {
 pub struct ManagedReviewLease {
     path: PathBuf,
     _directory: OwnedFd,
-    _activity: OwnedFd,
+    _activity: Lock,
     _root: ManagedReviewRoot,
 }
 impl ManagedReviewLease {
@@ -517,7 +517,15 @@ fn cleanup_stage(
     unlinkat(host, stage_name, AtFlags::REMOVEDIR).map_err(storage)
 }
 
+#[derive(Debug)]
 struct Lock(OwnedFd);
+impl Drop for Lock {
+    fn drop(&mut self) {
+        if let Err(error) = flock(&self.0, FlockOperation::Unlock) {
+            eprintln!("{}: {error}", storage(error));
+        }
+    }
+}
 impl Lock {
     fn acquire(directory: &OwnedFd, control: &ManagedReviewControl) -> Result<Self> {
         Self::acquire_mode(directory, control, FlockOperation::NonBlockingLockExclusive)

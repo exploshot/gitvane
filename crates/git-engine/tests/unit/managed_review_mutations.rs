@@ -149,3 +149,25 @@ fn repository_eviction_invalidates_usage() {
     assert!(!fixture.path.exists());
     assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
 }
+
+fn assert_release_survives_inherited_descriptor(
+    acquire: fn(&OwnedFd, &ManagedReviewControl) -> Result<Lock>,
+) {
+    let fixture = Fixture::new();
+    let lock = acquire(&fixture.root.directory, &ManagedReviewControl::new()).unwrap();
+    let inherited = lock.descriptor().try_clone().unwrap();
+    assert!(Lock::try_acquire(&fixture.root.directory).unwrap().is_none());
+    drop(lock);
+    assert!(Lock::try_acquire(&fixture.root.directory).unwrap().is_some());
+    drop(inherited);
+}
+
+#[test]
+fn released_exclusive_root_lock_is_free_while_a_forked_descriptor_survives() {
+    assert_release_survives_inherited_descriptor(Lock::acquire);
+}
+
+#[test]
+fn released_shared_root_lock_is_free_while_a_forked_descriptor_survives() {
+    assert_release_survives_inherited_descriptor(Lock::acquire_shared);
+}

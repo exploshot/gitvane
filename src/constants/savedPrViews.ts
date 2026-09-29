@@ -54,7 +54,6 @@ export const SAVED_PR_VIEW_PREDICATE_COPY: Readonly<
 export const SAVED_PR_VIEW_COPY = {
   heading: 'PR views',
   listLabel: 'Saved pull request views',
-  countUnknown: '—',
   loading: 'Loading PR views…',
   empty: 'No PR views yet.',
   noAccount: 'PR views need a provider account. None is selected for this workspace yet.',

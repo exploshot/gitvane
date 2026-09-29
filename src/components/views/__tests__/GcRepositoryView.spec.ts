@@ -289,14 +289,13 @@ describe('GcRepositoryView', () => {
     expect(retry).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['tab', 'sidebar'])('opens working changes from the %s and selects a file diff', async (entry) => {
+  it('opens working changes from the tab and selects a file diff', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
     commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
     await flushPromises()
-    if (entry === 'tab') await wrapper.get('[data-ui="repo.changes"]').trigger('click')
-    else wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('changes')
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="repo.changes"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(true)

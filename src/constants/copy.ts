@@ -49,7 +49,6 @@ export const REPOSITORY_COPY = {
   files: (count: number) => `${count} ${count === 1 ? 'file' : 'files'} changed`,
   additions: (count: number) => `+${count}`,
   deletions: (count: number) => `−${count}`,
-  countMeta: (count: number) => `·${count}`,
   remoteMeta: (names: readonly string[]) => `· ${names.join(', ')}`,
   headRef: (name: string) => `HEAD → ${name}`,
 } as const

@@ -131,6 +131,7 @@ interface WorkspaceStoreState {
   repositoryViews: Record<TabId, RepositoryTabViewRecord>
   parentTabs: Record<TabId, TabId>
   explorerScrolls: Record<TabId, number>
+  explorerExpansions: Record<TabId, Record<string, boolean>>
   commitDrafts: Record<TabId, CommitDraftRecord>
   // NGG-136: never reused, so a deleted and recreated draft cannot inherit a
   // revision an in-flight commit still holds.
@@ -162,6 +163,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     repositoryViews: {},
     parentTabs: {},
     explorerScrolls: {},
+    explorerExpansions: {},
     commitDrafts: {},
     commitDraftSequence: COMMIT_DRAFT_INITIAL_SEQUENCE,
   }),
@@ -290,6 +292,14 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.explorerScrolls[id] = offset
       return true
     },
+    explorerExpansionFor(id: TabId): Readonly<Record<string, boolean>> {
+      return this.explorerExpansions[id] ?? {}
+    },
+    setExplorerExpansion(id: TabId, key: string, expanded: boolean): boolean {
+      if (this.tabFor(id) === null) return false
+      this.explorerExpansions[id] = { ...this.explorerExpansions[id], [key]: expanded }
+      return true
+    },
     // see NGG-136 unit 6
     setTabAvailability(id: TabId, available: boolean): boolean {
       const tab = this.tabFor(id)
@@ -362,6 +372,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (this.commitRevealRequest?.tabId === id) this.commitRevealRequest = null
       delete this.parentTabs[id]
       delete this.explorerScrolls[id]
+      delete this.explorerExpansions[id]
       delete this.commitDrafts[id]
       useReviewTabsStore().close(id)
       useLocalPullRequestsStore().closeReview(id)

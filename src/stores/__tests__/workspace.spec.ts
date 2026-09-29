@@ -52,6 +52,20 @@ describe('useWorkspaceStore', () => {
     expect(store.rememberExplorerScroll(reopened, -1)).toBe(false)
   })
 
+  it('keeps explorer section expansion per tab for the session and drops it with the tab', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+    expect(store.setExplorerExpansion(first, 'section:tags', true)).toBe(true)
+    expect(store.setExplorerExpansion(first, 'local:folder:codex/', false)).toBe(true)
+    expect(store.explorerExpansionFor(first)).toEqual({ 'section:tags': true, 'local:folder:codex/': false })
+    expect(store.explorerExpansionFor(second)).toEqual({})
+    store.closeTab(first)
+    expect(store.explorerExpansions[first]).toBeUndefined()
+    expect(store.setExplorerExpansion(first, 'section:tags', true)).toBe(false)
+    expect(store.setExplorerExpansion(ABSENT_TAB, 'section:tags', true)).toBe(false)
+  })
+
   it('opens one tab per repository path and activates an existing tab instead of duplicating it', () => {
     const store = useWorkspaceStore()
     const first = store.openRepositoryTab(FIRST_REPO)

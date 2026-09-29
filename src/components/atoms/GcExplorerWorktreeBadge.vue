@@ -5,7 +5,7 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { EXPLORER_COPY } from '@/constants/explorer'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
-const props = defineProps<{ path: string; dirtyCount: number | null; compact?: boolean; unloaded?: boolean; missing?: boolean }>()
+const props = defineProps<{ path: string; dirtyCount: number | null; unloaded?: boolean; missing?: boolean }>()
 const status = computed(() => props.missing ? EXPLORER_COPY.missing : props.dirtyCount === null ? props.unloaded ? EXPLORER_COPY.inspectUnloaded : EXPLORER_COPY.statusUnknown : props.dirtyCount === 0 ? EXPLORER_COPY.clean : EXPLORER_COPY.changed(props.dirtyCount))
 const emit = defineEmits<{ inspect: [path: string] }>()
 </script>
@@ -25,16 +25,13 @@ const emit = defineEmits<{ inspect: [path: string] }>()
     @click="emit('inspect', props.path)"
   >
     <GcIcon name="worktree" size="branch" />
-    <template v-if="compact">
-      <span class="compact-marker inline-flex" aria-hidden="true">
-        <GcIcon v-if="missing" name="x" size="branch" />
-        <span v-else-if="dirtyCount === null">{{ EXPLORER_COPY.statusUnknownMarker }}</span>
-        <GcIcon v-else-if="dirtyCount === 0" name="check" size="branch" />
-        <span v-else>{{ dirtyCount }}</span>
-      </span>
-      <span class="compact-status" aria-hidden="true">{{ status }}</span>
-    </template>
-    <span v-else>{{ status }}</span>
+    <span class="compact-marker inline-flex" aria-hidden="true">
+      <GcIcon v-if="missing" name="x" size="branch" />
+      <span v-else-if="dirtyCount === null">{{ EXPLORER_COPY.statusUnknownMarker }}</span>
+      <GcIcon v-else-if="dirtyCount === 0" name="check" size="branch" />
+      <span v-else>{{ dirtyCount }}</span>
+    </span>
+    <span class="compact-status" aria-hidden="true">{{ status }}</span>
   </button>
   </GcTooltip>
   </span>

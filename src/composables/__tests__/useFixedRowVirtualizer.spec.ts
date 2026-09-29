@@ -7,12 +7,12 @@ import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 const ROW_HEIGHT_PX = 20
 const OVERSCAN_ROWS = 2
 
-function mountHarness(populationSize: number) {
+function mountHarness(populationSize: number, clampScroll = true) {
   const items = ref(Array.from({ length: populationSize }, (_unused, index) => index))
   const component = defineComponent({
     setup() {
       const source = computed(() => items.value)
-      const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(source, ROW_HEIGHT_PX, OVERSCAN_ROWS)
+      const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(source, ROW_HEIGHT_PX, OVERSCAN_ROWS, { clampScroll })
       return () => h('div', { ref: containerRef, onScroll }, [
         h('div', { style: { height: `${totalHeightPx.value}px` } },
           visibleItems.value.map(item => h('div', { key: item, 'data-row': item }))),
@@ -34,6 +34,20 @@ describe('useFixedRowVirtualizer', () => {
     await nextTick()
     expect(wrapper.findAll('[data-row]').map(row => row.attributes('data-row'))).toEqual(['7', '9'])
     expect(container.scrollTop).toBeLessThanOrEqual(items.value.length * ROW_HEIGHT_PX)
+    wrapper.unmount()
+  })
+
+  it('leaves the container offset to the browser when the owner has content after the rows', async () => {
+    const { wrapper, items } = mountHarness(1_000, false)
+    const container = wrapper.element as HTMLElement
+    const offset = 900 * ROW_HEIGHT_PX
+    Object.defineProperty(container, 'scrollTop', { value: 0, writable: true })
+    container.scrollTop = offset
+    await wrapper.trigger('scroll')
+    items.value = items.value.slice(0, 10)
+    await nextTick()
+    expect(items.value.length * ROW_HEIGHT_PX).toBeLessThan(offset)
+    expect(container.scrollTop).toBe(offset)
     wrapper.unmount()
   })
 

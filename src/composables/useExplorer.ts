@@ -1,9 +1,11 @@
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 
+import { matchesExplorerQuery } from '@/composables/explorerTree'
 import { useRepositoryStatusGroups } from '@/composables/useRepositoryStatusGroups'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { EXPLORER_UNCHANGED_STATUSES } from '@/constants/explorer'
+import { REMOTE_NAME_SEPARATOR } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { BranchRef, RepositoryStatus } from '@/types/generated/bindings'
@@ -12,6 +14,12 @@ export interface ExplorerRemote {
   name: string
   url: string | null
   branches: BranchRef[]
+}
+
+export interface ExplorerDivergence {
+  branch: string
+  ahead: number
+  behind: number
 }
 
 export interface ExplorerWorktree {
@@ -31,15 +39,30 @@ export function useExplorer() {
   const { localBranches, remoteBranches, remoteEntries, tags, worktreeRows, worktreeLoadState } = storeToRefs(store)
   const { valid, groups } = useRepositoryStatusGroups()
   const query = ref('')
-  const matches = (branch: BranchRef): boolean => branch.name.toLocaleLowerCase()
-    .includes(query.value.trim().toLocaleLowerCase())
-  const pinned = computed(() => localBranches.value.find((branch) => branch.isHead))
-  const branches = computed(() => localBranches.value.filter((branch) => !branch.isHead && matches(branch)))
+  const matches = (branch: BranchRef): boolean => matchesExplorerQuery(query.value, branch.name)
+  const head = computed(() => localBranches.value.find((branch) => branch.isHead) ?? null)
+  const branches = computed(() => localBranches.value.filter(matches))
+  const divergence = computed(() => {
+    const trackers = new Map<string, BranchRef[]>()
+    for (const branch of localBranches.value) {
+      if (branch.upstream !== null) trackers.set(branch.upstream, [...trackers.get(branch.upstream) ?? [], branch])
+    }
+    return new Map<string, ExplorerDivergence>([...trackers].flatMap(([upstream, tracking]) => {
+      const [only, ...others] = tracking
+      return only === undefined || others.length > 0 ? [] : [[upstream, { branch: only.name, ahead: only.ahead, behind: only.behind }] as const]
+    }))
+  })
   const filteredTags = computed(() => tags.value.filter(matches))
+  const configuredRemotes = computed(() => remoteEntries.value.map((entry) => entry.name)
+    .sort((left, right) => right.length - left.length))
+  function remoteGroupOf(branch: BranchRef): string | null {
+    const name = branch.name
+    return configuredRemotes.value.find((remote) => name.startsWith(`${remote}${REMOTE_NAME_SEPARATOR}`)) ?? remoteNameOf(branch)
+  }
   const remotes = computed<ExplorerRemote[]>(() => {
     const groups = new Map<string, ExplorerRemote>()
     for (const branch of remoteBranches.value) {
-      const name = remoteNameOf(branch)
+      const name = remoteGroupOf(branch)
       if (name === null) continue
       let group = groups.get(name)
       if (group === undefined) {
@@ -68,5 +91,5 @@ export function useExplorer() {
   function treesForBranch(name: string): ExplorerWorktree[] {
     return trees.value.filter(({ row }) => row.worktree.branchName === name)
   }
-  return { query, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch }
+  return { query, head, branches, divergence, filteredTags, remotes, workingChanges, trees, treesForBranch }
 }

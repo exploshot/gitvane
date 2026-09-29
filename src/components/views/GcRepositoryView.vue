@@ -932,7 +932,7 @@ watch(tab, async value => {
             :is-subtree-pull-pending="isSubtreePullPending" :subtree-action-error="submoduleActionError" :is-add-subtree-pending="isAddSubtreePending"
             :stashes="stashEntries" :stash-state="stashListState" :stash-error="stashListError"
             :is-stash-action-pending="isStashActionPending" :stash-action-error="stashMutationError" :is-save-stash-pending="isSaveStashPending"
-            @toggle-collapsed="leftCollapsed = !leftCollapsed" @changes="showChanges" @settings="settingsOpen = true"
+            @toggle-collapsed="leftCollapsed = !leftCollapsed" @settings="settingsOpen = true"
             @inspect-worktree="inspectWorktree($event, true)" @inspect-submodule="inspectSubmodule" @reload-submodules="submodules.reload()"
             @pull-subtree="pullSubtree" @add-subtree="addSubtree"
             @save-stash="saveStash" @apply-stash="applyStash" @pop-stash="popStash" @drop-stash="dropStash" @select-stash="selectStash"

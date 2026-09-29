@@ -3,6 +3,8 @@ import type { ComputedRef, Ref } from 'vue'
 
 export interface FixedRowRange { first: number; last: number }
 
+export interface FixedRowVirtualizerOptions { clampScroll?: boolean }
+
 export interface FixedRowVirtualizer<T> {
   containerRef: Ref<HTMLElement | null>
   visibleItems: ComputedRef<T[]>
@@ -16,6 +18,7 @@ export function useFixedRowVirtualizer<T>(
   items: ComputedRef<readonly T[]>,
   rowHeightPx: number,
   overscanRows: number,
+  options: FixedRowVirtualizerOptions = {},
 ): FixedRowVirtualizer<T> {
   const containerRef = ref<HTMLElement | null>(null)
   const scrollTop = ref(0)
@@ -71,7 +74,7 @@ export function useFixedRowVirtualizer<T>(
   })
   const visibleItems = computed(() => items.value.slice(range.value.first, range.value.last))
 
-  watch([items, viewportHeight], () => {
+  if (options.clampScroll !== false) watch([items, viewportHeight], () => {
     const maxScrollTop = Math.max(0, totalHeightPx.value - viewportHeight.value)
     scrollTop.value = Math.min(scrollTop.value, maxScrollTop)
     if (containerRef.value !== null) containerRef.value.scrollTop = scrollTop.value

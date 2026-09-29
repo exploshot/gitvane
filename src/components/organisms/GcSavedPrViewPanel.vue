@@ -2,9 +2,8 @@
 import { storeToRefs } from 'pinia'
 import { ref, watch } from 'vue'
 
-import GcButton from '@/components/atoms/GcButton.vue'
-import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcExplorerIconButton from '@/components/atoms/GcExplorerIconButton.vue'
+import GcExplorerSectionHeader from '@/components/molecules/GcExplorerSectionHeader.vue'
 import GcSavedPrViewRow from '@/components/molecules/GcSavedPrViewRow.vue'
 import GcSavedPrViewEditor from '@/components/organisms/GcSavedPrViewEditor.vue'
 import type { SavedPrViewEntry, SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
@@ -23,7 +22,7 @@ const {
 } = storeToRefs(store)
 const { listRef, activeIndex, activate, onKeydown, reorder } = useSavedPrViewPanel()
 
-const open = ref(true)
+const open = defineModel<boolean>('open', { default: true })
 const editorOpen = ref(false)
 const editorEntry = ref<SavedPrViewEvaluableEntry | null>(null)
 const editorSavedId = ref<string | null>(null)
@@ -38,10 +37,6 @@ watch(entries, (next) => {
   const pending = confirmingRemovalId.value
   if (pending !== null && !next.some(entry => entry.id === pending)) confirmingRemovalId.value = null
 }, { flush: 'sync' })
-
-function toggleOpen(): void {
-  open.value = !open.value
-}
 
 function openCreate(): void {
   editorEntry.value = null
@@ -78,19 +73,24 @@ async function confirmRemoval(id: string): Promise<void> {
 
 <template>
   <section :data-ui="NAMESPACE" class="saved-view-panel">
-    <div class="saved-view-panel-header">
-      <button type="button" :aria-expanded="open" :data-ui="`${NAMESPACE}.toggle`" class="saved-view-panel-toggle" @click="toggleOpen">
-        <GcSectionLabel :label="SAVED_PR_VIEW_COPY.heading" />
-        <span class="saved-view-panel-count">{{ loadState === 'ready' ? entries.length : SAVED_PR_VIEW_COPY.countUnknown }}</span>
-        <GcIcon name="chevron" size="branch" :class="open ? '' : '-rotate-90'" class="saved-view-panel-chevron" />
-      </button>
-      <GcButton
-        size="row"
-        :data-ui="`${NAMESPACE}.create`"
-        :disabled="providerAccountId === null || mutationPending"
-        @click="openCreate"
-      >{{ SAVED_PR_VIEW_COPY.create }}</GcButton>
-    </div>
+    <GcExplorerSectionHeader
+      :label="SAVED_PR_VIEW_COPY.heading"
+      :count="loadState === 'ready' ? entries.length : null"
+      :expanded="open"
+      :toggle-ui="`${NAMESPACE}.toggle`"
+      class="saved-view-panel-header"
+      @toggle="open = !open"
+    >
+      <template #actions>
+        <GcExplorerIconButton
+          :label="SAVED_PR_VIEW_COPY.create"
+          icon="plus"
+          :data-ui="`${NAMESPACE}.create`"
+          :disabled="providerAccountId === null || mutationPending"
+          @click="openCreate"
+        />
+      </template>
+    </GcExplorerSectionHeader>
 
     <div v-show="open" :data-ui="`${NAMESPACE}.body`">
       <p v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.noAccount }}</p>
@@ -154,12 +154,7 @@ async function confirmRemoval(id: string): Promise<void> {
 </template>
 
 <style scoped>
-.saved-view-panel { border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.saved-view-panel-header { display: flex; align-items: center; gap: var(--gc-size-6); padding: 0 var(--gc-size-6); }
-.saved-view-panel-toggle { display: flex; align-items: center; gap: var(--gc-size-6); flex: 1; min-width: 0; padding: var(--gc-size-6); text-align: left; }
-.saved-view-panel-toggle:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
-.saved-view-panel-count { font-size: var(--gc-size-10); color: var(--gc-tx2); }
-.saved-view-panel-chevron { margin-left: auto; color: var(--gc-tx2); }
+.saved-view-panel-header { position: sticky; top: 0; z-index: 1; height: var(--gc-size-28); }
 .saved-view-panel-note { padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-10); color: var(--gc-tx2); }
 .saved-view-panel-list { display: flex; flex-direction: column; }
 .saved-view-panel-list:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }

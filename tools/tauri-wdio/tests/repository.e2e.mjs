@@ -521,9 +521,11 @@ describe('real binary repository workflow', () => {
     assert.equal(await git('diff', '--cached'), '')
     assert.equal(await git('diff'), '')
 
-    await browser.$('[data-ui="explorer-stashes.toggle"]').click()
+    const stashesToggle = await browser.$('[data-ui="explorer-stashes.toggle"]')
+    if (await stashesToggle.getAttribute('aria-expanded') !== 'true') await stashesToggle.click()
     const row = await browser.$('[data-ui="explorer-stashes.row"]')
     await row.waitForDisplayed()
+    await row.moveTo()
     await row.$('[data-ui="explorer-stashes.row.apply"]').click()
     await waitForStash(async () => (await git('diff', '--', STORY)).includes('stash worktree'))
     await row.$('[data-ui="explorer-stashes.row.apply"]').waitForEnabled()
@@ -533,6 +535,7 @@ describe('real binary repository workflow', () => {
 
     await git('reset', '--hard', 'HEAD')
     await refresh()
+    await row.moveTo()
     await row.$('[data-ui="explorer-stashes.row.pop"]').click()
     await waitForStash(async () => (await git('stash', 'list')).trim() === '')
     await browser.waitUntil(async () => await browser.$('[data-ui="repo.workspace"]').getAttribute('data-refresh-state') === 'ready')
@@ -542,6 +545,7 @@ describe('real binary repository workflow', () => {
 
     await refresh()
     await saveStash('E2E drop target')
+    await row.moveTo()
     await row.$('[data-ui="explorer-stashes.row.drop"]').click()
     await row.$('[data-ui="explorer-stashes.row.drop-confirm-yes"]').click()
     await waitForStash(async () => (await git('stash', 'list')).trim() === '')
@@ -803,7 +807,7 @@ describe('real binary repository workflow', () => {
     assert.deepEqual(await worktreePaths(), [repo])
     const head = await oid(repo)
     await refreshUntilHead(head)
-    const worktreesToggle = await browser.$('[data-ui="explorer-worktrees-toggle"]')
+    const worktreesToggle = await browser.$('[data-ui="explorer-worktrees.toggle"]')
     if (await worktreesToggle.getAttribute('aria-expanded') !== 'true') await worktreesToggle.click()
     await browser.$('[data-ui="explorer-manage-worktrees"]').click()
     const manager = await browser.$('[data-ui="worktree-manager"]')

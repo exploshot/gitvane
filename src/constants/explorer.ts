@@ -13,14 +13,20 @@ export const EXPLORER_COPY = {
   heading: 'Explorer',
   collapse: 'Collapse Explorer',
   expand: 'Expand Explorer',
-  pinned: 'Current branch',
-  filter: 'Filter branches and tags',
-  noMatches: 'No matching references',
-  issues: 'Issues',
-  issuesUnavailable: 'Issue connection unavailable',
-  issuesDetail: 'Connect an issue provider in repository settings.',
-  configure: 'Configure',
+  references: 'References',
+  filter: 'Filter every section',
+  filterPlaceholder: 'Filter…',
+  noMatches: 'No matching entries',
   settings: 'Repository settings',
+  newBranch: 'New branch',
+  fetchAll: 'Fetch all remotes',
+  fetch: 'Fetch',
+  fetchRemote: (remote: string) => `Fetch ${remote}`,
+  moreActions: 'More repository actions',
+  countUnknown: '—',
+  revealHead: 'Scroll the graph to HEAD',
+  headChip: (branch: string, status: string) => `Scroll the graph to HEAD, ${branch}, ${status}`,
+  headLoading: 'Loading HEAD…',
   providerUnknown: 'Provider unknown',
   providerGitHub: 'GitHub',
   remoteMetadataError: 'Remote details could not be loaded.',
@@ -34,11 +40,9 @@ export const EXPLORER_COPY = {
   inspectUnloaded: 'View changes',
   clean: 'Clean',
   noUpstream: 'No upstream configured',
-  upToDate: 'Up to date',
-  ahead: (count: number) => `${count} ahead`,
-  behind: (count: number) => `${count} behind`,
   tracking: (upstream: string, ahead: number, behind: number) => `Tracks ${upstream}. ${ahead} ${ahead === 1 ? 'commit' : 'commits'} ahead, ${behind} ${behind === 1 ? 'commit' : 'commits'} behind the last fetched upstream.`,
   branchDescription: (branch: string, tracking: string) => `${branch} · ${tracking}`,
+  trackedBy: (branch: string, ahead: number, behind: number) => `Tracked by ${branch}, ${ahead} ${ahead === 1 ? 'commit' : 'commits'} ahead, ${behind} ${behind === 1 ? 'commit' : 'commits'} behind.`,
   inspect: (path: string) => `Inspect worktree: ${path}`,
   changed: (count: number) => `${count} ${count === 1 ? 'change' : 'changes'}`,
   remoteHostHeading: 'Remote host',
@@ -59,4 +63,14 @@ export const EXPLORER_SCROLL_START = 0
 
 export const EXPLORER_REF_ROW_HEIGHT_PX = 28
 export const EXPLORER_LIST_OVERSCAN_ROWS = 8
-export const EXPLORER_LIST_MAX_HEIGHT_PX = 320
+export const EXPLORER_TREE_INDENT_PX = 14
+export const EXPLORER_TREE_INSET_PX = 8
+export const EXPLORER_REF_PATH_SEPARATOR = '/'
+export const EXPLORER_FETCH_PRUNE = true
+export const EXPLORER_FETCH_DOWNLOAD_TAGS = true
+
+export const EXPLORER_SECTION_IDS = [
+  'remote-host', 'local', 'remotes', 'tags', 'stashes', 'worktrees', 'submodules', 'subtrees',
+] as const
+export type ExplorerSectionId = typeof EXPLORER_SECTION_IDS[number]
+export const EXPLORER_PR_VIEWS_EXPANSION_KEY = 'section:pr-views'

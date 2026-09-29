@@ -17,7 +17,8 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
-import type { ExplorerWorktree } from '@/composables/useExplorer'
+import type { ExplorerTreeItemAttrs } from '@/composables/explorerTree'
+import type { ExplorerDivergence, ExplorerWorktree } from '@/composables/useExplorer'
 import { localBranchNameOf } from '@/composables/useBranchTargets'
 import { useBranchActions } from '@/composables/useBranchActions'
 import { useRemoteBranchReview } from '@/composables/useRemoteBranchReview'
@@ -32,13 +33,18 @@ import { HISTORY_ACTION_COPY, RESET_ACTION_IDS, RESET_MODE_BY_ACTION } from '@/c
 import type { BranchRef } from '@/types/generated/bindings'
 
 const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
-const props = withDefaults(defineProps<{ branch: BranchRef; worktrees?: ExplorerWorktree[]; compact?: boolean }>(), { worktrees: () => [], compact: false })
+const props = withDefaults(defineProps<{ branch: BranchRef; label?: string | null; worktrees?: ExplorerWorktree[]; divergence?: ExplorerDivergence | null; treeItem?: ExplorerTreeItemAttrs | null }>(), { label: null, worktrees: () => [], divergence: null, treeItem: null })
 
 const repository = useRepositoryStore()
 const integration = useBranchIntegrationStore()
-const trackingDescription = computed(() => props.branch.kind !== 'localBranch' ? props.branch.fullName
+const trackingDescription = computed(() => props.branch.kind !== 'localBranch'
+  ? props.divergence === null ? props.branch.fullName
+    : EXPLORER_COPY.branchDescription(props.branch.fullName, EXPLORER_COPY.trackedBy(props.divergence.branch, props.divergence.ahead, props.divergence.behind))
   : EXPLORER_COPY.branchDescription(props.branch.fullName, props.branch.upstream === null
     ? EXPLORER_COPY.noUpstream : EXPLORER_COPY.tracking(props.branch.upstream, props.branch.ahead, props.branch.behind)))
+const shownDivergence = computed<Omit<ExplorerDivergence, 'branch'> | null>(() => props.branch.kind === 'localBranch'
+  ? props.branch.upstream === null ? null : { ahead: props.branch.ahead, behind: props.branch.behind }
+  : props.divergence)
 
 function startIntegration(event: DragEvent): void {
   if (props.branch.kind !== 'localBranch') { event.preventDefault(); return }
@@ -221,40 +227,34 @@ async function chooseContextAction(action: string): Promise<void> {
   <GcContextMenu :actions="contextActions()" @open="remoteReview.open(); startPullRequest.check()" @close="remoteReview.close(); startPullRequest.close()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" :data-valid-drop="integration.validTarget(branch.fullName)"
       :title="integration.targetReason(branch.fullName) ?? undefined"
-      :draggable="branch.kind === 'localBranch'" class="explorer-ref-row min-w-0 px-gc-4"
-      :class="[compact ? 'flex h-full items-center' : '', worktrees.length === 1 ? 'single-worktree' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
+      :draggable="branch.kind === 'localBranch'" class="explorer-ref-row flex h-full min-w-0 items-center px-gc-4"
+      :class="[worktrees.length === 1 ? 'single-worktree' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
       @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">
-      <GcTooltip v-slot="{ describedBy }" :text="trackingDescription" :trigger-class="compact ? 'h-full min-w-0 flex-1' : 'w-full'">
+      <GcTooltip v-slot="{ describedBy }" :text="trackingDescription" trigger-class="h-full min-w-0 flex-1">
       <GcExplorerAction
-        :label="branch.name"
-        :class="[compact ? 'min-w-0 flex-1' : '', branch.isHead ? 'current-branch-action font-semibold' : '']"
-        :style="compact ? { height: '100%' } : undefined"
+        v-bind="treeItem ?? {}"
+        :label="label ?? branch.name"
+        fill
+        class="min-w-0 flex-1"
+        :class="branch.isHead ? 'current-branch-action font-semibold' : ''"
         :icon="branch.kind === 'tag' ? 'tag' : branch.kind === 'remoteBranch' ? 'remote' : 'branch'"
         :active="branch.isHead"
         :aria-current="branch.isHead ? 'true' : undefined"
         :aria-label="trackingDescription"
         :aria-describedby="describedBy"
         data-ui="explorer-select-ref"
+        data-tree-focus
         @click="emit('select', branch.targetSha)"
       >
-        <GcAheadBehind v-if="compact && branch.kind === 'localBranch' && branch.upstream !== null" :ahead="branch.ahead" :behind="branch.behind" aria-hidden="true" />
+        <GcAheadBehind v-if="shownDivergence !== null" :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" />
       </GcExplorerAction>
       </GcTooltip>
-      <p v-if="!compact && branch.kind === 'localBranch'" class="branch-tracking flex flex-wrap items-center gap-gc-6 pl-gc-22 pr-gc-8 text-gc-11 text-tx2">
-        <span v-if="branch.upstream === null">{{ EXPLORER_COPY.noUpstream }}</span>
-        <span v-else-if="branch.ahead === 0 && branch.behind === 0">{{ EXPLORER_COPY.upToDate }}</span>
-        <template v-else>
-          <span v-if="branch.ahead > 0" class="text-green">{{ EXPLORER_COPY.ahead(branch.ahead) }}</span>
-          <span v-if="branch.behind > 0" class="text-blue">{{ EXPLORER_COPY.behind(branch.behind) }}</span>
-        </template>
-      </p>
-      <div v-if="worktrees.length > 0" class="flex gap-gc-2" :class="compact ? 'shrink-0' : 'flex-wrap pl-gc-22'">
+      <div v-if="worktrees.length > 0" class="flex shrink-0 gap-gc-2">
         <GcExplorerWorktreeBadge
           v-for="tree in worktrees"
           :key="tree.row.worktree.path"
           :path="tree.row.worktree.path"
           :dirty-count="tree.dirtyCount"
-          :compact="compact"
           :unloaded="tree.row.state === null && tree.row.error === null"
           @inspect="emit('inspectWorktree', $event)"
         />
@@ -344,5 +344,4 @@ async function chooseContextAction(action: string): Promise<void> {
 .explorer-ref-row { container-type: inline-size; width: 100%; }
 .single-worktree { container-name: explorer-ref; }
 .current-branch-action { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-teal); }
-.branch-tracking { padding-top: var(--gc-size-4); padding-bottom: var(--gc-size-2); }
 </style>

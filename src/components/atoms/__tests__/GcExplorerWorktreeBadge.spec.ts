@@ -14,12 +14,12 @@ describe('worktree badge missing state', () => {
     const wrapper = mount(GcExplorerWorktreeBadge, {
       props: { path: '/worktree', dirtyCount: null, missing: true },
     })
-    expect(wrapper.text()).toBe(EXPLORER_COPY.missing)
+    expect(wrapper.get('.compact-status').text()).toBe(EXPLORER_COPY.missing)
     expect(wrapper.get('button').attributes('title')).toBe(`/worktree · ${EXPLORER_COPY.missing}`)
   })
   it('renders the compact missing marker instead of the ellipsis', () => {
     const wrapper = mount(GcExplorerWorktreeBadge, {
-      props: { path: '/worktree', dirtyCount: null, missing: true, compact: true },
+      props: { path: '/worktree', dirtyCount: null, missing: true },
     })
     const icons = wrapper.findAllComponents(GcIcon)
     expect(icons.length).toBeGreaterThan(0)
@@ -31,6 +31,6 @@ describe('worktree badge missing state', () => {
     const wrapper = mount(GcExplorerWorktreeBadge, {
       props: { path: '/worktree', dirtyCount: null, missing: false },
     })
-    expect(wrapper.text()).toBe(EXPLORER_COPY.statusUnknown)
+    expect(wrapper.get('.compact-status').text()).toBe(EXPLORER_COPY.statusUnknown)
   })
 })

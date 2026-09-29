@@ -37,7 +37,7 @@ impl Fixture {
         request.base = oid;
         request.head = oid;
         pin(&repo, &request, &ManagedReviewControl::new()).unwrap();
-        usage_cache::measure(&path, &directory).unwrap();
+        usage_cache::measure(&root, &path, &directory).unwrap();
         assert!(usage_cache::is_recorded(&path).unwrap());
         Self { _temp: temp, root, host, directory, path, repo, request }
     }
@@ -48,6 +48,37 @@ fn publication_invalidates_usage_before_writing_refs() {
     let fixture = Fixture::new();
     pin(&fixture.repo, &fixture.request, &ManagedReviewControl::new()).unwrap();
     assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
+    assert_cache_retains_records_across_roots();
+}
+
+fn assert_cache_retains_records_across_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut roots = Vec::new();
+    let mut first = None;
+    for index in 0..MAX_SANDBOX_REPOSITORIES * 2 {
+        let app = temp.path().join(format!("root-{index:03}"));
+        std::fs::create_dir(&app).unwrap();
+        let root = ManagedReviewRoot::open(&app).unwrap();
+        let host = child_directory(&root.directory, "github.com", true).unwrap();
+        let path = root.path.join("github.com/123");
+        let directory = child_directory(&host, "123", true).unwrap();
+        Repository::init_bare(&path).unwrap();
+        usage_cache::measure(&root, &path, &directory).unwrap();
+        if index == 0 {
+            first = Some((path, directory));
+        }
+        roots.push(root);
+    }
+    let retained = roots
+        .iter()
+        .filter(|root| usage_cache::is_recorded(&root.path.join("github.com/123")).unwrap())
+        .count();
+    assert!(retained > MAX_SANDBOX_REPOSITORIES);
+    let (path, directory) = first.unwrap();
+    assert!(usage_cache::is_recorded(&path).unwrap());
+    let scans = managed_review_full_scan_count();
+    usage_cache::check(&roots[0], &path, &directory).unwrap();
+    assert_eq!(managed_review_full_scan_count(), scans);
 }
 
 #[test]
@@ -58,7 +89,7 @@ fn analysis_publication_invalidates_non_object_usage() {
     storage::mark_analysis(&fixture.path, &fixture.directory).unwrap();
     assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
     assert!(matches!(
-        usage_cache::check(&fixture.path, &fixture.directory),
+        usage_cache::check(&fixture.root, &fixture.path, &fixture.directory),
         Err(Error::ReviewRepository {
             reason: Rejection::OverBudget { resource: Budget::DiskBytes }
         })
@@ -130,7 +161,7 @@ fn staging_removal_invalidates_usage() {
     let path = fixture.path.with_file_name(&stage_name);
     let directory = child_directory(&fixture.host, &stage_name, true).unwrap();
     open_or_init(&directory, &path, &fixture.request).unwrap();
-    usage_cache::measure(&path, &directory).unwrap();
+    usage_cache::measure(&fixture.root, &path, &directory).unwrap();
     assert!(usage_cache::is_recorded(&path).unwrap());
     cleanup_stage(&fixture.root, &fixture.host, fixture.request.key.host(), &stage_name).unwrap();
     assert!(!path.exists());

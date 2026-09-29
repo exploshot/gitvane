@@ -212,6 +212,13 @@ pub fn get_review_analysis_manifest(
     review_analysis::get_review_analysis_manifest(connection, scope)
 }
 
+pub fn get_review_analysis_order_rule_digest(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<String>> {
+    review_analysis::get_review_analysis_order_rule_digest(connection, scope)
+}
+
 pub fn get_review_analysis_page(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,

@@ -633,6 +633,16 @@ impl SqlStore {
         self.call(move |connection| store::get_review_analysis_manifest(connection, &scope)).await
     }
 
+    pub async fn get_review_analysis_order_rule_digest(
+        &self,
+        scope: ReviewAnalysisScope,
+    ) -> Result<Option<String>> {
+        self.call(move |connection| {
+            store::get_review_analysis_order_rule_digest(connection, &scope)
+        })
+        .await
+    }
+
     pub async fn get_review_analysis_page(
         &self,
         scope: ReviewAnalysisScope,

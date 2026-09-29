@@ -61,6 +61,7 @@ const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of r
 const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
     "Review analysis scope does not match the stored pull request";
 const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the current analysis";
+const REVIEW_ANALYSIS_RECORD_TABLE: &str = "review_analysis";
 const REVIEW_REMOTE_UNRESOLVED: &str =
     "No git remote in this repository matches the review provider repository";
 const REVIEW_COMMITS_UNAVAILABLE: &str =
@@ -183,13 +184,14 @@ pub(crate) async fn validate_review_mark_scope(
     review: &WorkspaceReview,
     scope: &ReviewAnalysisScope,
     node_id: Option<&ReviewNodeId>,
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     provider: &ProviderService,
 ) -> Result<(), IpcError> {
     let target = resolve_review_target(review, store, provider).await?;
     if cached_scope(&target)? != *scope {
         return Err(IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)));
     }
+    require_current_order_rule_digest(&target, scope, store).await?;
     match node_id {
         Some(ReviewNodeId::File { file_id }) => {
             if store
@@ -1066,7 +1068,25 @@ async fn load_review_analysis_scope(
         provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
     prepare_repository(&mut target, &connection, scope.clone(), service, Some(progress)).await?;
     revalidate_repository(&review, &target, store, provider).await?;
+    require_current_order_rule_digest(&target, &scope, store).await?;
     Ok((scope, target))
+}
+
+async fn require_current_order_rule_digest(
+    target: &ResolvedReviewTarget,
+    scope: &ReviewAnalysisScope,
+    store: &Arc<store::SqlStore>,
+) -> Result<(), IpcError> {
+    let (table, _) = review_order_table_for(target, store).await?;
+    let digest = store
+        .get_review_analysis_order_rule_digest(scope.clone())
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
+    if digest != table.digest() {
+        return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
+    }
+    Ok(())
 }
 
 async fn load_review_analysis_manifest(
@@ -1076,18 +1096,12 @@ async fn load_review_analysis_manifest(
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysisManifest, IpcError> {
-    let (scope, target) =
-        load_review_analysis_scope(review, store, provider, service, progress).await?;
-    let (table, _) = review_order_table_for(&target, store).await?;
-    let manifest = store
+    let (scope, _) = load_review_analysis_scope(review, store, provider, service, progress).await?;
+    store
         .get_review_analysis_manifest(scope)
         .await
         .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
-    if manifest.order_rule_digest != table.digest() {
-        return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
-    }
-    Ok(manifest)
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
 }
 
 pub(crate) async fn get_review_analysis_manifest_impl(
@@ -1248,10 +1262,6 @@ async fn resolve_review_file(
     }
     let publication =
         store.snapshot_review_publication(crate::review_repository::card_selector(&scope)).await?;
-    let Some(file) = store.get_review_analysis_file(scope.clone(), file_id.to_owned()).await?
-    else {
-        return Ok(None);
-    };
     let provider_account_id = store::RecordId::parse(&scope.provider_account_id)?;
     let provider_repository_id = store::RecordId::parse(&scope.provider_repository_id)?;
     let pull_request_id = store::RecordId::parse(&scope.pull_request_id)?;
@@ -1270,6 +1280,22 @@ async fn resolve_review_file(
     {
         return Ok(None);
     }
+    let rules = match store::get_app_settings(store.as_ref())? {
+        Some(settings) => settings.review_order,
+        None => ReviewOrderRules::default(),
+    };
+    let (table, _) = rules.resolve(&repository.remote_repository_id);
+    let stored_digest = store.get_review_analysis_order_rule_digest(scope.clone()).await?;
+    if stored_digest.as_deref() != Some(table.digest().as_str()) {
+        return Err(Error::RecordNotFound {
+            table: REVIEW_ANALYSIS_RECORD_TABLE,
+            detail: REVIEW_TARGET_NOT_CACHED.to_owned(),
+        });
+    }
+    let Some(file) = store.get_review_analysis_file(scope.clone(), file_id.to_owned()).await?
+    else {
+        return Ok(None);
+    };
     let access = match linked_repository(store, &provider_repository_id).await? {
         Some(linked) => linked,
         None => {

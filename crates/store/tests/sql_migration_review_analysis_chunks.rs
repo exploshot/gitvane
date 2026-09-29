@@ -248,6 +248,36 @@ fn file_index_migration_backfills_valid_analysis_for_point_lookup() {
 }
 
 #[test]
+fn file_index_migration_discards_analysis_with_empty_file_inventory() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
+    assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let (mut manifest, mut pages) =
+        analysis().manifest_and_pages(&inventory(), "test-generation").expect("valid pages");
+    assert_eq!(pages.len(), 1);
+    manifest.file_ids.clear();
+    pages[0].files.clear();
+    pages[0].stack.file_ids.clear();
+    assert!(shared_types::ReviewAnalysis::from_pages(manifest.clone(), pages.clone()).is_err());
+    preindex_manifest(&mut connection, &manifest);
+    preindex_chunk(
+        &mut connection,
+        0,
+        &pages[0].stack.id,
+        &serde_json::to_vec(&pages[0]).expect("empty page JSON"),
+    );
+    assert_eq!(count(&mut connection, "review_analysis"), 1);
+    assert_eq!(count(&mut connection, "review_analysis_chunk"), 1);
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply file index");
+    assert_eq!(applied.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    assert_eq!(count(&mut connection, "review_analysis"), 0);
+    assert_eq!(count(&mut connection, "review_analysis_chunk"), 0);
+    assert_eq!(count(&mut connection, "review_analysis_file_index"), 0);
+}
+
+#[test]
 fn file_index_migration_discards_duplicate_stack_ids() {
     const FILE_COUNT: usize = 4;
     const STACK_COUNT: usize = 2;
@@ -524,5 +554,6 @@ fn indexed_file_lookup_projects_generation_without_manifest_payload() {
         .expect("file header boundary")
         .0;
     assert!(header.contains("generation: String"));
+    assert!(header.contains("order_rule_digest: String"));
     assert!(!header.contains("payload: Vec<u8>"));
 }

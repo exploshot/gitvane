@@ -386,6 +386,7 @@ fn every_declared_column_survives_the_applied_migrations() {
             review_analysis::candidate_metadata,
             review_analysis::saved_at,
             review_analysis::invalidated_at,
+            review_analysis::order_rule_digest,
         ))
         .limit(ZERO_ROWS)
         .load::<(
@@ -403,6 +404,7 @@ fn every_declared_column_survives_the_applied_migrations() {
             String,
             i64,
             Option<i64>,
+            String,
         )>(&mut connection)
         .expect("review analysis projection");
     assert!(review_analyses.is_empty());

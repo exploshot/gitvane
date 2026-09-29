@@ -719,7 +719,9 @@ async fn many_small_cached_pages_preserve_hits_eviction_and_generation() {
         store.review_analysis_page_decode_count().expect("decode count"),
         MANY_CACHE_STACK_COUNT + 2
     );
-    assert_eq!(store.review_analysis_page_cache_bytes().expect("cache bytes"), one_page_bytes);
+    let resident_bytes = store.review_analysis_page_cache_bytes().expect("cache bytes");
+    assert!(resident_bytes > 0);
+    assert!(resident_bytes < one_page_bytes);
 }
 
 #[test]

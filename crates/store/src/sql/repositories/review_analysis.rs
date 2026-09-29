@@ -403,6 +403,7 @@ struct DbReviewAnalysis {
     candidate_metadata: String,
     saved_at: i64,
     invalidated_at: Option<i64>,
+    order_rule_digest: String,
 }
 
 #[derive(Queryable, Selectable)]
@@ -423,6 +424,7 @@ struct DbReviewAnalysisFileHeader {
     candidate_metadata: String,
     saved_at: i64,
     invalidated_at: Option<i64>,
+    order_rule_digest: String,
 }
 
 #[derive(Debug, Insertable)]
@@ -444,6 +446,7 @@ struct DbNewReviewAnalysis<'a> {
     candidate_metadata: &'a str,
     saved_at: i64,
     invalidated_at: Option<i64>,
+    order_rule_digest: &'a str,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -1020,6 +1023,7 @@ pub(crate) fn save_review_analysis(
                     review_analysis::payload.eq(&payload),
                     review_analysis::payload_bytes.eq(payload_bytes),
                     review_analysis::reconciliation_digest.eq(&capture.reconciliation_digest),
+                    review_analysis::order_rule_digest.eq(&analysis.order_rule_digest),
                     review_analysis::candidate_metadata.eq(&capture.candidate_metadata),
                     review_analysis::saved_at.eq(saved_at),
                 ))
@@ -1045,6 +1049,7 @@ pub(crate) fn save_review_analysis(
                 candidate_metadata: &capture.candidate_metadata,
                 saved_at,
                 invalidated_at: None,
+                order_rule_digest: &analysis.order_rule_digest,
             };
             diesel::insert_into(review_analysis::table)
                 .values(&row)
@@ -1279,6 +1284,7 @@ fn decode_manifest(
         .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
     shared_types::validate_id(&manifest.generation, "review analysis generation")?;
     if manifest.schema_version != row.schema_version
+        || manifest.order_rule_digest != row.order_rule_digest
         || manifest.generation != row.generation
         || manifest.scope != *scope
         || manifest.scope.base_oid != row.effective_base_oid.as_str()
@@ -1333,6 +1339,13 @@ pub(crate) fn get_review_analysis_manifest(
     fetch_review_analysis_row(connection, scope)?
         .map(|row| decode_manifest(&row, scope))
         .transpose()
+}
+
+pub(crate) fn get_review_analysis_order_rule_digest(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<String>> {
+    Ok(fetch_review_analysis_file_header(connection, scope)?.map(|row| row.order_rule_digest))
 }
 
 pub(crate) fn get_review_analysis_page(

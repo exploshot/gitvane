@@ -1875,6 +1875,87 @@ async fn manifest_and_page_lookup_read_published_chunks() {
 }
 
 #[tokio::test]
+async fn changed_review_rules_reject_manifest_and_page_lookups() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.unwrap();
+    let review = workspace_review();
+    let progress = Channel::new(|_| Ok(()));
+    let manifest = get_review_analysis_manifest_impl(
+        review.clone(),
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+        &progress,
+    )
+    .await
+    .unwrap();
+    assert_eq!(manifest.scope, analysis.scope);
+    assert!(!manifest.stack_ids.is_empty());
+    let changed = settings_with_global_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 1);
+    assert_ne!(changed.review_order.global.digest(), manifest.order_rule_digest);
+    store::put_app_settings(&fixture.store, &changed).unwrap();
+    let manifest_error = get_review_analysis_manifest_impl(
+        review.clone(),
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+        &progress,
+    )
+    .await
+    .expect_err("changed rules reject the manifest");
+    let page_error = get_review_analysis_page_impl(
+        review,
+        0,
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+        &progress,
+    )
+    .await
+    .expect_err("changed rules reject the page");
+    assert_eq!(manifest_error.code, IpcErrorCode::NotFound);
+    assert_eq!(page_error.code, manifest_error.code);
+    assert_eq!(page_error.message, manifest_error.message);
+    assert!(!analysis.files.is_empty());
+    let file_id = analysis.files[0].id.clone();
+    let mark_error = validate_review_mark_scope(
+        &workspace_review(),
+        &analysis.scope,
+        Some(&ReviewNodeId::File { file_id: file_id.clone() }),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect_err("changed rules reject the file mark");
+    assert_eq!(mark_error.code, manifest_error.code);
+    let section_id =
+        analysis.files[0].section_tree.as_ref().expect("analyzed file has sections").sections[0]
+            .id
+            .clone();
+    let section_error = validate_review_mark_scope(
+        &workspace_review(),
+        &analysis.scope,
+        Some(&ReviewNodeId::Section { file_id: file_id.clone(), section_id }),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .expect_err("changed rules reject the section mark");
+    assert_eq!(section_error.code, manifest_error.code);
+    let diff_error = get_review_file_diff_impl(
+        analysis.scope,
+        file_id,
+        JobId { query_key: "stale-rule-diff".to_owned(), sequence: 1 },
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+    )
+    .await
+    .expect_err("changed rules reject the file diff");
+    assert_eq!(diff_error.code, manifest_error.code);
+}
+
+#[tokio::test]
 async fn linked_clone_is_preferred_without_creating_sandbox() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let _grant = link_admitted_repository(

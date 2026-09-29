@@ -403,6 +403,7 @@ diesel::table! {
         saved_at -> BigInt,
         invalidated_at -> Nullable<BigInt>,
         generation -> Text,
+        order_rule_digest -> Text,
     }
 }
 

@@ -199,6 +199,7 @@ describe('GcReviewWorkspaceView', () => {
     if (stalePage === undefined) throw new Error('Page fixture is missing')
     const nextGeneration = 'next-generation'
     const replacement = { ...original, generation: nextGeneration }
+    store.active.manifest = replacement
     store.active.pages = {}
     store.active.analysis = null
     commands.getReviewAnalysisManifest.mockResolvedValue({ status: 'ok', data: replacement })

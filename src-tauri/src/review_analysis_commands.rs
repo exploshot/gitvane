@@ -21,11 +21,11 @@ use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
 };
 use shared_types::{
-    DiffFile, InboxRanking, JobId, PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisScope,
-    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules,
-    ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
+    DiffFile, InboxRanking, JobId, PrInboxBucket, PrInboxRow, ReviewAnalysis,
+    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewDensity, ReviewFile,
+    ReviewFileLineCoverage, ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeId,
+    ReviewOrderRuleTable, ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
 };
 use tauri::{ipc::Channel, State};
 
@@ -1024,6 +1024,94 @@ pub async fn get_review_analysis(
     service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<Option<ReviewAnalysis>, IpcError> {
     get_review_analysis_impl(review, store.inner(), &provider, &service, &progress).await
+}
+
+async fn load_review_analysis_manifest(
+    review: WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<ReviewAnalysisManifest, IpcError> {
+    send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
+    let mut target = resolve_review_target(&review, store, provider).await?;
+    let (table, _) = review_order_table_for(&target, store).await?;
+    let scope = store
+        .current_review_analysis_scope(selector(&target))
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
+    let connection =
+        provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
+    prepare_repository(&mut target, &connection, scope.clone(), service, Some(progress)).await?;
+    revalidate_repository(&review, &target, store, provider).await?;
+    let manifest = store
+        .get_review_analysis_manifest(scope)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
+    if manifest.order_rule_digest != table.digest() {
+        return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
+    }
+    Ok(manifest)
+}
+
+pub(crate) async fn get_review_analysis_manifest_impl(
+    review: WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<ReviewAnalysisManifest, IpcError> {
+    let manifest =
+        load_review_analysis_manifest(review, store, provider, service, progress).await?;
+    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+    Ok(manifest)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_review_analysis_manifest(
+    review: WorkspaceReview,
+    progress: Channel<ReviewRepositoryProgress>,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
+) -> Result<ReviewAnalysisManifest, IpcError> {
+    get_review_analysis_manifest_impl(review, store.inner(), &provider, &service, &progress).await
+}
+
+pub(crate) async fn get_review_analysis_page_impl(
+    review: WorkspaceReview,
+    ordinal: u32,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<ReviewAnalysisPage, IpcError> {
+    let manifest =
+        load_review_analysis_manifest(review, store, provider, service, progress).await?;
+    let page = store
+        .get_review_analysis_page(manifest.scope, ordinal)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
+    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+    Ok(page)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_review_analysis_page(
+    review: WorkspaceReview,
+    ordinal: u32,
+    progress: Channel<ReviewRepositoryProgress>,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
+) -> Result<ReviewAnalysisPage, IpcError> {
+    get_review_analysis_page_impl(review, ordinal, store.inner(), &provider, &service, &progress)
+        .await
 }
 
 async fn store_review_density(

@@ -1662,6 +1662,54 @@ async fn no_link_analysis_and_cached_lookup_use_sandbox() {
 }
 
 #[tokio::test]
+async fn manifest_and_page_lookup_read_published_chunks() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.unwrap();
+    let manifest = get_review_analysis_manifest_impl(
+        workspace_review(),
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
+    assert!(!analysis.stacks.is_empty());
+    assert_eq!(manifest.stack_ids.len(), analysis.stacks.len());
+    assert_eq!(manifest.scope, analysis.scope);
+    for (ordinal, stack) in analysis.stacks.iter().enumerate() {
+        let page = get_review_analysis_page_impl(
+            workspace_review(),
+            u32::try_from(ordinal).unwrap(),
+            &fixture.store,
+            &fixture.provider,
+            &fixture.service,
+            &Channel::new(|_| Ok(())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.stack, *stack);
+        assert_eq!(page.ordinal, u32::try_from(ordinal).unwrap());
+        let expected_next = if ordinal + 1 < analysis.stacks.len() {
+            Some(u32::try_from(ordinal + 1).unwrap())
+        } else {
+            None
+        };
+        assert_eq!(page.next_ordinal, expected_next);
+    }
+    let missing = get_review_analysis_page_impl(
+        workspace_review(),
+        u32::try_from(analysis.stacks.len()).unwrap(),
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+        &Channel::new(|_| Ok(())),
+    )
+    .await;
+    assert!(missing.is_err());
+}
+
+#[tokio::test]
 async fn linked_clone_is_preferred_without_creating_sandbox() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let _grant = link_admitted_repository(
@@ -1900,11 +1948,22 @@ const CARD_FIXTURE_MODE: i32 = 0o100644;
 const CARD_FIXTURE_TIMESTAMP: i64 = 1_790_000_000;
 const CARD_FIXTURE_TIMEZONE: i32 = 0;
 const CARD_LOAD_COUNT_FILES: usize = 2;
+const LARGE_REVIEW_FILE_COUNT: usize = 3_145;
+const LARGE_REVIEW_STACK_COUNT: usize = 300;
 
 async fn publish_card_fixture(
     fixture: &ManagedCommandFixture,
     file_count: usize,
     revision: &str,
+) -> ReviewAnalysis {
+    publish_card_fixture_with_stacks(fixture, file_count, revision, None).await
+}
+
+async fn publish_card_fixture_with_stacks(
+    fixture: &ManagedCommandFixture,
+    file_count: usize,
+    revision: &str,
+    stack_count: Option<usize>,
 ) -> ReviewAnalysis {
     assert!(file_count > 0);
     let source = git2::Repository::open(&fixture.worktree).unwrap();
@@ -1960,13 +2019,67 @@ async fn publish_card_fixture(
         .await
         .unwrap();
     let reconciled = reconcile_review_capture(fixture.worktree.to_str().unwrap(), capture).unwrap();
-    let (analysis, _) = analyze_pull_request_with_rules_and_phase_durations(
+    let (mut analysis, _) = analyze_pull_request_with_rules_and_phase_durations(
         fixture.worktree.to_str().unwrap(),
         &reconciled.inventory,
         &ReviewOrderRuleTable::default(),
         &shared_errors::ReviewOrderRuleSource::Global,
     )
     .unwrap();
+    if let Some(stack_count) = stack_count {
+        assert!(stack_count > 0);
+        assert!(analysis.files.len() >= stack_count);
+        analysis.relations.clear();
+        analysis.stacks.clear();
+        analysis.file_tree.clear();
+        for stack_index in 0..stack_count {
+            let start = stack_index * analysis.files.len() / stack_count;
+            let end = (stack_index + 1) * analysis.files.len() / stack_count;
+            let stack_id = format!("fixture-stack-{stack_index:04}");
+            let mut file_ids = Vec::new();
+            for (rank, file) in analysis.files[start..end].iter_mut().enumerate() {
+                file.ranking = shared_types::ReviewNodeRanking::unmeasured(
+                    u32::try_from(rank).unwrap(),
+                    &ReviewOrderRuleTable::default(),
+                );
+                if let Some(tree) = &mut file.section_tree {
+                    for (section_rank, section) in tree.sections.iter_mut().enumerate() {
+                        section.ranking = shared_types::ReviewNodeRanking::unmeasured(
+                            u32::try_from(section_rank).unwrap(),
+                            &ReviewOrderRuleTable::default(),
+                        );
+                    }
+                }
+                file_ids.push(file.id.clone());
+            }
+            let root = file_ids.first().unwrap().clone();
+            let branches = file_ids
+                .iter()
+                .skip(1)
+                .enumerate()
+                .map(|(order, child_id)| shared_types::ReviewBranch {
+                    parent_id: root.clone(),
+                    child_id: child_id.clone(),
+                    order: u32::try_from(order).unwrap(),
+                    explanation: String::new(),
+                })
+                .collect();
+            analysis.stacks.push(shared_types::ReviewStack {
+                id: stack_id.clone(),
+                title: format!("Fixture stack {stack_index}"),
+                explanation: String::new(),
+                file_ids,
+                cohesion: shared_types::ReviewStackCohesion::PathAffinity {
+                    shared_prefix: "card".to_owned(),
+                },
+            });
+            analysis.file_tree.push(shared_types::ReviewStackTree {
+                stack_id,
+                tree: shared_types::ReviewTree { branches },
+            });
+        }
+        analysis.validated_against(&reconciled.inventory).unwrap();
+    }
     comparison.reconciliation_digest = reconciled.proof.digest;
     let baseline = fixture.store.snapshot_review_publication(selector(&target)).await.unwrap();
     fixture
@@ -1983,6 +2096,47 @@ async fn publish_card_fixture(
     assert!(access.path().is_dir());
     assert_eq!(analysis.files.len(), file_count);
     analysis
+}
+
+#[tokio::test]
+async fn manifest_and_pages_cover_large_published_inventory() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = publish_card_fixture_with_stacks(
+        &fixture,
+        LARGE_REVIEW_FILE_COUNT,
+        "large-review",
+        Some(LARGE_REVIEW_STACK_COUNT),
+    )
+    .await;
+    assert!(analysis.files.len() > 3_000);
+    assert!(analysis.stacks.len() > 256);
+    let manifest = get_review_analysis_manifest_impl(
+        workspace_review(),
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
+    assert!(!manifest.stack_ids.is_empty());
+    assert_eq!(manifest.file_ids.len(), analysis.files.len());
+    assert_eq!(manifest.stack_ids.len(), analysis.stacks.len());
+    let mut page_files = 0usize;
+    for ordinal in 0..manifest.stack_ids.len() {
+        let page = get_review_analysis_page_impl(
+            workspace_review(),
+            u32::try_from(ordinal).unwrap(),
+            &fixture.store,
+            &fixture.provider,
+            &fixture.service,
+            &Channel::new(|_| Ok(())),
+        )
+        .await
+        .unwrap();
+        page_files += page.files.len();
+    }
+    assert_eq!(page_files, manifest.file_ids.len());
 }
 
 #[tokio::test]

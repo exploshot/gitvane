@@ -85,6 +85,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             review_draft_commands::compute_anchor_context_hash,
             review_analysis_commands::analyze_pull_request,
             review_analysis_commands::get_review_analysis,
+            review_analysis_commands::get_review_analysis_manifest,
+            review_analysis_commands::get_review_analysis_page,
             review_analysis_commands::set_review_density,
             review_analysis_commands::get_review_density,
             review_analysis_commands::set_review_node_expanded,

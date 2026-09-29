@@ -415,7 +415,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       try {
         const progress = new Channel<ReviewRepositoryProgress>()
         progress.onmessage = () => {}
-        const page = unwrapIpc(await commands.getReviewAnalysisPage(review, progress, ordinal), ReviewAnalysisApiError)
+        const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
         if (this.activeScopeKey !== scopeKey || record.manifest !== manifest) return
         if (page === null || !validPage(manifest, ordinal, page)) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
@@ -442,9 +442,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     async focusStack(ordinal: number): Promise<void> {
       const record = this.active
       if (record.manifest === null || ordinal < 0 || ordinal >= record.manifest.stackIds.length) return
-      record.activeOrdinal = ordinal
-      this.evictPages(record)
-      record.analysis = assembledAnalysis(record)
+      if (record.activeOrdinal !== ordinal) {
+        record.activeOrdinal = ordinal
+        this.evictPages(record)
+        record.analysis = assembledAnalysis(record)
+      }
       await Promise.all(Array.from({ length: REVIEW_PAGE_WINDOW_RADIUS * 2 + 1 }, (_, offset) =>
         this.requestPage(ordinal + offset - REVIEW_PAGE_WINDOW_RADIUS)))
     },
@@ -459,9 +461,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     setDraftPins(paths: readonly string[]): void {
       const record = this.active
       const draftPaths = new Set(paths)
-      record.draftPinnedOrdinals = Object.values(record.pages)
+      const ordinals = Object.values(record.pages)
         .filter(page => page.files.some(file => draftPaths.has(file.path) || file.previousPath !== null && draftPaths.has(file.previousPath)))
         .map(page => page.ordinal)
+      if (ordinals.length === record.draftPinnedOrdinals.length
+        && ordinals.every((ordinal, index) => ordinal === record.draftPinnedOrdinals[index])) return
+      record.draftPinnedOrdinals = ordinals
       this.evictPages(record)
       record.analysis = assembledAnalysis(record)
     },
@@ -545,20 +550,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving' }
       const pending = this.transient
       try {
-        const analysis = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
+        const manifest = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
-        if (analysis.scope.headOid !== headOid) {
+        if (!validManifest(manifest)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+        if (manifest.scope.headOid !== headOid) {
           pending.analyzing = false
           pending.phase = null
           pending.error = REVIEW_ANALYSIS_COPY.stale
           pending.recovery = 'syncAndRetry'
           return
-        }
-        const manifest = await fetchManifest(review, (progress) => this.updateProgress(key, generation, progress))
-        if (!this.isCurrent(key, generation)) return
-        if (manifest === null) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.loadFailed })
-        if (manifest.scope.headOid !== headOid || manifest.scope.baseOid !== analysis.scope.baseOid) {
-          throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.stale })
         }
         const record = this.activate(manifest.scope)
         record.phase = null

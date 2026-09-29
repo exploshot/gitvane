@@ -83,8 +83,8 @@ const edgeIndex = computed(() => {
 const parent = computed(() => edgeIndex.value.parents.get(selectedId.value))
 const children = computed(() => [...edgeIndex.value.children.get(selectedId.value) ?? []].sort((left, right) => left.order - right.order))
 function title(node: ReviewNodeId): string {
-  const target = localAnalysis.value.files.find(file => file.id === node.fileId)
-  if (target === undefined) throw new Error(`Missing review file ${node.fileId}`)
+  const target = props.analysis.files.find(file => file.id === node.fileId)
+  if (target === undefined) return node.fileId
   if (node.kind === 'file') return target.path
   const targetSection = target.sectionTree?.sections.find(section => section.id === node.sectionId)
   if (targetSection === undefined) throw new Error(`Missing review section ${node.sectionId}`)
@@ -92,12 +92,22 @@ function title(node: ReviewNodeId): string {
 }
 const relationIndex = computed(() => {
   const index = new Map<string, ContextRelation[]>()
-  for (const relation of localAnalysis.value.relations) {
-    const from = representativeId(relation.fromNodeId)
-    const to = representativeId(relation.toNodeId)
-    if (from === to) continue
-    appendTo(index, from, { relation, target: canvasNode(to) })
-    appendTo(index, to, { relation, target: canvasNode(from) })
+  const localIds = new Set(localAnalysis.value.files.map(file => file.id))
+  function targetNode(node: ReviewNodeId): ReviewNodeId {
+    if (localIds.has(node.fileId)) return canvasNode(representativeId(node))
+    if (node.kind === 'section') return node
+    const file = props.analysis.files.find(file => file.id === node.fileId)
+    if (file === undefined) return node
+    const section = file.sectionTree?.sections[0]
+    return section === undefined ? node : { kind: 'section', fileId: node.fileId, sectionId: section.id }
+  }
+  for (const relation of props.analysis.relations) {
+    const fromLocal = localIds.has(relation.fromNodeId.fileId)
+    const toLocal = localIds.has(relation.toNodeId.fileId)
+    if (!fromLocal && !toLocal) continue
+    if (fromLocal && toLocal && representativeId(relation.fromNodeId) === representativeId(relation.toNodeId)) continue
+    if (fromLocal) appendTo(index, representativeId(relation.fromNodeId), { relation, target: targetNode(relation.toNodeId) })
+    if (toLocal) appendTo(index, representativeId(relation.toNodeId), { relation, target: targetNode(relation.fromNodeId) })
   }
   return index
 })

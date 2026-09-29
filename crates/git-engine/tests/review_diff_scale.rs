@@ -219,7 +219,7 @@ fn inventory_streams_more_than_three_thousand_changed_files_without_patches() {
         inventory.len()
     );
     assert_eq!(inventory.len(), INVENTORY_FILE_COUNT);
-    assert!(inventory.iter().all(|file| file.3 == 1 && file.4 == 1));
+    assert!(inventory.iter().all(|file| file.added_lines == 1 && file.deleted_lines == 1));
 }
 
 #[test]

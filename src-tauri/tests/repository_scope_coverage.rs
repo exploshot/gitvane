@@ -90,6 +90,7 @@ const MANAGED_REVIEW_DISPATCH_SOURCE: &str = "src/ipc/dispatch/managed_review.rs
 const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 0] = [];
 const REVIEW_ANALYSIS_COMMAND: &str = "analyze_pull_request";
 const REVIEW_ANALYSIS_IMPL: &str = "analyze_pull_request_impl";
+const REVIEW_ANALYSIS_MANIFEST_IMPL: &str = "analyze_pull_request_manifest_impl";
 const REVIEW_REPOSITORY_SOURCE: &str = "src/review_repository.rs";
 const REVIEW_REPOSITORY_RUN: &str = "run";
 const REVIEW_REPOSITORY_ANALYZED: &str = "analyzed";
@@ -342,7 +343,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 13] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 14] = [
     "save_workspace_session",
     "get_provider_review",
     "load_provider_review_page",
@@ -352,7 +353,8 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 13] = [
     "save_review_draft",
     "submit_review_draft",
     "analyze_pull_request",
-    "get_review_analysis",
+    "get_review_analysis_manifest",
+    "get_review_analysis_page",
     "set_review_mark",
     "clear_review_mark",
     "list_review_marks",
@@ -398,7 +400,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 70] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -409,6 +411,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 69] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
+    ("../crates/workspace-runtime/src/review_inventory.rs", "use"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_one"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_local_check_suite"),
     // see NGG-304
@@ -4214,12 +4217,16 @@ fn managed_review_analysis_reaches_the_verified_sandbox_capability() {
         "{REVIEW_ANALYSIS_COMMAND} must receive the capability through dispatch, not name git_engine"
     );
     assert!(
-        history_call_names(command).contains(REVIEW_ANALYSIS_IMPL),
-        "{REVIEW_ANALYSIS_COMMAND} must delegate to {REVIEW_ANALYSIS_IMPL}"
+        history_call_names(command).contains(REVIEW_ANALYSIS_MANIFEST_IMPL),
+        "{REVIEW_ANALYSIS_COMMAND} must delegate to {REVIEW_ANALYSIS_MANIFEST_IMPL}"
     );
 
     let analysis = parse(REVIEW_ANALYSIS_SOURCE);
     let analysis_functions = free_functions(&analysis);
+    let manifest_implementation = analysis_functions
+        .get(REVIEW_ANALYSIS_MANIFEST_IMPL)
+        .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_MANIFEST_IMPL} must be defined"));
+    assert!(history_call_names(&manifest_implementation.block).contains(REVIEW_ANALYSIS_IMPL));
     let implementation = analysis_functions
         .get(REVIEW_ANALYSIS_IMPL)
         .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_IMPL} must be defined"));

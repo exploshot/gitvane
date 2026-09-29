@@ -12,8 +12,8 @@ use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::review_capture::{
     ReviewCaptureOutcome, ReviewCaptureRefusal, ReviewComparisonBaseSource,
-    ReviewInventoryTruncation, ReviewPatchCoverage, GITHUB_REVIEW_FILES_PAGE_CEILING,
-    MAX_REVIEW_CAPTURE_INVENTORY_BYTES,
+    ReviewInventoryCompleteness, ReviewInventoryTruncation, ReviewPatchCoverage,
+    GITHUB_REVIEW_FILES_PAGE_CEILING, MAX_REVIEW_CAPTURE_INVENTORY_BYTES,
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
@@ -81,6 +81,24 @@ fn paged_response(value: Value, next: Option<&str>) -> TransportResult {
             .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
     }
     Ok(reply)
+}
+
+fn github_file_pages(files: &[Value], page_size: usize) -> Vec<TransportResult> {
+    let page_count = files.chunks(page_size).count();
+    assert!(page_count > 0);
+    files
+        .chunks(page_size)
+        .enumerate()
+        .map(|(index, chunk)| {
+            let next = (index + 1 < page_count).then(|| {
+                format!(
+                    "https://api.github.com:443/repositories/42/pulls/7/files?per_page=100&page={}",
+                    index + 2
+                )
+            });
+            paged_response(Value::Array(chunk.to_vec()), next.as_deref())
+        })
+        .collect()
 }
 
 fn status(status: StatusCode) -> TransportResult {
@@ -252,21 +270,25 @@ async fn github_refuses_a_collected_inventory_at_the_3000_file_endpoint_ceiling(
     assert!(fixture.len() > GITHUB_REVIEW_FILES_PAGE_CEILING);
     fixture.truncate(GITHUB_REVIEW_FILES_PAGE_CEILING);
     assert_eq!(fixture.len(), GITHUB_REVIEW_FILES_PAGE_CEILING);
-    let transport = ScriptedTransport::new(vec![
+    let mut replies = vec![
         response(github_repository()),
         response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)),
         response(compare()),
-        response(Value::Array(fixture)),
-        response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)),
-    ]);
+    ];
+    replies.extend(github_file_pages(&fixture, 1_000));
+    replies.push(response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)));
+    let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("fenced truncation expected")
+    };
     assert_eq!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-            ReviewInventoryTruncation::ProviderTruncated,
-        )),
+        capture.inventory_completeness,
+        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProviderTruncated)
     );
+    assert_eq!(capture.before, capture.after);
+    assert_eq!(capture.files.len(), GITHUB_REVIEW_FILES_PAGE_CEILING);
     transport.assert_consumed();
 }
 
@@ -279,23 +301,48 @@ async fn github_refuses_a_declared_inventory_above_the_3000_file_endpoint_ceilin
         response(github_repository()),
         response(github_pull(expected_file_count as u64, HEAD)),
         response(compare()),
+        response(github_pull(expected_file_count as u64, HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("fenced truncation expected")
+    };
     assert_eq!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-            ReviewInventoryTruncation::ProviderTruncated,
-        )),
+        capture.inventory_completeness,
+        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProviderTruncated)
     );
+    assert_eq!(capture.before, capture.after);
+    assert_eq!(capture.inventory_provenance.expected_file_count, expected_file_count);
+    transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn github_refuses_a_moving_fence_at_the_file_endpoint_ceiling() {
+    let scope = github_scope();
+    let expected_file_count = GITHUB_REVIEW_FILES_PAGE_CEILING + 1;
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull(expected_file_count as u64, HEAD)),
+        response(compare()),
+        response(github_pull(expected_file_count as u64, MOVED_HEAD)),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    assert!(matches!(
+        outcome,
+        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
+    ));
     transport.assert_consumed();
 }
 
 #[tokio::test]
 async fn github_refuses_when_cumulative_capture_bytes_exceed_the_inventory_budget() {
     let scope = github_scope();
-    let patch_size = MAX_REVIEW_CAPTURE_INVENTORY_BYTES / 3;
-    let mut files: Vec<_> = (0..2).map(|index| github_file(index, false)).collect();
+    const CUMULATIVE_BUDGET_PAGE_COUNT: usize = 32;
+    let patch_size = MAX_REVIEW_CAPTURE_INVENTORY_BYTES / CUMULATIVE_BUDGET_PAGE_COUNT;
+    let file_count = MAX_REVIEW_CAPTURE_INVENTORY_BYTES / (patch_size * 2);
+    let mut files: Vec<_> = (0..file_count).map(|index| github_file(index, false)).collect();
     assert!(files.len() > 1);
     for file in &mut files {
         file["patch"] = Value::String("x".repeat(patch_size));
@@ -303,13 +350,14 @@ async fn github_refuses_when_cumulative_capture_bytes_exceed_the_inventory_budge
             .as_str()
             .is_some_and(|patch| { patch.len() < MAX_REVIEW_CAPTURE_INVENTORY_BYTES }));
     }
-    let transport = ScriptedTransport::new(vec![
+    let mut replies = vec![
         response(github_repository()),
         response(github_pull(files.len() as u64, HEAD)),
         response(compare()),
-        response(Value::Array(files)),
-        response(github_pull(2, HEAD)),
-    ]);
+    ];
+    replies.extend(github_file_pages(&files, 1));
+    replies.push(response(github_pull(file_count as u64, HEAD)));
+    let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
     assert_eq!(
@@ -595,15 +643,20 @@ async fn gitlab_refuses_provider_declared_truncation_without_inferring_completio
         response(gitlab_merge("1000+", HEAD, HEAD)),
         response(gitlab_branch()),
         response(json!([gitlab_version()])),
+        response(gitlab_merge("1000+", HEAD, HEAD)),
+        response(gitlab_branch()),
+        response(json!([gitlab_version()])),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("fenced truncation expected")
+    };
     assert_eq!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-            ReviewInventoryTruncation::ProviderTruncated,
-        )),
+        capture.inventory_completeness,
+        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProviderTruncated)
     );
+    assert_eq!(capture.before, capture.after);
     transport.assert_consumed();
 }
 
@@ -624,11 +677,13 @@ async fn gitlab_refuses_a_selected_version_marked_overflow() {
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("fenced truncation expected")
+    };
     assert_eq!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-            ReviewInventoryTruncation::ProviderTruncated,
-        )),
+        capture.inventory_completeness,
+        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProviderTruncated)
     );
+    assert_eq!(capture.before, capture.after);
     transport.assert_consumed();
 }

@@ -329,7 +329,9 @@ pub enum IpcReviewCaptureRefusal {
     CandidateBaseUnavailable,
     GitlabDiffBaseUnavailable,
     DuplicatePath,
-    InventoryPageCapExceeded,
+    LocalRepositoryRequired,
+    LocalComparisonUnavailable,
+    InventoryProtocolBytesExceeded,
     InventoryProviderTruncated,
     InventoryCursorRepeated,
     InventoryCountMismatch,
@@ -370,8 +372,14 @@ impl From<&shared_errors::ReviewCaptureRejection> for IpcReviewCaptureRefusal {
                 Self::GitlabDiffBaseUnavailable
             }
             shared_errors::ReviewCaptureRejection::DuplicatePath => Self::DuplicatePath,
-            shared_errors::ReviewCaptureRejection::InventoryPageCapExceeded => {
-                Self::InventoryPageCapExceeded
+            shared_errors::ReviewCaptureRejection::LocalRepositoryRequired => {
+                Self::LocalRepositoryRequired
+            }
+            shared_errors::ReviewCaptureRejection::LocalComparisonUnavailable => {
+                Self::LocalComparisonUnavailable
+            }
+            shared_errors::ReviewCaptureRejection::InventoryProtocolBytesExceeded => {
+                Self::InventoryProtocolBytesExceeded
             }
             shared_errors::ReviewCaptureRejection::InventoryProviderTruncated => {
                 Self::InventoryProviderTruncated

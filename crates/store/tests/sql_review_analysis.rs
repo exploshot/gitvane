@@ -3,9 +3,9 @@ use diesel::prelude::*;
 use shared_types::provider::ProviderKind;
 use shared_types::{
     DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewAnchor,
-    ReviewChangeKind, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
-    ReviewInventoryFile, ReviewLineUnavailableReason, ReviewNodeId, ReviewNodeRanking,
-    ReviewOrderReason, ReviewOrderRuleTable, ReviewPriority, ReviewRelation,
+    ReviewBranch, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
+    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewLineUnavailableReason, ReviewNodeId,
+    ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleTable, ReviewPriority, ReviewRelation,
     ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewSection, ReviewSectionTree,
     ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
     SetReviewNodeExpandedRequest, REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION,
@@ -192,9 +192,21 @@ fn large_analysis_and_inventory() -> (ReviewAnalysis, ReviewAnalysisInventory) {
             });
             analysis.files.push(file);
         }
-        analysis
-            .file_tree
-            .push(ReviewStackTree { stack_id, tree: ReviewTree { branches: Vec::new() } });
+        assert!(stack.file_ids.len() > 1);
+        let root = stack.file_ids[0].clone();
+        let branches = stack
+            .file_ids
+            .iter()
+            .skip(1)
+            .enumerate()
+            .map(|(order, child_id)| ReviewBranch {
+                parent_id: root.clone(),
+                child_id: child_id.clone(),
+                order: u32::try_from(order).expect("branch order fits"),
+                explanation: "Related change".to_owned(),
+            })
+            .collect();
+        analysis.file_tree.push(ReviewStackTree { stack_id, tree: ReviewTree { branches } });
         analysis.stacks.push(stack);
     }
     (analysis, inventory)

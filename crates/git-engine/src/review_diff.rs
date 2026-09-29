@@ -313,31 +313,35 @@ pub fn exact_tree_to_tree_review_evidence(
         .map(|result| result.0)
 }
 
+pub fn review_commit_pair_present(
+    repo_path: &str,
+    base_oid: &str,
+    head_oid: &str,
+) -> Result<bool, Error> {
+    shared_types::validate_oid(base_oid, "review base oid")?;
+    shared_types::validate_oid(head_oid, "review head oid")?;
+    let repository = open_repository(repo_path)?;
+    for oid in [base_oid, head_oid] {
+        let oid = git2::Oid::from_str(oid).map_err(|error| git_err("review_oid", error))?;
+        match repository.find_commit(oid) {
+            Ok(_) => {}
+            Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(false),
+            Err(error) => return Err(git_err("review_commit", error)),
+        }
+    }
+    Ok(true)
+}
+
 impl ReviewDiffFileEvidence {
     pub fn exact_tree_to_tree_review_inventory(
         repo_path: &str,
         old_sha: &str,
         new_sha: &str,
-    ) -> Result<Vec<(Option<Vec<u8>>, Option<Vec<u8>>, DiffFileStatus, usize, usize)>, Error> {
+    ) -> Result<Vec<ReviewDiffInventoryFile>, Error> {
         let repository = open_repository(repo_path)?;
         let diff = review_tree_to_tree_diff(&repository, old_sha, new_sha)?;
-        collect_review_diff_files(&diff, ReviewDiffRetention::InventoryOnly, &|| Ok(())).map(
-            |result| {
-                result
-                    .1
-                    .into_iter()
-                    .map(|file| {
-                        (
-                            file.old_path,
-                            file.new_path,
-                            file.status,
-                            file.added_lines,
-                            file.deleted_lines,
-                        )
-                    })
-                    .collect()
-            },
-        )
+        collect_review_diff_files(&diff, ReviewDiffRetention::InventoryOnly, &|| Ok(()))
+            .map(|result| result.1)
     }
 }
 
@@ -423,7 +427,7 @@ enum ReviewDiffRetention<'target> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ReviewDiffInventoryEntry {
+pub struct ReviewDiffInventoryFile {
     pub old_path: Option<Vec<u8>>,
     pub new_path: Option<Vec<u8>>,
     pub status: DiffFileStatus,
@@ -436,7 +440,7 @@ struct ReviewDiffAccumulator<'target> {
     files: Vec<ReviewDiffFileEvidence>,
     patch_bytes: usize,
     inventory_bytes: usize,
-    inventory: Vec<ReviewDiffInventoryEntry>,
+    inventory: Vec<ReviewDiffInventoryFile>,
     retain_payload: bool,
     retained_target: bool,
     stopped: bool,
@@ -492,12 +496,8 @@ impl<'target> ReviewDiffAccumulator<'target> {
                 .map_or(0, Vec::len)
                 .checked_add(file.new_path.as_ref().map_or(0, Vec::len));
             let inventory_only = matches!(self.retention, ReviewDiffRetention::InventoryOnly);
-            let structure_bytes =
-                size_of::<ReviewDiffFileEvidence>().checked_add(if inventory_only {
-                    size_of::<ReviewDiffInventoryEntry>()
-                } else {
-                    0
-                });
+            let structure_bytes = size_of::<ReviewDiffFileEvidence>()
+                .checked_add(if inventory_only { size_of::<ReviewDiffInventoryFile>() } else { 0 });
             let path_bytes =
                 path_bytes.and_then(|paths| paths.checked_mul(if inventory_only { 2 } else { 1 }));
             let file_bytes = structure_bytes
@@ -514,7 +514,7 @@ impl<'target> ReviewDiffAccumulator<'target> {
             }
             self.inventory_bytes = next_bytes;
             if matches!(self.retention, ReviewDiffRetention::InventoryOnly) {
-                self.inventory.push(ReviewDiffInventoryEntry {
+                self.inventory.push(ReviewDiffInventoryFile {
                     old_path: file.old_path.clone(),
                     new_path: file.new_path.clone(),
                     status: file.status,
@@ -718,7 +718,7 @@ fn collect_review_diff_files(
     diff: &Diff<'_>,
     retention: ReviewDiffRetention<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<(Vec<ReviewDiffFileEvidence>, Vec<ReviewDiffInventoryEntry>), Error> {
+) -> Result<(Vec<ReviewDiffFileEvidence>, Vec<ReviewDiffInventoryFile>), Error> {
     let accumulator = RefCell::new(ReviewDiffAccumulator::new(retention));
     let check = || {
         if let Err(error) = checkpoint() {

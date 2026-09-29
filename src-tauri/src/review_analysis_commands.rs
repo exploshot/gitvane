@@ -49,6 +49,10 @@ use crate::review_repository::{
 };
 use gitvane_core::pull_requests::normalize_pull_request;
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
+use workspace_runtime::review_inventory::{
+    select_review_inventory, ReviewInventoryFence, ReviewInventorySelection,
+    ReviewInventorySnapshot,
+};
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
@@ -406,9 +410,6 @@ fn coverage(
         ReviewPatchCoverage::ProviderTooLarge => Ok(ProviderPatchCoverage::Unavailable {
             reason: ReviewLineUnavailableReason::ProviderTooLarge,
         }),
-        ReviewPatchCoverage::AggregateBudget => Ok(ProviderPatchCoverage::Unavailable {
-            reason: ReviewLineUnavailableReason::AggregateBudget,
-        }),
     }
 }
 
@@ -507,6 +508,7 @@ fn captured_review(
     target: &ResolvedReviewTarget,
     connection: &crate::provider_commands::Connection,
     captured: CapturedReview,
+    prefer_local: bool,
 ) -> Result<(ProviderReviewCapture, store::ReviewComparisonCapture), Error> {
     require_captured_target(target, connection, &captured)?;
     let scope = ReviewAnalysisScope {
@@ -554,6 +556,7 @@ fn captured_review(
         expected_file_count: captured.inventory_provenance.expected_file_count,
         observed_file_count: captured.inventory_provenance.observed_file_count,
         terminal_page_observed: captured.inventory_provenance.terminal_page_observed,
+        prefer_local,
         files,
     };
     let comparison = store::ReviewComparisonCapture {
@@ -581,8 +584,10 @@ fn refusal_rejection(refusal: &ReviewCaptureRefusal) -> ReviewCaptureRejection {
             ReviewCaptureRejection::FenceChangedDuringCapture
         }
         ReviewCaptureRefusal::DuplicatePath { .. } => ReviewCaptureRejection::DuplicatePath,
+        ReviewCaptureRefusal::ResourceBudgetExceeded { .. } => {
+            ReviewCaptureRejection::InventoryProtocolBytesExceeded
+        }
         ReviewCaptureRefusal::InventoryTruncated(truncation) => match truncation {
-            ReviewInventoryTruncation::PageCap => ReviewCaptureRejection::InventoryPageCapExceeded,
             ReviewInventoryTruncation::ProviderTruncated => {
                 ReviewCaptureRejection::InventoryProviderTruncated
             }
@@ -607,6 +612,7 @@ struct ReviewPublicationContext<'a> {
     review: &'a WorkspaceReview,
     store: &'a store::SqlStore,
     provider: &'a ProviderService,
+    prefer_local: bool,
 }
 
 async fn publish_captured_review(
@@ -619,7 +625,8 @@ async fn publish_captured_review(
     publication: ReviewPublicationContext<'_>,
 ) -> Result<ReviewAnalysis, IpcError> {
     let (capture, mut comparison) =
-        captured_review(target, &connection, captured).map_err(IpcError::from)?;
+        captured_review(target, &connection, captured, publication.prefer_local)
+            .map_err(IpcError::from)?;
     let access = repository_access(target)?;
     let workdir = access.path_string().map_err(IpcError::from)?;
     let table = table.clone();
@@ -894,8 +901,43 @@ pub(crate) async fn analyze_pull_request_impl(
             }
         }
     };
-    let (capture, _) =
-        captured_review(&target, &connection, captured.clone()).map_err(IpcError::from)?;
+    let linked_path = target
+        .repository_access
+        .as_ref()
+        .map(|access| access.path_string())
+        .transpose()
+        .map_err(IpcError::from)?;
+    let selection_fence = ReviewInventoryFence {
+        base_oid: captured.comparison_candidate.oid.clone(),
+        before: ReviewInventorySnapshot {
+            repository_id: captured.before.target_repository_id.as_str().to_owned(),
+            target_ref: captured.before.target_ref.clone(),
+            target_tip: captured.before.target_tip.clone(),
+            head_oid: captured.before.head_oid.clone(),
+        },
+        after: ReviewInventorySnapshot {
+            repository_id: captured.after.target_repository_id.as_str().to_owned(),
+            target_ref: captured.after.target_ref.clone(),
+            target_tip: captured.after.target_tip.clone(),
+            head_oid: captured.after.head_oid.clone(),
+        },
+        provider_complete: matches!(
+            captured.inventory_completeness,
+            providers::review_capture::ReviewInventoryCompleteness::Complete
+        ),
+    };
+    let selection = if let Some(path) = linked_path {
+        let operation_path = path.clone();
+        run_repository_operation(operation_path, GitOperationKind::Read, move || {
+            select_review_inventory(&selection_fence, Some(&path))
+        })
+        .await?
+    } else {
+        select_review_inventory(&selection_fence, None).map_err(IpcError::from)?
+    };
+    let prefer_local = matches!(selection, ReviewInventorySelection::Local { .. });
+    let (capture, _) = captured_review(&target, &connection, captured.clone(), prefer_local)
+        .map_err(IpcError::from)?;
     prepare_repository(&mut target, &connection, capture.scope, service, Some(progress)).await?;
     require_review_commits_present(&target, &connection, review.number, &captured, credentials)
         .await?;
@@ -919,12 +961,29 @@ pub(crate) async fn analyze_pull_request_impl(
         captured,
         &table,
         &table_source,
-        ReviewPublicationContext { review: &review, store, provider },
+        ReviewPublicationContext { review: &review, store, provider, prefer_local },
     )
     .await?;
     repository_access(&target)?.analyzed().await?;
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
     Ok(analysis)
+}
+
+pub(crate) async fn analyze_pull_request_manifest_impl(
+    review: WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    credentials: &Arc<dyn RepositoryCredentials>,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<ReviewAnalysisManifest, IpcError> {
+    let analysis =
+        analyze_pull_request_impl(review, store, provider, credentials, service, progress).await?;
+    store
+        .get_review_analysis_manifest(analysis.scope)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
 }
 
 pub(crate) enum CachedReviewAnalysis {
@@ -974,56 +1033,16 @@ pub async fn analyze_pull_request(
     provider: State<'_, Arc<ProviderService>>,
     credentials: State<'_, Arc<dyn RepositoryCredentials>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
-) -> Result<ReviewAnalysis, IpcError> {
-    analyze_pull_request_impl(review, store.inner(), &provider, &credentials, &service, &progress)
-        .await
-}
-
-pub(crate) async fn get_review_analysis_impl(
-    review: WorkspaceReview,
-    store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-    service: &ReviewRepositoryService,
-    progress: &Channel<ReviewRepositoryProgress>,
-) -> Result<Option<ReviewAnalysis>, IpcError> {
-    send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
-    let mut target = resolve_review_target(&review, store, provider).await?;
-    let (table, _table_source) = review_order_table_for(&target, store).await?;
-    let cached = published_review_analysis(&target, &table, store).await?;
-    let scope = match &cached {
-        CachedReviewAnalysis::Fresh(analysis) => analysis.scope.clone(),
-        CachedReviewAnalysis::Stale | CachedReviewAnalysis::Absent => {
-            match store
-                .current_review_analysis_scope(selector(&target))
-                .await
-                .map_err(IpcError::from)?
-            {
-                Some(scope) => scope,
-                None => cached_scope(&target)?,
-            }
-        }
-    };
-    let connection =
-        provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
-    prepare_repository(&mut target, &connection, scope, service, Some(progress)).await?;
-    revalidate_repository(&review, &target, store, provider).await?;
-    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
-    match cached {
-        CachedReviewAnalysis::Fresh(analysis) => Ok(Some(*analysis)),
-        CachedReviewAnalysis::Stale | CachedReviewAnalysis::Absent => Ok(None),
-    }
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_review_analysis(
-    review: WorkspaceReview,
-    progress: Channel<ReviewRepositoryProgress>,
-    store: State<'_, Arc<store::SqlStore>>,
-    provider: State<'_, Arc<ProviderService>>,
-    service: State<'_, Arc<ReviewRepositoryService>>,
-) -> Result<Option<ReviewAnalysis>, IpcError> {
-    get_review_analysis_impl(review, store.inner(), &provider, &service, &progress).await
+) -> Result<ReviewAnalysisManifest, IpcError> {
+    analyze_pull_request_manifest_impl(
+        review,
+        store.inner(),
+        &provider,
+        &credentials,
+        &service,
+        &progress,
+    )
+    .await
 }
 
 async fn load_review_analysis_manifest(

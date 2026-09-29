@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{parse::Parser, punctuated::Punctuated, FnArg, Item, Path, Token, Type};
 
-const EXPECTED_COMMAND_COUNT: usize = 233;
+const EXPECTED_COMMAND_COUNT: usize = 234;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
-const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 2;
+const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
 const COMMAND_MACRO: &str = "collect_commands";
 const PROGRESS_ARGUMENT: &str = "progress";
@@ -46,7 +46,8 @@ fn ipc_inventory_remains_233_commands() {
     assert_eq!(unique.len(), registrations.len());
     for command in [
         "analyze_pull_request",
-        "get_review_analysis",
+        "get_review_analysis_manifest",
+        "get_review_analysis_page",
         "get_review_file_diff",
         "preview_stack_submission",
         "confirm_stack_submission",
@@ -83,7 +84,8 @@ fn analysis_and_cached_lookup_require_invocation_scoped_progress() {
             FnArg::Typed(argument) if matches!(argument.pat.as_ref(), syn::Pat::Ident(name) if name.ident == PROGRESS_ARGUMENT)))
     }).collect();
     assert_eq!(progress_commands.len(), EXPECTED_PROGRESS_COMMAND_COUNT);
-    for name in ["analyze_pull_request", "get_review_analysis"] {
+    for name in ["analyze_pull_request", "get_review_analysis_manifest", "get_review_analysis_page"]
+    {
         let function = progress_commands
             .iter()
             .find(|function| function.sig.ident == name)

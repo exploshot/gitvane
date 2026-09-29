@@ -175,14 +175,26 @@ impl GithubAdapter {
             ));
         };
         let ExpectedInventory::Exact(expected_file_count) = before.expected_inventory else {
-            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-                ReviewInventoryTruncation::ProviderTruncated,
-            )));
+            return github_truncated_capture(
+                self,
+                &repository_path,
+                repository,
+                number,
+                before,
+                comparison_candidate,
+            )
+            .await;
         };
         if expected_file_count > GITHUB_REVIEW_FILES_PAGE_CEILING {
-            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-                ReviewInventoryTruncation::ProviderTruncated,
-            )));
+            return github_truncated_capture(
+                self,
+                &repository_path,
+                repository,
+                number,
+                before,
+                comparison_candidate,
+            )
+            .await;
         }
         let collected =
             collect_github_files(self, &repository_path, number, expected_file_count).await?;
@@ -211,9 +223,21 @@ impl GitlabAdapter {
             ));
         };
         let ExpectedInventory::Exact(expected_file_count) = before.expected_inventory else {
-            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-                ReviewInventoryTruncation::ProviderTruncated,
-            )));
+            let after = gitlab_start(self, repository, number).await?;
+            if !same_acquisition(&before, &after) {
+                return Ok(ReviewCaptureOutcome::Refused(
+                    ReviewCaptureRefusal::ChangedDuringCapture {
+                        before: before.tuple,
+                        after: after.tuple,
+                    },
+                ));
+            }
+            return Ok(truncated_capture(
+                before,
+                after.tuple,
+                comparison_candidate,
+                ReviewInventoryCountProvenance::GitlabMergeRequestAndVersion,
+            ));
         };
         let selected_version = before.selected_version.as_ref().ok_or_else(|| {
             Error::Validation { reason: "gitlab review version is unavailable".to_owned() }
@@ -246,6 +270,18 @@ fn capture_outcome(
     collected: CollectedFiles,
 ) -> ReviewCaptureOutcome {
     match collected.refusal {
+        Some(ReviewCaptureRefusal::InventoryTruncated(truncation)) => {
+            ReviewCaptureOutcome::Captured(Box::new(ProviderReviewCapture {
+                identity: before.identity,
+                before: before.tuple,
+                after,
+                comparison_candidate,
+                selected_version: before.selected_version,
+                inventory_completeness: ReviewInventoryCompleteness::Truncated(truncation),
+                inventory_provenance: collected.provenance,
+                files: collected.files,
+            }))
+        }
         Some(refusal) => ReviewCaptureOutcome::Refused(refusal),
         None => ReviewCaptureOutcome::Captured(Box::new(ProviderReviewCapture {
             identity: before.identity,
@@ -258,6 +294,59 @@ fn capture_outcome(
             files: collected.files,
         })),
     }
+}
+
+async fn github_truncated_capture(
+    adapter: &GithubAdapter,
+    repository_path: &[String],
+    repository: &RepositoryIdentity,
+    number: u64,
+    before: CaptureStart,
+    comparison_candidate: ReviewComparisonCandidate,
+) -> Result<ReviewCaptureOutcome> {
+    let after = github_start_without_compare(adapter, repository_path, repository, number).await?;
+    if !same_acquisition(&before, &after) {
+        return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture {
+            before: before.tuple,
+            after: after.tuple,
+        }));
+    }
+    Ok(truncated_capture(
+        before,
+        after.tuple,
+        comparison_candidate,
+        ReviewInventoryCountProvenance::GithubPullChangedFiles,
+    ))
+}
+
+fn truncated_capture(
+    before: CaptureStart,
+    after: ReviewCaptureTuple,
+    comparison_candidate: ReviewComparisonCandidate,
+    expected_file_count_provenance: ReviewInventoryCountProvenance,
+) -> ReviewCaptureOutcome {
+    let expected_file_count = match before.expected_inventory {
+        ExpectedInventory::Exact(count) => count,
+        ExpectedInventory::Truncated => 0,
+    };
+    ReviewCaptureOutcome::Captured(Box::new(ProviderReviewCapture {
+        identity: before.identity,
+        before: before.tuple,
+        after,
+        comparison_candidate,
+        selected_version: before.selected_version,
+        inventory_completeness: ReviewInventoryCompleteness::Truncated(
+            ReviewInventoryTruncation::ProviderTruncated,
+        ),
+        inventory_provenance: ReviewInventoryProvenance {
+            expected_file_count,
+            expected_file_count_provenance,
+            observed_file_count: 0,
+            page_count: 0,
+            terminal_page_observed: false,
+        },
+        files: Vec::new(),
+    }))
 }
 
 struct CollectedFiles {

@@ -19,7 +19,7 @@ import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnalysisMani
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
-  getReviewAnalysis: vi.fn(),
+  fixtureAnalysis: vi.fn(),
   getReviewAnalysisManifest: vi.fn(),
   getReviewAnalysisPage: vi.fn(),
   getReviewDensity: vi.fn(),
@@ -109,20 +109,20 @@ beforeEach(() => {
   mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
   pages = []
   mockCommands.getReviewAnalysisManifest.mockImplementation(async (...args) => {
-    const result = await mockCommands.getReviewAnalysis(...args)
+    const result = await mockCommands.fixtureAnalysis(...args)
     return result.data === null ? ok(null) : ok(paged(result.data as ReviewAnalysis))
   })
-  mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, _progress, ordinal: number) => ok(pages[ordinal]))
+  mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
 })
 
 describe('review analysis store', () => {
   it('restores persisted density and expansion overrides from the returned local scope', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewDensity.mockResolvedValue(ok('10x'))
     mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([{ kind: 'file', fileId: 'request' }]))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
-    expect(mockCommands.getReviewAnalysis).toHaveBeenCalledWith(review, expect.objectContaining({ onmessage: expect.any(Function) }))
+    expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledWith(review, expect.objectContaining({ onmessage: expect.any(Function) }))
     expect(mockCommands.getReviewDensity).toHaveBeenCalledWith('account-1')
     expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledWith(analysis().scope)
     expect(store.active.density).toBe('10x')
@@ -130,7 +130,7 @@ describe('review analysis store', () => {
   })
 
   it('blocks density changes until the persisted preference has loaded', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     let finishRead!: (value: unknown) => void
     mockCommands.getReviewDensity.mockImplementation(() => new Promise((resolve) => { finishRead = resolve }))
     mockCommands.setReviewDensity.mockResolvedValue(ok('10x'))
@@ -152,7 +152,7 @@ describe('review analysis store', () => {
   })
 
   it('selects density while saving and restores it when saving fails', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     let rejectDensity!: (reason: Error) => void
     mockCommands.setReviewDensity.mockImplementation(() => new Promise((_resolve, reject) => { rejectDensity = reject }))
     const store = useReviewAnalysisStore()
@@ -168,7 +168,7 @@ describe('review analysis store', () => {
   })
 
   it('restores the confirmed density after two pending selections both fail', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.setReviewDensity.mockRejectedValue(new Error('save failed'))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
@@ -183,7 +183,7 @@ describe('review analysis store', () => {
   })
 
   it('waits for the earlier density write before persisting a later selection', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     let finishFirst!: (value: unknown) => void
     mockCommands.setReviewDensity
       .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
@@ -203,7 +203,7 @@ describe('review analysis store', () => {
   })
 
   it('uses the stored expansion list after false removes an override', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.setReviewNodeExpanded.mockResolvedValue(ok([]))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
@@ -213,8 +213,8 @@ describe('review analysis store', () => {
 
   it('drops a late response for a previous review head', async () => {
     let resolveFirst!: (value: unknown) => void
-    mockCommands.getReviewAnalysis.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
-    mockCommands.getReviewAnalysis.mockResolvedValueOnce(ok(analysis('3'.repeat(40))))
+    mockCommands.fixtureAnalysis.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+    mockCommands.fixtureAnalysis.mockResolvedValueOnce(ok(analysis('3'.repeat(40))))
     const store = useReviewAnalysisStore()
     const first = store.load(review, headOid)
     const second = store.load(review, '3'.repeat(40))
@@ -224,14 +224,14 @@ describe('review analysis store', () => {
   })
 
   it('does not display an analysis whose returned head differs from the active review', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     expect(store.active.analysis).toBeNull()
   })
 
   it('finishes an active analysis request when capture returns a newer head', async () => {
-    mockCommands.analyzePullRequest.mockResolvedValue(ok(analysis('3'.repeat(40))))
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis('3'.repeat(40)))))
     const store = useReviewAnalysisStore()
     await store.analyze(review, headOid)
     expect(store.active.analyzing).toBe(false)
@@ -239,13 +239,13 @@ describe('review analysis store', () => {
   })
 
   it('invalidates a deferred local diff when analysis scope changes', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     let resolveDiff!: (value: unknown) => void
     mockCommands.getReviewFileDiff.mockImplementation(() => new Promise((resolve) => { resolveDiff = resolve }))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     const selected = store.selectAnchor({ filePath: 'src/old-name.ts', side: 'old', lineStart: 1, lineEnd: 1, baseOid, headOid, contextHash: 'a'.repeat(64), targetHash: 'b'.repeat(64) }, 'rename')
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
     await store.load(review, '3'.repeat(40))
     resolveDiff(ok(null))
     await selected
@@ -255,7 +255,7 @@ describe('review analysis store', () => {
   })
 
   it('shares an in-flight file request between section selections', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     let resolveDiff!: (value: unknown) => void
     mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { resolveDiff = resolve }))
     const store = useReviewAnalysisStore()
@@ -276,7 +276,7 @@ describe('review analysis store', () => {
     plan.files = [reviewFile({ id: 'runtime', path: 'src/request.ts', previousPath: null,
       reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Request',
       lineCoverage: { kind: 'complete' }, sectionTree: null })]
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
     mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
@@ -288,7 +288,7 @@ describe('review analysis store', () => {
   })
 
   it('states why an anchor from an earlier revision cannot load', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     await store.selectAnchor(anchor({ baseOid: '9'.repeat(40) }), 'runtime')
@@ -298,7 +298,7 @@ describe('review analysis store', () => {
   })
 
   it('states a missing provider diff instead of staying blank', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
@@ -309,7 +309,7 @@ describe('review analysis store', () => {
   })
 
   it('states a returned diff that does not match the analyzed revision', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: '9'.repeat(40) })))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
@@ -319,7 +319,7 @@ describe('review analysis store', () => {
   })
 
   it('clears the anchor failure once a matching diff arrives', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
@@ -331,7 +331,7 @@ describe('review analysis store', () => {
   })
 
   it('accepts a diff with no context when the provider gave a reason', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewFileDiff.mockResolvedValue(ok({
       context: null,
       contextUnavailableReason: 'Added file: no surrounding context.',
@@ -358,7 +358,7 @@ describe('review analysis store', () => {
   })
 
   it('offers a sync recovery when a saved plan belongs to an earlier head', async () => {
-    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis('9'.repeat(40))))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('9'.repeat(40))))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.stale)
@@ -455,7 +455,7 @@ it('keeps a bounded page window across a 3,145-file, 300-stack review and retrie
   }))
   expect(plan.files.length).toBeGreaterThan(3_000)
   expect(plan.stacks.length).toBeGreaterThan(256)
-  mockCommands.getReviewAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
   const store = useReviewAnalysisStore()
   await store.load(review, headOid)
   expect(store.active.manifest?.fileIds).toHaveLength(fileCount)
@@ -476,7 +476,7 @@ it('keeps a bounded page window across a 3,145-file, 300-stack review and retrie
 it('serializes visible diffs, drops superseded pending files and shares selection requests', async () => {
   const plan = visibleDiffAnalysis()
   expect(plan.files).toHaveLength(3)
-  mockCommands.getReviewAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
   const finish: Array<(value: unknown) => void> = []
   mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finish.push(resolve) }))
   const store = useReviewAnalysisStore()
@@ -505,7 +505,7 @@ it('serializes visible diffs, drops superseded pending files and shares selectio
 })
 
 it('uses prefetched file diffs after clearing the selected detail', async () => {
-  mockCommands.getReviewAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
   mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
   const store = useReviewAnalysisStore()
   await store.load(review, headOid)
@@ -517,7 +517,7 @@ it('uses prefetched file diffs after clearing the selected detail', async () => 
 })
 
 it('records per-file failures without retrying on each visibility update', async () => {
-  mockCommands.getReviewAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
   mockCommands.getReviewFileDiff.mockRejectedValue(new Error('Diff unavailable'))
   const store = useReviewAnalysisStore()
   await store.load(review, headOid)
@@ -529,7 +529,7 @@ it('records per-file failures without retrying on each visibility update', async
 
 it('drops stale prefetch results and queued files after a scope change', async () => {
   const plan = visibleDiffAnalysis()
-  mockCommands.getReviewAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
   let finish!: (value: unknown) => void
   mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finish = resolve }))
   const store = useReviewAnalysisStore()
@@ -537,7 +537,7 @@ it('drops stale prefetch results and queued files after a scope change', async (
   const pending = store.requestVisibleFileDiffs(['a', 'b'])
   await flushPromises()
   expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
-  mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
   await store.load(review, '3'.repeat(40))
   finish(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
   await pending
@@ -546,7 +546,7 @@ it('drops stale prefetch results and queued files after a scope change', async (
 })
 
 it('does not issue queued selected-file IPC after its scope expires', async () => {
-  mockCommands.getReviewAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
   let finish!: (value: unknown) => void
   mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finish = resolve }))
   const store = useReviewAnalysisStore()
@@ -555,7 +555,7 @@ it('does not issue queued selected-file IPC after its scope expires', async () =
   await flushPromises()
   const selected = store.selectAnchor(anchor({ filePath: 'src/b.ts' }), 'b')
   expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
-  mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(40))))
   await store.load(review, '3'.repeat(40))
   finish(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
   await Promise.all([prefetch, selected])
@@ -565,7 +565,7 @@ it('does not issue queued selected-file IPC after its scope expires', async () =
 })
 
 it('restarts prefetch when visible files arrive during worker shutdown', async () => {
-  mockCommands.getReviewAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
   mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
   const store = useReviewAnalysisStore()
   await store.load(review, headOid)

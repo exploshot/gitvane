@@ -20,6 +20,7 @@ pub mod transport;
 pub mod worker_control;
 
 pub mod repository_operation;
+pub mod review_inventory;
 
 pub mod history_index;
 pub mod hunk_id;

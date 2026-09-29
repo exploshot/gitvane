@@ -91,6 +91,7 @@ import type {
   ResolveRemoteBranchReviewResolution,
   ReverseRepositoryLinkResolution,
   ReviewAnalysis,
+  ReviewAnalysisManifest,
   ReviewMarkSet,
   ReviewAnalysisScope,
   ReviewDensity,
@@ -196,6 +197,19 @@ const REVIEW_ANALYSIS: ReviewAnalysis = {
   orderRuleDigest: REVIEW_ANALYSIS_ORDER_RULE_DIGEST,
   relations: [],
   relationsTruncated: false,
+}
+const REVIEW_ANALYSIS_MANIFEST: ReviewAnalysisManifest = {
+  schemaVersion: REVIEW_ANALYSIS.schemaVersion,
+  scope: REVIEW_ANALYSIS.scope,
+  intent: REVIEW_ANALYSIS.intent,
+  summary: REVIEW_ANALYSIS.summary,
+  confidence: REVIEW_ANALYSIS.confidence,
+  orderRuleVersion: REVIEW_ANALYSIS.orderRuleVersion,
+  orderRuleDigest: REVIEW_ANALYSIS.orderRuleDigest,
+  relationsTruncated: REVIEW_ANALYSIS.relationsTruncated,
+  stackIds: [],
+  fileIds: [],
+  fileTreeStackIds: [],
 }
 const REVIEW_INBOX_RANKING: InboxRanking = {
   policyVersion: 1,
@@ -573,8 +587,9 @@ export function noFixtureMessage(command: string): string {
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   list_dropped_entity_changes: () => [],
   mark_dropped_entity_change_reviewed: () => false,
-  analyze_pull_request: (): ReviewAnalysis => REVIEW_ANALYSIS,
-  get_review_analysis: (): ReviewAnalysis => REVIEW_ANALYSIS,
+  analyze_pull_request: (): ReviewAnalysisManifest => REVIEW_ANALYSIS_MANIFEST,
+  get_review_analysis_manifest: (): ReviewAnalysisManifest => REVIEW_ANALYSIS_MANIFEST,
+  get_review_analysis_page: (): null => null,
   set_review_mark: (): ReviewMarkSet => REVIEW_MARKS,
   clear_review_mark: (): ReviewMarkSet => REVIEW_MARKS,
   list_review_marks: (): ReviewMarkSet => REVIEW_MARKS,

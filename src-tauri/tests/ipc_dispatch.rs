@@ -66,9 +66,10 @@ const REMOTE_WORKER_EXPORT_TYPES: [&str; 7] = [
     "RemoteWorkerOutputUpdate",
     "RemoteWorkerOutcome",
 ];
-const REVIEW_ANALYSIS_COMMANDS: [&str; 8] = [
+const REVIEW_ANALYSIS_COMMANDS: [&str; 9] = [
     "analyze_pull_request",
-    "get_review_analysis",
+    "get_review_analysis_manifest",
+    "get_review_analysis_page",
     "set_review_density",
     "get_review_density",
     "set_review_node_expanded",
@@ -76,9 +77,10 @@ const REVIEW_ANALYSIS_COMMANDS: [&str; 8] = [
     "rank_pull_request_inbox",
     "get_review_file_diff",
 ];
-const REVIEW_ANALYSIS_EXPORT_NAMES: [&str; 8] = [
+const REVIEW_ANALYSIS_EXPORT_NAMES: [&str; 9] = [
     "analyzePullRequest",
-    "getReviewAnalysis",
+    "getReviewAnalysisManifest",
+    "getReviewAnalysisPage",
     "setReviewDensity",
     "getReviewDensity",
     "setReviewNodeExpanded",

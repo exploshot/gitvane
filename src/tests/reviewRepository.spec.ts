@@ -9,7 +9,7 @@ import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useStackReviewStore } from '@/stores/stackReview'
 import { commands } from '@/types/generated/bindings'
-import type { IpcError, Result, ReviewAnalysis, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
+import type { IpcError, Result, ReviewAnalysisManifest, ReviewRepositoryProgress, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockTabs = vi.hoisted(() => ({ records: {}, available: vi.fn(() => true) }))
 
@@ -18,7 +18,7 @@ vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } 
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
     analyzePullRequest: vi.fn(),
-    getReviewAnalysis: vi.fn(),
+    getReviewAnalysisManifest: vi.fn(),
     getReviewDensity: vi.fn(),
     getReviewNodeExpansions: vi.fn(),
     resolveReviewTabRepository: vi.fn(),
@@ -38,7 +38,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve }
 }
 
-function repositoryFailure(): Result<ReviewAnalysis, IpcError> {
+function repositoryFailure(): Result<ReviewAnalysisManifest, IpcError> {
   return { status: 'error', error: {
     code: 'review_repository_rejected', message: 'Repository preparation failed',
     refusal: { kind: 'reviewRepository', reason: { kind: 'offline' } },
@@ -46,7 +46,7 @@ function repositoryFailure(): Result<ReviewAnalysis, IpcError> {
 }
 
 function progressChannel(index: number): Channel<ReviewRepositoryProgress> {
-  const call = vi.mocked(commands.getReviewAnalysis).mock.calls[index]
+  const call = vi.mocked(commands.getReviewAnalysisManifest).mock.calls[index]
   expect(call).toBeDefined()
   return call[1]
 }
@@ -59,8 +59,8 @@ beforeEach(() => {
 
 describe('review repository preparation', () => {
   it('preparing_repository_renders_in_panel_and_constellation', async () => {
-    const response = deferred<Result<ReviewAnalysis | null, IpcError>>()
-    vi.mocked(commands.getReviewAnalysis).mockReturnValue(response.promise)
+    const response = deferred<Result<ReviewAnalysisManifest, IpcError>>()
+    vi.mocked(commands.getReviewAnalysisManifest).mockReturnValue(response.promise)
     const store = useReviewAnalysisStore()
     const loading = store.load(REVIEW, HEAD)
     expect(store.active.phase).toBe('resolving')
@@ -72,27 +72,27 @@ describe('review repository preparation', () => {
     expect(statuses.length).toBeGreaterThanOrEqual(MINIMUM_SURFACE_COUNT)
     for (const status of statuses) expect(status.text()).toContain(REVIEW_REPOSITORY_PHASE_COPY.preparingRepository)
     expect(store.active.analysis).toBeNull()
-    response.resolve({ status: 'ok', data: null })
+    response.resolve(repositoryFailure())
     await loading
     panel.unmount()
     constellation.unmount()
   })
 
   it('superseded_preparation_cannot_replace_current_phase', async () => {
-    const previous = deferred<Result<ReviewAnalysis | null, IpcError>>()
-    const current = deferred<Result<ReviewAnalysis | null, IpcError>>()
-    vi.mocked(commands.getReviewAnalysis).mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+    const previous = deferred<Result<ReviewAnalysisManifest, IpcError>>()
+    const current = deferred<Result<ReviewAnalysisManifest, IpcError>>()
+    vi.mocked(commands.getReviewAnalysisManifest).mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
     const store = useReviewAnalysisStore()
     const oldLoading = store.load(REVIEW, HEAD)
     const newLoading = store.load({ ...REVIEW, number: REVIEW.number + 1 }, HEAD)
-    expect(vi.mocked(commands.getReviewAnalysis).mock.calls.length).toBeGreaterThanOrEqual(MINIMUM_CHANNEL_COUNT)
+    expect(vi.mocked(commands.getReviewAnalysisManifest).mock.calls.length).toBeGreaterThanOrEqual(MINIMUM_CHANNEL_COUNT)
     progressChannel(1).onmessage({ phase: 'preparingRepository' })
     progressChannel(0).onmessage({ phase: 'analyzing' })
     previous.resolve(repositoryFailure())
     await oldLoading
     expect(store.active.phase).toBe('preparingRepository')
     expect(store.active.error).toBeNull()
-    current.resolve({ status: 'ok', data: null })
+    current.resolve(repositoryFailure())
     await newLoading
     progressChannel(1).onmessage({ phase: 'preparingRepository' })
     expect(store.active.phase).toBeNull()
@@ -134,7 +134,7 @@ describe('review repository preparation', () => {
     expect(drafts.records.tab.syncState).toBe('unavailable')
     expect(stacks.records.tab.repositoryUnavailable).toBe(true)
     expect(commands.analyzePullRequest).not.toHaveBeenCalled()
-    expect(commands.getReviewAnalysis).not.toHaveBeenCalled()
+    expect(commands.getReviewAnalysisManifest).not.toHaveBeenCalled()
     expect(commands.listStacksForRepository).not.toHaveBeenCalled()
   })
 })

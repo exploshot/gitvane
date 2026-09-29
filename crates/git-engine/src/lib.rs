@@ -192,11 +192,11 @@ pub use revert::{
     revert_commit_consequence, revert_no_commit,
 };
 pub use review_diff::{
-    checked_review_file_diff, exact_tree_to_tree_review_evidence, ReviewDiffCompatibleFile,
-    ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, ReviewDiffHunkEvidence,
-    ReviewDiffLineEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
-    ReviewDiffPatchUnavailableReason, ReviewDiffSimilarityPolicy, MAX_REVIEW_DIFF_PATCH_BYTES,
-    REVIEW_COPY_SIMILARITY_THRESHOLD, REVIEW_DIFF_SIMILARITY_POLICY,
+    checked_review_file_diff, exact_tree_to_tree_review_evidence, review_commit_pair_present,
+    ReviewDiffCompatibleFile, ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence,
+    ReviewDiffHunkEvidence, ReviewDiffInventoryFile, ReviewDiffLineEvidence, ReviewDiffLineOrigin,
+    ReviewDiffPatchEvidence, ReviewDiffPatchUnavailableReason, ReviewDiffSimilarityPolicy,
+    MAX_REVIEW_DIFF_PATCH_BYTES, REVIEW_COPY_SIMILARITY_THRESHOLD, REVIEW_DIFF_SIMILARITY_POLICY,
     REVIEW_RENAME_SIMILARITY_THRESHOLD, REVIEW_SIMILARITY_SOURCE_LIMIT,
 };
 pub use revision::resolve_revision;

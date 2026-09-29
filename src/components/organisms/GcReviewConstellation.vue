@@ -751,6 +751,7 @@ watch(steps, () => {
   const fallback = reviewSelectionFallback(selectedId.value, fullConstellation.value.nodes, new Set(steps.value))
   const stack = stacks.value.find(stack => stack.id === props.selectedStackId) ?? null
   const id = fallback ?? firstStepForStack(stack) ?? steps.value[0] ?? null
+  if (id === selectedId.value) return
   if (id !== null) goToStep(steps.value.indexOf(id))
   else selectedId.value = null
 }, { immediate: true })

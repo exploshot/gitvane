@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "d45e11b7b59098a4836ac2c9cf4fcbf39ba29926",
-  "commandCount": 233,
+  "baselineCommit": "4dd409f76fea9d669af20580fb0429d442de9d09",
+  "commandCount": 234,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -43,7 +43,8 @@
     "submit_review_draft",
     "compute_anchor_context_hash",
     "analyze_pull_request",
-    "get_review_analysis",
+    "get_review_analysis_manifest",
+    "get_review_analysis_page",
     "set_review_density",
     "get_review_density",
     "set_review_node_expanded",
@@ -237,6 +238,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 167051,
-  "sha256": "e7edc158e949345a91b88e6ae007eb775711a9b60978e33248389b998e857a29"
+  "byteLength": 167992,
+  "sha256": "8c1e259a840a264e7fec6e1f1f9eef7b88c7b8b9b4e78cda1de8ad459576e6f5"
 }

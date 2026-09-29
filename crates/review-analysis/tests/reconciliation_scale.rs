@@ -152,6 +152,7 @@ fn capture_files(fixture: &Fixture, files: Vec<ProviderReviewFile>) -> ProviderR
         expected_file_count: files.len(),
         observed_file_count: files.len(),
         terminal_page_observed: true,
+        prefer_local: false,
         files,
     }
 }

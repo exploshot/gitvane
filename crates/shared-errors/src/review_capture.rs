@@ -32,8 +32,12 @@ pub enum ReviewCaptureRejection {
     GitlabDiffBaseUnavailable,
     #[error("the provider inventory repeats a path")]
     DuplicatePath,
-    #[error("the provider inventory exceeded the page bound")]
-    InventoryPageCapExceeded,
+    #[error("link a local repository to analyze this incomplete provider inventory")]
+    LocalRepositoryRequired,
+    #[error("the linked repository does not hold both review comparison commits")]
+    LocalComparisonUnavailable,
+    #[error("the provider review inventory exceeded its protocol byte budget")]
+    InventoryProtocolBytesExceeded,
     #[error("the provider truncated the change request inventory")]
     InventoryProviderTruncated,
     #[error("the provider inventory repeated a page cursor")]

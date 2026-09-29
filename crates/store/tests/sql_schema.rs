@@ -10,12 +10,12 @@ use store::sql_schema::{
     provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
     pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    repository, repository_provider_link, review_analysis, review_analysis_configured_teammate,
-    review_analysis_node_expansion, review_analysis_settings, review_draft, review_mark,
-    review_mark_head, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
-    stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
-    stack_operation, stack_operation_restore_edge, stack_operation_step, stack_provider_binding,
-    stack_recorded_resolution, worktree,
+    repository, repository_provider_link, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_node_expansion, review_analysis_settings,
+    review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
+    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
+    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
+    stack_operation_step, stack_provider_binding, stack_recorded_resolution, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -405,6 +405,20 @@ fn every_declared_column_survives_the_applied_migrations() {
         )>(&mut connection)
         .expect("review analysis projection");
     assert!(review_analyses.is_empty());
+    covered += 1;
+
+    let analysis_chunks = review_analysis_chunk::table
+        .select((
+            review_analysis_chunk::review_analysis_id,
+            review_analysis_chunk::ordinal,
+            review_analysis_chunk::stack_id,
+            review_analysis_chunk::payload,
+            review_analysis_chunk::payload_bytes,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i32, String, Vec<u8>, i32)>(&mut connection)
+        .expect("review analysis chunk projection");
+    assert!(analysis_chunks.is_empty());
     covered += 1;
 
     let configured_teammates = review_analysis_configured_teammate::table

@@ -56,6 +56,8 @@ mod repository_watch;
 mod repository_watch_topology;
 #[path = "../result_accessors.rs"]
 mod result_accessors;
+#[path = "../review_inventory.rs"]
+mod review_inventory;
 #[path = "../source_registry.rs"]
 mod source_registry;
 #[path = "../stack_mutation.rs"]

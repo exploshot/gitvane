@@ -134,6 +134,7 @@ fn capture(fixture: &Fixture, files: Vec<ProviderReviewFile>) -> ProviderReviewC
         expected_file_count: files.len(),
         observed_file_count: files.len(),
         terminal_page_observed: true,
+        prefer_local: false,
         files,
     }
 }
@@ -167,6 +168,7 @@ fn no_newline_capture(
         expected_file_count: 1,
         observed_file_count: 1,
         terminal_page_observed: true,
+        prefer_local: false,
         files: vec![file],
     };
     (directory, capture)
@@ -368,7 +370,7 @@ fn records_incomplete_provider_inventory_even_when_observations_match() {
     )
     .expect("reconcile incomplete provider capture");
 
-    assert!(reconciled.inventory.files.len() > 0);
+    assert!(!reconciled.inventory.files.is_empty());
     assert_eq!(reconciled.inventory.files.len(), 1);
     assert_eq!(reconciled.proof.inventory_source, ReviewInventorySource::Local);
     assert!(!reconciled.proof.discrepancy.provider_complete_inventory);
@@ -408,6 +410,7 @@ fn analyzes_unavailable_non_utf8_local_evidence_without_anchors() {
         expected_file_count: 1,
         observed_file_count: 1,
         terminal_page_observed: true,
+        prefer_local: false,
         files: vec![ProviderReviewFile {
             collector_id: "0:src/lib.rs".to_string(),
             path: "src/lib.rs".to_string(),
@@ -461,6 +464,7 @@ fn reconciles_a_complete_large_inventory() {
         expected_file_count: files.len(),
         observed_file_count: files.len(),
         terminal_page_observed: true,
+        prefer_local: false,
         files,
     };
     let reconciled =
@@ -519,6 +523,7 @@ fn orders_the_inventory_by_local_path_and_normalizes_gitlab_same_path_history() 
         expected_file_count: files.len(),
         observed_file_count: files.len(),
         terminal_page_observed: true,
+        prefer_local: false,
         files,
     };
 

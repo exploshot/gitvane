@@ -254,13 +254,14 @@ fn inventory_with_file_count(
     source: &ReviewAnalysisInventory,
     count: usize,
 ) -> ReviewAnalysisInventory {
-    let template = source.files[0].clone();
     let files = (0..count)
         .map(|index| ReviewInventoryFile {
             id: format!("file-{index:04}"),
             path: format!("src/bounded-{index:04}.rs"),
             previous_path: None,
-            line_coverage: template.line_coverage,
+            line_coverage: ReviewFileLineCoverage::NoTextualChanges {
+                reason: ReviewNoTextualChangeReason::ModeOnly,
+            },
         })
         .collect();
     ReviewAnalysisInventory {
@@ -548,7 +549,9 @@ fn large_inventory_reaches_repository_access() {
     let fixture = fixture();
     let inventory = inventory_with_file_count(&fixture.inventory, LARGE_FILE_COUNT);
     assert_eq!(inventory.files.len(), LARGE_FILE_COUNT);
-    let error = analyze_pull_request("/review-analysis-repository-missing", &inventory)
-        .expect_err("missing repository must be reported");
-    assert!(matches!(error, Error::Git { .. }));
+    let directory = tempfile::tempdir().expect("non-repository directory");
+    let error =
+        analyze_pull_request(directory.path().to_str().expect("fixture path is UTF-8"), &inventory)
+            .expect_err("non-repository directory must be reported");
+    assert!(matches!(error, Error::Repo { .. }));
 }

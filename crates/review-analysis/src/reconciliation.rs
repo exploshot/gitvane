@@ -75,6 +75,7 @@ pub struct ProviderReviewCapture {
     pub expected_file_count: usize,
     pub observed_file_count: usize,
     pub terminal_page_observed: bool,
+    pub prefer_local: bool,
     pub files: Vec<ProviderReviewFile>,
 }
 
@@ -947,7 +948,8 @@ pub fn reconcile_review_capture(
         provider_only_file_count,
         divergent_file_count,
     };
-    let inventory_source = if capture.complete_inventory
+    let inventory_source = if !capture.prefer_local
+        && capture.complete_inventory
         && capture.terminal_page_observed
         && capture.expected_file_count == capture.observed_file_count
         && local_only_file_count == 0

@@ -8,7 +8,8 @@ import type { RustToken } from '@/tests/support/rustSource'
 const BASELINE_COMMAND_COUNT = 55
 const REVIEW_ANALYSIS_COMMANDS = [
   'analyze_pull_request',
-  'get_review_analysis',
+  'get_review_analysis_manifest',
+  'get_review_analysis_page',
   'get_review_density',
   'set_review_density',
   'get_review_node_expansions',
@@ -265,11 +266,11 @@ describe('NGG-32 generated IPC coverage', () => {
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
   })
 
-  it('exports all eight review analysis commands', () => {
+  it('exports all nine review analysis commands', () => {
     const { registered, rust, generated } = liveSurface()
     const rustNames = rust.map(({ name }) => name)
     const generatedNames = generated.map(({ name }) => name)
-    expect(REVIEW_ANALYSIS_COMMANDS).toHaveLength(8)
+    expect(REVIEW_ANALYSIS_COMMANDS).toHaveLength(9)
     for (const name of REVIEW_ANALYSIS_COMMANDS) {
       expect(registered).toContain(name)
       expect(rustNames).toContain(name)

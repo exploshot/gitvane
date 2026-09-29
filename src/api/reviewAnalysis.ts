@@ -6,7 +6,7 @@ import type {
   InboxRanking,
   JobId,
   DiffFile,
-  ReviewAnalysis,
+  ReviewAnalysisManifest,
   ReviewAnalysisScope,
   ReviewRepositoryProgress,
   ReviewDensity,
@@ -40,10 +40,10 @@ function scope(value: unknown): value is ReviewAnalysisScope {
     && text(value.pullRequestId) && text(value.baseOid) && text(value.headOid)
 }
 
-function analysis(value: unknown): value is ReviewAnalysis {
+function manifest(value: unknown): value is ReviewAnalysisManifest {
   return fields(value) && scope(value.scope) && typeof value.intent === 'string'
-    && typeof value.summary === 'string' && Array.isArray(value.stacks)
-    && Array.isArray(value.files) && Array.isArray(value.fileTree)
+    && typeof value.summary === 'string' && Array.isArray(value.stackIds)
+    && Array.isArray(value.fileIds) && Array.isArray(value.fileTreeStackIds)
     && typeof value.relationsTruncated === 'boolean'
 }
 
@@ -97,20 +97,10 @@ function validated<T>(value: unknown, guard: (candidate: unknown) => candidate i
 export async function analyzePullRequest(
   review: WorkspaceReview,
   onProgress: (progress: ReviewRepositoryProgress) => void,
-): Promise<ReviewAnalysis> {
+): Promise<ReviewAnalysisManifest> {
   const progress = new Channel<ReviewRepositoryProgress>()
   progress.onmessage = onProgress
-  return validated(unwrapIpc(await commands.analyzePullRequest(review, progress), ReviewAnalysisApiError), analysis)
-}
-
-export async function getReviewAnalysis(
-  review: WorkspaceReview,
-  onProgress: (progress: ReviewRepositoryProgress) => void,
-): Promise<ReviewAnalysis | null> {
-  const progress = new Channel<ReviewRepositoryProgress>()
-  progress.onmessage = onProgress
-  const value = unwrapIpc(await commands.getReviewAnalysis(review, progress), ReviewAnalysisApiError)
-  return value === null ? null : validated(value, analysis)
+  return validated(unwrapIpc(await commands.analyzePullRequest(review, progress), ReviewAnalysisApiError), manifest)
 }
 
 export async function getReviewDensity(providerAccountId: string): Promise<ReviewDensity | null> {

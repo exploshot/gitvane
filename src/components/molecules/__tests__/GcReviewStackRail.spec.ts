@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_RAIL_MAX_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
@@ -50,7 +50,7 @@ const STACK_RAIL_FIXTURE_STACKS = 12
 beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewStackRail', () => {
-  it('renders every stack without an inner max-height box', () => {
+  it('renders the small stack population inside a bounded rail', () => {
     const fixture = analysis(STACK_RAIL_FIXTURE_STACKS)
     expect(fixture.stacks.length).toBeGreaterThan(1)
     const wrapper = mount(GcReviewStackRail, {
@@ -58,7 +58,7 @@ describe('GcReviewStackRail', () => {
     })
 
     const root = wrapper.get('.review-stack-rail')
-    expect(root.attributes('style')).toBeUndefined()
+    expect(root.attributes('style')).toContain(`max-height: ${REVIEW_STACK_RAIL_MAX_HEIGHT_PX}px`)
 
     const rows = wrapper.findAll('[data-review-stack]').filter((row) => row.attributes('data-review-stack') !== 'all')
     expect(rows).toHaveLength(fixture.stacks.length)

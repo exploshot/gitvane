@@ -59,9 +59,45 @@ const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ABBREVIATED_OID_LENGTH: usize = 8;
+const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 
 type CaptureCorruption = Box<dyn Fn(&mut CapturedReview)>;
 type CaptureRejectionClause = (ReviewCaptureRejection, CaptureCorruption);
+
+async fn get_review_analysis_impl(
+    review: WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<Option<ReviewAnalysis>, IpcError> {
+    send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
+    let mut target = resolve_review_target(&review, store, provider).await?;
+    let (table, _) = review_order_table_for(&target, store).await?;
+    let cached = published_review_analysis(&target, &table, store).await?;
+    let scope = match &cached {
+        CachedReviewAnalysis::Fresh(analysis) => analysis.scope.clone(),
+        CachedReviewAnalysis::Stale | CachedReviewAnalysis::Absent => {
+            match store
+                .current_review_analysis_scope(selector(&target))
+                .await
+                .map_err(IpcError::from)?
+            {
+                Some(scope) => scope,
+                None => cached_scope(&target)?,
+            }
+        }
+    };
+    let connection =
+        provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
+    prepare_repository(&mut target, &connection, scope, service, Some(progress)).await?;
+    revalidate_repository(&review, &target, store, provider).await?;
+    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+    match cached {
+        CachedReviewAnalysis::Fresh(analysis) => Ok(Some(*analysis)),
+        CachedReviewAnalysis::Stale | CachedReviewAnalysis::Absent => Ok(None),
+    }
+}
 
 struct FixtureRepositoryGrant {
     identity: String,
@@ -313,6 +349,83 @@ fn committed_pair(directory: &Path) -> (String, String) {
     (base.to_string(), head.to_string())
 }
 
+fn committed_large_pair(directory: &Path) -> (String, String) {
+    let repository = git2::Repository::init(directory).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    for index in 0..LARGE_REVIEW_FILE_COUNT {
+        std::fs::write(directory.join(format!("file-{index:04}.txt")), "before\n").unwrap();
+    }
+    let mut index = repository.index().unwrap();
+    index.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None).unwrap();
+    index.write().unwrap();
+    let first = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let base =
+        repository.commit(Some("HEAD"), &signature, &signature, "base", &first, &[]).unwrap();
+    for index in 0..LARGE_REVIEW_FILE_COUNT {
+        std::fs::write(directory.join(format!("file-{index:04}.txt")), "after\n").unwrap();
+    }
+    let mut index = repository.index().unwrap();
+    index.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None).unwrap();
+    index.write().unwrap();
+    let second = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repository.find_commit(base).unwrap();
+    let head = repository
+        .commit(Some("HEAD"), &signature, &signature, "head", &second, &[&parent])
+        .unwrap();
+    (base.to_string(), head.to_string())
+}
+
+#[tokio::test]
+async fn github_ceiling_with_linked_repository_returns_a_complete_manifest() {
+    let directory = tempfile::tempdir().unwrap();
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    let (base, head) = committed_large_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
+    let target = target_with_head(head.clone());
+    store.upsert_provider_account(target.account.clone()).await.unwrap();
+    store.upsert_provider_repository(target.repository.clone()).await.unwrap();
+    store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(github_pull_for_capture(&head, LARGE_REVIEW_FILE_COUNT as u64)),
+    ]);
+    let account_scope = scope();
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&account_scope, Arc::clone(&transport)),
+    )
+    .await;
+    let manifest = analyze_pull_request_manifest_impl(
+        workspace_review(),
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
+    assert!(manifest.file_ids.len() >= MINIMUM_LARGE_REVIEW_FILES);
+    assert_eq!(manifest.file_ids.len(), LARGE_REVIEW_FILE_COUNT);
+    assert_eq!(manifest.scope.base_oid, base);
+    assert_eq!(manifest.scope.head_oid, head);
+    assert!(!manifest.stack_ids.is_empty());
+    let requests = transport.paths();
+    assert_eq!(requests.len(), 4);
+    assert!(requests.iter().all(|path| !path.ends_with("/files")));
+    transport.assert_paths(&[
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repositories/42/pulls/7".to_owned(),
+    ]);
+}
+
 async fn link_admitted_repository(
     store: &store::SqlStore,
     repository: ProviderRepositoryRecord,
@@ -489,9 +602,11 @@ fn provider_refusal_cases(
             IpcReviewCaptureRefusal::DuplicatePath,
         ),
         (
-            ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::PageCap),
-            ReviewCaptureRejection::InventoryPageCapExceeded,
-            IpcReviewCaptureRefusal::InventoryPageCapExceeded,
+            ReviewCaptureRefusal::ResourceBudgetExceeded {
+                budget: shared_errors::ReviewRepositoryBudget::ProtocolBytes,
+            },
+            ReviewCaptureRejection::InventoryProtocolBytesExceeded,
+            IpcReviewCaptureRefusal::InventoryProtocolBytesExceeded,
         ),
         (
             ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::ProviderTruncated),
@@ -561,7 +676,12 @@ async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_ro
         foreign,
         &ReviewOrderRuleTable::default(),
         &shared_errors::ReviewOrderRuleSource::Global,
-        ReviewPublicationContext { review: &review, store: &store, provider: &provider },
+        ReviewPublicationContext {
+            review: &review,
+            store: &store,
+            provider: &provider,
+            prefer_local: false,
+        },
     )
     .await;
     match result {
@@ -1046,7 +1166,7 @@ fn effective_base_remains_distinct_from_target_tip_in_the_publication_capture() 
     let scope = scope();
     let target = target();
     let (review_capture, comparison) =
-        captured_review(&target, &connection(&scope), capture(scope)).unwrap();
+        captured_review(&target, &connection(&scope), capture(scope), false).unwrap();
     assert_ne!(TARGET_TIP_OID, BASE_OID);
     assert_eq!(review_capture.scope.base_oid, BASE_OID);
     assert_eq!(comparison.effective_base_oid, BASE_OID);
@@ -1113,16 +1233,16 @@ fn every_capture_target_clause_is_rejected_with_its_own_reason() {
     for (expected, corrupt) in clauses {
         let mut invalid_capture = capture(scope.clone());
         corrupt(&mut invalid_capture);
-        let result = captured_review(&target, &connection, invalid_capture);
+        let result = captured_review(&target, &connection, invalid_capture, false);
         assert_eq!(capture_rejection(result), expected);
         assert!(observed.insert(format!("{expected:?}")), "{expected:?} must be distinct");
     }
 
     let mut unrepresentable = self::target();
     unrepresentable.pull_request.number = -1;
-    let result = captured_review(&unrepresentable, &connection, capture(scope.clone()));
+    let result = captured_review(&unrepresentable, &connection, capture(scope.clone()), false);
     assert_eq!(capture_rejection(result), ReviewCaptureRejection::NumberOutOfRange);
-    assert!(captured_review(&target, &connection, capture(scope)).is_ok());
+    assert!(captured_review(&target, &connection, capture(scope), false).is_ok());
 
     let mut reachable = observed;
     reachable.insert(format!("{:?}", ReviewCaptureRejection::NumberOutOfRange));
@@ -1130,6 +1250,8 @@ fn every_capture_target_clause_is_rejected_with_its_own_reason() {
     for (_, rejection, _) in provider_refusal_cases() {
         reachable.insert(format!("{rejection:?}"));
     }
+    reachable.insert(format!("{:?}", ReviewCaptureRejection::LocalRepositoryRequired));
+    reachable.insert(format!("{:?}", ReviewCaptureRejection::LocalComparisonUnavailable));
     assert_eq!(
         reachable.len(),
         source_variant_count(
@@ -1996,7 +2118,7 @@ async fn publish_card_fixture_with_stacks(
     target.pull_request.base_oid = Some(CommitOid::parse(TARGET_TIP_OID).unwrap());
     fixture.store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
     let connection = connection(&scope());
-    let (capture, mut comparison) = captured_review(&target, &connection, captured).unwrap();
+    let (capture, mut comparison) = captured_review(&target, &connection, captured, false).unwrap();
     let identity = managed_identity(&connection, &target.account, &target.repository).unwrap();
     let request = managed_request(&identity, &capture.scope, PULL_REQUEST_NUMBER as u64).unwrap();
     let access = fixture
@@ -2047,13 +2169,13 @@ async fn publish_card_fixture_with_stacks(
                     parent_id: root.clone(),
                     child_id: child_id.clone(),
                     order: u32::try_from(order).unwrap(),
-                    explanation: String::new(),
+                    explanation: "Related change".to_owned(),
                 })
                 .collect();
             analysis.stacks.push(shared_types::ReviewStack {
                 id: stack_id.clone(),
                 title: format!("Fixture stack {stack_index}"),
-                explanation: String::new(),
+                explanation: format!("Fixture stack {stack_index}"),
                 file_ids,
                 cohesion: shared_types::ReviewStackCohesion::PathAffinity {
                     shared_prefix: "card".to_owned(),

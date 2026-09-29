@@ -20,7 +20,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
   ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail,
-  ReviewAnalysis, ReviewAnalysisPage, ReviewPriority,
+  ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewPriority,
 } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -31,7 +31,6 @@ const commands = vi.hoisted(() => ({
   submitProviderReview: vi.fn(),
   syncPullRequests: vi.fn(),
   analyzePullRequest: vi.fn(),
-  getReviewAnalysis: vi.fn(),
   getReviewAnalysisManifest: vi.fn(),
   getReviewAnalysisPage: vi.fn(),
   getReviewDensity: vi.fn(),
@@ -42,6 +41,8 @@ const commands = vi.hoisted(() => ({
   clearReviewMark: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
+const fixtureAnalysis = vi.hoisted(() => vi.fn())
+
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const HEAD = 'a'.repeat(40)
@@ -120,33 +121,37 @@ function openReviewWorkspace(): string {
   )
 }
 
+function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
+  reviewPages = plan.stacks.map((stack, ordinal) => ({
+    ordinal, nextOrdinal: ordinal + 1 < plan.stacks.length ? ordinal + 1 : null,
+    stack, files: plan.files.filter(file => stack.fileIds.includes(file.id)),
+    fileTree: plan.fileTree.find(tree => tree.stackId === stack.id) ?? { stackId: stack.id, tree: { branches: [] } },
+    relations: plan.relations.filter(relation => stack.fileIds.includes(relation.fromNodeId.fileId)),
+  }))
+  return {
+    schemaVersion: plan.schemaVersion, scope: plan.scope, intent: plan.intent, summary: plan.summary,
+    confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
+    orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
+    stackIds: plan.stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
+    fileTreeStackIds: plan.stacks.map(stack => stack.id),
+  }
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
   useProvidersStore().accounts = [account]
+  fixtureAnalysis.mockReset()
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
   commands.getProviderReview.mockResolvedValue({ status: 'ok', data: review() })
-  commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: null })
+  fixtureAnalysis.mockResolvedValue({ status: 'ok', data: null })
   reviewPages = []
   commands.getReviewAnalysisManifest.mockImplementation(async (...args) => {
-    const result = await commands.getReviewAnalysis(...args)
+    const result = await fixtureAnalysis(...args)
     if (result.status !== 'ok' || result.data === null) return result
-    const plan = result.data as ReviewAnalysis
-    reviewPages = plan.stacks.map((stack, ordinal) => ({
-      ordinal, nextOrdinal: ordinal + 1 < plan.stacks.length ? ordinal + 1 : null,
-      stack, files: plan.files.filter(file => stack.fileIds.includes(file.id)),
-      fileTree: plan.fileTree.find(tree => tree.stackId === stack.id) ?? { stackId: stack.id, tree: { branches: [] } },
-      relations: plan.relations.filter(relation => stack.fileIds.includes(relation.fromNodeId.fileId)),
-    }))
-    return { status: 'ok', data: {
-      schemaVersion: plan.schemaVersion, scope: plan.scope, intent: plan.intent, summary: plan.summary,
-      confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
-      orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
-      stackIds: plan.stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
-      fileTreeStackIds: plan.stacks.map(stack => stack.id),
-    } }
+    return { status: 'ok', data: paged(result.data as ReviewAnalysis) }
   })
-  commands.getReviewAnalysisPage.mockImplementation(async (_review, _progress, ordinal: number) => ({ status: 'ok', data: reviewPages[ordinal] }))
+  commands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ({ status: 'ok', data: reviewPages[ordinal] }))
   commands.getReviewDensity.mockResolvedValue({ status: 'ok', data: '1x' })
   commands.getReviewNodeExpansions.mockResolvedValue({ status: 'ok', data: [] })
   commands.listReviewMarks.mockResolvedValue({ status: 'ok', data: { current: [], olderHead: [] } })
@@ -169,7 +174,7 @@ function press(key: string): void {
 }
 
 async function mountConstellationWorkspace() {
-  commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+  fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
   openReviewWorkspace()
   const wrapper = mountWorkspace()
   await flushPromises()
@@ -186,7 +191,7 @@ describe('GcReviewWorkspaceView', () => {
     detail.files.items = plan.files.map(file => ({ path: file.path, previousPath: file.previousPath,
       kind: 'modified', additions: 1, deletions: 0, binary: false, patch: null }))
     commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
-    let finish!: (value: { status: 'ok'; data: ReviewAnalysis }) => void
+    let finish!: (value: { status: 'ok'; data: ReviewAnalysisManifest }) => void
     commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()
@@ -195,7 +200,7 @@ describe('GcReviewWorkspaceView', () => {
     const record = useReviewTabsStore().records[id]
     const pending = store.analyze(record.context, HEAD)
     const generation = store.requestGeneration
-    const loads = commands.getReviewAnalysis.mock.calls.length
+    const loads = fixtureAnalysis.mock.calls.length
     expect(loads).toBeGreaterThan(0)
     const clear = vi.spyOn(store, 'clearSelectedDiff')
     for (const file of detail.files.items) {
@@ -211,9 +216,9 @@ describe('GcReviewWorkspaceView', () => {
     await store.analyze(record.context, HEAD)
     expect(store.requestGeneration).toBe(generation)
     expect(clear).not.toHaveBeenCalled()
-    expect(commands.getReviewAnalysis).toHaveBeenCalledTimes(loads)
+    expect(fixtureAnalysis).toHaveBeenCalledTimes(loads)
     expect(commands.analyzePullRequest).toHaveBeenCalledTimes(1)
-    finish({ status: 'ok', data: plan })
+    finish({ status: 'ok', data: paged(plan) })
     await pending
     expect(store.active.analysis?.scope.headOid).toBe(HEAD)
     expect(store.active.analyzing).toBe(false)
@@ -243,7 +248,7 @@ describe('GcReviewWorkspaceView', () => {
   it('unlinked_repository_is_modelled_without_an_unhandled_rejection', async () => {
     const refusal = { status: 'error', error: { code: 'not_found', message: 'Opaque diagnostic' } }
     commands.resolveReviewTabRepository.mockResolvedValue(refusal)
-    commands.getReviewAnalysis.mockResolvedValue(refusal)
+    fixtureAnalysis.mockResolvedValue(refusal)
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()
@@ -264,13 +269,13 @@ describe('GcReviewWorkspaceView', () => {
     expect(wrapper.text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(wrapper.text()).not.toContain(refusal.error.message)
     const resolutions = commands.resolveReviewTabRepository.mock.calls.length
-    const loads = commands.getReviewAnalysis.mock.calls.length
+    const loads = fixtureAnalysis.mock.calls.length
     expect(resolutions).toBeGreaterThan(0)
     expect(loads).toBeGreaterThan(0)
     wrapper.getComponent(GcProviderReview).vm.$emit('selectedPath', 'another.ts')
     await flushPromises()
     expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(resolutions)
-    expect(commands.getReviewAnalysis).toHaveBeenCalledTimes(loads)
+    expect(fixtureAnalysis).toHaveBeenCalledTimes(loads)
     wrapper.unmount()
   })
 
@@ -312,7 +317,7 @@ describe('GcReviewWorkspaceView', () => {
     expect(renamed.length).toBeGreaterThan(0)
     expect(plan.files.some((file) => file.reviewPriority === 'skim')).toBe(true)
     expect(plan.files.some((file) => file.reviewPriority !== 'skim' && file.reviewPriority !== 'primary')).toBe(true)
-    commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: plan })
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: plan })
     openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()
@@ -338,7 +343,7 @@ describe('GcReviewWorkspaceView', () => {
   it('swaps the analysis panel for the constellation when the header changes mode', async () => {
     const id = openReviewWorkspace()
     const reviews = useReviewTabsStore()
-    commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
     const wrapper = mountWorkspace()
     await flushPromises()
     expect(reviews.records[id]?.section).toBe('files')
@@ -447,7 +452,7 @@ describe('GcReviewWorkspaceView', () => {
   it('scopes the files view to the review route entry chosen in the plan rail', async () => {
     const plan = routedAnalysis()
     commands.getProviderReview.mockResolvedValue({ status: 'ok', data: reviewWithFiles(plan) })
-    commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: plan })
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: plan })
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()

@@ -190,23 +190,41 @@ pub(crate) async fn validate_review_mark_scope(
     if cached_scope(&target)? != *scope {
         return Err(IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)));
     }
-    let analysis = store.get_review_analysis(scope.clone()).await.map_err(IpcError::from)?;
-    let analysis = analysis.ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
-    if let Some(node_id) = node_id {
-        let known = match node_id {
-            ReviewNodeId::File { file_id } => analysis.files.iter().any(|file| &file.id == file_id),
-            ReviewNodeId::Section { file_id, section_id } => analysis.files.iter().any(|file| {
-                &file.id == file_id
-                    && file.section_tree.as_ref().is_some_and(|tree| {
-                        tree.sections.iter().any(|section| &section.id == section_id)
-                    })
-            }),
-        };
-        if !known {
-            return Err(IpcError::from(invalid(REVIEW_MARK_NODE_UNKNOWN)));
+    match node_id {
+        Some(ReviewNodeId::File { file_id }) => {
+            if store
+                .get_review_analysis_file(scope.clone(), file_id.clone())
+                .await
+                .map_err(IpcError::from)?
+                .is_some()
+            {
+                return Ok(());
+            }
+        }
+        Some(ReviewNodeId::Section { file_id, section_id }) => {
+            if store
+                .get_review_analysis_file(scope.clone(), file_id.clone())
+                .await
+                .map_err(IpcError::from)?
+                .and_then(|file| file.section_tree)
+                .is_some_and(|tree| tree.sections.iter().any(|section| &section.id == section_id))
+            {
+                return Ok(());
+            }
+        }
+        None => {
+            return store
+                .get_review_analysis_manifest(scope.clone())
+                .await
+                .map_err(IpcError::from)?
+                .map(|_| ())
+                .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
         }
     }
-    Ok(())
+    if store.get_review_analysis_manifest(scope.clone()).await.map_err(IpcError::from)?.is_none() {
+        return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
+    }
+    Err(IpcError::from(invalid(REVIEW_MARK_NODE_UNKNOWN)))
 }
 
 fn repository_access(

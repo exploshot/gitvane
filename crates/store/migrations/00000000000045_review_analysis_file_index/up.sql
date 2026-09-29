@@ -35,6 +35,58 @@ ON review_analysis_file_index_backfill (review_analysis_id, file_id);
 CREATE INDEX review_analysis_file_index_backfill_page
 ON review_analysis_file_index_backfill (review_analysis_id, ordinal, file_id);
 
+CREATE TEMP TABLE review_analysis_manifest_file_index (
+    review_analysis_id TEXT NOT NULL,
+    file_id TEXT,
+    position INTEGER NOT NULL,
+    valid_id INTEGER NOT NULL
+) STRICT;
+
+INSERT INTO review_analysis_manifest_file_index
+SELECT analysis.id,
+       CASE WHEN file.type = 'text' THEN file.value END,
+       CAST(file.key AS INTEGER),
+       CASE WHEN file.type = 'text' THEN 1 ELSE 0 END
+FROM review_analysis AS analysis,
+     json_each(CAST(analysis.payload AS TEXT), '$.fileIds') AS file;
+
+CREATE INDEX review_analysis_manifest_file_index_file
+ON review_analysis_manifest_file_index (review_analysis_id, file_id);
+
+CREATE TEMP TABLE review_analysis_manifest_stack_index (
+    review_analysis_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    stack_id ANY
+) STRICT;
+
+INSERT INTO review_analysis_manifest_stack_index
+SELECT analysis.id,
+       CAST(stack.key AS INTEGER),
+       stack.value
+FROM review_analysis AS analysis,
+     json_each(CAST(analysis.payload AS TEXT), '$.stackIds') AS stack;
+
+CREATE INDEX review_analysis_manifest_stack_index_ordinal
+ON review_analysis_manifest_stack_index (review_analysis_id, ordinal);
+
+CREATE TEMP TABLE review_analysis_stack_file_index (
+    review_analysis_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    file_id TEXT,
+    valid_id INTEGER NOT NULL
+) STRICT;
+
+INSERT INTO review_analysis_stack_file_index
+SELECT chunk.review_analysis_id,
+       chunk.ordinal,
+       CASE WHEN file.type = 'text' THEN file.value END,
+       CASE WHEN file.type = 'text' THEN 1 ELSE 0 END
+FROM review_analysis_chunk AS chunk,
+     json_each(CAST(chunk.payload AS TEXT), '$.stack.fileIds') AS file;
+
+CREATE INDEX review_analysis_stack_file_index_file
+ON review_analysis_stack_file_index (review_analysis_id, ordinal, file_id);
+
 DELETE FROM review_analysis AS analysis
 WHERE json_type(CAST(analysis.payload AS TEXT), '$.fileIds') IS NOT 'array'
    OR json_type(CAST(analysis.payload AS TEXT), '$.stackIds') IS NOT 'array'
@@ -53,23 +105,26 @@ WHERE json_type(CAST(analysis.payload AS TEXT), '$.fileIds') IS NOT 'array'
              OR json_extract(CAST(chunk.payload AS TEXT), '$.generation') IS NOT
                 json_extract(CAST(analysis.payload AS TEXT), '$.generation')
              OR json_extract(CAST(chunk.payload AS TEXT), '$.stack.id') IS NOT chunk.stack_id
-             OR json_extract(
-                 CAST(analysis.payload AS TEXT), '$.stackIds[' || chunk.ordinal || ']'
-             ) IS NOT chunk.stack_id
+             OR NOT EXISTS (
+                 SELECT 1 FROM review_analysis_manifest_stack_index AS manifest_stack
+                 WHERE manifest_stack.review_analysis_id = analysis.id
+                   AND manifest_stack.ordinal = chunk.ordinal
+                   AND manifest_stack.stack_id IS chunk.stack_id
+             )
              OR (SELECT COUNT(*) FROM review_analysis_file_index_backfill AS file
                  WHERE file.review_analysis_id = analysis.id AND file.ordinal = chunk.ordinal) !=
                 json_array_length(CAST(chunk.payload AS TEXT), '$.stack.fileIds')
              OR EXISTS (
-                 SELECT 1 FROM json_each(
-                     CAST(chunk.payload AS TEXT), '$.stack.fileIds'
-                 ) AS stack_file
-                 WHERE stack_file.type != 'text'
+                 SELECT 1 FROM review_analysis_stack_file_index AS stack_file
+                 WHERE stack_file.review_analysis_id = analysis.id
+                   AND stack_file.ordinal = chunk.ordinal
+                   AND (stack_file.valid_id = 0
                     OR NOT EXISTS (
                         SELECT 1 FROM review_analysis_file_index_backfill AS file
                         WHERE file.review_analysis_id = analysis.id
                           AND file.ordinal = chunk.ordinal
-                          AND file.file_id = stack_file.value
-                    )
+                          AND file.file_id = stack_file.file_id
+                    ))
              )
          )
    )
@@ -88,22 +143,26 @@ WHERE json_type(CAST(analysis.payload AS TEXT), '$.fileIds') IS NOT 'array'
        SELECT 1 FROM review_analysis_file_index_backfill AS file
        WHERE file.review_analysis_id = analysis.id
          AND NOT EXISTS (
-             SELECT 1 FROM json_each(CAST(analysis.payload AS TEXT), '$.fileIds') AS manifest_file
-             WHERE manifest_file.type = 'text' AND manifest_file.value = file.file_id
+             SELECT 1 FROM review_analysis_manifest_file_index AS manifest_file
+             WHERE manifest_file.review_analysis_id = analysis.id
+               AND manifest_file.file_id = file.file_id
          )
    )
    OR EXISTS (
-       SELECT manifest_file.value
-       FROM json_each(CAST(analysis.payload AS TEXT), '$.fileIds') AS manifest_file
-       GROUP BY manifest_file.value HAVING COUNT(*) > 1
+       SELECT manifest_file.file_id
+       FROM review_analysis_manifest_file_index AS manifest_file
+       WHERE manifest_file.review_analysis_id = analysis.id
+       GROUP BY manifest_file.file_id HAVING COUNT(*) > 1
    )
    OR EXISTS (
-       SELECT 1 FROM json_each(CAST(analysis.payload AS TEXT), '$.fileIds') AS manifest_file
-       WHERE manifest_file.type != 'text'
+       SELECT 1 FROM review_analysis_manifest_file_index AS manifest_file
+       WHERE manifest_file.review_analysis_id = analysis.id
+         AND (manifest_file.valid_id = 0
           OR NOT EXISTS (
               SELECT 1 FROM review_analysis_file_index_backfill AS file
-              WHERE file.review_analysis_id = analysis.id AND file.file_id = manifest_file.value
-          )
+              WHERE file.review_analysis_id = analysis.id
+                AND file.file_id = manifest_file.file_id
+          ))
    );
 
 INSERT INTO review_analysis_file_index (review_analysis_id, file_id, ordinal)
@@ -112,3 +171,6 @@ FROM review_analysis_file_index_backfill
 WHERE review_analysis_id IN (SELECT id FROM review_analysis);
 
 DROP TABLE review_analysis_file_index_backfill;
+DROP TABLE review_analysis_manifest_file_index;
+DROP TABLE review_analysis_manifest_stack_index;
+DROP TABLE review_analysis_stack_file_index;

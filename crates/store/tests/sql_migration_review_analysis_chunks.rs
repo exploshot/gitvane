@@ -2,15 +2,19 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Integer, Text};
 use diesel_migrations::MigrationHarness;
-use shared_types::ReviewAnalysisPage;
+use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
 use store::{get_review_analysis_file, replace_current_review_comparison, MIGRATIONS};
 
-use crate::sql_review_analysis::{analysis, capture, inventory, scope};
+use crate::sql_review_analysis::{
+    analysis, capture, inventory, large_analysis_and_inventory_for, scope,
+};
 use crate::sql_support::{open_in, scratch, seed_chain, seeded_id, seeded_oid};
 
 const CHUNK_MIGRATION_VERSION: &str = "00000000000043";
 const GENERATION_MIGRATION_VERSION: &str = "00000000000044";
 const FILE_INDEX_MIGRATION_VERSION: &str = "00000000000045";
+const LARGE_MIGRATION_FILE_COUNT: usize = 5_000;
+const LARGE_MIGRATION_STACK_COUNT: usize = 300;
 
 #[derive(diesel::QueryableByName)]
 struct Count {
@@ -108,12 +112,16 @@ fn preindex_analysis(connection: &mut SqliteConnection, chunk_payload: &[u8]) {
     let analysis = analysis();
     let (manifest, _) =
         analysis.manifest_and_pages(&inventory(), "test-generation").expect("valid pages");
+    preindex_manifest(connection, &manifest);
+    preindex_chunk(connection, 0, &analysis.stacks[0].id, chunk_payload);
+}
+
+fn preindex_manifest(connection: &mut SqliteConnection, manifest: &ReviewAnalysisManifest) {
     let manifest_payload = serde_json::to_vec(&manifest).expect("manifest JSON");
     let analysis_id = seeded_id("f6");
     let scope = scope();
     let digest = "a".repeat(64);
     let manifest_bytes = i32::try_from(manifest_payload.len()).expect("manifest byte count");
-    let chunk_bytes = i32::try_from(chunk_payload.len()).expect("chunk byte count");
     diesel::sql_query(
         "INSERT INTO review_analysis (id, provider_account_id, provider_repository_id, \
          pull_request_id, effective_base_oid, head_oid, schema_version, is_valid, payload, \
@@ -132,17 +140,76 @@ fn preindex_analysis(connection: &mut SqliteConnection, chunk_payload: &[u8]) {
     .bind::<Text, _>(digest)
     .execute(connection)
     .expect("preindex manifest");
+}
+
+fn preindex_chunk(
+    connection: &mut SqliteConnection,
+    ordinal: i32,
+    stack_id: &str,
+    chunk_payload: &[u8],
+) {
+    let analysis_id = seeded_id("f6");
+    let chunk_bytes = i32::try_from(chunk_payload.len()).expect("chunk byte count");
     diesel::sql_query(
         "INSERT INTO review_analysis_chunk \
          (review_analysis_id, ordinal, stack_id, payload, payload_bytes) \
-         VALUES (?1, 0, ?2, ?3, ?4)",
+         VALUES (?1, ?2, ?3, ?4, ?5)",
     )
     .bind::<Text, _>(analysis_id.as_str())
-    .bind::<Text, _>(&analysis.stacks[0].id)
+    .bind::<Integer, _>(ordinal)
+    .bind::<Text, _>(stack_id)
     .bind::<Binary, _>(chunk_payload)
     .bind::<Integer, _>(chunk_bytes)
     .execute(connection)
     .expect("preindex page");
+}
+
+#[test]
+fn file_index_migration_indexes_every_file_in_large_analysis() {
+    use store::sql_schema::review_analysis_file_index;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
+    assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let (analysis, inventory) =
+        large_analysis_and_inventory_for(LARGE_MIGRATION_FILE_COUNT, LARGE_MIGRATION_STACK_COUNT);
+    assert_eq!(analysis.files.len(), LARGE_MIGRATION_FILE_COUNT);
+    assert_eq!(analysis.stacks.len(), LARGE_MIGRATION_STACK_COUNT);
+    analysis.validated_against(&inventory).expect("large analysis validates");
+    let (manifest, pages) =
+        analysis.manifest_and_pages(&inventory, "test-generation").expect("large analysis pages");
+    assert_eq!(pages.len(), LARGE_MIGRATION_STACK_COUNT);
+    preindex_manifest(&mut connection, &manifest);
+    for page in pages {
+        let payload = serde_json::to_vec(&page).expect("page JSON");
+        preindex_chunk(
+            &mut connection,
+            i32::try_from(page.ordinal).expect("page ordinal fits"),
+            &page.stack.id,
+            &payload,
+        );
+    }
+    assert_eq!(
+        count(&mut connection, "review_analysis_chunk"),
+        i64::try_from(LARGE_MIGRATION_STACK_COUNT).expect("stack count fits")
+    );
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply file index");
+    assert_eq!(applied.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    assert_eq!(count(&mut connection, "review_analysis"), 1);
+    assert_eq!(
+        count(&mut connection, "review_analysis_file_index"),
+        i64::try_from(LARGE_MIGRATION_FILE_COUNT).expect("file count fits")
+    );
+    let indexed_ids: Vec<String> = review_analysis_file_index::table
+        .select(review_analysis_file_index::file_id)
+        .order(review_analysis_file_index::file_id.asc())
+        .load(&mut connection)
+        .expect("indexed file IDs");
+    let mut expected_ids = manifest.file_ids;
+    expected_ids.sort();
+    assert_eq!(indexed_ids, expected_ids);
 }
 
 fn page_payload() -> Vec<u8> {

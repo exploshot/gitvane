@@ -59,8 +59,8 @@ use crate::sql::records::{
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
-    decode_review_analysis_payload, fetch_review_analysis_payload, ReviewAnalysisRuleTableLookup,
-    ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline, ReviewPublicationSelector,
+    ReviewAnalysisRuleTableLookup, ReviewComparisonCapture, ReviewPageCache,
+    ReviewPublicationBaseline, ReviewPublicationSelector,
 };
 use crate::sql::stack;
 use crate::sql::stack::StackImportApplication;
@@ -626,32 +626,6 @@ impl SqlStore {
         self.review_analysis_loads.load(Ordering::SeqCst)
     }
 
-    pub async fn get_review_analysis(
-        &self,
-        scope: ReviewAnalysisScope,
-    ) -> Result<Option<ReviewAnalysis>> {
-        #[cfg(feature = "test-support")]
-        self.review_analysis_loads.fetch_add(1, Ordering::SeqCst);
-        let query_scope = scope.clone();
-        let Some(payload) = self
-            .call(move |connection| fetch_review_analysis_payload(connection, &query_scope))
-            .await?
-        else {
-            return Ok(None);
-        };
-        tokio::task::spawn_blocking(move || {
-            decode_review_analysis_payload(&scope, &payload).map(Some)
-        })
-        .await
-        .map_err(|error| {
-            sql_failure(
-                REVIEW_ANALYSIS_DECODE_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                bounded_value(&error.to_string()),
-            )
-        })?
-    }
-
     pub async fn get_review_analysis_manifest(
         &self,
         scope: ReviewAnalysisScope,
@@ -721,6 +695,8 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         table: ReviewOrderRuleTable,
     ) -> Result<ReviewAnalysisRuleTableLookup> {
+        #[cfg(feature = "test-support")]
+        self.review_analysis_loads.fetch_add(1, Ordering::SeqCst);
         self.call(move |connection| {
             store::get_review_analysis_for_rule_table(connection, &scope, &table)
         })

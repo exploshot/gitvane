@@ -3,6 +3,98 @@ use super::*;
 const PAGE_LOOKUP_FILE_COUNT: usize = 3;
 
 #[tokio::test]
+async fn mark_validation_reads_only_its_file_page() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = publish_card_fixture_with_stacks(
+        &fixture,
+        PAGE_LOOKUP_FILE_COUNT,
+        "mark-validation",
+        Some(PAGE_LOOKUP_FILE_COUNT),
+    )
+    .await;
+    assert_eq!(analysis.stacks.len(), PAGE_LOOKUP_FILE_COUNT);
+    let file = &analysis.files[0];
+    let section = &file.section_tree.as_ref().unwrap().sections[0];
+    let before = fixture.store.review_analysis_load_count();
+    let page_decodes = fixture.store.review_analysis_page_decode_count().unwrap();
+    validate_review_mark_scope(
+        &workspace_review(),
+        &analysis.scope,
+        Some(&ReviewNodeId::File { file_id: file.id.clone() }),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .unwrap();
+    validate_review_mark_scope(
+        &workspace_review(),
+        &analysis.scope,
+        Some(&ReviewNodeId::Section { file_id: file.id.clone(), section_id: section.id.clone() }),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .unwrap();
+    validate_review_mark_scope(
+        &workspace_review(),
+        &analysis.scope,
+        None,
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixture.store.review_analysis_load_count(), before);
+    assert_eq!(fixture.store.review_analysis_page_decode_count().unwrap() - page_decodes, 1);
+    let missing = ReviewNodeId::File { file_id: "absent-file".to_owned() };
+    let error = validate_review_mark_scope(
+        &workspace_review(),
+        &analysis.scope,
+        Some(&missing),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::Validation);
+    let missing_section =
+        ReviewNodeId::Section { file_id: file.id.clone(), section_id: "absent-section".to_owned() };
+    let error = validate_review_mark_scope(
+        &workspace_review(),
+        &analysis.scope,
+        Some(&missing_section),
+        &fixture.store,
+        &fixture.provider,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::Validation);
+    assert_eq!(fixture.store.review_analysis_page_decode_count().unwrap() - page_decodes, 1);
+}
+
+#[tokio::test]
+async fn mark_validation_preserves_not_found_for_missing_analysis() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let scope = cached_scope(&fixture.target).unwrap();
+    let before = fixture.store.review_analysis_load_count();
+    let page_decodes = fixture.store.review_analysis_page_decode_count().unwrap();
+    for node_id in [None, Some(ReviewNodeId::File { file_id: "absent-file".to_owned() })] {
+        let error = validate_review_mark_scope(
+            &workspace_review(),
+            &scope,
+            node_id.as_ref(),
+            &fixture.store,
+            &fixture.provider,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, IpcErrorCode::NotFound);
+    }
+    assert_eq!(fixture.store.review_analysis_load_count(), before);
+    assert_eq!(fixture.store.review_analysis_page_decode_count().unwrap(), page_decodes);
+}
+
+#[tokio::test]
 async fn concurrent_file_diffs_use_pages_without_loading_full_analysis() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let analysis =

@@ -205,13 +205,6 @@ pub fn publish_review_analysis(
     )
 }
 
-pub fn get_review_analysis(
-    connection: &mut SqliteConnection,
-    scope: &ReviewAnalysisScope,
-) -> Result<Option<ReviewAnalysis>> {
-    review_analysis::get_review_analysis(connection, scope)
-}
-
 pub fn get_review_analysis_manifest(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,

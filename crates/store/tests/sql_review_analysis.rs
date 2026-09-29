@@ -14,17 +14,36 @@ use shared_types::{
 use store::{
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
     begin_pull_request_refresh, current_review_analysis_scope,
-    find_pull_request_by_provider_repository_and_number, get_review_analysis,
-    get_review_analysis_file, get_review_analysis_for_rule_table, ingest_pull_request_page,
-    list_configured_review_teammates, load_review_node_expansions, publish_review_analysis,
-    replace_configured_review_teammates, replace_current_review_comparison, review_density,
-    save_review_analysis, set_review_density, set_review_node_expanded,
-    snapshot_review_publication, upsert_pull_request, ProviderAccountRecord,
-    ProviderRepositoryRecord, PullRequestInboxBucket, PullRequestInboxObservation,
-    PullRequestObservation, PullRequestPage, PullRequestRecord, PullRequestState,
-    PullRequestSyncScope, ReviewAnalysisRuleTableLookup, ReviewComparisonCapture,
+    find_pull_request_by_provider_repository_and_number, get_review_analysis_file,
+    get_review_analysis_for_rule_table, ingest_pull_request_page, list_configured_review_teammates,
+    load_review_node_expansions, publish_review_analysis, replace_configured_review_teammates,
+    replace_current_review_comparison, review_density, save_review_analysis, set_review_density,
+    set_review_node_expanded, snapshot_review_publication, upsert_pull_request,
+    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
+    PullRequestInboxObservation, PullRequestObservation, PullRequestPage, PullRequestRecord,
+    PullRequestState, PullRequestSyncScope, ReviewAnalysisRuleTableLookup, ReviewComparisonCapture,
     ReviewPublicationSelector,
 };
+
+fn get_review_analysis(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<ReviewAnalysis>, shared_errors::Error> {
+    let Some(manifest) = store::get_review_analysis_manifest(connection, scope)? else {
+        return Ok(None);
+    };
+    let pages = (0..manifest.stack_ids.len())
+        .map(|ordinal| {
+            let ordinal = u32::try_from(ordinal).expect("page ordinal fits");
+            store::get_review_analysis_page(connection, scope, ordinal)?.ok_or_else(|| {
+                shared_errors::Error::Validation {
+                    reason: "review analysis page is missing".to_owned(),
+                }
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    ReviewAnalysis::from_pages(manifest, pages).map(Some)
+}
 
 use crate::sql_support::{
     open_in, provider_account, provider_repository, pull_request, scratch, seed_chain, seeded_oid,
@@ -166,6 +185,13 @@ pub(super) fn analysis() -> ReviewAnalysis {
 }
 
 fn large_analysis_and_inventory() -> (ReviewAnalysis, ReviewAnalysisInventory) {
+    large_analysis_and_inventory_for(LARGE_FILE_COUNT, LARGE_STACK_COUNT)
+}
+
+pub(super) fn large_analysis_and_inventory_for(
+    file_count: usize,
+    stack_count: usize,
+) -> (ReviewAnalysis, ReviewAnalysisInventory) {
     let template = analysis();
     let file_template = template.files[0].clone();
     let stack_template = template.stacks[0].clone();
@@ -175,13 +201,13 @@ fn large_analysis_and_inventory() -> (ReviewAnalysis, ReviewAnalysisInventory) {
     analysis.file_tree.clear();
     let mut inventory = inventory();
     inventory.files.clear();
-    for stack_index in 0..LARGE_STACK_COUNT {
+    for stack_index in 0..stack_count {
         let stack_id = format!("stack-{stack_index:04}");
         let mut stack = stack_template.clone();
         stack.id = stack_id.clone();
         stack.file_ids.clear();
-        let start = stack_index * LARGE_FILE_COUNT / LARGE_STACK_COUNT;
-        let end = (stack_index + 1) * LARGE_FILE_COUNT / LARGE_STACK_COUNT;
+        let start = stack_index * file_count / stack_count;
+        let end = (stack_index + 1) * file_count / stack_count;
         for file_index in start..end {
             let id = format!("file-{file_index:04}");
             let path = format!("src/file-{file_index:04}.rs");

@@ -1055,13 +1055,6 @@ pub(crate) fn publish_review_analysis(
     advance_publication_generation(connection, &state, next_projection_generation(&state)?)
 }
 
-pub(crate) fn get_review_analysis(
-    connection: &mut SqliteConnection,
-    scope: &ReviewAnalysisScope,
-) -> Result<Option<ReviewAnalysis>> {
-    fetch_valid_review_analysis(connection, scope)
-}
-
 pub(crate) fn get_review_analysis_for_rule_table(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,

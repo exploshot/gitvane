@@ -61,6 +61,25 @@ const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 
+async fn load_analysis(
+    store: &store::SqlStore,
+    scope: ReviewAnalysisScope,
+) -> Result<Option<ReviewAnalysis>, Error> {
+    let Some(manifest) = store.get_review_analysis_manifest(scope.clone()).await? else {
+        return Ok(None);
+    };
+    let mut pages = Vec::with_capacity(manifest.stack_ids.len());
+    for ordinal in 0..manifest.stack_ids.len() {
+        let ordinal = u32::try_from(ordinal).expect("page ordinal fits");
+        let page =
+            store.get_review_analysis_page(scope.clone(), ordinal).await?.ok_or_else(|| {
+                Error::Validation { reason: "review analysis page is missing".to_owned() }
+            })?;
+        pages.push(page);
+    }
+    ReviewAnalysis::from_pages(manifest, pages).map(Some)
+}
+
 type CaptureCorruption = Box<dyn Fn(&mut CapturedReview)>;
 type CaptureRejectionClause = (ReviewCaptureRejection, CaptureCorruption);
 
@@ -1088,7 +1107,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     )
     .await
     .unwrap();
-    let analysis = store.get_review_analysis(manifest.scope).await.unwrap().unwrap();
+    let analysis = load_analysis(&store, manifest.scope).await.unwrap().unwrap();
     assert_eq!(analysis.scope.base_oid, base);
     assert_eq!(analysis.scope.head_oid, head);
     assert_ne!(analysis.scope.base_oid, TARGET_TIP_OID);
@@ -1111,7 +1130,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     )
     .await
     .unwrap();
-    let warm = store.get_review_analysis(warm_manifest.scope).await.unwrap().unwrap();
+    let warm = load_analysis(&store, warm_manifest.scope).await.unwrap().unwrap();
     assert_eq!(warm, analysis, "a warm analyze must serve the published analysis");
     let warm_requests = [cold_requests.clone(), cold_requests].concat();
     assert_eq!(warm_requests.len(), 10, "a warm analyze must fence the cache against a capture");
@@ -1563,7 +1582,7 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
     )
     .await
     .unwrap();
-    let published = store.get_review_analysis(published_manifest.scope).await.unwrap().unwrap();
+    let published = load_analysis(&store, published_manifest.scope).await.unwrap().unwrap();
     assert_eq!(
         published.order_rule_digest,
         ReviewOrderRuleTable::default().digest(),
@@ -1579,7 +1598,7 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
     )
     .await
     .unwrap();
-    let warm = store.get_review_analysis(warm_manifest.scope).await.unwrap().unwrap();
+    let warm = load_analysis(&store, warm_manifest.scope).await.unwrap().unwrap();
     assert_eq!(warm, published, "an unchanged digest must serve the published analysis");
     assert_eq!(
         transport.paths(),
@@ -1617,7 +1636,7 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
     )
     .await
     .unwrap();
-    let recomputed = store.get_review_analysis(recomputed_manifest.scope).await.unwrap().unwrap();
+    let recomputed = load_analysis(&store, recomputed_manifest.scope).await.unwrap().unwrap();
     assert_eq!(recomputed.order_rule_digest, changed.review_order.global.digest());
     assert_ne!(recomputed.order_rule_digest, published.order_rule_digest);
     let recompute_paths = [capture_paths.clone(), capture_paths.clone(), capture_paths].concat();
@@ -1739,8 +1758,7 @@ impl ManagedCommandFixture {
             &Channel::new(|_| Ok(())),
         )
         .await?;
-        self.store
-            .get_review_analysis(manifest.scope)
+        load_analysis(&self.store, manifest.scope)
             .await
             .map_err(IpcError::from)?
             .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
@@ -2154,7 +2172,7 @@ async fn publish_card_fixture_with_stacks(
         repository_access: None,
     };
     target.pull_request.head_oid = CommitOid::parse(&head.to_string()).unwrap();
-    target.pull_request.base_oid = Some(CommitOid::parse(TARGET_TIP_OID).unwrap());
+    target.pull_request.base_oid = Some(CommitOid::parse(&base.to_string()).unwrap());
     fixture.store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
     let connection = connection(&scope());
     let (capture, mut comparison) = captured_review(&target, &connection, captured, false).unwrap();

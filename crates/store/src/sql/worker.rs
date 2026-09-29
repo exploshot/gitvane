@@ -14,7 +14,7 @@ use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
-    ReviewOrderRuleTable, SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{mpsc, oneshot};

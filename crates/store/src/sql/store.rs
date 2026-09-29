@@ -4,8 +4,7 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::{
     LocalPullRequestId, LocalRepositoryIdentity, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
-    ReviewAnalysisScope, ReviewDensity, ReviewOrderRuleTable, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest,
+    ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
 };
 
 use crate::sql::error::{unwrap_transaction, write_transaction, SqlTransactionError};

@@ -1048,16 +1048,15 @@ pub async fn analyze_pull_request(
     .await
 }
 
-async fn load_review_analysis_manifest(
+async fn load_review_analysis_scope(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
-) -> Result<ReviewAnalysisManifest, IpcError> {
+) -> Result<(ReviewAnalysisScope, ResolvedReviewTarget), IpcError> {
     send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
     let mut target = resolve_review_target(&review, store, provider).await?;
-    let (table, _) = review_order_table_for(&target, store).await?;
     let scope = store
         .current_review_analysis_scope(selector(&target))
         .await
@@ -1067,6 +1066,19 @@ async fn load_review_analysis_manifest(
         provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
     prepare_repository(&mut target, &connection, scope.clone(), service, Some(progress)).await?;
     revalidate_repository(&review, &target, store, provider).await?;
+    Ok((scope, target))
+}
+
+async fn load_review_analysis_manifest(
+    review: WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<ReviewAnalysisManifest, IpcError> {
+    let (scope, target) =
+        load_review_analysis_scope(review, store, provider, service, progress).await?;
+    let (table, _) = review_order_table_for(&target, store).await?;
     let manifest = store
         .get_review_analysis_manifest(scope)
         .await
@@ -1111,10 +1123,9 @@ pub(crate) async fn get_review_analysis_page_impl(
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysisPage, IpcError> {
-    let manifest =
-        load_review_analysis_manifest(review, store, provider, service, progress).await?;
+    let (scope, _) = load_review_analysis_scope(review, store, provider, service, progress).await?;
     let page = store
-        .get_review_analysis_page(manifest.scope, ordinal)
+        .get_review_analysis_page(scope, ordinal)
         .await
         .map_err(IpcError::from)?
         .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;

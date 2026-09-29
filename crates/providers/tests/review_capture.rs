@@ -355,7 +355,9 @@ async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_invent
         response(github_pull(files.len() as u64, HEAD)),
         response(compare()),
     ];
-    replies.push(response(Value::Array(files.clone())));
+    const RETAINED_AND_SERIALIZED_COPIES: usize = 2;
+    let consumed_pages = CUMULATIVE_BUDGET_FILE_COUNT / RETAINED_AND_SERIALIZED_COPIES;
+    replies.extend(github_file_pages(&files, 1).into_iter().take(consumed_pages));
     replies.push(response(github_pull(file_count as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();

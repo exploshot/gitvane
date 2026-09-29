@@ -339,9 +339,9 @@ async fn github_refuses_a_moving_fence_at_the_file_endpoint_ceiling() {
 #[tokio::test]
 async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_inventory_budget() {
     let scope = github_scope();
-    const CUMULATIVE_BUDGET_PAGE_COUNT: usize = 32;
-    let patch_size = MAX_REVIEW_CAPTURE_INVENTORY_BYTES / CUMULATIVE_BUDGET_PAGE_COUNT;
-    let file_count = CUMULATIVE_BUDGET_PAGE_COUNT + 1;
+    const CUMULATIVE_BUDGET_FILE_COUNT: usize = 32;
+    let patch_size = MAX_REVIEW_CAPTURE_INVENTORY_BYTES / CUMULATIVE_BUDGET_FILE_COUNT;
+    let file_count = CUMULATIVE_BUDGET_FILE_COUNT + 1;
     let mut files: Vec<_> = (0..file_count).map(|index| github_file(index, false)).collect();
     assert!(files.len() > 1);
     for file in &mut files {
@@ -355,7 +355,7 @@ async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_invent
         response(github_pull(files.len() as u64, HEAD)),
         response(compare()),
     ];
-    replies.extend(github_file_pages(&files[..CUMULATIVE_BUDGET_PAGE_COUNT], 1));
+    replies.push(response(Value::Array(files.clone())));
     replies.push(response(github_pull(file_count as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();

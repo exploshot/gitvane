@@ -1,11 +1,13 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
+import { Channel } from '@tauri-apps/api/core'
+import { commands } from '@/types/generated/bindings'
+import { unwrapIpc } from '@/api/ipcResult'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
 import {
   analyzePullRequest,
-  getReviewAnalysis,
   getReviewDensity,
   getReviewFileDiff,
   getReviewNodeExpansions,
@@ -22,6 +24,7 @@ import {
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
+  REVIEW_PAGE_WINDOW_RADIUS,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import type {
@@ -29,6 +32,8 @@ import type {
   ReviewRepositoryPhase,
   ReviewRepositoryProgress,
   ReviewAnalysis,
+  ReviewAnalysisManifest,
+  ReviewAnalysisPage,
   DiffFile,
   ReviewAnchor,
   ReviewAnalysisScope,
@@ -56,8 +61,16 @@ export interface ReviewFileDiffState {
 }
 
 export interface ReviewAnalysisRecord {
+  review: WorkspaceReview | null
   fileDiffs: Record<string, ReviewFileDiffState>
   analysis: ReviewAnalysis | null
+  manifest: ReviewAnalysisManifest | null
+  pages: Record<number, ReviewAnalysisPage>
+  pageErrors: Record<number, string>
+  pageLoading: Record<number, boolean>
+  activeOrdinal: number
+  pinnedOrdinals: number[]
+  draftPinnedOrdinals: number[]
   density: ReviewDensity
   savedDensity: ReviewDensity
   preferencesLoading: boolean
@@ -81,6 +94,7 @@ interface ReviewAnalysisState {
   requestGeneration: number
   densityGeneration: number
   selectedDiff: DiffFile | null
+  selectedDiffOrdinal: number | null
   selectedAnchor: ReviewAnchor | null
   diffLoading: boolean
   diffQueryKey: string
@@ -136,6 +150,7 @@ function fail(record: ReviewAnalysisRecord, reason: unknown): void {
 function failTarget(record: ReviewAnalysisRecord, reason: unknown): void {
   record.phase = null
   record.analysis = null
+  record.manifest = null
   if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
     record.error = REVIEW_REPOSITORY_UNAVAILABLE
     record.recovery = 'linkLocalRepository'
@@ -160,8 +175,16 @@ export function reviewAnalysisScopeKey(scope: ReviewAnalysisScope): string {
 
 function emptyRecord(): ReviewAnalysisRecord {
   return {
+    review: null,
     fileDiffs: {},
     analysis: null,
+    manifest: null,
+    pages: {},
+    pageErrors: {},
+    pageLoading: {},
+    activeOrdinal: 0,
+    pinnedOrdinals: [],
+    draftPinnedOrdinals: [],
     density: REVIEW_DEFAULT_DENSITY,
     savedDensity: REVIEW_DEFAULT_DENSITY,
     preferencesLoading: false,
@@ -173,6 +196,63 @@ function emptyRecord(): ReviewAnalysisRecord {
     error: null,
     recovery: null,
   }
+}
+
+function assembledAnalysis(record: ReviewAnalysisRecord): ReviewAnalysis | null {
+  const manifest = record.manifest
+  if (manifest === null) return null
+  const pages = Object.values(record.pages).sort((left, right) => left.ordinal - right.ordinal)
+  const fileOrder = new Map(manifest.fileIds.map((id, index) => [id, index]))
+  const orderOf = (id: string): number => {
+    const order = fileOrder.get(id)
+    if (order === undefined) throw new RangeError(id)
+    return order
+  }
+  return markRaw({
+    schemaVersion: manifest.schemaVersion,
+    scope: manifest.scope,
+    intent: manifest.intent,
+    summary: manifest.summary,
+    confidence: manifest.confidence,
+    orderRuleVersion: manifest.orderRuleVersion,
+    orderRuleDigest: manifest.orderRuleDigest,
+    relationsTruncated: manifest.relationsTruncated,
+    stacks: pages.map(page => page.stack),
+    files: pages.flatMap(page => page.files).sort((left, right) => orderOf(left.id) - orderOf(right.id)),
+    fileTree: pages.map(page => page.fileTree),
+    relations: pages.flatMap(page => page.relations),
+  })
+}
+
+function validManifest(value: ReviewAnalysisManifest): boolean {
+  return typeof value === 'object' && value !== null && Array.isArray(value.stackIds)
+    && new Set(value.stackIds).size === value.stackIds.length
+    && Array.isArray(value.fileIds) && new Set(value.fileIds).size === value.fileIds.length
+    && Array.isArray(value.fileTreeStackIds)
+    && value.fileTreeStackIds.length === value.stackIds.length
+    && new Set(value.fileTreeStackIds).size === value.stackIds.length
+    && value.fileTreeStackIds.every(id => value.stackIds.includes(id))
+    && typeof value.scope === 'object' && value.scope !== null && typeof value.scope.headOid === 'string'
+}
+
+function validPage(manifest: ReviewAnalysisManifest, ordinal: number, page: ReviewAnalysisPage): boolean {
+  return typeof page === 'object' && page !== null && page.ordinal === ordinal && page.stack?.id === manifest.stackIds[ordinal]
+    && page.fileTree?.stackId === page.stack.id
+    && Array.isArray(page.fileTree.tree?.branches)
+    && Array.isArray(page.stack.fileIds) && Array.isArray(page.files) && Array.isArray(page.relations)
+    && page.nextOrdinal === (ordinal + 1 < manifest.stackIds.length ? ordinal + 1 : null)
+    && page.files.length === page.stack.fileIds.length
+    && new Set(page.files.map(file => file.id)).size === page.files.length
+    && page.files.every(file => page.stack.fileIds.includes(file.id))
+    && page.files.every(file => manifest.fileIds.includes(file.id))
+}
+
+async function fetchManifest(review: WorkspaceReview, onProgress: (progress: ReviewRepositoryProgress) => void): Promise<ReviewAnalysisManifest | null> {
+  const progress = new Channel<ReviewRepositoryProgress>()
+  progress.onmessage = onProgress
+  const value = unwrapIpc(await commands.getReviewAnalysisManifest(review, progress), ReviewAnalysisApiError)
+  if (value !== null && !validManifest(value)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+  return value
 }
 
 function needsFileDiff(state: ReviewFileDiffState | undefined): boolean {
@@ -202,6 +282,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     requestGeneration: 0,
     densityGeneration: 0,
     selectedDiff: null,
+    selectedDiffOrdinal: null,
     selectedAnchor: null,
     diffLoading: false,
     diffQueryKey: `${REVIEW_DIFF_QUERY_PREFIX}${crypto.randomUUID()}`,
@@ -296,6 +377,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       return worker
     },
     clearSelectedDiff(): void {
+      if (this.selectedDiffOrdinal !== null) this.pinPage(this.selectedDiffOrdinal, false)
+      this.selectedDiffOrdinal = null
       this.diffGeneration += 1
       this.selectedDiff = null
       this.selectedAnchor = null
@@ -318,6 +401,69 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       this.activeScopeKey = key
       return this.records[key] ??= emptyRecord()
+    },
+    async requestPage(ordinal: number, retry = false): Promise<void> {
+      const record = this.active
+      const manifest = record.manifest
+      const review = record.review
+      if (manifest === null || review === null || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= manifest.stackIds.length
+        || record.pageLoading[ordinal] || record.pages[ordinal] !== undefined
+        || !retry && record.pageErrors[ordinal] !== undefined) return
+      const scopeKey = reviewAnalysisScopeKey(manifest.scope)
+      record.pageLoading[ordinal] = true
+      delete record.pageErrors[ordinal]
+      try {
+        const progress = new Channel<ReviewRepositoryProgress>()
+        progress.onmessage = () => {}
+        const page = unwrapIpc(await commands.getReviewAnalysisPage(review, progress, ordinal), ReviewAnalysisApiError)
+        if (this.activeScopeKey !== scopeKey || record.manifest !== manifest) return
+        if (page === null || !validPage(manifest, ordinal, page)) {
+          throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+        }
+        record.pages[ordinal] = markRaw(page)
+        this.evictPages(record)
+        record.analysis = assembledAnalysis(record)
+      } catch (reason: unknown) {
+        if (this.activeScopeKey === scopeKey && record.manifest === manifest) record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
+      } finally {
+        if (record.manifest === manifest) record.pageLoading[ordinal] = false
+      }
+    },
+    evictPages(record: ReviewAnalysisRecord): void {
+      const pinned = new Set([...record.pinnedOrdinals, ...record.draftPinnedOrdinals])
+      for (const ordinal of Object.keys(record.pages).map(Number)) {
+        if (Math.abs(ordinal - record.activeOrdinal) > REVIEW_PAGE_WINDOW_RADIUS && !pinned.has(ordinal)) {
+          const page = record.pages[ordinal]
+          if (page !== undefined) for (const file of page.files) delete record.fileDiffs[file.id]
+          delete record.pages[ordinal]
+        }
+      }
+    },
+    async focusStack(ordinal: number): Promise<void> {
+      const record = this.active
+      if (record.manifest === null || ordinal < 0 || ordinal >= record.manifest.stackIds.length) return
+      record.activeOrdinal = ordinal
+      this.evictPages(record)
+      record.analysis = assembledAnalysis(record)
+      await Promise.all(Array.from({ length: REVIEW_PAGE_WINDOW_RADIUS * 2 + 1 }, (_, offset) =>
+        this.requestPage(ordinal + offset - REVIEW_PAGE_WINDOW_RADIUS)))
+    },
+    pinPage(ordinal: number, pinned: boolean): void {
+      const record = this.active
+      record.pinnedOrdinals = pinned
+        ? [...new Set([...record.pinnedOrdinals, ordinal])]
+        : record.pinnedOrdinals.filter(value => value !== ordinal)
+      this.evictPages(record)
+      record.analysis = assembledAnalysis(record)
+    },
+    setDraftPins(paths: readonly string[]): void {
+      const record = this.active
+      const draftPaths = new Set(paths)
+      record.draftPinnedOrdinals = Object.values(record.pages)
+        .filter(page => page.files.some(file => draftPaths.has(file.path) || file.previousPath !== null && draftPaths.has(file.previousPath)))
+        .map(page => page.ordinal)
+      this.evictPages(record)
+      record.analysis = assembledAnalysis(record)
     },
     async restorePreferences(scope: ReviewAnalysisScope, key: string, generation: number): Promise<void> {
       const record = this.activate(scope)
@@ -344,33 +490,42 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
-      this.activeScopeKey = null
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
+      this.activeScopeKey = null
       this.transient = { ...emptyRecord(), loading: true, phase: 'resolving' }
       try {
-        const analysis = await getReviewAnalysis(review, (progress) => this.updateProgress(key, generation, progress))
+        const manifest = await fetchManifest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
-        if (analysis === null) {
+        if (manifest === null) {
           this.transient.loading = false
           this.transient.phase = null
           return
         }
-        if (headOid !== null && analysis.scope.headOid !== headOid) {
+        if (headOid !== null && manifest.scope.headOid !== headOid) {
           this.transient.loading = false
           this.transient.phase = null
           this.transient.error = REVIEW_ANALYSIS_COPY.stale
           this.transient.recovery = 'syncAndRetry'
           return
         }
-        const record = this.activate(analysis.scope)
+        const record = this.activate(manifest.scope)
         record.phase = null
         record.repositoryRefusal = null
-        record.analysis = markRaw(analysis)
+        record.manifest = markRaw(manifest)
+        record.review = review
+        record.pages = {}
+        record.pageErrors = {}
+        record.pageLoading = {}
+        record.fileDiffs = {}
+        record.pinnedOrdinals = []
+        record.draftPinnedOrdinals = []
+        record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
+        record.analysis = assembledAnalysis(record)
         record.loading = false
         record.error = null
         record.recovery = null
-        await this.restorePreferences(analysis.scope, key, generation)
+        await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           this.transient.loading = false
@@ -384,9 +539,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
-      this.activeScopeKey = null
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
+      this.activeScopeKey = null
       this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving' }
       const pending = this.transient
       try {
@@ -399,14 +554,29 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           pending.recovery = 'syncAndRetry'
           return
         }
-        const record = this.activate(analysis.scope)
+        const manifest = await fetchManifest(review, (progress) => this.updateProgress(key, generation, progress))
+        if (!this.isCurrent(key, generation)) return
+        if (manifest === null) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.loadFailed })
+        if (manifest.scope.headOid !== headOid || manifest.scope.baseOid !== analysis.scope.baseOid) {
+          throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.stale })
+        }
+        const record = this.activate(manifest.scope)
         record.phase = null
         record.repositoryRefusal = null
-        record.analysis = markRaw(analysis)
+        record.manifest = markRaw(manifest)
+        record.review = review
+        record.pages = {}
+        record.pageErrors = {}
+        record.pageLoading = {}
+        record.fileDiffs = {}
+        record.pinnedOrdinals = []
+        record.draftPinnedOrdinals = []
+        record.activeOrdinal = 0
+        record.analysis = assembledAnalysis(record)
         record.error = null
         record.recovery = null
         record.analyzing = false
-        await this.restorePreferences(analysis.scope, key, generation)
+        await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, generation)])
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           failTarget(pending, reason)
@@ -462,6 +632,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (analysis === null) return
       const scope = analysis.scope
       const scopeKey = reviewAnalysisScopeKey(scope)
+      const ordinal = Object.values(record.pages).find(page => page.stack.fileIds.includes(fileId))?.ordinal
+      if (this.selectedDiffOrdinal !== null && this.selectedDiffOrdinal !== ordinal) this.pinPage(this.selectedDiffOrdinal, false)
+      this.selectedDiffOrdinal = ordinal ?? null
+      if (ordinal !== undefined) this.pinPage(ordinal, true)
       const generation = ++this.diffGeneration
       this.selectedAnchor = anchor
       this.selectedDiff = null

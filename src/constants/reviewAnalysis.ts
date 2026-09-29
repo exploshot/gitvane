@@ -103,6 +103,11 @@ export const REVIEW_CONSTELLATION_COPY = {
   atLastFile: 'This is the last file.',
   atFirstFile: 'This is the first file.',
   noSteps: 'This plan has no reviewable step yet.',
+  pageLoading: 'Loading review stack…',
+  pageLoad: 'Load this stack',
+  pageRetry: 'Retry this stack',
+  pageUnavailable: 'This stack could not be loaded.',
+  partialStacks: (loaded: number, total: number) => `Showing ${loaded} of ${total} stacks. Choose another stack to load it.`,
   movedTo: (title: string, step: number, total: number) => `Moved to ${title}, step ${step} of ${total}`,
   foldPreview: (title: string) => `First: ${title}`,
   relationOverflow: (count: number) => `${reviewCountLabel(count, 'relation edge', 'relation edges')} hidden past the display limit`,
@@ -215,6 +220,18 @@ export const REVIEW_DISCLOSURE_ICONS = { expanded: 'chevronDown', collapsed: 'ch
 export const REVIEW_ANALYSIS_ICONS = { noPlan: 'search', allFolded: 'file', diffPlaceholder: 'file' } as const satisfies Record<string, IconName>
 
 export const REVIEW_SKELETON_LINES = { panel: 5, diff: 12 } as const
+export const REVIEW_PAGE_WINDOW_RADIUS = 1
+export const REVIEW_STACK_ROW_HEIGHT_PX = 88
+export const REVIEW_STACK_WINDOW_OVERSCAN = 4
+export const REVIEW_STACK_WINDOW_THRESHOLD = 40
+export const REVIEW_STACK_RAIL_MAX_HEIGHT_PX = 320
+export const REVIEW_ROUTE_FILE_ROW_HEIGHT_PX = 96
+export const REVIEW_ROUTE_FILE_WINDOW_OVERSCAN = 8
+export const REVIEW_ROUTE_FILE_WINDOW_THRESHOLD = 100
+export const REVIEW_STACK_FILE_ROW_HEIGHT_PX = 76
+export const REVIEW_STACK_FILE_WINDOW_OVERSCAN = 5
+export const REVIEW_STACK_FILE_WINDOW_THRESHOLD = 80
+export const REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX = 300
 
 export const REVIEW_TREE_INDENT_PX = 12
 

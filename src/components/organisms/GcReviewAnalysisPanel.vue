@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -17,10 +17,14 @@ import {
   REVIEW_DENSITY_OPTIONS,
   REVIEW_SKELETON_LINES,
   REVIEW_TREE_INDENT_PX,
+  REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
+  REVIEW_ROUTE_FILE_WINDOW_OVERSCAN,
+  REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
 } from '@/constants/reviewAnalysis'
 import type {
   ReviewRepositoryPhase,
   ReviewAnalysis,
+  ReviewAnalysisManifest,
   ReviewAnchor,
   ReviewBranch,
   ReviewDensity,
@@ -35,6 +39,9 @@ import type {
 
 const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
+  manifest?: ReviewAnalysisManifest | null
+  pageErrors?: Readonly<Record<number, string>>
+  pageLoading?: Readonly<Record<number, boolean>>
   density: ReviewDensity
   densityBusy?: boolean
   expandedNodes?: readonly ReviewNodeId[]
@@ -53,6 +60,9 @@ const props = withDefaults(defineProps<{
   loading: false,
   analyzing: false,
   phase: null,
+  manifest: null,
+  pageErrors: () => ({}),
+  pageLoading: () => ({}),
 })
 
 const emit = defineEmits<{
@@ -61,6 +71,7 @@ const emit = defineEmits<{
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
   analyze: []
+  requestOrdinal: [ordinal: number]
 }>()
 
 interface OrderedFile {
@@ -153,6 +164,33 @@ const stackFileGroups = computed<readonly StackFileGroup[]>(() => {
       foldGroups: stackFoldGroups.value.get(stack.id) ?? [],
     }))
 })
+const routeScrollTop = ref(0)
+const routeViewportHeight = ref(600)
+function scrollRoute(event: Event): void {
+  if (!(event.target instanceof HTMLElement)) return
+  routeScrollTop.value = event.target.scrollTop
+  routeViewportHeight.value = event.target.clientHeight
+}
+const routeFileCount = computed(() => stackFileGroups.value.reduce((count, group) => count + group.files.length, 0))
+const routeWindowStart = computed(() => routeFileCount.value <= REVIEW_ROUTE_FILE_WINDOW_THRESHOLD ? 0
+  : Math.max(0, Math.floor(routeScrollTop.value / REVIEW_ROUTE_FILE_ROW_HEIGHT_PX) - REVIEW_ROUTE_FILE_WINDOW_OVERSCAN))
+const routeWindowEnd = computed(() => routeFileCount.value <= REVIEW_ROUTE_FILE_WINDOW_THRESHOLD ? routeFileCount.value
+  : Math.min(routeFileCount.value, Math.ceil((routeScrollTop.value + routeViewportHeight.value) / REVIEW_ROUTE_FILE_ROW_HEIGHT_PX) + REVIEW_ROUTE_FILE_WINDOW_OVERSCAN))
+const routeWindows = computed(() => {
+  const windows = new Map<string, { start: number; end: number }>()
+  let offset = 0
+  for (const group of stackFileGroups.value) {
+    windows.set(group.stack.id, {
+      start: Math.min(group.files.length, Math.max(0, routeWindowStart.value - offset)),
+      end: Math.min(group.files.length, Math.max(0, routeWindowEnd.value - offset)),
+    })
+    offset += group.files.length
+  }
+  return windows
+})
+function routeWindow(stackId: string): { start: number; end: number } {
+  return routeWindows.value.get(stackId) ?? { start: 0, end: 0 }
+}
 
 const selectedStack = computed<ReviewStack | null>(() => {
   const selected = props.selectedStackId
@@ -235,11 +273,15 @@ function unfold(group: ReviewFoldGroup): void {
         </div>
         <GcReviewStackRail
           :analysis="analysis"
+          :manifest="manifest"
+          :page-errors="pageErrors"
+          :page-loading="pageLoading"
           :selected-stack-id="selectedStackId"
           @select="emit('selectStack', $event)"
+          @request-ordinal="emit('requestOrdinal', $event)"
         />
       </section>
-      <section class="review-analysis-files" :aria-label="copy.files">
+      <section class="review-analysis-files" :aria-label="copy.files" @scroll="scrollRoute">
         <GcEmptyState
           v-if="allFolded"
           :icon="REVIEW_ANALYSIS_ICONS.allFolded"
@@ -249,7 +291,8 @@ function unfold(group: ReviewFoldGroup): void {
         <div v-for="group in stackFileGroups" :key="group.stack.id" class="review-analysis-stack-group">
           <p class="review-analysis-stack-name">{{ group.stack.title }}</p>
           <div class="review-analysis-stack-files">
-            <template v-for="entry in group.files" :key="entry.file.id">
+            <div v-if="routeWindow(group.stack.id).start" :style="{ height: `${routeWindow(group.stack.id).start * REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
+            <template v-for="entry in group.files.slice(routeWindow(group.stack.id).start, routeWindow(group.stack.id).end)" :key="entry.file.id">
               <p
                 v-if="entry.branch !== null"
                 :data-review-file-transition="entry.file.id"
@@ -269,6 +312,7 @@ function unfold(group: ReviewFoldGroup): void {
                 @unfold="unfold"
               />
             </template>
+            <div v-if="routeWindow(group.stack.id).end < group.files.length" :style="{ height: `${(group.files.length - routeWindow(group.stack.id).end) * REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
             <div v-if="group.foldGroups.length" class="review-analysis-stack-folds">
               <GcReviewFoldCard
                 v-for="folded in group.foldGroups"
@@ -279,6 +323,10 @@ function unfold(group: ReviewFoldGroup): void {
             </div>
           </div>
         </div>
+        <p v-if="selectedStackId !== null && selectedStack === null" role="status">
+          {{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] ?? copy.loading }}
+          <GcButton @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.retry }}</GcButton>
+        </p>
       </section>
     </template>
   </aside>

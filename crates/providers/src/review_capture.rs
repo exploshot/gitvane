@@ -2,8 +2,7 @@ use std::collections::BTreeSet;
 
 use reqwest::StatusCode;
 use serde_json::Value;
-use shared_errors::{Error, Result};
-use shared_types::MAX_REVIEW_ANALYSIS_JSON_BYTES;
+use shared_errors::{Error, Result, ReviewRepositoryBudget};
 
 use crate::contract::{
     dto::ChangedFile,
@@ -14,7 +13,8 @@ use crate::gitlab::GitlabAdapter;
 use crate::transport::pagination::PageCursor;
 use crate::{github, gitlab, wire};
 
-pub const MAX_REVIEW_CAPTURE_PATCH_BYTES: usize = MAX_REVIEW_ANALYSIS_JSON_BYTES;
+pub const MAX_REVIEW_CAPTURE_INVENTORY_BYTES: usize = 16 * 1024 * 1024;
+pub const GITHUB_REVIEW_FILES_PAGE_CEILING: usize = 3_000;
 pub const GITHUB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/pull/";
 pub const GITLAB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/merge-requests/";
 pub const CHANGE_REQUEST_HEAD_REF_SUFFIX: &str = "/head";
@@ -73,7 +73,6 @@ pub enum ReviewInventoryCompleteness {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewInventoryTruncation {
-    PageCap,
     ProviderTruncated,
     RepeatedCursor,
     ExpectedCountMismatch,
@@ -86,7 +85,6 @@ pub enum ReviewPatchCoverage {
     ProviderOmitted,
     ProviderCollapsed,
     ProviderTooLarge,
-    AggregateBudget,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +134,7 @@ pub enum ReviewCaptureRefusal {
     GitlabDiffBaseUnavailable,
     ChangedDuringCapture { before: ReviewCaptureTuple, after: ReviewCaptureTuple },
     DuplicatePath { path: String },
+    ResourceBudgetExceeded { budget: ReviewRepositoryBudget },
     InventoryTruncated(ReviewInventoryTruncation),
 }
 
@@ -180,6 +179,11 @@ impl GithubAdapter {
                 ReviewInventoryTruncation::ProviderTruncated,
             )));
         };
+        if expected_file_count > GITHUB_REVIEW_FILES_PAGE_CEILING {
+            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
+                ReviewInventoryTruncation::ProviderTruncated,
+            )));
+        }
         let collected =
             collect_github_files(self, &repository_path, number, expected_file_count).await?;
         let after =
@@ -408,6 +412,9 @@ fn checked_expected_count(raw: u64) -> Result<usize> {
 }
 
 fn gitlab_expected_inventory(value: &Value) -> Result<ExpectedInventory> {
+    if wire::optional_flag(value, "overflow")? == Some(true) {
+        return Ok(ExpectedInventory::Truncated);
+    }
     let Some(raw) = wire::optional_text(value, "changes_count")? else {
         return Ok(ExpectedInventory::Truncated);
     };
@@ -551,6 +558,15 @@ async fn collect_gitlab_files(
     if &returned != selected_version {
         return Err(Error::Validation { reason: "gitlab selected version changed".to_owned() });
     }
+    if wire::optional_flag(&value, "overflow")? == Some(true) {
+        return Ok(refused_collection(
+            Vec::new(),
+            expected_file_count,
+            ReviewInventoryCountProvenance::GitlabMergeRequestAndVersion,
+            1,
+            ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::ProviderTruncated),
+        ));
+    }
     let items = gitlab_version_diffs(&value)?;
     collect_version_files(
         items,
@@ -572,11 +588,10 @@ fn collect_version_files(
     expected_file_count_provenance: ReviewInventoryCountProvenance,
 ) -> Result<CollectedFiles> {
     let mut paths = BTreeSet::new();
-    let mut patch_bytes = 0usize;
-    let mut patch_budget_exhausted = false;
+    let mut inventory_bytes = 0usize;
     let mut files = Vec::new();
     for value in items {
-        let (mut file, mut coverage) = parse_gitlab_file(value)?;
+        let (file, coverage) = parse_gitlab_file(value)?;
         if !paths.insert(file.path.clone()) {
             return Ok(refused_collection(
                 files,
@@ -586,20 +601,32 @@ fn collect_version_files(
                 ReviewCaptureRefusal::DuplicatePath { path: file.path },
             ));
         }
-        if let Some(patch) = &file.patch {
-            let next_bytes = patch_bytes.checked_add(patch.len());
-            match (patch_budget_exhausted, next_bytes) {
-                (false, Some(next_bytes)) if next_bytes <= MAX_REVIEW_CAPTURE_PATCH_BYTES => {
-                    patch_bytes = next_bytes;
-                }
-                _ => {
-                    patch_budget_exhausted = true;
-                    coverage = ReviewPatchCoverage::AggregateBudget;
-                    file.patch = None;
-                }
-            }
-        }
         let collector_id = format!("{}:{}", files.len(), file.path);
+        let Some(next_bytes) =
+            capture_inventory_bytes(inventory_bytes, value, &file, &collector_id)
+        else {
+            return Ok(refused_collection(
+                files,
+                expected_file_count,
+                expected_file_count_provenance,
+                1,
+                ReviewCaptureRefusal::ResourceBudgetExceeded {
+                    budget: ReviewRepositoryBudget::ProtocolBytes,
+                },
+            ));
+        };
+        if next_bytes > MAX_REVIEW_CAPTURE_INVENTORY_BYTES {
+            return Ok(refused_collection(
+                files,
+                expected_file_count,
+                expected_file_count_provenance,
+                1,
+                ReviewCaptureRefusal::ResourceBudgetExceeded {
+                    budget: ReviewRepositoryBudget::ProtocolBytes,
+                },
+            ));
+        }
+        inventory_bytes = next_bytes;
         files.push(CapturedReviewFile {
             collector_id,
             file,
@@ -634,8 +661,7 @@ where
     let mut cursor = PageCursor::First;
     let mut cursors = BTreeSet::new();
     let mut paths = BTreeSet::new();
-    let mut patch_bytes = 0usize;
-    let mut patch_budget_exhausted = false;
+    let mut inventory_bytes = 0usize;
     let mut pages = 0usize;
     let mut files = Vec::new();
     loop {
@@ -644,7 +670,7 @@ where
             reason: "provider review page count overflowed".to_owned(),
         })?;
         for value in &page.items {
-            let (mut file, mut coverage) = parse(value)?;
+            let (file, coverage) = parse(value)?;
             if !paths.insert(file.path.clone()) {
                 return Ok(refused_collection(
                     files,
@@ -654,20 +680,32 @@ where
                     ReviewCaptureRefusal::DuplicatePath { path: file.path },
                 ));
             }
-            if let Some(patch) = &file.patch {
-                let next_bytes = patch_bytes.checked_add(patch.len());
-                match (patch_budget_exhausted, next_bytes) {
-                    (false, Some(next_bytes)) if next_bytes <= MAX_REVIEW_CAPTURE_PATCH_BYTES => {
-                        patch_bytes = next_bytes;
-                    }
-                    _ => {
-                        patch_budget_exhausted = true;
-                        coverage = ReviewPatchCoverage::AggregateBudget;
-                        file.patch = None;
-                    }
-                }
-            }
             let collector_id = format!("{}:{}", files.len(), file.path);
+            let Some(next_bytes) =
+                capture_inventory_bytes(inventory_bytes, value, &file, &collector_id)
+            else {
+                return Ok(refused_collection(
+                    files,
+                    expected_file_count,
+                    expected_file_count_provenance,
+                    pages,
+                    ReviewCaptureRefusal::ResourceBudgetExceeded {
+                        budget: ReviewRepositoryBudget::ProtocolBytes,
+                    },
+                ));
+            };
+            if next_bytes > MAX_REVIEW_CAPTURE_INVENTORY_BYTES {
+                return Ok(refused_collection(
+                    files,
+                    expected_file_count,
+                    expected_file_count_provenance,
+                    pages,
+                    ReviewCaptureRefusal::ResourceBudgetExceeded {
+                        budget: ReviewRepositoryBudget::ProtocolBytes,
+                    },
+                ));
+            }
+            inventory_bytes = next_bytes;
             files.push(CapturedReviewFile { collector_id, file, coverage, patch_provenance });
         }
         match page.cursor() {
@@ -691,6 +729,19 @@ where
                 cursor = next;
             }
             None => {
+                if patch_provenance == ReviewPatchProvenance::GithubFiles
+                    && files.len() >= GITHUB_REVIEW_FILES_PAGE_CEILING
+                {
+                    return Ok(refused_collection(
+                        files,
+                        expected_file_count,
+                        expected_file_count_provenance,
+                        pages,
+                        ReviewCaptureRefusal::InventoryTruncated(
+                            ReviewInventoryTruncation::ProviderTruncated,
+                        ),
+                    ));
+                }
                 let provenance = ReviewInventoryProvenance {
                     expected_file_count,
                     expected_file_count_provenance,
@@ -711,6 +762,28 @@ where
             }
         }
     }
+}
+
+fn capture_inventory_bytes(
+    current: usize,
+    value: &Value,
+    file: &ChangedFile,
+    collector_id: &str,
+) -> Option<usize> {
+    let previous_path_bytes = match &file.previous_path {
+        Some(path) => path.len(),
+        None => 0,
+    };
+    let patch_bytes = match &file.patch {
+        Some(patch) => patch.len(),
+        None => 0,
+    };
+    let retained_bytes = std::mem::size_of::<CapturedReviewFile>()
+        .checked_add(file.path.len())?
+        .checked_add(previous_path_bytes)?
+        .checked_add(patch_bytes)?
+        .checked_add(collector_id.len())?;
+    current.checked_add(value.to_string().len())?.checked_add(retained_bytes)
 }
 
 fn refused_collection(

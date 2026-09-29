@@ -12,7 +12,8 @@ use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::review_capture::{
     ReviewCaptureOutcome, ReviewCaptureRefusal, ReviewComparisonBaseSource,
-    ReviewInventoryTruncation, ReviewPatchCoverage,
+    ReviewInventoryTruncation, ReviewPatchCoverage, GITHUB_REVIEW_FILES_PAGE_CEILING,
+    MAX_REVIEW_CAPTURE_INVENTORY_BYTES,
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
@@ -239,6 +240,83 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
     assert_eq!(
         transport.request_paths()[2],
         format!("/repos/group/project/compare/{BASE}...{HEAD}"),
+    );
+    transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn github_refuses_a_collected_inventory_at_the_3000_file_endpoint_ceiling() {
+    let scope = github_scope();
+    let mut fixture: Vec<_> =
+        (0..=GITHUB_REVIEW_FILES_PAGE_CEILING).map(|index| github_file(index, false)).collect();
+    assert!(fixture.len() > GITHUB_REVIEW_FILES_PAGE_CEILING);
+    fixture.truncate(GITHUB_REVIEW_FILES_PAGE_CEILING);
+    assert_eq!(fixture.len(), GITHUB_REVIEW_FILES_PAGE_CEILING);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)),
+        response(compare()),
+        response(Value::Array(fixture)),
+        response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    assert_eq!(
+        outcome,
+        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
+            ReviewInventoryTruncation::ProviderTruncated,
+        )),
+    );
+    transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn github_refuses_a_declared_inventory_above_the_3000_file_endpoint_ceiling() {
+    let scope = github_scope();
+    let expected_file_count = GITHUB_REVIEW_FILES_PAGE_CEILING + 1;
+    assert!(expected_file_count > GITHUB_REVIEW_FILES_PAGE_CEILING);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull(expected_file_count as u64, HEAD)),
+        response(compare()),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    assert_eq!(
+        outcome,
+        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
+            ReviewInventoryTruncation::ProviderTruncated,
+        )),
+    );
+    transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn github_refuses_when_cumulative_capture_bytes_exceed_the_inventory_budget() {
+    let scope = github_scope();
+    let patch_size = MAX_REVIEW_CAPTURE_INVENTORY_BYTES / 3;
+    let mut files: Vec<_> = (0..2).map(|index| github_file(index, false)).collect();
+    assert!(files.len() > 1);
+    for file in &mut files {
+        file["patch"] = Value::String("x".repeat(patch_size));
+        assert!(file["patch"]
+            .as_str()
+            .is_some_and(|patch| { patch.len() < MAX_REVIEW_CAPTURE_INVENTORY_BYTES }));
+    }
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull(files.len() as u64, HEAD)),
+        response(compare()),
+        response(Value::Array(files)),
+        response(github_pull(2, HEAD)),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    assert_eq!(
+        outcome,
+        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ResourceBudgetExceeded {
+            budget: shared_errors::ReviewRepositoryBudget::ProtocolBytes,
+        }),
     );
     transport.assert_consumed();
 }
@@ -515,6 +593,32 @@ async fn gitlab_refuses_provider_declared_truncation_without_inferring_completio
     let scope = gitlab_scope();
     let transport = ScriptedTransport::new(vec![
         response(gitlab_merge("1000+", HEAD, HEAD)),
+        response(gitlab_branch()),
+        response(json!([gitlab_version()])),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    assert_eq!(
+        outcome,
+        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
+            ReviewInventoryTruncation::ProviderTruncated,
+        )),
+    );
+    transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn gitlab_refuses_a_selected_version_marked_overflow() {
+    let scope = gitlab_scope();
+    let mut overflow_version =
+        gitlab_version_response(json!([gitlab_file("src/main.rs", false, false)]));
+    overflow_version["overflow"] = Value::Bool(true);
+    let transport = ScriptedTransport::new(vec![
+        response(gitlab_merge("1", HEAD, HEAD)),
+        response(gitlab_branch()),
+        response(json!([gitlab_version()])),
+        response(overflow_version),
+        response(gitlab_merge("1", HEAD, HEAD)),
         response(gitlab_branch()),
         response(json!([gitlab_version()])),
     ]);

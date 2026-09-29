@@ -5,9 +5,13 @@ const PAGE_LOOKUP_FILE_COUNT: usize = 3;
 #[tokio::test]
 async fn concurrent_file_diffs_use_pages_without_loading_full_analysis() {
     let fixture = ManagedCommandFixture::new(false, false).await;
-    let analysis = publish_card_fixture(&fixture, PAGE_LOOKUP_FILE_COUNT, "parallel").await;
+    let analysis =
+        publish_card_fixture_with_stacks(&fixture, PAGE_LOOKUP_FILE_COUNT, "parallel", Some(1))
+            .await;
     assert_eq!(analysis.files.len(), PAGE_LOOKUP_FILE_COUNT);
+    assert_eq!(analysis.stacks.len(), 1);
     let before = fixture.store.review_analysis_load_count();
+    let page_decodes = fixture.store.review_analysis_page_decode_count().unwrap();
     let first = get_review_file_diff_impl(
         analysis.scope.clone(),
         analysis.files[0].id.clone(),
@@ -28,6 +32,31 @@ async fn concurrent_file_diffs_use_pages_without_loading_full_analysis() {
     assert!(first.unwrap().is_some());
     assert!(last.unwrap().is_some());
     assert_eq!(fixture.store.review_analysis_load_count(), before);
+    assert_eq!(fixture.store.review_analysis_page_decode_count().unwrap() - page_decodes, 1);
+}
+
+#[tokio::test]
+async fn repeated_cards_from_one_stack_decode_one_page() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis =
+        publish_card_fixture_with_stacks(&fixture, PAGE_LOOKUP_FILE_COUNT, "repeated", Some(1))
+            .await;
+    assert_eq!(analysis.stacks.len(), 1);
+    let page_decodes = fixture.store.review_analysis_page_decode_count().unwrap();
+    for (index, file) in analysis.files.iter().enumerate() {
+        let diff = get_review_file_diff_impl(
+            analysis.scope.clone(),
+            file.id.clone(),
+            JobId { query_key: format!("repeated-card-{index}"), sequence: 1 },
+            &fixture.store,
+            &fixture.provider,
+            &fixture.service,
+        )
+        .await
+        .unwrap();
+        assert!(diff.is_some());
+    }
+    assert_eq!(fixture.store.review_analysis_page_decode_count().unwrap() - page_decodes, 1);
 }
 
 #[tokio::test]

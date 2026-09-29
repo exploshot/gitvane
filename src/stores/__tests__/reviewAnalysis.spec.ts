@@ -13,7 +13,9 @@ import {
   REVIEW_CAPTURE_SYNC_REFUSALS,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
-import { reviewAnalysisMessage, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { REVIEW_PAGE_PIN_LIMIT, reviewAnalysisMessage, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
+import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -482,6 +484,85 @@ it('keeps a bounded page window across a 3,145-file, 300-stack review and retrie
   expect(store.active.pageErrors[failed]).toBeUndefined()
   expect(store.active.pageRecoveries[failed]).toBeUndefined()
   expect(Object.keys(store.active.pages).length).toBeLessThanOrEqual(3)
+})
+
+it('evicts pages with drafts while retaining draft anchors for a revisited stack', async () => {
+  const stackCount = REVIEW_PAGE_WINDOW_RADIUS * 2 + REVIEW_PAGE_PIN_LIMIT + 6
+  const plan = analysis()
+  plan.files = Array.from({ length: stackCount }, (_, index) => reviewFile({
+    id: `draft-file-${index}`, path: `src/draft-${index}.ts`, previousPath: null,
+    reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+    lineCoverage: { kind: 'complete' }, sectionTree: null,
+  }))
+  plan.stacks = plan.files.map((file, index) => reviewStack({
+    id: `draft-stack-${index}`, title: `Draft stack ${index}`, explanation: '', fileIds: [file.id],
+  }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  const drafts = useReviewDraftsStore()
+  drafts.records['draft-tab'] = {
+    context: review, localRepositoryId: null, repoPath: null, pullRequestId: null,
+    draft: null, syncState: 'unavailable', error: null, submitting: false, submitError: null,
+    receipt: null, persistedCommentIds: {}, saveGeneration: 0, sessionDraft: null,
+  }
+  await store.load(review, headOid)
+  for (let ordinal = 0; ordinal < stackCount; ordinal += 1) {
+    const file = plan.files[ordinal]!
+    drafts.upsertSessionComment('draft-tab', baseOid, headOid, {
+      path: file.path, side: 'new', lineStart: 1, lineEnd: 1, anchorHeadOid: headOid,
+      body: `draft ${ordinal}`,
+    })
+    await store.focusStack(ordinal)
+    expect(Object.keys(store.active.pages).length).toBeLessThanOrEqual(REVIEW_PAGE_WINDOW_RADIUS * 2 + 1 + REVIEW_PAGE_PIN_LIMIT)
+  }
+  expect(store.active.pages[0]).toBeUndefined()
+  expect(drafts.records['draft-tab']?.sessionDraft?.comments).toHaveLength(stackCount)
+  await store.focusStack(0)
+  expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 0)).toHaveLength(2)
+  expect(store.active.pages[0]?.files[0]?.path).toBe(plan.files[0]?.path)
+  expect(drafts.records['draft-tab']?.sessionDraft?.comments[0]).toMatchObject({
+    path: plan.files[0]?.path, lineStart: 1, body: 'draft 0',
+  })
+})
+
+it('validates a 20,000-stack manifest with bounded indexed reads', () => {
+  const stackCount = 20_000
+  const manifest = paged(analysis())
+  let indexedReads = 0
+  manifest.stackIds = new Proxy(Array.from({ length: stackCount }, (_, index) => `stack-${index}`), {
+    get(target, property, receiver) {
+      if (typeof property === 'string' && /^\d+$/.test(property)) indexedReads += 1
+      return Reflect.get(target, property, receiver)
+    },
+  })
+  manifest.fileTreeStackIds = Array.from(manifest.stackIds)
+  expect(manifest.stackIds).toHaveLength(stackCount)
+  expect(validManifest(manifest)).toBe(true)
+  expect(indexedReads).toBeLessThanOrEqual(stackCount * 4)
+})
+
+it('validates a large page without nested membership scans', () => {
+  const fileCount = 1_000
+  const plan = analysis()
+  plan.files = Array.from({ length: fileCount }, (_, index) => reviewFile({
+    id: `file-${index}`, path: `src/file-${index}.ts`, previousPath: null,
+    reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+    lineCoverage: { kind: 'complete' }, sectionTree: null,
+  }))
+  const stack = reviewStack({ id: 'large-stack', title: 'Large stack', explanation: '', fileIds: plan.files.map(file => file.id) })
+  const manifest = paged(analysis())
+  manifest.stackIds = [stack.id]
+  manifest.fileTreeStackIds = [stack.id]
+  manifest.fileIds = plan.files.map(file => file.id)
+  const page: ReviewAnalysisPage = {
+    generation: manifest.generation, ordinal: 0, nextOrdinal: null, stack, files: plan.files,
+    fileTree: { stackId: stack.id, tree: { branches: [] } }, relations: [],
+  }
+  const stackIncludes = vi.spyOn(stack.fileIds, 'includes')
+  const manifestIncludes = vi.spyOn(manifest.fileIds, 'includes')
+  expect(validPage(manifest, 0, page)).toBe(true)
+  expect(stackIncludes).not.toHaveBeenCalled()
+  expect(manifestIncludes).not.toHaveBeenCalled()
 })
 
 it('requires re-analysis when a stored stack page fails validation', async () => {

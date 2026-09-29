@@ -37,6 +37,7 @@ const RETENTION_DAY_SECONDS: i64 = 86_400;
 const VALID_RETENTION_DAYS: i64 = 90;
 const LARGE_FILE_COUNT: usize = 3_145;
 const LARGE_STACK_COUNT: usize = 300;
+const CACHE_TEST_EXPLANATION_BYTES: usize = 512;
 
 #[derive(Debug, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = store::sql_schema::review_analysis)]
@@ -306,7 +307,7 @@ fn last_stack_file_lookup_decodes_only_its_chunk() {
 }
 
 #[test]
-fn missing_file_index_row_is_invalid_state() {
+fn missing_file_index_row_means_file_is_absent() {
     use store::sql_schema::review_analysis_file_index;
 
     let directory = scratch();
@@ -329,10 +330,155 @@ fn missing_file_index_row_is_invalid_state() {
     .execute(&mut connection)
     .expect("remove file index row");
     assert_eq!(removed, 1);
-    assert!(matches!(
-        get_review_analysis_file(&mut connection, &scope(), "file-unavailable"),
-        Err(shared_errors::Error::Validation { .. })
-    ));
+    assert_eq!(
+        get_review_analysis_file(&mut connection, &scope(), "file-unavailable")
+            .expect("index absence is file absence"),
+        None,
+    );
+}
+
+#[tokio::test]
+async fn decoded_file_page_is_reused_and_new_generation_replaces_it() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("first analysis saved");
+    let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
+    let file_id = analysis().files[0].id.clone();
+    assert!(store
+        .get_review_analysis_file(scope(), file_id.clone())
+        .await
+        .expect("first lookup")
+        .is_some());
+    assert!(store
+        .get_review_analysis_file(scope(), file_id.clone())
+        .await
+        .expect("second lookup")
+        .is_some());
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 1);
+    let first_generation = store
+        .get_review_analysis_manifest(scope())
+        .await
+        .expect("manifest read")
+        .expect("manifest exists")
+        .generation;
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("second analysis saved");
+    let second_generation = store
+        .get_review_analysis_manifest(scope())
+        .await
+        .expect("manifest read")
+        .expect("manifest exists")
+        .generation;
+    assert_ne!(first_generation, second_generation);
+    assert!(store
+        .get_review_analysis_file(scope(), file_id)
+        .await
+        .expect("new generation lookup")
+        .is_some());
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 2);
+}
+
+#[tokio::test]
+async fn failed_file_page_decode_does_not_poison_cache() {
+    use store::sql_schema::review_analysis_chunk;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("analysis saved");
+    let original: (Vec<u8>, i32) = review_analysis_chunk::table
+        .select((review_analysis_chunk::payload, review_analysis_chunk::payload_bytes))
+        .first(&mut connection)
+        .expect("original page");
+    diesel::update(review_analysis_chunk::table)
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("page corrupted");
+    let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
+    let file_id = analysis().files[0].id.clone();
+    assert!(store.get_review_analysis_file(scope(), file_id.clone()).await.is_err());
+    diesel::update(review_analysis_chunk::table)
+        .set((
+            review_analysis_chunk::payload.eq(original.0),
+            review_analysis_chunk::payload_bytes.eq(original.1),
+        ))
+        .execute(&mut connection)
+        .expect("page repaired");
+    assert!(store
+        .get_review_analysis_file(scope(), file_id)
+        .await
+        .expect("repaired page")
+        .is_some());
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 2);
+}
+
+#[tokio::test]
+async fn decoded_page_cache_stays_within_its_byte_budget() {
+    let (mut analysis, inventory) = large_analysis_and_inventory();
+    assert_eq!(analysis.stacks.len(), LARGE_STACK_COUNT);
+    for file in &mut analysis.files {
+        file.explanation = "x".repeat(CACHE_TEST_EXPLANATION_BYTES);
+    }
+    let first_file_id = analysis.stacks[0].file_ids[0].clone();
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
+        .expect("analysis saved");
+    let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
+    for stack in &analysis.stacks {
+        let file_id = stack.file_ids.first().expect("stack file exists").clone();
+        assert!(store
+            .get_review_analysis_file(scope(), file_id)
+            .await
+            .expect("file lookup")
+            .is_some());
+        assert!(
+            store.review_analysis_page_cache_bytes().expect("cache bytes")
+                <= store.review_analysis_page_cache_budget_bytes()
+        );
+    }
+    let before_revisit = store.review_analysis_page_decode_count().expect("decode count");
+    assert_eq!(before_revisit, LARGE_STACK_COUNT);
+    assert!(store
+        .get_review_analysis_file(scope(), first_file_id)
+        .await
+        .expect("revisited file")
+        .is_some());
+    assert_eq!(
+        store.review_analysis_page_decode_count().expect("decode count"),
+        before_revisit + 1
+    );
 }
 
 #[test]

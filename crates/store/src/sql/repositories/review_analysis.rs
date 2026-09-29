@@ -1,4 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::mem::size_of;
+use std::sync::Arc;
 
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
@@ -49,6 +51,161 @@ const INVALID_RETENTION_DAYS: i64 = 7;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_INVALID_HEADS_PER_PULL_REQUEST: usize = 3;
 const MAX_CANDIDATE_METADATA_BYTES: usize = 65_536;
+pub(crate) const REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES: usize = 4 * 1024 * 1024;
+const DECODED_PAGE_MEMORY_MULTIPLIER: usize = 4;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewFileManifestIdentity {
+    generation: String,
+    scope: ReviewAnalysisScope,
+}
+
+struct CachedReviewPage {
+    analysis_id: RecordId,
+    generation: String,
+    ordinal: i32,
+    bytes: usize,
+    page: Arc<ReviewAnalysisPage>,
+    file_positions: HashMap<String, usize>,
+}
+
+#[derive(Default)]
+pub(crate) struct ReviewPageCache {
+    pages: VecDeque<CachedReviewPage>,
+    bytes: usize,
+    #[cfg(feature = "test-fixtures")]
+    decodes: usize,
+}
+
+impl ReviewPageCache {
+    pub(crate) fn clear(&mut self) {
+        self.pages.clear();
+        self.bytes = 0;
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub(crate) fn decode_count(&self) -> usize {
+        self.decodes
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub(crate) fn resident_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    fn cached_file(
+        &mut self,
+        analysis_id: &RecordId,
+        generation: &str,
+        ordinal: i32,
+        file_id: &str,
+    ) -> Result<Option<ReviewFile>> {
+        let mut retained = VecDeque::new();
+        while let Some(entry) = self.pages.pop_front() {
+            if entry.analysis_id == *analysis_id && entry.generation != generation {
+                self.bytes -= entry.bytes;
+            } else {
+                retained.push_back(entry);
+            }
+        }
+        self.pages = retained;
+        if let Some(entry) = self.pages.iter().find(|entry| {
+            entry.analysis_id == *analysis_id
+                && entry.generation == generation
+                && entry.ordinal == ordinal
+        }) {
+            return file_at_position(&entry.page, &entry.file_positions, file_id).map(Some);
+        }
+        Ok(None)
+    }
+
+    fn file(
+        &mut self,
+        analysis_id: &RecordId,
+        generation: &str,
+        ordinal: i32,
+        file_id: &str,
+        chunk: DbReviewAnalysisChunk,
+    ) -> Result<ReviewFile> {
+        #[cfg(feature = "test-fixtures")]
+        {
+            self.decodes += 1;
+        }
+        let payload_bytes = chunk.payload.len();
+        let page = Arc::new(decode_file_page(chunk, generation)?);
+        let file_positions = page
+            .files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| (file.id.clone(), index))
+            .collect::<HashMap<_, _>>();
+        if file_positions.len() != page.files.len()
+            || page.stack.file_ids.len() != page.files.len()
+            || page.stack.file_ids.iter().collect::<HashSet<_>>().len() != page.files.len()
+            || !page.stack.file_ids.iter().all(|id| file_positions.contains_key(id))
+        {
+            return Err(invalid("review analysis file page is invalid"));
+        }
+        let file = file_at_position(&page, &file_positions, file_id)?;
+        let bytes = payload_bytes
+            .saturating_mul(DECODED_PAGE_MEMORY_MULTIPLIER)
+            .saturating_add(size_of::<ReviewAnalysisPage>());
+        if bytes <= REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES {
+            while self.bytes + bytes > REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES {
+                if let Some(removed) = self.pages.pop_front() {
+                    self.bytes -= removed.bytes;
+                } else {
+                    return Err(invalid("review analysis page cache accounting is invalid"));
+                }
+            }
+            self.bytes += bytes;
+            self.pages.push_back(CachedReviewPage {
+                analysis_id: analysis_id.clone(),
+                generation: generation.to_owned(),
+                ordinal,
+                bytes,
+                page,
+                file_positions,
+            });
+        }
+        Ok(file)
+    }
+}
+
+fn file_at_position(
+    page: &ReviewAnalysisPage,
+    positions: &HashMap<String, usize>,
+    file_id: &str,
+) -> Result<ReviewFile> {
+    positions
+        .get(file_id)
+        .and_then(|index| page.files.get(*index))
+        .cloned()
+        .ok_or_else(|| invalid("review analysis file page is invalid"))
+}
+
+fn decode_file_page(row: DbReviewAnalysisChunk, generation: &str) -> Result<ReviewAnalysisPage> {
+    #[cfg(feature = "test-fixtures")]
+    REVIEW_ANALYSIS_PAGE_DECODE_COUNT.with(|count| count.set(count.get() + 1));
+    let bytes = usize::try_from(row.payload_bytes)
+        .map_err(|_| invalid("review analysis stack page byte count is invalid"))?;
+    if bytes != row.payload.len() || bytes > MAX_REVIEW_ANALYSIS_CHUNK_BYTES {
+        return Err(invalid("review analysis stack page byte count is invalid"));
+    }
+    let page: ReviewAnalysisPage = serde_json::from_slice(&row.payload)
+        .map_err(|error| invalid(format!("review analysis stack page is invalid: {error}")))?;
+    if page.generation != generation
+        || page.ordinal
+            != u32::try_from(row.ordinal)
+                .map_err(|_| invalid("review analysis stack page ordinal is invalid"))?
+        || page.stack.id != row.stack_id
+        || page.file_tree.stack_id != row.stack_id
+    {
+        return Err(invalid("review analysis stack page identity is invalid"));
+    }
+    Ok(page)
+}
 
 #[cfg(feature = "test-fixtures")]
 std::thread_local! {
@@ -1071,19 +1228,35 @@ pub(crate) fn get_review_analysis_file(
     scope: &ReviewAnalysisScope,
     file_id: &str,
 ) -> Result<Option<ReviewFile>> {
+    get_review_analysis_file_cached(connection, scope, file_id, &mut ReviewPageCache::default())
+}
+
+pub(crate) fn get_review_analysis_file_cached(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    file_id: &str,
+    cache: &mut ReviewPageCache,
+) -> Result<Option<ReviewFile>> {
     let Some(row) = fetch_review_analysis_row(connection, scope)? else { return Ok(None) };
-    let manifest = decode_manifest(&row, scope)?;
-    if !manifest.file_ids.iter().any(|id| id == file_id) {
-        return Ok(None);
-    }
-    let ordinal: i32 = review_analysis_file_index::table
+    let ordinal: Option<i32> = review_analysis_file_index::table
         .filter(review_analysis_file_index::review_analysis_id.eq(&row.id))
         .filter(review_analysis_file_index::file_id.eq(file_id))
         .select(review_analysis_file_index::ordinal)
         .first(connection)
         .optional()
-        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error))?
-        .ok_or_else(|| invalid("review analysis file page index is missing"))?;
+        .map_err(|error| {
+            map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error)
+        })?;
+    let Some(ordinal) = ordinal else { return Ok(None) };
+    let identity: ReviewFileManifestIdentity = serde_json::from_slice(&row.payload)
+        .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
+    shared_types::validate_id(&identity.generation, "review analysis generation")?;
+    if identity.scope != *scope || row.schema_version != REVIEW_ANALYSIS_SCHEMA_VERSION {
+        return Err(invalid(INVALID_PROVENANCE));
+    }
+    if let Some(file) = cache.cached_file(&row.id, &identity.generation, ordinal, file_id)? {
+        return Ok(Some(file));
+    }
     let chunk = review_analysis_chunk::table
         .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
         .filter(review_analysis_chunk::ordinal.eq(ordinal))
@@ -1092,15 +1265,10 @@ pub(crate) fn get_review_analysis_file(
         .optional()
         .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?
         .ok_or_else(|| invalid("review analysis file page is missing"))?;
-    let page = decode_page(chunk, &manifest)?;
-    if !page.stack.file_ids.iter().any(|id| id == file_id) {
-        return Err(invalid("review analysis file page is invalid"));
+    if chunk.review_analysis_id != row.id || chunk.ordinal != ordinal {
+        return Err(invalid("review analysis file page identity is invalid"));
     }
-    page.files
-        .into_iter()
-        .find(|file| file.id == file_id)
-        .map(Some)
-        .ok_or_else(|| invalid("review analysis file page is invalid"))
+    cache.file(&row.id, &identity.generation, ordinal, file_id, chunk).map(Some)
 }
 
 pub(crate) fn fetch_review_analysis_payload(

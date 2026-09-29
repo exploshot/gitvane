@@ -46,6 +46,7 @@ import type {
 
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
+export const REVIEW_PAGE_PIN_LIMIT = 1
 
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
 export type ReviewPageRecovery = 'retry' | 'reanalyze'
@@ -79,7 +80,6 @@ export interface ReviewAnalysisRecord {
   pageLoading: Record<number, boolean>
   activeOrdinal: number
   pinnedOrdinals: number[]
-  draftPinnedOrdinals: number[]
   density: ReviewDensity
   savedDensity: ReviewDensity
   preferencesLoading: boolean
@@ -198,7 +198,6 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageLoading: {},
     activeOrdinal: 0,
     pinnedOrdinals: [],
-    draftPinnedOrdinals: [],
     density: REVIEW_DEFAULT_DENSITY,
     savedDensity: REVIEW_DEFAULT_DENSITY,
     preferencesLoading: false,
@@ -216,7 +215,7 @@ function assembledAnalysis(record: ReviewAnalysisRecord): ReviewAnalysis | null 
   const manifest = record.manifest
   if (manifest === null) return null
   const pages = Object.values(record.pages).sort((left, right) => left.ordinal - right.ordinal)
-  const fileOrder = new Map(manifest.fileIds.map((id, index) => [id, index]))
+  const fileOrder = manifestFileOrder(manifest)
   const orderOf = (id: string): number => {
     const order = fileOrder.get(id)
     if (order === undefined) throw new RangeError(id)
@@ -238,29 +237,46 @@ function assembledAnalysis(record: ReviewAnalysisRecord): ReviewAnalysis | null 
   })
 }
 
-function validManifest(value: ReviewAnalysisManifest): boolean {
+export function validManifest(value: ReviewAnalysisManifest): boolean {
+  if (typeof value !== 'object' || value === null || !Array.isArray(value.stackIds)
+    || !Array.isArray(value.fileIds) || !Array.isArray(value.fileTreeStackIds)) return false
+  const stackIds = new Set(value.stackIds)
   return typeof value === 'object' && value !== null && typeof value.generation === 'string'
-    && value.generation.length > 0 && Array.isArray(value.stackIds)
-    && new Set(value.stackIds).size === value.stackIds.length
-    && Array.isArray(value.fileIds) && new Set(value.fileIds).size === value.fileIds.length
-    && Array.isArray(value.fileTreeStackIds)
+    && value.generation.length > 0
+    && stackIds.size === value.stackIds.length
+    && new Set(value.fileIds).size === value.fileIds.length
     && value.fileTreeStackIds.length === value.stackIds.length
     && new Set(value.fileTreeStackIds).size === value.stackIds.length
-    && value.fileTreeStackIds.every(id => value.stackIds.includes(id))
+    && value.fileTreeStackIds.every(id => stackIds.has(id))
     && typeof value.scope === 'object' && value.scope !== null && typeof value.scope.headOid === 'string'
 }
 
-function validPage(manifest: ReviewAnalysisManifest, ordinal: number, page: ReviewAnalysisPage): boolean {
+const manifestFileOrders = new WeakMap<ReviewAnalysisManifest, Map<string, number>>()
+
+function manifestFileOrder(manifest: ReviewAnalysisManifest): Map<string, number> {
+  let order = manifestFileOrders.get(manifest)
+  if (order === undefined) {
+    order = new Map(manifest.fileIds.map((id, index) => [id, index]))
+    manifestFileOrders.set(manifest, order)
+  }
+  return order
+}
+
+export function validPage(manifest: ReviewAnalysisManifest, ordinal: number, page: ReviewAnalysisPage): boolean {
+  if (typeof page !== 'object' || page === null || !Array.isArray(page.stack?.fileIds)
+    || !Array.isArray(page.files)) return false
+  const stackFileIds = new Set(page.stack.fileIds)
+  const manifestFileIds = manifestFileOrder(manifest)
   return typeof page === 'object' && page !== null && page.generation === manifest.generation
     && page.ordinal === ordinal && page.stack?.id === manifest.stackIds[ordinal]
     && page.fileTree?.stackId === page.stack.id
     && Array.isArray(page.fileTree.tree?.branches)
-    && Array.isArray(page.stack.fileIds) && Array.isArray(page.files) && Array.isArray(page.relations)
+    && Array.isArray(page.relations)
     && page.nextOrdinal === (ordinal + 1 < manifest.stackIds.length ? ordinal + 1 : null)
     && page.files.length === page.stack.fileIds.length
     && new Set(page.files.map(file => file.id)).size === page.files.length
-    && page.files.every(file => page.stack.fileIds.includes(file.id))
-    && page.files.every(file => manifest.fileIds.includes(file.id))
+    && stackFileIds.size === page.stack.fileIds.length
+    && page.files.every(file => stackFileIds.has(file.id) && manifestFileIds.has(file.id))
 }
 
 async function fetchManifest(review: WorkspaceReview, onProgress: (progress: ReviewRepositoryProgress) => void): Promise<ReviewAnalysisManifest | null> {
@@ -462,7 +478,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
     },
     evictPages(record: ReviewAnalysisRecord): void {
-      const pinned = new Set([...record.pinnedOrdinals, ...record.draftPinnedOrdinals])
+      const pinned = new Set(record.pinnedOrdinals)
       for (const ordinal of Object.keys(record.pages).map(Number)) {
         if (Math.abs(ordinal - record.activeOrdinal) > REVIEW_PAGE_WINDOW_RADIUS && !pinned.has(ordinal)) {
           const page = record.pages[ordinal]
@@ -485,20 +501,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     pinPage(ordinal: number, pinned: boolean): void {
       const record = this.active
       record.pinnedOrdinals = pinned
-        ? [...new Set([...record.pinnedOrdinals, ordinal])]
+        ? [...new Set([...record.pinnedOrdinals, ordinal])].slice(-REVIEW_PAGE_PIN_LIMIT)
         : record.pinnedOrdinals.filter(value => value !== ordinal)
-      this.evictPages(record)
-      record.analysis = assembledAnalysis(record)
-    },
-    setDraftPins(paths: readonly string[]): void {
-      const record = this.active
-      const draftPaths = new Set(paths)
-      const ordinals = Object.values(record.pages)
-        .filter(page => page.files.some(file => draftPaths.has(file.path) || file.previousPath !== null && draftPaths.has(file.previousPath)))
-        .map(page => page.ordinal)
-      if (ordinals.length === record.draftPinnedOrdinals.length
-        && ordinals.every((ordinal, index) => ordinal === record.draftPinnedOrdinals[index])) return
-      record.draftPinnedOrdinals = ordinals
       this.evictPages(record)
       record.analysis = assembledAnalysis(record)
     },
@@ -557,7 +561,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageLoading = {}
         record.fileDiffs = {}
         record.pinnedOrdinals = []
-        record.draftPinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
         record.analysis = assembledAnalysis(record)
         record.loading = false
@@ -604,7 +607,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageLoading = {}
         record.fileDiffs = {}
         record.pinnedOrdinals = []
-        record.draftPinnedOrdinals = []
         record.activeOrdinal = 0
         record.analysis = assembledAnalysis(record)
         record.error = null

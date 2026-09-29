@@ -76,13 +76,6 @@ const account = computed(() => providers.accounts.find(account => account.connec
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
 const draftNotice = computed(() => drafts.isDurable(tab.value?.id ?? '') ? REVIEW_DRAFT_COPY.persisted : REVIEW_DRAFT_COPY.unavailable)
-const draftPaths = computed(() => {
-  const entry = drafts.records[providerTab.value?.id ?? '']
-  return [...(entry?.draft?.comments ?? []), ...(entry?.sessionDraft?.comments ?? [])].map(comment => comment.path)
-})
-watch(() => [Object.keys(analysis.active.pages).join(','), draftPaths.value.join('\0')], () => {
-  analysis.setDraftPins(draftPaths.value)
-})
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
 const canAnalyze = computed(() => analysis.active.analysis === null && !analysis.active.loading && !analysis.active.analyzing)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')

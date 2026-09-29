@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use diesel::prelude::*;
@@ -60,7 +60,7 @@ use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatch
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
     decode_review_analysis_payload, fetch_review_analysis_payload, ReviewAnalysisRuleTableLookup,
-    ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
+    ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
 use crate::sql::stack;
 use crate::sql::stack::StackImportApplication;
@@ -168,6 +168,7 @@ thread_local! {
 pub struct SqlStore {
     sender: mpsc::Sender<Job>,
     queued: Arc<AtomicU32>,
+    review_page_cache: Arc<Mutex<ReviewPageCache>>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
@@ -319,6 +320,7 @@ fn start_store(
     Ok(SqlStore {
         sender,
         queued: Arc::new(AtomicU32::new(0)),
+        review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
@@ -671,8 +673,47 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         file_id: String,
     ) -> Result<Option<shared_types::ReviewFile>> {
-        self.call(move |connection| store::get_review_analysis_file(connection, &scope, &file_id))
-            .await
+        let cache = Arc::clone(&self.review_page_cache);
+        self.call(move |connection| {
+            let mut cache = cache.lock().map_err(|_| {
+                sql_failure(
+                    REVIEW_ANALYSIS_DECODE_OPERATION,
+                    SQL_DATABASE_SUBJECT,
+                    "review analysis page cache lock is poisoned".to_owned(),
+                )
+            })?;
+            crate::sql::repositories::review_analysis::get_review_analysis_file_cached(
+                connection, &scope, &file_id, &mut cache,
+            )
+        })
+        .await
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn review_analysis_page_decode_count(&self) -> Result<usize> {
+        self.review_page_cache.lock().map(|cache| cache.decode_count()).map_err(|_| {
+            sql_failure(
+                REVIEW_ANALYSIS_DECODE_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                "review analysis page cache lock is poisoned".to_owned(),
+            )
+        })
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn review_analysis_page_cache_bytes(&self) -> Result<usize> {
+        self.review_page_cache.lock().map(|cache| cache.resident_bytes()).map_err(|_| {
+            sql_failure(
+                REVIEW_ANALYSIS_DECODE_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                "review analysis page cache lock is poisoned".to_owned(),
+            )
+        })
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn review_analysis_page_cache_budget_bytes(&self) -> usize {
+        crate::sql::repositories::review_analysis::REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES
     }
 
     pub async fn get_review_analysis_for_rule_table(
@@ -1346,7 +1387,22 @@ impl SqlStore {
     }
 
     pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
-        self.with_state(move |state| restore_database(state, &source)).await
+        let cache = Arc::clone(&self.review_page_cache);
+        self.with_state(move |state| {
+            restore_database(state, &source)?;
+            cache
+                .lock()
+                .map_err(|_| {
+                    sql_failure(
+                        REVIEW_ANALYSIS_DECODE_OPERATION,
+                        SQL_DATABASE_SUBJECT,
+                        "review analysis page cache lock is poisoned".to_owned(),
+                    )
+                })?
+                .clear();
+            Ok(())
+        })
+        .await
     }
 
     pub async fn close(&self) -> Result<()> {

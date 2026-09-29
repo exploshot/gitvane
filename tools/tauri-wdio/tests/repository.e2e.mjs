@@ -63,6 +63,19 @@ async function refreshUntilHead(expected) {
   await browser.$('[data-ui="repo.history"]').click()
   await browser.$(`[data-commit-row][data-commit-sha="${expected}"]`).waitForExist()
 }
+async function openHistoryPurge() {
+  const trigger = await browser.$('[data-ui="repo.history.actions"] [data-ui="menu-button.trigger"]')
+  await trigger.waitForDisplayed()
+  await trigger.waitForEnabled()
+  await trigger.click()
+  const action = await browser.$('[data-ui="repo.history.purge"]')
+  await action.waitForDisplayed()
+  await action.waitForEnabled()
+  await action.click()
+  const wizard = await browser.$('[data-ui="history-purge.wizard"]')
+  await wizard.waitForDisplayed()
+  return wizard
+}
 async function closeOverlays() {
   const modalClose = await browser.$('[data-modal-close]')
   if (await modalClose.isExisting()) {
@@ -439,7 +452,7 @@ describe('real binary repository workflow', () => {
     assert.ok(hunks.length >= MIN_DISTINCT_HUNKS, 'fixture must contain distinct unstaged hunks')
     assert.equal(await git('diff', '--cached', '--', 'story.txt'), '')
 
-    await browser.$('[data-ui="dashboard.openRepository"]').click()
+    await browser.$('[data-ui="repo-source.open"]').click()
     await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
     await browser.$('[data-ui="repo.changes"]').click()
     const file = await browser.$('[data-comparison="workdirToIndex"] [data-commit-file-path="story.txt"]')
@@ -538,9 +551,7 @@ describe('real binary repository workflow', () => {
     const original = await commitFile('private.txt', 'secret fixture\n', 'Add private file')
     const branch = (await git('symbolic-ref', 'HEAD')).trim()
     await refreshUntilHead(original)
-    await browser.$('[data-ui="repo.history.purge"]').waitForDisplayed()
-    await browser.$('[data-ui="repo.history.purge"]').click()
-    const wizard = await browser.$('[data-ui="history-purge.wizard"]')
+    const wizard = await openHistoryPurge()
     await wizard.$('[data-ui="history-purge.paths"]').setValue('private.txt')
     await wizard.$('[data-ui="history-purge.preview"]').click()
     await browser.$('[data-ui="history-purge.wizard"][data-step="preview"]').waitForDisplayed()
@@ -562,8 +573,7 @@ describe('real binary repository workflow', () => {
     assert.equal((await git('show', 'HEAD:private.txt')).trim(), 'secret fixture')
     await cleanIndexAndWorktree()
 
-    await browser.$('[data-ui="repo.history.purge"]').click()
-    const again = await browser.$('[data-ui="history-purge.wizard"]')
+    const again = await openHistoryPurge()
     await again.$('[data-ui="history-purge.paths"]').setValue('private.txt')
     await again.$('[data-ui="history-purge.preview"]').click()
     await browser.$('[data-ui="history-purge.wizard"][data-step="preview"]').waitForDisplayed()

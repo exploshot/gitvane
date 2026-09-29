@@ -43,7 +43,12 @@ class ResourceSizingWiringTests(unittest.TestCase):
             installed = body.index('this.withInstalledToolchain(packaged, source)')
             self.assertLess(installed, body.index("'/src'"), constructor)
             self.assertLess(installed, body.index('CARGO_REGISTRY_PATH'), constructor)
-        self.assertEqual(source.count('this.withInstalledToolchain('), len(constructors))
+        probe = self.method(source, 'nativeLinuxTauriTarget')
+        installed = probe.index('this.withInstalledToolchain(dag.container().from(RUST_IMAGE), source)')
+        self.assertLess(installed, probe.index(".withExec(['rustc', '-vV'])"))
+        self.assertIn('this.requireLinuxTauriTarget(target)', probe)
+        self.assertIn('await this.nativeLinuxTauriTarget(source)', self.method(source, 'tauriWdio'))
+        self.assertEqual(source.count('this.withInstalledToolchain('), 3)
 
     def test_each_capacity_probe_has_a_unique_cache_key(self):
         source = SOURCE.read_text()

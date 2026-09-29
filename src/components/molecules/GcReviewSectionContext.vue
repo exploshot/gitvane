@@ -7,11 +7,23 @@ import { REVIEW_DETAIL_PANE_COPY as copy, REVIEW_ROLE_LABELS, REVIEW_SIGNAL_LABE
 import type { ReviewAnalysis, ReviewNodeId } from '@/types/generated/bindings'
 
 const props = defineProps<{ analysis: ReviewAnalysis; nodeId: ReviewNodeId }>()
+const localAnalysis = computed<ReviewAnalysis>(() => {
+  const stack = props.analysis.stacks.find(entry => entry.fileIds.includes(props.nodeId.fileId))
+  if (stack === undefined) throw new Error(`Missing review file ${props.nodeId.fileId}`)
+  const fileIds = new Set(stack.fileIds)
+  return {
+    ...props.analysis,
+    stacks: [stack],
+    files: props.analysis.files.filter(file => fileIds.has(file.id)),
+    fileTree: props.analysis.fileTree.filter(tree => tree.stackId === stack.id),
+    relations: props.analysis.relations.filter(relation => fileIds.has(relation.fromNodeId.fileId) && fileIds.has(relation.toNodeId.fileId)),
+  }
+})
 type ContextEdge = { parent: ReviewNodeId; child: ReviewNodeId; order: number; explanation?: string }
 type ContextRelation = { relation: ReviewAnalysis['relations'][number]; target: ReviewNodeId }
 const emit = defineEmits<{ selectNode: [node: ReviewNodeId] }>()
 const file = computed(() => {
-  const selectedFile = props.analysis.files.find(file => file.id === props.nodeId.fileId)
+  const selectedFile = localAnalysis.value.files.find(file => file.id === props.nodeId.fileId)
   if (selectedFile === undefined) throw new Error(`Missing review file ${props.nodeId.fileId}`)
   return selectedFile
 })
@@ -24,9 +36,9 @@ const section = computed(() => {
 })
 const selected = computed(() => section.value ?? file.value)
 const constellation = computed(() => buildReviewConstellation(
-  props.analysis,
-  props.analysis.files,
-  new Map(props.analysis.files.map(file => [file.id, file.sectionTree?.sections ?? []])),
+  localAnalysis.value,
+  localAnalysis.value.files,
+  new Map(localAnalysis.value.files.map(file => [file.id, file.sectionTree?.sections ?? []])),
   [],
   null,
 ))
@@ -71,7 +83,7 @@ const edgeIndex = computed(() => {
 const parent = computed(() => edgeIndex.value.parents.get(selectedId.value))
 const children = computed(() => [...edgeIndex.value.children.get(selectedId.value) ?? []].sort((left, right) => left.order - right.order))
 function title(node: ReviewNodeId): string {
-  const target = props.analysis.files.find(file => file.id === node.fileId)
+  const target = localAnalysis.value.files.find(file => file.id === node.fileId)
   if (target === undefined) throw new Error(`Missing review file ${node.fileId}`)
   if (node.kind === 'file') return target.path
   const targetSection = target.sectionTree?.sections.find(section => section.id === node.sectionId)
@@ -80,7 +92,7 @@ function title(node: ReviewNodeId): string {
 }
 const relationIndex = computed(() => {
   const index = new Map<string, ContextRelation[]>()
-  for (const relation of props.analysis.relations) {
+  for (const relation of localAnalysis.value.relations) {
     const from = representativeId(relation.fromNodeId)
     const to = representativeId(relation.toNodeId)
     if (from === to) continue

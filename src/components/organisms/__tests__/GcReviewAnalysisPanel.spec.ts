@@ -7,8 +7,8 @@ import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
 } from '@/constants/reviewAnalysis'
-import { reviewAnalysis, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { ReviewAnalysis, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
+import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
+import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
@@ -75,6 +75,37 @@ function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity
 beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewAnalysisPanel', () => {
+  it('mounts a bounded route window for more than 3,000 files and 256 stack slots', async () => {
+    const fileCount = 3_145
+    const stackCount = 300
+    const plan = analysis()
+    plan.files = Array.from({ length: fileCount }, (_, index) => reviewFile({
+      id: `file-${index}`, path: `src/file-${index}.ts`, previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null,
+    }))
+    plan.stacks = [reviewStack({ id: 'request-path', title: 'Request path', explanation: '', fileIds: plan.files.map(file => file.id) })]
+    plan.fileTree = [{ stackId: 'request-path', tree: { branches: [] } }]
+    const manifest: ReviewAnalysisManifest = {
+      schemaVersion: plan.schemaVersion, scope: plan.scope, intent: plan.intent,
+      summary: plan.summary, confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
+      orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
+      stackIds: [plan.stacks[0]!.id, ...Array.from({ length: stackCount - 1 }, (_, index) => `stack-${index + 1}`)],
+      fileIds: plan.files.map(file => file.id),
+      fileTreeStackIds: [plan.stacks[0]!.id, ...Array.from({ length: stackCount - 1 }, (_, index) => `stack-${index + 1}`)],
+    }
+    expect(plan.files.length).toBeGreaterThan(3_000)
+    expect(manifest.stackIds.length).toBeGreaterThan(256)
+    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: plan, manifest, density: '10x', selectedStackId: 'request-path' } })
+    const mountedFiles = wrapper.findAll('[data-review-analysis-file]')
+    const mountedStacks = wrapper.findAll('[data-review-stack]')
+    expect(mountedFiles.length).toBeGreaterThan(0)
+    expect(mountedFiles.length).toBeLessThan(plan.files.length)
+    expect(mountedStacks.length).toBeGreaterThan(0)
+    expect(mountedStacks.length).toBeLessThan(manifest.stackIds.length)
+    await wrapper.get('[data-review-stack="stack-1"]').trigger('click')
+    expect(wrapper.emitted('requestOrdinal')?.[0]).toEqual([1])
+  })
   it('disables density selection while preferences load', async () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density: '1x', densityBusy: true } })
     const controls = wrapper.findAll(`[aria-label="${REVIEW_ANALYSIS_COPY.density}"] button`)

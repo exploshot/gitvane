@@ -14,12 +14,14 @@ import {
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { reviewAnalysisMessage, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
-import { reviewAnalysis, reviewFile } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
+import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
+import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
   getReviewAnalysis: vi.fn(),
+  getReviewAnalysisManifest: vi.fn(),
+  getReviewAnalysisPage: vi.fn(),
   getReviewDensity: vi.fn(),
   setReviewDensity: vi.fn(),
   getReviewNodeExpansions: vi.fn(),
@@ -39,6 +41,31 @@ const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const review: WorkspaceReview = { connectionId: 'connection-1', remoteId: 'remote-1', fullPath: 'team/project', number: 4 }
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
+let pages: ReviewAnalysisPage[] = []
+
+function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
+  const stacks = plan.stacks.length > 0 || plan.files.length === 0 ? plan.stacks
+    : [reviewStack({ id: 'test-stack', title: 'Test stack', explanation: '', fileIds: plan.files.map(file => file.id) })]
+  pages = stacks.map((stack, ordinal) => ({
+    ordinal,
+    nextOrdinal: ordinal + 1 < stacks.length ? ordinal + 1 : null,
+    stack,
+    files: stack.fileIds.map(id => {
+      const file = plan.files.find(candidate => candidate.id === id)
+      if (file === undefined) throw new Error(id)
+      return file
+    }),
+    fileTree: plan.fileTree.find(tree => tree.stackId === stack.id) ?? { stackId: stack.id, tree: { branches: [] } },
+    relations: plan.relations.filter(relation => stack.fileIds.includes(relation.fromNodeId.fileId)),
+  }))
+  return {
+    schemaVersion: plan.schemaVersion, scope: plan.scope, intent: plan.intent, summary: plan.summary,
+    confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
+    orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
+    stackIds: stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
+    fileTreeStackIds: stacks.map(stack => stack.id),
+  }
+}
 
 function analysis(head: string = headOid): ReviewAnalysis {
   return reviewAnalysis({
@@ -80,6 +107,12 @@ beforeEach(() => {
   mockCommands.getReviewDensity.mockResolvedValue(ok('1x'))
   mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
   mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
+  pages = []
+  mockCommands.getReviewAnalysisManifest.mockImplementation(async (...args) => {
+    const result = await mockCommands.getReviewAnalysis(...args)
+    return result.data === null ? ok(null) : ok(paged(result.data as ReviewAnalysis))
+  })
+  mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, _progress, ordinal: number) => ok(pages[ordinal]))
 })
 
 describe('review analysis store', () => {
@@ -406,6 +439,39 @@ function visibleDiffAnalysis(): ReviewAnalysis {
   }))
   return plan
 }
+
+it('keeps a bounded page window across a 3,145-file, 300-stack review and retries one failed page', async () => {
+  const fileCount = 3_145
+  const stackCount = 300
+  const plan = analysis()
+  plan.files = Array.from({ length: fileCount }, (_, index) => reviewFile({
+    id: `file-${index}`, path: `src/file-${index}.ts`, previousPath: null,
+    reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+    lineCoverage: { kind: 'complete' }, sectionTree: null,
+  }))
+  plan.stacks = Array.from({ length: stackCount }, (_, index) => reviewStack({
+    id: `stack-${index}`, title: `Stack ${index}`, explanation: '',
+    fileIds: plan.files.filter((_, fileIndex) => fileIndex % stackCount === index).map(file => file.id),
+  }))
+  expect(plan.files.length).toBeGreaterThan(3_000)
+  expect(plan.stacks.length).toBeGreaterThan(256)
+  mockCommands.getReviewAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  expect(store.active.manifest?.fileIds).toHaveLength(fileCount)
+  expect(Object.keys(store.active.pages).length).toBeGreaterThan(0)
+  expect(Object.keys(store.active.pages).length).toBeLessThanOrEqual(3)
+  await store.focusStack(150)
+  expect(Object.keys(store.active.pages).map(Number).sort((left, right) => left - right)).toEqual([149, 150, 151])
+  expect(store.active.analysis?.files.length).toBeLessThan(plan.files.length)
+  mockCommands.getReviewAnalysisPage.mockRejectedValueOnce(new Error('Page unavailable'))
+  await store.focusStack(200)
+  expect(Object.values(store.active.pageErrors).length).toBeGreaterThan(0)
+  const failed = Number(Object.keys(store.active.pageErrors)[0])
+  await store.requestPage(failed, true)
+  expect(store.active.pageErrors[failed]).toBeUndefined()
+  expect(Object.keys(store.active.pages).length).toBeLessThanOrEqual(3)
+})
 
 it('serializes visible diffs, drops superseded pending files and shares selection requests', async () => {
   const plan = visibleDiffAnalysis()

@@ -76,6 +76,13 @@ const account = computed(() => providers.accounts.find(account => account.connec
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
 const draftNotice = computed(() => drafts.isDurable(tab.value?.id ?? '') ? REVIEW_DRAFT_COPY.persisted : REVIEW_DRAFT_COPY.unavailable)
+const draftPaths = computed(() => {
+  const entry = drafts.records[providerTab.value?.id ?? '']
+  return [...(entry?.draft?.comments ?? []), ...(entry?.sessionDraft?.comments ?? [])].map(comment => comment.path)
+})
+watch(() => [Object.keys(analysis.active.pages).join(','), draftPaths.value.join('\0')], () => {
+  analysis.setDraftPins(draftPaths.value)
+})
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
 const canAnalyze = computed(() => analysis.active.analysis === null && !analysis.active.loading && !analysis.active.analyzing)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
@@ -146,8 +153,19 @@ function stackFiles(stack: ReviewStack): readonly ReviewFile[] {
 function selectStack(stack: ReviewStack | null): void {
   selectedStackId.value = stack?.id ?? null
   scopedStackId.value = stack?.id ?? null
+  if (stack !== null) {
+    const ordinal = analysis.active.manifest?.stackIds.indexOf(stack.id) ?? -1
+    if (ordinal >= 0) void analysis.focusStack(ordinal)
+  }
   if (stack === null || mode.value !== 'files' || record.value === null) return
   record.value.selectedPath = stackFiles(stack)[0]?.path ?? null
+}
+function requestStack(ordinal: number): void {
+  const id = analysis.active.manifest?.stackIds[ordinal]
+  if (id === undefined) return
+  selectedStackId.value = id
+  scopedStackId.value = id
+  void analysis.focusStack(ordinal).then(() => analysis.requestPage(ordinal, true))
 }
 function fileIdForAnchor(anchor: ReviewAnchor): string | null {
   const file = analysis.active.analysis?.files
@@ -281,10 +299,10 @@ watch(() => record.value?.detail?.request.headOid, () => {
   selectedStackId.value = null
   scopedStackId.value = null
 })
-watch(() => analysis.active.analysis?.stacks, (stacks) => {
-  if (stacks === undefined || stacks.length === 0) return
-  if (selectedStackId.value !== null && stacks.some((stack) => stack.id === selectedStackId.value)) return
-  selectedStackId.value = stacks[0]?.id ?? null
+watch(() => analysis.active.manifest?.stackIds, (stackIds) => {
+  if (stackIds === undefined || stackIds.length === 0) return
+  if (selectedStackId.value !== null && stackIds.includes(selectedStackId.value)) return
+  selectedStackId.value = stackIds[0] ?? null
 }, { immediate: true })
 watch(mode, (next) => {
   if (next === 'constellation') { detailPaneOpen.value = true; return }
@@ -408,6 +426,9 @@ watch(mode, (next) => {
               <GcReviewConstellation
                 ref="constellation"
                 :analysis="analysis.active.analysis"
+                :manifest="analysis.active.manifest"
+                :page-errors="analysis.active.pageErrors"
+                :page-loading="analysis.active.pageLoading"
                 :density="analysis.active.density"
                 :density-busy="analysis.active.preferencesLoading"
                 :expanded-nodes="analysis.active.expandedNodes"
@@ -433,6 +454,7 @@ watch(mode, (next) => {
                 @set-density="analysis.updateDensity"
                 @set-node-expanded="analysis.updateNodeExpanded"
                 @select-stack="selectStack"
+                @request-ordinal="requestStack"
                 @analyze="analyze"
                 @recover="recover"
               >
@@ -481,6 +503,9 @@ watch(mode, (next) => {
           <GcReviewAnalysisPanel
             v-if="showAnalysis && mode === 'files'"
             :analysis="analysis.active.analysis"
+            :manifest="analysis.active.manifest"
+            :page-errors="analysis.active.pageErrors"
+            :page-loading="analysis.active.pageLoading"
             :density="analysis.active.density"
             :density-busy="analysis.active.preferencesLoading"
             :expanded-nodes="analysis.active.expandedNodes"
@@ -494,6 +519,7 @@ watch(mode, (next) => {
             @select-anchor="selectFileAnchor"
             @set-density="analysis.updateDensity"
             @set-node-expanded="analysis.updateNodeExpanded"
+            @request-ordinal="requestStack"
             @select-stack="selectStack"
           />
         </div>

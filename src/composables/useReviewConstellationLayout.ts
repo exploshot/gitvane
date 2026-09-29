@@ -510,6 +510,7 @@ export function buildReviewConstellation(
   const files = stackFileIds === null ? visibleFiles : visibleFiles.filter((file) => stackFileIds.has(file.id))
   const fileIds = new Set(files.map((file) => file.id))
   const fileParents = fileTreeParents(analysis.fileTree)
+  const fileBranchByChild = new Map(analysis.fileTree.flatMap(tree => tree.tree.branches).map(branch => [branch.childId, branch]))
   const sourceOrders = new Map<string, number>()
   for (const file of analysis.files) {
     sourceOrders.set(reviewCanvasFileNodeId(file.id), sourceOrders.size)
@@ -542,7 +543,7 @@ export function buildReviewConstellation(
       parentId,
       order: orderOf(id),
       sourceOrder: sourceOrders.get(id),
-      explanation: analysis.fileTree.flatMap((tree) => tree.tree.branches).find((branch) => branch.childId === file.id)?.explanation,
+      explanation: fileBranchByChild.get(file.id)?.explanation,
       ...stackOf(file.id),
       kind: 'file',
       roleRank: REVIEW_ROLE_RANK[file.ranking.role],
@@ -608,12 +609,17 @@ export function buildReviewConstellation(
   })
 
   const representativeIds = new Map<string, string>()
+  const rootSectionsByFile = new Map<string, ReviewCanvasNodeInput[]>()
+  const nodeById = new Map(nodes.map(node => [node.id, node]))
+  for (const node of nodes) {
+    if (node.kind !== 'section' || node.parentId === null || !node.parentId.startsWith('file:')) continue
+    const roots = rootSectionsByFile.get(node.parentId) ?? []
+    roots.push(node)
+    rootSectionsByFile.set(node.parentId, roots)
+  }
   for (const file of files) {
     const fileId = reviewCanvasFileNodeId(file.id)
-    const roots = nodes.filter((node) => {
-      const card = cards.get(node.id)
-      return card?.kind === 'section' && card.fileId === file.id && node.parentId === fileId
-    }).sort((left, right) => left.order - right.order)
+    const roots = (rootSectionsByFile.get(fileId) ?? []).sort((left, right) => left.order - right.order)
     const entry = roots[0] ?? (file.sectionTree !== null && file.sectionTree.sections.length > 0
       ? nodes.find((node) => {
         const card = cards.get(node.id)
@@ -621,7 +627,7 @@ export function buildReviewConstellation(
       }) : undefined)
     representativeIds.set(fileId, entry?.id ?? fileId)
     if (entry === undefined) continue
-    const fileNode = nodes.find((node) => node.id === fileId)
+    const fileNode = nodeById.get(fileId)
     if (fileNode === undefined) throw new RangeError(fileId)
     entry.parentId = fileNode.parentId
     entry.explanation = fileNode.explanation

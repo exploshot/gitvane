@@ -20,7 +20,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
   ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail,
-  ReviewAnalysis, ReviewPriority,
+  ReviewAnalysis, ReviewAnalysisPage, ReviewPriority,
 } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -32,6 +32,8 @@ const commands = vi.hoisted(() => ({
   syncPullRequests: vi.fn(),
   analyzePullRequest: vi.fn(),
   getReviewAnalysis: vi.fn(),
+  getReviewAnalysisManifest: vi.fn(),
+  getReviewAnalysisPage: vi.fn(),
   getReviewDensity: vi.fn(),
   getReviewNodeExpansions: vi.fn(),
   getReviewFileDiff: vi.fn(),
@@ -59,6 +61,7 @@ function review(): ProviderReviewDetail {
 
 const baseOid = 'b'.repeat(40)
 const digest = 'c'.repeat(64)
+let reviewPages: ReviewAnalysisPage[] = []
 
 function range(filePath: string, lineStart: number, lineEnd: number) {
   return { filePath, side: 'new' as const, lineStart, lineEnd, baseOid, headOid: HEAD, contextHash: digest, targetHash: digest }
@@ -124,6 +127,26 @@ beforeEach(() => {
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
   commands.getProviderReview.mockResolvedValue({ status: 'ok', data: review() })
   commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: null })
+  reviewPages = []
+  commands.getReviewAnalysisManifest.mockImplementation(async (...args) => {
+    const result = await commands.getReviewAnalysis(...args)
+    if (result.status !== 'ok' || result.data === null) return result
+    const plan = result.data as ReviewAnalysis
+    reviewPages = plan.stacks.map((stack, ordinal) => ({
+      ordinal, nextOrdinal: ordinal + 1 < plan.stacks.length ? ordinal + 1 : null,
+      stack, files: plan.files.filter(file => stack.fileIds.includes(file.id)),
+      fileTree: plan.fileTree.find(tree => tree.stackId === stack.id) ?? { stackId: stack.id, tree: { branches: [] } },
+      relations: plan.relations.filter(relation => stack.fileIds.includes(relation.fromNodeId.fileId)),
+    }))
+    return { status: 'ok', data: {
+      schemaVersion: plan.schemaVersion, scope: plan.scope, intent: plan.intent, summary: plan.summary,
+      confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
+      orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
+      stackIds: plan.stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
+      fileTreeStackIds: plan.stacks.map(stack => stack.id),
+    } }
+  })
+  commands.getReviewAnalysisPage.mockImplementation(async (_review, _progress, ordinal: number) => ({ status: 'ok', data: reviewPages[ordinal] }))
   commands.getReviewDensity.mockResolvedValue({ status: 'ok', data: '1x' })
   commands.getReviewNodeExpansions.mockResolvedValue({ status: 'ok', data: [] })
   commands.listReviewMarks.mockResolvedValue({ status: 'ok', data: { current: [], olderHead: [] } })

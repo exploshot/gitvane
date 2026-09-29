@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
 import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
-import { REVIEW_ANALYSIS_COPY as copy, REVIEW_PRIORITY_ORDER } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD } from '@/constants/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
-import type { ReviewAnalysis, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
+import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 
 interface StackRow {
-  stack: ReviewStack
+  stack: ReviewStack | null
+  id: string
+  index: number
   ordinal: string
   priority: ReviewPriority
   fileCount: number
@@ -20,17 +22,36 @@ interface StackRow {
 
 const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis
+  manifest?: ReviewAnalysisManifest | null
+  pageErrors?: Readonly<Record<number, string>>
+  pageLoading?: Readonly<Record<number, boolean>>
   selectedStackId: string | null
   selectedFileId?: string | null
   foldedSectionIds?: readonly string[]
-}>(), { selectedFileId: null, foldedSectionIds: () => [] })
+}>(), { selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageLoading: () => ({}) })
 
 const marks = useReviewMarksStore()
 
-const emit = defineEmits<{ select: [stack: ReviewStack | null]; selectFile: [file: ReviewFile] }>()
+const emit = defineEmits<{ select: [stack: ReviewStack | null]; selectFile: [file: ReviewFile]; requestOrdinal: [ordinal: number] }>()
+const scrollTop = ref(0)
+const rail = ref<HTMLElement | null>(null)
+const viewportHeight = ref(600)
+const filesScrollTop = ref(0)
+const filesViewportHeight = ref(REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX)
+function onScroll(event: Event): void {
+  if (!(event.target instanceof HTMLElement)) return
+  scrollTop.value = event.target.scrollTop
+  viewportHeight.value = event.target.clientHeight
+}
+function onFilesScroll(event: Event): void {
+  if (!(event.target instanceof HTMLElement)) return
+  filesScrollTop.value = event.target.scrollTop
+  filesViewportHeight.value = event.target.clientHeight
+}
 
 function stackProgress(stack: ReviewStack): { reviewed: number; total: number } {
-  const nodes = props.analysis.files.filter(file => stack.fileIds.includes(file.id)).flatMap<ReviewNodeId>(file => {
+  const stackFileIds = new Set(stack.fileIds)
+  const nodes = props.analysis.files.filter(file => stackFileIds.has(file.id)).flatMap<ReviewNodeId>(file => {
     const sections = file.sectionTree?.sections ?? []
     return sections.length === 0
       ? [{ kind: 'file' as const, fileId: file.id }]
@@ -42,14 +63,16 @@ function stackProgress(stack: ReviewStack): { reviewed: number; total: number } 
 const currentFiles = computed(() => {
   const stack = props.analysis.stacks.find(stack => stack.id === props.selectedStackId)
   if (stack === undefined) return []
+  const filesById = new Map(props.analysis.files.map(file => [file.id, file]))
+  const foldedIds = new Set(props.foldedSectionIds)
   return stack.fileIds.map(id => {
-    const file = props.analysis.files.find(file => file.id === id)
+    const file = filesById.get(id)
     if (file === undefined) throw new Error(`Missing stack file ${id}`)
     const sections = file.sectionTree?.sections ?? []
     const read = sections.length > 0
       ? sections.every(section => marks.status({ kind: 'section', fileId: id, sectionId: section.id }) === 'reviewed')
       : marks.status({ kind: 'file', fileId: id }) === 'reviewed'
-    const folded = sections.filter(section => props.foldedSectionIds.includes(`section:${id}:${section.id}`)).length
+    const folded = sections.filter(section => foldedIds.has(`section:${id}:${section.id}`)).length
     const ranges = sections.flatMap(section => section.changedLineRanges)
     function coveredLines(side: 'new' | 'old'): number {
       let end = 0
@@ -63,10 +86,19 @@ const currentFiles = computed(() => {
     return { file, read, folded, changes: file.lineCoverage.kind === 'complete' && sections.length > 0 ? REVIEW_DETAIL_PANE_COPY.fileChanges(coveredLines('new'), coveredLines('old')) : null }
   })
 })
+const fileWindowStart = computed(() => currentFiles.value.length <= REVIEW_STACK_FILE_WINDOW_THRESHOLD ? 0
+  : Math.max(0, Math.floor(filesScrollTop.value / REVIEW_STACK_FILE_ROW_HEIGHT_PX) - REVIEW_STACK_FILE_WINDOW_OVERSCAN))
+const fileWindowEnd = computed(() => currentFiles.value.length <= REVIEW_STACK_FILE_WINDOW_THRESHOLD ? currentFiles.value.length
+  : Math.min(currentFiles.value.length, Math.ceil((filesScrollTop.value + filesViewportHeight.value) / REVIEW_STACK_FILE_ROW_HEIGHT_PX) + REVIEW_STACK_FILE_WINDOW_OVERSCAN))
+const visibleFiles = computed(() => currentFiles.value.slice(fileWindowStart.value, fileWindowEnd.value))
 
 const rows = computed<readonly StackRow[]>(() => {
   const filesById = new Map(props.analysis.files.map((file) => [file.id, file]))
-  return props.analysis.stacks.map((stack, index) => {
+  const stacksById = new Map(props.analysis.stacks.map(stack => [stack.id, stack]))
+  return (props.manifest?.stackIds ?? props.analysis.stacks.map(stack => stack.id)).map((id, index) => {
+    const stack = stacksById.get(id)
+    if (stack === undefined) return { stack: null, id, index, ordinal: copy.stackOrdinal(index), priority: 'skim' as ReviewPriority, fileCount: 0,
+      changedLineCount: null, reviewed: 0, total: 0 }
     let priorityRank = REVIEW_PRIORITY_ORDER.length - 1
     let changedLineCount: number | null = 0
     let fileCount = 0
@@ -87,6 +119,8 @@ const rows = computed<readonly StackRow[]>(() => {
     if (priority === undefined) throw new RangeError(String(priorityRank))
     return {
       stack,
+      id,
+      index,
       ordinal: copy.stackOrdinal(index),
       priority,
       fileCount,
@@ -95,38 +129,56 @@ const rows = computed<readonly StackRow[]>(() => {
     }
   })
 })
+const windowStart = computed(() => rows.value.length <= REVIEW_STACK_WINDOW_THRESHOLD ? 0
+  : Math.max(0, Math.floor(scrollTop.value / REVIEW_STACK_ROW_HEIGHT_PX) - REVIEW_STACK_WINDOW_OVERSCAN))
+const windowEnd = computed(() => rows.value.length <= REVIEW_STACK_WINDOW_THRESHOLD ? rows.value.length
+  : Math.min(rows.value.length, Math.ceil((scrollTop.value + viewportHeight.value) / REVIEW_STACK_ROW_HEIGHT_PX) + REVIEW_STACK_WINDOW_OVERSCAN))
+const visibleRows = computed(() => rows.value.slice(windowStart.value, windowEnd.value))
+watch(() => props.selectedStackId, (id) => {
+  if (id === null || rows.value.length <= REVIEW_STACK_WINDOW_THRESHOLD || rail.value === null) return
+  const index = rows.value.findIndex(row => row.id === id)
+  if (index < 0) return
+  const top = index * REVIEW_STACK_ROW_HEIGHT_PX
+  if (top < rail.value.scrollTop || top + REVIEW_STACK_ROW_HEIGHT_PX > rail.value.scrollTop + rail.value.clientHeight) {
+    rail.value.scrollTop = top
+  }
+})
 </script>
 
 <template>
-  <div class="review-stack-rail" role="group" :aria-label="copy.stackRail">
+  <div ref="rail" class="review-stack-rail" role="group" :aria-label="copy.stackRail" :style="{ maxHeight: `${REVIEW_STACK_RAIL_MAX_HEIGHT_PX}px` }" @scroll="onScroll">
     <p v-if="marks.error" role="alert">{{ marks.error }}</p>
+    <div v-if="windowStart" :style="{ height: `${windowStart * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     <button
-      v-for="row in rows"
-      :key="row.stack.id"
+      v-for="row in visibleRows"
+      :key="row.id"
       type="button"
       class="review-stack-row"
-      :class="{ 'review-stack-row--unrelated': row.stack.cohesion.kind === 'unrelated' }"
-      :data-review-stack="row.stack.id"
+      :class="{ 'review-stack-row--unrelated': row.stack?.cohesion.kind === 'unrelated' }"
+      :data-review-stack="row.id"
       :data-review-priority="row.priority"
-      :aria-current="row.stack.id === selectedStackId ? 'true' : undefined"
-      :aria-label="copy.selectStack(row.stack.title)"
-      :title="row.stack.explanation"
-      @click="emit('select', row.stack)"
+      :aria-current="row.id === selectedStackId ? 'true' : undefined"
+      :aria-label="row.stack ? copy.selectStack(row.stack.title) : pageErrors[row.index] ? routeCopy.pageRetry : pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad"
+      :title="row.stack?.explanation"
+      :style="rows.length > REVIEW_STACK_WINDOW_THRESHOLD ? { height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` } : undefined"
+      @click="row.stack ? emit('select', row.stack) : emit('requestOrdinal', row.index)"
     >
       <span class="review-stack-bar" aria-hidden="true" />
       <span class="review-stack-copy">
         <span class="review-stack-title">
-          <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack.title }}
+          <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.id }}
         </span>
-        <span v-if="row.stack.id === selectedStackId" class="review-stack-explanation">{{ row.stack.explanation }}</span>
-        <span class="review-stack-meta">
+        <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation">{{ row.stack.explanation }}</span>
+        <span v-if="row.stack === null" class="review-stack-counts" role="status">{{ pageErrors[row.index] ?? (pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad) }}</span>
+        <span v-if="row.stack" class="review-stack-meta">
           <GcReviewPriorityBadge :priority="row.priority" />
           <span class="review-stack-counts">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>
           <span class="review-stack-counts" data-review-progress>{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total) }}</span>
         </span>
-        <progress :value="row.reviewed" :max="Math.max(1, row.total)" :aria-label="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
+        <progress v-if="row.stack" :value="row.reviewed" :max="Math.max(1, row.total)" :aria-label="REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total)" />
       </span>
     </button>
+    <div v-if="windowEnd < rows.length" :style="{ height: `${(rows.length - windowEnd) * REVIEW_STACK_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     <button
       type="button"
       class="review-stack-row review-stack-row--all"
@@ -141,22 +193,25 @@ const rows = computed<readonly StackRow[]>(() => {
         <span class="review-stack-title">{{ copy.clearStack }}</span>
       </span>
     </button>
-    <section v-if="currentFiles.length" class="review-stack-files">
+    <section v-if="currentFiles.length" class="review-stack-files" :style="{ maxHeight: `${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px` }" @scroll="onFilesScroll">
       <h3>{{ REVIEW_DETAIL_PANE_COPY.files }}</h3>
-      <button v-for="row in currentFiles" :key="row.file.id" type="button" class="review-stack-file" :data-review-file="row.file.id" :data-reviewed="row.read" :aria-current="row.file.id === selectedFileId ? 'true' : undefined" @click="emit('selectFile', row.file)">
+      <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
+      <button v-for="row in visibleFiles" :key="row.file.id" type="button" class="review-stack-file" :data-review-file="row.file.id" :data-reviewed="row.read" :aria-current="row.file.id === selectedFileId ? 'true' : undefined" :style="currentFiles.length > REVIEW_STACK_FILE_WINDOW_THRESHOLD ? { height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` } : undefined" @click="emit('selectFile', row.file)">
         <span class="review-stack-file-path">{{ row.file.path }}</span>
         <span class="review-stack-meta"><GcReviewPriorityBadge :priority="row.file.reviewPriority" /><GcReviewKindBadge :kind="row.file.changeKind" /></span>
         <span class="review-stack-meta"><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span>
       </button>
+      <div v-if="fileWindowEnd < currentFiles.length" :style="{ height: `${(currentFiles.length - fileWindowEnd) * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
     </section>
   </div>
 </template>
 
 <style scoped>
-.review-stack-rail { display: grid; align-content: start; }
+.review-stack-rail { display: grid; align-content: start; overflow-y: auto; min-height: 0; }
+.review-stack-rail > .review-stack-row:not(.review-stack-row--all) { overflow: hidden; }
 .review-stack-row--unrelated { opacity: 0.6; }
 progress { width: 100%; height: var(--gc-size-2); accent-color: var(--gc-ac); }
-.review-stack-files { padding: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); }
+.review-stack-files { padding: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); overflow-y: auto; }
 .review-stack-files h3 { color: var(--gc-tx3); font-size: var(--gc-size-11); margin-bottom: var(--gc-size-8); }
 .review-stack-file { display: grid; width: 100%; gap: var(--gc-size-4); padding: var(--gc-size-8); text-align: left; font-size: var(--gc-size-11); color: var(--gc-tx3); }
 .review-stack-file[aria-current=true] { background: var(--gc-acbg); }

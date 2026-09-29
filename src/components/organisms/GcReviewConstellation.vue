@@ -63,6 +63,7 @@ import type {
   ProviderReviewComment,
   ReviewRepositoryPhase,
   ReviewAnalysis,
+  ReviewAnalysisManifest,
   ReviewAnchor,
   ReviewDensity,
   ReviewNodeId,
@@ -89,6 +90,9 @@ const ESCAPE_KEY = 'Escape'
 
 const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
+  manifest?: ReviewAnalysisManifest | null
+  pageErrors?: Readonly<Record<number, string>>
+  pageLoading?: Readonly<Record<number, boolean>>
   density: ReviewDensity
   densityBusy?: boolean
   expandedNodes?: readonly ReviewNodeId[]
@@ -123,6 +127,9 @@ const props = withDefaults(defineProps<{
   comments: () => [],
   prAuthor: '',
   localAnalysisMode: false,
+  manifest: null,
+  pageErrors: () => ({}),
+  pageLoading: () => ({}),
 })
 
 const emit = defineEmits<{
@@ -136,6 +143,7 @@ const emit = defineEmits<{
   selectStack: [stack: ReviewStack | null]
   analyze: []
   recover: []
+  requestOrdinal: [ordinal: number]
 }>()
 
 defineSlots<{ detail?(): unknown }>()
@@ -491,21 +499,26 @@ function stackForStep(id: string): ReviewStack | null {
   return stacks.value.find((stack) => stack.id === node?.stackId) ?? null
 }
 
-function adjacentStack(direction: number): ReviewStack | null {
+function adjacentStackOrdinal(direction: number): number {
   const currentStackId = props.selectedStackId ?? (currentStepId.value === null ? null : stackForStep(currentStepId.value)?.id)
-  const index = stacks.value.findIndex((stack) => stack.id === currentStackId)
-  if (index < 0) return null
-  return stacks.value[index + direction] ?? null
+  const ids = props.manifest?.stackIds ?? stacks.value.map(stack => stack.id)
+  return ids.indexOf(currentStackId ?? '') + direction
 }
 
 function stepFrom(nodeId: string, direction: number): void {
   const index = steps.value.indexOf(nodeId)
-  if (index >= 0) goToStep(index + direction)
+  if (index < 0) return
+  if (index + direction >= 0 && index + direction < steps.value.length) goToStep(index + direction)
+  else {
+    const ordinal = adjacentStackOrdinal(direction)
+    if (ordinal >= 0 && ordinal < (props.manifest?.stackIds.length ?? stacks.value.length)) emit('requestOrdinal', ordinal)
+  }
 }
 
 function stepDisabled(nodeId: string, direction: number): boolean {
   const index = steps.value.indexOf(nodeId) + direction
-  return index < 0 || index >= steps.value.length
+  return (index < 0 || index >= steps.value.length)
+    && (adjacentStackOrdinal(direction) < 0 || adjacentStackOrdinal(direction) >= (props.manifest?.stackIds.length ?? stacks.value.length))
 }
 
 const fileStartIndexes = computed<readonly number[]>(() => {
@@ -695,8 +708,11 @@ function chooseStack(stack: ReviewStack | null): void {
 }
 
 function moveStack(direction: number): void {
-  const stack = adjacentStack(direction)
-  if (stack === null) return
+  const ordinal = adjacentStackOrdinal(direction)
+  const stackId = props.manifest?.stackIds[ordinal] ?? stacks.value[ordinal]?.id
+  if (stackId === undefined) return
+  const stack = stacks.value.find(entry => entry.id === stackId)
+  if (stack === undefined) { emit('requestOrdinal', ordinal); return }
   announcement.value = nodeCopy.crossToStack(stack.title)
   pendingStackFocus.value = true
   emit('selectStack', stack)
@@ -800,17 +816,24 @@ defineExpose({
         v-if="analysis"
         class="review-rail-stacks"
         :analysis="analysis"
+        :manifest="manifest"
+        :page-errors="pageErrors"
+        :page-loading="pageLoading"
         :selected-stack-id="selectedStackId ?? (currentStepId === null ? null : stackForStep(currentStepId)?.id ?? null)"
         :selected-file-id="selectedFileId"
         :folded-section-ids="foldedSectionIds"
         @select-file="selectFile"
         @select="chooseStack"
+        @request-ordinal="emit('requestOrdinal', $event)"
       />
     </aside>
     <section
       ref="canvasRef"
       class="review-canvas"
     >
+      <p v-if="manifest && manifest.stackIds.length > stacks.length && selectedStackId === null" role="status" class="review-constellation-page-status">
+        {{ copy.partialStacks(stacks.length, manifest.stackIds.length) }}
+      </p>
       <div
         v-if="error"
         class="review-constellation-error"
@@ -836,6 +859,11 @@ defineExpose({
           {{ busyLabel }}
         </p>
         <GcSkeleton :lines="4" />
+      </div>
+      <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
+        class="review-constellation-empty" role="status">
+        <p>{{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] ?? copy.pageLoading }}</p>
+        <GcButton v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
       </div>
       <div
         v-else-if="layout.nodes.length === 0"
@@ -1160,6 +1188,7 @@ defineExpose({
   background-size: var(--gc-review-canvas-grid-size) var(--gc-review-canvas-grid-size);
   touch-action: none;
 }
+.review-constellation-page-status { position: absolute; top: var(--gc-size-8); left: var(--gc-size-8); padding: var(--gc-size-6) var(--gc-size-8); background: var(--gc-panel); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .review-canvas-pan {
   position: absolute;
   inset: 0 auto auto 0;

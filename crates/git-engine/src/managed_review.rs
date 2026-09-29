@@ -756,10 +756,10 @@ fn prepare(
     usage_cache::invalidate(&path)?;
     let repo = open_or_init(&directory, &path, request)?;
     let _activity = storage::activity_lease(&directory)?;
-    usage_cache::measure(&path, &directory)?;
+    usage_cache::measure(root, &path, &directory)?;
     if pinned(&repo, request)? {
         pin(&repo, request, control)?;
-        usage_cache::measure(&path, &directory)?;
+        usage_cache::measure(root, &path, &directory)?;
         let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
         let cleanup = cleanup_stage(root, &host, request.key.host(), &stage_name);
         drop(cleanup_lock);
@@ -803,7 +803,7 @@ fn prepare(
         verify_binding(&stage_path, &stage)?;
         install_verified_pack(&staged, &repo, &stage, &directory, request, control)?;
         pin(&repo, request, control)?;
-        usage_cache::measure(&path, &directory)?;
+        usage_cache::measure(root, &path, &directory)?;
         Ok(())
     })();
     drop(staged);
@@ -903,7 +903,7 @@ pub fn with_managed_review_repository_controlled<T>(
     if !current_pair(&repo, request)? {
         return Err(refused(Rejection::MissingCommit));
     }
-    usage_cache::check(&path, &directory)?;
+    usage_cache::check(root, &path, &directory)?;
     control.check()?;
     let result = operation(&path)?;
     control.check()?;
@@ -913,7 +913,7 @@ pub fn with_managed_review_repository_controlled<T>(
         let _repository_lock = Lock::acquire(&directory, control)?;
         verify_binding(&path, &directory)?;
         storage::mark_analysis(&path, &directory)?;
-        usage_cache::measure(&path, &directory)?;
+        usage_cache::measure(root, &path, &directory)?;
     }
     Ok(result)
 }

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use git2::Repository;
+use git2::{ErrorCode, Index, Repository};
 use shared_errors::Error;
 
 use crate::change_token::{COMMON_ENTRIES, WORKTREE_ENTRIES};
@@ -9,7 +9,7 @@ use crate::repository::{git_err, open_repository};
 
 const MAX_DIRECTORIES: usize = 2048;
 const LOCK_SUFFIX: &str = ".lock";
-const TRACKED_STAGE: i32 = 0;
+const INDEX_PATH_SEPARATOR: u8 = b'/';
 const MAX_ENTRIES: usize = 100_000;
 const OPERATION: &str = "repository_watch_paths";
 
@@ -118,8 +118,21 @@ impl WatchedWorktree {
         }
         let mut index = self.repository.index().map_err(|error| git_err(OPERATION, error))?;
         index.read(false).map_err(|error| git_err(OPERATION, error))?;
-        Ok(index.get_path(relative, TRACKED_STAGE).is_some())
+        indexes_at_or_under(&index, relative)
     }
+}
+
+fn indexes_at_or_under(index: &Index, relative: &Path) -> Result<bool, Error> {
+    let prefix = relative.as_os_str().as_encoded_bytes();
+    let start = match index.find_prefix(prefix) {
+        Ok(position) => position,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(false),
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    Ok((start..index.len())
+        .map_while(|position| index.get(position))
+        .take_while(|entry| entry.path.starts_with(prefix))
+        .any(|entry| matches!(entry.path.get(prefix.len()), None | Some(&INDEX_PATH_SEPARATOR))))
 }
 
 pub struct RepositoryWatchRelevance {

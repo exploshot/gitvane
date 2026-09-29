@@ -1096,51 +1096,88 @@ fn remote_aggregate_watch_capacity_binds_before_the_owner_subscription_limit() {
     service.shutdown().unwrap();
 }
 
+fn git_output(path: &Path, args: &[&str]) -> std::process::Output {
+    Command::new("git").arg("-C").arg(path).args(args).output().unwrap()
+}
+
+fn git_lines(path: &Path, args: &[&str]) -> usize {
+    let output = git_output(path, args);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).lines().count()
+}
+
 #[test]
 fn watch_relevance_drops_ignored_and_non_state_git_dir_paths() {
+    const FORCED: [&str; 3] = ["target/tracked/source.rs", "build/x", "conflict.log"];
+
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let scratch = directory.path().canonicalize().unwrap();
+    let root = scratch.join("repo");
+    std::fs::create_dir_all(&root).unwrap();
     git(&root, &["init"]);
-    std::fs::write(root.join(".gitignore"), "*.log\ntarget/\n").unwrap();
-    std::fs::create_dir_all(root.join("target/tracked")).unwrap();
-    std::fs::write(root.join("target/tracked/source.rs"), "tracked\n").unwrap();
-    git(&root, &["add", "-f", "target/tracked/source.rs"]);
+    git(&root, &["config", "user.name", "Watch Test"]);
+    git(&root, &["config", "user.email", "watch@example.test"]);
+    std::fs::write(root.join(".gitignore"), "*.log\ntarget/\nbuild\n").unwrap();
+    for forced in FORCED {
+        let path = root.join(forced);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "base\n").unwrap();
+    }
+    git(&root, &["add", ".gitignore"]);
+    git(&root, &[&["add", "-f"][..], &FORCED[..]].concat());
+    git(&root, &["commit", "-m", "base"]);
+    git(&root, &["checkout", "-b", "side"]);
+    std::fs::write(root.join("conflict.log"), "side\n").unwrap();
+    git(&root, &["commit", "-am", "side"]);
+    git(&root, &["checkout", "-"]);
+    std::fs::write(root.join("conflict.log"), "main\n").unwrap();
+    git(&root, &["commit", "-am", "main"]);
+    assert!(!git_output(&root, &["merge", "side"]).status.success());
+    assert_eq!(git_lines(&root, &["ls-files", "--", "target", "build"]), 2);
+    let unmerged = git_lines(&root, &["ls-files", "-u", "--", "conflict.log"]);
+    assert!(unmerged >= 2);
+    assert_eq!(git_lines(&root, &["ls-files", "-s", "--", "conflict.log"]), unmerged);
+    std::fs::rename(root.join("build"), scratch.join("moved-build")).unwrap();
+    assert!(!root.join("build").exists());
     let git_dir = root.join(".git");
     let relevance = git_engine::repository_watch_relevance(root.to_str().unwrap()).unwrap();
     let relevant = [
         root.join("changed.txt"),
         root.join(".gitignore"),
+        root.join("target"),
+        root.join("target/tracked"),
         root.join("target/tracked/source.rs"),
+        root.join("build"),
+        root.join("conflict.log"),
         git_dir.join("HEAD"),
         git_dir.join("index"),
         git_dir.join("index.lock"),
         git_dir.join("config.lock"),
+        git_dir.join("MERGE_HEAD"),
         git_dir.join("refs/heads/feature"),
         git_dir.join("worktrees/linked/HEAD"),
     ];
     let irrelevant = [
         root.join("gate.log"),
         root.join("target/build/output.o"),
-        root.join("target"),
+        root.join("target/track"),
+        root.join("target/tracked-output"),
         git_dir.join("gate.raw.log"),
         git_dir.join("gate.lock/pid"),
         git_dir.join("FETCH_HEAD"),
     ];
-    assert!(relevant.len() >= 9 && irrelevant.len() >= 6);
-    for path in &relevant {
-        assert!(
-            relevance.affects_repository(std::slice::from_ref(path)).unwrap(),
-            "{} must invalidate",
-            path.display()
-        );
-    }
-    for path in &irrelevant {
-        assert!(
-            !relevance.affects_repository(std::slice::from_ref(path)).unwrap(),
-            "{} must not invalidate",
-            path.display()
-        );
-    }
+    let invalidates = |path: &std::path::PathBuf| {
+        relevance.affects_repository(std::slice::from_ref(path)).unwrap()
+    };
+    let wrongly_dropped: Vec<_> = relevant.iter().filter(|path| !invalidates(path)).collect();
+    let wrongly_kept: Vec<_> = irrelevant.iter().filter(|path| invalidates(path)).collect();
+    let classified_relevant =
+        relevant.iter().chain(&irrelevant).filter(|path| invalidates(path)).count();
+    let classified_irrelevant =
+        relevant.iter().chain(&irrelevant).filter(|path| !invalidates(path)).count();
+    assert!(wrongly_dropped.is_empty(), "must invalidate: {wrongly_dropped:?}");
+    assert!(wrongly_kept.is_empty(), "must not invalidate: {wrongly_kept:?}");
+    assert!(classified_relevant > 0 && classified_irrelevant > 0);
     assert!(relevance.affects_repository(&[]).unwrap());
     assert!(relevance.affects_repository(&[irrelevant[0].clone(), relevant[0].clone()]).unwrap());
 }

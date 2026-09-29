@@ -69,7 +69,7 @@ const submodules: SubmoduleEntry[] = [
     headPin: { kind: 'pinned', oid: FEATURE_SHA }, indexPin: { kind: 'absent' }, presence: { kind: 'missing' },
   },
 ]
-const head: BranchRef = { ...makeBranch(ROOT_BRANCH, HEAD_SHA), isHead: true, ahead: 2, behind: 1 }
+const head: BranchRef = { ...makeBranch(ROOT_BRANCH, HEAD_SHA), isHead: true, upstream: 'origin/main', ahead: 2, behind: 1 }
 const feature = makeBranch(LINKED_BRANCH, FEATURE_SHA)
 const remote = makeBranch('origin/main', HEAD_SHA, 'remoteBranch')
 const tag = makeBranch('v0.1.0', FEATURE_SHA, 'tag')
@@ -271,7 +271,8 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(references.length).toBeGreaterThan(0)
     expect(references).toHaveLength(store.branches.length)
     expect(references[0]!.attributes('data-ref')).toBe(head.fullName)
-    expect(wrapper.get(ui('explorer-pinned-ref')).text()).toContain('↑2')
+    expect(wrapper.get(ui('explorer-pinned-ref')).text()).toContain('2 ahead')
+    expect(wrapper.get(ui('explorer-pinned-ref')).text()).toContain('1 behind')
     await wrapper.get(ui('explorer-filter')).setValue('credential')
     expect(wrapper.findAll(ui('explorer-ref'))).toHaveLength(2)
     await wrapper.get(`${ui('explorer-pinned-ref')} ${ui('explorer-select-ref')}`).trigger('click')
@@ -344,7 +345,8 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(badges.length).toBeGreaterThan(0)
     expect(badges).toHaveLength(worktrees.length * 2)
     const badge = wrapper.get(`${ui('explorer-ref')} [data-worktree-path="${LINKED_PATH}"]`)
-    expect(badge.text()).toBe('2')
+    expect(badge.get('.compact-marker').text()).toBe('2')
+    expect(badge.get('.compact-status').text()).toBe('2 changes')
     expect(badge.attributes('aria-label')).toContain('2 changes')
     expect(wrapper.get(`${ui('explorer-pinned-ref')} ${ui('explorer-worktree-badge')}`).text()).toContain('1 change')
     await badge.trigger('click')

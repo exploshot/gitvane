@@ -97,7 +97,7 @@ describe('useWorkspaceTabDrag', () => {
 
     expect(drag.dragActive.value).toBe(true)
     expect(drag.order.value).toEqual([SECOND, THIRD, FIRST])
-    expect(drag.offsetX.value).toBe(260)
+    expect(drag.offsetX.value).toBe(RECTS[2]!.left - RECTS[0]!.left)
   })
 
   it('resolves the drop as the final reordered index and resets state', () => {

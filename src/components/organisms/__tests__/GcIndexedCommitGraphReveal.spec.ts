@@ -424,7 +424,7 @@ it('retains the revealed old tag across diff-pane resize and anchors later delib
   expect(selectedTop + INDEX_ROW_HEIGHT).toBeLessThanOrEqual(height)
   height = 0
   resize()
-  await nextTick()
+  await vi.advanceTimersByTimeAsync(160)
   expect(logicalScroll(surface.element.scrollTop, count, 560)).toBeCloseTo(anchor)
   height = 231
   resize()

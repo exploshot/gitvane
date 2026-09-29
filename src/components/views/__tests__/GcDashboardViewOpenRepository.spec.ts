@@ -11,11 +11,11 @@ vi.mock('@/types/generated/bindings', async (importOriginal) => {
   return { ...actual, commands: { ...actual.commands, openRepository, canonicalizeRepositoryPath } }
 })
 
-const { default: GcDashboardView } = await import('@/components/views/GcDashboardView.vue')
+const { default: GcTopBar } = await import('@/components/organisms/GcTopBar.vue')
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useShellStore } = await import('@/stores/shell')
 
-const OPEN_BUTTON = '[data-ui="dashboard.openRepository"]'
+const OPEN_BUTTON = '[data-ui="repo-source.open"]'
 
 function ok(data: RepositoryEndpoint | null): Result<RepositoryEndpoint | null, IpcError> {
   return { status: 'ok', data }
@@ -27,7 +27,7 @@ function mountDashboard() {
   const repository = useRepositoryStore(pinia)
   const shell = useShellStore(pinia)
   const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
-  const wrapper = mount(GcDashboardView, { global: { plugins: [pinia] } })
+  const wrapper = mount(GcTopBar, { global: { plugins: [pinia] } })
   return { wrapper, load, shell }
 }
 
@@ -38,7 +38,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks() })
 
-describe('GcDashboardView open repository button', () => {
+describe('Dashboard central Open repository action', () => {
   it('opens the picked repository without treating the click event as an expected path', async () => {
     const path = '/repositories/picked'
     openRepository.mockResolvedValue(ok({ kind: 'local', path }))

@@ -34,7 +34,7 @@ describe('useRepositoryNavigation', () => {
     const workspace = useWorkspaceStore()
     const shell = useShellStore()
     const restored = workspace.openRepositoryTab(SLOW_REPO)
-    shell.repositorySurface = 'history'
+    shell.repositorySurface = 'graph'
     workspace.openRepositoryTab(SECOND_REPO)
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
       repository.$patch({ repoPath: path, loadState: 'loading' })
@@ -47,7 +47,7 @@ describe('useRepositoryNavigation', () => {
     expect(load).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledWith(SLOW_REPO, restored)
     expect(shell.activeView).toBe('repository')
-    expect(shell.repositorySurface).toBe('history')
+    expect(shell.repositorySurface).toBe('graph')
   })
 
   it.each([
@@ -84,7 +84,7 @@ describe('useRepositoryNavigation', () => {
     const workspace = useWorkspaceStore()
     const shell = useShellStore()
     const restored = workspace.openRepositoryTab(SLOW_REPO)
-    shell.repositorySurface = 'history'
+    shell.repositorySurface = 'graph'
     const closing = workspace.openRepositoryTab(SECOND_REPO)
     shell.activeView = 'repository'
     const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
@@ -92,7 +92,7 @@ describe('useRepositoryNavigation', () => {
     expect(useRepositoryNavigation().closeTab(closing)).toBe(restored)
     expect(load).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledWith(SLOW_REPO, restored)
-    expect(shell.repositorySurface).toBe('history')
+    expect(shell.repositorySurface).toBe('graph')
   })
 
   it('does not start hydration when closing an inactive tab', () => {

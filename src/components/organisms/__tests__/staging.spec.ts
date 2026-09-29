@@ -23,9 +23,10 @@ enableAutoUnmount(afterEach)
 beforeEach(() => { vi.resetAllMocks()
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile) })
 
-function setup() {
+function setup(owned = false) {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
+  if (owned) { store.registerTab('owner'); store.activateTab('owner') }
   store.repoPath = '/repo'
   store.loadState = 'ready'
   store.status = { head: 'main', headSha: null, detached: false, entries: [
@@ -120,14 +121,16 @@ describe('NGG-80 staging surfaces', () => {
   })
 
   it('stages all unstaged files and unstages all staged files through file mutations', async () => {
-    const { store, global } = setup()
+    const { store, global } = setup(true)
     const wrapper = mount(GcRepositoryStatusPanel, { global })
     const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
     await wrapper.get('[data-stage-all]').trigger('click')
-    expect(mutate).toHaveBeenCalledWith('unstaged.ts', 'stage')
-    expect(mutate).toHaveBeenCalledWith('new.ts', 'stage')
+    await flushPromises()
+    expect(mutate).toHaveBeenCalledWith('unstaged.ts', 'stage', 'owner')
+    expect(mutate).toHaveBeenCalledWith('new.ts', 'stage', 'owner')
     await wrapper.get('[data-unstage-all]').trigger('click')
-    expect(mutate).toHaveBeenCalledWith('staged.ts', 'unstage')
+    await flushPromises()
+    expect(mutate).toHaveBeenCalledWith('staged.ts', 'unstage', 'owner')
     expect(mutate).toHaveBeenCalledTimes(3)
     expect(wrapper.findAll('[data-staging-verb="stage"]').length).toBeGreaterThan(0)
   })

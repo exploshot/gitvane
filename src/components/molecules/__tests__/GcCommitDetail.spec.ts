@@ -81,7 +81,9 @@ describe('GcCommitFileRow', () => {
     expect(wrapper.attributes('data-selected')).toBe('false')
     expect(wrapper.text()).toContain(STATUS_CODE_LETTERS[diffFile.status])
     expect(wrapper.get(`.${STATUS_CODE_TONES[diffFile.status]}`).text()).toBe(STATUS_CODE_LETTERS[diffFile.status])
-    expect(wrapper.get(`[title="${filePath}"]`).text()).toBe(filePath)
+    expect(wrapper.get(`[title="${filePath}"]`).attributes('title')).toBe(filePath)
+    expect(wrapper.get('[data-file-basename]').text()).toBe(filePath)
+    expect(wrapper.get('.sr-only').text()).toBe(filePath)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.additions(stats.additions))
     expect(wrapper.text()).toContain(REPOSITORY_COPY.deletions(stats.deletions))
 

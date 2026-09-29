@@ -21,7 +21,7 @@ describe('GcRepoCard', () => {
     const wrapper = mount(GcRepoCard, {
       props: { path: '/qa/' + LONG_NAME, name: LONG_NAME, openedAt: 'Sep 26', openedAtIso: new Date(0).toISOString(), active: true },
     })
-    const badge = wrapper.findAll('span').find((span) => span.text() === 'Current workspace')
+    const badge = wrapper.findAll('span').find((span) => span.text() === 'Current')
     expect(badge?.classes()).toContain('shrink-0')
   })
 })

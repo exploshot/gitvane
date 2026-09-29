@@ -34,12 +34,12 @@ const store = useRepositoryStore()
 const historyPurge = useHistoryPurgeStore()
 const { loadState, error, repoPath, status, stagingPending, stagingError, stagingBatch } = storeToRefs(store)
 const { valid, rows, clean } = useWorkingTreeRows()
-const { query, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
-watch(() => props.query, value => { if (value !== undefined) query.value = value }, { immediate: true })
-watch(query, value => emit('update:query', value))
+const { query: fileQuery, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
+watch(() => props.query, value => { if (value !== undefined) fileQuery.value = value }, { immediate: true })
+watch(fileQuery, value => emit('update:query', value))
 watch(() => [store.activeTabId, store.repoPath], (current, previous) => {
   if (previous && current.every((value, index) => value === previous[index])) return
-  query.value = '' })
+  fileQuery.value = '' })
 const listRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = useScrollbarWidth(listRef)
 const knownClean = computed(() => loadState.value === 'ready' && valid.value && clean.value && stagingError.value === null && !stagingBatch.value.pending)
@@ -130,8 +130,8 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
       </div>
       <p v-if="workdirFileError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <template v-if="loadState === 'ready' && valid">
-      <GcFileSearch v-if="!knownClean" v-model="query" :matched="filtered.length" :total="rows.length" />
-      <p v-if="!clean && query.trim() && !filtered.length" class="p-gc-12 text-gc-12 text-tx3">{{ FILE_SEARCH_COPY.empty }}</p>
+      <GcFileSearch v-if="!knownClean" v-model="fileQuery" :matched="filtered.length" :total="rows.length" />
+      <p v-if="!clean && fileQuery.trim() && !filtered.length" class="p-gc-12 text-gc-12 text-tx3">{{ FILE_SEARCH_COPY.empty }}</p>
       <GcWorkingTreeHeader v-if="!knownClean" :style="{ marginRight: `${scrollbarWidth}px` }" />
       <div v-if="knownClean" data-ui="working-tree-notice" role="status" class="flex items-center gap-gc-8 px-gc-14 py-gc-12 text-gc-12 text-tx2">
         <GcIcon name="check" size="row" class="text-green" aria-hidden="true" />
@@ -142,8 +142,8 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
           <li class="border-b border-bd bg-panel">
             <div class="flex h-gc-32 items-center gap-gc-8 px-gc-8 text-gc-11 text-tx2">
               <span>{{ REPOSITORY_STATUS_COPY.groups[group] }} {{ rowsForGroup(group).length }}</span>
-              <GcButton v-if="group === 'unstaged'" size="row" :disabled="bulkPending || stageableRows().length === 0" data-stage-all @click="mutateAll('stage')">{{ query.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</GcButton>
-              <GcButton v-if="group === 'staged'" size="row" :disabled="bulkPending || unstageableRows().length === 0" data-unstage-all @click="mutateAll('unstage')">{{ query.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</GcButton>
+              <GcButton v-if="group === 'unstaged'" size="row" :disabled="bulkPending || stageableRows().length === 0" data-stage-all @click="mutateAll('stage')">{{ fileQuery.trim() ? STAGING_COPY.stageFiltered : STAGING_COPY.stageAll }}</GcButton>
+              <GcButton v-if="group === 'staged'" size="row" :disabled="bulkPending || unstageableRows().length === 0" data-unstage-all @click="mutateAll('unstage')">{{ fileQuery.trim() ? STAGING_COPY.unstageFiltered : STAGING_COPY.unstageAll }}</GcButton>
             </div>
           </li>
           <GcContextMenu

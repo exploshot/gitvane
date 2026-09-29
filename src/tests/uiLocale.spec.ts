@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { UI_LOCALE } from '@/constants/locale'
-import { DATE_FORMAT, OPENED_DATE_FORMAT, RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+import { OPENED_DATE_FORMAT, RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+
+import { DASHBOARD_CHECKED_TIME_FORMAT } from '@/constants/dashboard'
 
 const GERMAN_HOST_LOCALE = 'de-DE'
 const DAYS_AGO = 21
@@ -33,10 +35,9 @@ describe('English UI formatting on a German host', () => {
     useRecentRepositories(pinia).recordRepository('/qa/gitvane', date.getTime())
     await wrapper.vm.$nextTick()
 
-    expect(dateFormat).toHaveBeenCalledWith(UI_LOCALE, DATE_FORMAT)
+    expect(dateFormat).toHaveBeenCalledWith(UI_LOCALE, DASHBOARD_CHECKED_TIME_FORMAT)
     expect(dateFormat).toHaveBeenCalledWith(UI_LOCALE, OPENED_DATE_FORMAT)
-    expect(wrapper.get('h1 + p').text()).toContain('Saturday, September 26')
-    expect(wrapper.get('time').text()).toBe('Sep 26')
+    expect(wrapper.get('time').text()).toBe('Last opened Sep 26')
     wrapper.unmount()
   })
 

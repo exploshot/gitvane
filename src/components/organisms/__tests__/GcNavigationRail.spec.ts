@@ -186,7 +186,7 @@ describe('GcNavigationRail', () => {
         expect(pullRequests.find('.provider-content').exists()).toBe(true)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       } else if (destination.view !== 'agents') {
-        expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(1)
+        expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(destination.view === 'home' ? 0 : 1)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       }
       const inactiveViews = Object.entries(views).filter(([name]) => name !== destination.view)
@@ -287,7 +287,7 @@ describe('navigation rail top inset', () => {
     expect(overriddenOther).not.toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
   })
 
-  it('clears the traffic light group inside the rail column that the shell renders', () => {
+  it('keeps the traffic lights in the titlebar above the rail content', () => {
     const macos = MACOS_PLATFORM_TOKENS[0]
     if (macos === undefined) throw new Error('Missing macOS platform token')
     const topInsetPx = tokenPixels(classToken(railTopInsetClasses(macos), TOP_INSET_CLASS_PREFIX))
@@ -300,6 +300,9 @@ describe('navigation rail top inset', () => {
     expect(topInsetPx).toBeGreaterThan(0)
     expect(railWidthPx).toBeGreaterThan(0)
     expect(position.x + groupWidthPx).toBeLessThanOrEqual(railWidthPx)
-    expect(position.y + TRAFFIC_LIGHT_BUTTON_SIZE_PX).toBeLessThanOrEqual(topInsetPx)
+    const titlebarToken = /--gc-shell-topbar-height:\s*var\(--gc-size-(\d+)\)/.exec(readRepositoryFile(TOKENS_PATH))?.[1]
+    if (titlebarToken === undefined) throw new Error('Missing titlebar height token')
+    expect(position.y + TRAFFIC_LIGHT_BUTTON_SIZE_PX).toBeLessThanOrEqual(tokenPixels(titlebarToken))
+    expect(position.y + TRAFFIC_LIGHT_BUTTON_SIZE_PX).toBeLessThan(tokenPixels(titlebarToken) + topInsetPx)
   })
 })

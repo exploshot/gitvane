@@ -141,7 +141,7 @@ describe('useReviewCanvasViewport', () => {
     expect(viewport.offset.value.y).toBeCloseTo((800 - 2000 * expectedZoom) / 2)
   })
 
-  it('scrolls an in-card diff to its end before the canvas begins panning', () => {
+  it('contains wheel input at the end of an in-card diff and pans only from the canvas background', () => {
     const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
     const element = makeCanvasElement()
     viewport.attach(element)
@@ -151,7 +151,10 @@ describe('useReviewCanvasViewport', () => {
     Object.defineProperty(diff, 'scrollTop', { value: 0, writable: true })
     Object.defineProperty(diff, 'scrollHeight', { value: 400, writable: true })
     Object.defineProperty(diff, 'clientHeight', { value: 200, writable: true })
-    element.appendChild(diff)
+    const card = document.createElement('div')
+    card.dataset.reviewCanvasNode = 'fixture'
+    card.appendChild(diff)
+    element.appendChild(card)
     const before = { ...viewport.offset.value }
 
     const midScroll = wheelEvent({ deltaY: 40 })
@@ -162,8 +165,12 @@ describe('useReviewCanvasViewport', () => {
     Object.defineProperty(diff, 'scrollTop', { value: 200, writable: true })
     const atScrollEnd = wheelEvent({ deltaY: 40 })
     diff.dispatchEvent(atScrollEnd)
-    expect(viewport.offset.value.y).not.toBe(before.y)
+    expect(viewport.offset.value).toEqual(before)
     expect(atScrollEnd.defaultPrevented).toBe(true)
+    const background = wheelEvent({ deltaY: 40 })
+    element.dispatchEvent(background)
+    expect(viewport.offset.value.y).toBe(before.y - 40)
+    expect(background.defaultPrevented).toBe(true)
   })
 
   it('starts a pan only from canvas background or card chrome, never from diff text or interactive controls', () => {

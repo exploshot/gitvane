@@ -99,6 +99,43 @@ describe('repository diff read admission', () => {
     expect(store.diffLoadState).toBe('ready')
   })
 
+  it('publishes every active hydration while refresh requests continue arriving across successive cycles', async () => {
+    const store = ready()
+    const cycles = Array.from({ length: 3 }, (_, index) => ({
+      pending: deferred<Result<DiffFile, IpcError>>(),
+      file: { ...files[0]!, hunks: files[0]!.hunks.map(hunk => ({ ...hunk, header: `${hunk.header} refresh-${index}` })) },
+    }))
+    const publications: DiffFile[][] = []
+    commands.listDiffFiles.mockImplementation(async () => {
+      publications.push([...store.diffFiles])
+      return { status: 'ok', data: summaries(files) }
+    })
+    for (const cycle of cycles) commands.getDiffFile.mockReturnValueOnce(cycle.pending.promise)
+    const requests = [store.loadDiff(true)]
+    expect(cycles).toHaveLength(3)
+    for (const [index, cycle] of cycles.entries()) {
+      await flushPromises()
+      expect(commands.getDiffFile).toHaveBeenCalledTimes(index + 1)
+      expect(store.diffLoadState).toBe('loading')
+      const generation = store.diffGeneration
+      const fileGeneration = store.diffFileGeneration
+      if (index < cycles.length - 1) requests.push(store.loadDiff(true), store.loadDiff(true))
+      expect(store.diffGeneration).toBe(generation)
+      expect(store.diffFileGeneration).toBe(fileGeneration)
+      cycle.pending.resolve({ status: 'ok', data: cycle.file })
+      await flushPromises()
+      expect(store.diffFiles).toEqual([cycle.file])
+    }
+    await Promise.all(requests)
+    expect(requests).toHaveLength(5)
+    expect(publications).toEqual([[], [cycles[0]!.file], [cycles[1]!.file]])
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(3)
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(3)
+    expect(store.diffFiles).toEqual([cycles[2]!.file])
+    expect(store.diffLoadState).toBe('ready')
+    expect(store.diffError).toBeNull()
+  })
+
   it('skips pending file and refresh work after resetting the comparison', async () => {
     const store = ready()
     const first = deferred<Result<DiffFile, IpcError>>()
@@ -152,6 +189,37 @@ describe('repository diff read admission', () => {
     expect(store.diffFiles).toEqual([files[2]!])
   })
 
+  it('never publishes old results across repeated same-repository tab closures while native reads remain active', async () => {
+    const store = ready()
+    const oldReads = Array.from({ length: 3 }, () => deferred<Result<DiffFile, IpcError>>())
+    const requests: Promise<void>[] = []
+    const owners = new Set<symbol>()
+    for (const pending of oldReads) {
+      owners.add(store.diffReadOwner.working)
+      commands.getDiffFile.mockReturnValueOnce(pending.promise)
+      requests.push(store.selectDiffPath(paths[0]!), store.selectDiffPath(paths[1]!))
+      store.discardTab('owner')
+      ready()
+    }
+    owners.add(store.diffReadOwner.working)
+    expect(oldReads).toHaveLength(3)
+    expect(owners.size).toBe(4)
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(3)
+    await store.selectDiffPath(paths[2]!)
+    expect(store.diffFiles).toEqual([files[2]!])
+    for (const pending of [...oldReads].reverse()) {
+      pending.resolve({ status: 'ok', data: files[0]! })
+      await flushPromises()
+      expect(store.diffFiles).toEqual([files[2]!])
+      expect(store.workingDiffPath).toBe(paths[2])
+      expect(store.diffLoadState).toBe('ready')
+    }
+    await Promise.all(requests)
+    expect(requests).toHaveLength(6)
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(4)
+    expect(store.diffError).toBeNull()
+  })
+
   it('keeps history, working reads and other tabs independently usable', async () => {
     const store = ready()
     const first = deferred<Result<DiffFile, IpcError>>()
@@ -198,7 +266,8 @@ describe('repository diff read admission', () => {
     first.resolve({ status: 'ok', data: summaries(files) })
     await Promise.all([refresh, selected])
     await flushPromises()
-    expect(commands.getDiffFile).toHaveBeenCalledExactlyOnceWith('/repo', { kind: 'workdirToIndex' }, paths[2])
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(1)
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'workdirToIndex' }, paths[2])
     expect(store.diffFiles).toEqual([files[2]!])
     expect(store.diffLoadState).toBe('ready')
   })

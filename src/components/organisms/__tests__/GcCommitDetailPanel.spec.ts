@@ -89,14 +89,15 @@ describe('GcCommitDetailPanel', () => {
     expect(wrapper.emitted('navigate')).toEqual([...parents.map(sha => [sha]), [childCommit.sha]])
   })
 
-  it('names a root commit as parentless and explains a missing body', async () => {
+  it('names a root commit as parentless and explains its comparison without an empty-body placeholder', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ commitGraph: [rootCommit], selectedSha: rootCommit.sha })
     await nextTick()
 
     expect(wrapper.get('[data-parent-sha]').text()).toBe(REPOSITORY_COPY.rootCommit)
     expect(wrapper.get('[data-parent-sha]').find('button').exists()).toBe(false)
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.noBody)
+    expect(wrapper.text()).toContain(REPOSITORY_COPY.rootCommitDiff)
+    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.noBody)
   })
 
   it('counts root additions with the empty-tree target and labels the comparison', async () => {

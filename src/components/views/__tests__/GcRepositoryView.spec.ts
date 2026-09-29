@@ -4,7 +4,7 @@ import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiff
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 
 import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
@@ -30,6 +30,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { DIFF_COPY } from '@/constants/diff'
+import { INDEX_COPY } from '@/constants/indexedHistory'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COPY } from '@/constants/copy'
@@ -49,6 +50,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { c
 
 const { useRepositoryStore } = await import('@/stores/repository')
 
+afterEach(async () => { await flushPromises() })
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
@@ -185,7 +187,8 @@ describe('GcRepositoryView', () => {
     await flushPromises()
 
     expect(wrapper.findComponent(GcIndexedCommitGraph).exists()).toBe(true)
-    expect(toasts.items.find(toast => toast.key === key)?.message).toBe(refusal.message)
+    expect(toasts.items.find(toast => toast.key === key)?.message).toBe(INDEX_COPY.historyLoadFailed)
+    expect(toasts.items.find(toast => toast.key === key)?.details).toBe(refusal.message)
 
     store.$patch({ loadState: 'error', error: refusal })
     await flushPromises()
@@ -278,7 +281,7 @@ describe('GcRepositoryView', () => {
 
   it('routes a visible historical diff retry through the selected commit action', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit], selectedSha: childCommit.sha,
+    store.$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha,
       commitDiffLoadState: 'error', commitDiffError: { code: 'git', message: 'History unavailable' } })
     const retry = vi.spyOn(store, 'retryCommitDiff').mockResolvedValue()
     await nextTick()
@@ -709,7 +712,7 @@ describe('GcRepositoryView', () => {
   it('returns keyboard focus to pane toggles when their content is collapsed', async () => {
     const { wrapper, store } = mountView(true)
     store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: childCommit.sha,
-      commitGraph: [childCommit], commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
     await flushPromises()
     const explorerInput = wrapper.get<HTMLInputElement>('.explorer-column input')
     explorerInput.element.focus()
@@ -718,7 +721,7 @@ describe('GcRepositoryView', () => {
     await nextTick()
     await nextTick()
     expect(document.activeElement).toBe(wrapper.get('[data-ui="explorer-toggle-collapse"]').element)
-    const inspectorInput = wrapper.get<HTMLInputElement>('.repo-inspector [data-file-search]')
+    const inspectorInput = wrapper.get<HTMLButtonElement>('.repo-inspector [data-commit-file-row]')
     inspectorInput.element.focus()
     expect(document.activeElement).toBe(inspectorInput.element)
     await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
@@ -727,9 +730,9 @@ describe('GcRepositoryView', () => {
   })
 
   it('restores requested pane widths and collapse choices after expanded diff', async () => {
-    const { wrapper, store } = mountView()
+    const { wrapper, store } = mountView(true)
     store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: childCommit.sha,
-      commitGraph: [childCommit], commitDiffFileSummaries: summaries([diffFile]),
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, commitDiffFileSummaries: summaries([diffFile]),
       commitDiffFiles: [diffFile], selectedPath: diffFile.newPath, commitDiffLoadState: 'ready' })
     await flushPromises()
     const paneHandles = () => wrapper.findAllComponents(GcResizeHandle)
@@ -742,12 +745,14 @@ describe('GcRepositoryView', () => {
     await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
     wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
     await nextTick()
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('focused')).toBe(true)
     expect(wrapper.get('.explorer-column').isVisible()).toBe(false)
     expect(wrapper.get('.repo-inspector').isVisible()).toBe(false)
     expect(paneHandles()).toHaveLength(0)
     wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
     await nextTick()
     expect(wrapper.get('.explorer-column').isVisible()).toBe(true)
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('focused')).toBe(false)
     expect(wrapper.get('.explorer-column').attributes('style')).toContain('280px')
     expect(wrapper.get('.repo-inspector').isVisible()).toBe(true)
     expect(wrapper.get('[data-ui="repo.inspector.toggle"]').attributes('aria-expanded')).toBe('false')
@@ -759,7 +764,7 @@ describe('GcRepositoryView', () => {
   it('returns focus to the selected historical file when closing its expanded diff', async () => {
     const { wrapper, store } = mountView(true)
     store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: childCommit.sha,
-      commitGraph: [childCommit], commitDiffFileSummaries: summaries([diffFile]),
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, commitDiffFileSummaries: summaries([diffFile]),
       commitDiffFiles: [diffFile], selectedPath: diffFile.newPath, commitDiffLoadState: 'ready' })
     await flushPromises()
     wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
@@ -887,12 +892,23 @@ it('retains a locate request when refresh removes the selected commit from the l
   expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.sha })
 })
 
+const STUB_DIFF_VIEWPORT_HEIGHT = 200
 const retainedFile = { ...diffFile, oldPath: 'retained.ts', newPath: 'retained.ts' }
 const tabViewStubs = {
   GcWorkspaceSidebar: { props: ['query', 'collapsed'], emits: ['update:query', 'toggleCollapsed', 'inspectWorktree'], template: '<aside />' },
   GcCommitGraphPanel: { props: ['query', 'revealTarget', 'selectedWorktree'], template: '<div data-ui="history-scroll" />' },
-  GcRepositoryDiffPanel: { props: ['file', 'path', 'focused', 'error'], emits: ['close', 'focus'], template: '<section data-ui="repo.diff"><div class="diff-viewport" /></section>' },
+  GcRepositoryDiffPanel: defineComponent({
+    props: ['file', 'path', 'focused', 'error'], emits: ['close', 'focus'],
+    template: '<section data-ui="repo.diff"><div class="diff-viewport" /></section>',
+    mounted() {
+      const viewport = (this.$el as HTMLElement).querySelector('.diff-viewport')
+      if (viewport === null) throw new Error('Missing stub diff viewport')
+      Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: STUB_DIFF_VIEWPORT_HEIGHT })
+    },
+  }),
   GcCommitDetailPanel: true,
+  GcRepositoryStatusPanel: true,
+  GcWorkingChangesLists: true,
 }
 
 async function tabbedView() {
@@ -994,7 +1010,7 @@ describe('repository view tab round trips', () => {
     }
   })
 
-  it('silently drops saved inspection and reveal for a pruned worktree', async () => {
+  it('drops saved inspection and reveal for a pruned worktree and names the missing selection', async () => {
     const pinia = createPinia()
     useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
     const store = useRepositoryStore(pinia)
@@ -1014,7 +1030,7 @@ describe('repository view tab round trips', () => {
     expect(commands.getWorktreeState).not.toHaveBeenCalledWith('/repo-a', '/pruned')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo-a')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
-    expect(toasts.items.some(toast => toast.message === VIEW_STATE_COPY.missing)).toBe(false)
+    expect(toasts.items.map(toast => toast.message)).toEqual([VIEW_STATE_COPY.worktreeUnavailable('/pruned')])
   })
 
   it.each(['failed listing', 'errored row'])('retains a saved reveal and warns after a %s', async failure => {
@@ -1036,7 +1052,7 @@ describe('repository view tab round trips', () => {
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual(saved.graphReveal)
-    expect(toasts.items.some(toast => toast.message === VIEW_STATE_COPY.missing)).toBe(true)
+    expect(toasts.items.map(toast => toast.message)).toEqual([VIEW_STATE_COPY.worktreeUnavailable('/linked')])
   })
 
   it('warns when inspection fails for a listed worktree', async () => {
@@ -1059,7 +1075,7 @@ describe('repository view tab round trips', () => {
     mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
-    expect(toasts.items.some(toast => toast.message === VIEW_STATE_COPY.missing)).toBe(true)
+    expect(toasts.items.map(toast => toast.message)).toEqual([VIEW_STATE_COPY.comparisonUnavailable])
   })
 
   it('uses the same worktree listing through an asynchronous inspection restore', async () => {
@@ -1229,7 +1245,9 @@ describe('repository view tab round trips', () => {
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
-    expect(toasts.items.some(item => item.message === VIEW_STATE_COPY.missing)).toBe(true)
+    expect(toasts.items.map(item => item.message)).toEqual([dropsSelection
+      ? `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`
+      : VIEW_STATE_COPY.comparisonUnavailable])
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe(dropsSelection ? '/repo-a' : '/linked')
     if (dropsSelection) expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
     else {
@@ -1303,12 +1321,11 @@ it.each(['commit', 'working'] as const)('keeps the %s diff shell mounted through
   expect(panel.findComponent({ name: 'GcVirtualDiff' }).exists()).toBe(false)
   const thirdRequest = select(third.newPath)
   await nextTick()
+  expect(commands.getDiffFile.mock.calls.filter(call => call[2] === third.newPath)).toHaveLength(0)
+  expect(commands.getDiffFile.mock.calls.filter(call => call[2] === second.newPath)).toHaveLength(1)
   thirdLoad.resolve({ status: 'ok', data: third })
-  await thirdRequest
-  await flushPromises()
-  expect(panel.props('file')).toEqual(third)
   secondLoad.resolve({ status: 'ok', data: second })
-  await secondRequest
+  await Promise.all([secondRequest, thirdRequest])
   await flushPromises()
   expect(panel.props('path')).toBe(third.newPath)
   expect(panel.props('file')).toEqual(third)

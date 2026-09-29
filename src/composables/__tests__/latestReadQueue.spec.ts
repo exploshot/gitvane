@@ -53,7 +53,8 @@ describe('latest read admission', () => {
     first.resolve('A')
     await active
     expect(await last).toEqual({ status: 'completed', value: 'A' })
-    expect(read).toHaveBeenCalledExactlyOnceWith('A')
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledWith('A')
   })
 
   it('checks queued ownership immediately before dispatch after reset or disposal', async () => {

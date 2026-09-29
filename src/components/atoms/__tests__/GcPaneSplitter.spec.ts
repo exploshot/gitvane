@@ -1,6 +1,8 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
+import { pointerEvent } from '@/tests/support/pointerEvents'
+
 import GcPaneSplitter from '@/components/atoms/GcPaneSplitter.vue'
 import { REVIEW_DETAIL_PANE_SPLITTER_SHIFT_STEP_PX, REVIEW_DETAIL_PANE_SPLITTER_STEP_PX } from '@/constants/reviewDetailPane'
 
@@ -41,12 +43,12 @@ describe('GcPaneSplitter', () => {
     const element = separator.element as HTMLElement
     element.setPointerCapture = () => undefined
 
-    await separator.trigger('pointerdown', { pointerId: 1, button: 0, clientX: 1000 })
-    await separator.trigger('pointermove', { pointerId: 1, clientX: 900 })
-    await separator.trigger('pointermove', { pointerId: 1, clientX: 700 })
-    await separator.trigger('pointermove', { pointerId: 1, clientX: 1100 })
-    await separator.trigger('pointerup', { pointerId: 1 })
-    await separator.trigger('pointermove', { pointerId: 1, clientX: 0 })
+    element.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, clientY: 0, button: 0, clientX: 1000 }))
+    element.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, clientY: 0, clientX: 900 }))
+    element.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, clientY: 0, clientX: 700 }))
+    element.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, clientY: 0, clientX: 1100 }))
+    element.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, clientX: 1100, clientY: 0 }))
+    element.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, clientY: 0, clientX: 0 }))
 
     expect(wrapper.emitted('update:width')).toEqual([[580], [780], [380]])
   })

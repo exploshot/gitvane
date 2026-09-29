@@ -1,21 +1,29 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
-import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
+import { RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { StatusEntry } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
+beforeEach(() => localStorage.removeItem(RECENT_REPOSITORIES_KEY))
 
-function attention(entries: StatusEntry[] = []) {
+function attention(entries: StatusEntry[] = [], path = '/repo') {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
-  repository.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: null, detached: false, entries } })
+  useWorkspaceStore(pinia).openRepositoryTab(path)
+  useRecentRepositories(pinia).recordRepository(path, 1)
+  repository.$patch({ repoPath: path, loadState: 'ready', status: { head: 'main', headSha: null, detached: false, entries } })
   const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
-  return { wrapper, repository, shell: useShellStore(pinia) }
+  return { wrapper, repository, shell: useShellStore(pinia), dashboard: useDashboardRepositoriesStore(pinia) }
 }
 
 const changed: StatusEntry = { path: 'file.rs', origPath: null, indexStatus: 'modified', worktreeStatus: 'modified' }
@@ -32,6 +40,7 @@ describe('Dashboard attention', () => {
     expect(item.attributes('type')).toBe('button')
     expect(item.text().length).toBeGreaterThan(0)
     await item.trigger('click')
+    await flushPromises()
     expect(shell.activeView).toBe('repository')
     expect(shell.repositorySurface).toBe('graph')
     expect(repository.selectedSha).toBeNull()
@@ -40,8 +49,9 @@ describe('Dashboard attention', () => {
   it('prioritizes conflicts and routes directly to conflict resolution', async () => {
     const { wrapper, shell } = attention([changed, conflict])
     expect(wrapper.findAll('li')).toHaveLength(2)
-    expect(wrapper.findAll('button')[0]!.text()).toContain(WORKSPACE_COPY.conflicts(1))
+    expect(wrapper.findAll('li')[0]!.text()).toContain(WORKSPACE_COPY.conflicts(1))
     await wrapper.findAll('button')[0]!.trigger('click')
+    await flushPromises()
     expect(shell.activeView).toBe('repository')
     expect(shell.repositorySurface).toBe('conflicts')
   })
@@ -50,33 +60,33 @@ describe('Dashboard attention', () => {
     const { wrapper, repository } = attention()
     repository.status = null
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain(WORKSPACE_COPY.unavailable)
-    expect(wrapper.text()).not.toContain(WORKSPACE_COPY.clear)
+    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.unavailable)
+    expect(wrapper.text()).not.toContain(DASHBOARD_POLISH_COPY.caughtUp)
     repository.status = { head: 'main', headSha: null, detached: false, entries: [null] as unknown as StatusEntry[] }
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain(WORKSPACE_COPY.unavailable)
+    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.unavailable)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
   it('shows a failed refresh instead of presenting a stale snapshot as clean', async () => {
-    const { wrapper, repository } = attention()
+    const { wrapper, repository, dashboard } = attention()
     repository.stagingError = { code: 'ipc', message: 'Status refresh failed' }
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[role="alert"]').text()).toBe('Status refresh failed')
-    expect(wrapper.text()).not.toContain(WORKSPACE_COPY.clear)
+    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.incomplete(1))
+    expect(dashboard.statusIssues).toHaveLength(1)
+    expect(dashboard.statusIssues[0]!.detail).toBe('Status refresh failed')
+    expect(wrapper.text()).not.toContain(DASHBOARD_POLISH_COPY.caughtUp)
   })
 
   it('uses loaded clean status without inventing cross-repository or provider state', () => {
     const { wrapper } = attention()
-    expect(wrapper.text()).toContain(WORKSPACE_COPY.clear)
-    expect(wrapper.text()).toContain(WORKSPACE_COPY.scope)
+    expect(wrapper.text()).toContain(DASHBOARD_POLISH_COPY.caughtUp)
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
   it('escapes bidi controls in the active repository name and path tooltip', async () => {
-    const { wrapper, repository } = attention()
     const path = '/qa/\u202eevil'
-    repository.repoPath = path
+    const { wrapper, repository } = attention([changed], path)
     await wrapper.vm.$nextTick()
 
     const heading = wrapper.get('p[title]')
@@ -87,17 +97,19 @@ describe('Dashboard attention', () => {
     expect(repository.repoPath).toBe(path)
   })
 
-  it('hides previous attention while loading or after a repository error', async () => {
+  it('retains last-known attention with checking and stale status instead of claiming fresh results', async () => {
     const { wrapper, repository } = attention([conflict])
     expect(wrapper.findAll('li')).toHaveLength(1)
     repository.loadState = 'loading'
     await wrapper.vm.$nextTick()
-    expect(wrapper.findAll('li')).toHaveLength(0)
-    expect(wrapper.text()).toContain(WORKSPACE_COPY.loading)
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.checking)
+    expect(wrapper.text()).toContain(WORKSPACE_COPY.snapshot)
     repository.$patch({ loadState: 'error', error: { code: 'repo', message: 'Disk unavailable' } })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[role="alert"]').text()).toContain('Disk unavailable')
-    expect(wrapper.findAll('li')).toHaveLength(0)
+    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.incomplete(1))
+    expect(wrapper.text()).toContain(WORKSPACE_COPY.snapshot)
+    expect(wrapper.findAll('li')).toHaveLength(1)
   })
 
   it('makes a detached HEAD inspectable without changing the selected commit', async () => {
@@ -108,6 +120,7 @@ describe('Dashboard attention', () => {
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.text()).toContain(WORKSPACE_COPY.detached)
     await wrapper.get('button').trigger('click')
+    await flushPromises()
     expect(shell.repositorySurface).toBe('graph')
     expect(shell.activeView).toBe('repository')
     expect(repository.selectedSha).toBe('detached-commit')

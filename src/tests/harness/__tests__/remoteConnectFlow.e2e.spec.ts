@@ -84,7 +84,7 @@ vi.mock('@/types/generated/bindings', () => ({
   PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 },
 }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
-vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: windowEvents.listen }) }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: windowEvents.listen, onFocusChanged: vi.fn().mockResolvedValue(() => undefined) }) }))
 
 const { commands } = await import('@/types/generated/bindings')
 const { REMOTE_EVENT_NAME } = await import('@/composables/remoteRepositoryEvents')

@@ -36,7 +36,10 @@ function installObservers() {
     deliver(index: number, element: HTMLElement, height: number): void {
       const observer = instances[index]
       expect(observer).toBeDefined()
-      observer!.callback([{ target: element, contentRect: { height } } as ResizeObserverEntry], observer as unknown as ResizeObserver)
+      const contentRect = new DOMRect(0, 0, element.clientWidth, height)
+      const size = { inlineSize: contentRect.width, blockSize: height }
+      const entry: ResizeObserverEntry = { target: element, contentRect, borderBoxSize: [size], contentBoxSize: [size], devicePixelContentBoxSize: [size] }
+      observer!.callback([entry], observer as unknown as ResizeObserver)
     },
     async flush(): Promise<void> {
       const callbacks = [...frames.values()]
@@ -56,22 +59,21 @@ function dimensions(element: HTMLElement, scrollbar: number, height: number): vo
 }
 
 function mountHarness(kind: typeof KINDS[number]) {
-  let target: Ref<HTMLElement | null> = ref(null)
-  let value: Ref<number> | ComputedRef<number> = ref(0)
+  const readings: { target: Ref<HTMLElement | null>; value: Ref<number> | ComputedRef<number> } = { target: ref(null), value: ref(0) }
   const resize = vi.fn()
   const items = Array.from({ length: POPULATION }, (_, index) => index)
   const wrapper = mount(defineComponent({
     setup() {
-      if (kind === 'scrollbar') value = useScrollbarWidth(target, resize)
+      if (kind === 'scrollbar') readings.value = useScrollbarWidth(readings.target, resize)
       else {
         const virtualizer = useFixedRowVirtualizer(computed(() => items), ROW_HEIGHT, OVERSCAN)
-        target = virtualizer.containerRef
-        value = computed(() => virtualizer.visibleItems.value.length)
+        readings.target = virtualizer.containerRef
+        readings.value = computed(() => virtualizer.visibleItems.value.length)
       }
-      return () => h('output', value.value)
+      return () => h('output', readings.value.value)
     },
   }))
-  return { wrapper, target, resize, population: items.length, read: () => value.value }
+  return { wrapper, target: readings.target, resize, population: items.length, read: () => readings.value.value }
 }
 
 describe.each(KINDS)('%s resize delivery', kind => {

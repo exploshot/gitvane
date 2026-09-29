@@ -14,7 +14,7 @@ describe('GcCommitFileRow', () => {
     expect(wrapper.get('[data-file-basename]').text()).toBe('row.vue')
     expect(wrapper.get('[data-file-directory]').text()).toBe('src/components/molecules/')
     expect(wrapper.get('.sr-only').text()).toBe(path)
-    expect(wrapper.get(`[title="${path}"]`).exists()).toBe(true)
+    expect(wrapper.get(`[title="${path}"]`).attributes('title')).toBe(path)
     await wrapper.setProps({ selected: false })
     expect(wrapper.get('button').attributes('aria-current')).toBeUndefined()
   })

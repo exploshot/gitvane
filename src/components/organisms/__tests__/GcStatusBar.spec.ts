@@ -25,6 +25,7 @@ describe('GcStatusBar', () => {
   it('renders repository state and encoding without an agent counter', async () => {
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
+    useShellStore(pinia).activeView = 'repository'
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
 
     expect(wrapper.get('.truncate').text()).toBe(SHELL_COPY.noRepository)

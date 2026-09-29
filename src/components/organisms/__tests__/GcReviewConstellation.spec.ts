@@ -1166,7 +1166,7 @@ describe('constellation QA regressions', () => {
     await nextTick()
     const assertReadableTiles = () => {
       const stage = wrapper.get('.review-canvas-stage').element as HTMLElement
-      const zoom = Number(stage.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+      const zoom = Number(stage.style.zoom)
       expect(zoom).toBeGreaterThan(0)
       const tiles = wrapper.findAll('.review-canvas-tile')
       expect(tiles.length).toBeGreaterThan(0)
@@ -1199,8 +1199,8 @@ describe('constellation QA regressions', () => {
     const readableZoom = 0.4
     const maxZoomSteps = 30
     for (let step = 0; step < maxZoomSteps; step += 1) {
-      const transform = (wrapper.get('.review-canvas-stage').element as HTMLElement).style.transform
-      if (Number(transform.match(/scale\(([^)]+)\)/)?.[1]) >= readableZoom) break
+      const zoom = Number((wrapper.get('.review-canvas-stage').element as HTMLElement).style.zoom)
+      if (zoom >= readableZoom) break
       api(wrapper).zoomIn()
       await nextTick()
     }

@@ -14,7 +14,7 @@ import {
 import type { ReviewCanvasNodeInput } from '@/composables/useReviewConstellationLayout'
 import { computeReviewDensity } from '@/composables/useReviewDensity'
 import { REVIEW_CANVAS_ARROW_GAP_PX } from '@/constants/reviewCanvas'
-import { reviewAnalysis, reviewNodeRanking } from '@/tests/support/reviewAnalysisFixtures'
+import { reviewAnalysis, reviewNodeRanking, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewDensity } from '@/types/generated/bindings'
 
 function node(id: string, parentId: string | null, order: number, stackOrder = 0): ReviewCanvasNodeInput {
@@ -310,7 +310,7 @@ function sectionlessParentPlan(): ReviewAnalysis {
   if (child === undefined) throw new Error('fixture file b')
   return {
     ...base,
-    stacks: [{ id: 'only', title: 'Only', explanation: 'Only', fileIds: ['parent', 'b'] }],
+    stacks: [reviewStack({ id: 'only', title: 'Only', explanation: 'Only', fileIds: ['parent', 'b'] })],
     files: [child, { ...child, id: 'parent', path: 'parent.ts', sectionTree: null }],
     fileTree: [{ stackId: 'only', tree: { branches: [
       { parentId: 'parent', childId: 'b', order: 0, explanation: 'Parent leads to b' },
@@ -321,7 +321,7 @@ function sectionlessParentPlan(): ReviewAnalysis {
 describe('files without sections', () => {
   it('keeps a section-less parent file listed before its sectioned child', () => {
     const analysis = sectionlessParentPlan()
-    const built = constellation(analysis, 'everything')
+    const built = constellation(analysis, '10x')
     const parentId = reviewCanvasFileNodeId('parent')
     expect(built.fileNodeIds).toEqual([parentId, reviewCanvasSectionNodeId('b', 'b-root')])
     expect(built.cards.get(parentId)?.kind).toBe('file')

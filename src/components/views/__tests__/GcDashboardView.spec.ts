@@ -6,9 +6,11 @@ import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
-import { DASHBOARD_CONNECTION_COPY, DASHBOARD_CONNECTIONS, WORKSPACE_COPY } from '@/constants/dashboard'
-import { UI_LOCALE } from '@/constants/locale'
-import { CLOCK_REFRESH_MS, DATE_FORMAT, RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_SUMMARY_COPY } from '@/constants/dashboardSummary'
+import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { RECENT_REPOSITORIES_KEY } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 
@@ -21,57 +23,39 @@ function mountDashboard() {
   const repository = useRepositoryStore(pinia)
   const shell = useShellStore(pinia)
   const recent = useRecentRepositories(pinia)
+  const dashboard = useDashboardRepositoriesStore(pinia)
+  const activate = vi.spyOn(dashboard, 'activate').mockImplementation(() => undefined)
+  const deactivate = vi.spyOn(dashboard, 'deactivate')
+  const workspace = useWorkspaceStore(pinia)
   const wrapper = mount(GcDashboardView, { global: { plugins: [pinia] } })
-  return { wrapper, repository, shell, recent }
+  return { wrapper, repository, shell, recent, dashboard, activate, deactivate, workspace }
 }
 
 describe('GcDashboardView', () => {
-  it('shows local scope and explicit unavailable integrations without fabricated counts', () => {
-    vi.useFakeTimers()
-    const now = new Date(2026, 8, 4, 9)
-    vi.setSystemTime(now)
+  it('shows repository coverage and unknown attention without fabricated provider counts', () => {
     const { wrapper } = mountDashboard()
-
     expect(wrapper.get('h1').text()).toBe(WORKSPACE_COPY.title)
-    const workspaceTitleOccurrences = wrapper.text().split(WORKSPACE_COPY.title).length - 1
-    expect(workspaceTitleOccurrences).toBeGreaterThan(0)
-    expect(workspaceTitleOccurrences).toBe(1)
-    expect(wrapper.get('h1 + p').text()).toContain(new Intl.DateTimeFormat(UI_LOCALE, DATE_FORMAT).format(now))
-    expect(wrapper.findAll('h2').map((heading) => heading.text())).toEqual([
-      WORKSPACE_COPY.recent, WORKSPACE_COPY.attention, WORKSPACE_COPY.connections,
-    ])
-    expect(DASHBOARD_CONNECTIONS).toHaveLength(3)
-    for (const connection of DASHBOARD_CONNECTIONS) {
-      expect(wrapper.text()).toContain(connection.title)
-    }
-    const staticConnections = DASHBOARD_CONNECTIONS.filter((connection) => 'detail' in connection)
-    expect(staticConnections.length).toBeGreaterThanOrEqual(2)
-    for (const connection of staticConnections) {
-      expect(wrapper.text()).toContain(connection.detail)
-    }
-    expect(wrapper.text()).toContain(DASHBOARD_CONNECTION_COPY.connectAccount)
-    expect(wrapper.text()).toContain(WORKSPACE_COPY.idle)
-    expect(wrapper.text()).not.toContain(WORKSPACE_COPY.clear)
+    expect(wrapper.findAll('h2').map(heading => heading.text())).toEqual([WORKSPACE_COPY.recent, WORKSPACE_COPY.attention])
+    expect(wrapper.findAll('.summary-chip')).toHaveLength(2)
+    expect(wrapper.findAll('.summary-value').map(value => value.text())).toEqual(['0', DASHBOARD_SUMMARY_COPY.unknown])
+    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.empty)
     expect(wrapper.text()).toContain(DASHBOARD_COPY.noRecent)
+    expect(wrapper.find('[data-connection-id="reviews"]').exists()).toBe(false)
   })
 
-  it('refreshes the greeting and removes its clock on unmount', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date(2026, 8, 4, 11, 59, 59))
-    const baselineTimers = vi.getTimerCount()
-    const { wrapper } = mountDashboard()
-    expect(vi.getTimerCount()).toBe(baselineTimers + 1)
-    expect(wrapper.get('h1 + p').text()).toContain(DASHBOARD_COPY.morning)
-    await vi.advanceTimersByTimeAsync(CLOCK_REFRESH_MS)
-    expect(wrapper.get('h1 + p').text()).toContain(DASHBOARD_COPY.afternoon)
+  it('activates repository status tracking and disposes it on unmount', () => {
+    const { wrapper, activate, deactivate } = mountDashboard()
+    expect(activate).toHaveBeenCalledTimes(1)
+    expect(deactivate).not.toHaveBeenCalled()
     wrapper.unmount()
-    expect(vi.getTimerCount()).toBe(baselineTimers)
+    expect(deactivate).toHaveBeenCalledTimes(1)
   })
 
   it('filters all saved paths and resumes an active repository even when it is not first', async () => {
-    const { wrapper, recent, repository, shell } = mountDashboard()
+    const { wrapper, recent, repository, shell, workspace } = mountDashboard()
     recent.recordRepository('/work/active', 1)
     recent.recordRepository('/work/other', 2)
+    workspace.openRepositoryTab('/work/active')
     repository.$patch({ repoPath: '/work/active', loadState: 'ready', selectedSha: 'selected', selectedPath: 'file.rs' })
     const load = vi.spyOn(repository, 'loadRepository')
     await wrapper.vm.$nextTick()
@@ -93,23 +77,25 @@ describe('GcDashboardView', () => {
     expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(false)
   })
 
-  it('shows and hides the toolbar card as a repository opens and closes', async () => {
-    const { wrapper, repository } = mountDashboard()
-    repository.$patch({ repoPath: '/work/repo' })
+  it('updates repository coverage as recent paths are added without adding duplicate repository controls', async () => {
+    const { wrapper, recent } = mountDashboard()
+    recent.recordRepository('/work/repo', 1)
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(true)
-    repository.$patch({ repoPath: null })
-    await wrapper.vm.$nextTick()
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(1)
+    expect(wrapper.findAll('.summary-value')[0]!.text()).toBe('1')
+    expect(wrapper.findAll('.summary-value')[1]!.text()).toBe(DASHBOARD_SUMMARY_COPY.unknown)
     expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(false)
   })
 
   it('does not show a stale clean badge on the current repository after a refresh failure', async () => {
-    const { wrapper, recent, repository } = mountDashboard()
+    const { wrapper, recent, repository, workspace } = mountDashboard()
     recent.recordRepository('/work/repo', 1)
+    workspace.openRepositoryTab('/work/repo')
     repository.$patch({ repoPath: '/work/repo', loadState: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [] }, stagingError: { code: 'ipc', message: 'Refresh unavailable' } })
     await wrapper.vm.$nextTick()
     const card = wrapper.getComponent(GcRepoCard)
-    expect(card.text()).toContain(WORKSPACE_COPY.unavailable)
-    expect(card.text()).not.toContain('clean')
+    expect(card.text()).toContain(WORKSPACE_COPY.previousClean)
+    expect(card.text()).toContain(WORKSPACE_COPY.stale)
+    expect(card.get('.repo-changes .repo-metric-value').text()).toBe(WORKSPACE_COPY.previousClean)
   })
 })

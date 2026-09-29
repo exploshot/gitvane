@@ -1,79 +1,84 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import GcDashboardConnections from '@/components/organisms/GcDashboardConnections.vue'
-import { DASHBOARD_CONNECTION_COPY, DASHBOARD_CONNECTIONS, WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_PR_COPY } from '@/constants/dashboardPullRequests'
+import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { useProvidersStore } from '@/stores/providers'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
-import type { ProviderAccountUnavailable, ProviderAccountView } from '@/types/generated/bindings'
-
-const commands = vi.hoisted(() => ({ listProviderAccounts: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import type { ProviderAccountView } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
-beforeEach(() => { vi.resetAllMocks() })
+afterEach(() => vi.restoreAllMocks())
 
 const account: ProviderAccountView = {
   connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'octocat',
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1',
 }
 const second: ProviderAccountView = { ...account, connectionId: 'gitlab|account-2', kind: 'gitLab', accountId: '2', login: 'reviewer', providerAccountId: 'provider_account:2' }
-const unavailable: ProviderAccountUnavailable = { connectionId: 'github|account-3', detail: 'Permission denied', canDisconnect: true }
 
 function mountConnections() {
   const pinia = createPinia()
   const providers = useProvidersStore(pinia)
+  providers.accounts = [account, second]
+  const store = useDashboardPullRequestsStore(pinia)
+  vi.spyOn(store, 'initialize').mockResolvedValue()
+  const open = vi.spyOn(usePullRequestInboxStore(pinia), 'openRow').mockImplementation(() => undefined)
   const shell = useShellStore(pinia)
   const wrapper = mount(GcDashboardConnections, { global: { plugins: [pinia] } })
-  return { wrapper, providers, shell }
+  return { wrapper, store, open, shell }
 }
 
 describe('GcDashboardConnections', () => {
-  it('guides the user to settings and stays non-actionable when no account is connected', () => {
-    const { wrapper } = mountConnections()
-    const row = wrapper.get('[data-connection-id="reviews"]')
-    expect(row.text()).toContain(DASHBOARD_CONNECTION_COPY.connectAccount)
-    expect(row.attributes('data-connection-actionable')).toBe('false')
-    expect(row.find('button').exists()).toBe(false)
-    expect(row.text()).not.toContain(DASHBOARD_CONNECTION_COPY.accountsConnected(1))
+  it('keeps unknown results distinct from a completed empty inbox', async () => {
+    const { wrapper, store } = mountConnections()
+    expect(wrapper.findAll('[data-pr-bucket]')).toHaveLength(2)
+    expect(wrapper.text()).not.toContain(DASHBOARD_PR_COPY.empty.authored)
+    store.pages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'complete' }, lastCompleteAt: 1 })])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-pr-bucket="authored"]').text()).toContain(DASHBOARD_PR_COPY.empty.authored)
   })
 
-  it('shows the live account count and opens the pull requests view', async () => {
-    const { wrapper, providers, shell } = mountConnections()
-    providers.accounts = [account, second]
-    const population = providers.accounts.length
-    expect(population).toBeGreaterThan(0)
+  it('shows actual review work with account identities and opens the selected request', async () => {
+    const { wrapper, store, open, shell } = mountConnections()
+    const review = inboxRow(1)
+    const authored = inboxRow(2, { connectionId: second.connectionId })
+    store.pages = { reviewRequested: inboxPage('reviewRequested', [review]), authored: inboxPage('authored', [authored]) }
     await wrapper.vm.$nextTick()
-
-    const row = wrapper.get('[data-connection-id="reviews"]')
-    expect(row.text()).toContain(DASHBOARD_CONNECTION_COPY.accountsConnected(population))
-    expect(row.attributes('data-connection-actionable')).toBe('true')
-    for (const connected of providers.accounts) {
-      expect(row.text()).toContain(connected.login)
-    }
-    await row.get('button').trigger('click')
+    const rows = wrapper.findAll('.dashboard-pr-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain(DASHBOARD_PR_COPY.account(account.login))
+    expect(rows[1]!.text()).toContain(DASHBOARD_PR_COPY.account(second.login))
+    await rows[0]!.trigger('click')
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledWith(review)
+    const viewAll = wrapper.findAll('button').find(button => button.text() === DASHBOARD_PR_COPY.viewAll)
+    expect(viewAll).toBeDefined()
+    await viewAll!.trigger('click')
     expect(shell.activeView).toBe('pullRequests')
   })
 
-  it('surfaces a saved account that could not be restored', async () => {
-    const { wrapper, providers } = mountConnections()
-    providers.unavailable = [unavailable]
-    const population = providers.unavailable.length
-    expect(population).toBeGreaterThan(0)
+  it('surfaces an account requiring reconnection without presenting its cache as complete', async () => {
+    const { wrapper, store } = mountConnections()
+    store.pages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'reconnectRequired' } })])
     await wrapper.vm.$nextTick()
-
-    const row = wrapper.get('[data-connection-id="reviews"]')
-    expect(row.text()).toContain(DASHBOARD_CONNECTION_COPY.unavailable(population))
-    expect(row.attributes('data-connection-actionable')).toBe('false')
+    const group = wrapper.get('[data-pr-bucket="authored"]')
+    expect(group.text()).toContain(DASHBOARD_PR_COPY.reconnect)
+    expect(group.text()).not.toContain(DASHBOARD_PR_COPY.empty.authored)
   })
 
-  it('keeps the not-available badge on the rows with no live source', () => {
-    const { wrapper } = mountConnections()
-    const staticConnections = DASHBOARD_CONNECTIONS.filter((connection) => 'detail' in connection)
-    expect(staticConnections.length).toBeGreaterThanOrEqual(2)
-    for (const connection of staticConnections) {
-      expect(wrapper.get(`[data-connection-id="${connection.id}"]`).text()).toContain(WORKSPACE_COPY.notAvailable)
-    }
+  it('shows refresh failure details while keeping the last loaded work actionable', async () => {
+    const { wrapper, store, open } = mountConnections()
+    const row = inboxRow(3)
+    store.pages.authored = inboxPage('authored', [row])
+    store.syncError = 'Provider unavailable'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[role="alert"]').text()).toContain(DASHBOARD_PR_COPY.refreshFailed)
+    expect(wrapper.get('details').text()).toContain('Provider unavailable')
+    await wrapper.get('.dashboard-pr-row').trigger('click')
+    expect(open).toHaveBeenCalledWith(row)
   })
 })

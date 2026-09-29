@@ -10,6 +10,7 @@ import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import { clearGraphPins } from '@/composables/graphPin'
 import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions'
+import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_MINIMUMS } from '@/constants/graphWorkspace'
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
 import { useRebaseStore } from '@/stores/rebase'
@@ -255,8 +256,8 @@ describe('GcCommitGraphPanel', () => {
     await nextTick()
     const indexed = wrapper.getComponent({ name: INDEXED_NAME })
     const header = wrapper.getComponent(GcCommitGraphHeader)
-    expect(header.props('requiredRail')).toBe(80)
-    expect(header.props('widths')?.graph).toBe(80)
+    expect(header.props('requiredRail')).toBe(GRAPH_COLUMN_MINIMUMS.graph)
+    expect(header.props('widths')?.graph).toBe(GRAPH_COLUMN_DEFAULTS.graph)
 
     indexed.vm.$emit('railWidth', 144)
     await nextTick()

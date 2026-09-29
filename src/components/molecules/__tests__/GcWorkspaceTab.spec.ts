@@ -193,7 +193,7 @@ describe('GcWorkspaceTab reorder affordances', () => {
   })
 
   it('applies the dragging classes and a translateX transform sourced from dragOffsetX', () => {
-    const wrapper = mountTab(LOCAL_TAB, undefined, { dragging: true, dragOffsetX: 42 })
+    const wrapper = mountTab(LOCAL_TAB, undefined, { dragging: true, reordering: true, dragOffsetX: 42 })
     const root = wrapper.get(ROOT_SELECTOR)
 
     expect(root.classes()).toContain('cursor-grabbing')

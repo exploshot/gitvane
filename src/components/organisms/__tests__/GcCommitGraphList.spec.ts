@@ -14,6 +14,7 @@ import type { BranchRef, CommitNode, GraphLayoutRow } from '@/types/generated/bi
 
 enableAutoUnmount(afterEach)
 
+const RESIZE_FRAME_FLUSH_MS = 20
 const VIEWPORT_HEIGHT_PX = 280
 const FIXTURE_SIZE = 100
 const FORMER_LANE_LIMIT = 24
@@ -278,15 +279,17 @@ describe('GcCommitGraphList', () => {
   })
 
   it('waits for a hidden History viewport and reveals after the filter is cleared', async () => {
+    vi.useFakeTimers()
     const wrapper = mountList()
     await nextTick()
     observers[0]!.resize(wrapper.element, 0)
+    await vi.advanceTimersByTimeAsync(RESIZE_FRAME_FLUSH_MS)
     await wrapper.setProps({ query: 'absent', revealTarget: { kind: 'commit', sha: makeCommit(80).sha } })
     expect(wrapper.text()).toContain('The selected item is not in the loaded history.')
     await wrapper.setProps({ query: '' })
     expect(wrapper.element.scrollTop).toBe(0)
     observers[0]!.resize(wrapper.element, VIEWPORT_HEIGHT_PX)
-    await nextTick()
+    await vi.advanceTimersByTimeAsync(RESIZE_FRAME_FLUSH_MS)
     expect(wrapper.element.scrollTop).toBe(79 * COMMIT_ROW_HEIGHT_PX)
     expect(renderedIndices(wrapper)).toContain(80)
     expect(wrapper.text()).not.toContain('The selected item is not in the loaded history.')
@@ -377,6 +380,7 @@ describe('GcCommitGraphList', () => {
   })
 
   it('updates viewport coverage on resize and ignores an empty observer delivery', async () => {
+    vi.useFakeTimers()
     const wrapper = mountList()
     await nextTick()
     expect(observers).toHaveLength(1)
@@ -386,12 +390,12 @@ describe('GcCommitGraphList', () => {
     expect(before.length).toBeGreaterThan(0)
     const height = VIEWPORT_HEIGHT_PX * 3
     observer.resize(wrapper.element, height)
-    await nextTick()
+    await vi.advanceTimersByTimeAsync(RESIZE_FRAME_FLUSH_MS)
     expectCoverage(wrapper, 0, height)
     const resized = renderedIndices(wrapper)
     expect(resized.length).toBeGreaterThan(before.length)
     observer.empty()
-    await nextTick()
+    await vi.advanceTimersByTimeAsync(RESIZE_FRAME_FLUSH_MS)
     expect(renderedIndices(wrapper)).toEqual(resized)
   })
 

@@ -14,6 +14,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useShellStore } from '@/stores/shell'
 import { errorMessage } from '@/utils/ipcError'
+import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 const repository = useRepositoryStore()
 const dashboard = useDashboardRepositoriesStore()
@@ -62,7 +63,7 @@ async function act(path: string, action: DashboardAction): Promise<void> {
             <li v-for="item in group.items" :key="item.id" class="attention-item flex items-center gap-gc-10">
               <GcIcon :name="item.icon" class="mt-gc-2 shrink-0" :class="item.actionId === 'conflicts' ? 'text-red' : 'text-tx2'" />
               <div class="min-w-0 flex-1">
-                <p class="truncate text-gc-13 font-semibold" :title="item.repoPath">{{ item.repositoryName }}</p>
+                <p class="truncate text-gc-13 font-semibold" :title="visibleRepositoryText(item.repoPath)">{{ item.repositoryName }}</p>
                 <p class="mt-gc-2 text-gc-12" :class="item.actionId === 'conflicts' ? 'text-red' : 'text-tx2'">{{ item.title }}</p>
                 <p v-if="item.lastKnown" class="mt-gc-4 text-gc-11 text-tx2">{{ WORKSPACE_COPY.snapshot }}</p>
               </div>

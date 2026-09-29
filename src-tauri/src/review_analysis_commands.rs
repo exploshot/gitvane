@@ -850,8 +850,7 @@ async fn run_review_analysis(
     credentials: &Arc<dyn RepositoryCredentials>,
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
-    manifest_only: bool,
-) -> Result<(ReviewAnalysisScope, Option<ReviewAnalysis>), IpcError> {
+) -> Result<ReviewAnalysisScope, IpcError> {
     send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
     let mut target = resolve_review_target(&review, store, provider).await?;
     let connection =
@@ -951,31 +950,20 @@ async fn run_review_analysis(
             .await?;
     }
     send_review_progress(progress, ReviewRepositoryPhase::Analyzing)?;
-    if manifest_only {
-        if let Some(scope) =
-            store.current_review_analysis_scope(selector(&target)).await.map_err(IpcError::from)?
-        {
-            if let Some(manifest) =
-                store.get_review_analysis_manifest(scope.clone()).await.map_err(IpcError::from)?
-            {
-                if manifest.order_rule_digest == table.digest()
-                    && published_scope_matches_capture(&scope, &captured).map_err(IpcError::from)?
-                {
-                    revalidate_repository(&review, &target, store, provider).await?;
-                    repository_access(&target)?.analyzed().await?;
-                    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
-                    return Ok((scope, None));
-                }
-            }
-        }
-    } else if let CachedReviewAnalysis::Fresh(published) =
-        published_review_analysis(&target, &table, store).await?
+    if let Some(scope) =
+        store.current_review_analysis_scope(selector(&target)).await.map_err(IpcError::from)?
     {
-        if published_scope_matches_capture(&published.scope, &captured).map_err(IpcError::from)? {
-            revalidate_repository(&review, &target, store, provider).await?;
-            repository_access(&target)?.analyzed().await?;
-            send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
-            return Ok((published.scope.clone(), Some(*published)));
+        if let Some(manifest) =
+            store.get_review_analysis_manifest(scope.clone()).await.map_err(IpcError::from)?
+        {
+            if manifest.order_rule_digest == table.digest()
+                && published_scope_matches_capture(&scope, &captured).map_err(IpcError::from)?
+            {
+                revalidate_repository(&review, &target, store, provider).await?;
+                repository_access(&target)?.analyzed().await?;
+                send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+                return Ok(scope);
+            }
         }
     }
     let baseline =
@@ -992,20 +980,7 @@ async fn run_review_analysis(
     .await?;
     repository_access(&target)?.analyzed().await?;
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
-    Ok((analysis.scope.clone(), Some(analysis)))
-}
-
-pub(crate) async fn analyze_pull_request_impl(
-    review: WorkspaceReview,
-    store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-    credentials: &Arc<dyn RepositoryCredentials>,
-    service: &ReviewRepositoryService,
-    progress: &Channel<ReviewRepositoryProgress>,
-) -> Result<ReviewAnalysis, IpcError> {
-    let (_, analysis) =
-        run_review_analysis(review, store, provider, credentials, service, progress, false).await?;
-    analysis.ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
+    Ok(analysis.scope)
 }
 
 pub(crate) async fn analyze_pull_request_manifest_impl(
@@ -1016,8 +991,8 @@ pub(crate) async fn analyze_pull_request_manifest_impl(
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysisManifest, IpcError> {
-    let (scope, _) =
-        run_review_analysis(review, store, provider, credentials, service, progress, true).await?;
+    let scope =
+        run_review_analysis(review, store, provider, credentials, service, progress).await?;
     store
         .get_review_analysis_manifest(scope)
         .await

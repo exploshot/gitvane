@@ -785,7 +785,7 @@ async fn analyze_command_heals_a_moved_head_from_the_capture_and_publishes_again
         connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
-    let analysis = analyze_pull_request_impl(
+    let manifest = analyze_pull_request_manifest_impl(
         workspace_review(),
         &store,
         &provider,
@@ -795,8 +795,8 @@ async fn analyze_command_heals_a_moved_head_from_the_capture_and_publishes_again
     )
     .await
     .unwrap();
-    assert_eq!(analysis.scope.head_oid, head, "a moved head must analyze at the captured head");
-    assert_eq!(analysis.scope.base_oid, base);
+    assert_eq!(manifest.scope.head_oid, head, "a moved head must analyze at the captured head");
+    assert_eq!(manifest.scope.base_oid, base);
     let healing_requests = vec![
         "/repos/fixture/repository".to_owned(),
         "/repositories/42/pulls/7".to_owned(),
@@ -854,7 +854,7 @@ async fn analyze_command_refuses_a_capture_of_another_change_request() {
         connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
-    let result = analyze_pull_request_impl(
+    let result = analyze_pull_request_manifest_impl(
         workspace_review(),
         &store,
         &provider,
@@ -1049,7 +1049,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         full_path: "fixture/repository".to_owned(),
         number: PULL_REQUEST_NUMBER as u64,
     };
-    let analysis = analyze_pull_request_impl(
+    let manifest = analyze_pull_request_manifest_impl(
         review.clone(),
         &store,
         &provider,
@@ -1059,6 +1059,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     )
     .await
     .unwrap();
+    let analysis = store.get_review_analysis(manifest.scope).await.unwrap().unwrap();
     assert_eq!(analysis.scope.base_oid, base);
     assert_eq!(analysis.scope.head_oid, head);
     assert_ne!(analysis.scope.base_oid, TARGET_TIP_OID);
@@ -1071,7 +1072,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     ];
     assert_eq!(cold_requests.len(), 5, "a cold capture must still make every fenced request");
     assert_eq!(transport.paths(), cold_requests);
-    let warm = analyze_pull_request_impl(
+    let warm_manifest = analyze_pull_request_manifest_impl(
         review.clone(),
         &store,
         &provider,
@@ -1081,6 +1082,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     )
     .await
     .unwrap();
+    let warm = store.get_review_analysis(warm_manifest.scope).await.unwrap().unwrap();
     assert_eq!(warm, analysis, "a warm analyze must serve the published analysis");
     let warm_requests = [cold_requests.clone(), cold_requests].concat();
     assert_eq!(warm_requests.len(), 10, "a warm analyze must fence the cache against a capture");
@@ -1522,7 +1524,7 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
         number: PULL_REQUEST_NUMBER as u64,
     };
 
-    let published = analyze_pull_request_impl(
+    let published_manifest = analyze_pull_request_manifest_impl(
         review.clone(),
         &store,
         &provider,
@@ -1532,12 +1534,13 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
     )
     .await
     .unwrap();
+    let published = store.get_review_analysis(published_manifest.scope).await.unwrap().unwrap();
     assert_eq!(
         published.order_rule_digest,
         ReviewOrderRuleTable::default().digest(),
         "an unconfigured repository publishes under the default table digest"
     );
-    let warm = analyze_pull_request_impl(
+    let warm_manifest = analyze_pull_request_manifest_impl(
         review.clone(),
         &store,
         &provider,
@@ -1547,6 +1550,7 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
     )
     .await
     .unwrap();
+    let warm = store.get_review_analysis(warm_manifest.scope).await.unwrap().unwrap();
     assert_eq!(warm, published, "an unchanged digest must serve the published analysis");
     assert_eq!(
         transport.paths(),
@@ -1574,7 +1578,7 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
         None,
         "a stale digest must not be served from the cache"
     );
-    let recomputed = analyze_pull_request_impl(
+    let recomputed_manifest = analyze_pull_request_manifest_impl(
         review,
         &store,
         &provider,
@@ -1584,6 +1588,7 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
     )
     .await
     .unwrap();
+    let recomputed = store.get_review_analysis(recomputed_manifest.scope).await.unwrap().unwrap();
     assert_eq!(recomputed.order_rule_digest, changed.review_order.global.digest());
     assert_ne!(recomputed.order_rule_digest, published.order_rule_digest);
     let recompute_paths = [capture_paths.clone(), capture_paths.clone(), capture_paths].concat();
@@ -1696,7 +1701,7 @@ impl ManagedCommandFixture {
     }
 
     async fn analyze(&self) -> Result<ReviewAnalysis, IpcError> {
-        analyze_pull_request_impl(
+        let manifest = analyze_pull_request_manifest_impl(
             workspace_review(),
             &self.store,
             &self.provider,
@@ -1704,7 +1709,12 @@ impl ManagedCommandFixture {
             &self.service,
             &Channel::new(|_| Ok(())),
         )
-        .await
+        .await?;
+        self.store
+            .get_review_analysis(manifest.scope)
+            .await
+            .map_err(IpcError::from)?
+            .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
     }
 
     fn sandbox(&self) -> std::path::PathBuf {

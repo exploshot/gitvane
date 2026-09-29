@@ -113,7 +113,7 @@ fn repeated_symbols_preserve_distinct_relations_without_candidate_count_cap() {
         ..ReviewOrderRuleTable::default()
     };
     let graph = graph::build(&files, &table).expect("build bounded relation graph");
-    assert!(graph.relations.len() > 0);
+    assert!(!graph.relations.is_empty());
     assert!(graph.relations.len() < LEGACY_RELATION_COUNT_LIMIT);
     assert!(!graph.relations_truncated);
 }

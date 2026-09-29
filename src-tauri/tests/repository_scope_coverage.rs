@@ -89,8 +89,8 @@ const DEPENDENCY_REVISION_READER: &str = "read_at";
 const MANAGED_REVIEW_DISPATCH_SOURCE: &str = "src/ipc/dispatch/managed_review.rs";
 const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 0] = [];
 const REVIEW_ANALYSIS_COMMAND: &str = "analyze_pull_request";
-const REVIEW_ANALYSIS_IMPL: &str = "analyze_pull_request_impl";
 const REVIEW_ANALYSIS_MANIFEST_IMPL: &str = "analyze_pull_request_manifest_impl";
+const REVIEW_ANALYSIS_RUN: &str = "run_review_analysis";
 const REVIEW_REPOSITORY_SOURCE: &str = "src/review_repository.rs";
 const REVIEW_REPOSITORY_RUN: &str = "run";
 const REVIEW_REPOSITORY_ANALYZED: &str = "analyzed";
@@ -4226,10 +4226,10 @@ fn managed_review_analysis_reaches_the_verified_sandbox_capability() {
     let manifest_implementation = analysis_functions
         .get(REVIEW_ANALYSIS_MANIFEST_IMPL)
         .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_MANIFEST_IMPL} must be defined"));
-    assert!(history_call_names(&manifest_implementation.block).contains(REVIEW_ANALYSIS_IMPL));
+    assert!(history_call_names(&manifest_implementation.block).contains(REVIEW_ANALYSIS_RUN));
     let implementation = analysis_functions
-        .get(REVIEW_ANALYSIS_IMPL)
-        .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_IMPL} must be defined"));
+        .get(REVIEW_ANALYSIS_RUN)
+        .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_RUN} must be defined"));
     let implementation_calls = history_call_names(&implementation.block);
     assert!(implementation_calls.contains("prepare_repository"));
     assert!(implementation_calls.contains(REVIEW_PUBLICATION_HELPER));

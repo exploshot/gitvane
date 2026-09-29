@@ -48,6 +48,7 @@ export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
 
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
+export type ReviewPageRecovery = 'retry' | 'reanalyze'
 
 export interface ReviewAnalysisFailure {
   message: string
@@ -67,6 +68,7 @@ export interface ReviewAnalysisRecord {
   manifest: ReviewAnalysisManifest | null
   pages: Record<number, ReviewAnalysisPage>
   pageErrors: Record<number, string>
+  pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
   activeOrdinal: number
   pinnedOrdinals: number[]
@@ -185,6 +187,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     manifest: null,
     pages: {},
     pageErrors: {},
+    pageRecoveries: {},
     pageLoading: {},
     activeOrdinal: 0,
     pinnedOrdinals: [],
@@ -415,10 +418,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const review = record.review
       if (manifest === null || review === null || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= manifest.stackIds.length
         || record.pageLoading[ordinal] || record.pages[ordinal] !== undefined
+        || record.pageRecoveries[ordinal] === 'reanalyze'
         || !retry && record.pageErrors[ordinal] !== undefined) return
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
       record.pageLoading[ordinal] = true
       delete record.pageErrors[ordinal]
+      delete record.pageRecoveries[ordinal]
       try {
         const progress = new Channel<ReviewRepositoryProgress>()
         progress.onmessage = () => {}
@@ -441,7 +446,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
       } catch (reason: unknown) {
-        if (this.activeScopeKey === scopeKey && record.manifest === manifest) record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
+        if (this.activeScopeKey === scopeKey && record.manifest === manifest) {
+          record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
+          record.pageRecoveries[ordinal] = reason instanceof ReviewAnalysisApiError && reason.ipcError.code === 'validation'
+            ? 'reanalyze' : 'retry'
+        }
       } finally {
         if (record.manifest === manifest) record.pageLoading[ordinal] = false
       }
@@ -538,6 +547,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
+        record.pageRecoveries = {}
         record.pageLoading = {}
         record.fileDiffs = {}
         record.pinnedOrdinals = []
@@ -584,6 +594,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
+        record.pageRecoveries = {}
         record.pageLoading = {}
         record.fileDiffs = {}
         record.pinnedOrdinals = []

@@ -265,6 +265,42 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
     assert!(store::get_review_analysis_page(&mut connection, &scope(), 1).is_err());
 }
 
+#[test]
+fn node_expansions_skip_unrelated_analysis_pages() {
+    use store::sql_schema::review_analysis_chunk;
+
+    let (analysis, inventory) = large_analysis_and_inventory();
+    assert_eq!(analysis.files.len(), LARGE_FILE_COUNT);
+    assert_eq!(analysis.stacks.len(), LARGE_STACK_COUNT);
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
+        .expect("large analysis saved");
+    let node_id = ReviewNodeId::File { file_id: analysis.files[0].id.clone() };
+    diesel::update(review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.eq(1)))
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("unrelated page corrupted");
+    assert!(get_review_analysis(&mut connection, &scope()).is_err());
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest { scope: scope(), node_id: node_id.clone(), expanded: true },
+    )
+    .expect("file expansion does not read unrelated page");
+    assert_eq!(
+        load_review_node_expansions(&mut connection, &scope())
+            .expect("expansions load without pages")
+            .expect("analysis exists"),
+        vec![node_id]
+    );
+}
+
 fn section_inventory() -> ReviewAnalysisInventory {
     ReviewAnalysisInventory {
         scope: scope(),

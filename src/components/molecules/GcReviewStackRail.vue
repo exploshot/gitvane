@@ -6,6 +6,7 @@ import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY as routeCopy, REVIEW_PRIORITY_ORDER, REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_FILE_WINDOW_OVERSCAN, REVIEW_STACK_FILE_WINDOW_THRESHOLD, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX, REVIEW_STACK_WINDOW_OVERSCAN, REVIEW_STACK_WINDOW_THRESHOLD } from '@/constants/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
+import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 
 interface StackRow {
@@ -24,11 +25,12 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   pageLoading?: Readonly<Record<number, boolean>>
   selectedStackId: string | null
   selectedFileId?: string | null
   foldedSectionIds?: readonly string[]
-}>(), { selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageLoading: () => ({}) })
+}>(), { selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageRecoveries: () => ({}), pageLoading: () => ({}) })
 
 const marks = useReviewMarksStore()
 
@@ -158,7 +160,8 @@ watch(() => props.selectedStackId, (id) => {
       :data-review-stack="row.id"
       :data-review-priority="row.priority"
       :aria-current="row.id === selectedStackId ? 'true' : undefined"
-      :aria-label="row.stack ? copy.selectStack(row.stack.title) : pageErrors[row.index] ? routeCopy.pageRetry : pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad"
+      :aria-label="row.stack ? copy.selectStack(row.stack.title) : pageRecoveries[row.index] === 'reanalyze' ? routeCopy.pageUnavailable : pageErrors[row.index] ? routeCopy.pageRetry : pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad"
+      :disabled="row.stack === null && pageRecoveries[row.index] === 'reanalyze'"
       :title="row.stack?.explanation"
       :style="rows.length > REVIEW_STACK_WINDOW_THRESHOLD ? { height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` } : undefined"
       @click="row.stack ? emit('select', row.stack) : emit('requestOrdinal', row.index)"
@@ -196,7 +199,7 @@ watch(() => props.selectedStackId, (id) => {
     <section v-if="currentFiles.length" class="review-stack-files" :style="{ maxHeight: `${REVIEW_STACK_FILE_LIST_MAX_HEIGHT_PX}px` }" @scroll="onFilesScroll">
       <h3>{{ REVIEW_DETAIL_PANE_COPY.files }}</h3>
       <div v-if="fileWindowStart" :style="{ height: `${fileWindowStart * REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-      <button v-for="row in visibleFiles" :key="row.file.id" type="button" class="review-stack-file" :data-review-file="row.file.id" :data-reviewed="row.read" :aria-current="row.file.id === selectedFileId ? 'true' : undefined" :style="currentFiles.length > REVIEW_STACK_FILE_WINDOW_THRESHOLD ? { height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` } : undefined" @click="emit('selectFile', row.file)">
+      <button v-for="row in visibleFiles" :key="row.file.id" type="button" class="review-stack-file" :data-review-file="row.file.id" :data-reviewed="row.read" :aria-current="row.file.id === selectedFileId ? 'true' : undefined" :style="{ height: `${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px` }" :title="row.file.path" @click="emit('selectFile', row.file)">
         <span class="review-stack-file-path">{{ row.file.path }}</span>
         <span class="review-stack-meta"><GcReviewPriorityBadge :priority="row.file.reviewPriority" /><GcReviewKindBadge :kind="row.file.changeKind" /></span>
         <span class="review-stack-meta"><span v-if="row.changes">{{ row.changes }}</span><span v-if="row.folded">{{ REVIEW_DETAIL_PANE_COPY.folded(row.folded) }}</span><span v-if="row.read">{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(1, 1) }}</span></span>
@@ -213,9 +216,9 @@ watch(() => props.selectedStackId, (id) => {
 progress { width: 100%; height: var(--gc-size-2); accent-color: var(--gc-ac); }
 .review-stack-files { padding: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); overflow-y: auto; }
 .review-stack-files h3 { color: var(--gc-tx3); font-size: var(--gc-size-11); margin-bottom: var(--gc-size-8); }
-.review-stack-file { display: grid; width: 100%; gap: var(--gc-size-4); padding: var(--gc-size-8); text-align: left; font-size: var(--gc-size-11); color: var(--gc-tx3); }
+.review-stack-file { display: grid; box-sizing: border-box; width: 100%; min-width: 0; gap: var(--gc-size-4); overflow: hidden; padding: var(--gc-size-8); text-align: left; font-size: var(--gc-size-11); color: var(--gc-tx3); }
 .review-stack-file[aria-current=true] { background: var(--gc-acbg); }
-.review-stack-file-path { color: var(--gc-tx); font-family: var(--gc-font-mono); overflow-wrap: anywhere; }
+.review-stack-file-path { min-width: 0; overflow: hidden; color: var(--gc-tx); font-family: var(--gc-font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .review-stack-row {
   display: grid;
   align-items: center;

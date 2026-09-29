@@ -9,7 +9,7 @@ import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
-import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
+import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
@@ -42,6 +42,7 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   pageLoading?: Readonly<Record<number, boolean>>
   density: ReviewDensity
   densityBusy?: boolean
@@ -65,6 +66,7 @@ const props = withDefaults(defineProps<{
   phase: null,
   manifest: null,
   pageErrors: () => ({}),
+  pageRecoveries: () => ({}),
   pageLoading: () => ({}),
 })
 
@@ -206,6 +208,14 @@ const routeRows = computed<readonly RouteFileRow[]>(() => {
   return rows
 })
 const routeFileCount = computed(() => routeRows.value.length)
+const activeRouteFileId = ref<string | null>(null)
+watch([() => props.expandedNodes, routeRows], ([nodes]) => {
+  const expandedFileIds = new Set(nodes.filter(node => node.kind === 'file').map(node => node.fileId))
+  if (activeRouteFileId.value !== null && expandedFileIds.has(activeRouteFileId.value)
+    && routeRows.value.some(row => row.entry.file.id === activeRouteFileId.value)) return
+  activeRouteFileId.value = routeRows.value.find(row => expandedFileIds.has(row.entry.file.id))?.entry.file.id ?? null
+}, { immediate: true })
+const activeRouteFile = computed(() => routeRows.value.find(row => row.entry.file.id === activeRouteFileId.value) ?? null)
 const routeWindowStart = computed(() => routeFileCount.value <= REVIEW_ROUTE_FILE_WINDOW_THRESHOLD ? 0
   : Math.max(0, Math.floor(routeScrollTop.value / REVIEW_ROUTE_FILE_ROW_HEIGHT_PX) - REVIEW_ROUTE_FILE_WINDOW_OVERSCAN))
 const routeWindowEnd = computed(() => routeFileCount.value <= REVIEW_ROUTE_FILE_WINDOW_THRESHOLD ? routeFileCount.value
@@ -236,6 +246,14 @@ function unfold(group: ReviewFoldGroup): void {
     emit('setNodeExpanded', { scope: analysis.scope, nodeId, expanded: true })
   }
 }
+
+function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
+  if (request.nodeId.kind === 'file') activeRouteFileId.value = request.expanded ? request.nodeId.fileId : null
+  emit('setNodeExpanded', request)
+}
+
+const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
+  : props.manifest?.stackIds.indexOf(props.selectedStackId) ?? -1)
 </script>
 
 <template>
@@ -294,10 +312,29 @@ function unfold(group: ReviewFoldGroup): void {
           :analysis="analysis"
           :manifest="manifest"
           :page-errors="pageErrors"
+          :page-recoveries="pageRecoveries"
           :page-loading="pageLoading"
           :selected-stack-id="selectedStackId"
           @select="emit('selectStack', $event)"
           @request-ordinal="emit('requestOrdinal', $event)"
+        />
+      </section>
+      <section v-if="routeFileCount > REVIEW_ROUTE_FILE_WINDOW_THRESHOLD && activeRouteFile !== null" class="review-analysis-expanded-file" :aria-label="activeRouteFile.entry.file.path">
+        <div class="review-analysis-expanded-file-header">
+          <span :title="activeRouteFile.entry.file.path">{{ activeRouteFile.entry.file.path }}</span>
+          <GcButton @click="updateRouteNode({ scope: analysis.scope, nodeId: { kind: 'file', fileId: activeRouteFile.entry.file.id }, expanded: false })">{{ copy.toggleFile(activeRouteFile.entry.file.path, true) }}</GcButton>
+        </div>
+        <GcReviewAnalysisFileTree
+          :file="activeRouteFile.entry.file"
+          :scope="analysis.scope"
+          :sections="sectionsOf(activeRouteFile.entry.file)"
+          :fold-groups="fileFoldGroups.get(activeRouteFile.entry.file.id) ?? []"
+          :expanded-nodes="expandedNodes"
+          :selected-anchor="selectedAnchor"
+          sections-only
+          @select-anchor="emit('selectAnchor', $event)"
+          @set-node-expanded="updateRouteNode"
+          @unfold="unfold"
         />
       </section>
       <section ref="routeViewport" class="review-analysis-files" :aria-label="copy.files" @scroll="scrollRoute">
@@ -311,7 +348,7 @@ function unfold(group: ReviewFoldGroup): void {
           <div class="review-analysis-virtual-route" :style="{ height: `${routeFileCount * REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px` }">
             <div
               v-for="row in routeRows.slice(routeWindowStart, routeWindowEnd)"
-              :key="row.entry.file.id"
+              :key="`${row.stack.id}:${row.entry.file.id}`"
               class="review-analysis-virtual-row"
               :data-route-ordinal="row.ordinal"
               :style="{ top: `${row.ordinal * REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px`, height: `${REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px` }"
@@ -330,9 +367,10 @@ function unfold(group: ReviewFoldGroup): void {
                 :fold-groups="fileFoldGroups.get(row.entry.file.id) ?? []"
                 :expanded-nodes="expandedNodes"
                 :selected-anchor="selectedAnchor"
+                :show-sections="false"
                 :style="{ marginLeft: `${row.entry.level * REVIEW_TREE_INDENT_PX}px` }"
                 @select-anchor="emit('selectAnchor', $event)"
-                @set-node-expanded="emit('setNodeExpanded', $event)"
+                @set-node-expanded="updateRouteNode"
                 @unfold="unfold"
               />
             </div>
@@ -377,8 +415,9 @@ function unfold(group: ReviewFoldGroup): void {
         </div>
         </template>
         <p v-if="selectedStackId !== null && selectedStack === null" role="status">
-          {{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] ?? copy.loading }}
-          <GcButton @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.retry }}</GcButton>
+          {{ pageErrors[selectedPageOrdinal] ?? copy.loading }}
+          <GcButton v-if="selectedPageOrdinal >= 0 && pageRecoveries[selectedPageOrdinal] === 'retry'" @click="emit('requestOrdinal', selectedPageOrdinal)">{{ copy.retry }}</GcButton>
+          <GcButton v-else-if="pageRecoveries[selectedPageOrdinal] === 'reanalyze'" @click="emit('analyze')">{{ copy.reanalyze }}</GcButton>
         </p>
       </section>
     </template>
@@ -466,12 +505,15 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
 .review-analysis-clear-stack { color: var(--gc-ac2); font-size: var(--gc-size-10_5); }
 .review-analysis-clear-stack:hover { text-decoration: underline; }
 .review-analysis-files { overflow-y: auto; padding: var(--gc-size-10) 0 var(--gc-size-12); }
+.review-analysis-expanded-file { flex: none; max-height: 40%; overflow-y: auto; border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
+.review-analysis-expanded-file-header { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-8); padding: var(--gc-size-6) var(--gc-size-12); background: var(--gc-panel); }
+.review-analysis-expanded-file-header span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-analysis-virtual-route { position: relative; margin: 0 var(--gc-size-12); }
 .review-analysis-virtual-row {
   position: absolute;
   inset-inline: 0;
   box-sizing: border-box;
-  overflow-y: auto;
+  overflow: hidden;
   border: var(--gc-size-1) solid var(--gc-bd2);
   border-radius: var(--gc-size-5);
 }
@@ -496,6 +538,8 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
   font-size: var(--gc-size-10_5);
   line-height: var(--gc-line-body);
 }
+.review-analysis-virtual-row .review-analysis-stack-name,
+.review-analysis-virtual-row .review-analysis-transition { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-analysis-clear-stack:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 @media (max-width: 760px) { .review-analysis-panel { min-width: 0; max-width: none; width: 100%; } }
 </style>

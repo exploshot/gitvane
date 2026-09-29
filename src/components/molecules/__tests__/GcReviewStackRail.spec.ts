@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_RAIL_MAX_HEIGHT_PX } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_RAIL_MAX_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
@@ -102,4 +102,16 @@ it('counts section marks and per-file folds without an extra file mark', () => {
   expect(wrapper.get('[data-review-progress]').text()).toBe('1 of 1 reviewed')
   expect(wrapper.get('[data-review-file]').text()).toContain('1 folded')
   expect(wrapper.get('[data-review-file]').attributes('data-reviewed')).toBe('true')
+})
+
+it('keeps long file paths in fixed-height rows with the full path in the title', () => {
+  const fixture = analysis(1)
+  const path = `src/${'long-directory/'.repeat(20)}entry.ts`
+  fixture.files[0]!.path = path
+  expect(fixture.files).toHaveLength(1)
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: 'stack-0' } })
+  const row = wrapper.get('[data-review-file="stack-0"]')
+  expect(row.attributes('style')).toContain(`height: ${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px`)
+  expect(row.attributes('title')).toBe(path)
+  expect(row.get('.review-stack-file-path').text()).toBe(path)
 })

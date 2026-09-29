@@ -6,6 +6,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
+  REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
 } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
@@ -135,6 +136,61 @@ describe('GcReviewAnalysisPanel', () => {
       expect(row.find('[data-review-analysis-file]').exists()).toBe(true)
     }
     expect(wrapper.get('[data-route-ordinal="110"] [data-review-file-transition]').text()).toContain('Long transition')
+  })
+
+  it('renders an expanded large-route file outside the fixed-height window', async () => {
+    const rowCount = 120
+    const rowHeight = REVIEW_ROUTE_FILE_ROW_HEIGHT_PX
+    const plan = analysis()
+    const first = plan.files[0]!
+    plan.files = [first, ...Array.from({ length: rowCount - 1 }, (_, index) => reviewFile({
+      id: `file-${index}`, path: `src/file-${index}.ts`, previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null,
+    }))]
+    plan.stacks = [reviewStack({ id: 'request-path', title: 'Request path', explanation: '', fileIds: plan.files.map(file => file.id) })]
+    plan.fileTree = [{ stackId: 'request-path', tree: { branches: [] } }]
+    expect(plan.files).toHaveLength(rowCount)
+    expect(first.sectionTree?.sections).toHaveLength(2)
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: plan, density: '10x', expandedNodes: [{ kind: 'file', fileId: first.id }],
+    } })
+    expect(wrapper.find('[data-route-ordinal="0"] .review-analysis-sections').exists()).toBe(false)
+    expect(wrapper.get('.review-analysis-expanded-file').findAll('.review-analysis-section')).toHaveLength(2)
+    const viewport = wrapper.get('.review-analysis-files').element as HTMLElement
+    Object.defineProperty(viewport, 'clientHeight', { value: rowHeight * 4 })
+    viewport.scrollTop = rowHeight * 110
+    await wrapper.get('.review-analysis-files').trigger('scroll')
+    expect(wrapper.find('[data-route-ordinal="0"]').exists()).toBe(false)
+    expect(wrapper.get('.review-analysis-expanded-file').findAll('.review-analysis-section')).toHaveLength(2)
+    expect(wrapper.get('[data-route-ordinal="110"]').attributes('style')).toContain(`height: ${rowHeight}px`)
+  })
+
+  it('offers re-analysis for an invalid stored page and retry for a transient failure', async () => {
+    const plan = analysis()
+    const manifest: ReviewAnalysisManifest = {
+      schemaVersion: plan.schemaVersion, generation: 'test-generation', scope: plan.scope, intent: plan.intent,
+      summary: plan.summary, confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
+      orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
+      stackIds: ['request-path', 'missing-stack'], fileIds: plan.files.map(file => file.id),
+      fileTreeStackIds: ['request-path', 'missing-stack'],
+    }
+    expect(manifest.stackIds).toHaveLength(2)
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: plan, manifest, density: '10x', selectedStackId: 'missing-stack',
+      pageErrors: { 1: 'The saved page is missing.' }, pageRecoveries: { 1: 'reanalyze' },
+    } })
+    const status = wrapper.get('.review-analysis-files [role="status"]')
+    expect(status.text()).toContain('The saved page is missing.')
+    expect(status.text()).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
+    expect(status.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    await status.get('button').trigger('click')
+    expect(wrapper.emitted('analyze')).toHaveLength(1)
+    await wrapper.setProps({ pageErrors: { 1: 'Network unavailable.' }, pageRecoveries: { 1: 'retry' } })
+    const retry = wrapper.get('.review-analysis-files [role="status"]')
+    expect(retry.text()).toContain(REVIEW_ANALYSIS_COPY.retry)
+    await retry.get('button').trigger('click')
+    expect(wrapper.emitted('requestOrdinal')?.[0]).toEqual([1])
   })
   it('disables density selection while preferences load', async () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density: '1x', densityBusy: true } })

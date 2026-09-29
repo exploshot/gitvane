@@ -475,9 +475,27 @@ it('keeps a bounded page window across a 3,145-file, 300-stack review and retrie
   await store.focusStack(200)
   expect(Object.values(store.active.pageErrors).length).toBeGreaterThan(0)
   const failed = Number(Object.keys(store.active.pageErrors)[0])
+  expect(store.active.pageRecoveries[failed]).toBe('retry')
   await store.requestPage(failed, true)
   expect(store.active.pageErrors[failed]).toBeUndefined()
+  expect(store.active.pageRecoveries[failed]).toBeUndefined()
   expect(Object.keys(store.active.pages).length).toBeLessThanOrEqual(3)
+})
+
+it('requires re-analysis when a stored stack page fails validation', async () => {
+  const plan = visibleDiffAnalysis()
+  expect(plan.files).toHaveLength(3)
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({
+    status: 'error', error: { code: 'validation', message: 'review analysis stack page is missing' },
+  })
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  expect(store.active.pageRecoveries[0]).toBe('reanalyze')
+  expect(store.active.pageErrors[0]).toBe('review analysis stack page is missing')
+  expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
+  await store.requestPage(0, true)
+  expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
 })
 
 it('serializes visible diffs, drops superseded pending files and shares selection requests', async () => {

@@ -1121,24 +1121,10 @@ pub(crate) fn load_review_node_expansions(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<Vec<ReviewNodeId>>> {
-    if get_review_analysis(connection, scope)?.is_none() {
-        return Ok(None);
-    }
-    let owned = resolve_scope(connection, scope)?;
-    let analysis_id: Option<RecordId> = review_analysis::table
-        .filter(review_analysis::provider_account_id.eq(&owned.account_id))
-        .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
-        .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
-        .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
-        .filter(review_analysis::head_oid.eq(&owned.head_oid))
-        .filter(review_analysis::is_valid.eq(true))
-        .select(review_analysis::id)
-        .first(connection)
-        .optional()
-        .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
-    let analysis_id = analysis_id.ok_or_else(|| invalid(STALE_COMPARISON))?;
+    let Some(analysis) = fetch_review_analysis_row(connection, scope)? else { return Ok(None) };
+    let manifest = decode_manifest(&analysis, scope)?;
     let rows: Vec<(String, String, Option<String>)> = review_analysis_node_expansion::table
-        .filter(review_analysis_node_expansion::review_analysis_id.eq(analysis_id))
+        .filter(review_analysis_node_expansion::review_analysis_id.eq(&analysis.id))
         .select((
             review_analysis_node_expansion::node_kind,
             review_analysis_node_expansion::file_id,
@@ -1153,11 +1139,17 @@ pub(crate) fn load_review_node_expansions(
         .map_err(|error| {
             map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error)
         })?;
+    let file_ids: BTreeSet<&str> = manifest.file_ids.iter().map(String::as_str).collect();
     rows.into_iter()
-        .map(|(kind, file_id, section_id)| match (kind.as_str(), section_id) {
-            ("file", None) => Ok(ReviewNodeId::File { file_id }),
-            ("section", Some(section_id)) => Ok(ReviewNodeId::Section { file_id, section_id }),
-            _ => Err(invalid("review analysis expansion row is invalid")),
+        .map(|(kind, file_id, section_id)| {
+            if !file_ids.contains(file_id.as_str()) {
+                return Err(invalid("review analysis expansion row is invalid"));
+            }
+            match (kind.as_str(), section_id) {
+                ("file", None) => Ok(ReviewNodeId::File { file_id }),
+                ("section", Some(section_id)) => Ok(ReviewNodeId::Section { file_id, section_id }),
+                _ => Err(invalid("review analysis expansion row is invalid")),
+            }
         })
         .collect::<Result<Vec<_>>>()
         .map(Some)
@@ -1266,31 +1258,36 @@ pub(crate) fn set_review_node_expanded(
     connection: &mut SqliteConnection,
     request: &SetReviewNodeExpandedRequest,
 ) -> Result<()> {
-    let owned = resolve_scope(connection, &request.scope)?;
-    let stored = get_review_analysis(connection, &request.scope)?
+    let stored = fetch_review_analysis_row(connection, &request.scope)?
         .ok_or_else(|| invalid(STALE_COMPARISON))?;
-    let analysis_id: Option<RecordId> = review_analysis::table
-        .filter(review_analysis::provider_account_id.eq(&owned.account_id))
-        .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
-        .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
-        .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
-        .filter(review_analysis::head_oid.eq(&owned.head_oid))
-        .filter(review_analysis::is_valid.eq(true))
-        .select(review_analysis::id)
-        .first(connection)
-        .optional()
-        .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
-    let analysis_id = analysis_id.ok_or_else(|| invalid(STALE_COMPARISON))?;
+    let manifest = decode_manifest(&stored, &request.scope)?;
+    let analysis_id = stored.id;
     let (node_kind, file_id, section_id) = node_parts(&request.node_id)?;
-    let node_exists = match section_id {
-        Some(section_id) => stored.files.iter().any(|file| {
-            file.id == file_id
-                && file.section_tree.as_ref().is_some_and(|tree| {
+    let mut node_exists =
+        section_id.is_none() && manifest.file_ids.iter().any(|id| id.as_str() == file_id);
+    if let Some(section_id) = section_id {
+        for ordinal in 0..manifest.stack_ids.len() {
+            let page_ordinal = i32::try_from(ordinal)
+                .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+            let chunk = review_analysis_chunk::table
+                .filter(review_analysis_chunk::review_analysis_id.eq(&analysis_id))
+                .filter(review_analysis_chunk::ordinal.eq(page_ordinal))
+                .select(DbReviewAnalysisChunk::as_select())
+                .first(connection)
+                .optional()
+                .map_err(|error| {
+                    map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error)
+                })?
+                .ok_or_else(|| invalid("review analysis stack page is missing"))?;
+            let page = decode_page(chunk, &manifest)?;
+            if let Some(file) = page.files.iter().find(|file| file.id == file_id) {
+                node_exists = file.section_tree.as_ref().is_some_and(|tree| {
                     tree.sections.iter().any(|section| section.id == section_id)
-                })
-        }),
-        None => stored.files.iter().any(|file| file.id == file_id),
-    };
+                });
+                break;
+            }
+        }
+    }
     if !node_exists {
         return Err(invalid("review analysis node does not belong to the current analysis"));
     }

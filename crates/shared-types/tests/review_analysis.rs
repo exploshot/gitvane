@@ -162,7 +162,14 @@ fn section_inventory_above_legacy_count_validates_within_byte_budget() {
             section
         })
         .collect();
-    tree.branches.clear();
+    tree.branches = (1..ABOVE_LEGACY_SECTION_LIMIT)
+        .map(|index| ReviewBranch {
+            parent_id: "section-0".to_owned(),
+            child_id: format!("section-{index}"),
+            order: u32::try_from(index - 1).expect("branch order fits"),
+            explanation: "The section follows the first section.".to_owned(),
+        })
+        .collect();
     assert_eq!(tree.sections.len(), ABOVE_LEGACY_SECTION_LIMIT);
     value.validated_against(&inventory()).expect("section count is not a rejection");
     let json = value.to_validated_json(&inventory()).expect("section payload fits byte budget");

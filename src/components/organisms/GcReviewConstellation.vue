@@ -14,6 +14,7 @@ import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { reviewCanvasRectIntersects, useReviewCanvasViewport } from '@/composables/useReviewCanvasViewport'
 import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout, reviewSelectionFallback } from '@/composables/useReviewConstellationLayout'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
+import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { REVIEW_CONSTELLATION_DESIGN_COPY as designCopy } from '@/constants/reviewConstellation'
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import type {
@@ -92,6 +93,7 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   pageLoading?: Readonly<Record<number, boolean>>
   density: ReviewDensity
   densityBusy?: boolean
@@ -129,6 +131,7 @@ const props = withDefaults(defineProps<{
   localAnalysisMode: false,
   manifest: null,
   pageErrors: () => ({}),
+  pageRecoveries: () => ({}),
   pageLoading: () => ({}),
 })
 
@@ -819,6 +822,7 @@ defineExpose({
         :analysis="analysis"
         :manifest="manifest"
         :page-errors="pageErrors"
+        :page-recoveries="pageRecoveries"
         :page-loading="pageLoading"
         :selected-stack-id="selectedStackId ?? (currentStepId === null ? null : stackForStep(currentStepId)?.id ?? null)"
         :selected-file-id="selectedFileId"
@@ -864,7 +868,8 @@ defineExpose({
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty" role="status">
         <p>{{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] ?? copy.pageLoading }}</p>
-        <GcButton v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
+        <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
+        <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
       </div>
       <div
         v-else-if="layout.nodes.length === 0"

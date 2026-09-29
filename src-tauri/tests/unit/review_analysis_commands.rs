@@ -291,20 +291,6 @@ async fn dependency_review_rejects_abbreviated_revisions_as_invalid() {
     }
 }
 
-fn committed_repository(directory: &Path) -> String {
-    let repository = git2::Repository::init(directory).unwrap();
-    std::fs::write(directory.join("src.rs"), "before\n").unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new("src.rs")).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
-    repository
-        .commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[])
-        .unwrap()
-        .to_string()
-}
-
 fn committed_pair(directory: &Path) -> (String, String) {
     let repository = git2::Repository::init(directory).unwrap();
     let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();

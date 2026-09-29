@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { REPOSITORY_COMMAND_KINDS } from '@/constants/repositoryCommands'
@@ -105,7 +106,10 @@ describe('narrow-width overflow', () => {
     const inputs = wrapper.findAll('form:not(.delete-branch) input')
     expect(inputs).toHaveLength(2)
     await inputs[0]!.setValue('topic')
+    await inputs[1]!.setValue('a'.repeat(40))
     await wrapper.get('form:not(.delete-branch)').trigger('submit')
+    await nextTick()
+    expect(commands.createBranch).toHaveBeenCalledTimes(1)
     expect(root.attributes('data-busy')).toBe('true')
     complete({ status: 'error', error: { code: 'git', message: 'Operation refused' } })
     await flushPromises()

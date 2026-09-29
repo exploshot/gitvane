@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRebaseStore } from '@/stores/rebase'
 import type { RebasePlan } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ buildRebasePlan: vi.fn() }))
+const commands = vi.hoisted(() => ({ buildRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const draft: RebasePlan = { upstreamOid: 'x'.repeat(40), headOid: 'h'.repeat(40), steps: [{ action: 'pick', commitOid: 'c'.repeat(40), message: null }] }
@@ -34,6 +34,39 @@ describe('interactive rebase plan requests', () => {
     expect(commands.buildRebasePlan).toHaveBeenCalledWith('/a', rebuilt.upstreamOid, rebuilt.headOid)
     expect(rebase.sessionFor('/a').plan).toEqual(rebuilt)
     expect(rebase.sessionFor('/a').replacement).toBeNull()
+  })
+
+  it('refuses to replace while recoveries load, keeping the draft and letting the load finish', async () => {
+    let finish!: (value: unknown) => void
+    commands.listRebaseRecoveries.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const rebase = useRebaseStore()
+    rebase.sessionFor('/a').plan = structuredClone(draft)
+    expect(rebase.requestPlan('/a', { upstreamOid: rebuilt.upstreamOid, headOid: rebuilt.headOid }, true)).toBe('confirm')
+    const loading = rebase.loadRecoveries('/a')
+    expect(rebase.canReplaceDraft('/a')).toBe(false)
+    await rebase.replaceDraft('/a')
+    expect(commands.buildRebasePlan).not.toHaveBeenCalled()
+    expect(rebase.sessionFor('/a').plan).toEqual(draft)
+    expect(rebase.sessionFor('/a').replacement).not.toBeNull()
+    finish({ status: 'ok', data: { entries: [] } })
+    await loading
+    expect(rebase.sessionFor('/a').recoveryState).toBe('ready')
+    expect(rebase.canReplaceDraft('/a')).toBe(true)
+  })
+
+  it('keeps the draft and its base when rebuilding the replacement fails', async () => {
+    commands.buildRebasePlan.mockResolvedValue({ status: 'error', error: { code: 'rebase', message: 'unreachable upstream' } })
+    const rebase = useRebaseStore()
+    const session = rebase.sessionFor('/a')
+    session.plan = structuredClone(draft)
+    session.upstreamOid = draft.upstreamOid
+    session.headOid = draft.headOid
+    expect(rebase.requestPlan('/a', { upstreamOid: rebuilt.upstreamOid, headOid: rebuilt.headOid }, true)).toBe('confirm')
+    await rebase.replaceDraft('/a')
+    expect(commands.buildRebasePlan).toHaveBeenCalledTimes(1)
+    expect(session.plan).toEqual(draft)
+    expect(session.upstreamOid).toBe(draft.upstreamOid)
+    expect(session.error?.message).toBe('unreachable upstream')
   })
 
   it('keeps the draft when the user declines, the base matches, or no base was named', () => {

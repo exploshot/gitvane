@@ -32,8 +32,8 @@ class RecordingResizeObserver {
   private readonly entry: { callback: ResizeObserverCallback; target: Element | null }
   constructor(callback: ResizeObserverCallback) { this.entry = { callback, target: null }; observed.push(this.entry) }
   observe(target: Element): void { this.entry.target = target }
-  unobserve(): void {}
-  disconnect(): void {}
+  unobserve(): void { this.entry.target = null }
+  disconnect(): void { this.entry.target = null }
 }
 
 function resizeWorkspace(width: number): void {
@@ -175,11 +175,33 @@ describe('merged repository header', () => {
     expect(commands.buildRebasePlan).not.toHaveBeenCalled()
     expect(wrapper.get('[data-ui="repo.mode.replace-prompt"]').text()).toBe(REPOSITORY_HEADER_COPY.replaceDraft(rootCommit.sha.slice(0, DETAIL_SHA_LENGTH)))
     expect(wrapper.find('[data-ui="repo.mode.apply"]').exists()).toBe(false)
+    wrapper.get<HTMLButtonElement>('[data-ui="repo.mode.replace-draft"]').element.focus()
     await wrapper.get('[data-ui="repo.mode.replace-draft"]').trigger('click')
     await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.mode"]').element)
     expect(commands.buildRebasePlan).toHaveBeenCalledWith('/repo', rootCommit.sha, HEAD_SHA)
     expect(rebase.sessionFor('/repo').plan).toEqual(replacement)
     expect(wrapper.find('[data-ui="repo.mode.replace-prompt"]').exists()).toBe(false)
+  })
+
+  it('keeps the draft and focus in the mode bar when the user keeps it', async () => {
+    const { wrapper, repository, rebase } = mountView()
+    await flushPromises()
+    const draft = { upstreamOid: 'f'.repeat(40), headOid: HEAD_SHA, steps: [{ action: 'pick' as const, commitOid: HEAD_SHA, message: null }] }
+    rebase.sessionFor('/repo').plan = draft
+    wrapper.getComponent(GcIndexedCommitGraph).vm.$emit('commitAction', {
+      repositoryKey: '/repo', contextKey: JSON.stringify([repository.activeTabId, '/repo', repository.loadGeneration]),
+      sha: rootCommit.sha, fullName: null, action: COMMIT_ACTION_IDS.rebaseInteractive,
+    })
+    await flushPromises()
+    const keep = wrapper.get<HTMLButtonElement>('[data-ui="repo.mode.keep-draft"]')
+    keep.element.focus()
+    await keep.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="repo.mode.keep-draft"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.mode"]').element)
+    expect(rebase.sessionFor('/repo').plan).toEqual(draft)
+    expect(commands.buildRebasePlan).not.toHaveBeenCalled()
   })
 
   it('moves focus to the mode bar when the focused tab disappears into rebase mode', async () => {

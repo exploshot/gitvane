@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -35,11 +35,20 @@ const applicable = computed(() => {
 function apply(): void {
   if (repoPath.value !== null && applicable.value) void rebase.executePlan(repoPath.value, activeTabId.value)
 }
+const replaceable = computed(() => repoPath.value !== null && replacement.value !== null && rebase.canReplaceDraft(repoPath.value))
+
+function focusBar(): void {
+  void nextTick(() => root.value?.focus())
+}
 function replaceDraft(): void {
-  if (repoPath.value !== null) void rebase.replaceDraft(repoPath.value)
+  if (repoPath.value === null || !replaceable.value) return
+  void rebase.replaceDraft(repoPath.value)
+  focusBar()
 }
 function keepDraft(): void {
-  if (repoPath.value !== null) rebase.keepDraft(repoPath.value)
+  if (repoPath.value === null) return
+  rebase.keepDraft(repoPath.value)
+  focusBar()
 }
 
 onMounted(() => {
@@ -56,7 +65,7 @@ onMounted(() => {
     <template v-if="replacement !== null">
       <span role="alert" data-ui="repo.mode.replace-prompt" class="mode-summary">{{ copy.replaceDraft(replacement.upstreamOid.slice(0, DETAIL_SHA_LENGTH)) }}</span>
       <GcButton size="row" data-ui="repo.mode.keep-draft" @click="keepDraft">{{ copy.keepDraft }}</GcButton>
-      <GcButton size="row" variant="primary" data-ui="repo.mode.replace-draft" @click="replaceDraft">{{ copy.replace }}</GcButton>
+      <GcButton size="row" variant="primary" data-ui="repo.mode.replace-draft" :disabled="!replaceable" @click="replaceDraft">{{ copy.replace }}</GcButton>
     </template>
     <template v-else>
       <span data-ui="repo.mode.summary" class="mode-summary">{{ summary }}</span>

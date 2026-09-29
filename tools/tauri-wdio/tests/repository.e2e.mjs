@@ -119,7 +119,12 @@ async function openRebaseMode() {
   await browser.$('[data-ui="repo.mode"]').waitForDisplayed()
 }
 async function waitForCommandEnabled(kind) {
-  await browser.$(`[data-ui="repo.command.${kind}"], [data-ui="repo.command.overflow"] button`).waitForEnabled()
+  const inline = await browser.$(`[data-ui="repo.command.${kind}"]`)
+  if (await inline.isExisting()) {
+    await inline.waitForEnabled()
+    return
+  }
+  await browser.$('[data-ui="repo.commands"]:not([data-busy])').waitForExist()
 }
 async function command(kind) {
   const trigger = await browser.$(`[data-ui="repo.command.${kind}"]`)

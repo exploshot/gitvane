@@ -166,16 +166,23 @@ export const useRebaseStore = defineStore('rebase', {
       if (base.headOid.trim() !== '') session.headOid = base.headOid
       return session.upstreamOid.trim() !== '' && session.headOid.trim() !== '' ? 'prepared' : 'incomplete'
     },
+    canReplaceDraft(repoPath: string): boolean {
+      const session = this.sessionFor(repoPath)
+      return session.replacement !== null && editable(session) && session.recoveryState !== 'loading'
+    },
     async replaceDraft(repoPath: string): Promise<void> {
       const session = this.sessionFor(repoPath)
       const base = session.replacement
+      if (base === null || !this.canReplaceDraft(repoPath)) return
+      const draft = session.plan
+      const previous: RebaseBase = { upstreamOid: session.upstreamOid, headOid: session.headOid }
       session.replacement = null
-      if (base === null || !editable(session)) return
-      ++session.generation
-      session.plan = null
       session.upstreamOid = base.upstreamOid
       session.headOid = base.headOid
       await this.buildPlan(repoPath)
+      if (session.plan !== draft) return
+      session.upstreamOid = previous.upstreamOid
+      session.headOid = previous.headOid
     },
     keepDraft(repoPath: string): void { this.sessionFor(repoPath).replacement = null },
     discardPlan(repoPath: string): void {

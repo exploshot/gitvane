@@ -160,7 +160,7 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
 </script>
 
 <template>
-  <div ref="root" class="repository-commands" @keydown.esc.stop.prevent="close()">
+  <div ref="root" data-ui="repo.commands" :data-busy="busy ? 'true' : undefined" class="repository-commands" @keydown.esc.stop.prevent="close()">
     <GcMenuButton v-if="compact" :label="headerCopy.overflow" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" panel-class="command-menu">
       <GcIcon name="moreHorizontal" size="control" />
       <template #panel>

@@ -7,254 +7,274 @@ CREATE TABLE review_analysis_file_index (
 
 ALTER TABLE review_analysis ADD COLUMN generation TEXT NOT NULL DEFAULT '';
 
-DELETE FROM review_analysis AS analysis
-WHERE NOT json_valid(CAST(analysis.payload AS TEXT))
-   OR EXISTS (
-       SELECT 1 FROM review_analysis_chunk AS chunk
-       WHERE chunk.review_analysis_id = analysis.id
-         AND NOT json_valid(CAST(chunk.payload AS TEXT))
+DELETE FROM review_analysis
+WHERE NOT json_valid(CAST(payload AS TEXT))
+   OR id IN (
+       SELECT review_analysis_id FROM review_analysis_chunk
+       WHERE NOT json_valid(CAST(payload AS TEXT))
    );
 
-DELETE FROM review_analysis AS analysis
-WHERE json_type(CAST(analysis.payload AS TEXT), '$.fileIds') IS NOT 'array'
-   OR json_type(CAST(analysis.payload AS TEXT), '$.stackIds') IS NOT 'array'
-   OR json_type(CAST(analysis.payload AS TEXT), '$.fileTreeStackIds') IS NOT 'array'
-   OR json_type(CAST(analysis.payload AS TEXT), '$.generation') IS NOT 'text'
-   OR EXISTS (
-       SELECT 1 FROM review_analysis_chunk AS chunk
-       WHERE chunk.review_analysis_id = analysis.id
-        AND (json_type(CAST(chunk.payload AS TEXT), '$.files') IS NOT 'array'
-           OR json_type(CAST(chunk.payload AS TEXT), '$.stack.fileIds') IS NOT 'array'
-           OR json_type(CAST(chunk.payload AS TEXT), '$.stack') IS NOT 'object'
-           OR json_type(CAST(chunk.payload AS TEXT), '$.fileTree') IS NOT 'object')
-   );
+CREATE TEMP TABLE review_analysis_manifest_scalars AS
+SELECT analysis.id AS analysis_id,
+       json_extract(CAST(analysis.payload AS TEXT), '$.schemaVersion') AS schema_version,
+       json_extract(CAST(analysis.payload AS TEXT), '$.scope.providerAccountId') AS account_id,
+       json_extract(CAST(analysis.payload AS TEXT), '$.scope.providerRepositoryId') AS repository_id,
+       json_extract(CAST(analysis.payload AS TEXT), '$.scope.pullRequestId') AS pull_request_id,
+       json_extract(CAST(analysis.payload AS TEXT), '$.scope.baseOid') AS base_oid,
+       json_extract(CAST(analysis.payload AS TEXT), '$.scope.headOid') AS head_oid,
+       json_extract(CAST(analysis.payload AS TEXT), '$.scope.providerKind') AS provider_kind,
+       json_extract(CAST(analysis.payload AS TEXT), '$.generation') AS generation,
+       json_array_length(CAST(analysis.payload AS TEXT), '$.stackIds') AS stack_count,
+       json_array_length(CAST(analysis.payload AS TEXT), '$.fileIds') AS file_count,
+       json_array_length(CAST(analysis.payload AS TEXT), '$.fileTreeStackIds') AS tree_count,
+       json_type(CAST(analysis.payload AS TEXT), '$.stackIds') AS stacks_type,
+       json_type(CAST(analysis.payload AS TEXT), '$.fileIds') AS files_type,
+       json_type(CAST(analysis.payload AS TEXT), '$.fileTreeStackIds') AS trees_type,
+       json_type(CAST(analysis.payload AS TEXT), '$.generation') AS generation_type
+FROM review_analysis AS analysis;
+CREATE UNIQUE INDEX review_analysis_manifest_scalars_id
+ON review_analysis_manifest_scalars (analysis_id);
 
-CREATE TEMP TABLE review_analysis_file_index_backfill (
-    review_analysis_id TEXT NOT NULL,
-    file_id TEXT,
-    ordinal INTEGER NOT NULL,
-    valid_id INTEGER NOT NULL
-) STRICT;
-
-INSERT INTO review_analysis_file_index_backfill
-SELECT chunk.review_analysis_id,
-       CASE WHEN file.type = 'object' THEN json_extract(file.value, '$.id') END,
-       chunk.ordinal,
-       CASE WHEN file.type = 'object' AND json_type(file.value, '$.id') = 'text'
-            THEN 1 ELSE 0 END
-FROM review_analysis_chunk AS chunk,
-     json_each(CAST(chunk.payload AS TEXT), '$.files') AS file;
-
-CREATE INDEX review_analysis_file_index_backfill_file
-ON review_analysis_file_index_backfill (review_analysis_id, file_id);
-
-CREATE INDEX review_analysis_file_index_backfill_page
-ON review_analysis_file_index_backfill (review_analysis_id, ordinal, file_id);
-
-CREATE TEMP TABLE review_analysis_manifest_file_index (
-    review_analysis_id TEXT NOT NULL,
-    file_id TEXT,
-    position INTEGER NOT NULL,
-    valid_id INTEGER NOT NULL
-) STRICT;
-
-INSERT INTO review_analysis_manifest_file_index
-SELECT analysis.id,
-       CASE WHEN file.type = 'text' THEN file.value END,
-       CAST(file.key AS INTEGER),
-       CASE WHEN file.type = 'text' THEN 1 ELSE 0 END
-FROM review_analysis AS analysis,
-     json_each(CAST(analysis.payload AS TEXT), '$.fileIds') AS file;
-
-CREATE INDEX review_analysis_manifest_file_index_file
-ON review_analysis_manifest_file_index (review_analysis_id, file_id);
-
-CREATE TEMP TABLE review_analysis_manifest_stack_index (
-    review_analysis_id TEXT NOT NULL,
-    ordinal INTEGER NOT NULL,
-    stack_id ANY,
-    valid_id INTEGER NOT NULL
-) STRICT;
-
-INSERT INTO review_analysis_manifest_stack_index
-SELECT analysis.id,
-       CAST(stack.key AS INTEGER),
-       stack.value,
-       CASE WHEN stack.type = 'text' THEN 1 ELSE 0 END
+CREATE TEMP TABLE review_analysis_manifest_stack_index AS
+SELECT analysis.id AS analysis_id, CAST(stack.key AS INTEGER) AS ordinal,
+       stack.value AS stack_id, stack.type AS id_type
 FROM review_analysis AS analysis,
      json_each(CAST(analysis.payload AS TEXT), '$.stackIds') AS stack;
-
 CREATE INDEX review_analysis_manifest_stack_index_ordinal
-ON review_analysis_manifest_stack_index (review_analysis_id, ordinal);
-
+ON review_analysis_manifest_stack_index (analysis_id, ordinal, stack_id);
 CREATE INDEX review_analysis_manifest_stack_index_id
-ON review_analysis_manifest_stack_index (review_analysis_id, stack_id);
+ON review_analysis_manifest_stack_index (analysis_id, stack_id);
 
-CREATE TEMP TABLE review_analysis_manifest_tree_index (
-    review_analysis_id TEXT NOT NULL,
-    stack_id ANY,
-    valid_id INTEGER NOT NULL
-) STRICT;
+CREATE TEMP TABLE review_analysis_manifest_file_index AS
+SELECT analysis.id AS analysis_id, CAST(file.key AS INTEGER) AS position,
+       CASE WHEN file.type = 'text' THEN file.value END AS file_id,
+       file.type AS id_type
+FROM review_analysis AS analysis,
+     json_each(CAST(analysis.payload AS TEXT), '$.fileIds') AS file;
+CREATE INDEX review_analysis_manifest_file_index_file
+ON review_analysis_manifest_file_index (analysis_id, file_id);
 
-INSERT INTO review_analysis_manifest_tree_index
-SELECT analysis.id,
-       tree.value,
-       CASE WHEN tree.type = 'text' THEN 1 ELSE 0 END
+CREATE TEMP TABLE review_analysis_manifest_tree_index AS
+SELECT analysis.id AS analysis_id, tree.value AS stack_id, tree.type AS id_type
 FROM review_analysis AS analysis,
      json_each(CAST(analysis.payload AS TEXT), '$.fileTreeStackIds') AS tree;
-
 CREATE INDEX review_analysis_manifest_tree_index_id
-ON review_analysis_manifest_tree_index (review_analysis_id, stack_id);
+ON review_analysis_manifest_tree_index (analysis_id, stack_id);
 
-CREATE TEMP TABLE review_analysis_stack_file_index (
-    review_analysis_id TEXT NOT NULL,
-    ordinal INTEGER NOT NULL,
-    file_id TEXT,
-    valid_id INTEGER NOT NULL
-) STRICT;
+CREATE TEMP TABLE review_analysis_chunk_scalars AS
+SELECT chunk.review_analysis_id AS analysis_id, chunk.ordinal, chunk.stack_id,
+       json_extract(CAST(chunk.payload AS TEXT), '$.ordinal') AS payload_ordinal,
+       json_extract(CAST(chunk.payload AS TEXT), '$.generation') AS generation,
+       json_extract(CAST(chunk.payload AS TEXT), '$.stack.id') AS payload_stack_id,
+       json_extract(CAST(chunk.payload AS TEXT), '$.fileTree.stackId') AS tree_stack_id,
+       json_extract(CAST(chunk.payload AS TEXT), '$.nextOrdinal') AS next_ordinal,
+       json_array_length(CAST(chunk.payload AS TEXT), '$.files') AS files_length,
+       json_array_length(CAST(chunk.payload AS TEXT), '$.stack.fileIds') AS stack_files_length,
+       json_type(CAST(chunk.payload AS TEXT), '$.files') AS files_type,
+       json_type(CAST(chunk.payload AS TEXT), '$.stack.fileIds') AS stack_files_type,
+       json_type(CAST(chunk.payload AS TEXT), '$.stack') AS stack_type,
+       json_type(CAST(chunk.payload AS TEXT), '$.fileTree') AS tree_type
+FROM review_analysis_chunk AS chunk;
+CREATE UNIQUE INDEX review_analysis_chunk_scalars_page
+ON review_analysis_chunk_scalars (analysis_id, ordinal);
+CREATE INDEX review_analysis_chunk_scalars_analysis
+ON review_analysis_chunk_scalars (analysis_id);
 
-INSERT INTO review_analysis_stack_file_index
-SELECT chunk.review_analysis_id,
-       chunk.ordinal,
-       CASE WHEN file.type = 'text' THEN file.value END,
-       CASE WHEN file.type = 'text' THEN 1 ELSE 0 END
+CREATE TEMP TABLE review_analysis_chunk_file_index AS
+SELECT chunk.review_analysis_id AS analysis_id, chunk.ordinal,
+       CASE WHEN file.type = 'object' THEN json_extract(file.value, '$.id') END AS file_id,
+       CASE WHEN file.type = 'object' THEN json_type(file.value, '$.id') END AS id_type,
+       file.type AS file_type
+FROM review_analysis_chunk AS chunk,
+     json_each(CAST(chunk.payload AS TEXT), '$.files') AS file;
+CREATE INDEX review_analysis_chunk_file_index_file
+ON review_analysis_chunk_file_index (analysis_id, file_id);
+CREATE INDEX review_analysis_chunk_file_index_page
+ON review_analysis_chunk_file_index (analysis_id, ordinal, file_id);
+
+CREATE TEMP TABLE review_analysis_stack_file_index AS
+SELECT chunk.review_analysis_id AS analysis_id, chunk.ordinal,
+       CASE WHEN file.type = 'text' THEN file.value END AS file_id,
+       file.type AS id_type
 FROM review_analysis_chunk AS chunk,
      json_each(CAST(chunk.payload AS TEXT), '$.stack.fileIds') AS file;
-
 CREATE INDEX review_analysis_stack_file_index_file
-ON review_analysis_stack_file_index (review_analysis_id, ordinal, file_id);
+ON review_analysis_stack_file_index (analysis_id, ordinal, file_id);
 
-DELETE FROM review_analysis AS analysis
-WHERE json_array_length(CAST(analysis.payload AS TEXT), '$.stackIds') = 0
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.schemaVersion') IS NOT analysis.schema_version
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.scope.providerAccountId') IS NOT analysis.provider_account_id
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.scope.providerRepositoryId') IS NOT analysis.provider_repository_id
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.scope.pullRequestId') IS NOT analysis.pull_request_id
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.scope.baseOid') IS NOT analysis.effective_base_oid
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.scope.headOid') IS NOT analysis.head_oid
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.scope.providerKind') IS NOT (
-       SELECT CASE account.provider_kind
-           WHEN 'github' THEN 'gitHub'
-           WHEN 'gitlab' THEN 'gitLab'
-       END
-       FROM provider_account AS account WHERE account.id = analysis.provider_account_id
-   )
-   OR length(json_extract(CAST(analysis.payload AS TEXT), '$.generation')) NOT BETWEEN 1 AND 64
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.generation') GLOB '*[^a-z0-9-]*'
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.generation') GLOB '-*'
-   OR json_extract(CAST(analysis.payload AS TEXT), '$.generation') GLOB '*-'
-   OR (SELECT COUNT(*) FROM review_analysis_manifest_tree_index AS tree
-       WHERE tree.review_analysis_id = analysis.id) !=
-      json_array_length(CAST(analysis.payload AS TEXT), '$.stackIds')
-   OR (SELECT COUNT(*) FROM review_analysis_chunk AS chunk
-       WHERE chunk.review_analysis_id = analysis.id) !=
-      json_array_length(CAST(analysis.payload AS TEXT), '$.stackIds')
-   OR EXISTS (
-       SELECT 1 FROM review_analysis_chunk AS chunk
-       WHERE chunk.review_analysis_id = analysis.id
-         AND (
-             json_extract(CAST(chunk.payload AS TEXT), '$.ordinal') IS NOT chunk.ordinal
-             OR json_extract(CAST(chunk.payload AS TEXT), '$.generation') IS NOT
-                json_extract(CAST(analysis.payload AS TEXT), '$.generation')
-             OR json_extract(CAST(chunk.payload AS TEXT), '$.stack.id') IS NOT chunk.stack_id
-             OR json_extract(CAST(chunk.payload AS TEXT), '$.fileTree.stackId') IS NOT chunk.stack_id
-             OR json_extract(CAST(chunk.payload AS TEXT), '$.nextOrdinal') IS NOT
-                CASE WHEN chunk.ordinal + 1 < json_array_length(CAST(analysis.payload AS TEXT), '$.stackIds')
-                     THEN chunk.ordinal + 1 ELSE NULL END
-             OR NOT EXISTS (
-                 SELECT 1 FROM review_analysis_manifest_stack_index AS manifest_stack
-                 WHERE manifest_stack.review_analysis_id = analysis.id
-                   AND manifest_stack.ordinal = chunk.ordinal
-                   AND manifest_stack.stack_id IS chunk.stack_id
-             )
-             OR (SELECT COUNT(*) FROM review_analysis_file_index_backfill AS file
-                 WHERE file.review_analysis_id = analysis.id AND file.ordinal = chunk.ordinal) !=
-                json_array_length(CAST(chunk.payload AS TEXT), '$.stack.fileIds')
-             OR EXISTS (
-                 SELECT 1 FROM review_analysis_stack_file_index AS stack_file
-                 WHERE stack_file.review_analysis_id = analysis.id
-                   AND stack_file.ordinal = chunk.ordinal
-                   AND (stack_file.valid_id = 0
-                    OR NOT EXISTS (
-                        SELECT 1 FROM review_analysis_file_index_backfill AS file
-                        WHERE file.review_analysis_id = analysis.id
-                          AND file.ordinal = chunk.ordinal
-                          AND file.file_id = stack_file.file_id
-                    ))
-             )
-         )
-   )
-   OR EXISTS (
-       SELECT stack.stack_id
-       FROM review_analysis_manifest_stack_index AS stack
-       WHERE stack.review_analysis_id = analysis.id
-       GROUP BY stack.stack_id HAVING COUNT(*) > 1
-   )
-   OR EXISTS (
-       SELECT 1 FROM review_analysis_manifest_stack_index AS stack
-       WHERE stack.review_analysis_id = analysis.id AND stack.valid_id = 0
-   )
-   OR EXISTS (
-       SELECT tree.stack_id
-       FROM review_analysis_manifest_tree_index AS tree
-       WHERE tree.review_analysis_id = analysis.id
-       GROUP BY tree.stack_id HAVING COUNT(*) > 1
-   )
-   OR EXISTS (
-       SELECT 1 FROM review_analysis_manifest_tree_index AS tree
-       WHERE tree.review_analysis_id = analysis.id
-         AND (tree.valid_id = 0 OR NOT EXISTS (
-             SELECT 1 FROM review_analysis_manifest_stack_index AS stack
-             WHERE stack.review_analysis_id = analysis.id AND stack.stack_id = tree.stack_id
-         ))
-   )
-   OR EXISTS (
-       SELECT 1 FROM review_analysis_file_index_backfill AS file
-       WHERE file.review_analysis_id = analysis.id
-         AND (file.valid_id = 0 OR file.file_id IS NULL OR file.file_id = '')
-   )
-   OR EXISTS (
-       SELECT file.file_id
-       FROM review_analysis_file_index_backfill AS file
-       WHERE file.review_analysis_id = analysis.id
-       GROUP BY file.file_id HAVING COUNT(*) > 1
-   )
-   OR EXISTS (
-       SELECT 1 FROM review_analysis_file_index_backfill AS file
-       WHERE file.review_analysis_id = analysis.id
-         AND NOT EXISTS (
-             SELECT 1 FROM review_analysis_manifest_file_index AS manifest_file
-             WHERE manifest_file.review_analysis_id = analysis.id
-               AND manifest_file.file_id = file.file_id
-         )
-   )
-   OR EXISTS (
-       SELECT manifest_file.file_id
-       FROM review_analysis_manifest_file_index AS manifest_file
-       WHERE manifest_file.review_analysis_id = analysis.id
-       GROUP BY manifest_file.file_id HAVING COUNT(*) > 1
-   )
-   OR EXISTS (
-       SELECT 1 FROM review_analysis_manifest_file_index AS manifest_file
-       WHERE manifest_file.review_analysis_id = analysis.id
-         AND (manifest_file.valid_id = 0
-          OR NOT EXISTS (
-              SELECT 1 FROM review_analysis_file_index_backfill AS file
-              WHERE file.review_analysis_id = analysis.id
-                AND file.file_id = manifest_file.file_id
-          ))
-   );
+CREATE TEMP TABLE review_analysis_invalid (analysis_id TEXT PRIMARY KEY) WITHOUT ROWID;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT manifest.analysis_id
+FROM review_analysis_manifest_scalars AS manifest
+JOIN review_analysis AS analysis ON analysis.id = manifest.analysis_id
+LEFT JOIN provider_account AS account ON account.id = analysis.provider_account_id
+WHERE manifest.stacks_type IS NOT 'array'
+   OR manifest.files_type IS NOT 'array'
+   OR manifest.trees_type IS NOT 'array'
+   OR manifest.generation_type IS NOT 'text'
+   OR manifest.stack_count = 0
+   OR manifest.schema_version IS NOT analysis.schema_version
+   OR manifest.account_id IS NOT analysis.provider_account_id
+   OR manifest.repository_id IS NOT analysis.provider_repository_id
+   OR manifest.pull_request_id IS NOT analysis.pull_request_id
+   OR manifest.base_oid IS NOT analysis.effective_base_oid
+   OR manifest.head_oid IS NOT analysis.head_oid
+   OR manifest.provider_kind IS NOT CASE account.provider_kind
+       WHEN 'github' THEN 'gitHub' WHEN 'gitlab' THEN 'gitLab' END
+   OR length(manifest.generation) NOT BETWEEN 1 AND 64
+   OR manifest.generation GLOB '*[^a-z0-9-]*'
+   OR manifest.generation GLOB '-*'
+   OR manifest.generation GLOB '*-'
+   OR manifest.tree_count IS NOT manifest.stack_count;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT manifest.analysis_id
+FROM review_analysis_manifest_scalars AS manifest
+LEFT JOIN (
+    SELECT analysis_id, COUNT(*) AS entry_count
+    FROM review_analysis_chunk_scalars GROUP BY analysis_id
+) AS chunks ON chunks.analysis_id = manifest.analysis_id
+WHERE COALESCE(chunks.entry_count, 0) != manifest.stack_count;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT manifest.analysis_id
+FROM review_analysis_manifest_scalars AS manifest
+LEFT JOIN (
+    SELECT analysis_id, COUNT(*) AS entry_count
+    FROM review_analysis_manifest_stack_index GROUP BY analysis_id
+) AS stacks ON stacks.analysis_id = manifest.analysis_id
+LEFT JOIN (
+    SELECT analysis_id, COUNT(*) AS entry_count
+    FROM review_analysis_manifest_file_index GROUP BY analysis_id
+) AS files ON files.analysis_id = manifest.analysis_id
+LEFT JOIN (
+    SELECT analysis_id, COUNT(*) AS entry_count
+    FROM review_analysis_manifest_tree_index GROUP BY analysis_id
+) AS trees ON trees.analysis_id = manifest.analysis_id
+WHERE COALESCE(stacks.entry_count, 0) IS NOT manifest.stack_count
+   OR COALESCE(files.entry_count, 0) IS NOT manifest.file_count
+   OR COALESCE(trees.entry_count, 0) IS NOT manifest.tree_count;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_manifest_stack_index
+WHERE id_type != 'text' OR stack_id IS NULL OR stack_id = '' OR ordinal < 0;
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_manifest_stack_index
+GROUP BY analysis_id, stack_id HAVING COUNT(*) > 1;
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_manifest_stack_index
+GROUP BY analysis_id, ordinal HAVING COUNT(*) > 1;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_manifest_tree_index
+WHERE id_type != 'text' OR stack_id IS NULL OR stack_id = '';
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_manifest_tree_index
+GROUP BY analysis_id, stack_id HAVING COUNT(*) > 1;
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT tree.analysis_id
+FROM review_analysis_manifest_tree_index AS tree
+LEFT JOIN review_analysis_manifest_stack_index AS stack
+  ON stack.analysis_id = tree.analysis_id AND stack.stack_id = tree.stack_id
+WHERE stack.analysis_id IS NULL;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_manifest_file_index
+WHERE id_type != 'text' OR file_id IS NULL OR file_id = '';
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_manifest_file_index
+GROUP BY analysis_id, file_id HAVING COUNT(*) > 1;
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_manifest_file_index
+GROUP BY analysis_id, position HAVING COUNT(*) > 1;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT chunk.analysis_id
+FROM review_analysis_chunk_scalars AS chunk
+JOIN review_analysis_manifest_scalars AS manifest ON manifest.analysis_id = chunk.analysis_id
+LEFT JOIN review_analysis_manifest_stack_index AS stack
+  ON stack.analysis_id = chunk.analysis_id AND stack.ordinal = chunk.ordinal
+WHERE chunk.files_type IS NOT 'array'
+   OR chunk.stack_files_type IS NOT 'array'
+   OR chunk.stack_type IS NOT 'object'
+   OR chunk.tree_type IS NOT 'object'
+   OR chunk.payload_ordinal IS NOT chunk.ordinal
+   OR chunk.generation IS NOT manifest.generation
+   OR chunk.payload_stack_id IS NOT chunk.stack_id
+   OR chunk.tree_stack_id IS NOT chunk.stack_id
+   OR chunk.next_ordinal IS NOT CASE
+       WHEN chunk.ordinal + 1 < manifest.stack_count THEN chunk.ordinal + 1 ELSE NULL END
+   OR stack.stack_id IS NOT chunk.stack_id
+   OR chunk.files_length IS NOT chunk.stack_files_length;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT chunk.analysis_id
+FROM review_analysis_chunk_scalars AS chunk
+LEFT JOIN (
+    SELECT analysis_id, ordinal, COUNT(*) AS entry_count
+    FROM review_analysis_chunk_file_index GROUP BY analysis_id, ordinal
+) AS files ON files.analysis_id = chunk.analysis_id AND files.ordinal = chunk.ordinal
+LEFT JOIN (
+    SELECT analysis_id, ordinal, COUNT(*) AS entry_count
+    FROM review_analysis_stack_file_index GROUP BY analysis_id, ordinal
+) AS stack_files ON stack_files.analysis_id = chunk.analysis_id
+  AND stack_files.ordinal = chunk.ordinal
+WHERE COALESCE(files.entry_count, 0) != chunk.files_length
+   OR COALESCE(stack_files.entry_count, 0) != chunk.stack_files_length;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_chunk_file_index
+WHERE file_type != 'object' OR id_type IS NOT 'text'
+   OR file_id IS NULL OR file_id = '';
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_chunk_file_index
+GROUP BY analysis_id, file_id HAVING COUNT(*) > 1;
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT file.analysis_id
+FROM review_analysis_chunk_file_index AS file
+LEFT JOIN review_analysis_manifest_file_index AS manifest_file
+  ON manifest_file.analysis_id = file.analysis_id AND manifest_file.file_id = file.file_id
+WHERE manifest_file.analysis_id IS NULL;
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT manifest_file.analysis_id
+FROM review_analysis_manifest_file_index AS manifest_file
+LEFT JOIN review_analysis_chunk_file_index AS file
+  ON file.analysis_id = manifest_file.analysis_id AND file.file_id = manifest_file.file_id
+WHERE file.analysis_id IS NULL;
+
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_stack_file_index
+WHERE id_type != 'text' OR file_id IS NULL OR file_id = '';
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT analysis_id FROM review_analysis_stack_file_index
+GROUP BY analysis_id, ordinal, file_id HAVING COUNT(*) > 1;
+INSERT OR IGNORE INTO review_analysis_invalid
+SELECT stack_file.analysis_id
+FROM review_analysis_stack_file_index AS stack_file
+LEFT JOIN review_analysis_chunk_file_index AS file
+  ON file.analysis_id = stack_file.analysis_id AND file.ordinal = stack_file.ordinal
+ AND file.file_id = stack_file.file_id
+WHERE file.analysis_id IS NULL;
+
+DELETE FROM review_analysis
+WHERE id IN (SELECT analysis_id FROM review_analysis_invalid);
 
 UPDATE review_analysis
-SET generation = json_extract(CAST(payload AS TEXT), '$.generation');
+SET generation = (
+    SELECT manifest.generation FROM review_analysis_manifest_scalars AS manifest
+    WHERE manifest.analysis_id = review_analysis.id
+);
 
 INSERT INTO review_analysis_file_index (review_analysis_id, file_id, ordinal)
-SELECT review_analysis_id, file_id, ordinal
-FROM review_analysis_file_index_backfill
-WHERE review_analysis_id IN (SELECT id FROM review_analysis);
+SELECT file.analysis_id, file.file_id, file.ordinal
+FROM review_analysis_chunk_file_index AS file
+JOIN review_analysis AS analysis ON analysis.id = file.analysis_id;
 
-DROP TABLE review_analysis_file_index_backfill;
+DROP TABLE review_analysis_invalid;
+DROP TABLE review_analysis_stack_file_index;
+DROP TABLE review_analysis_chunk_file_index;
+DROP TABLE review_analysis_chunk_scalars;
+DROP TABLE review_analysis_manifest_tree_index;
 DROP TABLE review_analysis_manifest_file_index;
 DROP TABLE review_analysis_manifest_stack_index;
-DROP TABLE review_analysis_manifest_tree_index;
-DROP TABLE review_analysis_stack_file_index;
+DROP TABLE review_analysis_manifest_scalars;

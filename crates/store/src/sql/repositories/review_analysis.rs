@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -56,10 +56,10 @@ pub(crate) const REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES: usize = MAX_REVIEW_ANAL
     * DECODED_PAGE_MEMORY_MULTIPLIER
     + size_of::<ReviewAnalysisPage>();
 
+type ReviewPageKey = (RecordId, String, i32);
+
 struct CachedReviewPage {
-    analysis_id: RecordId,
-    generation: String,
-    ordinal: i32,
+    tick: u64,
     bytes: usize,
     page: Arc<ReviewAnalysisPage>,
     file_positions: HashMap<String, usize>,
@@ -67,7 +67,10 @@ struct CachedReviewPage {
 
 #[derive(Default)]
 pub(crate) struct ReviewPageCache {
-    pages: VecDeque<CachedReviewPage>,
+    pages: HashMap<ReviewPageKey, CachedReviewPage>,
+    recency: BTreeMap<u64, ReviewPageKey>,
+    analyses: HashMap<RecordId, (String, HashSet<i32>)>,
+    tick: u64,
     bytes: usize,
     #[cfg(feature = "test-fixtures")]
     decodes: usize,
@@ -76,6 +79,8 @@ pub(crate) struct ReviewPageCache {
 impl ReviewPageCache {
     pub(crate) fn clear(&mut self) {
         self.pages.clear();
+        self.recency.clear();
+        self.analyses.clear();
         self.bytes = 0;
     }
 
@@ -89,6 +94,54 @@ impl ReviewPageCache {
         self.bytes
     }
 
+    fn next_tick(&mut self) -> Result<u64> {
+        self.tick = self
+            .tick
+            .checked_add(1)
+            .ok_or_else(|| invalid("review analysis page cache recency overflowed"))?;
+        Ok(self.tick)
+    }
+
+    fn remove_page(&mut self, key: &ReviewPageKey) -> Result<()> {
+        let entry = self
+            .pages
+            .remove(key)
+            .ok_or_else(|| invalid("review analysis page cache accounting is invalid"))?;
+        self.recency
+            .remove(&entry.tick)
+            .ok_or_else(|| invalid("review analysis page cache accounting is invalid"))?;
+        self.bytes = self
+            .bytes
+            .checked_sub(entry.bytes)
+            .ok_or_else(|| invalid("review analysis page cache accounting is invalid"))?;
+        let (_, ordinals) = self
+            .analyses
+            .get_mut(&key.0)
+            .ok_or_else(|| invalid("review analysis page cache accounting is invalid"))?;
+        if !ordinals.remove(&key.2) {
+            return Err(invalid("review analysis page cache accounting is invalid"));
+        }
+        if ordinals.is_empty() {
+            self.analyses.remove(&key.0);
+        }
+        Ok(())
+    }
+
+    fn evict_stale_generation(&mut self, analysis_id: &RecordId, generation: &str) -> Result<()> {
+        if let Some((cached_generation, ordinals)) = self.analyses.get(analysis_id) {
+            if cached_generation != generation {
+                let keys: Vec<_> = ordinals
+                    .iter()
+                    .map(|ordinal| (analysis_id.clone(), cached_generation.clone(), *ordinal))
+                    .collect();
+                for key in keys {
+                    self.remove_page(&key)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn cached_file(
         &mut self,
         analysis_id: &RecordId,
@@ -96,27 +149,23 @@ impl ReviewPageCache {
         ordinal: i32,
         file_id: &str,
     ) -> Result<Option<ReviewFile>> {
-        let mut retained = VecDeque::new();
-        while let Some(entry) = self.pages.pop_front() {
-            if entry.analysis_id == *analysis_id && entry.generation != generation {
-                self.bytes -= entry.bytes;
-            } else {
-                retained.push_back(entry);
-            }
-        }
-        self.pages = retained;
-        if let Some(position) = self.pages.iter().position(|entry| {
-            entry.analysis_id == *analysis_id
-                && entry.generation == generation
-                && entry.ordinal == ordinal
-        }) {
+        self.evict_stale_generation(analysis_id, generation)?;
+        let key = (analysis_id.clone(), generation.to_owned(), ordinal);
+        if self.pages.contains_key(&key) {
+            let tick = self.next_tick()?;
             let entry = self
                 .pages
-                .remove(position)
+                .get_mut(&key)
                 .ok_or_else(|| invalid("review analysis page cache accounting is invalid"))?;
-            let file = file_at_position(&entry.page, &entry.file_positions, file_id);
-            self.pages.push_back(entry);
-            return file.map(Some);
+            let file = file_at_position(&entry.page, &entry.file_positions, file_id)?;
+            self.recency
+                .remove(&entry.tick)
+                .ok_or_else(|| invalid("review analysis page cache accounting is invalid"))?;
+            entry.tick = tick;
+            if self.recency.insert(tick, key).is_some() {
+                return Err(invalid("review analysis page cache accounting is invalid"));
+            }
+            return Ok(Some(file));
         }
         Ok(None)
     }
@@ -153,22 +202,27 @@ impl ReviewPageCache {
             .saturating_mul(DECODED_PAGE_MEMORY_MULTIPLIER)
             .saturating_add(size_of::<ReviewAnalysisPage>());
         if bytes <= REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES {
-            while self.bytes + bytes > REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES {
-                if let Some(removed) = self.pages.pop_front() {
-                    self.bytes -= removed.bytes;
-                } else {
-                    return Err(invalid("review analysis page cache accounting is invalid"));
-                }
+            while self.bytes.saturating_add(bytes) > REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES {
+                let key =
+                    self.recency.first_key_value().map(|(_, key)| key.clone()).ok_or_else(
+                        || invalid("review analysis page cache accounting is invalid"),
+                    )?;
+                self.remove_page(&key)?;
+            }
+            let tick = self.next_tick()?;
+            let key = (analysis_id.clone(), generation.to_owned(), ordinal);
+            if self.pages.contains_key(&key) || self.recency.insert(tick, key.clone()).is_some() {
+                return Err(invalid("review analysis page cache accounting is invalid"));
             }
             self.bytes += bytes;
-            self.pages.push_back(CachedReviewPage {
-                analysis_id: analysis_id.clone(),
-                generation: generation.to_owned(),
-                ordinal,
-                bytes,
-                page,
-                file_positions,
-            });
+            let (_, ordinals) = self
+                .analyses
+                .entry(analysis_id.clone())
+                .or_insert_with(|| (generation.to_owned(), HashSet::new()));
+            if !ordinals.insert(ordinal) {
+                return Err(invalid("review analysis page cache accounting is invalid"));
+            }
+            self.pages.insert(key, CachedReviewPage { tick, bytes, page, file_positions });
         }
         Ok(file)
     }

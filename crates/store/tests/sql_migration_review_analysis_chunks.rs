@@ -4,7 +4,10 @@ use diesel::sql_types::{Binary, Integer, Text};
 use diesel_migrations::MigrationHarness;
 use serde_json::{json, Value};
 use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
-use store::{get_review_analysis_file, replace_current_review_comparison, MIGRATIONS};
+use store::{
+    get_review_analysis_file, get_review_analysis_manifest, get_review_analysis_page,
+    replace_current_review_comparison, MIGRATIONS,
+};
 
 use crate::sql_review_analysis::{
     analysis, capture, inventory, large_analysis_and_inventory_for, scope,
@@ -249,7 +252,7 @@ fn file_index_migration_discards_duplicate_stack_ids() {
     const FILE_COUNT: usize = 4;
     const STACK_COUNT: usize = 2;
     let migration = include_str!("../migrations/00000000000045_review_analysis_file_index/up.sql");
-    assert!(migration.contains("GROUP BY stack.stack_id HAVING COUNT(*) > 1"));
+    assert!(migration.contains("GROUP BY analysis_id, stack_id HAVING COUNT(*) > 1"));
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
@@ -298,6 +301,94 @@ fn file_index_migration_discards_duplicate_stack_ids() {
     assert_eq!(count(&mut connection, "review_analysis"), 0);
     assert_eq!(count(&mut connection, "review_analysis_chunk"), 0);
     assert_eq!(count(&mut connection, "review_analysis_file_index"), 0);
+}
+
+#[test]
+fn file_index_migration_discards_duplicate_stack_file_ids() {
+    const FILE_COUNT: usize = 2;
+    const STACK_COUNT: usize = 1;
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
+    assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let (analysis, inventory) = large_analysis_and_inventory_for(FILE_COUNT, STACK_COUNT);
+    let (manifest, mut pages) =
+        analysis.manifest_and_pages(&inventory, "test-generation").expect("valid pages");
+    assert_eq!(pages.len(), STACK_COUNT);
+    assert_eq!(pages[0].stack.file_ids.len(), FILE_COUNT);
+    pages[0].stack.file_ids[1] = pages[0].stack.file_ids[0].clone();
+    preindex_manifest(&mut connection, &manifest);
+    preindex_chunk(
+        &mut connection,
+        0,
+        &pages[0].stack.id,
+        &serde_json::to_vec(&pages[0]).expect("duplicate stack file ids JSON"),
+    );
+    assert_eq!(count(&mut connection, "review_analysis"), 1);
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply file index");
+    assert_eq!(applied.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    assert_eq!(count(&mut connection, "review_analysis"), 0);
+    assert_eq!(count(&mut connection, "review_analysis_chunk"), 0);
+    assert_eq!(count(&mut connection, "review_analysis_file_index"), 0);
+}
+
+#[test]
+fn file_index_migration_round_trips_generated_large_analyses() {
+    const CASES: [(usize, usize); 3] = [(1_668, 668), (1_666, 666), (1_666, 666)];
+    const TOTAL_FILES: usize = 5_000;
+    const TOTAL_STACKS: usize = 2_000;
+    assert_eq!(CASES.iter().map(|(files, _)| files).sum::<usize>(), TOTAL_FILES);
+    assert_eq!(CASES.iter().map(|(_, stacks)| stacks).sum::<usize>(), TOTAL_STACKS);
+    let mut surviving = 0;
+    for (file_count, stack_count) in CASES {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
+        assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
+        seed_chain(&mut connection, &seeded_oid("b2"));
+        replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+            .expect("comparison saved");
+        let (analysis, inventory) = large_analysis_and_inventory_for(file_count, stack_count);
+        analysis.validated_against(&inventory).expect("generated analysis validates");
+        let (manifest, pages) =
+            analysis.manifest_and_pages(&inventory, "test-generation").expect("generated pages");
+        assert_eq!(pages.len(), stack_count);
+        preindex_manifest(&mut connection, &manifest);
+        for page in &pages {
+            preindex_chunk(
+                &mut connection,
+                i32::try_from(page.ordinal).expect("ordinal fits"),
+                &page.stack.id,
+                &serde_json::to_vec(page).expect("page JSON"),
+            );
+        }
+        let applied = connection.run_next_migration(MIGRATIONS).expect("apply file index");
+        assert_eq!(applied.to_string(), FILE_INDEX_MIGRATION_VERSION);
+        assert_eq!(count(&mut connection, "review_analysis"), 1);
+        assert_eq!(count(&mut connection, "review_analysis_chunk"), stack_count as i64);
+        assert_eq!(count(&mut connection, "review_analysis_file_index"), file_count as i64);
+        let loaded_manifest = get_review_analysis_manifest(&mut connection, &scope())
+            .expect("manifest read")
+            .expect("manifest exists");
+        assert_eq!(loaded_manifest, manifest);
+        let page = get_review_analysis_page(
+            &mut connection,
+            &scope(),
+            u32::try_from(stack_count - 1).expect("last ordinal fits"),
+        )
+        .expect("page read")
+        .expect("page exists");
+        assert_eq!(page, pages[stack_count - 1]);
+        let last_file = analysis.files.last().expect("last file exists");
+        assert_eq!(
+            get_review_analysis_file(&mut connection, &scope(), &last_file.id)
+                .expect("file lookup"),
+            Some(last_file.clone()),
+        );
+        surviving += 1;
+    }
+    assert_eq!(surviving, CASES.len());
 }
 
 #[test]

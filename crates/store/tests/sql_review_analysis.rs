@@ -61,6 +61,9 @@ const CACHE_TEST_PAGE_BYTES: usize = MAX_REVIEW_ANALYSIS_CHUNK_BYTES - 1;
 const CACHE_TEST_PAGE_COUNT: i32 = 2;
 const CACHE_LRU_PAGE_COUNT: i32 = 3;
 const CACHE_LRU_PAGE_BYTES: usize = MAX_REVIEW_ANALYSIS_CHUNK_BYTES / 3;
+const MANY_CACHE_STACK_COUNT: usize = 160;
+const MANY_CACHE_FILE_COUNT: usize = MANY_CACHE_STACK_COUNT * 2;
+const MANY_CACHE_PAGE_BYTES: usize = 128_000;
 
 #[derive(Debug, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = store::sql_schema::review_analysis)]
@@ -635,6 +638,88 @@ async fn decoded_page_cache_evicts_least_recently_used_page() {
         store.review_analysis_page_cache_bytes().expect("cache bytes")
             <= store.review_analysis_page_cache_budget_bytes()
     );
+}
+
+#[tokio::test]
+async fn many_small_cached_pages_preserve_hits_eviction_and_generation() {
+    let (analysis, inventory) =
+        large_analysis_and_inventory_for(MANY_CACHE_FILE_COUNT, MANY_CACHE_STACK_COUNT);
+    assert_eq!(analysis.stacks.len(), MANY_CACHE_STACK_COUNT);
+    let first_id = analysis.stacks[0].file_ids[0].clone();
+    let last_id = analysis.stacks[MANY_CACHE_STACK_COUNT - 1].file_ids[0].clone();
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
+        .expect("analysis saved");
+    for ordinal in 0..MANY_CACHE_STACK_COUNT {
+        pad_review_page(
+            &mut connection,
+            i32::try_from(ordinal).expect("ordinal fits"),
+            MANY_CACHE_PAGE_BYTES,
+        );
+    }
+    let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
+    assert!(store
+        .get_review_analysis_file(scope(), first_id.clone())
+        .await
+        .expect("first page loaded")
+        .is_some());
+    let one_page_bytes = store.review_analysis_page_cache_bytes().expect("first page bytes");
+    assert!(one_page_bytes > 0);
+    for stack in analysis.stacks.iter().skip(1) {
+        assert!(store
+            .get_review_analysis_file(scope(), stack.file_ids[0].clone())
+            .await
+            .expect("page loaded")
+            .is_some());
+    }
+    assert_eq!(
+        store.review_analysis_page_decode_count().expect("decode count"),
+        MANY_CACHE_STACK_COUNT
+    );
+    assert!(
+        store.review_analysis_page_cache_bytes().expect("cache bytes")
+            <= store.review_analysis_page_cache_budget_bytes()
+    );
+    assert!(store
+        .get_review_analysis_file(scope(), last_id.clone())
+        .await
+        .expect("recent page hit")
+        .is_some());
+    assert_eq!(
+        store.review_analysis_page_decode_count().expect("decode count"),
+        MANY_CACHE_STACK_COUNT
+    );
+    assert!(store
+        .get_review_analysis_file(scope(), first_id.clone())
+        .await
+        .expect("evicted page loaded")
+        .is_some());
+    assert_eq!(
+        store.review_analysis_page_decode_count().expect("decode count"),
+        MANY_CACHE_STACK_COUNT + 1
+    );
+    save_review_analysis(
+        &mut connection,
+        &analysis,
+        &inventory,
+        &capture("main"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("next generation saved");
+    assert!(store
+        .get_review_analysis_file(scope(), first_id)
+        .await
+        .expect("new generation page loaded")
+        .is_some());
+    assert_eq!(
+        store.review_analysis_page_decode_count().expect("decode count"),
+        MANY_CACHE_STACK_COUNT + 2
+    );
+    assert_eq!(store.review_analysis_page_cache_bytes().expect("cache bytes"), one_page_bytes);
 }
 
 #[test]

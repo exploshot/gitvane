@@ -249,6 +249,100 @@ fn assert_reopen_indexed(
 }
 
 #[test]
+fn file_index_migration_streams_pages_inside_the_analysis_transaction() {
+    const FILE_COUNT: usize = 4;
+    const STACK_COUNT: usize = 2;
+    let source = include_str!("../src/sql/repositories/review_analysis.rs");
+    let migration = source
+        .split_once("fn validate_preindex_analysis(")
+        .expect("backfill validator")
+        .1
+        .split_once("pub(crate) fn get_review_analysis_manifest(")
+        .expect("backfill validator boundary")
+        .0;
+    assert!(migration.contains("ReviewAnalysisPageValidator::new(&manifest)"));
+    assert!(migration.contains("validator.accept(&page)?"));
+    assert!(migration.contains("validator.finish()?"));
+    assert!(migration.contains(".first(connection)"));
+    assert!(migration.contains("diesel::insert_into(review_analysis_file_index::table)"));
+    assert!(!migration.contains("Vec<ReviewAnalysisPage>"));
+    assert!(!migration.contains("ReviewAnalysis::from_pages"));
+    assert!(!migration.contains(".load::<DbReviewAnalysisChunk>"));
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
+    assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let (analysis, inventory) = large_analysis_and_inventory_for(FILE_COUNT, STACK_COUNT);
+    let (manifest, mut pages) =
+        analysis.manifest_and_pages(&inventory, "test-generation").expect("two-stack pages");
+    assert_eq!(pages.len(), STACK_COUNT);
+    assert_eq!(pages.iter().map(|page| page.files.len()).sum::<usize>(), FILE_COUNT);
+    pages[1].files[0].path = pages[0].files[0].path.clone();
+    preindex_manifest(&mut connection, &manifest);
+    for page in pages {
+        preindex_chunk(
+            &mut connection,
+            i32::try_from(page.ordinal).expect("ordinal fits"),
+            &page.stack.id,
+            &serde_json::to_vec(&page).expect("page JSON"),
+        );
+    }
+    preindex_valid_sibling(&mut connection);
+    assert_eq!(count(&mut connection, "review_analysis"), 2);
+    assert_eq!(count(&mut connection, "review_analysis_chunk"), STACK_COUNT as i64 + 1);
+    drop(connection);
+    let connection = open_in(directory.path());
+    assert_surviving_sibling(directory.path(), connection, &seeded_id("f7"));
+}
+
+#[test]
+fn file_index_migration_discards_malformed_identity_text_and_retains_indexed_sibling() {
+    const MALFORMED_ID: &str = "not-a-record-id";
+    const MALFORMED_HEAD: &str = "not-an-oid";
+    for malformed_id in [false, true] {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
+        assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
+        seed_chain(&mut connection, &seeded_oid("b2"));
+        preindex_analysis(&mut connection, &page_payload());
+        preindex_valid_sibling(&mut connection);
+        let invalid_id = seeded_id("f6");
+        if malformed_id {
+            diesel::sql_query(
+                "INSERT INTO review_analysis (id, provider_account_id, provider_repository_id, \
+                 pull_request_id, effective_base_oid, head_oid, schema_version, is_valid, payload, \
+                 payload_bytes, reconciliation_digest, candidate_metadata, saved_at, invalidated_at) \
+                 SELECT ?1, provider_account_id, provider_repository_id, pull_request_id, \
+                 effective_base_oid, head_oid, schema_version, 0, payload, payload_bytes, \
+                 reconciliation_digest, candidate_metadata, saved_at, saved_at \
+                 FROM review_analysis WHERE id = ?2",
+            )
+            .bind::<Text, _>(MALFORMED_ID)
+            .bind::<Text, _>(invalid_id.as_str())
+            .execute(&mut connection)
+            .expect("malformed id fixture");
+            diesel::sql_query("DELETE FROM review_analysis WHERE id = ?1")
+                .bind::<Text, _>(invalid_id.as_str())
+                .execute(&mut connection)
+                .expect("remove valid source");
+        } else {
+            diesel::sql_query("UPDATE review_analysis SET head_oid = ?1 WHERE id = ?2")
+                .bind::<Text, _>(MALFORMED_HEAD)
+                .bind::<Text, _>(invalid_id.as_str())
+                .execute(&mut connection)
+                .expect("malformed head fixture");
+        }
+        assert_eq!(count(&mut connection, "review_analysis"), 2);
+        drop(connection);
+        let connection = open_in(directory.path());
+        assert_surviving_sibling(directory.path(), connection, &seeded_id("f7"));
+    }
+}
+
+#[test]
 fn file_index_migration_indexes_every_file_in_large_analysis() {
     use store::sql_schema::review_analysis_file_index;
 
@@ -740,7 +834,7 @@ fn indexed_file_lookup_projects_generation_without_manifest_payload() {
         .split_once("fn get_review_analysis_file_cached(")
         .expect("file lookup")
         .1
-        .split_once("pub(crate) fn fetch_review_analysis_payload(")
+        .split_once("pub(crate) fn current_review_analysis_scope(")
         .expect("file lookup boundary")
         .0;
     assert!(lookup.contains("fetch_review_analysis_file_header(connection, scope)"));

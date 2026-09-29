@@ -59,8 +59,7 @@ use crate::sql::records::{
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
-    ReviewAnalysisRuleTableLookup, ReviewComparisonCapture, ReviewPageCache,
-    ReviewPublicationBaseline, ReviewPublicationSelector,
+    ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
 use crate::sql::stack;
 use crate::sql::stack::StackImportApplication;
@@ -702,19 +701,6 @@ impl SqlStore {
     #[cfg(feature = "test-fixtures")]
     pub fn review_analysis_page_cache_budget_bytes(&self) -> usize {
         crate::sql::repositories::review_analysis::REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES
-    }
-
-    pub async fn get_review_analysis_for_rule_table(
-        &self,
-        scope: ReviewAnalysisScope,
-        table: ReviewOrderRuleTable,
-    ) -> Result<ReviewAnalysisRuleTableLookup> {
-        #[cfg(feature = "test-support")]
-        self.review_analysis_loads.fetch_add(1, Ordering::SeqCst);
-        self.call(move |connection| {
-            store::get_review_analysis_for_rule_table(connection, &scope, &table)
-        })
-        .await
     }
 
     pub async fn current_review_analysis_scope(

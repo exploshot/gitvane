@@ -15,14 +15,14 @@ use store::{
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
     begin_pull_request_refresh, current_review_analysis_scope,
     find_pull_request_by_provider_repository_and_number, get_review_analysis_file,
-    get_review_analysis_for_rule_table, ingest_pull_request_page, list_configured_review_teammates,
-    load_review_node_expansions, publish_review_analysis, replace_configured_review_teammates,
-    replace_current_review_comparison, review_density, save_review_analysis, set_review_density,
-    set_review_node_expanded, snapshot_review_publication, upsert_pull_request,
-    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
-    PullRequestInboxObservation, PullRequestObservation, PullRequestPage, PullRequestRecord,
-    PullRequestState, PullRequestSyncScope, ReviewAnalysisRuleTableLookup, ReviewComparisonCapture,
-    ReviewPublicationSelector,
+    get_review_analysis_manifest, get_review_analysis_order_rule_digest, ingest_pull_request_page,
+    list_configured_review_teammates, load_review_node_expansions, publish_review_analysis,
+    replace_configured_review_teammates, replace_current_review_comparison, review_density,
+    save_review_analysis, set_review_density, set_review_node_expanded,
+    snapshot_review_publication, upsert_pull_request, ProviderAccountRecord,
+    ProviderRepositoryRecord, PullRequestInboxBucket, PullRequestInboxObservation,
+    PullRequestObservation, PullRequestPage, PullRequestRecord, PullRequestState,
+    PullRequestSyncScope, ReviewComparisonCapture, ReviewPublicationSelector,
 };
 
 fn get_review_analysis(
@@ -2790,12 +2790,12 @@ fn rule_table_lookup_separates_a_stale_digest_from_a_cache_miss() {
     replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
         .expect("comparison projection saved");
     let effective_table = ReviewOrderRuleTable::default();
-    assert_eq!(
-        get_review_analysis_for_rule_table(&mut connection, &scope(), &effective_table)
-            .expect("an empty analysis table is an outcome, not an error"),
-        ReviewAnalysisRuleTableLookup::Absent,
-        "no stored analysis must report Absent"
-    );
+    assert!(get_review_analysis_manifest(&mut connection, &scope())
+        .expect("empty manifest lookup")
+        .is_none());
+    assert!(get_review_analysis_order_rule_digest(&mut connection, &scope())
+        .expect("empty digest lookup")
+        .is_none());
 
     assert!(
         !analysis().files.is_empty(),
@@ -2810,10 +2810,13 @@ fn rule_table_lookup_separates_a_stale_digest_from_a_cache_miss() {
     )
     .expect("analysis saved under the default order rule table");
 
+    let manifest = get_review_analysis_manifest(&mut connection, &scope())
+        .expect("matching manifest lookup")
+        .expect("matching manifest exists");
+    assert_eq!(manifest.order_rule_digest, effective_table.digest());
     assert_eq!(
-        get_review_analysis_for_rule_table(&mut connection, &scope(), &effective_table)
-            .expect("matching digest is served"),
-        ReviewAnalysisRuleTableLookup::Hit(Box::new(analysis()))
+        get_review_analysis(&mut connection, &scope()).expect("page lookup"),
+        Some(analysis())
     );
 
     let stale_table = mutated_order_rule_table();
@@ -2822,10 +2825,10 @@ fn rule_table_lookup_separates_a_stale_digest_from_a_cache_miss() {
         effective_table.digest(),
         "the fixture must actually change the digest to exercise staleness"
     );
-    assert_eq!(
-        get_review_analysis_for_rule_table(&mut connection, &scope(), &stale_table)
-            .expect("a digest mismatch is an outcome, not a store error"),
-        ReviewAnalysisRuleTableLookup::StaleRuleDigest,
-        "a digest mismatch must be a typed outcome, never Absent or a silently served row"
+    assert_ne!(
+        get_review_analysis_order_rule_digest(&mut connection, &scope())
+            .expect("stale digest lookup")
+            .expect("stored digest exists"),
+        stale_table.digest()
     );
 }

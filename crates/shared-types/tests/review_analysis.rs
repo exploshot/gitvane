@@ -4,14 +4,14 @@ use shared_types::provider::ProviderKind;
 use shared_types::{
     DiffSide, InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue,
     NormalizedPullRequest, PrInboxRow, PrQueryState, RankedInboxRow, ReviewAnalysis,
-    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewBranch, ReviewChangeKind, ReviewDensity,
-    ReviewDerivationRule, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
-    ReviewInventoryFile, ReviewInventoryTruncationReason, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, ReviewNodeId, ReviewNodeRanking, ReviewOrderReason,
-    ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules, ReviewPriority,
-    ReviewRelation, ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewScoreComponent,
-    ReviewSection, ReviewSectionTree, ReviewSignal, ReviewSignalValue, ReviewStack,
-    ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewNodeExpandedRequest,
+    ReviewAnalysisInventory, ReviewAnalysisPageValidator, ReviewAnalysisScope, ReviewBranch,
+    ReviewChangeKind, ReviewDensity, ReviewDerivationRule, ReviewFile, ReviewFileLineCoverage,
+    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewInventoryTruncationReason,
+    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeId, ReviewNodeRanking,
+    ReviewOrderReason, ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules,
+    ReviewPriority, ReviewRelation, ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
+    ReviewScoreComponent, ReviewSection, ReviewSectionTree, ReviewSignal, ReviewSignalValue,
+    ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewNodeExpandedRequest,
     MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_PATH_BYTES,
     REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KINDS,
     REVIEW_RELATION_KIND_COUNT, REVIEW_ROLES, REVIEW_ROLE_COUNT, REVIEW_SIGNALS,
@@ -144,6 +144,65 @@ fn analysis() -> ReviewAnalysis {
             },
         }],
     }
+}
+
+#[test]
+fn streaming_pages_validate_cross_page_identity_and_deferred_relations() {
+    let mut value = analysis();
+    value.stacks[0].file_ids = vec!["file-runtime".to_owned()];
+    value.stacks.push(ReviewStack {
+        id: "asset-stack".to_owned(),
+        title: "Asset".to_owned(),
+        explanation: "The asset is reviewed separately.".to_owned(),
+        cohesion: ReviewStackCohesion::PathAffinity { shared_prefix: String::new() },
+        file_ids: vec!["file-logo".to_owned()],
+    });
+    value.file_tree[0].tree.branches.clear();
+    value.file_tree.push(ReviewStackTree {
+        stack_id: "asset-stack".to_owned(),
+        tree: ReviewTree { branches: Vec::new() },
+    });
+    value.files[1].ranking.order_rank = 0;
+    for file in &mut value.files {
+        file.ranking.role = ReviewRole::Core;
+        file.ranking.order_reason = ReviewOrderReason::RoleRank { role: ReviewRole::Core };
+    }
+    value.relations.push(ReviewRelation {
+        from_node_id: ReviewNodeId::File { file_id: "file-runtime".to_owned() },
+        to_node_id: ReviewNodeId::File { file_id: "file-logo".to_owned() },
+        kind: ReviewRelationKind::SiblingPath,
+        weight: ReviewRelationKind::SiblingPath.default_weight(),
+        evidence: ReviewRelationEvidence::PathAffinity { shared_prefix: String::new() },
+    });
+    value.validated_against(&inventory()).expect("two-stack analysis validates");
+    let (manifest, pages) =
+        value.manifest_and_pages(&inventory(), "test-generation").expect("two-stack pages");
+    assert_eq!(pages.len(), 2);
+    let mut validator = ReviewAnalysisPageValidator::new(&manifest).expect("manifest validates");
+    validator.accept(&pages[0]).expect("first page accepts forward relation");
+    validator.accept(&pages[1]).expect("second page resolves target");
+    validator.finish().expect("complete inventory resolves relation");
+    assert_eq!(
+        ReviewAnalysis::from_pages(manifest.clone(), pages.clone()).expect("reassembly"),
+        value
+    );
+
+    let mut duplicate_path = pages.clone();
+    duplicate_path[1].files[0].path = duplicate_path[0].files[0].path.clone();
+    let mut validator = ReviewAnalysisPageValidator::new(&manifest).expect("manifest validates");
+    validator.accept(&duplicate_path[0]).expect("first page accepts");
+    assert!(validator.accept(&duplicate_path[1]).is_err());
+    assert!(ReviewAnalysis::from_pages(manifest.clone(), duplicate_path).is_err());
+
+    let mut unknown_target = pages;
+    unknown_target[0].relations[0].to_node_id =
+        ReviewNodeId::File { file_id: "file-absent".to_owned() };
+    let mut validator = ReviewAnalysisPageValidator::new(&manifest).expect("manifest validates");
+    for page in &unknown_target {
+        validator.accept(page).expect("page shape accepts deferred target");
+    }
+    assert!(validator.finish().is_err());
+    assert!(ReviewAnalysis::from_pages(manifest, unknown_target).is_err());
 }
 
 #[test]

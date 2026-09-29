@@ -7,10 +7,9 @@ use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisPage,
-    ReviewAnalysisScope, ReviewDensity, ReviewFile, ReviewInventoryCompleteness,
-    ReviewInventoryFile, ReviewNodeId, ReviewOrderRuleTable, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
-    REVIEW_ANALYSIS_SCHEMA_VERSION,
+    ReviewAnalysisPageValidator, ReviewAnalysisScope, ReviewDensity, ReviewFile, ReviewNodeId,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
+    MAX_REVIEW_ANALYSIS_JSON_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 
 use crate::sql::error::{bounded_value, map_backend_error, sql_err, transaction};
@@ -285,13 +284,6 @@ pub struct ReviewComparisonCapture {
     pub captured_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum ReviewAnalysisRuleTableLookup {
-    Hit(Box<ReviewAnalysis>),
-    StaleRuleDigest,
-    Absent,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewPublicationSelector {
     pub provider_account_id: String,
@@ -405,6 +397,51 @@ struct DbReviewAnalysis {
     saved_at: i64,
     invalidated_at: Option<i64>,
     order_rule_digest: String,
+}
+
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = review_analysis)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbPreindexReviewAnalysis {
+    id: String,
+    provider_account_id: String,
+    provider_repository_id: String,
+    pull_request_id: String,
+    effective_base_oid: String,
+    head_oid: String,
+    schema_version: String,
+    generation: String,
+    is_valid: bool,
+    payload: Vec<u8>,
+    payload_bytes: i32,
+    reconciliation_digest: String,
+    candidate_metadata: String,
+    saved_at: i64,
+    invalidated_at: Option<i64>,
+    order_rule_digest: String,
+}
+
+impl DbPreindexReviewAnalysis {
+    fn parse(self) -> Result<DbReviewAnalysis> {
+        Ok(DbReviewAnalysis {
+            id: RecordId::parse(&self.id)?,
+            provider_account_id: RecordId::parse(&self.provider_account_id)?,
+            provider_repository_id: RecordId::parse(&self.provider_repository_id)?,
+            pull_request_id: RecordId::parse(&self.pull_request_id)?,
+            effective_base_oid: CommitOid::parse(&self.effective_base_oid)?,
+            head_oid: CommitOid::parse(&self.head_oid)?,
+            schema_version: self.schema_version,
+            generation: self.generation,
+            is_valid: self.is_valid,
+            payload: self.payload,
+            payload_bytes: self.payload_bytes,
+            reconciliation_digest: self.reconciliation_digest,
+            candidate_metadata: self.candidate_metadata,
+            saved_at: self.saved_at,
+            invalidated_at: self.invalidated_at,
+            order_rule_digest: self.order_rule_digest,
+        })
+    }
 }
 
 #[derive(Queryable, Selectable)]
@@ -1132,29 +1169,6 @@ pub(crate) fn publish_review_analysis(
     advance_publication_generation(connection, &state, next_projection_generation(&state)?)
 }
 
-pub(crate) fn get_review_analysis_for_rule_table(
-    connection: &mut SqliteConnection,
-    scope: &ReviewAnalysisScope,
-    table: &ReviewOrderRuleTable,
-) -> Result<ReviewAnalysisRuleTableLookup> {
-    let Some(analysis) = fetch_valid_review_analysis(connection, scope)? else {
-        return Ok(ReviewAnalysisRuleTableLookup::Absent);
-    };
-    if analysis.order_rule_digest != table.digest() {
-        return Ok(ReviewAnalysisRuleTableLookup::StaleRuleDigest);
-    }
-    Ok(ReviewAnalysisRuleTableLookup::Hit(Box::new(analysis)))
-}
-
-fn fetch_valid_review_analysis(
-    connection: &mut SqliteConnection,
-    scope: &ReviewAnalysisScope,
-) -> Result<Option<ReviewAnalysis>> {
-    fetch_review_analysis_payload(connection, scope)?
-        .map(|payload| decode_review_analysis_payload(scope, &payload))
-        .transpose()
-}
-
 fn fetch_review_analysis_row(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
@@ -1355,65 +1369,49 @@ pub(crate) fn backfill_review_analysis_file_index(connection: &mut SqliteConnect
         .map_err(sql_err(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE))?;
         let Some(pending) = pending else { return Ok(()) };
         last_id = pending.id.clone();
-        transaction(connection, BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {
-            let row: DbReviewAnalysis = review_analysis::table
+        match transaction(connection, BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {
+            let row: DbPreindexReviewAnalysis = review_analysis::table
                 .find(&pending.id)
-                .select(DbReviewAnalysis::as_select())
+                .select(DbPreindexReviewAnalysis::as_select())
                 .first(connection)
                 .map_err(|error| {
                     map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
                 })?;
-            match validate_preindex_analysis(connection, row) {
-                Ok((row, analysis)) => {
-                    diesel::update(review_analysis::table.find(&row.id))
-                        .set((
-                            review_analysis::generation.eq(&row.generation),
-                            review_analysis::order_rule_digest.eq(&row.order_rule_digest),
-                        ))
-                        .execute(connection)
-                        .map_err(|error| {
-                            map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
-                        })?;
-                    for (position, stack) in analysis.stacks.iter().enumerate() {
-                        let ordinal = i32::try_from(position).map_err(|_| {
-                            invalid("review analysis page ordinal is unrepresentable")
-                        })?;
-                        for file_id in &stack.file_ids {
-                            diesel::insert_into(review_analysis_file_index::table)
-                                .values(DbNewReviewAnalysisFileIndex {
-                                    review_analysis_id: &row.id,
-                                    file_id,
-                                    ordinal,
-                                })
-                                .execute(connection)
-                                .map_err(|error| {
-                                    map_backend_error(
-                                        BACKFILL_OPERATION,
-                                        REVIEW_ANALYSIS_FILE_INDEX_TABLE,
-                                        error,
-                                    )
-                                })?;
-                        }
-                    }
-                }
-                Err(Error::Validation { .. }) => {
-                    diesel::delete(review_analysis::table.find(&pending.id))
-                        .execute(connection)
-                        .map_err(|error| {
-                            map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
-                        })?;
-                }
-                Err(error) => return Err(error),
-            }
+            let (analysis_id, generation, order_rule_digest) =
+                validate_preindex_analysis(connection, row.parse()?)?;
+            diesel::update(review_analysis::table.find(&analysis_id))
+                .set((
+                    review_analysis::generation.eq(&generation),
+                    review_analysis::order_rule_digest.eq(&order_rule_digest),
+                ))
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
+                })?;
             Ok(())
-        })?;
+        }) {
+            Ok(()) => {}
+            Err(Error::Validation { .. }) => {
+                transaction(connection, BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {
+                    diesel::delete(
+                        review_analysis::table.filter(review_analysis::id.eq(&pending.id)),
+                    )
+                    .execute(connection)
+                    .map_err(|error| {
+                        map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
+                    })?;
+                    Ok(())
+                })?;
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
 fn validate_preindex_analysis(
     connection: &mut SqliteConnection,
     mut row: DbReviewAnalysis,
-) -> Result<(DbReviewAnalysis, ReviewAnalysis)> {
+) -> Result<(RecordId, String, String)> {
     let payload_bytes = usize::try_from(row.payload_bytes)
         .map_err(|_| invalid("review analysis payload byte count is invalid"))?;
     if payload_bytes != row.payload.len() || payload_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES {
@@ -1446,7 +1444,7 @@ fn validate_preindex_analysis(
     if chunk_count != expected {
         return Err(invalid("review analysis page inventory is incomplete"));
     }
-    let mut pages = Vec::with_capacity(manifest.stack_ids.len());
+    let mut validator = ReviewAnalysisPageValidator::new(&manifest)?;
     for position in 0..manifest.stack_ids.len() {
         let ordinal = i32::try_from(position)
             .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
@@ -1463,10 +1461,23 @@ fn validate_preindex_analysis(
         if chunk.review_analysis_id != row.id {
             return Err(invalid("review analysis stack page owner is invalid"));
         }
-        pages.push(decode_page(chunk, &manifest)?);
+        let page = decode_page(chunk, &manifest)?;
+        validator.accept(&page)?;
+        for file_id in &page.stack.file_ids {
+            diesel::insert_into(review_analysis_file_index::table)
+                .values(DbNewReviewAnalysisFileIndex {
+                    review_analysis_id: &row.id,
+                    file_id,
+                    ordinal,
+                })
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error)
+                })?;
+        }
     }
-    let analysis = ReviewAnalysis::from_pages(manifest, pages)?;
-    Ok((row, analysis))
+    validator.finish()?;
+    Ok((row.id, row.generation, row.order_rule_digest))
 }
 
 pub(crate) fn get_review_analysis_manifest(
@@ -1588,60 +1599,6 @@ fn get_review_analysis_file_from_header(
         return Err(invalid("review analysis file page identity is invalid"));
     }
     cache.file(&row.id, &row.generation, ordinal, file_id, chunk).map(Some)
-}
-
-pub(crate) fn fetch_review_analysis_payload(
-    connection: &mut SqliteConnection,
-    scope: &ReviewAnalysisScope,
-) -> Result<Option<Vec<u8>>> {
-    let Some(row) = fetch_review_analysis_row(connection, scope)? else { return Ok(None) };
-    let manifest = decode_manifest(&row, scope)?;
-    let chunks = review_analysis_chunk::table
-        .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
-        .order(review_analysis_chunk::ordinal.asc())
-        .select(DbReviewAnalysisChunk::as_select())
-        .load::<DbReviewAnalysisChunk>(connection)
-        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?;
-    let pages = chunks
-        .into_iter()
-        .map(|chunk| {
-            if chunk.review_analysis_id != row.id {
-                return Err(invalid("review analysis stack page owner is invalid"));
-            }
-            decode_page(chunk, &manifest)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let analysis = ReviewAnalysis::from_pages(manifest, pages)?;
-    serde_json::to_vec(&analysis)
-        .map(Some)
-        .map_err(|error| invalid(format!("review analysis JSON is invalid: {error}")))
-}
-
-pub(crate) fn decode_review_analysis_payload(
-    scope: &ReviewAnalysisScope,
-    payload: &[u8],
-) -> Result<ReviewAnalysis> {
-    let analysis: ReviewAnalysis = serde_json::from_slice(payload)
-        .map_err(|error| invalid(format!("review analysis JSON is invalid: {error}")))?;
-    if analysis.scope != *scope {
-        return Err(invalid(INVALID_PROVENANCE));
-    }
-    let inventory = ReviewAnalysisInventory {
-        scope: analysis.scope.clone(),
-        completeness: ReviewInventoryCompleteness::Complete,
-        files: analysis
-            .files
-            .iter()
-            .map(|file| ReviewInventoryFile {
-                id: file.id.clone(),
-                path: file.path.clone(),
-                previous_path: file.previous_path.clone(),
-                line_coverage: file.line_coverage,
-            })
-            .collect(),
-    };
-    analysis.validated_against(&inventory)?;
-    Ok(analysis)
 }
 
 pub(crate) fn current_review_analysis_scope(

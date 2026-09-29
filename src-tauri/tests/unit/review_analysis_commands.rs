@@ -99,17 +99,23 @@ async fn published_review_analysis(
     else {
         return Ok(CachedReviewAnalysis::Absent);
     };
-    match store
-        .get_review_analysis_for_rule_table(scope, table.clone())
+    let Some(manifest) =
+        store.get_review_analysis_manifest(scope.clone()).await.map_err(IpcError::from)?
+    else {
+        return Ok(CachedReviewAnalysis::Absent);
+    };
+    if manifest.order_rule_digest != table.digest() {
+        return Ok(CachedReviewAnalysis::Stale);
+    }
+    load_analysis(store, scope)
         .await
         .map_err(IpcError::from)?
-    {
-        store::ReviewAnalysisRuleTableLookup::Hit(analysis) => {
-            Ok(CachedReviewAnalysis::Fresh(analysis))
-        }
-        store::ReviewAnalysisRuleTableLookup::StaleRuleDigest => Ok(CachedReviewAnalysis::Stale),
-        store::ReviewAnalysisRuleTableLookup::Absent => Ok(CachedReviewAnalysis::Absent),
-    }
+        .map(|analysis| CachedReviewAnalysis::Fresh(Box::new(analysis)))
+        .ok_or_else(|| {
+            IpcError::from(Error::Validation {
+                reason: "review analysis disappeared during page lookup".to_owned(),
+            })
+        })
 }
 
 async fn get_review_analysis_impl(

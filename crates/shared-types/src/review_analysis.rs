@@ -30,6 +30,12 @@ const OID_SHA1_HEX_LEN: usize = 40;
 const OID_SHA256_HEX_LEN: usize = 64;
 const DIGEST_HEX_LEN: usize = 64;
 const SIGNAL_COUNT: usize = 7;
+const IDENTITY_MEMORY_MULTIPLIER: usize = 16;
+const MAX_REVIEW_ANALYSIS_IDENTITY_MEMORY_BYTES: usize =
+    MAX_REVIEW_ANALYSIS_CHUNK_BYTES * IDENTITY_MEMORY_MULTIPLIER;
+const IDENTITY_ENTRY_MEMORY_BYTES: usize = std::mem::size_of::<ReviewNodeId>()
+    + MAX_REVIEW_ID_BYTES * 2
+    + std::mem::size_of::<usize>() * 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -534,7 +540,7 @@ fn validate_path_prefix(prefix: &str, field: &str) -> Result<()> {
 
 fn validate_ranking(
     ranking: &ReviewNodeRanking,
-    nodes: &BTreeMap<ReviewNodeId, &ReviewNodeRanking>,
+    contains_node: &impl Fn(&ReviewNodeId) -> bool,
     field: &str,
 ) -> Result<()> {
     if ranking.score_breakdown.len() != REVIEW_SIGNAL_COUNT {
@@ -586,7 +592,7 @@ fn validate_ranking(
         }
         ReviewOrderReason::FollowsDependency { node_id, .. }
         | ReviewOrderReason::CycleBroken { node_id, .. } => {
-            if !nodes.contains_key(node_id) {
+            if !contains_node(node_id) {
                 return Err(invalid(format!(
                     "review analysis {field} order reason names an unknown node"
                 )));
@@ -622,6 +628,290 @@ impl Write for BoundedJsonWriter {
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+pub struct ReviewAnalysisPageValidator<'a> {
+    manifest: &'a ReviewAnalysisManifest,
+    next_ordinal: usize,
+    expected_files: BTreeSet<&'a str>,
+    files: BTreeSet<String>,
+    paths: BTreeSet<String>,
+    nodes: BTreeMap<ReviewNodeId, ReviewRole>,
+    ranking_targets: BTreeSet<ReviewNodeId>,
+    incident: BTreeSet<ReviewNodeId>,
+    identity_bytes: usize,
+}
+
+impl<'a> ReviewAnalysisPageValidator<'a> {
+    pub fn new(manifest: &'a ReviewAnalysisManifest) -> Result<Self> {
+        validate_id(&manifest.generation, "review analysis generation")?;
+        if manifest.schema_version != REVIEW_ANALYSIS_SCHEMA_VERSION
+            || manifest.order_rule_version != REVIEW_ORDER_RULE_TABLE_VERSION
+        {
+            return Err(invalid("review analysis schema or order rule version is unsupported"));
+        }
+        validate_digest(&manifest.order_rule_digest, "order rule digest")?;
+        validate_scope(&manifest.scope)?;
+        validate_text(&manifest.intent, MAX_REVIEW_TITLE_BYTES, "intent")?;
+        validate_text(&manifest.summary, MAX_REVIEW_EXPLANATION_BYTES, "summary")?;
+        if manifest
+            .confidence
+            .is_some_and(|value| !value.is_finite() || !(0.0..=1.0).contains(&value))
+        {
+            return Err(invalid("review analysis confidence is invalid"));
+        }
+        if manifest.stack_ids.is_empty()
+            || manifest.file_ids.is_empty()
+            || manifest.file_tree_stack_ids.len() != manifest.stack_ids.len()
+            || manifest.file_tree_stack_ids.iter().collect::<BTreeSet<_>>()
+                != manifest.stack_ids.iter().collect::<BTreeSet<_>>()
+        {
+            return Err(invalid("review analysis manifest inventory is invalid"));
+        }
+        let mut stacks = BTreeSet::new();
+        for stack_id in &manifest.stack_ids {
+            validate_id(stack_id, "stack id")?;
+            if !stacks.insert(stack_id.as_str()) {
+                return Err(invalid("review analysis manifest repeats a stack"));
+            }
+        }
+        let mut expected_files = BTreeSet::new();
+        for file_id in &manifest.file_ids {
+            validate_id(file_id, "file id")?;
+            if !expected_files.insert(file_id.as_str()) {
+                return Err(invalid("review analysis manifest repeats a file"));
+            }
+        }
+        let identity_bytes = expected_files.iter().try_fold(0usize, |total, file_id| {
+            total
+                .checked_add(IDENTITY_ENTRY_MEMORY_BYTES)
+                .and_then(|total| total.checked_add(file_id.len()))
+                .ok_or_else(|| invalid("review analysis identity memory overflowed"))
+        })?;
+        if identity_bytes > MAX_REVIEW_ANALYSIS_IDENTITY_MEMORY_BYTES {
+            return Err(invalid("review analysis identity memory exceeds its limit"));
+        }
+        Ok(Self {
+            manifest,
+            next_ordinal: 0,
+            expected_files,
+            files: BTreeSet::new(),
+            paths: BTreeSet::new(),
+            nodes: BTreeMap::new(),
+            ranking_targets: BTreeSet::new(),
+            incident: BTreeSet::new(),
+            identity_bytes,
+        })
+    }
+
+    fn charge_identity(&mut self, bytes: usize) -> Result<()> {
+        self.identity_bytes = self
+            .identity_bytes
+            .checked_add(IDENTITY_ENTRY_MEMORY_BYTES)
+            .and_then(|total| total.checked_add(bytes))
+            .ok_or_else(|| invalid("review analysis identity memory overflowed"))?;
+        if self.identity_bytes > MAX_REVIEW_ANALYSIS_IDENTITY_MEMORY_BYTES {
+            return Err(invalid("review analysis identity memory exceeds its limit"));
+        }
+        Ok(())
+    }
+
+    pub fn accept(&mut self, page: &ReviewAnalysisPage) -> Result<()> {
+        let ordinal = u32::try_from(self.next_ordinal)
+            .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+        let expected_stack = self
+            .manifest
+            .stack_ids
+            .get(self.next_ordinal)
+            .ok_or_else(|| invalid("review analysis page inventory is excessive"))?;
+        let expected_next =
+            if self.next_ordinal + 1 < self.manifest.stack_ids.len() {
+                Some(ordinal.checked_add(1).ok_or_else(|| {
+                    invalid("review analysis next page ordinal is unrepresentable")
+                })?)
+            } else {
+                None
+            };
+        if page.generation != self.manifest.generation
+            || page.ordinal != ordinal
+            || page.next_ordinal != expected_next
+            || page.stack.id != *expected_stack
+            || page.file_tree.stack_id != page.stack.id
+        {
+            return Err(invalid("review analysis page order or stack identity is invalid"));
+        }
+        validate_text(&page.stack.title, MAX_REVIEW_TITLE_BYTES, "stack title")?;
+        validate_text(&page.stack.explanation, MAX_REVIEW_EXPLANATION_BYTES, "stack explanation")?;
+        if page.stack.file_ids.is_empty()
+            || (page.stack.cohesion == ReviewStackCohesion::Unrelated)
+                != (page.stack.id == UNRELATED_STACK_ID)
+        {
+            return Err(invalid("review analysis stack inventory is invalid"));
+        }
+        if let ReviewStackCohesion::PathAffinity { shared_prefix } = &page.stack.cohesion {
+            validate_path_prefix(shared_prefix, "stack cohesion prefix")?;
+        }
+        let stack_files = page.stack.file_ids.iter().map(String::as_str).collect::<BTreeSet<_>>();
+        let page_files = page.files.iter().map(|file| file.id.as_str()).collect::<BTreeSet<_>>();
+        if stack_files.len() != page.stack.file_ids.len()
+            || page_files.len() != page.files.len()
+            || stack_files != page_files
+        {
+            return Err(invalid("review analysis stack page file inventory is invalid"));
+        }
+        let mut file_ranks = BTreeSet::new();
+        for file in &page.files {
+            validate_id(&file.id, "file id")?;
+            validate_repository_path(&file.path, "file path")?;
+            if let Some(previous_path) = &file.previous_path {
+                validate_repository_path(previous_path, "previous file path")?;
+            }
+            validate_text(&file.explanation, MAX_REVIEW_EXPLANATION_BYTES, "file explanation")?;
+            if !self.expected_files.contains(file.id.as_str())
+                || !self.files.insert(file.id.clone())
+                || !self.paths.insert(file.path.clone())
+                || !file_ranks.insert(file.ranking.order_rank)
+            {
+                return Err(invalid("review analysis stack page repeats or omits a file"));
+            }
+            self.charge_identity(file.id.len())?;
+            self.charge_identity(file.path.len())?;
+            ReviewAnalysis::validate_section_tree(file, &self.manifest.scope)?;
+            self.accept_ranking(
+                ReviewNodeId::File { file_id: file.id.clone() },
+                &file.ranking,
+                "file ranking",
+            )?;
+            if let Some(tree) = &file.section_tree {
+                let mut section_ranks = BTreeSet::new();
+                for section in &tree.sections {
+                    if !section_ranks.insert(section.ranking.order_rank) {
+                        return Err(invalid("review analysis section repeats an order rank"));
+                    }
+                    self.accept_ranking(
+                        ReviewNodeId::Section {
+                            file_id: file.id.clone(),
+                            section_id: section.id.clone(),
+                        },
+                        &section.ranking,
+                        "section ranking",
+                    )?;
+                }
+                let section_count = u32::try_from(tree.sections.len())
+                    .map_err(|_| invalid("review analysis section count overflowed"))?;
+                if section_ranks.iter().copied().ne(0..section_count) {
+                    return Err(invalid("review analysis section order ranks are not contiguous"));
+                }
+            }
+        }
+        let file_count = u32::try_from(page.stack.file_ids.len())
+            .map_err(|_| invalid("review analysis stack file count overflowed"))?;
+        if file_ranks.iter().copied().ne(0..file_count) {
+            return Err(invalid("review analysis file order ranks are not contiguous"));
+        }
+        let tree_nodes = page.stack.file_ids.iter().cloned().collect::<BTreeSet<_>>();
+        validate_tree(&tree_nodes, &page.file_tree.tree.branches, "file tree")?;
+        let mut relation_keys = BTreeSet::new();
+        for relation in &page.relations {
+            validate_relation_shape(relation)?;
+            let source_file = match &relation.from_node_id {
+                ReviewNodeId::File { file_id } | ReviewNodeId::Section { file_id, .. } => file_id,
+            };
+            if !stack_files.contains(source_file.as_str()) {
+                return Err(invalid("review analysis relation is outside its stack page"));
+            }
+            let key = (relation.from_node_id.clone(), relation.to_node_id.clone(), relation.kind);
+            if !relation_keys.insert(key) {
+                return Err(invalid("review analysis relations are not in canonical order"));
+            }
+            for endpoint in [&relation.from_node_id, &relation.to_node_id] {
+                if self.incident.insert(endpoint.clone()) {
+                    self.charge_identity(node_identity_bytes(endpoint))?;
+                }
+            }
+        }
+        self.next_ordinal += 1;
+        Ok(())
+    }
+
+    fn accept_ranking(
+        &mut self,
+        node: ReviewNodeId,
+        ranking: &ReviewNodeRanking,
+        field: &str,
+    ) -> Result<()> {
+        validate_ranking(ranking, &|_| true, field)?;
+        if let ReviewOrderReason::FollowsDependency { node_id, .. }
+        | ReviewOrderReason::CycleBroken { node_id, .. } = &ranking.order_reason
+        {
+            validate_node_identity(node_id)?;
+            if self.ranking_targets.insert(node_id.clone()) {
+                self.charge_identity(node_identity_bytes(node_id))?;
+            }
+        }
+        let bytes = node_identity_bytes(&node);
+        if self.nodes.insert(node, ranking.role).is_some() {
+            return Err(invalid("review analysis repeats a node"));
+        }
+        self.charge_identity(bytes)?;
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<()> {
+        if self.next_ordinal != self.manifest.stack_ids.len()
+            || self.files.len() != self.expected_files.len()
+        {
+            return Err(invalid("review analysis page inventory is incomplete"));
+        }
+        if self
+            .ranking_targets
+            .iter()
+            .chain(&self.incident)
+            .any(|node| !self.nodes.contains_key(node))
+        {
+            return Err(invalid("review analysis references an unknown node"));
+        }
+        for (node, role) in &self.nodes {
+            if (*role == ReviewRole::Isolated) == self.incident.contains(node) {
+                return Err(invalid(
+                    "review analysis node role does not match its relation evidence",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_relation_shape(relation: &ReviewRelation) -> Result<()> {
+    validate_node_identity(&relation.from_node_id)?;
+    validate_node_identity(&relation.to_node_id)?;
+    if relation.from_node_id == relation.to_node_id {
+        return Err(invalid("review analysis relation connects a node to itself"));
+    }
+    if relation.weight < 1 || relation.weight > MAX_REVIEW_RELATION_WEIGHT {
+        return Err(invalid("review analysis relation weight is outside its range"));
+    }
+    if !relation.kind.admits(&relation.evidence) {
+        return Err(invalid("review analysis relation evidence does not match its kind"));
+    }
+    validate_relation_evidence(&relation.evidence)
+}
+
+fn validate_node_identity(node: &ReviewNodeId) -> Result<()> {
+    match node {
+        ReviewNodeId::File { file_id } => validate_id(file_id, "relation file id"),
+        ReviewNodeId::Section { file_id, section_id } => {
+            validate_id(file_id, "relation file id")?;
+            validate_id(section_id, "relation section id")
+        }
+    }
+}
+
+fn node_identity_bytes(node: &ReviewNodeId) -> usize {
+    match node {
+        ReviewNodeId::File { file_id } => file_id.len(),
+        ReviewNodeId::Section { file_id, section_id } => file_id.len() + section_id.len(),
     }
 }
 
@@ -729,49 +1019,21 @@ impl ReviewAnalysis {
         manifest: ReviewAnalysisManifest,
         pages: Vec<ReviewAnalysisPage>,
     ) -> Result<Self> {
-        if pages.is_empty() || pages.len() != manifest.stack_ids.len() {
-            return Err(invalid("review analysis page inventory is incomplete"));
-        }
+        let mut validator = ReviewAnalysisPageValidator::new(&manifest)?;
         let mut stacks = Vec::with_capacity(pages.len());
         let mut files_by_id = BTreeMap::new();
         let mut trees_by_stack = BTreeMap::new();
         let mut relations = Vec::new();
-        for (index, page) in pages.into_iter().enumerate() {
-            let ordinal = u32::try_from(index)
-                .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
-            let expected_next = if index + 1 < manifest.stack_ids.len() {
-                Some(ordinal.checked_add(1).ok_or_else(|| {
-                    invalid("review analysis next page ordinal is unrepresentable")
-                })?)
-            } else {
-                None
-            };
-            if page.generation != manifest.generation
-                || page.ordinal != ordinal
-                || page.next_ordinal != expected_next
-                || manifest.stack_ids[index] != page.stack.id
-                || page.file_tree.stack_id != page.stack.id
-            {
-                return Err(invalid("review analysis page order or stack identity is invalid"));
-            }
-            let expected_files =
-                page.stack.file_ids.iter().map(String::as_str).collect::<BTreeSet<_>>();
-            let actual_files =
-                page.files.iter().map(|file| file.id.as_str()).collect::<BTreeSet<_>>();
-            if actual_files != expected_files || page.files.len() != expected_files.len() {
-                return Err(invalid("review analysis stack page file inventory is invalid"));
-            }
+        for page in pages {
+            validator.accept(&page)?;
             stacks.push(page.stack);
             for file in page.files {
-                if files_by_id.insert(file.id.clone(), file).is_some() {
-                    return Err(invalid("review analysis stack page repeats a file"));
-                }
+                files_by_id.insert(file.id.clone(), file);
             }
-            if trees_by_stack.insert(page.file_tree.stack_id.clone(), page.file_tree).is_some() {
-                return Err(invalid("review analysis stack page repeats a tree"));
-            }
+            trees_by_stack.insert(page.file_tree.stack_id.clone(), page.file_tree);
             relations.extend(page.relations);
         }
+        validator.finish()?;
         let mut files = Vec::with_capacity(manifest.file_ids.len());
         for file_id in &manifest.file_ids {
             files.push(
@@ -779,9 +1041,6 @@ impl ReviewAnalysis {
                     .remove(file_id)
                     .ok_or_else(|| invalid("review analysis manifest file order is invalid"))?,
             );
-        }
-        if !files_by_id.is_empty() {
-            return Err(invalid("review analysis manifest omits files"));
         }
         let mut file_tree = Vec::with_capacity(manifest.file_tree_stack_ids.len());
         for stack_id in &manifest.file_tree_stack_ids {
@@ -791,9 +1050,6 @@ impl ReviewAnalysis {
                     .ok_or_else(|| invalid("review analysis manifest tree order is invalid"))?,
             );
         }
-        if !trees_by_stack.is_empty() {
-            return Err(invalid("review analysis manifest omits trees"));
-        }
         relations.sort_by(|left, right| {
             (&left.from_node_id, &left.to_node_id, left.kind).cmp(&(
                 &right.from_node_id,
@@ -801,7 +1057,7 @@ impl ReviewAnalysis {
                 right.kind,
             ))
         });
-        let analysis = Self {
+        Ok(Self {
             schema_version: manifest.schema_version,
             scope: manifest.scope,
             intent: manifest.intent,
@@ -814,23 +1070,7 @@ impl ReviewAnalysis {
             order_rule_digest: manifest.order_rule_digest,
             relations,
             relations_truncated: manifest.relations_truncated,
-        };
-        let inventory = ReviewAnalysisInventory {
-            scope: analysis.scope.clone(),
-            completeness: ReviewInventoryCompleteness::Complete,
-            files: analysis
-                .files
-                .iter()
-                .map(|file| ReviewInventoryFile {
-                    id: file.id.clone(),
-                    path: file.path.clone(),
-                    previous_path: file.previous_path.clone(),
-                    line_coverage: file.line_coverage,
-                })
-                .collect(),
-        };
-        analysis.validated_against(&inventory)?;
-        Ok(analysis)
+        })
     }
 
     pub fn decode_json_slice(input: &[u8]) -> Result<Self> {
@@ -924,7 +1164,7 @@ impl ReviewAnalysis {
             {
                 return Err(invalid("review analysis file does not match its inventory"));
             }
-            self.validate_section_tree(file)?;
+            Self::validate_section_tree(file, &self.scope)?;
             if files.insert(file.id.as_str(), file).is_some() {
                 return Err(invalid("review analysis repeats a file id"));
             }
@@ -932,7 +1172,7 @@ impl ReviewAnalysis {
         Ok(files)
     }
 
-    fn validate_section_tree(&self, file: &ReviewFile) -> Result<()> {
+    fn validate_section_tree(file: &ReviewFile, scope: &ReviewAnalysisScope) -> Result<()> {
         match (&file.line_coverage, &file.section_tree) {
             (ReviewFileLineCoverage::Complete, Some(section_tree))
                 if !section_tree.sections.is_empty() =>
@@ -954,7 +1194,7 @@ impl ReviewAnalysis {
                         return Err(invalid("review analysis section inventory is invalid"));
                     }
                     for anchor in &section.changed_line_ranges {
-                        validate_anchor(anchor, file, &self.scope)?;
+                        validate_anchor(anchor, file, scope)?;
                         let last_line_end = match anchor.side {
                             DiffSide::Old => &mut last_old_line_end,
                             DiffSide::New => &mut last_new_line_end,
@@ -1007,13 +1247,17 @@ impl ReviewAnalysis {
             return Err(invalid("review analysis has no stacks"));
         }
         for file in &self.files {
-            validate_ranking(&file.ranking, nodes, "file ranking")?;
+            validate_ranking(&file.ranking, &|node| nodes.contains_key(node), "file ranking")?;
             let Some(section_tree) = &file.section_tree else {
                 continue;
             };
             let mut section_ranks = BTreeSet::new();
             for section in &section_tree.sections {
-                validate_ranking(&section.ranking, nodes, "section ranking")?;
+                validate_ranking(
+                    &section.ranking,
+                    &|node| nodes.contains_key(node),
+                    "section ranking",
+                )?;
                 if !section_ranks.insert(section.ranking.order_rank) {
                     return Err(invalid("review analysis section repeats an order rank"));
                 }
@@ -1100,21 +1344,12 @@ impl ReviewAnalysis {
         let mut incident = BTreeSet::new();
         let mut previous = None;
         for relation in &self.relations {
-            if relation.from_node_id == relation.to_node_id {
-                return Err(invalid("review analysis relation connects a node to itself"));
-            }
+            validate_relation_shape(relation)?;
             if !nodes.contains_key(&relation.from_node_id)
                 || !nodes.contains_key(&relation.to_node_id)
             {
                 return Err(invalid("review analysis relation endpoint is not a known node"));
             }
-            if relation.weight < 1 || relation.weight > MAX_REVIEW_RELATION_WEIGHT {
-                return Err(invalid("review analysis relation weight is outside its range"));
-            }
-            if !relation.kind.admits(&relation.evidence) {
-                return Err(invalid("review analysis relation evidence does not match its kind"));
-            }
-            validate_relation_evidence(&relation.evidence)?;
             let key = (&relation.from_node_id, &relation.to_node_id, relation.kind);
             if previous.is_some_and(|last| last >= key) {
                 return Err(invalid("review analysis relations are not in canonical order"));

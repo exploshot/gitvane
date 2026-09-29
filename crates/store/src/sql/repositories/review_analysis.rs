@@ -13,7 +13,7 @@ use shared_types::{
     REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 
-use crate::sql::error::{bounded_value, map_backend_error};
+use crate::sql::error::{bounded_value, map_backend_error, sql_err, transaction};
 use crate::sql::records::{fold_login, validate_login};
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
@@ -34,6 +34,7 @@ use crate::sql::types::{CommitOid, PullRequestState, RecordId, StoredProviderKin
 const REPLACE_OPERATION: &str = "review_analysis_replace_comparison";
 const SAVE_OPERATION: &str = "review_analysis_save";
 const GET_OPERATION: &str = "review_analysis_get";
+const BACKFILL_OPERATION: &str = "review_analysis_file_index_backfill";
 const SETTINGS_OPERATION: &str = "review_analysis_settings";
 const TEAMMATES_OPERATION: &str = "review_analysis_configured_teammates";
 const EXPANSION_OPERATION: &str = "review_analysis_node_expansion";
@@ -1330,6 +1331,137 @@ fn decode_page(
         return Err(invalid("review analysis stack page identity is invalid"));
     }
     Ok(page)
+}
+
+#[derive(diesel::QueryableByName)]
+struct PendingReviewAnalysisId {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    id: String,
+}
+
+pub(crate) fn backfill_review_analysis_file_index(connection: &mut SqliteConnection) -> Result<()> {
+    let mut last_id = String::new();
+    loop {
+        let pending: Option<PendingReviewAnalysisId> = diesel::sql_query(
+            "SELECT analysis.id FROM review_analysis AS analysis \
+             WHERE analysis.id > ?1 AND NOT EXISTS \
+             (SELECT 1 FROM review_analysis_file_index AS file_index \
+             WHERE file_index.review_analysis_id = analysis.id) \
+             ORDER BY analysis.id ASC LIMIT 1",
+        )
+        .bind::<diesel::sql_types::Text, _>(&last_id)
+        .get_result(connection)
+        .optional()
+        .map_err(sql_err(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE))?;
+        let Some(pending) = pending else { return Ok(()) };
+        last_id = pending.id.clone();
+        transaction(connection, BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {
+            let row: DbReviewAnalysis = review_analysis::table
+                .find(&pending.id)
+                .select(DbReviewAnalysis::as_select())
+                .first(connection)
+                .map_err(|error| {
+                    map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
+                })?;
+            match validate_preindex_analysis(connection, row) {
+                Ok((row, analysis)) => {
+                    diesel::update(review_analysis::table.find(&row.id))
+                        .set((
+                            review_analysis::generation.eq(&row.generation),
+                            review_analysis::order_rule_digest.eq(&row.order_rule_digest),
+                        ))
+                        .execute(connection)
+                        .map_err(|error| {
+                            map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
+                        })?;
+                    for (position, stack) in analysis.stacks.iter().enumerate() {
+                        let ordinal = i32::try_from(position).map_err(|_| {
+                            invalid("review analysis page ordinal is unrepresentable")
+                        })?;
+                        for file_id in &stack.file_ids {
+                            diesel::insert_into(review_analysis_file_index::table)
+                                .values(DbNewReviewAnalysisFileIndex {
+                                    review_analysis_id: &row.id,
+                                    file_id,
+                                    ordinal,
+                                })
+                                .execute(connection)
+                                .map_err(|error| {
+                                    map_backend_error(
+                                        BACKFILL_OPERATION,
+                                        REVIEW_ANALYSIS_FILE_INDEX_TABLE,
+                                        error,
+                                    )
+                                })?;
+                        }
+                    }
+                }
+                Err(Error::Validation { .. }) => {
+                    diesel::delete(review_analysis::table.find(&pending.id))
+                        .execute(connection)
+                        .map_err(|error| {
+                            map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
+                        })?;
+                }
+                Err(error) => return Err(error),
+            }
+            Ok(())
+        })?;
+    }
+}
+
+fn validate_preindex_analysis(
+    connection: &mut SqliteConnection,
+    mut row: DbReviewAnalysis,
+) -> Result<(DbReviewAnalysis, ReviewAnalysis)> {
+    let payload_bytes = usize::try_from(row.payload_bytes)
+        .map_err(|_| invalid("review analysis payload byte count is invalid"))?;
+    if payload_bytes != row.payload.len() || payload_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES {
+        return Err(invalid("review analysis payload byte count is invalid"));
+    }
+    let stored_manifest: ReviewAnalysisManifest = serde_json::from_slice(&row.payload)
+        .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
+    row.generation = stored_manifest.generation.clone();
+    row.order_rule_digest = stored_manifest.order_rule_digest.clone();
+    let manifest = decode_manifest(&row, &stored_manifest.scope)?;
+    let account = ProviderAccountRepository::find(connection, &row.provider_account_id)?
+        .ok_or_else(|| invalid(INVALID_PROVENANCE))?;
+    if provider_kind(manifest.scope.provider_kind) != account.provider_kind {
+        return Err(invalid(INVALID_PROVENANCE));
+    }
+    let chunk_count: i64 = review_analysis_chunk::table
+        .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
+        .count()
+        .get_result(connection)
+        .map_err(|error| {
+            map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error)
+        })?;
+    let expected = i64::try_from(manifest.stack_ids.len())
+        .map_err(|_| invalid("review analysis page count is unrepresentable"))?;
+    if chunk_count != expected {
+        return Err(invalid("review analysis page inventory is incomplete"));
+    }
+    let mut pages = Vec::with_capacity(manifest.stack_ids.len());
+    for position in 0..manifest.stack_ids.len() {
+        let ordinal = i32::try_from(position)
+            .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+        let chunk = review_analysis_chunk::table
+            .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
+            .filter(review_analysis_chunk::ordinal.eq(ordinal))
+            .select(DbReviewAnalysisChunk::as_select())
+            .first(connection)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(BACKFILL_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error)
+            })?
+            .ok_or_else(|| invalid("review analysis stack page is missing"))?;
+        if chunk.review_analysis_id != row.id {
+            return Err(invalid("review analysis stack page owner is invalid"));
+        }
+        pages.push(decode_page(chunk, &manifest)?);
+    }
+    let analysis = ReviewAnalysis::from_pages(manifest, pages)?;
+    Ok((row, analysis))
 }
 
 pub(crate) fn get_review_analysis_manifest(

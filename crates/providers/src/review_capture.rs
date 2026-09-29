@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use reqwest::StatusCode;
 use serde_json::Value;
-use shared_errors::{Error, Result, ReviewRepositoryBudget};
+use shared_errors::{Error, Result};
 
 use crate::contract::{
     dto::ChangedFile,
@@ -74,6 +74,7 @@ pub enum ReviewInventoryCompleteness {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewInventoryTruncation {
     ProviderTruncated,
+    ProtocolBytesExceeded,
     RepeatedCursor,
     ExpectedCountMismatch,
 }
@@ -134,7 +135,6 @@ pub enum ReviewCaptureRefusal {
     GitlabDiffBaseUnavailable,
     ChangedDuringCapture { before: ReviewCaptureTuple, after: ReviewCaptureTuple },
     DuplicatePath { path: String },
-    ResourceBudgetExceeded { budget: ReviewRepositoryBudget },
     InventoryTruncated(ReviewInventoryTruncation),
 }
 
@@ -699,9 +699,9 @@ fn collect_version_files(
                 expected_file_count,
                 expected_file_count_provenance,
                 1,
-                ReviewCaptureRefusal::ResourceBudgetExceeded {
-                    budget: ReviewRepositoryBudget::ProtocolBytes,
-                },
+                ReviewCaptureRefusal::InventoryTruncated(
+                    ReviewInventoryTruncation::ProtocolBytesExceeded,
+                ),
             ));
         };
         if next_bytes > MAX_REVIEW_CAPTURE_INVENTORY_BYTES {
@@ -710,9 +710,9 @@ fn collect_version_files(
                 expected_file_count,
                 expected_file_count_provenance,
                 1,
-                ReviewCaptureRefusal::ResourceBudgetExceeded {
-                    budget: ReviewRepositoryBudget::ProtocolBytes,
-                },
+                ReviewCaptureRefusal::InventoryTruncated(
+                    ReviewInventoryTruncation::ProtocolBytesExceeded,
+                ),
             ));
         }
         inventory_bytes = next_bytes;
@@ -778,9 +778,9 @@ where
                     expected_file_count,
                     expected_file_count_provenance,
                     pages,
-                    ReviewCaptureRefusal::ResourceBudgetExceeded {
-                        budget: ReviewRepositoryBudget::ProtocolBytes,
-                    },
+                    ReviewCaptureRefusal::InventoryTruncated(
+                        ReviewInventoryTruncation::ProtocolBytesExceeded,
+                    ),
                 ));
             };
             if next_bytes > MAX_REVIEW_CAPTURE_INVENTORY_BYTES {
@@ -789,9 +789,9 @@ where
                     expected_file_count,
                     expected_file_count_provenance,
                     pages,
-                    ReviewCaptureRefusal::ResourceBudgetExceeded {
-                        budget: ReviewRepositoryBudget::ProtocolBytes,
-                    },
+                    ReviewCaptureRefusal::InventoryTruncated(
+                        ReviewInventoryTruncation::ProtocolBytesExceeded,
+                    ),
                 ));
             }
             inventory_bytes = next_bytes;

@@ -94,7 +94,7 @@ struct ResolvedReviewTarget {
 
 struct ResolvedReviewFile {
     scope: ReviewAnalysisScope,
-    analysis: Arc<crate::review_repository::CachedCardAnalysis>,
+    publication: store::ReviewPublicationBaseline,
     file: ReviewFile,
     repository: Arc<ResolvedReviewRepository>,
     repository_record: store::ProviderRepositoryRecord,
@@ -584,12 +584,12 @@ fn refusal_rejection(refusal: &ReviewCaptureRefusal) -> ReviewCaptureRejection {
             ReviewCaptureRejection::FenceChangedDuringCapture
         }
         ReviewCaptureRefusal::DuplicatePath { .. } => ReviewCaptureRejection::DuplicatePath,
-        ReviewCaptureRefusal::ResourceBudgetExceeded { .. } => {
-            ReviewCaptureRejection::InventoryProtocolBytesExceeded
-        }
         ReviewCaptureRefusal::InventoryTruncated(truncation) => match truncation {
             ReviewInventoryTruncation::ProviderTruncated => {
                 ReviewCaptureRejection::InventoryProviderTruncated
+            }
+            ReviewInventoryTruncation::ProtocolBytesExceeded => {
+                ReviewCaptureRejection::InventoryProtocolBytesExceeded
             }
             ReviewInventoryTruncation::RepeatedCursor => {
                 ReviewCaptureRejection::InventoryCursorRepeated
@@ -1211,11 +1211,9 @@ async fn resolve_review_file(
 ) -> Result<Option<ResolvedReviewFile>, Error> {
     context.checkpoint()?;
     require_scope_account(provider, &scope).await?;
-    let Some(analysis) = service.card_analysis(store, &scope).await? else {
-        return Ok(None);
-    };
-    let Some(file) =
-        analysis.analysis.files.iter().find(|candidate| candidate.id == file_id).cloned()
+    let publication =
+        store.snapshot_review_publication(crate::review_repository::card_selector(&scope)).await?;
+    let Some(file) = store.get_review_analysis_file(scope.clone(), file_id.to_owned()).await?
     else {
         return Ok(None);
     };
@@ -1269,7 +1267,7 @@ async fn resolve_review_file(
     };
     Ok(Some(ResolvedReviewFile {
         scope,
-        analysis,
+        publication,
         file,
         repository: Arc::new(access),
         repository_record: repository,
@@ -1341,7 +1339,7 @@ async fn get_review_file_diff_within(
         return Ok(None);
     }
     if store.snapshot_review_publication(crate::review_repository::card_selector(&scope)).await?
-        != resolved.analysis.publication
+        != resolved.publication
     {
         return Ok(None);
     }

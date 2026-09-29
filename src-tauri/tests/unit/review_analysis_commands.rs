@@ -631,9 +631,9 @@ fn provider_refusal_cases(
             IpcReviewCaptureRefusal::DuplicatePath,
         ),
         (
-            ReviewCaptureRefusal::ResourceBudgetExceeded {
-                budget: shared_errors::ReviewRepositoryBudget::ProtocolBytes,
-            },
+            ReviewCaptureRefusal::InventoryTruncated(
+                ReviewInventoryTruncation::ProtocolBytesExceeded,
+            ),
             ReviewCaptureRejection::InventoryProtocolBytesExceeded,
             IpcReviewCaptureRefusal::InventoryProtocolBytesExceeded,
         ),
@@ -2289,10 +2289,23 @@ async fn manifest_and_pages_cover_large_published_inventory() {
     }
     assert_eq!(page_files, manifest.file_ids.len());
     assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
+    let last_file = analysis.files.last().unwrap();
+    let diff = get_review_file_diff_impl(
+        analysis.scope.clone(),
+        last_file.id.clone(),
+        JobId { query_key: "large-review-file-page".to_owned(), sequence: 1 },
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+    )
+    .await
+    .unwrap();
+    assert!(diff.is_some());
+    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
 }
 
 #[tokio::test]
-async fn card_reads_load_analysis_once_per_head() {
+async fn card_reads_do_not_load_full_analysis_across_heads() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let first = publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "first").await;
     let initial_loads = fixture.store.review_analysis_load_count();
@@ -2309,7 +2322,7 @@ async fn card_reads_load_analysis_once_per_head() {
         .unwrap()
         .is_some());
     }
-    assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, 1);
+    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
     let second = publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "second").await;
     assert_ne!(first.scope.head_oid, second.scope.head_oid);
     assert!(get_review_file_diff_impl(
@@ -2323,11 +2336,11 @@ async fn card_reads_load_analysis_once_per_head() {
     .await
     .unwrap()
     .is_some());
-    assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, 2);
+    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
 }
 
 #[tokio::test]
-async fn ipc_card_reads_bound_analysis_loads_and_verifications_with_ticket_sized_analysis() {
+async fn ipc_card_reads_only_file_pages_with_ticket_sized_analysis() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let analysis = publish_card_fixture(&fixture, TICKET_FILE_COUNT, "large-review").await;
     let source = git2::Repository::open(&fixture.worktree).unwrap();
@@ -2371,7 +2384,7 @@ async fn ipc_card_reads_bound_analysis_loads_and_verifications_with_ticket_sized
             "card reads must never verify the commit pair"
         );
     }
-    assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, 1);
+    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
 }
 
 #[tokio::test]
@@ -2423,11 +2436,11 @@ async fn measures_ipc_card_read_budget_with_ticket_sized_analysis() {
             "card reads must never verify the commit pair"
         );
     }
-    assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, 1);
+    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
 }
 
 #[tokio::test]
-async fn republished_same_head_invalidates_card_analysis_cache() {
+async fn republished_same_head_keeps_file_reads_current() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let first = publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "republish").await;
     let initial_loads = fixture.store.review_analysis_load_count();
@@ -2448,9 +2461,9 @@ async fn republished_same_head_invalidates_card_analysis_cache() {
         .await
         .unwrap()
         .is_some());
-        assert_eq!(fixture.store.review_analysis_load_count() - initial_loads, u64::from(sequence));
+        assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
     }
 }
 
-#[path = "review_card_singleflight.rs"]
-mod review_card_singleflight;
+#[path = "review_card_pages.rs"]
+mod review_card_pages;

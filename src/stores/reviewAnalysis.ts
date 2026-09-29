@@ -50,6 +50,13 @@ const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
 export type ReviewPageRecovery = 'retry' | 'reanalyze'
 
+function pageRecovery(reason: unknown): ReviewPageRecovery {
+  if (!(reason instanceof ReviewAnalysisApiError)) return 'reanalyze'
+  const code = reason.ipcError.code
+  return code === 'transport' || code === 'busy' || code === 'scheduler_saturated'
+    || code === 'remote_request_capacity_busy' ? 'retry' : 'reanalyze'
+}
+
 export interface ReviewAnalysisFailure {
   message: string
   recovery: ReviewAnalysisRecovery | null
@@ -448,8 +455,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       } catch (reason: unknown) {
         if (this.activeScopeKey === scopeKey && record.manifest === manifest) {
           record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
-          record.pageRecoveries[ordinal] = reason instanceof ReviewAnalysisApiError && reason.ipcError.code === 'validation'
-            ? 'reanalyze' : 'retry'
+          record.pageRecoveries[ordinal] = pageRecovery(reason)
         }
       } finally {
         if (record.manifest === manifest) record.pageLoading[ordinal] = false

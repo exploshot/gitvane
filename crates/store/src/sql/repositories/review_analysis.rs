@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 
 use diesel::prelude::*;
+use diesel::sql_types::{Bool, Text};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisPage,
-    ReviewAnalysisScope, ReviewDensity, ReviewInventoryCompleteness, ReviewInventoryFile,
-    ReviewNodeId, ReviewOrderRuleTable, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
-    MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    ReviewAnalysisScope, ReviewDensity, ReviewFile, ReviewInventoryCompleteness,
+    ReviewInventoryFile, ReviewNodeId, ReviewOrderRuleTable, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
     REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 
@@ -1026,6 +1027,41 @@ pub(crate) fn get_review_analysis_page(
         }
         None => Err(invalid("review analysis stack page is missing")),
     }
+}
+
+pub(crate) fn get_review_analysis_file(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    file_id: &str,
+) -> Result<Option<ReviewFile>> {
+    let Some(row) = fetch_review_analysis_row(connection, scope)? else { return Ok(None) };
+    let manifest = decode_manifest(&row, scope)?;
+    if !manifest.file_ids.iter().any(|id| id == file_id) {
+        return Ok(None);
+    }
+    let chunk = review_analysis_chunk::table
+        .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
+        .filter(
+            diesel::dsl::sql::<Bool>(
+                "EXISTS (SELECT 1 FROM json_each(CAST(review_analysis_chunk.payload AS TEXT), '$.files') WHERE json_extract(value, '$.id') = ",
+            )
+            .bind::<Text, _>(file_id)
+            .sql(")"),
+        )
+        .select(DbReviewAnalysisChunk::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?
+        .ok_or_else(|| invalid("review analysis file page is missing"))?;
+    let page = decode_page(chunk, &manifest)?;
+    if !page.stack.file_ids.iter().any(|id| id == file_id) {
+        return Err(invalid("review analysis file page is invalid"));
+    }
+    page.files
+        .into_iter()
+        .find(|file| file.id == file_id)
+        .map(Some)
+        .ok_or_else(|| invalid("review analysis file page is invalid"))
 }
 
 pub(crate) fn fetch_review_analysis_payload(

@@ -337,11 +337,11 @@ async fn github_refuses_a_moving_fence_at_the_file_endpoint_ceiling() {
 }
 
 #[tokio::test]
-async fn github_refuses_when_cumulative_capture_bytes_exceed_the_inventory_budget() {
+async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_inventory_budget() {
     let scope = github_scope();
     const CUMULATIVE_BUDGET_PAGE_COUNT: usize = 32;
     let patch_size = MAX_REVIEW_CAPTURE_INVENTORY_BYTES / CUMULATIVE_BUDGET_PAGE_COUNT;
-    let file_count = MAX_REVIEW_CAPTURE_INVENTORY_BYTES / (patch_size * 2);
+    let file_count = CUMULATIVE_BUDGET_PAGE_COUNT + 1;
     let mut files: Vec<_> = (0..file_count).map(|index| github_file(index, false)).collect();
     assert!(files.len() > 1);
     for file in &mut files {
@@ -355,17 +355,22 @@ async fn github_refuses_when_cumulative_capture_bytes_exceed_the_inventory_budge
         response(github_pull(files.len() as u64, HEAD)),
         response(compare()),
     ];
-    replies.extend(github_file_pages(&files, 1));
+    replies.extend(github_file_pages(&files[..CUMULATIVE_BUDGET_PAGE_COUNT], 1));
     replies.push(response(github_pull(file_count as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("byte-limited inventory must remain available for local selection");
+    };
+    assert_eq!(capture.before, capture.after);
+    assert_eq!(capture.before.head_oid, HEAD);
+    assert_eq!(capture.comparison_candidate.oid, CANDIDATE);
     assert_eq!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ResourceBudgetExceeded {
-            budget: shared_errors::ReviewRepositoryBudget::ProtocolBytes,
-        }),
+        capture.inventory_completeness,
+        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProtocolBytesExceeded),
     );
+    assert!(capture.files.len() < capture.inventory_provenance.expected_file_count);
     transport.assert_consumed();
 }
 

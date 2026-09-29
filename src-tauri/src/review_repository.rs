@@ -1,14 +1,10 @@
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
 use shared_errors::{Error, ReviewRepositoryRejection};
-use shared_types::{
-    ReviewAnalysis, ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress,
-};
+use shared_types::{ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
 use tauri::ipc::Channel;
-use tokio::sync::OnceCell;
 use workspace_runtime::repository_scope::RepositoryAdmission;
 
 use crate::error::IpcError;
@@ -32,32 +28,7 @@ pub type PreparationDriver = dyn Fn(
     + Send
     + Sync;
 
-const MAX_CACHED_CARD_ANALYSES: usize = 4;
-const CARD_SLOT_CACHE_AND_CALLER_OWNERS: usize = 2;
-
-pub(crate) struct CachedCardAnalysis {
-    pub(crate) analysis: Arc<ReviewAnalysis>,
-    pub(crate) publication: store::ReviewPublicationBaseline,
-}
-
-#[cfg(debug_assertions)]
-pub type CardAnalysisLoadHook = dyn Fn(
-        ReviewAnalysisScope,
-    )
-        -> std::pin::Pin<Box<dyn std::future::Future<Output = shared_errors::Result<()>> + Send>>
-    + Send
-    + Sync;
-
-struct CardAnalysisSlot {
-    scope: ReviewAnalysisScope,
-    publication: store::ReviewPublicationBaseline,
-    value: OnceCell<Option<Arc<CachedCardAnalysis>>>,
-}
-
 pub struct ReviewRepositoryService {
-    card_analyses: Arc<Mutex<VecDeque<Arc<CardAnalysisSlot>>>>,
-    #[cfg(debug_assertions)]
-    card_analysis_load_hook: Option<Arc<CardAnalysisLoadHook>>,
     app_data_dir: PathBuf,
     #[cfg(debug_assertions)]
     preparer: Option<Arc<PreparationDriver>>,
@@ -171,9 +142,6 @@ impl ReviewRepositoryService {
     pub fn new(app_data_dir: PathBuf) -> Self {
         Self {
             app_data_dir,
-            card_analyses: Arc::new(Mutex::new(VecDeque::new())),
-            #[cfg(debug_assertions)]
-            card_analysis_load_hook: None,
             #[cfg(debug_assertions)]
             preparer: None,
             #[cfg(debug_assertions)]
@@ -183,128 +151,13 @@ impl ReviewRepositoryService {
 
     #[cfg(debug_assertions)]
     pub fn with_preparer(app_data_dir: PathBuf, preparer: Arc<PreparationDriver>) -> Self {
-        Self {
-            app_data_dir,
-            card_analyses: Arc::new(Mutex::new(VecDeque::new())),
-            #[cfg(debug_assertions)]
-            card_analysis_load_hook: None,
-            preparer: Some(preparer),
-            opener: None,
-        }
+        Self { app_data_dir, preparer: Some(preparer), opener: None }
     }
 
     #[cfg(debug_assertions)]
     pub fn with_opener(mut self, opener: Arc<PreparationDriver>) -> Self {
         self.opener = Some(opener);
         self
-    }
-
-    #[cfg(debug_assertions)]
-    pub fn with_card_analysis_load_hook(mut self, hook: Arc<CardAnalysisLoadHook>) -> Self {
-        self.card_analysis_load_hook = Some(hook);
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn card_analysis_cache_size(&self) -> shared_errors::Result<usize> {
-        self.card_analyses
-            .lock()
-            .map(|cache| cache.len())
-            .map_err(|_| refused(ReviewRepositoryRejection::StorageUnavailable))
-    }
-
-    pub(crate) async fn card_analysis(
-        &self,
-        store: &Arc<store::SqlStore>,
-        scope: &ReviewAnalysisScope,
-    ) -> shared_errors::Result<Option<Arc<CachedCardAnalysis>>> {
-        let publication = store.snapshot_review_publication(card_selector(scope)).await?;
-        let slot = {
-            let mut cache = self
-                .card_analyses
-                .lock()
-                .map_err(|_| refused(ReviewRepositoryRejection::StorageUnavailable))?;
-            cache.retain(|slot| {
-                slot.value.get().is_some()
-                    || Arc::strong_count(slot) >= CARD_SLOT_CACHE_AND_CALLER_OWNERS
-            });
-            match cache.iter().find(|slot| slot.scope == *scope && slot.publication == publication)
-            {
-                Some(slot) => Arc::clone(slot),
-                None => {
-                    cache.retain(|slot| {
-                        slot.value.get().is_none()
-                            || slot.scope.provider_repository_id != scope.provider_repository_id
-                            || slot.scope.pull_request_id != scope.pull_request_id
-                    });
-                    while cache.iter().filter(|slot| slot.value.get().is_some()).count()
-                        >= MAX_CACHED_CARD_ANALYSES
-                    {
-                        let index =
-                            cache.iter().position(|slot| slot.value.get().is_some()).ok_or_else(
-                                || refused(ReviewRepositoryRejection::StorageUnavailable),
-                            )?;
-                        cache.remove(index);
-                    }
-                    let slot = Arc::new(CardAnalysisSlot {
-                        scope: scope.clone(),
-                        publication,
-                        value: OnceCell::new(),
-                    });
-                    cache.push_back(Arc::clone(&slot));
-                    slot
-                }
-            }
-        };
-        if let Some(value) = slot.value.get() {
-            return Ok(value.clone());
-        }
-        let store = Arc::clone(store);
-        let scope = scope.clone();
-        let cache = Arc::clone(&self.card_analyses);
-        #[cfg(debug_assertions)]
-        let hook = self.card_analysis_load_hook.clone();
-        tokio::spawn(async move {
-            let result = slot
-                .value
-                .get_or_try_init(|| async {
-                    #[cfg(debug_assertions)]
-                    if let Some(hook) = hook {
-                        hook(scope.clone()).await?;
-                    }
-                    let Some(analysis) = store.get_review_analysis(scope.clone()).await? else {
-                        return Ok(None);
-                    };
-                    if store.snapshot_review_publication(card_selector(&scope)).await?
-                        != slot.publication
-                    {
-                        return Ok(None);
-                    }
-                    Ok(Some(Arc::new(CachedCardAnalysis {
-                        analysis: Arc::new(analysis),
-                        publication: slot.publication.clone(),
-                    })))
-                })
-                .await
-                .cloned();
-            let mut cache =
-                cache.lock().map_err(|_| refused(ReviewRepositoryRejection::StorageUnavailable))?;
-            if result.is_err() && Arc::strong_count(&slot) == CARD_SLOT_CACHE_AND_CALLER_OWNERS {
-                cache.retain(|entry| !Arc::ptr_eq(entry, &slot));
-            }
-            while cache.iter().filter(|slot| slot.value.get().is_some()).count()
-                > MAX_CACHED_CARD_ANALYSES
-            {
-                let index = cache
-                    .iter()
-                    .position(|slot| slot.value.get().is_some())
-                    .ok_or_else(|| refused(ReviewRepositoryRejection::StorageUnavailable))?;
-                cache.remove(index);
-            }
-            result
-        })
-        .await
-        .map_err(|_| refused(ReviewRepositoryRejection::Interrupted))?
     }
 
     pub(crate) async fn open(

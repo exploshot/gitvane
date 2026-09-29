@@ -102,12 +102,6 @@ const PEER_MIGRATION_OPERATION: &str = "sql_peer_initial_migration";
 const PEER_MIGRATION_STAGE_SUFFIX: &str = "-peer-migration-";
 const PEER_MIGRATION_RANDOM_BYTES: usize = 16;
 const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
-#[cfg(feature = "test-support")]
-const REVIEW_ANALYSIS_HOOK_POISONED: &str = "review analysis decode hook is poisoned";
-
-#[cfg(feature = "test-support")]
-type ReviewAnalysisDecodeHook = dyn Fn(&ReviewAnalysisScope) -> Result<()> + Send + Sync;
-
 const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
 
 type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
@@ -178,8 +172,6 @@ pub struct SqlStore {
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
     review_analysis_loads: AtomicU64,
-    #[cfg(feature = "test-support")]
-    review_analysis_decode_hook: std::sync::Mutex<Option<Arc<ReviewAnalysisDecodeHook>>>,
 }
 
 struct QueueSlot {
@@ -331,8 +323,6 @@ fn start_store(
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
         review_analysis_loads: AtomicU64::new(0),
-        #[cfg(feature = "test-support")]
-        review_analysis_decode_hook: std::sync::Mutex::new(None),
     })
 }
 
@@ -634,21 +624,6 @@ impl SqlStore {
         self.review_analysis_loads.load(Ordering::SeqCst)
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn set_review_analysis_decode_hook(
-        &self,
-        hook: Arc<ReviewAnalysisDecodeHook>,
-    ) -> Result<()> {
-        *self.review_analysis_decode_hook.lock().map_err(|_| {
-            sql_failure(
-                REVIEW_ANALYSIS_DECODE_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                REVIEW_ANALYSIS_HOOK_POISONED.to_owned(),
-            )
-        })? = Some(hook);
-        Ok(())
-    }
-
     pub async fn get_review_analysis(
         &self,
         scope: ReviewAnalysisScope,
@@ -662,23 +637,7 @@ impl SqlStore {
         else {
             return Ok(None);
         };
-        #[cfg(feature = "test-support")]
-        let hook = self
-            .review_analysis_decode_hook
-            .lock()
-            .map_err(|_| {
-                sql_failure(
-                    REVIEW_ANALYSIS_DECODE_OPERATION,
-                    SQL_DATABASE_SUBJECT,
-                    REVIEW_ANALYSIS_HOOK_POISONED.to_owned(),
-                )
-            })?
-            .clone();
         tokio::task::spawn_blocking(move || {
-            #[cfg(feature = "test-support")]
-            if let Some(hook) = hook {
-                hook(&scope)?;
-            }
             decode_review_analysis_payload(&scope, &payload).map(Some)
         })
         .await
@@ -704,6 +663,15 @@ impl SqlStore {
         ordinal: u32,
     ) -> Result<Option<shared_types::ReviewAnalysisPage>> {
         self.call(move |connection| store::get_review_analysis_page(connection, &scope, ordinal))
+            .await
+    }
+
+    pub async fn get_review_analysis_file(
+        &self,
+        scope: ReviewAnalysisScope,
+        file_id: String,
+    ) -> Result<Option<shared_types::ReviewFile>> {
+        self.call(move |connection| store::get_review_analysis_file(connection, &scope, &file_id))
             .await
     }
 

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_RAIL_MAX_HEIGHT_PX } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
@@ -114,4 +114,21 @@ it('keeps long file paths in fixed-height rows with the full path in the title',
   expect(row.attributes('style')).toContain(`height: ${REVIEW_STACK_FILE_ROW_HEIGHT_PX}px`)
   expect(row.attributes('title')).toBe(path)
   expect(row.get('.review-stack-file-path').text()).toBe(path)
+})
+
+it('keeps long stack copy in fixed-height rows with full text in tooltips', () => {
+  const fixture = analysis(1)
+  const title = 'Long stack title '.repeat(20)
+  const explanation = 'Long explanation '.repeat(20)
+  fixture.stacks[0]!.title = title
+  fixture.stacks[0]!.explanation = explanation
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: 'stack-0' } })
+  const row = wrapper.get('[data-review-stack="stack-0"]')
+  expect(row.attributes('style')).toContain(`height: ${REVIEW_STACK_ROW_HEIGHT_PX}px`)
+  expect(row.attributes('title')).toContain(title)
+  expect(row.attributes('title')).toContain(explanation)
+  expect(row.get('.review-stack-title').attributes('title')).toBe(title)
+  expect(row.get('.review-stack-explanation').attributes('title')).toBe(explanation)
+  expect(row.get('.review-stack-counts').attributes('title')).toBe(row.get('.review-stack-counts').text())
+  expect(row.get('[data-review-progress]').attributes('title')).toBe(row.get('[data-review-progress]').text())
 })

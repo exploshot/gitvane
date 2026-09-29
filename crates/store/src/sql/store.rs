@@ -227,6 +227,14 @@ pub fn get_review_analysis_page(
     review_analysis::get_review_analysis_page(connection, scope, ordinal)
 }
 
+pub fn get_review_analysis_file(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    file_id: &str,
+) -> Result<Option<shared_types::ReviewFile>> {
+    review_analysis::get_review_analysis_file(connection, scope, file_id)
+}
+
 pub fn get_review_analysis_for_rule_table(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,

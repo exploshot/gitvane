@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use diesel::prelude::*;
-use diesel::sql_types::{Bool, Text};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
@@ -19,13 +18,14 @@ use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::repositories::pull_request::PullRequestRepository;
 use crate::sql::schema::{
     pull_request_review_comparison, pull_request_review_publication_state, review_analysis,
-    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_node_expansion,
-    review_analysis_settings,
+    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_file_index,
+    review_analysis_node_expansion, review_analysis_settings,
 };
 use crate::sql::tables::{
     PULL_REQUEST_REVIEW_COMPARISON_TABLE, PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE,
     REVIEW_ANALYSIS_CHUNK_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
-    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
+    REVIEW_ANALYSIS_FILE_INDEX_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
+    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
 };
 use crate::sql::types::{CommitOid, PullRequestState, RecordId, StoredProviderKind};
 
@@ -49,6 +49,16 @@ const INVALID_RETENTION_DAYS: i64 = 7;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_INVALID_HEADS_PER_PULL_REQUEST: usize = 3;
 const MAX_CANDIDATE_METADATA_BYTES: usize = 65_536;
+
+#[cfg(feature = "test-fixtures")]
+std::thread_local! {
+    static REVIEW_ANALYSIS_PAGE_DECODE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "test-fixtures")]
+pub fn take_review_analysis_page_decode_count() -> usize {
+    REVIEW_ANALYSIS_PAGE_DECODE_COUNT.with(|count| count.replace(0))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewComparisonCapture {
@@ -222,6 +232,15 @@ struct DbNewReviewAnalysisChunk<'a> {
     stack_id: &'a str,
     payload: &'a [u8],
     payload_bytes: i32,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = review_analysis_file_index)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbNewReviewAnalysisFileIndex<'a> {
+    review_analysis_id: &'a RecordId,
+    file_id: &'a str,
+    ordinal: i32,
 }
 
 fn bounded_chunk_bytes<T: serde::Serialize>(value: &T, subject: &str) -> Result<Vec<u8>> {
@@ -804,6 +823,12 @@ pub(crate) fn save_review_analysis(
     )
     .execute(connection)
     .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?;
+    diesel::delete(
+        review_analysis_file_index::table
+            .filter(review_analysis_file_index::review_analysis_id.eq(&analysis_id)),
+    )
+    .execute(connection)
+    .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error))?;
     for page in analysis.pages(generation.as_str()) {
         let page = page?;
         let page_payload = bounded_chunk_bytes(&page, "stack page")?;
@@ -824,6 +849,16 @@ pub(crate) fn save_review_analysis(
             .map_err(|error| {
                 map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error)
             })?;
+        for file_id in &page.stack.file_ids {
+            let index =
+                DbNewReviewAnalysisFileIndex { review_analysis_id: &analysis_id, file_id, ordinal };
+            diesel::insert_into(review_analysis_file_index::table)
+                .values(&index)
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error)
+                })?;
+        }
     }
     prune(connection, &owned.pull_request_id, saved_at)
 }
@@ -966,6 +1001,8 @@ fn decode_page(
     row: DbReviewAnalysisChunk,
     manifest: &ReviewAnalysisManifest,
 ) -> Result<ReviewAnalysisPage> {
+    #[cfg(feature = "test-fixtures")]
+    REVIEW_ANALYSIS_PAGE_DECODE_COUNT.with(|count| count.set(count.get() + 1));
     let bytes = usize::try_from(row.payload_bytes)
         .map_err(|_| invalid("review analysis stack page byte count is invalid"))?;
     if bytes != row.payload.len() || bytes > MAX_REVIEW_ANALYSIS_CHUNK_BYTES {
@@ -1039,15 +1076,17 @@ pub(crate) fn get_review_analysis_file(
     if !manifest.file_ids.iter().any(|id| id == file_id) {
         return Ok(None);
     }
+    let ordinal: i32 = review_analysis_file_index::table
+        .filter(review_analysis_file_index::review_analysis_id.eq(&row.id))
+        .filter(review_analysis_file_index::file_id.eq(file_id))
+        .select(review_analysis_file_index::ordinal)
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error))?
+        .ok_or_else(|| invalid("review analysis file page index is missing"))?;
     let chunk = review_analysis_chunk::table
         .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
-        .filter(
-            diesel::dsl::sql::<Bool>(
-                "EXISTS (SELECT 1 FROM json_each(CAST(review_analysis_chunk.payload AS TEXT), '$.files') WHERE json_extract(value, '$.id') = ",
-            )
-            .bind::<Text, _>(file_id)
-            .sql(")"),
-        )
+        .filter(review_analysis_chunk::ordinal.eq(ordinal))
         .select(DbReviewAnalysisChunk::as_select())
         .first(connection)
         .optional()

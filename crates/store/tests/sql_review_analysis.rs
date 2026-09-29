@@ -14,13 +14,14 @@ use store::{
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
     begin_pull_request_refresh, current_review_analysis_scope,
     find_pull_request_by_provider_repository_and_number, get_review_analysis,
-    get_review_analysis_for_rule_table, ingest_pull_request_page, list_configured_review_teammates,
-    load_review_node_expansions, publish_review_analysis, replace_configured_review_teammates,
-    replace_current_review_comparison, review_density, save_review_analysis, set_review_density,
-    set_review_node_expanded, snapshot_review_publication, upsert_pull_request,
-    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
-    PullRequestInboxObservation, PullRequestObservation, PullRequestPage, PullRequestRecord,
-    PullRequestState, PullRequestSyncScope, ReviewAnalysisRuleTableLookup, ReviewComparisonCapture,
+    get_review_analysis_file, get_review_analysis_for_rule_table, ingest_pull_request_page,
+    list_configured_review_teammates, load_review_node_expansions, publish_review_analysis,
+    replace_configured_review_teammates, replace_current_review_comparison, review_density,
+    save_review_analysis, set_review_density, set_review_node_expanded,
+    snapshot_review_publication, upsert_pull_request, ProviderAccountRecord,
+    ProviderRepositoryRecord, PullRequestInboxBucket, PullRequestInboxObservation,
+    PullRequestObservation, PullRequestPage, PullRequestRecord, PullRequestState,
+    PullRequestSyncScope, ReviewAnalysisRuleTableLookup, ReviewComparisonCapture,
     ReviewPublicationSelector,
 };
 
@@ -263,6 +264,131 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
         .expect("one chunk remains readable")
         .is_some());
     assert!(store::get_review_analysis_page(&mut connection, &scope(), 1).is_err());
+}
+
+#[test]
+fn last_stack_file_lookup_decodes_only_its_chunk() {
+    use store::sql_schema::review_analysis_chunk;
+
+    let (analysis, inventory) = large_analysis_and_inventory();
+    assert_eq!(analysis.stacks.len(), LARGE_STACK_COUNT);
+    let last_file = analysis.files.last().expect("last file exists").clone();
+    assert_eq!(
+        analysis.stacks.last().expect("last stack exists").file_ids.last(),
+        Some(&last_file.id)
+    );
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
+        .expect("large analysis saved");
+
+    let last_ordinal = i32::try_from(LARGE_STACK_COUNT - 1).expect("last ordinal fits");
+    let corrupted = diesel::update(
+        review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.ne(last_ordinal)),
+    )
+    .set((
+        review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+        review_analysis_chunk::payload_bytes.eq(2),
+    ))
+    .execute(&mut connection)
+    .expect("corrupt preceding chunks");
+    assert_eq!(corrupted, LARGE_STACK_COUNT - 1);
+    store::take_review_analysis_page_decode_count();
+    assert_eq!(
+        get_review_analysis_file(&mut connection, &scope(), &last_file.id)
+            .expect("last file read without decoding preceding chunks"),
+        Some(last_file)
+    );
+    assert_eq!(store::take_review_analysis_page_decode_count(), 1);
+}
+
+#[test]
+fn missing_file_index_row_is_invalid_state() {
+    use store::sql_schema::review_analysis_file_index;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("analysis saved");
+    let removed = diesel::delete(
+        review_analysis_file_index::table
+            .filter(review_analysis_file_index::file_id.eq("file-unavailable")),
+    )
+    .execute(&mut connection)
+    .expect("remove file index row");
+    assert_eq!(removed, 1);
+    assert!(matches!(
+        get_review_analysis_file(&mut connection, &scope(), "file-unavailable"),
+        Err(shared_errors::Error::Validation { .. })
+    ));
+}
+
+#[test]
+fn replacing_analysis_generation_replaces_file_index_rows() {
+    use store::sql_schema::review_analysis_file_index;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    let (first, first_inventory) = large_analysis_and_inventory();
+    save_review_analysis(
+        &mut connection,
+        &first,
+        &first_inventory,
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("first generation saved");
+    let first_generation = store::get_review_analysis_manifest(&mut connection, &scope())
+        .expect("first manifest read")
+        .expect("first manifest exists")
+        .generation;
+    let indexed: i64 = review_analysis_file_index::table
+        .count()
+        .get_result(&mut connection)
+        .expect("first index count");
+    assert_eq!(indexed, i64::try_from(LARGE_FILE_COUNT).expect("file count fits"));
+
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("second generation saved");
+    let second_generation = store::get_review_analysis_manifest(&mut connection, &scope())
+        .expect("second manifest read")
+        .expect("second manifest exists")
+        .generation;
+    assert_ne!(first_generation, second_generation);
+    let indexed_files: Vec<String> = review_analysis_file_index::table
+        .select(review_analysis_file_index::file_id)
+        .load(&mut connection)
+        .expect("second index rows");
+    assert_eq!(indexed_files, vec!["file-unavailable".to_string()]);
+    assert_eq!(
+        get_review_analysis_file(&mut connection, &scope(), "file-unavailable")
+            .expect("new file read"),
+        Some(analysis().files[0].clone())
+    );
+    assert!(get_review_analysis_file(&mut connection, &scope(), "file-0000")
+        .expect("retired file lookup")
+        .is_none());
 }
 
 #[test]

@@ -1211,6 +1211,12 @@ async fn resolve_review_file(
 ) -> Result<Option<ResolvedReviewFile>, Error> {
     context.checkpoint()?;
     require_scope_account(provider, &scope).await?;
+    let current_scope = store
+        .current_review_analysis_scope(crate::review_repository::card_selector(&scope))
+        .await?;
+    if current_scope.as_ref() != Some(&scope) {
+        return Ok(None);
+    }
     let publication =
         store.snapshot_review_publication(crate::review_repository::card_selector(&scope)).await?;
     let Some(file) = store.get_review_analysis_file(scope.clone(), file_id.to_owned()).await?
@@ -1233,16 +1239,6 @@ async fn resolve_review_file(
         || pull_request.state != store::PullRequestState::Open
         || pull_request.head_oid.as_str() != scope.head_oid
     {
-        return Ok(None);
-    }
-    let current_scope = store
-        .current_review_analysis_scope(store::ReviewPublicationSelector {
-            provider_account_id: scope.provider_account_id.clone(),
-            provider_repository_id: scope.provider_repository_id.clone(),
-            pull_request_id: scope.pull_request_id.clone(),
-        })
-        .await?;
-    if current_scope.as_ref() != Some(&scope) {
         return Ok(None);
     }
     let access = match linked_repository(store, &provider_repository_id).await? {

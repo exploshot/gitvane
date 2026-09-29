@@ -12,6 +12,7 @@ import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 
 const { listDiffFiles, getDiffFile, listBranchIntegrationSessions } = vi.hoisted(() => ({
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
@@ -201,9 +202,11 @@ describe('GcDiffViewer', () => {
     })
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(true)
-    await wrapper.get('[data-repository-surface="compare"]').trigger('click')
+    expect(wrapper.find('[data-repository-surface="compare"]').exists()).toBe(false)
+    useShellStore().navigate({ view: 'repository', surface: 'compare' })
+    await nextTick()
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(true)
-    expect(wrapper.get('[data-repository-surface="compare"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-repository-surface="compare"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(false)
     await wrapper.get('[data-repository-surface="graph"]').trigger('click')
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)

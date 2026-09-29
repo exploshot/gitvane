@@ -7,7 +7,7 @@ import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
 import { INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { INDEX_CACHE_LIMIT, INDEX_RANGE_LIMIT, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, physicalScroll } from '@/composables/useIndexedHistory'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
-import { useHistoryProgressStore } from '@/stores/historyProgress'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -40,12 +40,13 @@ it('seeks into million-commit history with bounded IPC ranges and mounted rows',
       GcCommitGraphRow: { props: ['commit'], template: '<div :data-commit-sha="commit.sha" />' },
     } },
   })
+  const indexing = () => useBackgroundTasksStore(pinia).tasks.filter(task => task.kind === 'indexing' && task.repoPath === '/repo')
+  expect(indexing()).toHaveLength(1)
   await vi.advanceTimersByTimeAsync(250)
   const viewport = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
   const track = wrapper.get<HTMLElement>('[data-ui="indexed-history-track"]')
-  const indexedCount = useHistoryProgressStore(pinia).repositories['/repo']?.indexedCount
-  expect(indexedCount).toBe(COMMIT_COUNT)
-  expect(indexedCount).toBeGreaterThan(DEEP_ROW)
+  expect(indexing()).toHaveLength(0)
+  expect(COMMIT_COUNT).toBeGreaterThan(DEEP_ROW)
   expect(track.attributes('style')).toContain(`height: ${INDEX_TRACK_LIMIT}px`)
   viewport.element.scrollTop = physicalScroll(DEEP_ROW * INDEX_ROW_HEIGHT, COMMIT_COUNT, VIEWPORT_HEIGHT)
   await viewport.trigger('scroll')

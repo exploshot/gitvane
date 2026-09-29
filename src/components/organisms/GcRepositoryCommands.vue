@@ -2,20 +2,24 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
-import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_PANEL } from '@/constants/repositoryCommands'
+import { REPOSITORY_HEADER_COPY as headerCopy } from '@/constants/repositoryHeader'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_GROUPS, REPOSITORY_COMMAND_KINDS, REPOSITORY_COMMAND_PANEL } from '@/constants/repositoryCommands'
+import type { RepositoryCommandKind } from '@/constants/repositoryCommands'
 import type { PullPolicy } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 
-const props = withDefaults(defineProps<{ inlineCommit?: boolean }>(), { inlineCommit: false })
-const emit = defineEmits<{ focusCommit: [] }>()
+const props = withDefaults(defineProps<{ inlineCommit?: boolean; compact?: boolean; locked?: boolean }>(), { inlineCommit: false, compact: false, locked: false })
+const emit = defineEmits<{ focusCommit: []; rebaseInteractive: []; compareWithCurrent: [] }>()
 
 const repository = useRepositoryStore()
 const actions = useRepositoryCommands()
 const { pending, busy, error, notice, remotes, remotesLoading, deletableBranches, pullOutcome, pullJob } = actions
-const active = ref<'commit' | 'branch' | 'fetch' | 'pull' | 'push' | null>(null)
+const active = ref<RepositoryCommandKind | null>(null)
 const pendingAction = ref<typeof active.value>(null)
 const root = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
@@ -81,19 +85,37 @@ async function focusPanel(): Promise<void> {
   const target = field ?? panel.value?.querySelector<HTMLElement>('button:not(:disabled)')
   target?.focus()
 }
+function anchorButton(): HTMLButtonElement | null {
+  const selector = props.compact ? '[data-ui="repo.command.overflow"] button' : '[data-ui="repo.command.branch"]'
+  return root.value?.querySelector<HTMLButtonElement>(selector) ?? null
+}
 async function openBranch(start: string): Promise<void> {
   if (busy.value) return
   actions.clearFeedback()
-  trigger.value = root.value?.querySelector<HTMLButtonElement>('[data-ui="repo.command.branch"]') ?? null
+  trigger.value = anchorButton()
   active.value = 'branch'
   startPoint.value = start
   await focusPanel()
 }
-async function toggle(kind: NonNullable<typeof active.value>, event: MouseEvent): Promise<void> {
+function onCommandClick(kind: RepositoryCommandKind, event: MouseEvent): void {
+  void toggle(kind, event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null)
+}
+function openFromMenu(kind: RepositoryCommandKind): Promise<void> {
+  if (active.value === kind) return focusPanel()
+  return toggle(kind, props.compact ? anchorButton() : root.value?.querySelector<HTMLButtonElement>(`[data-ui="repo.command.${kind}"]`) ?? null)
+}
+async function openBranchSection(section: 'create' | 'delete'): Promise<void> {
+  await openFromMenu('branch')
+  if (section === 'delete' && active.value === 'branch') panel.value?.querySelector<HTMLElement>('.delete-branch select:not(:disabled)')?.focus()
+}
+function commandDisabled(kind: RepositoryCommandKind): boolean {
+  return props.locked || busy.value && !(pending.value && pendingAction.value === kind)
+}
+async function toggle(kind: RepositoryCommandKind, anchor: HTMLButtonElement | null): Promise<void> {
   if (pending.value) {
     if (pendingAction.value !== kind) return
     if (active.value === kind) { close(); return }
-    trigger.value = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
+    trigger.value = anchor
     active.value = kind
     await focusPanel()
     return
@@ -102,7 +124,7 @@ async function toggle(kind: NonNullable<typeof active.value>, event: MouseEvent)
   if (kind === 'commit' && props.inlineCommit) { actions.clearFeedback(); active.value = null; emit('focusCommit'); return }
   if (active.value === kind) { close(); return }
   actions.clearFeedback()
-  trigger.value = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
+  trigger.value = anchor
   active.value = kind
   if (kind === 'pull') pullPolicy.value = ''
   if (kind === 'branch') startPoint.value = repository.selectedSha ?? repository.currentBranch?.targetSha ?? ''
@@ -139,12 +161,34 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
 
 <template>
   <div ref="root" class="repository-commands" @keydown.esc.stop.prevent="close()">
-    <div v-for="group in REPOSITORY_COMMAND_GROUPS" :key="group.label" role="group" :aria-label="copy[group.label]" class="command-group">
-      <GcTooltip v-for="kind in group.commands" :key="kind" v-slot="{ describedBy }" :text="copy[kind]">
-        <button type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
-          :aria-controls="active === kind ? panelId : undefined"
-          :disabled="busy && !(pending && pendingAction === kind)" @click="toggle(kind, $event)">{{ copy[kind] }}</button>
-      </GcTooltip>
+    <GcMenuButton v-if="compact" :label="headerCopy.overflow" data-ui="repo.command.overflow" :disabled="locked" trigger-class="command-overflow" panel-class="command-menu">
+      <GcIcon name="moreHorizontal" size="control" />
+      <template #panel>
+        <button v-for="kind in REPOSITORY_COMMAND_KINDS" :key="kind" type="button" role="menuitem" :data-ui="`repo.overflow.${kind}`"
+          :disabled="commandDisabled(kind)" @click="openFromMenu(kind)">{{ copy[kind] }}</button>
+        <div role="separator" class="menu-separator" />
+        <button type="button" role="menuitem" data-ui="repo.branch-menu.rebase" @click="emit('rebaseInteractive')">{{ headerCopy.rebaseInteractive }}</button>
+        <button type="button" role="menuitem" data-ui="repo.branch-menu.compare" @click="emit('compareWithCurrent')">{{ headerCopy.compareWithCurrent }}</button>
+      </template>
+    </GcMenuButton>
+    <div v-for="group in compact ? [] : REPOSITORY_COMMAND_GROUPS" :key="group.label" role="group" :aria-label="copy[group.label]" class="command-group">
+      <template v-for="kind in group.commands" :key="kind">
+        <GcTooltip v-slot="{ describedBy }" :text="copy[kind]">
+          <button type="button" :data-ui="`repo.command.${kind}`" :aria-describedby="describedBy" :aria-expanded="active === kind"
+            :aria-controls="active === kind ? panelId : undefined"
+            :disabled="commandDisabled(kind)" @click="onCommandClick(kind, $event)">{{ copy[kind] }}</button>
+        </GcTooltip>
+        <GcMenuButton v-if="kind === 'branch'" :label="headerCopy.branchMenu" data-ui="repo.command.branch-menu" :disabled="locked" trigger-class="branch-menu-trigger" panel-class="command-menu">
+          <GcIcon name="chevronDown" size="tiny" />
+          <template #panel>
+            <button type="button" role="menuitem" data-ui="repo.branch-menu.new" :disabled="commandDisabled('branch')" @click="openBranchSection('create')">{{ headerCopy.newBranch }}</button>
+            <button type="button" role="menuitem" data-ui="repo.branch-menu.rebase" @click="emit('rebaseInteractive')">{{ headerCopy.rebaseInteractive }}</button>
+            <button type="button" role="menuitem" data-ui="repo.branch-menu.compare" @click="emit('compareWithCurrent')">{{ headerCopy.compareWithCurrent }}</button>
+            <div role="separator" class="menu-separator" />
+            <button type="button" role="menuitem" data-ui="repo.branch-menu.delete" class="menu-danger" :disabled="commandDisabled('branch')" @click="openBranchSection('delete')">{{ headerCopy.deleteBranch }}</button>
+          </template>
+        </GcMenuButton>
+      </template>
     </div>
     <span v-if="pending" role="status" class="command-pending">{{ pendingAction ? copy.workingAction(copy[pendingAction]) : copy.working }}</span>
     <span v-else-if="notice && active === null" role="status">{{ notice }}</span>
@@ -202,7 +246,16 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
 </template>
 
 <style scoped>
-.repository-commands { position: relative; display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--gc-size-4); }
+.repository-commands { position: relative; display: flex; flex-wrap: nowrap; min-width: 0; align-items: center; gap: var(--gc-size-4); white-space: nowrap; }
+.repository-commands > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.command-group :deep(.branch-menu-trigger), .repository-commands :deep(.command-overflow) { padding: var(--gc-size-4); border-radius: var(--gc-size-4); color: var(--gc-tx2); }
+.command-group :deep(.branch-menu-trigger:hover:not(:disabled)), .repository-commands :deep(.command-overflow:hover:not(:disabled)) { background: var(--gc-elev); }
+:global(.command-menu) { min-width: var(--gc-size-210); }
+:global(.command-menu [role=menuitem]) { display: block; width: 100%; padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); text-align: left; font-size: var(--gc-size-12); }
+:global(.command-menu [role=menuitem]:hover:not(:disabled)) { background: var(--gc-elev); }
+:global(.command-menu [role=menuitem]:disabled) { opacity: .5; cursor: default; }
+:global(.command-menu .menu-separator) { height: var(--gc-size-1); margin: var(--gc-size-4) 0; background: var(--gc-bd); }
+:global(.command-menu .menu-danger) { color: var(--gc-red); }
 .command-group { display: flex; align-items: center; gap: var(--gc-size-4); }
 .command-group + .command-group { border-left: var(--gc-size-1) solid var(--gc-bd); padding-left: var(--gc-size-8); margin-left: var(--gc-size-4); }
 .command-pending { display: inline-flex; align-items: center; gap: var(--gc-size-6); }

@@ -144,6 +144,22 @@ export const useRebaseStore = defineStore('rebase', {
       session.abortConfirmation = { pause: { ...pause }, generation: session.generation, recoveryGeneration: session.recoveryGeneration }
     },
     cancelAbort(repoPath: string): void { this.sessionFor(repoPath).abortConfirmation = null },
+    prefillPlan(repoPath: string, upstreamOid: string, headOid: string): boolean {
+      const session = this.sessionFor(repoPath)
+      if (session.busy || session.executionFailed || session.execution?.pause || session.recovery !== null
+        || (session.plan !== null && session.execution === null)) return false
+      if (upstreamOid.trim() !== '') session.upstreamOid = upstreamOid
+      if (headOid.trim() !== '') session.headOid = headOid
+      return session.upstreamOid.trim() !== '' && session.headOid.trim() !== ''
+    },
+    discardPlan(repoPath: string): void {
+      const session = this.sessionFor(repoPath)
+      if (session.busy || session.executionFailed || session.execution?.pause || session.recovery !== null) return
+      ++session.generation
+      session.plan = null
+      session.execution = null
+      session.error = null
+    },
     closeAbortedRecovery(repoPath: string): void {
       const session = this.sessionFor(repoPath)
       if (session.busy || session.recovery?.phase !== 'aborted') return

@@ -6,7 +6,9 @@ export const REPOSITORY_COMMAND_GROUPS = [
   { label: 'localCommands', commands: ['commit', 'branch'] },
   { label: 'networkCommands', commands: ['fetch', 'pull', 'push'] },
 ] as const
-export const REPOSITORY_COMMAND_PANEL = { width: 480, viewportMargin: 16, gap: 6, minimumHeight: 180 } as const
+export const REPOSITORY_COMMAND_KINDS = REPOSITORY_COMMAND_GROUPS.flatMap(group => group.commands)
+export type RepositoryCommandKind = typeof REPOSITORY_COMMAND_GROUPS[number]['commands'][number]
+export const REPOSITORY_COMMAND_PANEL ={ width: 480, viewportMargin: 16, gap: 6, minimumHeight: 180 } as const
 export const REPOSITORY_COMMAND_COPY = {
   commit: 'Commit', branch: 'Branch', fetch: 'Fetch', pull: 'Pull', push: 'Push', close: 'Close',
   localCommands: 'Local repository actions', networkCommands: 'Remote repository actions',

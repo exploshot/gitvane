@@ -117,9 +117,6 @@ function onInput(event: Event): void {
         {{ comparison }}
       </span>
       <div class="diff-actions">
-        <span v-if="loading && file !== undefined && !error" role="status" data-ui="repo.diff.refreshing" class="read-only">
-          {{ DIFF_COPY.refreshing }}
-        </span>
         <span
           v-if="editable !== true"
           class="read-only"

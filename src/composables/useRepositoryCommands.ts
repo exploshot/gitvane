@@ -6,6 +6,8 @@ import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MIL
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
@@ -21,6 +23,7 @@ const isPushOutcome = (value: unknown, remoteName: string, branchName: string): 
 
 export function useRepositoryCommands() {
   const repository = useRepositoryStore()
+  const tasks = useBackgroundTasksStore()
   const pending = ref(false)
   const error = ref<string | null>(null)
   const notice = ref<string | null>(null)
@@ -57,6 +60,13 @@ export function useRepositoryCommands() {
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
 
   function clearFeedback(): void { error.value = null; notice.value = null; pullOutcome.value = null }
+
+  function tracked<T>(start: Omit<BackgroundTaskStart, 'repoPath'>, action: (path: string) => Promise<Result<T, IpcError>>, again: () => void) {
+    return (path: string): Promise<Result<T, IpcError>> => tasks.track({ ...start, repoPath: path }, () => action(path), {
+      failure: result => result.status === 'error' ? result.error.message : null,
+      retry: () => { if (repository.repoPath === path) again() },
+    })
+  }
 
   async function execute(action: (path: string) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean, onValid?: (data: unknown) => void): Promise<boolean> {
     if (busy.value) return false
@@ -152,7 +162,9 @@ export function useRepositoryCommands() {
     if (!remotes.value.some(remote => remote.name === remoteName)) return invalid()
     const requestEpoch = epoch
     fetchOutcome.value = null
-    return execute(path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }), data => {
+    return execute(tracked({ kind: 'fetch', subject: remoteName },
+      path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }),
+      () => { void fetch(remoteName, prune, downloadTags) }), data => {
       if (!isFetchOutcome(data, remoteName)) return false
       if (requestEpoch === epoch) fetchOutcome.value = data
       return true
@@ -164,7 +176,9 @@ export function useRepositoryCommands() {
     const requestEpoch = epoch
     pushOutcome.value = null
     pushWarnings.value = []
-    return execute(path => commands.pushBranch(path, { remoteName, branchName, force: false }), data => {
+    return execute(tracked({ kind: 'push', subject: remoteName },
+      path => commands.pushBranch(path, { remoteName, branchName, force: false }),
+      () => { void push(remoteName) }), data => {
       const warnings = pushWarningMessages(data)
       if (!isPushOutcome(data, remoteName, branchName) || warnings === null) return false
       if (requestEpoch === epoch) {
@@ -181,7 +195,9 @@ export function useRepositoryCommands() {
     const job: JobId = { queryKey: pullQueryKey, sequence: ++pullSequence }
     pullJob.value = job; pullOutcome.value = null
     try {
-      const completed = await execute(path => commands.pullBranch(path, { policy }, job), data => {
+      const completed = await execute(tracked({ kind: 'pull', subject: repository.currentBranch?.name ?? null, cancel: () => { void cancelPull() } },
+        path => commands.pullBranch(path, { policy }, job),
+        () => { void pull(policy) }), data => {
         if (!isPullOutcome(data)) return false
         if (requestEpoch === epoch) pullOutcome.value = data
         return true

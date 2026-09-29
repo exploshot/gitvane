@@ -32,11 +32,16 @@ const props = defineProps<{
   commits: readonly CommitNode[]; layout: readonly GraphLayoutRow[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null
   now: number; widths: GraphColumnWidths; worktrees: readonly GraphWorktree[]; selectedWorktree: string | null
   worktreeBranches: readonly GraphRefWorktree[]; refActionPending: boolean; refActionError: string | null; pinnedRef: string | null; pinnedSha: string | null
-  reorderableShas?: ReadonlySet<string>; reorderReason?: string | null
+  reorderableShas?: ReadonlySet<string>; reorderReason?: string | null; compareSha?: string | null
 }>()
 const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number]; railWidth: [width: number]; reorder: [drop: HistoryReorderDrop] }>()
 const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.refsBySha].map(([sha, refs]) => [sha, refs.map(ref => [ref.fullName, ref.targetSha, ref.isHead])]), props.worktrees.map(tree => [tree.path, tree.headOid])]))
 const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'), toRef(props, 'pinnedSha'))
+function indexedNode(position: number): CommitNode | undefined {
+  return history.nodes.value.get(position) ?? history.retiredNodes.value.get(position)
+}
+const indexedLayout = computed(() => history.retiredLayout.value.size === 0 ? history.layout.value
+  : new Map([...history.retiredLayout.value, ...history.layout.value]))
 const toasts = useToastStore()
 watch([() => props.repositoryKey, history.error], ([repositoryKey, error], previous) => {
   if (previous !== undefined && previous[0] !== repositoryKey) toasts.remove(`history-index:${previous[0]}`)
@@ -161,7 +166,7 @@ const rows = computed(() => Array.from({ length: Math.max(0, Math.min(visibleCou
   const top = scroll.value + index * INDEX_ROW_HEIGHT - logical.value
   const lookup = mapping.value.fromDisplayRow(index)
   if (lookup.kind === 'worktree') return { index, top, worktree: lookup.worktree as GraphWorktree | undefined, node: undefined as CommitNode | undefined, commitIndex: lookup.group.commitPosition }
-  const node = history.indexedCount.value === 0 ? props.commits[lookup.commitIndex] : history.nodes.value.get(lookup.commitIndex)
+  const node = history.indexedCount.value === 0 ? props.commits[lookup.commitIndex] : indexedNode(lookup.commitIndex)
   return { index, top, worktree: undefined as GraphWorktree | undefined, node, commitIndex: lookup.commitIndex }
 }))
 const dragSource = ref<string | null>(null)
@@ -228,13 +233,13 @@ const graphRows = computed(() => {
   for (const group of mapping.value.groups) {
     const position = group.commitPosition
     if (included.has(position)) continue
-    const node = history.indexedCount.value > 0 ? history.nodes.value.get(position) : position < GRAPH_HOVER_NODE_LIMIT ? props.commits[position] : undefined
+    const node = history.indexedCount.value > 0 ? indexedNode(position) : position < GRAPH_HOVER_NODE_LIMIT ? props.commits[position] : undefined
     if (node === undefined || !group.worktrees.some(tree => tree.headOid === node.sha)) continue
     entries.push([position, node])
     included.add(position)
   }
   entries.sort(([left], [right]) => left - right)
-  const layout = history.indexedCount.value > 0 ? history.layout.value : new Map(entries.flatMap(([index]) => {
+  const layout = history.indexedCount.value > 0 ? indexedLayout.value : new Map(entries.flatMap(([index]) => {
     const row = props.layout[index]
     return row === undefined ? [] : [[index, row] as const]
   }))
@@ -368,7 +373,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
         <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" class="absolute z-[1] pointer-events-none" :row-count="rows.length" :rows="visibleGraphRows" :edge-rows="graphRows" :row-offset="first" :row-height="INDEX_ROW_HEIGHT" :lane-count="laneCount" :style="{ top: `${scroll + first * INDEX_ROW_HEIGHT - logical}px`, left: `${widths.refs}px` }" />
         <template v-for="row in rows" :key="`${history.snapshot.value}:${row.index}`">
           <GcUncommittedRow :lane="worktreeLaneByPath.get(row.worktree.path) ?? 0" v-if="row.worktree !== undefined" :path="row.worktree.path" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount" :current="row.worktree.isCurrent" :selected="selectedWorktree === row.worktree.path" :widths="widths" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />
-          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :reorder-modifier-held="reorderModifierHeld" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :hover-origin="hover.target.value === row.node.sha" :refs="refsBySha.get(row.node.sha) ?? []" :selected="selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
+          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :reorder-modifier-held="reorderModifierHeld" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :hover-origin="hover.target.value === row.node.sha" :refs="refsBySha.get(row.node.sha) ?? []" :selected="(selectedWorktree === null ? selectedSha === row.node.sha : !selectedWorktreeHasRow && row.node.sha === selectedWorktreeHead) || compareSha === row.node.sha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
           <div v-else class="absolute inset-x-0 border-b border-bd px-gc-14 text-gc-12 text-tx3" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px`, height: `${INDEX_ROW_HEIGHT}px` }" :aria-label="INDEX_COPY.loadingCommit">{{ INDEX_COPY.loadingCommit }} {{ row.commitIndex + 1 }}…</div>
         </template>
       </div>

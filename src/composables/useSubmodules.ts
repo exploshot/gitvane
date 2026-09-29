@@ -221,6 +221,7 @@ export function useSubmodules() {
   const truncation = ref<SubmoduleTruncation | null>(null)
   const listState = ref<SubmoduleLoadState>('idle')
   const listError = ref<IpcError | null>(null)
+  const listRefreshing = ref(false)
   const selectedPath = ref<string | null>(null)
   const inspection = shallowRef<SubmoduleInspection | null>(null)
   const inspectState = ref<SubmoduleLoadState>('idle')
@@ -250,7 +251,7 @@ export function useSubmodules() {
   const selectedEntry = computed(() => entries.value.find(entry => entry.path === selectedPath.value) ?? null)
   const checkout = computed(() => inspection.value === null ? null : submoduleCheckoutDetail(inspection.value.checkout))
   const openable = computed(() => checkout.value !== null && inspectState.value === 'ready'
-    && listState.value !== 'loading' && listState.value !== 'error')
+    && !listRefreshing.value && listState.value !== 'loading' && listState.value !== 'error')
   const issuesFor = (path: string | null) => issues.value.filter(issue => issue.path === path)
   const isActionPending = (path: string) => pendingActionPaths.value.has(path)
 
@@ -306,6 +307,7 @@ export function useSubmodules() {
     truncation.value = null
     listError.value = null
     listState.value = 'idle'
+    listRefreshing.value = false
     void releaseJob(job)
     resetSubtrees()
     resetActions()
@@ -325,13 +327,17 @@ export function useSubmodules() {
       truncation.value = null
       listError.value = null
       listState.value = 'idle'
+      listRefreshing.value = false
       return
     }
     const current = () => !disposed && request === listGeneration && context === scope()
     const job: JobId = { queryKey: listQueryKey, sequence: listSequence += SUBMODULE_JOB_SEQUENCE_STEP }
     listJob = job
-    listState.value = 'loading'
-    listError.value = null
+    if (listState.value === 'ready') listRefreshing.value = true
+    else {
+      listState.value = 'loading'
+      listError.value = null
+    }
     try {
       const result = await fetchSubmodules(path, job)
       if (!current()) return
@@ -355,7 +361,10 @@ export function useSubmodules() {
       listError.value = submoduleError(reason)
       listState.value = 'error'
     } finally {
-      if (request === listGeneration) listJob = null
+      if (request === listGeneration) {
+        listJob = null
+        listRefreshing.value = false
+      }
     }
   }
 
@@ -417,8 +426,10 @@ export function useSubmodules() {
     const current = () => !disposed && request === subtreeGeneration && context === scope()
     const job: JobId = { queryKey: subtreeQueryKey, sequence: subtreeSequence += SUBMODULE_JOB_SEQUENCE_STEP }
     subtreeJob = job
-    subtreeState.value = 'loading'
-    subtreeError.value = null
+    if (subtreeState.value !== 'ready') {
+      subtreeState.value = 'loading'
+      subtreeError.value = null
+    }
     try {
       const result = await fetchSubtrees(path, job)
       if (!current()) return

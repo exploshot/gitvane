@@ -346,3 +346,47 @@ describe('working changes groups', () => {
     expect(refresh).toHaveBeenCalled()
   })
 })
+
+describe('background refresh', () => {
+  it('shows loading placeholders only until the first load settles', async () => {
+    const wrapper = mount(GcWorkingChangesLists, { props: {
+      repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {},
+      selectedPath: null, loading: true, query: '', revision: 1,
+    }, global: { plugins: [createPinia()] } })
+    wrappers.push(wrapper)
+    const unstaged = () => wrapper.get(groupSelector('workdirToIndex'))
+    const staged = () => wrapper.get(groupSelector('indexToHead'))
+    expect(unstaged().text()).toContain(WORKBENCH_COPY.loading)
+    expect(staged().text()).toContain(WORKBENCH_COPY.loading)
+    expect(unstaged().get('.changes-disclosure').attributes('aria-busy')).toBe('true')
+    await resolve(0, [])
+    await wrapper.setProps({ loading: false })
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
+    expect(unstaged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
+    expect(staged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.stagedEmpty)
+
+    await wrapper.setProps({ loading: true, revision: 2 })
+    expect(pending).toHaveLength(2)
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
+    expect(unstaged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
+    expect(staged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.stagedEmpty)
+    expect(unstaged().get('.changes-disclosure').attributes('aria-busy')).not.toBe('true')
+    expect(staged().get('.changes-disclosure').attributes('aria-busy')).not.toBe('true')
+    const expanded = wrapper.findAll('.changes-disclosure').map(button => button.attributes('aria-expanded'))
+    expect(expanded).toEqual(['true', 'true'])
+
+    await resolve(1, [file('staged.ts')])
+    await wrapper.setProps({ loading: false })
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
+    expect(rows(wrapper, 'indexToHead').map(row => row.text()).join(' ')).toContain('staged.ts')
+  })
+
+  it('keeps loaded rows while the active list reloads in the background', async () => {
+    const wrapper = create()
+    await resolve(0, [])
+    expect(rows(wrapper, 'workdirToIndex')).toHaveLength(1)
+    await wrapper.setProps({ loading: true })
+    expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
+    expect(rows(wrapper, 'workdirToIndex')).toHaveLength(1)
+  })
+})

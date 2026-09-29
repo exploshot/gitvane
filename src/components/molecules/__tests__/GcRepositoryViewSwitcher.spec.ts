@@ -1,0 +1,62 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import GcRepositoryViewSwitcher from '@/components/molecules/GcRepositoryViewSwitcher.vue'
+import { COMPARE_VIEW_TAB, CONFLICTS_VIEW_TAB, REPOSITORY_HEADER_COPY, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
+import type { RepositorySurface } from '@/constants/repositoryView'
+
+enableAutoUnmount(afterEach)
+
+function mountSwitcher(props: { surface: RepositorySurface; conflicts?: boolean; conflictCount?: number | null; compare?: boolean }) {
+  return mount(GcRepositoryViewSwitcher, { props, attachTo: document.body })
+}
+
+describe('repository view switcher', () => {
+  it('renders the four views as a tablist with one selected, tabbable tab', () => {
+    const wrapper = mountSwitcher({ surface: 'stacks' })
+    const tabs = wrapper.findAll('[role="tab"]')
+    expect(REPOSITORY_VIEW_TABS).toHaveLength(4)
+    expect(tabs).toHaveLength(REPOSITORY_VIEW_TABS.length)
+    expect(wrapper.get('[role="tablist"]').attributes('aria-label')).toBe(REPOSITORY_HEADER_COPY.views)
+    expect(tabs.map(tab => tab.text())).toEqual(['History', 'PRs', 'Stacks', 'Issues'])
+    expect(tabs.map(tab => tab.attributes('aria-selected'))).toEqual(['false', 'false', 'true', 'false'])
+    expect(tabs.map(tab => tab.attributes('tabindex'))).toEqual(['-1', '-1', '0', '-1'])
+    expect(tabs.map(tab => tab.attributes('data-repository-surface'))).toEqual(REPOSITORY_VIEW_TABS.map(tab => tab.id))
+  })
+
+  it('moves focus and selection with arrow, Home and End keys', async () => {
+    const wrapper = mountSwitcher({ surface: 'graph' })
+    const tabs = wrapper.findAll<HTMLButtonElement>('[role="tab"]')
+    expect(tabs.length).toBeGreaterThan(2)
+    await tabs[0]!.trigger('keydown', { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tabs[1]!.element)
+    await tabs[1]!.trigger('keydown', { key: 'End' })
+    expect(document.activeElement).toBe(tabs[tabs.length - 1]!.element)
+    await tabs[tabs.length - 1]!.trigger('keydown', { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tabs[0]!.element)
+    await tabs[0]!.trigger('keydown', { key: 'ArrowLeft' })
+    expect(wrapper.emitted('select')?.map(([surface]) => surface)).toEqual(['pullRequests', 'issues', 'graph', 'issues'])
+  })
+
+  it('adds the temporary conflicts segment with its count only when asked', async () => {
+    const wrapper = mountSwitcher({ surface: 'graph' })
+    expect(wrapper.find(`[data-repository-surface="${CONFLICTS_VIEW_TAB.id}"]`).exists()).toBe(false)
+    await wrapper.setProps({ conflicts: true, conflictCount: 3 })
+    const conflicts = wrapper.get(`[data-repository-surface="${CONFLICTS_VIEW_TAB.id}"]`)
+    expect(conflicts.text()).toContain(CONFLICTS_VIEW_TAB.label)
+    expect(conflicts.get('[data-ui="repo.view-switcher.count"]').text()).toBe('3')
+    await wrapper.setProps({ conflictCount: null })
+    expect(wrapper.find('[data-ui="repo.view-switcher.count"]').exists()).toBe(false)
+    await conflicts.trigger('click')
+    expect(wrapper.emitted('select')?.at(-1)).toEqual([CONFLICTS_VIEW_TAB.id])
+  })
+
+  it('selects the compare segment while the compare surface is open and falls back to History focus otherwise', async () => {
+    const wrapper = mountSwitcher({ surface: 'compare', compare: true })
+    expect(wrapper.get(`[data-repository-surface="${COMPARE_VIEW_TAB.id}"]`).attributes('aria-selected')).toBe('true')
+    await wrapper.setProps({ surface: 'rebase', compare: false })
+    const selected = wrapper.findAll('[role="tab"]').filter(tab => tab.attributes('aria-selected') === 'true')
+    expect(selected).toHaveLength(0)
+    expect(wrapper.get('[data-repository-surface="graph"]').attributes('tabindex')).toBe('0')
+  })
+})

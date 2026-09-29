@@ -1,0 +1,160 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+
+import { errorMessage } from '@/utils/ipcError'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
+
+export type BackgroundTaskId = number
+export type BackgroundFailureId = number
+
+export interface BackgroundTaskStart {
+  kind: BackgroundTaskKind
+  repoPath: string
+  subject?: string | null
+  detail?: string | null
+  cancel?: (() => void) | null
+}
+
+export interface BackgroundTaskProgress {
+  completed: number
+  total: number | null
+}
+
+export interface BackgroundTask {
+  id: BackgroundTaskId
+  kind: BackgroundTaskKind
+  repoPath: string
+  subject: string | null
+  detail: string | null
+  startedAt: number
+  revealed: boolean
+  progress: BackgroundTaskProgress | null
+  cancel: (() => void) | null
+  cancelling: boolean
+}
+
+export interface BackgroundTaskFailure {
+  id: BackgroundFailureId
+  kind: BackgroundTaskKind
+  repoPath: string
+  subject: string | null
+  detail: string | null
+  message: string
+  failedAt: number
+  retry: (() => void) | null
+}
+
+export interface BackgroundTaskTracking<T> {
+  failure?: (value: T) => string | null
+  retry?: (() => void) | null
+}
+
+function sameSource(left: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }, right: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }): boolean {
+  return left.kind === right.kind && left.repoPath === right.repoPath && left.subject === right.subject
+}
+
+export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
+  const tasks = ref<BackgroundTask[]>([])
+  const failures = ref<BackgroundTaskFailure[]>([])
+  const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
+  let nextId = 0
+
+  const running = computed(() => tasks.value.filter(task => task.revealed))
+
+  function find(id: BackgroundTaskId): BackgroundTask | undefined {
+    return tasks.value.find(task => task.id === id)
+  }
+
+  function remove(id: BackgroundTaskId): BackgroundTask | undefined {
+    const timer = revealTimers.get(id)
+    if (timer !== undefined) clearTimeout(timer)
+    revealTimers.delete(id)
+    const task = find(id)
+    if (task !== undefined) tasks.value = tasks.value.filter(candidate => candidate.id !== id)
+    return task
+  }
+
+  function begin(start: BackgroundTaskStart): BackgroundTaskId {
+    const id = ++nextId
+    tasks.value = [...tasks.value, {
+      id, kind: start.kind, repoPath: start.repoPath, subject: start.subject ?? null, detail: start.detail ?? null,
+      startedAt: Date.now(), revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
+    }]
+    revealTimers.set(id, setTimeout(() => {
+      revealTimers.delete(id)
+      const task = find(id)
+      if (task !== undefined) task.revealed = true
+    }, BACKGROUND_TASK_REVEAL_MS))
+    return id
+  }
+
+  function report(id: BackgroundTaskId, completed: number, total: number | null): void {
+    const task = find(id)
+    if (task !== undefined) task.progress = { completed, total }
+  }
+
+  function clearFailures(source: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }): void {
+    if (failures.value.some(failure => sameSource(failure, source))) {
+      failures.value = failures.value.filter(failure => !sameSource(failure, source))
+    }
+  }
+
+  function settle(id: BackgroundTaskId): void {
+    const task = remove(id)
+    if (task !== undefined) clearFailures(task)
+  }
+
+  function abandon(id: BackgroundTaskId): void {
+    remove(id)
+  }
+
+  function recordFailure(start: BackgroundTaskStart, message: string, retry: (() => void) | null): BackgroundFailureId {
+    const failure: BackgroundTaskFailure = {
+      id: ++nextId, kind: start.kind, repoPath: start.repoPath, subject: start.subject ?? null, detail: start.detail ?? null,
+      message, failedAt: Date.now(), retry,
+    }
+    failures.value = [failure, ...failures.value.filter(existing => !sameSource(existing, failure))]
+      .slice(0, BACKGROUND_TASK_FAILURE_LIMIT)
+    return failure.id
+  }
+
+  function fail(id: BackgroundTaskId, message: string, retry: (() => void) | null): BackgroundFailureId | null {
+    const task = remove(id)
+    return task === undefined ? null : recordFailure(task, message, retry)
+  }
+
+  function cancel(id: BackgroundTaskId): void {
+    const task = find(id)
+    if (task === undefined || task.cancel === null || task.cancelling) return
+    task.cancelling = true
+    task.cancel()
+  }
+
+  function dismiss(id: BackgroundFailureId): void {
+    failures.value = failures.value.filter(failure => failure.id !== id)
+  }
+
+  function retry(id: BackgroundFailureId): void {
+    const failure = failures.value.find(candidate => candidate.id === id)
+    if (failure === undefined || failure.retry === null) return
+    dismiss(id)
+    failure.retry()
+  }
+
+  async function track<T>(start: BackgroundTaskStart, run: () => Promise<T>, tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
+    const id = begin(start)
+    try {
+      const value = await run()
+      const message = tracking.failure?.(value) ?? null
+      if (message === null) settle(id)
+      else fail(id, message, tracking.retry ?? null)
+      return value
+    } catch (reason: unknown) {
+      fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null)
+      throw reason
+    }
+  }
+
+  return { tasks, failures, running, begin, report, settle, abandon, fail, recordFailure, cancel, dismiss, retry, track }
+})

@@ -12,6 +12,7 @@ import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { isRepositoryChangeToken, REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryLoadState, RepositoryWatchStatusKind } from '@/stores/repository'
@@ -160,8 +161,10 @@ function createTabController(
       if (alive && current === generation && path === repoPath.value) {
         const tab = store.resolveTab(tabId)
         if (tab !== null) {
-          tab.state.refreshError = refreshError(reason)
+          const failure = refreshError(reason)
+          tab.state.refreshError = failure
           tab.state.refreshState = 'error'
+          useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message, () => { void poll('manual') })
         }
       }
     } finally {

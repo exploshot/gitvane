@@ -28,6 +28,7 @@ import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
 import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
@@ -709,6 +710,8 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.refreshState = 'loading'
       tab.state.refreshError = null
+      const tasks = useBackgroundTasksStore()
+      const task = tasks.begin({ kind: 'refresh', repoPath })
       const promise = (async (): Promise<boolean> => {
         try {
           const [branches, status, worktrees] = await Promise.all([
@@ -790,8 +793,14 @@ export const useRepositoryStore = defineStore('repository', {
         }
       })()
       entries.set(entryKey, { repoPath, loadGeneration, refreshGeneration: generation, skipGraph, result: promise })
-      void promise.finally(() => {
+      void promise.then(refreshed => {
         if (entries.get(entryKey)?.result === promise) entries.delete(entryKey)
+        const slice = this.resolveTab(scope)
+        const failure = slice !== null && generation === slice.handles.refreshGeneration
+          && slice.state.refreshState === 'error' ? slice.state.refreshError : null
+        if (failure !== null) tasks.fail(task, failure.message, () => { void this.refreshRepository(scope) })
+        else if (refreshed) tasks.settle(task)
+        else tasks.abandon(task)
       })
       return promise
     },
@@ -1621,8 +1630,18 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.diffLoadState = 'error'; live.state.diffError = toIpcError(reason, SHELL_COPY.ipcFailed)
         }
       }
-      if (admitted) await read()
-      else await diffReads(toRaw(this)).run(owner, () => current() !== null, read)
+      const tasks = useBackgroundTasksStore()
+      const task = preserve ? tasks.begin({ kind: 'diff', repoPath, detail: previousPath }) : null
+      try {
+        if (admitted) await read()
+        else await diffReads(toRaw(this)).run(owner, () => current() !== null, read)
+      } finally {
+        const settled = current()
+        if (task !== null && settled === null) tasks.abandon(task)
+        else if (task !== null && settled !== null && settled.state.diffLoadState === 'error' && settled.state.diffError !== null) {
+          tasks.fail(task, settled.state.diffError.message, () => { void this.loadDiff(true, scope) })
+        } else if (task !== null) tasks.settle(task)
+      }
     },
     // see NGG-294
     async loadRemoteEntries(tabId: TabId | null = null): Promise<void> {

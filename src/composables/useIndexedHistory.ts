@@ -4,7 +4,8 @@ import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
-import { useHistoryProgressStore } from '@/stores/historyProgress'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/types/generated/bindings'
 import type { CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
 
@@ -41,11 +42,14 @@ export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, 
 }
 
 export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>, filter: Ref<GraphSeedFilter | null>, pinnedSha: Ref<string | null> = ref(null)) {
-  const progress = useHistoryProgressStore()
-  const progressOwner = Symbol('history-index')
+  const tasks = useBackgroundTasksStore()
   let progressPath: string | null = null
+  let progressTask: BackgroundTaskId | null = null
+  let progressFailure: BackgroundFailureId | null = null
   const nodes = shallowRef(new Map<number, CommitNode>())
   const layout = shallowRef(new Map<number, GraphLayoutRow>())
+  const retiredNodes = shallowRef(new Map<number, CommitNode>())
+  const retiredLayout = shallowRef(new Map<number, GraphLayoutRow>())
   const indexedCount = ref(0)
   const totalCount = ref<number | null>(null)
   const isComplete = ref(false)
@@ -62,6 +66,39 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let desired = { first: 0, count: 60 }
   let busy = false
   let disposed = false
+
+  function releaseProgress(): void {
+    if (progressTask !== null) tasks.abandon(progressTask)
+    if (progressFailure !== null) tasks.dismiss(progressFailure)
+    progressTask = null
+    progressFailure = null
+  }
+  function trackProgress(repo: string, indexed: number, total: number | null, complete: boolean): void {
+    if (progressFailure !== null) tasks.dismiss(progressFailure)
+    progressFailure = null
+    if (complete) {
+      if (progressTask !== null) tasks.settle(progressTask)
+      progressTask = null
+      return
+    }
+    progressTask ??= tasks.begin({ kind: 'indexing', repoPath: repo })
+    tasks.report(progressTask, indexed, total)
+  }
+  function failProgress(message: string): void {
+    if (progressTask === null) return
+    progressFailure = tasks.fail(progressTask, message, retry)
+    progressTask = null
+  }
+  function retire(): void {
+    if (nodes.value.size === 0) return
+    retiredNodes.value = nodes.value
+    retiredLayout.value = layout.value
+  }
+  function clearRetired(): void {
+    if (retiredNodes.value.size === 0) return
+    retiredNodes.value = new Map()
+    retiredLayout.value = new Map()
+  }
 
   function missingRange(): { first: number; count: number } | null {
     const visibleEnd = Math.min(indexedCount.value, desired.first + desired.count)
@@ -116,6 +153,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       nodes.value = next
       layout.value = nextLayout
       progressed = range.nodes.length > 0
+      if (progressed && !range.layoutPending) clearRetired()
       layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
       rangeError.value = null
     } catch (reason: unknown) {
@@ -139,7 +177,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     schedule()
   }
   function retryStatus(owned: number): void {
-    if (progressPath !== null) progress.fail(progressPath, progressOwner)
+    failProgress(statusError.value ?? INDEX_COPY.indexUnavailable)
     statusFailures += 1
     if (disposed || owned !== generation) return
     const recover = statusFailures > INDEX_STATUS_RETRIES
@@ -161,12 +199,13 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         || (value.totalCount !== null && (!Number.isSafeInteger(value.totalCount) || value.totalCount < value.indexedCount
           || (value.isComplete && value.totalCount !== value.indexedCount)))) {
         statusError.value = INDEX_COPY.invalidStatus
-        if (progressPath !== null) progress.fail(progressPath, progressOwner)
+        failProgress(INDEX_COPY.invalidStatus)
         return
       }
       statusFailures = 0
       statusError.value = null
       if (snapshot.value !== value.snapshot || (value.isComplete && !isComplete.value)) {
+        retire()
         nodes.value = new Map(); layout.value = new Map()
         layoutPending.value = false
       } else if (pinnedSha.value !== null && value.indexedCount > indexedCount.value) {
@@ -176,7 +215,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       totalCount.value = value.totalCount
       indexedCount.value = value.indexedCount
       isComplete.value = value.isComplete
-      progress.update(repo, progressOwner, value.indexedCount, value.totalCount, value.isComplete)
+      trackProgress(repo, value.indexedCount, value.totalCount, value.isComplete)
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
@@ -185,9 +224,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   }
   function reset(retryFailed: boolean): void {
     generation += 1
-    if (progressPath !== null) progress.release(progressPath, progressOwner)
+    releaseProgress()
+    if (progressPath === path.value) retire()
+    else clearRetired()
     progressPath = path.value
-    if (progressPath !== null) progress.claim(progressPath, progressOwner)
+    if (progressPath !== null) progressTask = tasks.begin({ kind: 'indexing', repoPath: progressPath })
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null
     if (timer !== null) clearTimeout(timer)
@@ -202,11 +243,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   watch([path, context, () => JSON.stringify(filter.value), pinnedSha], restart, { immediate: true })
   onScopeDispose(() => {
     disposed = true; generation += 1
-    if (progressPath !== null) progress.release(progressPath, progressOwner)
+    releaseProgress()
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
   })
-  return { nodes, layout, indexedCount, totalCount, isComplete, snapshot, error, layoutPending, request, restart, retry }
+  return { nodes, layout, retiredNodes, retiredLayout, indexedCount, totalCount, isComplete, snapshot, error, layoutPending, request, restart, retry }
 }

@@ -9,6 +9,7 @@ import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__te
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
 import { useGraphPages } from '@/composables/useGraphPages'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
 
@@ -352,5 +353,103 @@ describe('repository refresh reconciliation', () => {
     await pending
     expect(store.diffFiles).toHaveLength(0)
     expect(store.diffLoadState).toBe('ready')
+  })
+})
+
+describe('repository refresh background task', () => {
+  it('registers a refresh task while the reload runs and settles it on success', async () => {
+    const store = ready()
+    const tasks = useBackgroundTasksStore()
+    const status = deferred<Result<RepositoryStatus, IpcError>>()
+    commands.getRepositoryStatus.mockReturnValueOnce(status.promise)
+    const refresh = store.refreshRepository()
+    expect(tasks.tasks.map(task => [task.kind, task.repoPath])).toEqual([['refresh', repoPath]])
+    status.resolve({ status: 'ok', data: clean })
+    expect(await refresh).toBe(true)
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('reports a failed refresh with a retry that reruns it and clears the failure', async () => {
+    const store = ready()
+    const tasks = useBackgroundTasksStore()
+    const failure: IpcError = { code: 'git', message: 'index locked' }
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'error', error: failure })
+    expect(await store.refreshRepository()).toBe(false)
+    await Promise.resolve()
+    expect(store.refreshError).toEqual(failure)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]).toMatchObject({ kind: 'refresh', repoPath, message: failure.message })
+    tasks.retry(tasks.failures[0]!.id)
+    expect(tasks.tasks).toHaveLength(1)
+    await vi.waitFor(() => { expect(tasks.tasks).toHaveLength(0) })
+    expect(store.refreshState).toBe('ready')
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('abandons a cancelled refresh without recording a failure', async () => {
+    const store = ready()
+    const tasks = useBackgroundTasksStore()
+    const status = deferred<Result<RepositoryStatus, IpcError>>()
+    commands.getRepositoryStatus.mockReturnValueOnce(status.promise)
+    const refresh = store.refreshRepository()
+    expect(tasks.tasks).toHaveLength(1)
+    store.cancelRepositoryRefresh()
+    status.resolve({ status: 'ok', data: clean })
+    expect(await refresh).toBe(false)
+    await Promise.resolve()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
+})
+
+describe('diff reload background task', () => {
+  it('registers a Refreshing diff task with the file path while hunk mutation stays blocked, then settles it', async () => {
+    const store = ready()
+    const tasks = useBackgroundTasksStore()
+    store.diffFiles = markRaw([diffFile])
+    store.workingDiffPath = 'after.ts'
+    store.diffLoadState = 'ready'
+    const previous = store.diffFiles
+    const response = deferred<unknown>()
+    commands.listDiffFiles.mockReturnValue(response.promise)
+    const pending = store.loadDiff(true)
+    await vi.waitFor(() => { expect(tasks.tasks).toHaveLength(1) })
+    expect(tasks.tasks[0]).toMatchObject({ kind: 'diff', repoPath, detail: 'after.ts' })
+    expect(store.diffFiles).toBe(previous)
+    await store.mutateHunk('opaque-selection', 'stage')
+    expect(store.stagingError?.code).toBe('validation')
+    response.resolve({ status: 'ok', data: [diffFile] })
+    await pending
+    expect(store.diffLoadState).toBe('ready')
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('reports a failed diff reload in the background tasks with a retry', async () => {
+    const store = ready()
+    const tasks = useBackgroundTasksStore()
+    store.diffFiles = markRaw([diffFile])
+    store.workingDiffPath = 'after.ts'
+    store.diffLoadState = 'ready'
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: { code: 'diff', message: 'diff unavailable' } })
+    await store.loadDiff(true)
+    expect(store.diffLoadState).toBe('error')
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures.map(failure => [failure.kind, failure.detail, failure.message])).toEqual([['diff', 'after.ts', 'diff unavailable']])
+    tasks.retry(tasks.failures[0]!.id)
+    await vi.waitFor(() => { expect(tasks.tasks).toHaveLength(0) })
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('registers no task for a first diff load', async () => {
+    const store = ready()
+    const tasks = useBackgroundTasksStore()
+    await store.loadDiff()
+    expect(store.diffLoadState).toBe('ready')
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
   })
 })

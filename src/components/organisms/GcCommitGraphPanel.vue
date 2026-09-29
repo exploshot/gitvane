@@ -36,6 +36,7 @@ import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest } from '@/composables/useGraphRefMenu'
+import { useRepositoryModes } from '@/composables/useRepositoryModes'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { reorderedHistoryPlan } from '@/composables/historyReorder'
 import type { HistoryReorderDrop } from '@/composables/historyReorder'
@@ -51,14 +52,16 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
 
-const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null }>(), { query: '', selectedWorktree: null, revealTarget: null })
-const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string] }>()
+const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null; compareSha?: string | null }>(), { query: '', selectedWorktree: null, revealTarget: null, compareSha: null })
+const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string]; extendSelection: [sha: string] }>()
 const store = useRepositoryStore()
 const workspace = useWorkspaceStore()
 const rebase = useRebaseStore()
 const shell = useShellStore()
 const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
+const modes = useRepositoryModes()
+let additiveSelection = false
 const refOperationPending = ref(false)
 const refOperationError = ref<string | null>(null)
 let refScopeEpoch = 0
@@ -249,6 +252,7 @@ async function actOnCommit(request: CommitActionRequest): Promise<void> {
       return confirmation.request({ kind: 'revertCommit', commitOid: request.sha, mainlineParentIndex: FIRST_MAINLINE_PARENT_INDEX }, candidates)
     }
     case COMMIT_ACTION_IDS.moveDown: { await commits.moveCommitDown(request.sha); return }
+    case COMMIT_ACTION_IDS.rebaseInteractive: return modes.openInteractiveRebase(request.sha)
     case COMMIT_ACTION_IDS.checkoutCommit: { await commits.checkoutCommit(request.sha); return }
     case COMMIT_ACTION_IDS.createPatch: { await commits.copyPatch(request.sha); return }
     case COMMIT_ACTION_IDS.compare: return compareWithWorkingDirectory(request.sha)
@@ -353,23 +357,32 @@ function rememberIndexedNode(node: CommitNode): void {
   if (props.revealTarget?.kind === 'commit' && props.revealTarget.sha === node.sha
     && (store.selectedSha !== node.sha || store.commitDiffLoadState === 'idle')) void store.selectCommit(node.sha)
 }
+function onSelectionClick(event: MouseEvent): void {
+  additiveSelection = event.shiftKey || event.ctrlKey || event.metaKey
+}
+function endSelectionClick(): void {
+  additiveSelection = false
+}
 function onSelect(sha: string): void {
+  const additive = additiveSelection
+  additiveSelection = false
+  if (additive && store.selectedSha !== null && store.selectedSha !== sha) { emit('extendSelection', sha); return }
   emit('select', sha)
   void store.selectCommit(sha)
 }
 </script>
 
 <template>
-  <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg">
+  <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg" @click.capture="onSelectionClick" @click="endSelectionClick">
     <div class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${graphMinimumWidth(widths) + scrollbarWidth}px` }">
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
       <GcCommitGraphView v-if="store.graphLoadError !== null" class="min-h-0 flex-1" />
       <GcIndexedCommitGraph v-else-if="repoPath !== null && !query.trim()" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter" :reveal-target="revealTarget" :layout="commitGraphLayout"
-        :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
+        :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
         :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
         @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
       <GcCommitGraphView v-else class="min-h-0 flex-1">
-        <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" :search-complete="pages.initialized.value && !pages.more.value && !pages.truncated.value && pages.error.value === null" @load-more="pages.loadMore()" :commits="commitGraph" :layout="commitGraphLayout" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :query="query"
+        <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" :search-complete="pages.initialized.value && !pages.more.value && !pages.truncated.value && pages.error.value === null" @load-more="pages.loadMore()" :commits="commitGraph" :layout="commitGraphLayout" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :compare-sha="compareSha" :now="now" :query="query"
           :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
           @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')"
           :pinned-ref="pinnedRef" @commit-action="actOnCommit"

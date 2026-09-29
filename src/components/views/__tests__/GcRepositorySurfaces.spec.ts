@@ -15,6 +15,7 @@ import { REBASE_COPY } from '@/constants/rebase'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(),
@@ -42,14 +43,15 @@ function mountView() {
   const wrapper = mount(GcRepositoryView, {
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
   })
-  return { wrapper, repository, rebase: useRebaseStore(pinia) }
+  return { wrapper, repository, rebase: useRebaseStore(pinia), shell: useShellStore(pinia) }
 }
 
 describe('repository tools', () => {
   it('reaches interactive rebase and renders the delivered organism', async () => {
-    const { wrapper, repository } = mountView()
+    const { wrapper, repository, shell } = mountView()
     repository.$patch({ repoPath: '/repo', loadState: 'ready' })
-    await wrapper.get('[data-repository-surface="rebase"]').trigger('click')
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    await nextTick()
     const panel = wrapper.getComponent(GcRebasePanel)
     expect(panel.isVisible()).toBe(true)
     expect(panel.get('h2').text()).toBe(REBASE_COPY.heading)
@@ -99,10 +101,11 @@ describe('repository tools', () => {
   })
 
   it('reaches conflict resolution and renders the delivered organism with store context', async () => {
-    const { wrapper, repository } = mountView()
+    const { wrapper, repository, shell } = mountView()
     repository.repoPath = '/repo'
-    await wrapper.get('[data-repository-surface="conflicts"]').trigger('click')
+    shell.navigate({ view: 'repository', surface: 'conflicts' })
     await flushPromises()
+    expect(wrapper.get('[data-repository-surface="conflicts"]').attributes('aria-selected')).toBe('true')
     const panel = wrapper.getComponent(GcConflictResolutionPanel)
     expect(panel.isVisible()).toBe(true)
     expect(panel.props()).toMatchObject({
@@ -120,14 +123,15 @@ describe('repository tools', () => {
   })
 
   it('keeps conflict resolution idle when no repository is open', async () => {
-    const { wrapper } = mountView()
-    await wrapper.get('[data-repository-surface="conflicts"]').trigger('click')
+    const { wrapper, shell } = mountView()
+    shell.navigate({ view: 'repository', surface: 'conflicts' })
+    await nextTick()
     expect(wrapper.get('[data-conflict-idle]').text()).toBe(CONFLICT_COPY.idle)
     expect(commands.getMergeConflicts).not.toHaveBeenCalled()
   })
 
   it('previews kept rebase steps and reacts to edits without changing the plan', async () => {
-    const { wrapper, repository, rebase } = mountView()
+    const { wrapper, repository, rebase, shell } = mountView()
     repository.repoPath = '/repo'
     const session = rebase.sessionFor('/repo')
     session.plan = { upstreamOid: 'base', headOid: 'head', steps: [
@@ -137,7 +141,8 @@ describe('repository tools', () => {
       { action: 'drop', commitOid: 'four', message: null },
       { action: 'reword', commitOid: 'five', message: 'Last message' },
     ] }
-    await wrapper.get('[data-repository-surface="rebase"]').trigger('click')
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    await nextTick()
     const preview = wrapper.getComponent(GcRebasePreview)
     const rows = preview.findAll('li')
     expect(session.plan.steps.length).toBeGreaterThan(0)

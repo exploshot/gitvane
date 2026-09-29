@@ -92,17 +92,36 @@ async function closeOverlays() {
   }
 }
 async function returnToGraphSurface() {
+  const cancelMode = await browser.$('[data-ui="repo.mode.cancel"]')
+  if (await cancelMode.isExisting()) {
+    await cancelMode.waitForEnabled()
+    await cancelMode.click()
+  }
   const needsSelection = await browser.execute(() => {
     const graph = document.querySelector('[data-repository-surface="graph"]')
-    return graph === null ? null : graph.getAttribute('aria-pressed') !== 'true'
+    return graph === null ? null : graph.getAttribute('aria-selected') !== 'true'
   })
   if (needsSelection === null) return
   if (needsSelection) await browser.$('[data-repository-surface="graph"]').click()
   await browser.$('[data-ui="repo.history"]').waitForDisplayed()
 }
+async function chooseHeaderMenuItem(item) {
+  const inline = await browser.$('[data-ui="repo.command.branch-menu"] button')
+  const menu = await inline.isExisting() ? inline : await browser.$('[data-ui="repo.command.overflow"] button')
+  await menu.waitForEnabled()
+  await menu.click()
+  const entry = await browser.$(`[data-ui="menu-button.panel"] [data-ui="${item}"]`)
+  await entry.waitForDisplayed()
+  await entry.click()
+}
+async function openRebaseMode() {
+  await chooseHeaderMenuItem('repo.branch-menu.rebase')
+  await browser.$('[data-ui="repo.mode"]').waitForDisplayed()
+}
 async function command(kind) {
   const trigger = await browser.$(`[data-ui="repo.command.${kind}"]`)
-  if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
+  if (!(await trigger.isExisting())) await chooseHeaderMenuItem(`repo.overflow.${kind}`)
+  else if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
   const panel = await browser.$('.command-panel')
   await panel.waitForDisplayed()
   return panel
@@ -220,9 +239,7 @@ async function abortableRecoveryPaths() {
 }
 async function abortRetainedRebases() {
   if (!(await exists(await gitPath(SEQUENCER_ROOT)))) return
-  const surface = await browser.$('[data-repository-surface="rebase"]')
-  if (!(await surface.isExisting())) return
-  await surface.click()
+  await openRebaseMode()
   await browser.$('[data-rebase-recoveries-refresh]').waitForEnabled()
   for (const path of await abortableRecoveryPaths()) {
     const inspect = await (await recoveryRow(path)).$('button=Inspect retained rebase')
@@ -404,7 +421,7 @@ async function prepareConflictingRebase() {
   await commitFile('rebase.txt', 'one\n', 'First replay')
   const original = await commitFile('rebase.txt', 'two\n', 'Second replay')
   await refreshUntilHead(original)
-  await openSurface('rebase')
+  await openRebaseMode()
   const panel = await browser.$('section[aria-label="Interactive rebase"]')
   const inputs = await panel.$$('fieldset input')
   assert.equal(inputs.length, 2)
@@ -723,7 +740,7 @@ describe('real binary repository workflow', () => {
     await fields[0].setValue(TOPIC_BRANCH)
     await panel.$('form:not(.delete-branch) .command-submit').click()
     await browser.waitUntil(async () => (await git('branch', '--list', TOPIC_BRANCH)).trim() !== '')
-    await browser.$('[data-ui="repo.command.branch"]').waitForEnabled()
+    await browser.$('[data-ui="repo.command.branch"], [data-ui="repo.command.overflow"] button').waitForEnabled()
     assert.equal(await oid(repo, `refs/heads/${TOPIC_BRANCH}`), baseline)
     assert.equal((await git('symbolic-ref', 'HEAD')).trim(), MAIN_REF)
 

@@ -58,7 +58,11 @@ const stagedViewport = ref<HTMLElement | null>(null)
 const peerComparison = computed<WorkingComparison>(() => props.activeComparison === 'workdirToIndex' ? 'indexToHead' : 'workdirToIndex')
 const peerEntries = shallowRef<DiffFileSummary[]>([])
 const peerLoading = ref(false)
+const peerSettled = ref(false)
 const peerError = ref<string | null>(null)
+const activeSettled = ref(!props.loading)
+watch(() => [props.repoPath, props.activeComparison] as const, () => { activeSettled.value = !props.loading }, { flush: 'sync' })
+watch(() => props.loading, loading => { if (!loading) activeSettled.value = true }, { flush: 'sync' })
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 const peerCounts = useDiffFileStats()
 const peerViewport = computed(() => peerComparison.value === 'workdirToIndex' ? unstagedViewport.value : stagedViewport.value)
@@ -78,7 +82,7 @@ const groups = computed(() => comparisons.map(comparison => {
     empty: comparison === 'workdirToIndex' ? copy.unstagedEmpty : copy.stagedEmpty,
     total: entries.length, stats: active ? props.stats : peerCounts.stats.value,
     updating: active ? props.activeUpdating : peerCounts.updating.value,
-    loading: active ? props.loading : peerLoading.value,
+    loading: active ? props.loading && !activeSettled.value : peerLoading.value && !peerSettled.value,
     error: active ? null : peerError.value,
     rows: filtered.flatMap(file => { const path = diffFilePath(file); return path === null ? [] : [{ file, path }] }),
   }
@@ -177,7 +181,7 @@ async function loadPeer(): Promise<void> {
   const collectionRevision = props.collectionRevision
   const sameScope = scope?.path === path && scope.comparison === comparison
   if (sameScope) peerCounts.invalidate()
-  else { peerCounts.stop(); peerEntries.value = [] }
+  else { peerCounts.stop(); peerEntries.value = []; peerSettled.value = false }
   scope = { path, comparison }
   peerLoading.value = true
   peerError.value = null
@@ -196,7 +200,7 @@ async function loadPeer(): Promise<void> {
   } catch (reason: unknown) {
     if (current()) peerError.value = errorMessage(reason, copy.diffFailed)
   } finally {
-    if (current()) peerLoading.value = false
+    if (current()) { peerLoading.value = false; peerSettled.value = true }
   }
 }
 watch(() => [props.repoPath, props.activeComparison, props.revision, props.collectionRevision] as const, () => { void loadPeer() }, { immediate: true, flush: 'sync' })

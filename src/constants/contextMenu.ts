@@ -79,6 +79,7 @@ export const CONTEXT_MENU_COPY = {
     recomposeCommit: 'Recompose commit with AI (Preview)',
     dropCommit: 'Drop commit',
     moveCommitDown: 'Move commit down',
+    rebaseInteractiveFromHere: 'Rebase interactively from here…',
     startPullRequest: 'Start a pull request',
     explainBranchChanges: 'Explain Branch Changes (Preview)',
     viewPullRequestChanges: 'View pull request changes',

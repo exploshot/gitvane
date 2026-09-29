@@ -31,7 +31,7 @@ describe('repository diff context', () => {
     expect(wrapper.get('.diff-viewport').element).toBe(viewport)
     expect(viewport.scrollTop).toBe(96)
     expect(wrapper.text()).toContain('removed')
-    expect(wrapper.get('[data-ui="repo.diff.refreshing"]').text()).toBe(DIFF_COPY.refreshing)
+    expect(wrapper.find('[data-ui="repo.diff.refreshing"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
     expect(wrapper.get('[data-ui="repo.diff"]').attributes('aria-busy')).toBe('true')
     expect(wrapper.getComponent(GcVirtualDiff).props('selectionDisabled')).toBe(true)

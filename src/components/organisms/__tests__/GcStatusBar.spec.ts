@@ -1,15 +1,16 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
+import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
-import { useHistoryProgressStore } from '@/stores/historyProgress'
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -29,7 +30,7 @@ describe('GcStatusBar', () => {
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
 
     expect(wrapper.get('.truncate').text()).toBe(SHELL_COPY.noRepository)
-    expect(wrapper.get('footer').element.children).toHaveLength(4)
+    expect(wrapper.get('footer').element.children).toHaveLength(5)
     expect(wrapper.get('footer > :nth-last-child(2)').text()).toBe(SHELL_COPY.encoding)
     expect(wrapper.get('footer > :last-child').text()).toBe(
       `${keyboardShortcutChord(OPEN_SHORTCUTS_MODAL_SHORTCUT, true).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`,
@@ -44,7 +45,7 @@ describe('GcStatusBar', () => {
     expect(wrapper.getComponent(GcBranchChip).text()).toBe('main')
     expect(wrapper.getComponent(GcAheadBehind).text()).toBe(SHELL_COPY.clean)
     expect(wrapper.get('footer > :nth-last-child(2)').text()).toBe(SHELL_COPY.encoding)
-    expect(wrapper.get('footer').element.children).toHaveLength(5)
+    expect(wrapper.get('footer').element.children).toHaveLength(6)
   })
 
   it('opens the keyboard shortcuts modal from the footer button', async () => {
@@ -98,43 +99,25 @@ describe('GcStatusBar', () => {
 })
 
 
-it('shows active repository indexing percentage in the footer with an accessible tooltip', async () => {
+it('shows indexing progress for any repository through the footer background-task indicator', async () => {
+  vi.useFakeTimers()
   const pinia = createPinia()
-  const repository = useRepositoryStore(pinia)
-  const shell = useShellStore(pinia)
-  const progress = useHistoryProgressStore(pinia)
-  const owner = Symbol('fixture')
-  repository.repoPath = '/repo'
-  shell.activeView = 'repository'
-  progress.claim('/repo', owner)
-  progress.update('/repo', owner, 250, 1000, false)
-  const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
-  const bar = wrapper.get('[role="progressbar"]')
-  expect(bar.text()).toContain('25%')
-  expect(bar.attributes('aria-valuenow')).toBe('25')
-  expect(wrapper.getComponent(GcTooltip).props('text')).toContain('250 / 1,000')
-  progress.update('/repo', owner, 1000, 1000, true)
+  const tasks = useBackgroundTasksStore(pinia)
+  useShellStore(pinia).activeView = 'repository'
+  const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] }, attachTo: document.body })
+  expect(wrapper.findComponent(GcBackgroundTasks).exists()).toBe(true)
+  expect(wrapper.find('[data-ui="background-tasks.trigger"]').exists()).toBe(false)
+  const id = tasks.begin({ kind: 'indexing', repoPath: '/other' })
+  tasks.report(id, 250, 1000)
+  await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+  expect(wrapper.get('[data-ui="background-tasks.label"]').text()).toBe(BACKGROUND_TASK_COPY.label('indexing', null))
+  await wrapper.get('[data-ui="background-tasks.trigger"]').trigger('click')
   await nextTick()
-  expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
-})
-
-it('uses indeterminate progress before the total is known and hides inactive repository progress', async () => {
-  const pinia = createPinia()
-  const repository = useRepositoryStore(pinia)
-  const shell = useShellStore(pinia)
-  const progress = useHistoryProgressStore(pinia)
-  const owner = Symbol('fixture')
-  repository.repoPath = '/repo'
-  shell.activeView = 'repository'
-  progress.claim('/repo', owner)
-  const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
-  expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
-  expect(wrapper.get('[role="progressbar"]').text()).not.toContain('%')
-  repository.repoPath = '/other'
+  const bar = document.body.querySelector('[data-ui="background-tasks.progress"]')
+  expect(bar?.getAttribute('aria-valuenow')).toBe('25')
+  expect(document.body.querySelector('[data-ui="background-tasks.count"]')?.textContent).toBe('250 / 1,000')
+  tasks.settle(id)
   await nextTick()
-  expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
-  repository.repoPath = '/repo'
-  progress.fail('/repo', owner)
-  await nextTick()
-  expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
+  expect(document.body.querySelector('[data-ui="background-tasks.progress"]')).toBeNull()
+  vi.useRealTimers()
 })

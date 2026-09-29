@@ -211,6 +211,7 @@ function commitActions(): ContextMenuAction[] {
     conditionalItem(revertable, COMMIT_ACTION_IDS.revert, menuLabels.revertCommit, unavailable.revertRootCommit, true),
     menuItem(COMMIT_ACTION_IDS.drop, menuLabels.dropCommit, true),
     menuItem(COMMIT_ACTION_IDS.moveDown, menuLabels.moveCommitDown),
+    menuItem(COMMIT_ACTION_IDS.rebaseInteractive, menuLabels.rebaseInteractiveFromHere),
     menuItem(COMMIT_ACTION_IDS.applyPatch, menuLabels.applyPatch),
     menuItem(COMMIT_ACTION_IDS.createPatch, menuLabels.createPatchFromCommit),
     menuSeparator('separator-review'),

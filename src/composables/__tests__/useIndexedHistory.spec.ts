@@ -1,4 +1,4 @@
-import { useHistoryProgressStore } from '@/stores/historyProgress'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
@@ -276,28 +276,31 @@ it('refuses an empty partial response without spinning requestAnimationFrame ret
 })
 
 
-it('publishes existing poll progress and releases only its own repository context', async () => {
+it('publishes poll progress as an indexing task and releases only its own repository context', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'progress', indexedCount: 25, totalCount: 100, isComplete: false } })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 25, isComplete: false, layoutPending: false, nodes: Array.from({ length: count }, () => childCommit), layout: Array.from({ length: count }, (_, row) => ({ sha: childCommit.sha, row, lane: 0, edges: [] })) } }))
   const scope = effectScope()
   const path = ref('/first')
   scope.run(() => useIndexedHistory(path, ref('tab'), ref<GraphSeedFilter | null>(null)))!
   await vi.advanceTimersByTimeAsync(80)
-  const progress = useHistoryProgressStore()
-  expect(progress.repositories['/first']?.indexedCount).toBe(25)
-  expect(progress.repositories['/first']?.totalCount).toBe(100)
+  const tasks = useBackgroundTasksStore()
+  const indexing = () => tasks.tasks.filter(task => task.kind === 'indexing')
+  expect(indexing()).toHaveLength(1)
+  expect(indexing()[0]?.repoPath).toBe('/first')
+  expect(indexing()[0]?.progress).toEqual({ completed: 25, total: 100 })
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
   path.value = '/second'
   await vi.advanceTimersByTimeAsync(80)
-  expect(progress.repositories['/first']).toBeUndefined()
-  expect(progress.repositories['/second']?.indexedCount).toBe(25)
-  const replacement = Symbol('new scope')
-  progress.claim('/second', replacement)
-  progress.update('/second', replacement, 50, 100, false)
+  expect(indexing()).toHaveLength(1)
+  expect(indexing()[0]?.repoPath).toBe('/second')
+  expect(indexing()[0]?.progress).toEqual({ completed: 25, total: 100 })
+  const replacement = tasks.begin({ kind: 'indexing', repoPath: '/second' })
+  tasks.report(replacement, 50, 100)
   scope.stop()
-  expect(progress.repositories['/second']?.indexedCount).toBe(50)
-  progress.release('/second', replacement)
-  expect(Object.keys(progress.repositories)).toHaveLength(0)
+  expect(indexing()).toHaveLength(1)
+  expect(indexing()[0]?.progress).toEqual({ completed: 50, total: 100 })
+  tasks.settle(replacement)
+  expect(tasks.tasks).toHaveLength(0)
 })
 
 it('does not replace its snapshot from a mismatched progress response', async () => {

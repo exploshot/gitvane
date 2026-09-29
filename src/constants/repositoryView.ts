@@ -85,7 +85,6 @@ export const REPOSITORY_SURFACES = [
 export type RepositorySurface = typeof REPOSITORY_SURFACES[number]['id']
 export const DEFAULT_REPOSITORY_SURFACE: RepositorySurface = 'graph'
 export const REPOSITORY_SURFACE_COPY = {
-  navigation: 'Repository tools',
   manageWorktrees: 'Manage worktrees',
   hideWorktrees: 'Back to worktree list',
   preview: 'Result preview',

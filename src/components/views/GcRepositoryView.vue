@@ -13,6 +13,8 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import GcRemoteConnectionBanner from '@/components/molecules/GcRemoteConnectionBanner.vue'
+import GcRepositoryOperationBanner from '@/components/molecules/GcRepositoryOperationBanner.vue'
+import GcRepositoryViewSwitcher from '@/components/molecules/GcRepositoryViewSwitcher.vue'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
@@ -23,6 +25,7 @@ import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
+import GcRebaseModeBar from '@/components/organisms/GcRebaseModeBar.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
@@ -46,6 +49,9 @@ import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepository } from '@/composables/useOpenRepository'
+import { useCompactWidth } from '@/composables/useCompactWidth'
+import { useRepositoryModes } from '@/composables/useRepositoryModes'
+import { useRepositoryOperation } from '@/composables/useRepositoryOperation'
 import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { useSubmodules } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBTREE_ADD_ACTION_KEY, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules'
@@ -58,7 +64,8 @@ import { CONFLICT_COPY } from '@/constants/conflict'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
-import { REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
+import type { RepositorySurface } from '@/constants/repositoryView'
+import { REBASE_MODE_SURFACE, REPOSITORY_HEADER_COMPACT_BELOW_PX, REPOSITORY_HEADER_COPY } from '@/constants/repositoryHeader'
 import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
@@ -69,6 +76,7 @@ import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useConflictStore } from '@/stores/conflict'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import { useRebaseStore } from '@/stores/rebase'
 import { useShellStore } from '@/stores/shell'
 import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -158,6 +166,55 @@ async function abortIntegrationMerge(): Promise<void> {
   integrationConflictSourcePath.value = null
   shell.navigate({ view: 'repository', surface: 'graph' })
 }
+const modes = useRepositoryModes()
+const rebase = useRebaseStore()
+const operation = useRepositoryOperation()
+const rebaseMode = computed(() => surface.value === REBASE_MODE_SURFACE)
+const compareSha = ref<string | null>(null)
+watch([() => repository.activeTabId, repoPath, () => repository.loadGeneration], () => { compareSha.value = null })
+watch(selectedSha, () => { compareSha.value = null })
+function compareSelected(): void {
+  const anchor = selectedSha.value
+  const partner = compareSha.value
+  if (anchor === null || partner === null) return
+  compareSha.value = null
+  modes.compareCommits(anchor, partner)
+}
+async function resolveOperation(): Promise<void> {
+  const current = operation.value
+  if (current?.kind === 'interactiveRebase') { shell.navigate({ view: 'repository', surface: REBASE_MODE_SURFACE }); return }
+  const request = branchIntegration.rebaseRequest ?? branchIntegration.mergeRequest
+  const index = request === null || integrationConflictPath.value !== null ? -1 : branchIntegration.sessions.findIndex(session =>
+    session.request.sourceRef === request.sourceRef && session.request.targetRef === request.targetRef)
+  if (index >= 0) { await inspectRecoveredIntegration(index); return }
+  const outcome = branchIntegration.outcome
+  if (request !== null && integrationConflictPath.value === null && outcome?.kind === 'conflicted') {
+    await inspectIntegrationConflicts(outcome.worktreePath, outcome.sourceWorktreePath)
+    return
+  }
+  shell.navigate({ view: 'repository', surface: 'conflicts' })
+}
+async function continueOperation(): Promise<void> {
+  const current = operation.value
+  if (current === null || !current.canContinue) return
+  if (current.kind === 'rebase') await continueIntegrationRebase()
+  else if (current.kind === 'merge') await continueIntegrationMerge()
+  else if (current.kind === 'interactiveRebase' && repoPath.value !== null) await rebase.continuePlan(repoPath.value, repository.activeTabId)
+}
+async function abortOperation(): Promise<void> {
+  const current = operation.value
+  if (current === null || !current.canAbort) return
+  if (current.kind === 'rebase') await abortIntegrationRebase()
+  else if (current.kind === 'merge') await abortIntegrationMerge()
+  else if (current.kind === 'interactiveRebase' && repoPath.value !== null) {
+    rebase.requestAbort(repoPath.value)
+    shell.navigate({ view: 'repository', surface: REBASE_MODE_SURFACE })
+  }
+}
+function selectView(target: RepositorySurface): void {
+  if (target === 'conflicts' && operation.value !== null) { void resolveOperation(); return }
+  shell.navigate({ view: 'repository', surface: target })
+}
 const inspection = useWorktreeInspection()
 const { path: inspectionPath, operationPath: inspectionOperationPath, comparison: inspectionComparison, entries: inspectionFiles,
   selectedPath: inspectionSelectedPath, row: inspectionRow, error: inspectionError, loading: inspectionLoading } = inspection
@@ -188,6 +245,7 @@ const tab = ref<'history' | 'changes'>('history')
 const search = ref('')
 const explorerQuery = ref('')
 const workspaceElement = ref<HTMLElement | null>(null)
+const compactHeader = useCompactWidth(workspaceElement, REPOSITORY_HEADER_COMPACT_BELOW_PX)
 const graphScrollTop = ref(0)
 const diffScrollTop = ref(0)
 const diffScrollLeft = ref(0)
@@ -881,16 +939,25 @@ watch(tab, async value => {
   <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcWorkspaceToolbar class="repo-toolbar">
       <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></button>
-      <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
-      <div class="repo-tools">
-        <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
-        <GcRepositoryCommands ref="repositoryCommands" inline-commit @focus-commit="focusCommit" />
+      <div data-ui="repo.pickers" class="header-pickers" :class="{ 'mode-locked': rebaseMode }" :inert="rebaseMode || undefined">
+        <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
       </div>
-      <button :title="copy.settings" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.branchLoadError ? REPOSITORY_COPY.branchErrorHeading : remoteNames.join(', ') || (repository.remoteEntriesLoaded ? copy.noRemotes : copy.unknownCount) }}</button>
-      <span v-if="repository.refreshState === 'loading'" role="status" class="refresh-note">{{ REFRESH_COPY.updating }}</span>
+      <span aria-hidden="true" class="header-divider" />
+      <GcRebaseModeBar v-if="rebaseMode" />
+      <GcRepositoryViewSwitcher v-else :surface="surface" :conflicts="operation !== null || surface === 'conflicts'"
+        :conflict-count="operation?.conflicts ?? null" :compare="surface === 'compare'" @select="selectView" />
+      <div class="repo-tools">
+        <button data-ui="repo.refresh" :aria-label="copy.refresh" :title="copy.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻<template v-if="!compactHeader"> {{ copy.refresh }}</template></button>
+        <GcRepositoryCommands ref="repositoryCommands" inline-commit :compact="compactHeader" :locked="rebaseMode" @focus-commit="focusCommit"
+          @rebase-interactive="modes.openInteractiveRebase()" @compare-with-current="modes.compareWithCurrent()" />
+      </div>
+      <button v-if="!compactHeader" :title="copy.settings" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ repository.branchLoadError ? REPOSITORY_COPY.branchErrorHeading : remoteNames.join(', ') || (repository.remoteEntriesLoaded ? copy.noRemotes : copy.unknownCount) }}</button>
       <button v-if="repository.refreshError" data-ui="repo.refresh-retry" class="refresh-note text-red" :aria-describedby="refreshErrorId" @click="refresh">{{ REFRESH_COPY.retry }}</button>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
     </GcWorkspaceToolbar>
+    <GcRepositoryOperationBanner v-if="operation !== null" :operation="operation"
+      :resolving="surface === 'conflicts' || operation.kind === 'interactiveRebase' && rebaseMode"
+      @resolve="resolveOperation" @continue="continueOperation" @abort="abortOperation" />
     <p v-if="repository.refreshError" :id="refreshErrorId" data-ui="repo.refresh-error" role="alert" class="refresh-error">{{ repository.refreshError.message }}</p>
     <p v-if="restoringView" class="view-state-note" role="status">{{ VIEW_STATE_COPY.restoring }}</p>
     <GcRemoteConnectionBanner :repo-path="repoPath" />
@@ -918,10 +985,6 @@ watch(tab, async value => {
       @pull-subtree="pullSubtree" @add-subtree="addSubtree" @reload-submodules="submodules.reload()"
     />
     <div v-show="!settingsOpen" class="repo-body">
-      <nav :aria-label="REPOSITORY_SURFACE_COPY.navigation" class="repo-surfaces">
-        <button v-for="destination in REPOSITORY_SURFACES" :key="destination.id" :data-repository-surface="destination.id"
-          :aria-pressed="surface === destination.id" @click="shell.navigate({ view: 'repository', surface: destination.id })">{{ destination.id === 'graph' ? copy.history : destination.label }}</button>
-      </nav>
       <div v-if="surface === 'graph'" ref="columnsElement" class="repo-columns">
         <GcIsland v-show="!expandedDiff" class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
           <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
@@ -949,9 +1012,10 @@ watch(tab, async value => {
               <span aria-hidden="true">⋯</span>
               <template #panel><button type="button" role="menuitem" data-ui="repo.history.purge" class="text-red" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button></template>
             </GcMenuButton>
+            <button v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="REPOSITORY_HEADER_COPY.compareSelectedTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</button>
             <input v-if="tab === 'history'" v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope">
           </div>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
+          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" @inspect-worktree="inspectWorktree" @extend-selection="compareSha = $event" @select="compareSha = null; acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>
@@ -1060,17 +1124,19 @@ watch(tab, async value => {
 .inspector-composer { flex: none; max-height: 45%; overflow-y: auto; border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); }
 .repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--gc-island-gap); font-size: var(--gc-size-12); }
 .view-state-note { flex: none; padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
-.repo-toolbar { white-space: nowrap; }
+.repo-workspace > .repo-toolbar { flex-wrap: nowrap; white-space: nowrap; }
+.header-divider { flex: none; width: var(--gc-size-1); height: var(--gc-size-18); background: var(--gc-bd); }
+.header-pickers { display: flex; align-items: center; min-width: 0; }
+.mode-locked { opacity: .5; }
 .refresh-note { font-size: var(--gc-size-11); color: var(--gc-tx2); white-space: nowrap; }
 .refresh-error { flex: none; padding: var(--gc-size-4) var(--gc-size-12); color: var(--gc-red); overflow-wrap: anywhere; }
 .parent-link { flex: none; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-11); color: var(--gc-tx2); }
-.repo-tools { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: var(--gc-size-4); margin: 0 auto; }
+.repo-tools { display: flex; flex-wrap: nowrap; align-items: center; min-width: 0; gap: var(--gc-size-4); margin-left: auto; }
 button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-3); }
 button:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-acbg); color: var(--gc-ac2); }
 button:disabled { opacity: .4; cursor: default; }
 .remote-label { display: flex; gap: var(--gc-size-6); align-items: center; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx2); }
 .repo-body { gap: var(--gc-island-gap); display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.repo-surfaces { min-height: var(--gc-size-30); display: flex; gap: var(--gc-size-6); padding: var(--gc-size-2) var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd2); color: var(--gc-tx2); flex: none; font-size: var(--gc-size-11); }
 .repo-columns { display: flex; flex: 1; min-height: 0; overflow: auto; }
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }
 .repo-center { display: flex; flex-direction: column; min-width: var(--gc-size-280); min-height: 0; flex: 1; overflow: hidden; }

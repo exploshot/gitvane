@@ -68,7 +68,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     const branches = state.branchLoadError === null && isDashboardBranches(state.branches) ? state.branches : null
     const failure = state.error ?? state.stagingError ?? state.refreshError
     const remoteHealth = isRemoteRepository(path) ? connections.recordFor(path)?.health.status : 'connected'
-    if (state.loadState === 'loading' || state.refreshState === 'loading') return { phase: 'loading', status, branches, checkedAt: null, message: WORKSPACE_COPY.checking, detail: null }
+    if (state.loadState === 'loading' || state.refreshState === 'loading' && status === null) return { phase: 'loading', status, branches, checkedAt: null, message: WORKSPACE_COPY.checking, detail: null }
     if (failure !== null || remoteHealth !== 'connected') {
       return { phase: status === null ? 'unavailable' : 'stale', status, branches, checkedAt: null,
         message: status === null ? WORKSPACE_COPY.unavailable : WORKSPACE_COPY.stale, detail: failure?.message ?? null }

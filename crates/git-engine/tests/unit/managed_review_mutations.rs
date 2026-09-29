@@ -48,14 +48,28 @@ fn publication_invalidates_usage_before_writing_refs() {
     let fixture = Fixture::new();
     pin(&fixture.repo, &fixture.request, &ManagedReviewControl::new()).unwrap();
     assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
-    assert_cache_retains_records_across_roots();
 }
 
-fn assert_cache_retains_records_across_roots() {
+#[test]
+fn usage_record_survives_reopened_root_without_full_scan() {
+    let Fixture { _temp, root, directory, path, .. } = Fixture::new();
+    drop(root);
+    let reopened = ManagedReviewRoot::open(_temp.path()).unwrap();
+    assert!(usage_cache::is_recorded(&path).unwrap());
+    let scans = managed_review_full_scan_count();
+    usage_cache::check(&reopened, &path, &directory).unwrap();
+    assert_eq!(managed_review_full_scan_count() - scans, 0);
+}
+
+#[test]
+fn usage_record_survives_activity_across_64_roots() {
     let temp = tempfile::tempdir().unwrap();
     let mut roots = Vec::new();
     let mut first = None;
-    for index in 0..MAX_SANDBOX_REPOSITORIES * 2 {
+    const MIN_ROOTS: usize = 64;
+    let root_count = MAX_SANDBOX_REPOSITORIES * 2;
+    assert!(root_count >= MIN_ROOTS);
+    for index in 0..root_count {
         let app = temp.path().join(format!("root-{index:03}"));
         std::fs::create_dir(&app).unwrap();
         let root = ManagedReviewRoot::open(&app).unwrap();
@@ -65,20 +79,46 @@ fn assert_cache_retains_records_across_roots() {
         Repository::init_bare(&path).unwrap();
         usage_cache::measure(&root, &path, &directory).unwrap();
         if index == 0 {
-            first = Some((path, directory));
+            first = Some((app, path, directory));
+            drop(root);
+        } else {
+            roots.push(root);
         }
-        roots.push(root);
     }
+    let (app, path, directory) = first.unwrap();
+    roots.insert(0, ManagedReviewRoot::open(&app).unwrap());
     let retained = roots
         .iter()
         .filter(|root| usage_cache::is_recorded(&root.path.join("github.com/123")).unwrap())
         .count();
-    assert!(retained > MAX_SANDBOX_REPOSITORIES);
-    let (path, directory) = first.unwrap();
+    assert_eq!(roots.len(), root_count);
+    assert_eq!(retained, root_count);
     assert!(usage_cache::is_recorded(&path).unwrap());
     let scans = managed_review_full_scan_count();
     usage_cache::check(&roots[0], &path, &directory).unwrap();
     assert_eq!(managed_review_full_scan_count(), scans);
+}
+
+#[test]
+fn usage_records_evict_within_one_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = ManagedReviewRoot::open(temp.path()).unwrap();
+    let host = child_directory(&root.directory, "github.com", true).unwrap();
+    let record_count = usage_cache::MAX_ROOT_USAGE_RECORDS + 1;
+    let mut paths = Vec::new();
+    for index in 0..record_count {
+        let name = format!("{index:03}");
+        let path = root.path.join("github.com").join(&name);
+        let directory = child_directory(&host, &name, true).unwrap();
+        Repository::init_bare(&path).unwrap();
+        usage_cache::measure(&root, &path, &directory).unwrap();
+        paths.push(path);
+    }
+    assert_eq!(paths.len(), record_count);
+    let retained = paths.iter().filter(|path| usage_cache::is_recorded(path).unwrap()).count();
+    assert_eq!(retained, usage_cache::MAX_ROOT_USAGE_RECORDS);
+    assert!(!usage_cache::is_recorded(&paths[0]).unwrap());
+    assert!(usage_cache::is_recorded(&paths[record_count - 1]).unwrap());
 }
 
 #[test]

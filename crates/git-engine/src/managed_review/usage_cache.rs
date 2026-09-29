@@ -1,6 +1,5 @@
 use super::*;
 use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
-use std::sync::Weak;
 
 #[cfg(debug_assertions)]
 thread_local! {
@@ -50,11 +49,12 @@ struct ObjectStamps {
 pub(super) struct RecordedUsage {
     bytes: u64,
     stamps: ObjectStamps,
-    owner: Weak<OwnedFd>,
+    root: PathBuf,
 }
 
 type UsageRecords = BTreeMap<PathBuf, Arc<RecordedUsage>>;
-const MAX_ROOT_USAGE_RECORDS: usize = MAX_SANDBOX_REPOSITORIES + MAX_ACTIVE_PREPARATIONS;
+pub(super) const MAX_ROOT_USAGE_RECORDS: usize = MAX_SANDBOX_REPOSITORIES + MAX_ACTIVE_PREPARATIONS;
+const MAX_USAGE_RECORDS: usize = MAX_ROOT_USAGE_RECORDS * MAX_SANDBOX_REPOSITORIES * 2;
 
 static USAGE: OnceLock<Mutex<UsageRecords>> = OnceLock::new();
 
@@ -101,31 +101,40 @@ pub(super) fn measure(
         return Err(refused(Rejection::StorageUnavailable));
     }
     let mut records = records().lock().map_err(storage)?;
-    records.retain(|_, record| record.owner.strong_count() > 0);
     if !records.contains_key(path) {
-        let root_records =
-            records.keys().filter(|candidate| candidate.starts_with(&root.path)).count();
+        let root_records = records.values().filter(|record| record.root == root.path).count();
         if root_records >= MAX_ROOT_USAGE_RECORDS {
             let oldest = records
-                .keys()
-                .find(|candidate| candidate.starts_with(&root.path))
+                .iter()
+                .find(|(_, record)| record.root == root.path)
+                .map(|(candidate, _)| candidate)
                 .cloned()
                 .ok_or_else(|| refused(Rejection::StorageUnavailable))?;
             records.remove(&oldest).ok_or_else(|| refused(Rejection::StorageUnavailable))?;
         }
     }
-    let record =
-        Arc::new(RecordedUsage { bytes, stamps: before, owner: Arc::downgrade(&root.directory) });
-    records.insert(path.to_owned(), Arc::clone(&record));
+    let record = Arc::new(RecordedUsage { bytes, stamps: before, root: root.path.clone() });
+    if records.len() >= MAX_USAGE_RECORDS && !records.contains_key(path) {
+        let mut stale = Vec::new();
+        for (candidate, cached) in records.iter() {
+            if !cached.root.try_exists().map_err(storage)? {
+                stale.push(candidate.clone());
+            }
+        }
+        for candidate in stale {
+            records.remove(&candidate);
+        }
+    }
+    if records.len() < MAX_USAGE_RECORDS || records.contains_key(path) {
+        records.insert(path.to_owned(), Arc::clone(&record));
+    }
     Ok(record)
 }
 
 pub(super) fn check(root: &ManagedReviewRoot, path: &Path, directory: &OwnedFd) -> Result<()> {
     let cached = records().lock().map_err(storage)?.get(path).cloned();
     let record = match cached {
-        Some(record) if record.owner.strong_count() > 0 && snapshot(path)? == record.stamps => {
-            record
-        }
+        Some(record) if snapshot(path)? == record.stamps => record,
         _ => measure(root, path, directory)?,
     };
     if record.bytes > MAX_REPOSITORY_BYTES {

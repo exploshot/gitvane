@@ -64,6 +64,35 @@ const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 type CaptureCorruption = Box<dyn Fn(&mut CapturedReview)>;
 type CaptureRejectionClause = (ReviewCaptureRejection, CaptureCorruption);
 
+enum CachedReviewAnalysis {
+    Fresh(Box<ReviewAnalysis>),
+    Stale,
+    Absent,
+}
+
+async fn published_review_analysis(
+    target: &ResolvedReviewTarget,
+    table: &ReviewOrderRuleTable,
+    store: &store::SqlStore,
+) -> Result<CachedReviewAnalysis, IpcError> {
+    let Some(scope) =
+        store.current_review_analysis_scope(selector(target)).await.map_err(IpcError::from)?
+    else {
+        return Ok(CachedReviewAnalysis::Absent);
+    };
+    match store
+        .get_review_analysis_for_rule_table(scope, table.clone())
+        .await
+        .map_err(IpcError::from)?
+    {
+        store::ReviewAnalysisRuleTableLookup::Hit(analysis) => {
+            Ok(CachedReviewAnalysis::Fresh(analysis))
+        }
+        store::ReviewAnalysisRuleTableLookup::StaleRuleDigest => Ok(CachedReviewAnalysis::Stale),
+        store::ReviewAnalysisRuleTableLookup::Absent => Ok(CachedReviewAnalysis::Absent),
+    }
+}
+
 async fn get_review_analysis_impl(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,

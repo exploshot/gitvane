@@ -1000,35 +1000,6 @@ pub(crate) async fn analyze_pull_request_manifest_impl(
         .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
 }
 
-pub(crate) enum CachedReviewAnalysis {
-    Fresh(Box<ReviewAnalysis>),
-    Stale,
-    Absent,
-}
-
-async fn published_review_analysis(
-    target: &ResolvedReviewTarget,
-    table: &ReviewOrderRuleTable,
-    store: &store::SqlStore,
-) -> Result<CachedReviewAnalysis, IpcError> {
-    let Some(scope) =
-        store.current_review_analysis_scope(selector(target)).await.map_err(IpcError::from)?
-    else {
-        return Ok(CachedReviewAnalysis::Absent);
-    };
-    match store
-        .get_review_analysis_for_rule_table(scope, table.clone())
-        .await
-        .map_err(IpcError::from)?
-    {
-        store::ReviewAnalysisRuleTableLookup::Hit(analysis) => {
-            Ok(CachedReviewAnalysis::Fresh(analysis))
-        }
-        store::ReviewAnalysisRuleTableLookup::StaleRuleDigest => Ok(CachedReviewAnalysis::Stale),
-        store::ReviewAnalysisRuleTableLookup::Absent => Ok(CachedReviewAnalysis::Absent),
-    }
-}
-
 pub(crate) fn published_scope_matches_capture(
     published: &ReviewAnalysisScope,
     captured: &CapturedReview,

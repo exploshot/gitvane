@@ -2218,6 +2218,7 @@ async fn manifest_and_pages_cover_large_published_inventory() {
     .await;
     assert!(analysis.files.len() > 3_000);
     assert!(analysis.stacks.len() > 256);
+    let initial_loads = fixture.store.review_analysis_load_count();
     let manifest = get_review_analysis_manifest_impl(
         workspace_review(),
         &fixture.store,
@@ -2230,6 +2231,8 @@ async fn manifest_and_pages_cover_large_published_inventory() {
     assert!(!manifest.stack_ids.is_empty());
     assert_eq!(manifest.file_ids.len(), analysis.files.len());
     assert_eq!(manifest.stack_ids.len(), analysis.stacks.len());
+    assert!(!manifest.generation.is_empty());
+    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
     let mut page_files = 0usize;
     for ordinal in 0..manifest.stack_ids.len() {
         let page = get_review_analysis_page_impl(
@@ -2242,9 +2245,11 @@ async fn manifest_and_pages_cover_large_published_inventory() {
         )
         .await
         .unwrap();
+        assert_eq!(page.generation, manifest.generation);
         page_files += page.files.len();
     }
     assert_eq!(page_files, manifest.file_ids.len());
+    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
 }
 
 #[tokio::test]

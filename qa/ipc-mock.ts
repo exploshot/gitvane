@@ -185,7 +185,7 @@ const WORKSPACE_REVIEW: WorkspaceReview = {
   connectionId: 'qa-github', remoteId: '', fullPath: DEFAULT_PATH, number: 1,
 }
 const REVIEW_ANALYSIS: ReviewAnalysis = {
-  schemaVersion: 'pr-review-analysis/v1',
+  schemaVersion: 'pr-review-analysis/v4',
   scope: REVIEW_SCOPE,
   intent: 'Review the QA fixture',
   summary: 'A cached QA analysis is available.',
@@ -200,6 +200,7 @@ const REVIEW_ANALYSIS: ReviewAnalysis = {
 }
 const REVIEW_ANALYSIS_MANIFEST: ReviewAnalysisManifest = {
   schemaVersion: REVIEW_ANALYSIS.schemaVersion,
+  generation: 'qa-review-analysis-generation',
   scope: REVIEW_ANALYSIS.scope,
   intent: REVIEW_ANALYSIS.intent,
   summary: REVIEW_ANALYSIS.summary,

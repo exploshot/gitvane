@@ -1,6 +1,10 @@
 use std::fs;
 
 use git2::{IndexAddOption, Repository, Signature};
+use git_engine::{
+    fetch_missing_review_commits, missing_review_commits, CredentialRequest, CredentialSource,
+    GitCredential, ReviewCommitFetch,
+};
 use shared_errors::{Error, ReviewCaptureRejection};
 use workspace_runtime::review_inventory::{
     select_review_inventory, ReviewInventoryFence, ReviewInventorySelection,
@@ -9,6 +13,14 @@ use workspace_runtime::review_inventory::{
 
 const INVENTORY_FILE_COUNT: usize = 3_145;
 const MINIMUM_LOCAL_FILE_POPULATION: usize = 3_001;
+
+struct DenyCredentials;
+
+impl CredentialSource for DenyCredentials {
+    fn credential(&self, _request: &CredentialRequest) -> shared_errors::Result<GitCredential> {
+        Err(Error::Validation { reason: "local fixture must not ask for credentials".to_owned() })
+    }
+}
 
 fn commit(repository: &Repository, message: &str) -> String {
     let mut index = repository.index().expect("open index");
@@ -85,4 +97,55 @@ fn moving_comparison_fence_is_refused() {
         select_review_inventory(&fence, directory.path().to_str()),
         Err(Error::ReviewCapture { reason: ReviewCaptureRejection::FenceChangedDuringCapture })
     ));
+}
+
+#[test]
+fn missing_linked_head_can_be_fetched_before_local_inventory_selection() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let source_path = directory.path().join("source");
+    let linked_path = directory.path().join("linked");
+    let source = Repository::init(&source_path).expect("source repository");
+    fs::write(source_path.join("file.txt"), "before\n").expect("base file");
+    let base = commit(&source, "base");
+    let linked = Repository::clone(source_path.to_str().expect("source path"), &linked_path)
+        .expect("linked repository");
+    fs::write(source_path.join("file.txt"), "after\n").expect("head file");
+    let head = commit(&source, "head");
+    let source_ref = source.head().expect("source head").name().expect("source ref").to_owned();
+    let path = linked.workdir().expect("linked workdir").to_str().expect("linked path");
+    let snapshot = ReviewInventorySnapshot {
+        repository_id: "42".to_owned(),
+        target_ref: source_ref.clone(),
+        target_tip: base.clone(),
+        head_oid: head.clone(),
+    };
+    let fence = ReviewInventoryFence {
+        base_oid: base.clone(),
+        before: snapshot.clone(),
+        after: snapshot,
+        provider_complete: false,
+    };
+    assert_eq!(
+        missing_review_commits(path, &[base.clone(), head.clone()]).expect("probe"),
+        vec![head.clone()]
+    );
+    assert!(matches!(
+        select_review_inventory(&fence, Some(path)),
+        Err(Error::ReviewCapture { reason: ReviewCaptureRejection::LocalComparisonUnavailable })
+    ));
+    let outstanding = fetch_missing_review_commits(
+        path,
+        &ReviewCommitFetch {
+            remote_name: "origin".to_owned(),
+            source_ref,
+            commit_oids: vec![base, head],
+        },
+        &DenyCredentials,
+    )
+    .expect("fetch missing head");
+    assert!(outstanding.is_empty());
+    assert_eq!(
+        select_review_inventory(&fence, Some(path)).expect("complete local inventory"),
+        ReviewInventorySelection::Local { file_count: 1 }
+    );
 }

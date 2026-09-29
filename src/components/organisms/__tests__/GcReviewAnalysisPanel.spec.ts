@@ -87,7 +87,7 @@ describe('GcReviewAnalysisPanel', () => {
     plan.stacks = [reviewStack({ id: 'request-path', title: 'Request path', explanation: '', fileIds: plan.files.map(file => file.id) })]
     plan.fileTree = [{ stackId: 'request-path', tree: { branches: [] } }]
     const manifest: ReviewAnalysisManifest = {
-      schemaVersion: plan.schemaVersion, scope: plan.scope, intent: plan.intent,
+      schemaVersion: plan.schemaVersion, generation: 'test-generation', scope: plan.scope, intent: plan.intent,
       summary: plan.summary, confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
       orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
       stackIds: [plan.stacks[0]!.id, ...Array.from({ length: stackCount - 1 }, (_, index) => `stack-${index + 1}`)],
@@ -105,6 +105,36 @@ describe('GcReviewAnalysisPanel', () => {
     expect(mountedStacks.length).toBeLessThan(manifest.stackIds.length)
     await wrapper.get('[data-review-stack="stack-1"]').trigger('click')
     expect(wrapper.emitted('requestOrdinal')?.[0]).toEqual([1])
+  })
+
+  it('keeps every viewport row positioned on a fixed grid with long transitions and sections', async () => {
+    const rowCount = 120
+    const rowHeight = 96
+    const first = analysis().files[0]!
+    const plan = analysis()
+    plan.files = [first, ...Array.from({ length: rowCount - 1 }, (_, index) => reviewFile({
+      id: `file-${index}`, path: `src/file-${index}.ts`, previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Long explanation '.repeat(12),
+      lineCoverage: { kind: 'complete' }, sectionTree: null,
+    }))]
+    plan.stacks = [reviewStack({ id: 'request-path', title: 'Request path', explanation: '', fileIds: plan.files.map(file => file.id) })]
+    plan.fileTree = [{ stackId: 'request-path', tree: { branches: plan.files.slice(1).map((file, order) => ({
+      parentId: first.id, childId: file.id, order, explanation: 'Long transition '.repeat(12),
+    })) } }]
+    expect(plan.files).toHaveLength(rowCount)
+    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: plan, density: '10x' } })
+    const viewport = wrapper.get('.review-analysis-files').element as HTMLElement
+    Object.defineProperty(viewport, 'clientHeight', { value: rowHeight * 4 })
+    viewport.scrollTop = rowHeight * 110
+    await wrapper.get('.review-analysis-files').trigger('scroll')
+    expect(wrapper.get('.review-analysis-virtual-route').attributes('style')).toContain(`height: ${rowCount * rowHeight}px`)
+    for (let ordinal = 110; ordinal < 114; ordinal += 1) {
+      const row = wrapper.get(`[data-route-ordinal="${ordinal}"]`)
+      expect(row.attributes('style')).toContain(`top: ${ordinal * rowHeight}px`)
+      expect(row.attributes('style')).toContain(`height: ${rowHeight}px`)
+      expect(row.find('[data-review-analysis-file]').exists()).toBe(true)
+    }
+    expect(wrapper.get('[data-route-ordinal="110"] [data-review-file-transition]').text()).toContain('Long transition')
   })
   it('disables density selection while preferences load', async () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density: '1x', densityBusy: true } })
@@ -209,12 +239,24 @@ describe('GcReviewAnalysisPanel', () => {
     const empty = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x' } })
     expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.noPlanTitle)
     expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.analyze)
-    const unavailable = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
+    const unavailable = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.', recovery: 'syncAndRetry' } })
     expect(unavailable.get('[role="alert"]').text()).toBe('The saved analysis is stale.')
     const retry = unavailable.findAll('button').find((button) => button.text() === REVIEW_ANALYSIS_COPY.retry)
     expect(retry).toBeDefined()
     await retry?.trigger('click')
     expect(unavailable.emitted('analyze')).toHaveLength(1)
+  })
+
+  it('offers repository linking for a non-retryable refusal and hides generic retry', async () => {
+    const linked = mount(GcReviewAnalysisPanel, { props: {
+      analysis: null, density: '1x', error: 'Link a local repository.', recovery: 'linkLocalRepository',
+    } })
+    expect(linked.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    await linked.get('.review-analysis-actions button').trigger('click')
+    expect(linked.emitted('linkRepository')).toHaveLength(1)
+    expect(linked.emitted('analyze')).toBeUndefined()
+    const refused = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: 'Invalid review data.' } })
+    expect(refused.find('.review-analysis-actions button').exists()).toBe(false)
   })
 
   it('offers re-analysis beside a loaded plan', () => {

@@ -843,14 +843,15 @@ async fn require_review_commits_present(
     Err(IpcError::from(invalid(REVIEW_COMMITS_UNAVAILABLE)))
 }
 
-pub(crate) async fn analyze_pull_request_impl(
+async fn run_review_analysis(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     credentials: &Arc<dyn RepositoryCredentials>,
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
-) -> Result<ReviewAnalysis, IpcError> {
+    manifest_only: bool,
+) -> Result<(ReviewAnalysisScope, Option<ReviewAnalysis>), IpcError> {
     send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
     let mut target = resolve_review_target(&review, store, provider).await?;
     let connection =
@@ -926,6 +927,12 @@ pub(crate) async fn analyze_pull_request_impl(
             providers::review_capture::ReviewInventoryCompleteness::Complete
         ),
     };
+    let commits_fetched_before_selection =
+        linked_path.is_some() && !selection_fence.provider_complete;
+    if commits_fetched_before_selection {
+        require_review_commits_present(&target, &connection, review.number, &captured, credentials)
+            .await?;
+    }
     let selection = if let Some(path) = linked_path {
         let operation_path = path.clone();
         run_repository_operation(operation_path, GitOperationKind::Read, move || {
@@ -939,17 +946,36 @@ pub(crate) async fn analyze_pull_request_impl(
     let (capture, _) = captured_review(&target, &connection, captured.clone(), prefer_local)
         .map_err(IpcError::from)?;
     prepare_repository(&mut target, &connection, capture.scope, service, Some(progress)).await?;
-    require_review_commits_present(&target, &connection, review.number, &captured, credentials)
-        .await?;
+    if !commits_fetched_before_selection {
+        require_review_commits_present(&target, &connection, review.number, &captured, credentials)
+            .await?;
+    }
     send_review_progress(progress, ReviewRepositoryPhase::Analyzing)?;
-    if let CachedReviewAnalysis::Fresh(published) =
+    if manifest_only {
+        if let Some(scope) =
+            store.current_review_analysis_scope(selector(&target)).await.map_err(IpcError::from)?
+        {
+            if let Some(manifest) =
+                store.get_review_analysis_manifest(scope.clone()).await.map_err(IpcError::from)?
+            {
+                if manifest.order_rule_digest == table.digest()
+                    && published_scope_matches_capture(&scope, &captured).map_err(IpcError::from)?
+                {
+                    revalidate_repository(&review, &target, store, provider).await?;
+                    repository_access(&target)?.analyzed().await?;
+                    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+                    return Ok((scope, None));
+                }
+            }
+        }
+    } else if let CachedReviewAnalysis::Fresh(published) =
         published_review_analysis(&target, &table, store).await?
     {
         if published_scope_matches_capture(&published.scope, &captured).map_err(IpcError::from)? {
             revalidate_repository(&review, &target, store, provider).await?;
             repository_access(&target)?.analyzed().await?;
             send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
-            return Ok(*published);
+            return Ok((published.scope.clone(), Some(*published)));
         }
     }
     let baseline =
@@ -966,7 +992,20 @@ pub(crate) async fn analyze_pull_request_impl(
     .await?;
     repository_access(&target)?.analyzed().await?;
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
-    Ok(analysis)
+    Ok((analysis.scope.clone(), Some(analysis)))
+}
+
+pub(crate) async fn analyze_pull_request_impl(
+    review: WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    credentials: &Arc<dyn RepositoryCredentials>,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<ReviewAnalysis, IpcError> {
+    let (_, analysis) =
+        run_review_analysis(review, store, provider, credentials, service, progress, false).await?;
+    analysis.ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
 }
 
 pub(crate) async fn analyze_pull_request_manifest_impl(
@@ -977,10 +1016,10 @@ pub(crate) async fn analyze_pull_request_manifest_impl(
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysisManifest, IpcError> {
-    let analysis =
-        analyze_pull_request_impl(review, store, provider, credentials, service, progress).await?;
+    let (scope, _) =
+        run_review_analysis(review, store, provider, credentials, service, progress, true).await?;
     store
-        .get_review_analysis_manifest(analysis.scope)
+        .get_review_analysis_manifest(scope)
         .await
         .map_err(IpcError::from)?
         .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))

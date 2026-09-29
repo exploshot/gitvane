@@ -20,7 +20,7 @@ const FIXTURE_DIGEST_CHARACTER = 'd'
 const FIXTURE_SHARED_PREFIX = 'src/'
 const FIXTURE_SCORE = 0
 
-export const REVIEW_ANALYSIS_SCHEMA_VERSION = 'pr-review-analysis/v3'
+export const REVIEW_ANALYSIS_SCHEMA_VERSION = 'pr-review-analysis/v4'
 export const REVIEW_ORDER_RULE_DIGEST = FIXTURE_DIGEST_CHARACTER.repeat(DIGEST_HEX_LENGTH)
 
 type WithOptional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>

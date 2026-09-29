@@ -132,9 +132,13 @@ export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
   }
   const refusal = captureRefusal(reason)
   if (refusal !== null) {
+    const linkLocal = refusal === 'localRepositoryRequired' || refusal === 'localComparisonUnavailable'
+      || refusal === 'inventoryProviderTruncated' || refusal === 'inventoryCursorRepeated'
+      || refusal === 'inventoryCountMismatch'
     return {
       message: REVIEW_CAPTURE_COPY[refusal],
-      recovery: REVIEW_CAPTURE_SYNC_REFUSALS.includes(refusal) ? 'syncAndRetry' : null,
+      recovery: linkLocal ? 'linkLocalRepository'
+        : REVIEW_CAPTURE_SYNC_REFUSALS.includes(refusal) ? 'syncAndRetry' : null,
     }
   }
   return { message: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed), recovery: null }
@@ -225,7 +229,8 @@ function assembledAnalysis(record: ReviewAnalysisRecord): ReviewAnalysis | null 
 }
 
 function validManifest(value: ReviewAnalysisManifest): boolean {
-  return typeof value === 'object' && value !== null && Array.isArray(value.stackIds)
+  return typeof value === 'object' && value !== null && typeof value.generation === 'string'
+    && value.generation.length > 0 && Array.isArray(value.stackIds)
     && new Set(value.stackIds).size === value.stackIds.length
     && Array.isArray(value.fileIds) && new Set(value.fileIds).size === value.fileIds.length
     && Array.isArray(value.fileTreeStackIds)
@@ -236,7 +241,8 @@ function validManifest(value: ReviewAnalysisManifest): boolean {
 }
 
 function validPage(manifest: ReviewAnalysisManifest, ordinal: number, page: ReviewAnalysisPage): boolean {
-  return typeof page === 'object' && page !== null && page.ordinal === ordinal && page.stack?.id === manifest.stackIds[ordinal]
+  return typeof page === 'object' && page !== null && page.generation === manifest.generation
+    && page.ordinal === ordinal && page.stack?.id === manifest.stackIds[ordinal]
     && page.fileTree?.stackId === page.stack.id
     && Array.isArray(page.fileTree.tree?.branches)
     && Array.isArray(page.stack.fileIds) && Array.isArray(page.files) && Array.isArray(page.relations)
@@ -269,6 +275,7 @@ interface ReviewDiffRequest {
 const fileDiffQueues = new WeakMap<object, Promise<ReviewFileDiffState>>()
 const prefetchWorkers = new WeakMap<object, Promise<void>>()
 const diffRequests = new WeakMap<object, Map<string, ReviewDiffRequest>>()
+const pageGenerationReloads = new WeakMap<object, Set<string>>()
 
 export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   state: (): ReviewAnalysisState => ({
@@ -417,6 +424,16 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         progress.onmessage = () => {}
         const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
         if (this.activeScopeKey !== scopeKey || record.manifest !== manifest) return
+        if (page !== null && page.generation !== manifest.generation) {
+          const reloaded = pageGenerationReloads.get(record) ?? new Set<string>()
+          if (reloaded.has(manifest.generation)) {
+            throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+          }
+          reloaded.add(manifest.generation)
+          pageGenerationReloads.set(record, reloaded)
+          await this.load(review, manifest.scope.headOid)
+          return
+        }
         if (page === null || !validPage(manifest, ordinal, page)) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }

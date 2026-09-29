@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::{Error, Result};
 use shared_types::{
     ReviewChangeKind, ReviewDerivationRule, ReviewNodeId, ReviewOrderRuleTable, ReviewRelation,
-    ReviewRelationEvidence, ReviewRelationKind, ReviewRole, MAX_REVIEW_RELATIONS,
+    ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
 };
 
 use crate::tokens::{path_directory, path_stem, HunkTokens};
@@ -26,7 +26,7 @@ const SCRIPT_INDEX_SUFFIX: &str = "/index";
 const RELATIVE_SELF: &str = ".";
 const RELATIVE_PARENT: &str = "..";
 const MAX_IMPORT_SEGMENTS: usize = 16;
-const MAX_DERIVATION_PAIRS: usize = 4_096;
+const MAX_REVIEW_RELATION_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 const GLOB_ANY: char = '*';
 const GLOB_ONE: char = '?';
 const SCRIPT_STRIPPED_EXTENSIONS: [&str; 8] =
@@ -131,13 +131,13 @@ type EvidenceKey = (ReviewNodeId, ReviewNodeId, ReviewRelationKind);
 
 struct RelationBuilder {
     entries: BTreeMap<EvidenceKey, (String, ReviewRelationEvidence)>,
-    candidates_generated: usize,
+    occupied_bytes: usize,
     truncated: bool,
 }
 
 impl RelationBuilder {
     fn new() -> Self {
-        Self { entries: BTreeMap::new(), candidates_generated: 0, truncated: false }
+        Self { entries: BTreeMap::new(), occupied_bytes: 0, truncated: false }
     }
 
     fn insert(
@@ -148,11 +148,6 @@ impl RelationBuilder {
         discriminator: String,
         evidence: ReviewRelationEvidence,
     ) {
-        if self.candidates_generated >= MAX_REVIEW_RELATIONS {
-            self.truncated = true;
-            return;
-        }
-        self.candidates_generated += 1;
         if from == to {
             return;
         }
@@ -160,10 +155,56 @@ impl RelationBuilder {
         match self.entries.get(&key) {
             Some((existing, _)) if existing.as_str() <= discriminator.as_str() => {}
             _ => {
+                let previous = match self.entries.get(&key) {
+                    Some((previous_discriminator, previous_evidence)) => {
+                        relation_entry_bytes(&key, previous_discriminator, previous_evidence)
+                    }
+                    None => 0,
+                };
+                let candidate = relation_entry_bytes(&key, &discriminator, &evidence);
+                let next = self
+                    .occupied_bytes
+                    .checked_sub(previous)
+                    .and_then(|bytes| bytes.checked_add(candidate));
+                let Some(next) = next else {
+                    self.truncated = true;
+                    return;
+                };
+                if next > MAX_REVIEW_RELATION_MEMORY_BYTES {
+                    self.truncated = true;
+                    return;
+                }
+                self.occupied_bytes = next;
                 self.entries.insert(key, (discriminator, evidence));
             }
         }
     }
+}
+
+fn relation_entry_bytes(
+    key: &EvidenceKey,
+    discriminator: &str,
+    evidence: &ReviewRelationEvidence,
+) -> usize {
+    fn node_bytes(node: &ReviewNodeId) -> usize {
+        match node {
+            ReviewNodeId::File { file_id } => file_id.len(),
+            ReviewNodeId::Section { file_id, section_id } => file_id.len() + section_id.len(),
+        }
+    }
+    let evidence_bytes = match evidence {
+        ReviewRelationEvidence::SharedSymbol { symbol } => symbol.len(),
+        ReviewRelationEvidence::ImportSpecifier { specifier } => specifier.len(),
+        ReviewRelationEvidence::PathAffinity { shared_prefix } => shared_prefix.len(),
+        ReviewRelationEvidence::DerivationRule { source_glob, derived_glob } => {
+            source_glob.len() + derived_glob.len()
+        }
+    };
+    std::mem::size_of::<(EvidenceKey, (String, ReviewRelationEvidence))>()
+        + node_bytes(&key.0)
+        + node_bytes(&key.1)
+        + discriminator.len()
+        + evidence_bytes
 }
 
 fn relation_weight(table: &ReviewOrderRuleTable, kind: ReviewRelationKind) -> Result<i64> {
@@ -586,16 +627,11 @@ fn derivation_relations(
             .filter(|(_, file)| glob_matches(&rule.derived_glob, &file.path))
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
-        let mut emitted = 0usize;
         for source in &sources {
             for target in &derived {
                 if builder.truncated {
                     return;
                 }
-                if emitted >= MAX_DERIVATION_PAIRS {
-                    break;
-                }
-                emitted = emitted.saturating_add(1);
                 builder.insert(
                     &nodes[*source].node_id,
                     &nodes[*target].node_id,

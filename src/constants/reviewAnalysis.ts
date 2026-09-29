@@ -30,6 +30,7 @@ export const REVIEW_ANALYSIS_COPY = {
   analyze: 'Analyze pull request',
   reanalyze: 'Re-analyze pull request',
   retry: 'Retry analysis',
+  linkLocalRepository: 'Link a local repository',
   analyzing: 'Preparing review plan…',
   loading: 'Loading review plan…',
   invalidPayload: 'Review data could not be read.',

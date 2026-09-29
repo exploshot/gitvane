@@ -41,7 +41,7 @@ function scope(value: unknown): value is ReviewAnalysisScope {
 }
 
 function manifest(value: unknown): value is ReviewAnalysisManifest {
-  return fields(value) && scope(value.scope) && typeof value.intent === 'string'
+  return fields(value) && scope(value.scope) && text(value.generation) && typeof value.intent === 'string'
     && typeof value.summary === 'string' && Array.isArray(value.stackIds)
     && Array.isArray(value.fileIds) && Array.isArray(value.fileTreeStackIds)
     && typeof value.relationsTruncated === 'boolean'

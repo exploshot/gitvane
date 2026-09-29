@@ -222,8 +222,9 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
     assert_eq!(analysis.files.len(), LARGE_FILE_COUNT);
     assert_eq!(analysis.stacks.len(), LARGE_STACK_COUNT);
     analysis.validated_against(&inventory).expect("large contract validates");
-    let (manifest, pages) =
-        analysis.manifest_and_pages(&inventory).expect("large contract paginates");
+    let (manifest, pages) = analysis
+        .manifest_and_pages(&inventory, "test-generation")
+        .expect("large contract paginates");
     assert_eq!(pages.len(), analysis.stacks.len());
     assert_eq!(ReviewAnalysis::from_pages(manifest, pages).expect("pages reassemble"), analysis);
 
@@ -251,6 +252,17 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
         .expect("first page exists");
     assert_eq!(page.stack.id, analysis.stacks[0].id);
     assert_eq!(page.next_ordinal, Some(1));
+    diesel::update(review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.eq(1)))
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("corrupt a different page");
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), 0)
+        .expect("one chunk remains readable")
+        .is_some());
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), 1).is_err());
 }
 
 fn section_inventory() -> ReviewAnalysisInventory {
@@ -446,6 +458,51 @@ fn complete_unavailable_inventory_round_trips_and_same_head_retarget_stales_it()
             .is_none(),
         "same-head target ref changes must not serve prior expansion overrides"
     );
+}
+
+#[test]
+fn same_head_republication_changes_page_generation_and_manifest_read_skips_pages() {
+    use store::sql_schema::review_analysis_chunk;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    let value = analysis();
+    let files = inventory();
+    save_review_analysis(&mut connection, &value, &files, &capture("main"), BASE_TIMESTAMP)
+        .expect("first generation saved");
+    let first_manifest = store::get_review_analysis_manifest(&mut connection, &scope())
+        .expect("first manifest read")
+        .expect("first manifest exists");
+    let first_page = store::get_review_analysis_page(&mut connection, &scope(), 0)
+        .expect("first page read")
+        .expect("first page exists");
+    assert_eq!(first_page.generation, first_manifest.generation);
+    save_review_analysis(&mut connection, &value, &files, &capture("main"), BASE_TIMESTAMP + 1)
+        .expect("second generation saved");
+    let second_manifest = store::get_review_analysis_manifest(&mut connection, &scope())
+        .expect("second manifest read")
+        .expect("second manifest exists");
+    let second_page = store::get_review_analysis_page(&mut connection, &scope(), 0)
+        .expect("second page read")
+        .expect("second page exists");
+    assert_ne!(first_manifest.generation, second_manifest.generation);
+    assert_eq!(second_manifest.generation, second_page.generation);
+    assert!(ReviewAnalysis::from_pages(second_manifest.clone(), vec![first_page]).is_err());
+    diesel::update(review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.eq(0)))
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("corrupt only the page");
+    let still_readable = store::get_review_analysis_manifest(&mut connection, &scope())
+        .expect("manifest remains readable")
+        .expect("manifest remains present");
+    assert_eq!(still_readable.generation, second_manifest.generation);
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), 0).is_err());
 }
 
 #[test]

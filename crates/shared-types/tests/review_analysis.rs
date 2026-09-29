@@ -21,6 +21,7 @@ use shared_types::{
 const BASE_OID: &str = "1111111111111111111111111111111111111111";
 const HEAD_OID: &str = "2222222222222222222222222222222222222222";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ABOVE_LEGACY_SECTION_LIMIT: usize = 8_193;
 
 fn assert_wire_matrix<T: serde::Serialize>(cases: &[(T, serde_json::Value)]) {
     for (value, expected) in cases {
@@ -143,6 +144,29 @@ fn analysis() -> ReviewAnalysis {
             },
         }],
     }
+}
+
+#[test]
+fn section_inventory_above_legacy_count_validates_within_byte_budget() {
+    let mut value = analysis();
+    let tree = value.files[0].section_tree.as_mut().expect("complete file has sections");
+    let template = tree.sections[0].clone();
+    tree.sections = (0..ABOVE_LEGACY_SECTION_LIMIT)
+        .map(|index| {
+            let mut section = template.clone();
+            section.id = format!("section-{index}");
+            section.ranking = ranking(u32::try_from(index).expect("section rank fits"));
+            let line = u32::try_from(index + 1).expect("anchor line fits");
+            section.changed_line_ranges[0].line_start = line;
+            section.changed_line_ranges[0].line_end = line;
+            section
+        })
+        .collect();
+    tree.branches.clear();
+    assert_eq!(tree.sections.len(), ABOVE_LEGACY_SECTION_LIMIT);
+    value.validated_against(&inventory()).expect("section count is not a rejection");
+    let json = value.to_validated_json(&inventory()).expect("section payload fits byte budget");
+    assert!(json.len() < MAX_REVIEW_ANALYSIS_JSON_BYTES);
 }
 
 #[test]
@@ -1031,7 +1055,7 @@ fn related_analysis() -> (ReviewAnalysis, ReviewAnalysisInventory) {
 fn truncated_relations_validate_with_fewer_distinct_relations_than_candidate_limit() {
     let (mut candidate, expected) = related_analysis();
     assert!(!candidate.relations.is_empty());
-    assert!(candidate.relations.len() < shared_types::MAX_REVIEW_RELATIONS);
+    assert!(!candidate.relations.is_empty());
     candidate.relations_truncated = true;
     candidate.validated_against(&expected).expect("truncated relation candidate budget");
 }

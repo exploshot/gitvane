@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -9,6 +9,7 @@ import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
+import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
@@ -48,6 +49,7 @@ const props = withDefaults(defineProps<{
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
   error?: string | null
+  recovery?: ReviewAnalysisRecovery | null
   loading?: boolean
   phase?: ReviewRepositoryPhase | null
   analyzing?: boolean
@@ -57,6 +59,7 @@ const props = withDefaults(defineProps<{
   selectedStackId: null,
   selectedAnchor: null,
   error: null,
+  recovery: null,
   loading: false,
   analyzing: false,
   phase: null,
@@ -71,6 +74,7 @@ const emit = defineEmits<{
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
   analyze: []
+  linkRepository: []
   requestOrdinal: [ordinal: number]
 }>()
 
@@ -84,6 +88,13 @@ interface StackFileGroup {
   stack: ReviewStack
   files: readonly OrderedFile[]
   foldGroups: readonly ReviewFoldGroup[]
+}
+
+interface RouteFileRow {
+  stack: ReviewStack
+  entry: OrderedFile
+  ordinal: number
+  firstInStack: boolean
 }
 
 const view = useReviewDensity(
@@ -101,7 +112,7 @@ const busyLabel = computed(() => props.phase === null
   ? (props.analyzing ? copy.analyzing : copy.loading)
   : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
 const actionLabel = computed(() => {
-  if (props.error !== null) return copy.retry
+  if (props.error !== null) return props.recovery === 'linkLocalRepository' ? copy.linkLocalRepository : copy.retry
   return props.analysis === null ? copy.analyze : copy.reanalyze
 })
 const densityLabel = computed(() => REVIEW_DENSITY_OPTIONS.find((option) => option.value === props.density)?.label ?? props.density)
@@ -166,32 +177,39 @@ const stackFileGroups = computed<readonly StackFileGroup[]>(() => {
 })
 const routeScrollTop = ref(0)
 const routeViewportHeight = ref(600)
+const routeViewport = ref<HTMLElement | null>(null)
+watch(routeViewport, (element, _previous, onCleanup) => {
+  if (element === null) return
+  const measure = (): void => { routeViewportHeight.value = element.clientHeight }
+  measure()
+  if (typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(measure)
+  observer.observe(element)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
+watch(() => props.selectedStackId, () => {
+  routeScrollTop.value = 0
+  if (routeViewport.value !== null) routeViewport.value.scrollTop = 0
+})
 function scrollRoute(event: Event): void {
   if (!(event.target instanceof HTMLElement)) return
   routeScrollTop.value = event.target.scrollTop
   routeViewportHeight.value = event.target.clientHeight
 }
-const routeFileCount = computed(() => stackFileGroups.value.reduce((count, group) => count + group.files.length, 0))
+const routeRows = computed<readonly RouteFileRow[]>(() => {
+  const rows: RouteFileRow[] = []
+  for (const group of stackFileGroups.value) {
+    group.files.forEach((entry, index) => rows.push({
+      stack: group.stack, entry, ordinal: rows.length, firstInStack: index === 0,
+    }))
+  }
+  return rows
+})
+const routeFileCount = computed(() => routeRows.value.length)
 const routeWindowStart = computed(() => routeFileCount.value <= REVIEW_ROUTE_FILE_WINDOW_THRESHOLD ? 0
   : Math.max(0, Math.floor(routeScrollTop.value / REVIEW_ROUTE_FILE_ROW_HEIGHT_PX) - REVIEW_ROUTE_FILE_WINDOW_OVERSCAN))
 const routeWindowEnd = computed(() => routeFileCount.value <= REVIEW_ROUTE_FILE_WINDOW_THRESHOLD ? routeFileCount.value
   : Math.min(routeFileCount.value, Math.ceil((routeScrollTop.value + routeViewportHeight.value) / REVIEW_ROUTE_FILE_ROW_HEIGHT_PX) + REVIEW_ROUTE_FILE_WINDOW_OVERSCAN))
-const routeWindows = computed(() => {
-  const windows = new Map<string, { start: number; end: number }>()
-  let offset = 0
-  for (const group of stackFileGroups.value) {
-    windows.set(group.stack.id, {
-      start: Math.min(group.files.length, Math.max(0, routeWindowStart.value - offset)),
-      end: Math.min(group.files.length, Math.max(0, routeWindowEnd.value - offset)),
-    })
-    offset += group.files.length
-  }
-  return windows
-})
-function routeWindow(stackId: string): { start: number; end: number } {
-  return routeWindows.value.get(stackId) ?? { start: 0, end: 0 }
-}
-
 const selectedStack = computed<ReviewStack | null>(() => {
   const selected = props.selectedStackId
   if (selected === null) return null
@@ -237,9 +255,10 @@ function unfold(group: ReviewFoldGroup): void {
     </header>
     <div class="review-analysis-actions">
       <GcButton
+        v-if="error === null || recovery !== null"
         :variant="error === null ? 'ghost' : 'primary'"
         :disabled="busy"
-        @click="emit('analyze')"
+        @click="recovery === 'linkLocalRepository' ? emit('linkRepository') : emit('analyze')"
       >{{ actionLabel }}</GcButton>
       <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null ? '' : announcement }}</p>
     </div>
@@ -281,18 +300,52 @@ function unfold(group: ReviewFoldGroup): void {
           @request-ordinal="emit('requestOrdinal', $event)"
         />
       </section>
-      <section class="review-analysis-files" :aria-label="copy.files" @scroll="scrollRoute">
+      <section ref="routeViewport" class="review-analysis-files" :aria-label="copy.files" @scroll="scrollRoute">
         <GcEmptyState
           v-if="allFolded"
           :icon="REVIEW_ANALYSIS_ICONS.allFolded"
           :line="copy.allFoldedTitle"
           :detail="copy.allFoldedBody"
         />
+        <template v-if="routeFileCount > REVIEW_ROUTE_FILE_WINDOW_THRESHOLD">
+          <div class="review-analysis-virtual-route" :style="{ height: `${routeFileCount * REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px` }">
+            <div
+              v-for="row in routeRows.slice(routeWindowStart, routeWindowEnd)"
+              :key="row.entry.file.id"
+              class="review-analysis-virtual-row"
+              :data-route-ordinal="row.ordinal"
+              :style="{ top: `${row.ordinal * REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px`, height: `${REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px` }"
+            >
+              <p v-if="row.firstInStack" class="review-analysis-stack-name">{{ row.stack.title }}</p>
+              <p
+                v-if="row.entry.branch !== null"
+                :data-review-file-transition="row.entry.file.id"
+                :style="{ marginLeft: `${row.entry.level * REVIEW_TREE_INDENT_PX}px` }"
+                class="review-analysis-transition"
+              >{{ row.entry.branch.explanation }}</p>
+              <GcReviewAnalysisFileTree
+                :file="row.entry.file"
+                :scope="analysis.scope"
+                :sections="sectionsOf(row.entry.file)"
+                :fold-groups="fileFoldGroups.get(row.entry.file.id) ?? []"
+                :expanded-nodes="expandedNodes"
+                :selected-anchor="selectedAnchor"
+                :style="{ marginLeft: `${row.entry.level * REVIEW_TREE_INDENT_PX}px` }"
+                @select-anchor="emit('selectAnchor', $event)"
+                @set-node-expanded="emit('setNodeExpanded', $event)"
+                @unfold="unfold"
+              />
+            </div>
+          </div>
+          <div v-for="group in stackFileGroups" :key="group.stack.id" class="review-analysis-stack-folds">
+            <GcReviewFoldCard v-for="folded in group.foldGroups" :key="folded.id" :group="folded" @unfold="unfold" />
+          </div>
+        </template>
+        <template v-else>
         <div v-for="group in stackFileGroups" :key="group.stack.id" class="review-analysis-stack-group">
           <p class="review-analysis-stack-name">{{ group.stack.title }}</p>
           <div class="review-analysis-stack-files">
-            <div v-if="routeWindow(group.stack.id).start" :style="{ height: `${routeWindow(group.stack.id).start * REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
-            <template v-for="entry in group.files.slice(routeWindow(group.stack.id).start, routeWindow(group.stack.id).end)" :key="entry.file.id">
+            <template v-for="entry in group.files" :key="entry.file.id">
               <p
                 v-if="entry.branch !== null"
                 :data-review-file-transition="entry.file.id"
@@ -312,7 +365,6 @@ function unfold(group: ReviewFoldGroup): void {
                 @unfold="unfold"
               />
             </template>
-            <div v-if="routeWindow(group.stack.id).end < group.files.length" :style="{ height: `${(group.files.length - routeWindow(group.stack.id).end) * REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px` }" aria-hidden="true" />
             <div v-if="group.foldGroups.length" class="review-analysis-stack-folds">
               <GcReviewFoldCard
                 v-for="folded in group.foldGroups"
@@ -323,6 +375,7 @@ function unfold(group: ReviewFoldGroup): void {
             </div>
           </div>
         </div>
+        </template>
         <p v-if="selectedStackId !== null && selectedStack === null" role="status">
           {{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] ?? copy.loading }}
           <GcButton @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.retry }}</GcButton>
@@ -413,6 +466,15 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
 .review-analysis-clear-stack { color: var(--gc-ac2); font-size: var(--gc-size-10_5); }
 .review-analysis-clear-stack:hover { text-decoration: underline; }
 .review-analysis-files { overflow-y: auto; padding: var(--gc-size-10) 0 var(--gc-size-12); }
+.review-analysis-virtual-route { position: relative; margin: 0 var(--gc-size-12); }
+.review-analysis-virtual-row {
+  position: absolute;
+  inset-inline: 0;
+  box-sizing: border-box;
+  overflow-y: auto;
+  border: var(--gc-size-1) solid var(--gc-bd2);
+  border-radius: var(--gc-size-5);
+}
 .review-analysis-stack-group { margin: var(--gc-size-7) var(--gc-size-12) 0; }
 .review-analysis-stack-name {
   color: var(--gc-tx3);

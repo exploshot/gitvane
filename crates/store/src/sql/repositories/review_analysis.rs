@@ -723,13 +723,13 @@ pub(crate) fn save_review_analysis(
     if saved_at < 0 {
         return Err(invalid("review analysis saved timestamp is invalid"));
     }
-    analysis.validated_against(inventory)?;
     let owned = resolve_scope(connection, &analysis.scope)?;
     if inventory.scope != analysis.scope {
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
     verify_capture(connection, &owned, capture)?;
-    let (manifest, pages) = analysis.manifest_and_pages(inventory)?;
+    let generation = RecordId::generate()?;
+    let manifest = analysis.manifest(inventory, generation.as_str())?;
     let payload = bounded_chunk_bytes(&manifest, "manifest")?;
     let payload_bytes = i32::try_from(payload.len())
         .map_err(|_| invalid("review analysis JSON byte count is unrepresentable"))?;
@@ -803,8 +803,9 @@ pub(crate) fn save_review_analysis(
     )
     .execute(connection)
     .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?;
-    for page in &pages {
-        let page_payload = bounded_chunk_bytes(page, "stack page")?;
+    for page in analysis.pages(generation.as_str()) {
+        let page = page?;
+        let page_payload = bounded_chunk_bytes(&page, "stack page")?;
         let ordinal = i32::try_from(page.ordinal)
             .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
         let page_bytes = i32::try_from(page_payload.len())
@@ -837,7 +838,6 @@ pub(crate) fn publish_review_analysis(
     if saved_at < 0 {
         return Err(invalid("review analysis saved timestamp is invalid"));
     }
-    analysis.validated_against(inventory)?;
     if inventory.scope != analysis.scope {
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
@@ -948,6 +948,7 @@ fn decode_manifest(
 ) -> Result<ReviewAnalysisManifest> {
     let manifest: ReviewAnalysisManifest = serde_json::from_slice(&row.payload)
         .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
+    shared_types::validate_id(&manifest.generation, "review analysis generation")?;
     if manifest.schema_version != row.schema_version
         || manifest.scope != *scope
         || manifest.scope.base_oid != row.effective_base_oid.as_str()
@@ -981,7 +982,8 @@ fn decode_page(
     } else {
         None
     };
-    if page.ordinal != row.ordinal as u32
+    if page.generation != manifest.generation
+        || page.ordinal != row.ordinal as u32
         || page.next_ordinal != expected_next
         || manifest.stack_ids.get(ordinal) != Some(&row.stack_id)
         || page.stack.id != row.stack_id

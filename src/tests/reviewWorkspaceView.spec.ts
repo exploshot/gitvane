@@ -123,13 +123,13 @@ function openReviewWorkspace(): string {
 
 function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
   reviewPages = plan.stacks.map((stack, ordinal) => ({
-    ordinal, nextOrdinal: ordinal + 1 < plan.stacks.length ? ordinal + 1 : null,
+    generation: 'test-generation', ordinal, nextOrdinal: ordinal + 1 < plan.stacks.length ? ordinal + 1 : null,
     stack, files: plan.files.filter(file => stack.fileIds.includes(file.id)),
     fileTree: plan.fileTree.find(tree => tree.stackId === stack.id) ?? { stackId: stack.id, tree: { branches: [] } },
     relations: plan.relations.filter(relation => stack.fileIds.includes(relation.fromNodeId.fileId)),
   }))
   return {
-    schemaVersion: plan.schemaVersion, scope: plan.scope, intent: plan.intent, summary: plan.summary,
+    schemaVersion: plan.schemaVersion, generation: 'test-generation', scope: plan.scope, intent: plan.intent, summary: plan.summary,
     confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
     orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
     stackIds: plan.stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
@@ -184,6 +184,34 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('reloads the manifest and discards a page from an older analysis generation', async () => {
+    const plan = analysis()
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: plan })
+    const id = openReviewWorkspace()
+    const store = useReviewAnalysisStore()
+    const context = useReviewTabsStore().records[id].context
+    await store.load(context, HEAD)
+    const original = store.active.manifest
+    expect(original).not.toBeNull()
+    if (original === null) throw new Error('Manifest fixture is missing')
+    const stalePage = reviewPages[0]
+    expect(stalePage).toBeDefined()
+    if (stalePage === undefined) throw new Error('Page fixture is missing')
+    const nextGeneration = 'next-generation'
+    const replacement = { ...original, generation: nextGeneration }
+    store.active.pages = {}
+    store.active.analysis = null
+    commands.getReviewAnalysisManifest.mockResolvedValue({ status: 'ok', data: replacement })
+    commands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'ok', data: stalePage })
+      .mockResolvedValueOnce({ status: 'ok', data: { ...stalePage, generation: nextGeneration } })
+    const initialManifests = commands.getReviewAnalysisManifest.mock.calls.length
+    await store.requestPage(0, true)
+    expect(commands.getReviewAnalysisManifest.mock.calls.length).toBe(initialManifests + 1)
+    expect(store.active.manifest?.generation).toBe(nextGeneration)
+    expect(store.active.pages[0]?.generation).toBe(nextGeneration)
+    expect(store.active.pageErrors[0]).toBeUndefined()
+  })
+
   it('file_switch_during_running_analysis_neither_cancels_nor_restarts', async () => {
     const plan = analysis()
     expect(plan.files.length).toBeGreaterThan(1)

@@ -8,7 +8,7 @@ mod tokens;
 use std::collections::BTreeSet;
 
 use graph::{FileFacts, SectionFacts};
-use shared_types::{ReviewChangeKind, ReviewOrderRuleTable, MAX_REVIEW_RELATIONS};
+use shared_types::{ReviewChangeKind, ReviewOrderRuleTable};
 use tokens::HunkTokens;
 
 const SHARED_SYMBOL: &str = "shared_value";
@@ -16,6 +16,7 @@ const SECTION_FANOUT: usize = 226;
 const REPEATED_SECTION_FANOUT: usize = 100;
 const REPEATED_SYMBOL_COUNT: usize = 10;
 const EXPECTED_FILE_COUNT: usize = 2;
+const LEGACY_RELATION_COUNT_LIMIT: usize = 50_000;
 
 fn sections(definitions: bool) -> Vec<SectionFacts> {
     (0..SECTION_FANOUT)
@@ -56,8 +57,8 @@ fn repeated_symbol_sections(definitions: bool) -> Vec<SectionFacts> {
 }
 
 #[test]
-fn permitted_symbol_fanout_is_bounded_and_reports_truncation() {
-    const { assert!(SECTION_FANOUT * SECTION_FANOUT > MAX_REVIEW_RELATIONS) };
+fn permitted_symbol_fanout_exceeds_legacy_count_without_truncation() {
+    const { assert!(SECTION_FANOUT * SECTION_FANOUT > LEGACY_RELATION_COUNT_LIMIT) };
     let files = vec![
         FileFacts {
             id: "definitions".to_string(),
@@ -79,19 +80,19 @@ fn permitted_symbol_fanout_is_bounded_and_reports_truncation() {
     };
     let graph = graph::build(&files, &table).expect("build bounded relation graph");
     assert!(!graph.relations.is_empty());
-    assert!(graph.relations.len() <= MAX_REVIEW_RELATIONS);
-    assert!(graph.relations_truncated);
+    assert!(graph.relations.len() > LEGACY_RELATION_COUNT_LIMIT);
+    assert!(!graph.relations_truncated);
 }
 
 #[test]
-fn repeated_symbols_bound_candidates_even_when_relations_repeat() {
+fn repeated_symbols_preserve_distinct_relations_without_candidate_count_cap() {
     const {
         assert!(
             REPEATED_SYMBOL_COUNT * REPEATED_SECTION_FANOUT * REPEATED_SECTION_FANOUT
-                > MAX_REVIEW_RELATIONS
+                > LEGACY_RELATION_COUNT_LIMIT
         )
     };
-    const { assert!(REPEATED_SECTION_FANOUT * REPEATED_SECTION_FANOUT < MAX_REVIEW_RELATIONS) };
+    const { assert!(REPEATED_SECTION_FANOUT * REPEATED_SECTION_FANOUT < LEGACY_RELATION_COUNT_LIMIT) };
     let files = vec![
         FileFacts {
             id: "definitions".to_string(),
@@ -112,6 +113,7 @@ fn repeated_symbols_bound_candidates_even_when_relations_repeat() {
         ..ReviewOrderRuleTable::default()
     };
     let graph = graph::build(&files, &table).expect("build bounded relation graph");
-    assert!(graph.relations.len() < MAX_REVIEW_RELATIONS);
-    assert!(graph.relations_truncated);
+    assert!(graph.relations.len() > 0);
+    assert!(graph.relations.len() < LEGACY_RELATION_COUNT_LIMIT);
+    assert!(!graph.relations_truncated);
 }

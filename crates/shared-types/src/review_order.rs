@@ -5,7 +5,6 @@ use specta::Type;
 use crate::review_analysis::ReviewNodeId;
 
 pub const REVIEW_ORDER_RULE_TABLE_VERSION: u32 = 1;
-pub const MAX_REVIEW_RELATIONS: usize = 50_000;
 pub const MAX_REVIEW_RELATION_WEIGHT: i64 = 1_000;
 pub const MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE: i64 = 100;
 pub const MAX_REVIEW_DERIVATION_RULES: usize = 256;

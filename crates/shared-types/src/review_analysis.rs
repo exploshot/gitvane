@@ -7,21 +7,19 @@ use specta::Type;
 
 use crate::review_order::{
     ReviewNodeRanking, ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRole,
-    ReviewSignalValue, ReviewStackCohesion, MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATIONS,
-    MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION,
-    REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID,
+    ReviewSignalValue, ReviewStackCohesion, MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATION_WEIGHT,
+    MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT,
+    UNRELATED_STACK_ID,
 };
 use crate::{
     provider::ProviderKind, DiffSide, PrInboxAccountStatus, PrInboxRow, ReviewAnchor,
     PR_INBOX_LIST_LIMIT,
 };
 
-pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v3";
+pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v4";
 pub const INBOX_RANKING_POLICY_VERSION: u32 = 1;
 pub const MAX_REVIEW_ANALYSIS_JSON_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_REVIEW_ANALYSIS_CHUNK_BYTES: usize = MAX_REVIEW_ANALYSIS_JSON_BYTES;
-pub const MAX_REVIEW_SECTIONS: usize = 8_192;
-pub const MAX_REVIEW_ANCHORS: usize = 100_000;
 pub const MAX_REVIEW_ID_BYTES: usize = 64;
 pub const MAX_REVIEW_PATH_BYTES: usize = 4_096;
 pub const MAX_REVIEW_TITLE_BYTES: usize = 4_096;
@@ -168,6 +166,7 @@ pub struct ReviewAnalysis {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewAnalysisManifest {
     pub schema_version: String,
+    pub generation: String,
     pub scope: ReviewAnalysisScope,
     pub intent: String,
     pub summary: String,
@@ -183,6 +182,7 @@ pub struct ReviewAnalysisManifest {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewAnalysisPage {
+    pub generation: String,
     pub ordinal: u32,
     pub next_ordinal: Option<u32>,
     pub stack: ReviewStack,
@@ -629,10 +629,23 @@ impl ReviewAnalysis {
     pub fn manifest_and_pages(
         &self,
         inventory: &ReviewAnalysisInventory,
+        generation: &str,
     ) -> Result<(ReviewAnalysisManifest, Vec<ReviewAnalysisPage>)> {
+        let manifest = self.manifest(inventory, generation)?;
+        let pages = self.pages(generation).collect::<Result<Vec<_>>>()?;
+        Ok((manifest, pages))
+    }
+
+    pub fn manifest(
+        &self,
+        inventory: &ReviewAnalysisInventory,
+        generation: &str,
+    ) -> Result<ReviewAnalysisManifest> {
         self.validated_against(inventory)?;
-        let manifest = ReviewAnalysisManifest {
+        validate_id(generation, "review analysis generation")?;
+        Ok(ReviewAnalysisManifest {
             schema_version: self.schema_version.clone(),
+            generation: generation.to_owned(),
             scope: self.scope.clone(),
             intent: self.intent.clone(),
             summary: self.summary.clone(),
@@ -643,15 +656,36 @@ impl ReviewAnalysis {
             stack_ids: self.stacks.iter().map(|stack| stack.id.clone()).collect(),
             file_ids: self.files.iter().map(|file| file.id.clone()).collect(),
             file_tree_stack_ids: self.file_tree.iter().map(|tree| tree.stack_id.clone()).collect(),
-        };
+        })
+    }
+
+    pub fn pages<'a>(
+        &'a self,
+        generation: &'a str,
+    ) -> impl Iterator<Item = Result<ReviewAnalysisPage>> + 'a {
         let mut file_stacks = BTreeMap::new();
+        let files_by_id =
+            self.files.iter().map(|file| (file.id.as_str(), file)).collect::<BTreeMap<_, _>>();
+        let trees_by_stack = self
+            .file_tree
+            .iter()
+            .map(|tree| (tree.stack_id.as_str(), tree))
+            .collect::<BTreeMap<_, _>>();
         for stack in &self.stacks {
             for file_id in &stack.file_ids {
                 file_stacks.insert(file_id.as_str(), stack.id.as_str());
             }
         }
-        let mut pages = Vec::with_capacity(self.stacks.len());
-        for (index, stack) in self.stacks.iter().enumerate() {
+        let mut relations_by_stack: BTreeMap<&str, Vec<&ReviewRelation>> = BTreeMap::new();
+        for relation in &self.relations {
+            let file_id = match &relation.from_node_id {
+                ReviewNodeId::File { file_id } | ReviewNodeId::Section { file_id, .. } => file_id,
+            };
+            if let Some(stack_id) = file_stacks.get(file_id.as_str()) {
+                relations_by_stack.entry(*stack_id).or_default().push(relation);
+            }
+        }
+        self.stacks.iter().enumerate().map(move |(index, stack)| {
             let ordinal = u32::try_from(index)
                 .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
             let next_ordinal = if index + 1 < self.stacks.len() {
@@ -661,41 +695,34 @@ impl ReviewAnalysis {
             } else {
                 None
             };
-            let file_ids = stack.file_ids.iter().map(String::as_str).collect::<BTreeSet<_>>();
-            let files = self
-                .files
+            let files = stack
+                .file_ids
                 .iter()
-                .filter(|file| file_ids.contains(file.id.as_str()))
-                .cloned()
-                .collect();
-            let file_tree = self
-                .file_tree
-                .iter()
-                .find(|tree| tree.stack_id == stack.id)
-                .ok_or_else(|| invalid("review analysis stack tree is missing"))?
-                .clone();
-            let relations =
-                self.relations
-                    .iter()
-                    .filter(|relation| {
-                        let file_id = match &relation.from_node_id {
-                            ReviewNodeId::File { file_id }
-                            | ReviewNodeId::Section { file_id, .. } => file_id,
-                        };
-                        file_stacks.get(file_id.as_str()) == Some(&stack.id.as_str())
-                    })
-                    .cloned()
-                    .collect();
-            pages.push(ReviewAnalysisPage {
+                .map(|file_id| {
+                    files_by_id
+                        .get(file_id.as_str())
+                        .map(|file| (**file).clone())
+                        .ok_or_else(|| invalid("review analysis stack file is missing"))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let file_tree = (**trees_by_stack
+                .get(stack.id.as_str())
+                .ok_or_else(|| invalid("review analysis stack tree is missing"))?)
+            .clone();
+            let relations = match relations_by_stack.get(stack.id.as_str()) {
+                Some(relations) => relations.iter().map(|relation| (**relation).clone()).collect(),
+                None => Vec::new(),
+            };
+            Ok(ReviewAnalysisPage {
+                generation: generation.to_owned(),
                 ordinal,
                 next_ordinal,
                 stack: stack.clone(),
                 files,
                 file_tree,
                 relations,
-            });
-        }
-        Ok((manifest, pages))
+            })
+        })
     }
 
     pub fn from_pages(
@@ -719,7 +746,8 @@ impl ReviewAnalysis {
             } else {
                 None
             };
-            if page.ordinal != ordinal
+            if page.generation != manifest.generation
+                || page.ordinal != ordinal
                 || page.next_ordinal != expected_next
                 || manifest.stack_ids[index] != page.stack.id
                 || page.file_tree.stack_id != page.stack.id
@@ -883,8 +911,6 @@ impl ReviewAnalysis {
             return Err(invalid("review analysis does not cover the exact file inventory"));
         }
         let mut files = BTreeMap::new();
-        let mut section_count = 0usize;
-        let mut anchor_count = 0usize;
         for file in &self.files {
             validate_id(&file.id, "file id")?;
             validate_repository_path(&file.path, "file path")?;
@@ -898,24 +924,15 @@ impl ReviewAnalysis {
             {
                 return Err(invalid("review analysis file does not match its inventory"));
             }
-            self.validate_section_tree(file, &mut section_count, &mut anchor_count)?;
+            self.validate_section_tree(file)?;
             if files.insert(file.id.as_str(), file).is_some() {
                 return Err(invalid("review analysis repeats a file id"));
             }
         }
-        if section_count > MAX_REVIEW_SECTIONS || anchor_count > MAX_REVIEW_ANCHORS {
-            return Err(invalid("review analysis section or anchor count exceeds its limit"));
-        }
-
         Ok(files)
     }
 
-    fn validate_section_tree(
-        &self,
-        file: &ReviewFile,
-        section_count: &mut usize,
-        anchor_count: &mut usize,
-    ) -> Result<()> {
+    fn validate_section_tree(&self, file: &ReviewFile) -> Result<()> {
         match (&file.line_coverage, &file.section_tree) {
             (ReviewFileLineCoverage::Complete, Some(section_tree))
                 if !section_tree.sections.is_empty() =>
@@ -952,14 +969,8 @@ impl ReviewAnalysis {
                         }
                         *last_line_end = Some(anchor.line_end);
                     }
-                    *anchor_count = anchor_count
-                        .checked_add(section.changed_line_ranges.len())
-                        .ok_or_else(|| invalid("review analysis anchor count overflowed"))?;
                 }
                 validate_tree(&section_ids, &section_tree.branches, "section tree")?;
-                *section_count = section_count
-                    .checked_add(section_tree.sections.len())
-                    .ok_or_else(|| invalid("review analysis section count overflowed"))?;
             }
             (ReviewFileLineCoverage::Complete, _) => {
                 return Err(invalid("complete line coverage requires a section tree"));
@@ -1086,9 +1097,6 @@ impl ReviewAnalysis {
     }
 
     fn validate_relations(&self, nodes: &BTreeMap<ReviewNodeId, &ReviewNodeRanking>) -> Result<()> {
-        if self.relations.len() > MAX_REVIEW_RELATIONS {
-            return Err(invalid("review analysis relation count exceeds its limit"));
-        }
         let mut incident = BTreeSet::new();
         let mut previous = None;
         for relation in &self.relations {

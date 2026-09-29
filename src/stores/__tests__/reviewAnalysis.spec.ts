@@ -47,6 +47,7 @@ function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
   const stacks = plan.stacks.length > 0 || plan.files.length === 0 ? plan.stacks
     : [reviewStack({ id: 'test-stack', title: 'Test stack', explanation: '', fileIds: plan.files.map(file => file.id) })]
   pages = stacks.map((stack, ordinal) => ({
+    generation: 'test-generation',
     ordinal,
     nextOrdinal: ordinal + 1 < stacks.length ? ordinal + 1 : null,
     stack,
@@ -59,7 +60,7 @@ function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
     relations: plan.relations.filter(relation => stack.fileIds.includes(relation.fromNodeId.fileId)),
   }))
   return {
-    schemaVersion: plan.schemaVersion, scope: plan.scope, intent: plan.intent, summary: plan.summary,
+    schemaVersion: plan.schemaVersion, generation: 'test-generation', scope: plan.scope, intent: plan.intent, summary: plan.summary,
     confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
     orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
     stackIds: stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
@@ -390,6 +391,12 @@ describe('reviewAnalysisMessage', () => {
     expect(REVIEW_CAPTURE_SYNC_REFUSALS.length).toBeGreaterThan(0)
     const recoverable = captureVariants.filter((variant) => reviewAnalysisMessage(captureRefusal(variant)).recovery === 'syncAndRetry')
     expect([...recoverable].sort()).toEqual([...REVIEW_CAPTURE_SYNC_REFUSALS].sort())
+  })
+
+  it('directs an incomplete provider inventory to repository linking', () => {
+    expect(reviewAnalysisMessage(captureRefusal('localRepositoryRequired')).recovery).toBe('linkLocalRepository')
+    expect(reviewAnalysisMessage(captureRefusal('localComparisonUnavailable')).recovery).toBe('linkLocalRepository')
+    expect(reviewAnalysisMessage(captureRefusal('inventoryProviderTruncated')).recovery).toBe('linkLocalRepository')
   })
 
   it('keeps an unrecognised failure on its own message with no recovery', () => {

@@ -51,8 +51,10 @@ const INVALID_RETENTION_DAYS: i64 = 7;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_INVALID_HEADS_PER_PULL_REQUEST: usize = 3;
 const MAX_CANDIDATE_METADATA_BYTES: usize = 65_536;
-pub(crate) const REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES: usize = 4 * 1024 * 1024;
 const DECODED_PAGE_MEMORY_MULTIPLIER: usize = 4;
+pub(crate) const REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES: usize = MAX_REVIEW_ANALYSIS_CHUNK_BYTES
+    * DECODED_PAGE_MEMORY_MULTIPLIER
+    + size_of::<ReviewAnalysisPage>();
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,12 +112,18 @@ impl ReviewPageCache {
             }
         }
         self.pages = retained;
-        if let Some(entry) = self.pages.iter().find(|entry| {
+        if let Some(position) = self.pages.iter().position(|entry| {
             entry.analysis_id == *analysis_id
                 && entry.generation == generation
                 && entry.ordinal == ordinal
         }) {
-            return file_at_position(&entry.page, &entry.file_positions, file_id).map(Some);
+            let entry = self
+                .pages
+                .remove(position)
+                .ok_or_else(|| invalid("review analysis page cache accounting is invalid"))?;
+            let file = file_at_position(&entry.page, &entry.file_positions, file_id);
+            self.pages.push_back(entry);
+            return file.map(Some);
         }
         Ok(None)
     }

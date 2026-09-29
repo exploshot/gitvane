@@ -8,7 +8,8 @@ use shared_types::{
     ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleTable, ReviewPriority, ReviewRelation,
     ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewSection, ReviewSectionTree,
     ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION,
+    SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_CHUNK_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    REVIEW_ORDER_RULE_TABLE_VERSION,
 };
 use store::{
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
@@ -37,7 +38,10 @@ const RETENTION_DAY_SECONDS: i64 = 86_400;
 const VALID_RETENTION_DAYS: i64 = 90;
 const LARGE_FILE_COUNT: usize = 3_145;
 const LARGE_STACK_COUNT: usize = 300;
-const CACHE_TEST_EXPLANATION_BYTES: usize = 512;
+const CACHE_TEST_PAGE_BYTES: usize = MAX_REVIEW_ANALYSIS_CHUNK_BYTES - 1;
+const CACHE_TEST_PAGE_COUNT: i32 = 2;
+const CACHE_LRU_PAGE_COUNT: i32 = 3;
+const CACHE_LRU_PAGE_BYTES: usize = MAX_REVIEW_ANALYSIS_CHUNK_BYTES / 3;
 
 #[derive(Debug, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = store::sql_schema::review_analysis)]
@@ -93,7 +97,7 @@ struct PersistedPublicationState {
     projection_generation: i64,
 }
 
-fn scope() -> ReviewAnalysisScope {
+pub(super) fn scope() -> ReviewAnalysisScope {
     ReviewAnalysisScope {
         provider_kind: ProviderKind::GitHub,
         provider_account_id: crate::sql_support::seeded_id("c3").as_str().to_string(),
@@ -104,7 +108,7 @@ fn scope() -> ReviewAnalysisScope {
     }
 }
 
-fn inventory() -> ReviewAnalysisInventory {
+pub(super) fn inventory() -> ReviewAnalysisInventory {
     ReviewAnalysisInventory {
         scope: scope(),
         completeness: ReviewInventoryCompleteness::Complete,
@@ -123,7 +127,7 @@ fn ranking(order_rank: u32) -> ReviewNodeRanking {
     ReviewNodeRanking::unmeasured(order_rank, &ReviewOrderRuleTable::default())
 }
 
-fn analysis() -> ReviewAnalysis {
+pub(super) fn analysis() -> ReviewAnalysis {
     ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
         order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
@@ -440,14 +444,35 @@ async fn failed_file_page_decode_does_not_poison_cache() {
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 2);
 }
 
+fn pad_review_page(connection: &mut SqliteConnection, ordinal: i32, target_bytes: usize) {
+    use store::sql_schema::review_analysis_chunk;
+
+    let mut payload: Vec<u8> = review_analysis_chunk::table
+        .filter(review_analysis_chunk::ordinal.eq(ordinal))
+        .select(review_analysis_chunk::payload)
+        .first(connection)
+        .expect("stored page");
+    assert!(payload.len() < target_bytes);
+    payload.resize(target_bytes, b' ');
+    let updated = diesel::update(
+        review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.eq(ordinal)),
+    )
+    .set((
+        review_analysis_chunk::payload.eq(payload),
+        review_analysis_chunk::payload_bytes
+            .eq(i32::try_from(target_bytes).expect("page byte count")),
+    ))
+    .execute(connection)
+    .expect("pad stored page");
+    assert_eq!(updated, 1);
+}
+
 #[tokio::test]
-async fn decoded_page_cache_stays_within_its_byte_budget() {
-    let (mut analysis, inventory) = large_analysis_and_inventory();
+async fn near_maximum_decoded_page_is_reused_and_byte_budget_evicts() {
+    let (analysis, inventory) = large_analysis_and_inventory();
     assert_eq!(analysis.stacks.len(), LARGE_STACK_COUNT);
-    for file in &mut analysis.files {
-        file.explanation = "x".repeat(CACHE_TEST_EXPLANATION_BYTES);
-    }
     let first_file_id = analysis.stacks[0].file_ids[0].clone();
+    let second_file_id = analysis.stacks[1].file_ids[0].clone();
     let directory = scratch();
     let mut connection = open_in(directory.path());
     seed_chain(&mut connection, &seeded_oid("b2"));
@@ -455,29 +480,99 @@ async fn decoded_page_cache_stays_within_its_byte_budget() {
         .expect("comparison saved");
     save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
         .expect("analysis saved");
-    let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
-    for stack in &analysis.stacks {
-        let file_id = stack.file_ids.first().expect("stack file exists").clone();
-        assert!(store
-            .get_review_analysis_file(scope(), file_id)
-            .await
-            .expect("file lookup")
-            .is_some());
-        assert!(
-            store.review_analysis_page_cache_bytes().expect("cache bytes")
-                <= store.review_analysis_page_cache_budget_bytes()
-        );
+    for ordinal in 0..CACHE_TEST_PAGE_COUNT {
+        pad_review_page(&mut connection, ordinal, CACHE_TEST_PAGE_BYTES);
     }
-    let before_revisit = store.review_analysis_page_decode_count().expect("decode count");
-    assert_eq!(before_revisit, LARGE_STACK_COUNT);
+    let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
+    assert!(store
+        .get_review_analysis_file(scope(), first_file_id.clone())
+        .await
+        .expect("first file lookup")
+        .is_some());
+    assert!(store
+        .get_review_analysis_file(scope(), first_file_id.clone())
+        .await
+        .expect("repeated file lookup")
+        .is_some());
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 1);
+    assert!(store.review_analysis_page_cache_bytes().expect("cache bytes") > 0);
+    assert!(store
+        .get_review_analysis_file(scope(), second_file_id)
+        .await
+        .expect("second file lookup")
+        .is_some());
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 2);
+    assert!(
+        store.review_analysis_page_cache_bytes().expect("cache bytes")
+            <= store.review_analysis_page_cache_budget_bytes()
+    );
     assert!(store
         .get_review_analysis_file(scope(), first_file_id)
         .await
-        .expect("revisited file")
+        .expect("evicted file lookup")
         .is_some());
-    assert_eq!(
-        store.review_analysis_page_decode_count().expect("decode count"),
-        before_revisit + 1
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 3);
+    assert!(
+        store.review_analysis_page_cache_bytes().expect("cache bytes")
+            <= store.review_analysis_page_cache_budget_bytes()
+    );
+}
+
+#[tokio::test]
+async fn decoded_page_cache_evicts_least_recently_used_page() {
+    let (analysis, inventory) = large_analysis_and_inventory();
+    let file_ids: Vec<_> = analysis
+        .stacks
+        .iter()
+        .take(usize::try_from(CACHE_LRU_PAGE_COUNT).expect("page count"))
+        .map(|stack| stack.file_ids[0].clone())
+        .collect();
+    assert_eq!(file_ids.len(), usize::try_from(CACHE_LRU_PAGE_COUNT).expect("page count"));
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
+        .expect("analysis saved");
+    for ordinal in 0..CACHE_LRU_PAGE_COUNT {
+        pad_review_page(&mut connection, ordinal, CACHE_LRU_PAGE_BYTES);
+    }
+    let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
+    for file_id in &file_ids[..2] {
+        assert!(store
+            .get_review_analysis_file(scope(), file_id.clone())
+            .await
+            .expect("initial file lookup")
+            .is_some());
+    }
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 2);
+    assert!(store
+        .get_review_analysis_file(scope(), file_ids[0].clone())
+        .await
+        .expect("refresh first page")
+        .is_some());
+    assert!(store
+        .get_review_analysis_file(scope(), file_ids[2].clone())
+        .await
+        .expect("third page lookup")
+        .is_some());
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 3);
+    assert!(store
+        .get_review_analysis_file(scope(), file_ids[0].clone())
+        .await
+        .expect("recent page lookup")
+        .is_some());
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 3);
+    assert!(store
+        .get_review_analysis_file(scope(), file_ids[1].clone())
+        .await
+        .expect("evicted page lookup")
+        .is_some());
+    assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 4);
+    assert!(
+        store.review_analysis_page_cache_bytes().expect("cache bytes")
+            <= store.review_analysis_page_cache_budget_bytes()
     );
 }
 
@@ -674,7 +769,7 @@ fn mutated_order_rule_table() -> ReviewOrderRuleTable {
     }
 }
 
-fn capture(target_ref: &str) -> ReviewComparisonCapture {
+pub(super) fn capture(target_ref: &str) -> ReviewComparisonCapture {
     capture_for(&scope(), target_ref, BASE_TIMESTAMP)
 }
 

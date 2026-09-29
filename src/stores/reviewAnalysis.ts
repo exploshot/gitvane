@@ -47,6 +47,7 @@ import type {
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
 export const REVIEW_PAGE_PIN_LIMIT = 1
+export const REVIEW_RECORD_LIMIT = 8
 
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
 export type ReviewPageRecovery = 'retry' | 'reanalyze'
@@ -98,6 +99,7 @@ interface ReviewAnalysisState {
   fileDiffSequence: number
   records: Record<string, ReviewAnalysisRecord>
   activeKey: string | null
+  activeReview: WorkspaceReview | null
   activeScopeKey: string | null
   transient: ReviewAnalysisRecord
   requestGeneration: number
@@ -174,6 +176,10 @@ function failTarget(record: ReviewAnalysisRecord, reason: unknown): void {
 
 function reviewKey(review: WorkspaceReview, headOid: string | null): string {
   return JSON.stringify([review.connectionId, review.remoteId, review.number, headOid])
+}
+
+function sameReview(left: WorkspaceReview, right: WorkspaceReview): boolean {
+  return left.connectionId === right.connectionId && left.remoteId === right.remoteId && left.number === right.number
 }
 
 export function reviewAnalysisScopeKey(scope: ReviewAnalysisScope): string {
@@ -294,6 +300,7 @@ function needsFileDiff(state: ReviewFileDiffState | undefined): boolean {
 const densityWrites = new WeakMap<object, Promise<void>>()
 const expansionWrites = new WeakMap<object, Promise<void>>()
 interface ReviewDiffRequest {
+  scopeKey: string
   state: ReviewFileDiffState
   promise: Promise<ReviewFileDiffState>
 }
@@ -301,7 +308,7 @@ interface ReviewDiffRequest {
 const fileDiffQueues = new WeakMap<object, Promise<ReviewFileDiffState>>()
 const prefetchWorkers = new WeakMap<object, Promise<void>>()
 const diffRequests = new WeakMap<object, Map<string, ReviewDiffRequest>>()
-const pageGenerationReloads = new WeakMap<object, Set<string>>()
+const pageGenerationReloads = new WeakMap<object, string>()
 
 export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   state: (): ReviewAnalysisState => ({
@@ -310,6 +317,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     fileDiffSequence: 0,
     records: {},
     activeKey: null,
+    activeReview: null,
     activeScopeKey: null,
     transient: emptyRecord(),
     requestGeneration: 0,
@@ -377,7 +385,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       const previous = fileDiffQueues.get(toRaw(this))
       const promise = previous === undefined ? fetch() : previous.then(fetch, fetch)
-      const entry = { state, promise }
+      const entry = { scopeKey, state, promise }
       requests.set(key, entry)
       fileDiffQueues.set(toRaw(this), promise)
       try {
@@ -421,6 +429,54 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     isCurrent(key: string, generation: number): boolean {
       return this.activeKey === key && this.requestGeneration === generation
     },
+    evictRecord(key: string): void {
+      const record = this.records[key]
+      if (record === undefined) return
+      if (this.activeScopeKey === key) {
+        this.clearSelectedDiff()
+        this.invalidateFileDiffRequests()
+        this.activeScopeKey = null
+        this.activeKey = null
+        this.activeReview = null
+        this.requestGeneration += 1
+        this.transient = emptyRecord()
+      } else {
+        const pending = diffRequests.get(toRaw(this))
+        if (pending !== undefined) {
+          for (const [requestKey, request] of pending) {
+            if (request.scopeKey === key) {
+              request.state.loading = false
+              pending.delete(requestKey)
+            }
+          }
+        }
+      }
+      record.analysis = null
+      record.manifest = null
+      record.review = null
+      record.pages = {}
+      record.fileDiffs = {}
+      record.pageErrors = {}
+      record.pageRecoveries = {}
+      record.pageLoading = {}
+      record.pinnedOrdinals = []
+      pageGenerationReloads.delete(record)
+      delete this.records[key]
+    },
+    closeReview(review: WorkspaceReview): void {
+      for (const [key, record] of Object.entries(this.records)) {
+        if (record.review !== null && sameReview(record.review, review)) this.evictRecord(key)
+      }
+      if (this.activeReview !== null && sameReview(this.activeReview, review)) {
+        this.activeKey = null
+        this.activeReview = null
+        this.activeScopeKey = null
+        this.requestGeneration += 1
+        this.transient = emptyRecord()
+        this.clearSelectedDiff()
+        this.invalidateFileDiffRequests()
+      }
+    },
     updateProgress(key: string, generation: number, progress: ReviewRepositoryProgress): void {
       if (!this.isCurrent(key, generation) || !this.active.loading && !this.active.analyzing) return
       if (progress.phase === 'complete') return
@@ -433,7 +489,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.invalidateFileDiffRequests()
       }
       this.activeScopeKey = key
-      return this.records[key] ??= emptyRecord()
+      const record = this.records[key] ?? emptyRecord()
+      delete this.records[key]
+      this.records[key] = record
+      while (Object.keys(this.records).length > REVIEW_RECORD_LIMIT) {
+        const oldest = Object.keys(this.records).find(candidate => candidate !== key)
+        if (oldest === undefined) throw new Error('Review record limit has no eviction candidate')
+        this.evictRecord(oldest)
+      }
+      return record
     },
     async requestPage(ordinal: number, retry = false): Promise<void> {
       const record = this.active
@@ -451,15 +515,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         const progress = new Channel<ReviewRepositoryProgress>()
         progress.onmessage = () => {}
         const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
-        if (this.activeScopeKey !== scopeKey || record.manifest !== manifest) return
+        if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
         if (page !== null && page.generation !== manifest.generation) {
-          const reloaded = pageGenerationReloads.get(record) ?? new Set<string>()
-          if (reloaded.has(manifest.generation)) {
+          if (pageGenerationReloads.get(record) === manifest.generation) {
             throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
           }
-          reloaded.add(manifest.generation)
-          pageGenerationReloads.set(record, reloaded)
-          await this.load(review, manifest.scope.headOid)
+          pageGenerationReloads.set(record, manifest.generation)
+          await this.load(review, manifest.scope.headOid, true)
           return
         }
         if (page === null || !validPage(manifest, ordinal, page)) {
@@ -469,12 +531,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
       } catch (reason: unknown) {
-        if (this.activeScopeKey === scopeKey && record.manifest === manifest) {
+        if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record && record.manifest === manifest) {
           record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
           record.pageRecoveries[ordinal] = pageRecovery(reason)
         }
       } finally {
-        if (record.manifest === manifest) record.pageLoading[ordinal] = false
+        if (this.records[scopeKey] === record && record.manifest === manifest) record.pageLoading[ordinal] = false
       }
     },
     evictPages(record: ReviewAnalysisRecord): void {
@@ -526,11 +588,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) record.preferencesLoading = false
       }
     },
-    async load(review: WorkspaceReview, headOid: string | null): Promise<void> {
+    async load(review: WorkspaceReview, headOid: string | null, reload = false): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
+      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading && !reload)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
+      this.activeReview = review
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
       this.activeScopeKey = null
@@ -580,6 +643,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
+      this.activeReview = review
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
       this.activeScopeKey = null

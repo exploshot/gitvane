@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { useProvidersStore } from '@/stores/providers'
+import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { commands } from '@/types/generated/bindings'
 import type { ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -36,7 +37,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         generation: ++this.sequence, pages: 0, drafts: {}, receipt: null, section: 'files', selectedPath: null,
         filesPageError: null, filesAutoPaging: false }
     },
-    close(id: string): void { delete this.records[id] },
+    close(id: string): void {
+      const record = this.records[id]
+      if (record === undefined) return
+      useReviewAnalysisStore().closeReview(record.context)
+      delete this.records[id]
+    },
     async sync(id: string): Promise<boolean> {
       const record = this.records[id]
       if (!record || record.busy || record.submitting) return false

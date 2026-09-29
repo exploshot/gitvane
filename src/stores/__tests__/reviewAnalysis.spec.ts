@@ -13,9 +13,10 @@ import {
   REVIEW_CAPTURE_SYNC_REFUSALS,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
-import { REVIEW_PAGE_PIN_LIMIT, reviewAnalysisMessage, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
+import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
 import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -448,6 +449,78 @@ function visibleDiffAnalysis(): ReviewAnalysis {
   }))
   return plan
 }
+
+it('bounds resident scopes and releases a closed review tab', async () => {
+  const scopeCount = REVIEW_RECORD_LIMIT + 2
+  const reviews = Array.from({ length: scopeCount }, (_, index) => ({ ...review, number: index + 1 }))
+  mockCommands.fixtureAnalysis.mockImplementation(async (context: WorkspaceReview) => {
+    const plan = visibleDiffAnalysis()
+    plan.scope.pullRequestId = String(context.number)
+    return ok(plan)
+  })
+  const store = useReviewAnalysisStore()
+  for (const context of reviews.slice(0, REVIEW_RECORD_LIMIT)) await store.load(context, headOid)
+  expect(Object.keys(store.records)).toHaveLength(REVIEW_RECORD_LIMIT)
+  const firstKey = reviewAnalysisScopeKey({ ...analysis().scope, pullRequestId: String(reviews[0]!.number) })
+  const secondKey = reviewAnalysisScopeKey({ ...analysis().scope, pullRequestId: String(reviews[1]!.number) })
+  await store.load(reviews[0]!, headOid)
+  await store.load(reviews[REVIEW_RECORD_LIMIT]!, headOid)
+  expect(Object.keys(store.records)).toHaveLength(REVIEW_RECORD_LIMIT)
+  expect(store.records[firstKey]).toBeDefined()
+  expect(store.records[secondKey]).toBeUndefined()
+  await store.load(reviews[scopeCount - 1]!, headOid)
+  expect(Object.keys(store.records)).toHaveLength(REVIEW_RECORD_LIMIT)
+  const activeKey = store.activeScopeKey
+  expect(activeKey).not.toBeNull()
+  if (activeKey === null) throw new Error('Active review scope is missing')
+  const resident = store.records[activeKey]
+  expect(resident?.pages[0]).toBeDefined()
+  await store.ensureFileDiff('a')
+  expect(resident?.fileDiffs.a).toBeDefined()
+  const tabs = useReviewTabsStore()
+  const tabId = 'bounded-review-tab'
+  tabs.register(tabId, reviews[scopeCount - 1]!)
+  tabs.close(tabId)
+  expect(store.records[activeKey]).toBeUndefined()
+  expect(resident?.manifest).toBeNull()
+  expect(resident?.pages).toEqual({})
+  expect(resident?.fileDiffs).toEqual({})
+  expect(Object.keys(store.records).length).toBeLessThanOrEqual(REVIEW_RECORD_LIMIT)
+})
+
+it('ignores a late page response after its scope is evicted', async () => {
+  const scopeCount = REVIEW_RECORD_LIMIT + 1
+  const reviews = Array.from({ length: scopeCount }, (_, index) => ({ ...review, number: index + 1 }))
+  mockCommands.fixtureAnalysis.mockImplementation(async (context: WorkspaceReview) => {
+    const plan = visibleDiffAnalysis()
+    plan.scope.pullRequestId = String(context.number)
+    return ok(plan)
+  })
+  let finishPage!: (value: unknown) => void
+  mockCommands.getReviewAnalysisPage.mockImplementationOnce(() => new Promise(resolve => { finishPage = resolve }))
+  const store = useReviewAnalysisStore()
+  const firstLoad = store.load(reviews[0]!, headOid)
+  await vi.waitFor(() => expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1))
+  const stalePage = pages[0]
+  expect(stalePage).toBeDefined()
+  if (stalePage === undefined) throw new Error('Page fixture is missing')
+  const firstKey = reviewAnalysisScopeKey({ ...analysis().scope, pullRequestId: String(reviews[0]!.number) })
+  const firstRecord = store.records[firstKey]
+  expect(firstRecord).toBeDefined()
+  for (const context of reviews.slice(1)) await store.load(context, headOid)
+  expect(Object.keys(store.records)).toHaveLength(REVIEW_RECORD_LIMIT)
+  expect(store.records[firstKey]).toBeUndefined()
+  await store.load(reviews[0]!, headOid)
+  const replacement = store.records[firstKey]
+  const replacementPage = replacement?.pages[0]
+  expect(replacement).toBeDefined()
+  expect(replacementPage).toBeDefined()
+  finishPage(ok(stalePage))
+  await firstLoad
+  expect(firstRecord?.pages).toEqual({})
+  expect(store.records[firstKey]).toBe(replacement)
+  expect(store.records[firstKey]?.pages[0]).toBe(replacementPage)
+})
 
 it('keeps a bounded page window across a 3,145-file, 300-stack review and retries one failed page', async () => {
   const fileCount = 3_145

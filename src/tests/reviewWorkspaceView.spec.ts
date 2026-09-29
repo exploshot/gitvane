@@ -184,6 +184,41 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('refetches a mismatched page while the first preference read is pending', async () => {
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+    let finishRead!: (value: { status: 'ok'; data: '1x' }) => void
+    commands.getReviewDensity.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
+    const id = openReviewWorkspace()
+    const store = useReviewAnalysisStore()
+    const context = useReviewTabsStore().records[id].context
+    const initialLoad = store.load(context, HEAD)
+    await vi.waitFor(() => expect(store.active.preferencesLoading).toBe(true))
+    await vi.waitFor(() => expect(store.active.pages[0]).toBeDefined())
+    const original = store.active.manifest
+    const page = store.active.pages[0]
+    expect(original).not.toBeNull()
+    expect(page).toBeDefined()
+    if (original === null || page === undefined) throw new Error('Initial analysis fixture is missing')
+    const replacementGeneration = 'replacement-generation'
+    const replacement = { ...original, generation: replacementGeneration }
+    const replacementPage = { ...page, generation: replacementGeneration }
+    store.active.pages = {}
+    store.active.analysis = null
+    commands.getReviewAnalysisManifest.mockResolvedValueOnce({ status: 'ok', data: replacement })
+    commands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'ok', data: replacementPage })
+      .mockResolvedValueOnce({ status: 'ok', data: replacementPage })
+    const manifestReads = commands.getReviewAnalysisManifest.mock.calls.length
+    await store.requestPage(0, true)
+    expect(commands.getReviewAnalysisManifest).toHaveBeenCalledTimes(manifestReads + 1)
+    expect(store.active.manifest?.generation).toBe(replacementGeneration)
+    expect(store.active.pages[0]?.generation).toBe(replacementGeneration)
+    expect(store.active.pageErrors[0]).toBeUndefined()
+    expect(store.active.preferencesLoading).toBe(false)
+    finishRead({ status: 'ok', data: '1x' })
+    await initialLoad
+    expect(store.active.pages[0]?.generation).toBe(replacementGeneration)
+  })
+
   it('reloads the manifest and discards a page from an older analysis generation', async () => {
     const plan = analysis()
     fixtureAnalysis.mockResolvedValue({ status: 'ok', data: plan })

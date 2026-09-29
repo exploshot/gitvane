@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use git_engine::{
     exact_tree_to_tree_review_evidence, ReviewDiffFileEvidence, ReviewDiffHunkEvidence,
@@ -21,7 +21,7 @@ const LOCAL_DIFF_PHASE: &str = "reconcile-local-diff";
 const CORROBORATION_PHASE: &str = "reconcile-corroboration";
 const PATCH_HEADER_PREFIX: &[u8] = b"@@ ";
 const PATCH_NO_NEWLINE_MARKER: &[u8] = b"\\ No newline at end of file";
-const DIGEST_DOMAIN: &[u8] = b"ngg-review-reconciliation-v1";
+const DIGEST_DOMAIN: &[u8] = b"ngg-review-reconciliation-v2";
 const MAX_REVIEW_COLLECTOR_ID_BYTES: usize = MAX_REVIEW_ID_BYTES + MAX_REVIEW_PATH_BYTES + 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +82,8 @@ pub struct ProviderReviewCapture {
 pub struct ReviewReconciliationProof {
     pub candidate_base_oid: String,
     pub head_oid: String,
+    pub inventory_source: ReviewInventorySource,
+    pub discrepancy: ReviewInventoryDiscrepancy,
     pub file_count: usize,
     pub complete_patch_file_count: usize,
     pub unavailable_patch_file_count: usize,
@@ -89,6 +91,23 @@ pub struct ReviewReconciliationProof {
     pub divergent_file_count: usize,
     pub provider_only_file_count: usize,
     pub digest: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewInventorySource {
+    Provider,
+    Local,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewInventoryDiscrepancy {
+    pub provider_complete_inventory: bool,
+    pub provider_terminal_page_observed: bool,
+    pub provider_expected_file_count: usize,
+    pub provider_observed_file_count: usize,
+    pub local_only_file_count: usize,
+    pub provider_only_file_count: usize,
+    pub divergent_file_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -822,7 +841,11 @@ pub fn reconcile_review_capture(
     validate_capture(&capture)?;
     checked_capture_bytes(&capture)?;
     let mut provider_by_path = BTreeMap::new();
+    let mut collector_ids = BTreeSet::new();
     for file in &capture.files {
+        if !collector_ids.insert(file.collector_id.as_str()) {
+            return Err(invalid("provider review inventory repeats a collector id"));
+        }
         if provider_by_path.insert(file.path.as_str(), file).is_some() {
             return Err(invalid("provider review inventory repeats a path"));
         }
@@ -863,6 +886,7 @@ pub fn reconcile_review_capture(
     let mut unavailable_patch_file_count = 0usize;
     let mut corroborated_file_count = 0usize;
     let mut divergent_file_count = 0usize;
+    let mut local_only_file_count = 0usize;
     let mut provider_only_file_count = 0usize;
     for (index, (path, local)) in local_by_path.iter().enumerate() {
         let line_coverage = local_line_coverage(local);
@@ -888,7 +912,12 @@ pub fn reconcile_review_capture(
             ProviderCorroboration::Divergent => {
                 divergent_file_count = checked_increment(divergent_file_count, "divergent file")?;
             }
-            ProviderCorroboration::Absent => {}
+            ProviderCorroboration::Absent => {
+                if !provider_by_path.contains_key(path.as_str()) {
+                    local_only_file_count =
+                        checked_increment(local_only_file_count, "local-only file")?;
+                }
+            }
         }
         let file = ReviewInventoryFile {
             id: inventory_id(index)?,
@@ -903,11 +932,49 @@ pub fn reconcile_review_capture(
         if !local_by_path.contains_key(*path) {
             provider_only_file_count =
                 checked_increment(provider_only_file_count, "provider-only file")?;
+            digest.text(path)?;
         }
     }
     digest_count(&mut digest, corroborated_file_count, "digest corroborated")?;
     digest_count(&mut digest, divergent_file_count, "digest divergent")?;
     digest_count(&mut digest, provider_only_file_count, "digest provider-only")?;
+    let discrepancy = ReviewInventoryDiscrepancy {
+        provider_complete_inventory: capture.complete_inventory,
+        provider_terminal_page_observed: capture.terminal_page_observed,
+        provider_expected_file_count: capture.expected_file_count,
+        provider_observed_file_count: capture.observed_file_count,
+        local_only_file_count,
+        provider_only_file_count,
+        divergent_file_count,
+    };
+    let inventory_source = if capture.complete_inventory
+        && capture.terminal_page_observed
+        && capture.expected_file_count == capture.observed_file_count
+        && local_only_file_count == 0
+        && provider_only_file_count == 0
+        && divergent_file_count == 0
+    {
+        ReviewInventorySource::Provider
+    } else {
+        ReviewInventorySource::Local
+    };
+    digest.text(match inventory_source {
+        ReviewInventorySource::Provider => "provider",
+        ReviewInventorySource::Local => "local",
+    })?;
+    digest.bytes(&[u8::from(discrepancy.provider_complete_inventory)])?;
+    digest.bytes(&[u8::from(discrepancy.provider_terminal_page_observed)])?;
+    digest_count(
+        &mut digest,
+        discrepancy.provider_expected_file_count,
+        "digest provider expected",
+    )?;
+    digest_count(
+        &mut digest,
+        discrepancy.provider_observed_file_count,
+        "digest provider observed",
+    )?;
+    digest_count(&mut digest, local_only_file_count, "digest local-only")?;
     corroboration_phase.finish(CORROBORATION_PHASE, inventory_files.len());
 
     let file_count = inventory_files.len();
@@ -920,6 +987,8 @@ pub fn reconcile_review_capture(
         proof: ReviewReconciliationProof {
             candidate_base_oid: scope.base_oid,
             head_oid: scope.head_oid,
+            inventory_source,
+            discrepancy,
             file_count,
             complete_patch_file_count,
             unavailable_patch_file_count,

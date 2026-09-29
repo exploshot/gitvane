@@ -12,7 +12,8 @@ mod tokens;
 pub use reconciliation::{
     reconcile_review_capture, ProviderPatchCoverage, ProviderReviewCandidateSource,
     ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
-    ReconciledReviewCapture, ReviewReconciliationProof,
+    ReconciledReviewCapture, ReviewInventoryDiscrepancy, ReviewInventorySource,
+    ReviewReconciliationProof,
 };
 
 use git_engine::{
@@ -811,6 +812,7 @@ pub struct ReviewAnalysisPhaseDurations {
     pub file_build: Duration,
     pub relation_graph: Duration,
     pub stack_grouping: Duration,
+    pub stack_cohesion_relation_visits: usize,
     pub node_ordering: Duration,
     pub validation: Duration,
 }
@@ -883,7 +885,7 @@ pub fn analyze_pull_request_with_rules_and_phase_durations(
     let graph = graph::build(&facts, rule_table)?;
     let relation_graph_duration = graph_phase.finish(RELATION_GRAPH_PHASE, graph.nodes.len());
     let grouping_phase = PhaseTimer::start();
-    let groups = stacks::group(&graph, rule_table)?;
+    let (groups, stack_cohesion_relation_visits) = stacks::group(&graph, rule_table)?;
     let stack_grouping_duration = grouping_phase.finish(STACK_GROUPING_PHASE, groups.len());
     let ordering_phase = PhaseTimer::start();
     let scored = score_all(&graph, rule_table)?;
@@ -933,6 +935,7 @@ pub fn analyze_pull_request_with_rules_and_phase_durations(
         file_build: file_build_duration,
         relation_graph: relation_graph_duration,
         stack_grouping: stack_grouping_duration,
+        stack_cohesion_relation_visits,
         node_ordering: node_ordering_duration,
         validation: validation_duration,
     };

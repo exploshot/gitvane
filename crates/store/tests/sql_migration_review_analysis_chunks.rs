@@ -2,6 +2,7 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Integer, Text};
 use diesel_migrations::MigrationHarness;
+use serde_json::{json, Value};
 use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
 use store::{get_review_analysis_file, replace_current_review_comparison, MIGRATIONS};
 
@@ -272,4 +273,109 @@ fn file_index_migration_removes_unindexable_analysis_and_cascades_chunks() {
         assert_eq!(count(&mut connection, "review_analysis_chunk"), 0);
         assert_eq!(count(&mut connection, "review_analysis_file_index"), 0);
     }
+}
+
+#[test]
+fn file_index_migration_discards_invalid_json_shapes_without_losing_valid_analysis() {
+    let (manifest, _) =
+        analysis().manifest_and_pages(&inventory(), "test-generation").expect("valid pages");
+    let valid_page = page_payload();
+    let file_id = analysis().files[0].id.clone();
+    let invalid_cases = [
+        ("scalar fileIds", json!("bad"), false),
+        ("object fileIds", json!({"0": file_id.clone()}), false),
+        ("scalar chunk files", Value::Null, true),
+        ("non-integer ordinal key", json!({"not-an-ordinal": file_id}), false),
+    ];
+    assert_eq!(invalid_cases.len(), 4);
+    for (name, file_ids, invalid_chunk_files) in invalid_cases {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
+        assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
+        seed_chain(&mut connection, &seeded_oid("b2"));
+        preindex_analysis(&mut connection, &valid_page);
+        let valid_id = seeded_id("f6");
+        let invalid_id = seeded_id("f7");
+        let mut invalid_manifest = serde_json::to_value(&manifest).expect("manifest value");
+        if !invalid_chunk_files {
+            invalid_manifest["fileIds"] = file_ids;
+        }
+        let invalid_manifest = serde_json::to_vec(&invalid_manifest).expect("invalid manifest");
+        let mut invalid_page: Value = serde_json::from_slice(&valid_page).expect("page value");
+        if invalid_chunk_files {
+            invalid_page["files"] = json!("bad");
+        }
+        let invalid_page = serde_json::to_vec(&invalid_page).expect("invalid page");
+        diesel::sql_query(
+            "INSERT INTO review_analysis (id, provider_account_id, provider_repository_id, \
+             pull_request_id, effective_base_oid, head_oid, schema_version, is_valid, payload, \
+             payload_bytes, reconciliation_digest, candidate_metadata, saved_at, invalidated_at) \
+             SELECT ?1, provider_account_id, provider_repository_id, pull_request_id, ?2, \
+             head_oid, schema_version, is_valid, ?3, ?4, reconciliation_digest, \
+             candidate_metadata, saved_at, invalidated_at FROM review_analysis WHERE id = ?5",
+        )
+        .bind::<Text, _>(invalid_id.as_str())
+        .bind::<Text, _>(seeded_oid("a2"))
+        .bind::<Binary, _>(invalid_manifest.clone())
+        .bind::<Integer, _>(i32::try_from(invalid_manifest.len()).expect("manifest length"))
+        .bind::<Text, _>(valid_id.as_str())
+        .execute(&mut connection)
+        .expect("invalid manifest fixture");
+        diesel::sql_query(
+            "INSERT INTO review_analysis_chunk \
+             (review_analysis_id, ordinal, stack_id, payload, payload_bytes) \
+             SELECT ?1, ordinal, stack_id, ?2, ?3 FROM review_analysis_chunk \
+             WHERE review_analysis_id = ?4",
+        )
+        .bind::<Text, _>(invalid_id.as_str())
+        .bind::<Binary, _>(invalid_page.clone())
+        .bind::<Integer, _>(i32::try_from(invalid_page.len()).expect("page length"))
+        .bind::<Text, _>(valid_id.as_str())
+        .execute(&mut connection)
+        .expect("invalid page fixture");
+        assert_eq!(count(&mut connection, "review_analysis"), 2, "{name}");
+        assert_eq!(count(&mut connection, "review_analysis_chunk"), 2, "{name}");
+        let applied = connection.run_next_migration(MIGRATIONS).expect("apply file index");
+        assert_eq!(applied.to_string(), FILE_INDEX_MIGRATION_VERSION);
+        assert_eq!(count(&mut connection, "review_analysis"), 1, "{name}");
+        assert_eq!(count(&mut connection, "review_analysis_chunk"), 1, "{name}");
+        assert_eq!(count(&mut connection, "review_analysis_file_index"), 1, "{name}");
+        let surviving_id: String = diesel::sql_query("SELECT id FROM review_analysis")
+            .get_result::<IdRow>(&mut connection)
+            .expect("surviving analysis")
+            .id;
+        assert_eq!(surviving_id, valid_id.as_str(), "{name}");
+    }
+}
+
+#[derive(diesel::QueryableByName)]
+struct IdRow {
+    #[diesel(sql_type = Text)]
+    id: String,
+}
+
+#[test]
+fn indexed_file_lookup_projects_generation_without_manifest_payload() {
+    let source = include_str!("../src/sql/repositories/review_analysis.rs");
+    let lookup = source
+        .split_once("fn get_review_analysis_file_cached(")
+        .expect("file lookup")
+        .1
+        .split_once("pub(crate) fn fetch_review_analysis_payload(")
+        .expect("file lookup boundary")
+        .0;
+    assert!(lookup.contains("fetch_review_analysis_file_header(connection, scope)"));
+    assert!(!lookup.contains("fetch_review_analysis_row("));
+    assert!(!lookup.contains("serde_json::"));
+    assert!(!lookup.contains("row.payload"));
+    let header = source
+        .split_once("struct DbReviewAnalysisFileHeader {")
+        .expect("file header")
+        .1
+        .split_once("struct DbNewReviewAnalysis")
+        .expect("file header boundary")
+        .0;
+    assert!(header.contains("generation: String"));
+    assert!(!header.contains("payload: Vec<u8>"));
 }

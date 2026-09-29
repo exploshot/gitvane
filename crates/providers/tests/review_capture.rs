@@ -16,6 +16,7 @@ use providers::review_capture::{
     GITHUB_REVIEW_FILES_PAGE_CEILING, MAX_REVIEW_CAPTURE_INVENTORY_BYTES,
 };
 use providers::transport::origin::InstanceOrigin;
+use providers::transport::pagination::DEFAULT_PAGE_SIZE;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
 };
@@ -92,7 +93,7 @@ fn github_file_pages(files: &[Value], page_size: usize) -> Vec<TransportResult> 
         .map(|(index, chunk)| {
             let next = (index + 1 < page_count).then(|| {
                 format!(
-                    "https://api.github.com:443/repositories/42/pulls/7/files?per_page=100&page={}",
+                    "https://api.github.com:443/repositories/42/pulls/7/files?per_page={DEFAULT_PAGE_SIZE}&page={}",
                     index + 2
                 )
             });
@@ -275,7 +276,7 @@ async fn github_refuses_a_collected_inventory_at_the_3000_file_endpoint_ceiling(
         response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)),
         response(compare()),
     ];
-    replies.extend(github_file_pages(&fixture, 1_000));
+    replies.extend(github_file_pages(&fixture, DEFAULT_PAGE_SIZE as usize));
     replies.push(response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -289,6 +290,12 @@ async fn github_refuses_a_collected_inventory_at_the_3000_file_endpoint_ceiling(
     );
     assert_eq!(capture.before, capture.after);
     assert_eq!(capture.files.len(), GITHUB_REVIEW_FILES_PAGE_CEILING);
+    let file_requests = transport
+        .request_paths()
+        .into_iter()
+        .filter(|path| path.ends_with("/pulls/7/files"))
+        .count();
+    assert_eq!(file_requests, fixture.len().div_ceil(DEFAULT_PAGE_SIZE as usize));
     transport.assert_consumed();
 }
 

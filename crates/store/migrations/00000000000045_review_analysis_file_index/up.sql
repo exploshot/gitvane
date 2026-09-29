@@ -5,12 +5,25 @@ CREATE TABLE review_analysis_file_index (
     PRIMARY KEY (review_analysis_id, file_id)
 ) STRICT;
 
+ALTER TABLE review_analysis ADD COLUMN generation TEXT NOT NULL DEFAULT '';
+
 DELETE FROM review_analysis AS analysis
 WHERE NOT json_valid(CAST(analysis.payload AS TEXT))
    OR EXISTS (
        SELECT 1 FROM review_analysis_chunk AS chunk
        WHERE chunk.review_analysis_id = analysis.id
          AND NOT json_valid(CAST(chunk.payload AS TEXT))
+   );
+
+DELETE FROM review_analysis AS analysis
+WHERE json_type(CAST(analysis.payload AS TEXT), '$.fileIds') IS NOT 'array'
+   OR json_type(CAST(analysis.payload AS TEXT), '$.stackIds') IS NOT 'array'
+   OR json_type(CAST(analysis.payload AS TEXT), '$.generation') IS NOT 'text'
+   OR EXISTS (
+       SELECT 1 FROM review_analysis_chunk AS chunk
+       WHERE chunk.review_analysis_id = analysis.id
+         AND (json_type(CAST(chunk.payload AS TEXT), '$.files') IS NOT 'array'
+           OR json_type(CAST(chunk.payload AS TEXT), '$.stack.fileIds') IS NOT 'array')
    );
 
 CREATE TEMP TABLE review_analysis_file_index_backfill (
@@ -88,10 +101,7 @@ CREATE INDEX review_analysis_stack_file_index_file
 ON review_analysis_stack_file_index (review_analysis_id, ordinal, file_id);
 
 DELETE FROM review_analysis AS analysis
-WHERE json_type(CAST(analysis.payload AS TEXT), '$.fileIds') IS NOT 'array'
-   OR json_type(CAST(analysis.payload AS TEXT), '$.stackIds') IS NOT 'array'
-   OR json_type(CAST(analysis.payload AS TEXT), '$.generation') IS NOT 'text'
-   OR json_array_length(CAST(analysis.payload AS TEXT), '$.stackIds') = 0
+WHERE json_array_length(CAST(analysis.payload AS TEXT), '$.stackIds') = 0
    OR (SELECT COUNT(*) FROM review_analysis_chunk AS chunk
        WHERE chunk.review_analysis_id = analysis.id) !=
       json_array_length(CAST(analysis.payload AS TEXT), '$.stackIds')
@@ -99,9 +109,7 @@ WHERE json_type(CAST(analysis.payload AS TEXT), '$.fileIds') IS NOT 'array'
        SELECT 1 FROM review_analysis_chunk AS chunk
        WHERE chunk.review_analysis_id = analysis.id
          AND (
-             json_type(CAST(chunk.payload AS TEXT), '$.files') IS NOT 'array'
-             OR json_type(CAST(chunk.payload AS TEXT), '$.stack.fileIds') IS NOT 'array'
-             OR json_extract(CAST(chunk.payload AS TEXT), '$.ordinal') IS NOT chunk.ordinal
+             json_extract(CAST(chunk.payload AS TEXT), '$.ordinal') IS NOT chunk.ordinal
              OR json_extract(CAST(chunk.payload AS TEXT), '$.generation') IS NOT
                 json_extract(CAST(analysis.payload AS TEXT), '$.generation')
              OR json_extract(CAST(chunk.payload AS TEXT), '$.stack.id') IS NOT chunk.stack_id
@@ -164,6 +172,9 @@ WHERE json_type(CAST(analysis.payload AS TEXT), '$.fileIds') IS NOT 'array'
                 AND file.file_id = manifest_file.file_id
           ))
    );
+
+UPDATE review_analysis
+SET generation = json_extract(CAST(payload AS TEXT), '$.generation');
 
 INSERT INTO review_analysis_file_index (review_analysis_id, file_id, ordinal)
 SELECT review_analysis_id, file_id, ordinal

@@ -56,13 +56,6 @@ pub(crate) const REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES: usize = MAX_REVIEW_ANAL
     * DECODED_PAGE_MEMORY_MULTIPLIER
     + size_of::<ReviewAnalysisPage>();
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReviewFileManifestIdentity {
-    generation: String,
-    scope: ReviewAnalysisScope,
-}
-
 struct CachedReviewPage {
     analysis_id: RecordId,
     generation: String,
@@ -348,8 +341,29 @@ struct DbReviewAnalysis {
     effective_base_oid: CommitOid,
     head_oid: CommitOid,
     schema_version: String,
+    generation: String,
     is_valid: bool,
     payload: Vec<u8>,
+    payload_bytes: i32,
+    reconciliation_digest: String,
+    candidate_metadata: String,
+    saved_at: i64,
+    invalidated_at: Option<i64>,
+}
+
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = review_analysis)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbReviewAnalysisFileHeader {
+    id: RecordId,
+    provider_account_id: RecordId,
+    provider_repository_id: RecordId,
+    pull_request_id: RecordId,
+    effective_base_oid: CommitOid,
+    head_oid: CommitOid,
+    schema_version: String,
+    generation: String,
+    is_valid: bool,
     payload_bytes: i32,
     reconciliation_digest: String,
     candidate_metadata: String,
@@ -368,6 +382,7 @@ struct DbNewReviewAnalysis<'a> {
     effective_base_oid: &'a CommitOid,
     head_oid: &'a CommitOid,
     schema_version: &'a str,
+    generation: &'a str,
     is_valid: bool,
     payload: &'a [u8],
     payload_bytes: i32,
@@ -947,6 +962,7 @@ pub(crate) fn save_review_analysis(
             diesel::update(review_analysis::table.find(&existing))
                 .set((
                     review_analysis::schema_version.eq(REVIEW_ANALYSIS_SCHEMA_VERSION),
+                    review_analysis::generation.eq(generation.as_str()),
                     review_analysis::payload.eq(&payload),
                     review_analysis::payload_bytes.eq(payload_bytes),
                     review_analysis::reconciliation_digest.eq(&capture.reconciliation_digest),
@@ -967,6 +983,7 @@ pub(crate) fn save_review_analysis(
                 effective_base_oid: &owned.base_oid,
                 head_oid: &owned.head_oid,
                 schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION,
+                generation: generation.as_str(),
                 is_valid: true,
                 payload: &payload,
                 payload_bytes,
@@ -1136,6 +1153,70 @@ fn fetch_review_analysis_row(
     Ok(Some(row))
 }
 
+fn fetch_review_analysis_file_header(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<DbReviewAnalysisFileHeader>> {
+    let owned = resolve_scope(connection, scope)?;
+    let comparison: Option<DbComparison> = pull_request_review_comparison::table
+        .find(&owned.pull_request_id)
+        .select(DbComparison::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| {
+            map_backend_error(GET_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error)
+        })?;
+    let Some(comparison) = comparison else { return Ok(None) };
+    if comparison.pull_request_id != owned.pull_request_id
+        || comparison.captured_at < 0
+        || comparison.provider_account_id != owned.account_id
+        || comparison.provider_repository_id != owned.repository_id
+        || comparison.head_oid != owned.head_oid
+        || comparison.effective_base_oid != owned.base_oid
+    {
+        return Ok(None);
+    }
+    let row: Option<(DbReviewAnalysisFileHeader, i64)> = review_analysis::table
+        .filter(review_analysis::provider_account_id.eq(&owned.account_id))
+        .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
+        .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
+        .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
+        .filter(review_analysis::head_oid.eq(&owned.head_oid))
+        .filter(review_analysis::is_valid.eq(true))
+        .select((
+            DbReviewAnalysisFileHeader::as_select(),
+            diesel::dsl::sql::<diesel::sql_types::BigInt>("length(payload)"),
+        ))
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    let Some((row, payload_length)) = row else { return Ok(None) };
+    let payload_bytes = usize::try_from(row.payload_bytes)
+        .map_err(|_| invalid("review analysis payload byte count is invalid"))?;
+    if i64::from(row.payload_bytes) != payload_length
+        || payload_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES
+    {
+        return Err(invalid("review analysis payload byte count is invalid"));
+    }
+    if row.id.as_str().is_empty()
+        || row.saved_at < 0
+        || row.schema_version != REVIEW_ANALYSIS_SCHEMA_VERSION
+        || row.invalidated_at.is_some()
+        || !row.is_valid
+        || row.provider_account_id != owned.account_id
+        || row.provider_repository_id != owned.repository_id
+        || row.pull_request_id != owned.pull_request_id
+        || row.effective_base_oid != owned.base_oid
+        || row.head_oid != owned.head_oid
+        || row.reconciliation_digest != comparison.reconciliation_digest
+        || row.candidate_metadata != comparison.candidate_metadata
+    {
+        return Err(invalid(INVALID_PROVENANCE));
+    }
+    shared_types::validate_id(&row.generation, "review analysis generation")?;
+    Ok(Some(row))
+}
+
 fn decode_manifest(
     row: &DbReviewAnalysis,
     scope: &ReviewAnalysisScope,
@@ -1144,6 +1225,7 @@ fn decode_manifest(
         .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
     shared_types::validate_id(&manifest.generation, "review analysis generation")?;
     if manifest.schema_version != row.schema_version
+        || manifest.generation != row.generation
         || manifest.scope != *scope
         || manifest.scope.base_oid != row.effective_base_oid.as_str()
         || manifest.scope.head_oid != row.head_oid.as_str()
@@ -1238,7 +1320,7 @@ pub(crate) fn get_review_analysis_file_cached(
     file_id: &str,
     cache: &mut ReviewPageCache,
 ) -> Result<Option<ReviewFile>> {
-    let Some(row) = fetch_review_analysis_row(connection, scope)? else { return Ok(None) };
+    let Some(row) = fetch_review_analysis_file_header(connection, scope)? else { return Ok(None) };
     let ordinal: Option<i32> = review_analysis_file_index::table
         .filter(review_analysis_file_index::review_analysis_id.eq(&row.id))
         .filter(review_analysis_file_index::file_id.eq(file_id))
@@ -1249,13 +1331,7 @@ pub(crate) fn get_review_analysis_file_cached(
             map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error)
         })?;
     let Some(ordinal) = ordinal else { return Ok(None) };
-    let identity: ReviewFileManifestIdentity = serde_json::from_slice(&row.payload)
-        .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
-    shared_types::validate_id(&identity.generation, "review analysis generation")?;
-    if identity.scope != *scope || row.schema_version != REVIEW_ANALYSIS_SCHEMA_VERSION {
-        return Err(invalid(INVALID_PROVENANCE));
-    }
-    if let Some(file) = cache.cached_file(&row.id, &identity.generation, ordinal, file_id)? {
+    if let Some(file) = cache.cached_file(&row.id, &row.generation, ordinal, file_id)? {
         return Ok(Some(file));
     }
     let chunk = review_analysis_chunk::table
@@ -1269,7 +1345,7 @@ pub(crate) fn get_review_analysis_file_cached(
     if chunk.review_analysis_id != row.id || chunk.ordinal != ordinal {
         return Err(invalid("review analysis file page identity is invalid"));
     }
-    cache.file(&row.id, &identity.generation, ordinal, file_id, chunk).map(Some)
+    cache.file(&row.id, &row.generation, ordinal, file_id, chunk).map(Some)
 }
 
 pub(crate) fn fetch_review_analysis_payload(

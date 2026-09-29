@@ -169,10 +169,11 @@ describe('GcRemoteConnectDialog manual entry', () => {
     const wrapper = mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
     await openAndFill(wrapper)
     const submitted = wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
-    await flushPromises()
-    expect(connections.connecting).toBe(true)
+    // see NGG-984: registerWindow's own microtask can outrace a single
+    // flushPromises on a contended runner - poll for the busy state instead.
+    await vi.waitFor(() => { expect(connections.connecting).toBe(true) })
     const submit = wrapper.get('[data-ui="remote-connect.submit"]')
-    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    await vi.waitFor(() => { expect((submit.element as HTMLButtonElement).disabled).toBe(true) })
     expect(submit.attributes('aria-busy')).toBe('true')
     resolveConnect({
       status: 'ok',
@@ -182,8 +183,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
       },
     })
     await submitted
-    await flushPromises()
-    expect(connections.connecting).toBe(false)
+    await vi.waitFor(() => { expect(connections.connecting).toBe(false) })
   })
 
   it('clears the busy submit control after a failed connect attempt', async () => {
@@ -195,15 +195,13 @@ describe('GcRemoteConnectDialog manual entry', () => {
     const wrapper = mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
     await openAndFill(wrapper)
     const submitted = wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
-    await flushPromises()
-    expect(connections.connecting).toBe(true)
+    await vi.waitFor(() => { expect(connections.connecting).toBe(true) })
     resolveConnect({
       status: 'error',
       error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 1, code: 'tunnelFailed', phase: 'launch' } },
     })
     await submitted
-    await flushPromises()
-    expect(connections.connecting).toBe(false)
+    await vi.waitFor(() => { expect(connections.connecting).toBe(false) })
     const submit = wrapper.get('[data-ui="remote-connect.submit"]')
     expect((submit.element as HTMLButtonElement).disabled).toBe(false)
     expect(submit.attributes('aria-busy')).toBe('false')

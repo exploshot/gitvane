@@ -14,13 +14,14 @@ import type { SavedPrViewInput } from '@/types/generated/bindings'
 
 const NAMESPACE = 'saved-pr-views'
 
+const props = withDefaults(defineProps<{ accountId: string | null; accountFailure?: string | null }>(), { accountFailure: null })
 const store = useSavedPrViewsStore()
 const {
   providerAccountId, entries, limit, truncated, loadState, loadError, countError,
   selectedViewId, matchCounts, mutationPending, mutationError,
   reorderable, countsTruncated, nextSortOrder, selectedApplication,
 } = storeToRefs(store)
-const { listRef, activeIndex, activate, onKeydown, reorder } = useSavedPrViewPanel()
+const { listRef, activeIndex, activate, onKeydown, reorder } = useSavedPrViewPanel(() => props.accountId)
 
 const open = defineModel<boolean>('open', { default: true })
 const editorOpen = ref(false)
@@ -93,7 +94,9 @@ async function confirmRemoval(id: string): Promise<void> {
     </GcExplorerSectionHeader>
 
     <div v-show="open" :data-ui="`${NAMESPACE}.body`">
-      <p v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.noAccount }}</p>
+      <p v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" :role="accountFailure === null ? undefined : 'status'" class="saved-view-panel-note">
+        {{ accountFailure === null ? SAVED_PR_VIEW_COPY.noAccount : SAVED_PR_VIEW_COPY.accountUnresolved(accountFailure) }}
+      </p>
       <p v-else-if="loadState === 'loading'" role="status" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.loading }}</p>
       <p v-else-if="loadError !== null" role="alert" :data-ui="`${NAMESPACE}.error`" class="saved-view-panel-note">{{ loadError }}</p>
       <p v-else-if="entries.length === 0" :data-ui="`${NAMESPACE}.empty`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.empty }}</p>

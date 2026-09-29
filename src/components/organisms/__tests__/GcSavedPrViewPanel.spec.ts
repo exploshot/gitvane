@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
-import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
@@ -43,8 +42,7 @@ beforeEach(() => {
 async function mountPanel() {
   const pinia = createPinia()
   setActivePinia(pinia)
-  usePullRequestDashboardStore().$patch({ accountId: SAVED_PR_VIEW_ACCOUNT_ID })
-  const wrapper = mount(GcSavedPrViewPanel, { global: { plugins: [pinia], stubs: { teleport: true } } })
+  const wrapper = mount(GcSavedPrViewPanel, { props: { accountId: SAVED_PR_VIEW_ACCOUNT_ID }, global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
   const store = useSavedPrViewsStore()
   return { wrapper, store }
@@ -260,7 +258,7 @@ describe('GcSavedPrViewPanel', () => {
   it('says so, and offers no list, while no provider account is selected', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
-    const wrapper = mount(GcSavedPrViewPanel, { global: { plugins: [pinia] } })
+    const wrapper = mount(GcSavedPrViewPanel, { props: { accountId: null }, global: { plugins: [pinia] } })
     await flushPromises()
 
     expect(wrapper.get('[data-ui="saved-pr-views.no-account"]').text()).toBe(SAVED_PR_VIEW_COPY.noAccount)

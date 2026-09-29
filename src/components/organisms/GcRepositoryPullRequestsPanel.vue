@@ -3,64 +3,32 @@ import { ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
-import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
+import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
+import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
-import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
-import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
-import type { LinkedProviderRepository, ProviderRepository } from '@/types/generated/bindings'
+import type { ProviderRepository } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 
-const providers = useProvidersStore()
-
 type PanelState =
   | { kind: 'loading' }
-  | { kind: 'notLinked'; reason: NotLinkedReason }
-  | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
+  | Exclude<RepositoryProviderLink, { kind: 'connected' }>
   | { kind: 'resolved'; repository: ProviderRepository }
-  | { kind: 'error'; message: string }
 
 const state = ref<PanelState>({ kind: 'loading' })
 let generation = 0
-
-async function resolveConnectedScope(linked: LinkedProviderRepository): Promise<PanelState> {
-  await bootstrapProviderAccounts()
-  const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
-  if (!match) return { kind: 'notLinked', reason: 'unconnectedAccount' }
-  const result = await commands.mapProviderRepository(match.connectionId, linked.fullPath)
-  if (result.status === 'error') return { kind: 'error', message: result.error.message }
-  return { kind: 'resolved', repository: result.data }
-}
 
 async function load(repoPath: string | null): Promise<void> {
   const owner = ++generation
   if (repoPath === null) { state.value = { kind: 'notLinked', reason: 'noRepository' }; return }
   state.value = { kind: 'loading' }
-  const outcome = await commands.resolveRepositoryProviderLink(repoPath)
+  const link = await resolveRepositoryProviderLink(repoPath)
   if (owner !== generation) return
-  if (outcome.status === 'error') { state.value = { kind: 'error', message: outcome.error.message }; return }
-  const resolution = outcome.data.resolution
-  switch (resolution.kind) {
-    case 'noRemote': state.value = { kind: 'notLinked', reason: 'noRemote' }; return
-    case 'unrecognizedRemotes': state.value = { kind: 'notLinked', reason: 'unrecognizedRemotes' }; return
-    case 'unconnectedHost': state.value = { kind: 'notLinked', reason: 'unconnectedHost' }; return
-    case 'ambiguous': state.value = { kind: 'ambiguousRepositories', candidates: resolution.candidates }; return
-    // see NGG-347: a single candidate with no cached provider-repository row
-    // to confirm it never joins the resolved arm below.
-    case 'unverified': state.value = { kind: 'notLinked', reason: 'unverifiedCandidate' }; return
-    // see NGG-330 review: both only arise after the same cache confirmation
-    // as `resolved` (repository_provider_link_commands.rs:196-199,113-119);
-    // the conflict is local link bookkeeping, not remote identity.
-    case 'resolved':
-    case 'alreadyLinkedElsewhere':
-    case 'providerRepositoryAlreadyLinked': {
-      const next = await resolveConnectedScope(resolution.repository)
-      if (owner !== generation) return
-      state.value = next
-      return
-    }
-  }
+  if (link.kind !== 'connected') { state.value = link; return }
+  const result = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
+  if (owner !== generation) return
+  state.value = result.status === 'error' ? { kind: 'error', message: result.error.message } : { kind: 'resolved', repository: result.data }
 }
 
 watch(() => props.repoPath, path => { void load(path) }, { immediate: true })

@@ -7,6 +7,10 @@ import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
+import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { matchPreview, savedPrViewPage } from '@/tests/support/savedPrViewFixtures'
 import GcSubtreeDialogs from '@/components/molecules/GcSubtreeDialogs.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
@@ -28,6 +32,7 @@ const commands = vi.hoisted(() => ({
   remoteHostSpecs: vi.fn(),
   getWorktreeWipDiff: vi.fn(),
   listRemotes: vi.fn(), fetchRemote: vi.fn(), previewBranchIntegration: vi.fn(),
+  resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), listSavedPrViews: vi.fn(), previewSavedPrViewMatches: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -130,6 +135,8 @@ beforeEach(() => {
   commands.previewDestructiveOperation.mockImplementation((_repoPath: string, operation: DestructiveOperation) =>
     Promise.resolve({ status: 'ok', data: consequenceFor(operation) }))
   commands.getWorktreeWipDiff.mockResolvedValue({ status: 'ok', data: [] })
+  commands.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: { resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [] } })
+  resetProviderAccountsBootstrap()
   localStorage.clear()
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
     configurable: true,
@@ -821,6 +828,26 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(forkGroup.get(ui('explorer-remote-fetch')).attributes('disabled')).toBeUndefined()
     expect(wrapper.find(`${ui('explorer-folder')}[data-folder="fork/"]`).exists()).toBe(false)
     expect(wrapper.get(`[data-ref="${fork.fullName}"] ${ui('explorer-select-ref')}`).text()).toContain('main')
+  })
+
+  it('gives the PR views section the provider account linked to this repository', async () => {
+    const providerAccountId = 'provider_account:1'
+    commands.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
+      resolution: { kind: 'resolved', repository: { providerAccountId, host: 'github.com', fullPath: 'exploshot/next-git-gui' } },
+      unrecognizedRemotes: [], unconnectedHosts: [],
+    } })
+    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [{
+      connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: 'account-1', login: 'exploshot',
+      apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId,
+    }], unavailable: [] } })
+    commands.listSavedPrViews.mockResolvedValue({ status: 'ok', data: savedPrViewPage() })
+    commands.previewSavedPrViewMatches.mockResolvedValue({ status: 'ok', data: matchPreview() })
+    const { wrapper } = mountSidebar(true)
+    await flushPromises()
+    expect(commands.resolveRepositoryProviderLink).toHaveBeenCalledWith(REPO_PATH)
+    expect(wrapper.getComponent(GcSavedPrViewPanel).props('accountId')).toBe(providerAccountId)
+    expect(commands.listSavedPrViews).toHaveBeenCalledWith(providerAccountId)
+    expect(wrapper.text()).not.toContain(SAVED_PR_VIEW_COPY.noAccount)
   })
 
   it('keeps worktree rows draggable and accepts a branch dropped onto a worktree', async () => {

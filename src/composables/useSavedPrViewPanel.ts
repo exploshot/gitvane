@@ -3,7 +3,6 @@ import { nextTick, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
-import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 
 const SELECTOR_ATTRIBUTE = 'data-saved-pr-view-id'
@@ -17,11 +16,9 @@ export interface SavedPrViewPanel {
   reorder: (id: string, offset: number) => Promise<void>
 }
 
-export function useSavedPrViewPanel(): SavedPrViewPanel {
+export function useSavedPrViewPanel(providerAccountId: () => string | null): SavedPrViewPanel {
   const store = useSavedPrViewsStore()
-  const dashboardStore = usePullRequestDashboardStore()
   const { entries } = storeToRefs(store)
-  const { providerAccountId } = storeToRefs(dashboardStore)
   const listRef = ref<HTMLElement | null>(null)
   const activeIndex = ref(0)
 

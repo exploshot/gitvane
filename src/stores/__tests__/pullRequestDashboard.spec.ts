@@ -263,7 +263,6 @@ describe('pull request dashboard store', () => {
     expect(api.listCachedPullRequests).toHaveBeenCalledTimes(3)
     expect(store.items.map(item => item.number)).toEqual([2])
     expect(store.page).toBe(0)
-    expect(store.providerAccountId).toBe(OTHER_ACCOUNT_ID)
     expect(store.loadState).toBe('ready')
   })
 
@@ -325,57 +324,5 @@ describe('pull request dashboard store', () => {
     expect(store.syncState).toBe('idle')
     expect(store.syncError).toBeNull()
     expect(store.lastSyncSummary).toBeNull()
-  })
-
-  it('surfaces the provider account id carried by a cached listing', async () => {
-    api.listCachedPullRequests.mockResolvedValue(page({ providerAccountId: ACCOUNT_ID }))
-    const store = usePullRequestDashboardStore()
-
-    expect(store.providerAccountId).toBeNull()
-    store.setRepository(repository)
-    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
-
-    expect(store.providerAccountId).toBe(ACCOUNT_ID)
-  })
-
-  it('surfaces the provider account id carried by a synced sync summary', async () => {
-    api.listCachedPullRequests.mockResolvedValue(page({ providerAccountId: ACCOUNT_ID }))
-    const store = usePullRequestDashboardStore()
-    store.setRepository(repository)
-    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
-
-    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: OTHER_ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
-    await store.refresh()
-
-    expect(store.providerAccountId).toBe(OTHER_ACCOUNT_ID)
-  })
-
-  it('clears the provider account id to unavailable on an unsupported sync', async () => {
-    api.listCachedPullRequests.mockResolvedValue(page({ providerAccountId: ACCOUNT_ID }))
-    const store = usePullRequestDashboardStore()
-    store.setRepository(repository)
-    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
-    expect(store.providerAccountId).toBe(ACCOUNT_ID)
-
-    api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
-    await store.refresh()
-
-    expect(store.providerAccountId).toBeNull()
-  })
-
-  it('clears the provider account id to unavailable while the repository changes', async () => {
-    api.listCachedPullRequests.mockResolvedValueOnce(page({ providerAccountId: ACCOUNT_ID }))
-    let resolveOther!: (value: PrPageResponse) => void
-    api.listCachedPullRequests.mockImplementationOnce(() => new Promise<PrPageResponse>(resolve => { resolveOther = resolve }))
-    const store = usePullRequestDashboardStore()
-    store.setRepository(repository)
-    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
-    expect(store.providerAccountId).toBe(ACCOUNT_ID)
-
-    store.setRepository(otherRepository)
-    expect(store.providerAccountId).toBeNull()
-
-    resolveOther(page({ providerAccountId: OTHER_ACCOUNT_ID }))
-    await vi.waitFor(() => expect(store.providerAccountId).toBe(OTHER_ACCOUNT_ID))
   })
 })

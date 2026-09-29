@@ -27,6 +27,7 @@ import { explorerSectionKey, explorerStickySection, explorerTreeItemPositions, e
 import type { ExplorerNoteAction, ExplorerNoteTone, ExplorerTreeItemAttrs, ExplorerTreeRow } from '@/composables/explorerTree'
 import { useExplorer } from '@/composables/useExplorer'
 import { useExplorerTreeRows } from '@/composables/useExplorerTreeRows'
+import { useRepositoryProviderAccount } from '@/composables/repositoryProviderLink'
 import type { ExplorerWorktree } from '@/composables/useExplorer'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { classifyRemoteProvider, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
@@ -146,6 +147,7 @@ const repositoryCommands = useRepositoryCommands()
 const { pending: fetchPending, error: fetchError } = repositoryCommands
 const { repoPath, displayRepositoryPath, repositoryName, localBranches, branchesLoaded, remoteEntries, remoteEntriesLoaded, branchLoadError, remoteEntriesError, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
 const { entries: prViewEntries, loadState: prViewLoadState } = storeToRefs(useSavedPrViewsStore())
+const { accountId: prViewAccountId, failure: prViewAccountFailure } = useRepositoryProviderAccount(() => repoPath.value)
 const { query: explorerQuery, head, branches, divergence, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
 const scrollBody = ref<HTMLElement | null>(null)
 const treeScrollTop = ref(0)
@@ -796,7 +798,7 @@ watch(repoPath, (path) => {
             </div>
           </div>
         </div>
-        <GcSavedPrViewPanel v-model:open="prViewsOpen" />
+        <GcSavedPrViewPanel v-model:open="prViewsOpen" :account-id="prViewAccountId" :account-failure="prViewAccountFailure" />
       </div>
     </div>
     <div v-if="!collapsed && overflowCue.moreBelow.value" aria-hidden="true" data-ui="explorer-overflow-cue" class="pointer-events-none relative h-0 shrink-0">

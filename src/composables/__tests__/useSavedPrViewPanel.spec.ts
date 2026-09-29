@@ -1,10 +1,9 @@
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { effectScope } from 'vue'
+import { effectScope, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useSavedPrViewPanel } from '@/composables/useSavedPrViewPanel'
-import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
@@ -45,28 +44,28 @@ afterEach(() => {
 })
 
 function setup() {
-  const dashboard = usePullRequestDashboardStore()
+  const account = ref<string | null>(null)
   const savedViews = useSavedPrViewsStore()
   const scope = effectScope()
   scopes.push(scope)
-  scope.run(useSavedPrViewPanel)
-  return { dashboard, savedViews }
+  scope.run(() => useSavedPrViewPanel(() => account.value))
+  return { account, savedViews }
 }
 
 describe('useSavedPrViewPanel account wiring', () => {
-  it('makes no saved-view IPC call while the dashboard has no provider account', async () => {
+  it('makes no saved-view IPC call while the repository has no provider account', async () => {
     setup()
     await flushPromises()
 
     expect(mockCommands.listSavedPrViews).not.toHaveBeenCalled()
   })
 
-  it('sets the saved-views account and loads once the dashboard account id arrives via a cached listing', async () => {
-    const { dashboard, savedViews } = setup()
+  it('sets the saved-views account and loads once the repository account id arrives', async () => {
+    const { account, savedViews } = setup()
     const expectedViewCount = savedPrViewPage().views.length
     expect(expectedViewCount).toBeGreaterThan(0)
 
-    dashboard.$patch({ accountId: SAVED_PR_VIEW_ACCOUNT_ID })
+    account.value = SAVED_PR_VIEW_ACCOUNT_ID
     await flushPromises()
 
     expect(savedViews.providerAccountId).toBe(SAVED_PR_VIEW_ACCOUNT_ID)
@@ -76,8 +75,8 @@ describe('useSavedPrViewPanel account wiring', () => {
   })
 
   it('clears views and selection and reissues a load when the account changes from A to B', async () => {
-    const { dashboard, savedViews } = setup()
-    dashboard.$patch({ accountId: SAVED_PR_VIEW_ACCOUNT_ID })
+    const { account, savedViews } = setup()
+    account.value = SAVED_PR_VIEW_ACCOUNT_ID
     await flushPromises()
     const initialViews = savedViews.views
     expect(initialViews.length).toBeGreaterThan(0)
@@ -89,7 +88,7 @@ describe('useSavedPrViewPanel account wiring', () => {
       rejected: [],
     })
     mockCommands.listSavedPrViews.mockResolvedValue({ status: 'ok', data: otherPage })
-    dashboard.$patch({ accountId: OTHER_ACCOUNT_ID })
+    account.value = OTHER_ACCOUNT_ID
     await flushPromises()
 
     expect(savedViews.providerAccountId).toBe(OTHER_ACCOUNT_ID)
@@ -100,13 +99,13 @@ describe('useSavedPrViewPanel account wiring', () => {
   })
 
   it('reverts to the no-account state and stops issuing loads when the account becomes unavailable', async () => {
-    const { dashboard, savedViews } = setup()
-    dashboard.$patch({ accountId: SAVED_PR_VIEW_ACCOUNT_ID })
+    const { account, savedViews } = setup()
+    account.value = SAVED_PR_VIEW_ACCOUNT_ID
     await flushPromises()
     expect(savedViews.entries.length).toBeGreaterThan(0)
     mockCommands.listSavedPrViews.mockClear()
 
-    dashboard.$patch({ accountId: null })
+    account.value = null
     await flushPromises()
 
     expect(savedViews.providerAccountId).toBeNull()

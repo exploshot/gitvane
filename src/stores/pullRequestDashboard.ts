@@ -37,7 +37,6 @@ export interface PullRequestDashboardState {
   syncState: PrSyncState
   syncError: string | null
   lastSyncSummary: PrSyncSummary | null
-  accountId: string | null
   selectedIndex: number
   generation: number
 }
@@ -84,14 +83,10 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     syncState: 'idle',
     syncError: null,
     lastSyncSummary: null,
-    accountId: null,
     selectedIndex: 0,
     generation: 0,
   }),
   getters: {
-    providerAccountId(state): string | null {
-      return state.accountId
-    },
     displayItems(state): NormalizedPullRequest[] {
       return sortItems(state.items.filter(item => matchesQuery(item, state.searchQuery)), state.sort)
     },
@@ -131,7 +126,6 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       this.syncState = 'idle'
       this.syncError = null
       this.lastSyncSummary = null
-      this.accountId = null
       void this.reload()
     },
     setFilter(filter: PrFilterPillId): void {
@@ -172,7 +166,6 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         this.truncated = response.truncated
         this.hasMore = response.returned === response.limit && (page + 1) * response.limit <= PR_LIST_WINDOW_LIMIT
         this.page = page
-        this.accountId = response.providerAccountId
         this.loadState = 'ready'
         this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.displayItems.length - 1))
       } catch (reason: unknown) {
@@ -207,9 +200,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       const generation = this.generation
       this.syncState = 'syncing'
       this.syncError = null
-      let summary: PrSyncSummary
       try {
-        summary = await syncPullRequests(repository)
+        const summary = await syncPullRequests(repository)
         if (generation !== this.generation) return
         this.lastSyncSummary = summary
         this.syncState = 'idle'
@@ -219,10 +211,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         this.syncError = failureMessage(reason)
         return
       }
-      const reloadGeneration = this.generation + 1
       await this.reload()
-      if (reloadGeneration !== this.generation) return
-      this.accountId = summary.kind === 'synced' ? summary.providerAccountId : null
     },
     selectNext(): void {
       const count = this.displayItems.length

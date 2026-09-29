@@ -22,6 +22,8 @@ const MIN_SCALE_FILES: usize = 1_500;
 const MIN_SCALE_BASE_LINES: usize = 90_000;
 const MIN_SCALE_EVIDENCE_LINES: usize = 60_000;
 const MAX_LOOKUP_SCALE: Duration = Duration::from_secs(90);
+const INVENTORY_FILE_COUNT: usize = 3_145;
+const MIN_INVENTORY_FILES: usize = 3_001;
 
 struct Fixture {
     directory: TempDir,
@@ -189,6 +191,35 @@ fn selects_one_file_out_of_two_thousand_without_materializing_the_whole_patch() 
         assert!(selected(&fixture, &path).is_some());
         assert!(selected(&fixture, ABSENT_PATH).is_none());
     }
+}
+
+#[test]
+fn inventory_streams_more_than_three_thousand_changed_files_without_patches() {
+    let directory = tempfile::tempdir().expect("create inventory fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize inventory repository");
+    for index in 0..INVENTORY_FILE_COUNT {
+        write_file(directory.path(), &scale_path(index), "before\n");
+    }
+    let base_oid = commit(&repository, "inventory base");
+    for index in 0..INVENTORY_FILE_COUNT {
+        write_file(directory.path(), &scale_path(index), "after\n");
+    }
+    let head_oid = commit(&repository, "inventory head");
+
+    let inventory = ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(
+        directory.path().to_str().expect("fixture path is UTF-8"),
+        &base_oid,
+        &head_oid,
+    )
+    .expect("collect bounded review inventory");
+
+    assert!(
+        inventory.len() >= MIN_INVENTORY_FILES,
+        "inventory population is {}; expected at least {MIN_INVENTORY_FILES}",
+        inventory.len()
+    );
+    assert_eq!(inventory.len(), INVENTORY_FILE_COUNT);
+    assert!(inventory.iter().all(|file| file.3 == 1 && file.4 == 1));
 }
 
 #[test]

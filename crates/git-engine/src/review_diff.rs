@@ -168,11 +168,12 @@ pub fn checked_review_file_diff(
     if !single_delta_matches_current_path(&diff, target)? {
         return Ok(None);
     }
-    let evidence =
-        collect_review_diff_files(&diff, ReviewDiffRetention::CurrentPath(target), checkpoint)?
-            .into_iter()
-            .find(|file| current_path(file) == Some(target))
-            .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
+    let (evidence, _) =
+        collect_review_diff_files(&diff, ReviewDiffRetention::CurrentPath(target), checkpoint)?;
+    let evidence = evidence
+        .into_iter()
+        .find(|file| current_path(file) == Some(target))
+        .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
     if previous_path(&evidence) != expected_previous_path.map(str::as_bytes) {
         return Err(Error::Validation { reason: PREVIOUS_PATH_MISMATCH_REASON.to_string() });
     }
@@ -309,6 +310,35 @@ pub fn exact_tree_to_tree_review_evidence(
     let repository = open_repository(repo_path)?;
     let diff = review_tree_to_tree_diff(&repository, old_sha, new_sha)?;
     collect_review_diff_files(&diff, ReviewDiffRetention::AllFiles, &|| Ok(()))
+        .map(|result| result.0)
+}
+
+impl ReviewDiffFileEvidence {
+    pub fn exact_tree_to_tree_review_inventory(
+        repo_path: &str,
+        old_sha: &str,
+        new_sha: &str,
+    ) -> Result<Vec<(Option<Vec<u8>>, Option<Vec<u8>>, DiffFileStatus, usize, usize)>, Error> {
+        let repository = open_repository(repo_path)?;
+        let diff = review_tree_to_tree_diff(&repository, old_sha, new_sha)?;
+        collect_review_diff_files(&diff, ReviewDiffRetention::InventoryOnly, &|| Ok(())).map(
+            |result| {
+                result
+                    .1
+                    .into_iter()
+                    .map(|file| {
+                        (
+                            file.old_path,
+                            file.new_path,
+                            file.status,
+                            file.added_lines,
+                            file.deleted_lines,
+                        )
+                    })
+                    .collect()
+            },
+        )
+    }
 }
 
 fn review_file_tree_to_tree_diff<'repository>(
@@ -388,13 +418,25 @@ fn checked_text(bytes: &[u8], field: &str) -> Result<String, Error> {
 #[derive(Clone, Copy)]
 enum ReviewDiffRetention<'target> {
     AllFiles,
+    InventoryOnly,
     CurrentPath(&'target [u8]),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReviewDiffInventoryEntry {
+    pub old_path: Option<Vec<u8>>,
+    pub new_path: Option<Vec<u8>>,
+    pub status: DiffFileStatus,
+    pub added_lines: usize,
+    pub deleted_lines: usize,
 }
 
 struct ReviewDiffAccumulator<'target> {
     retention: ReviewDiffRetention<'target>,
     files: Vec<ReviewDiffFileEvidence>,
     patch_bytes: usize,
+    inventory_bytes: usize,
+    inventory: Vec<ReviewDiffInventoryEntry>,
     retain_payload: bool,
     retained_target: bool,
     stopped: bool,
@@ -407,6 +449,8 @@ impl<'target> ReviewDiffAccumulator<'target> {
             retention,
             files: Vec::new(),
             patch_bytes: 0,
+            inventory_bytes: 0,
+            inventory: Vec::new(),
             retain_payload: false,
             retained_target: false,
             stopped: false,
@@ -432,6 +476,7 @@ impl<'target> ReviewDiffAccumulator<'target> {
         };
         let retain = match self.retention {
             ReviewDiffRetention::AllFiles => true,
+            ReviewDiffRetention::InventoryOnly => false,
             ReviewDiffRetention::CurrentPath(target) => current_path(&file) == Some(target),
         };
         if self.retained_target && !retain {
@@ -440,6 +485,44 @@ impl<'target> ReviewDiffAccumulator<'target> {
         }
         self.retained_target = self.retained_target || retain;
         self.retain_payload = retain;
+        if !matches!(self.retention, ReviewDiffRetention::CurrentPath(_)) {
+            let path_bytes = file
+                .old_path
+                .as_ref()
+                .map_or(0, Vec::len)
+                .checked_add(file.new_path.as_ref().map_or(0, Vec::len));
+            let inventory_only = matches!(self.retention, ReviewDiffRetention::InventoryOnly);
+            let structure_bytes =
+                size_of::<ReviewDiffFileEvidence>().checked_add(if inventory_only {
+                    size_of::<ReviewDiffInventoryEntry>()
+                } else {
+                    0
+                });
+            let path_bytes =
+                path_bytes.and_then(|paths| paths.checked_mul(if inventory_only { 2 } else { 1 }));
+            let file_bytes = structure_bytes
+                .and_then(|structures| path_bytes.and_then(|paths| structures.checked_add(paths)));
+            let Some(next_bytes) =
+                file_bytes.and_then(|bytes| self.inventory_bytes.checked_add(bytes))
+            else {
+                self.error = Some(inventory_budget_error());
+                return false;
+            };
+            if next_bytes > MAX_REVIEW_DIFF_PATCH_BYTES {
+                self.error = Some(inventory_budget_error());
+                return false;
+            }
+            self.inventory_bytes = next_bytes;
+            if matches!(self.retention, ReviewDiffRetention::InventoryOnly) {
+                self.inventory.push(ReviewDiffInventoryEntry {
+                    old_path: file.old_path.clone(),
+                    new_path: file.new_path.clone(),
+                    status: file.status,
+                    added_lines: 0,
+                    deleted_lines: 0,
+                });
+            }
+        }
         self.files.push(file);
         true
     }
@@ -462,6 +545,9 @@ impl<'target> ReviewDiffAccumulator<'target> {
             };
         if self.files.last().is_none() {
             self.error = Some(unexpected_callback_order("hunk"));
+            return;
+        }
+        if matches!(self.retention, ReviewDiffRetention::InventoryOnly) {
             return;
         }
         if !self.last_patch_is_available() || !self.reserve_patch_bytes(bytes) {
@@ -506,6 +592,23 @@ impl<'target> ReviewDiffAccumulator<'target> {
                 return;
             }
         };
+        if matches!(self.retention, ReviewDiffRetention::InventoryOnly) {
+            let Some(inventory_file) = self.inventory.last_mut() else {
+                self.error = Some(unexpected_callback_order("line"));
+                return;
+            };
+            let count = match origin {
+                ReviewDiffLineOrigin::Addition => &mut inventory_file.added_lines,
+                ReviewDiffLineOrigin::Deletion => &mut inventory_file.deleted_lines,
+                _ => return,
+            };
+            let Some(next_count) = count.checked_add(1) else {
+                self.error = Some(inventory_budget_error());
+                return;
+            };
+            *count = next_count;
+            return;
+        }
         if self.files.last().is_none() {
             self.error = Some(unexpected_callback_order("line"));
             return;
@@ -597,6 +700,14 @@ fn unexpected_callback_order(callback: &'static str) -> Error {
     Error::Diff { detail: format!("review diff callback order violated at {callback} callback") }
 }
 
+fn inventory_budget_error() -> Error {
+    Error::Diff {
+        detail: format!(
+            "review diff inventory exceeded the {MAX_REVIEW_DIFF_PATCH_BYTES}-byte budget"
+        ),
+    }
+}
+
 fn review_evidence_bytes(content_bytes: usize, structure_bytes: usize) -> Result<usize, Error> {
     content_bytes.checked_add(structure_bytes).ok_or_else(|| Error::Diff {
         detail: "review diff evidence byte count overflowed".to_string(),
@@ -607,7 +718,7 @@ fn collect_review_diff_files(
     diff: &Diff<'_>,
     retention: ReviewDiffRetention<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Vec<ReviewDiffFileEvidence>, Error> {
+) -> Result<(Vec<ReviewDiffFileEvidence>, Vec<ReviewDiffInventoryEntry>), Error> {
     let accumulator = RefCell::new(ReviewDiffAccumulator::new(retention));
     let check = || {
         if let Err(error) = checkpoint() {
@@ -646,14 +757,14 @@ fn collect_review_diff_files(
     };
     let traversal =
         diff.foreach(&mut file_cb, Some(&mut binary_cb), Some(&mut hunk_cb), Some(&mut line_cb));
-    let ReviewDiffAccumulator { files, error, stopped, .. } = accumulator.into_inner();
+    let ReviewDiffAccumulator { files, inventory, error, stopped, .. } = accumulator.into_inner();
     match error {
         Some(error) => Err(error),
         None => {
             if !stopped {
                 traversal.map_err(|error| git_err("review_diff_foreach", error))?;
             }
-            Ok(files)
+            Ok((files, inventory))
         }
     }
 }

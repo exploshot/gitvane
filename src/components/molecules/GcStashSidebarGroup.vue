@@ -94,7 +94,7 @@ function createdAtLabel(entry: StashEntry): string | null {
         <span class="stash-group-count">{{ stashState === 'ready' ? count : STASH_COPY.countUnknown }}</span>
         <GcIcon name="chevron" size="branch" :class="open ? '' : '-rotate-90'" class="stash-group-chevron" />
       </button>
-      <GcButton :data-ui="`${NAMESPACE}.save`" :aria-label="STASH_COPY.stashChanges" @click="openModal">{{ STASH_COPY.stashChanges }}</GcButton>
+      <GcButton size="row" :data-ui="`${NAMESPACE}.save`" :aria-label="STASH_COPY.stashChanges" @click="openModal">{{ STASH_COPY.stashChanges }}</GcButton>
     </div>
     <GcExplorerAsyncGroup v-show="open" :namespace="NAMESPACE" :state="stashState" :error="stashError"
       :count="count" :loading-text="STASH_COPY.loading" :empty-text="STASH_COPY.empty">

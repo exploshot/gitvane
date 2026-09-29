@@ -21,6 +21,10 @@
   opacity: var(--graph-hover-selected-opacity);
 }
 
+.graph-hover-row[data-hover-origin="true"] {
+  box-shadow: inset var(--gc-size-2) 0 0 var(--gc-ac);
+}
+
 .graph-hover-row:focus-within {
   opacity: 1;
 }

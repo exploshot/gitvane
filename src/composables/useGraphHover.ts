@@ -76,7 +76,16 @@ export function useGraphHover(nodes: Readonly<Ref<readonly Pick<CommitNode, 'sha
       target.value = sha
     }, GRAPH_HOVER_DELAY_MS)
   }
+  function leaveWhenPointerExitsDocument(event: MouseEvent): void {
+    if (event.relatedTarget === null) leave()
+  }
+  window.addEventListener('blur', leave)
+  document.addEventListener('mouseout', leaveWhenPointerExitsDocument)
   watch([context, nodes], leave, { flush: 'sync' })
-  onScopeDispose(leave)
+  onScopeDispose(() => {
+    window.removeEventListener('blur', leave)
+    document.removeEventListener('mouseout', leaveWhenPointerExitsDocument)
+    leave()
+  })
   return { target, ancestry, dimUnrelated, dimmed, enter, leave }
 }

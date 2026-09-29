@@ -75,6 +75,7 @@ const groups = computed(() => comparisons.map(comparison => {
   const filtered = fuzzyFileSearch(entries, props.query, file => [file.oldPath, file.newPath].filter((path): path is string => path !== null))
   return {
     comparison, active, title: comparison === 'workdirToIndex' ? copy.unstaged : copy.staged,
+    empty: comparison === 'workdirToIndex' ? copy.unstagedEmpty : copy.stagedEmpty,
     total: entries.length, stats: active ? props.stats : peerCounts.stats.value,
     updating: active ? props.activeUpdating : peerCounts.updating.value,
     loading: active ? props.loading : peerLoading.value,
@@ -246,7 +247,7 @@ onScopeDispose(() => { generation += 1 })
             </div>
           </GcContextMenu>
         </div>
-        <p v-if="!group.loading && group.rows.length === 0 && group.error === null" class="changes-message">{{ query.trim() ? FILE_SEARCH_COPY.empty : copy.empty }}</p>
+        <p v-if="!group.loading && group.rows.length === 0 && group.error === null" class="changes-message" data-changes-empty>{{ query.trim() ? FILE_SEARCH_COPY.empty : group.empty }}</p>
       </div>
       <div v-if="group.error" class="changes-error" role="alert">
         <span>{{ group.error }}</span>
@@ -268,7 +269,7 @@ onScopeDispose(() => { generation += 1 })
 .changes-bulk-action { margin-left: auto; padding: var(--gc-size-4) var(--gc-size-7); border: var(--gc-size-1) solid currentColor; border-radius: var(--gc-size-4); font-size: var(--gc-size-10_5); font-weight: 600; white-space: nowrap; }
 .changes-bulk-action-stage { color: var(--gc-green); }
 .changes-bulk-action-unstage { color: var(--gc-red); }
-.changes-bulk-action:disabled { cursor: not-allowed; opacity: .45; }
+.changes-bulk-action:disabled { cursor: not-allowed; border-color: var(--gc-bd); color: var(--gc-tx3); }
 .changes-count { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .changes-loading { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .changes-files { flex: 1; min-height: 0; overflow: auto; }

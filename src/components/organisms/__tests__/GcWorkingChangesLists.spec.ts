@@ -10,6 +10,7 @@ import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
+import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import type { DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
@@ -132,6 +133,26 @@ describe('working changes groups', () => {
     expect(wrapper.emitted('mutateFile')).toEqual([['active.ts', 'stage']])
     await wrapper.get('.changes-file-action-row').trigger('keydown', { key: '+' })
     expect(wrapper.emitted('mutateFile')).toEqual([['active.ts', 'stage'], ['active.ts', 'stage']])
+  })
+
+  it('uses working-tree wording and disables both bulk actions on a clean tree', async () => {
+    const wrapper = create()
+    await wrapper.setProps({ entries: [], selectedPath: null, stagingEnabled: true, mutateFiles: vi.fn(async () => undefined) })
+    await resolve(0, [])
+    const expected = [
+      { comparison: 'workdirToIndex', action: '[data-stage-all]', empty: WORKBENCH_COPY.unstagedEmpty },
+      { comparison: 'indexToHead', action: '[data-unstage-all]', empty: WORKBENCH_COPY.stagedEmpty },
+    ] as const
+    expect(wrapper.findAll('[data-comparison]')).toHaveLength(expected.length)
+    for (const { comparison, action, empty } of expected) {
+      const group = wrapper.get(groupSelector(comparison))
+      expect(rows(wrapper, comparison)).toHaveLength(0)
+      expect(group.get('[data-changes-empty]').text()).toBe(empty)
+      expect(group.get(action).attributes('disabled')).toBeDefined()
+    }
+    await wrapper.setProps({ entries: [file('active.ts')] })
+    expect(wrapper.get('[data-stage-all]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-unstage-all]').attributes('disabled')).toBeDefined()
   })
 
   it('keeps side-panel bulk actions in the group headers and file actions out of row flow', async () => {

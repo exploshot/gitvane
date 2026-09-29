@@ -75,7 +75,7 @@ function hoverDetail(entry: SubtreeEntry): string {
         <span class="subtree-group-count">{{ subtreeState === 'ready' ? count : '—' }}</span>
         <GcIcon name="chevron" size="branch" :class="open ? '' : '-rotate-90'" class="subtree-group-chevron" />
       </button>
-      <GcButton :data-ui="`${NAMESPACE}.add`" :aria-label="SUBMODULE_COPY.addSubtreeHeading" @click="openModal">{{ SUBMODULE_COPY.addSubtreeHeading }}</GcButton>
+      <GcButton size="row" :data-ui="`${NAMESPACE}.add`" :aria-label="SUBMODULE_COPY.addSubtreeHeading" @click="openModal">{{ SUBMODULE_COPY.addSubtreeHeading }}</GcButton>
     </div>
     <GcExplorerAsyncGroup v-show="open" :namespace="NAMESPACE" :state="subtreeState" :error="subtreeError"
       :count="count" :loading-text="SUBMODULE_COPY.subtreesLoading" :empty-text="SUBMODULE_COPY.subtreesSidebarEmpty">

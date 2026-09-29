@@ -149,3 +149,38 @@ it('dims proven descendants and WIPs when older ancestry leaves the loaded windo
   expect(hover.dimmed.value.size).toBe(0)
   scope.stop()
 })
+
+describe('graph hover outside the window', () => {
+  const exits = [
+    { name: 'window blur', exit: () => window.dispatchEvent(new Event('blur')) },
+    { name: 'pointer leaving the document', exit: () => document.dispatchEvent(new MouseEvent('mouseout', { relatedTarget: null })) },
+  ] as const
+
+  it('clears the dimmed lineage when the window loses the pointer or focus', () => {
+    let dimmedBeforeExit = 0
+    for (const { exit } of exits) {
+      const scope = effectScope()
+      const nodes = ref([{ sha: 'child', parents: ['head'] }, { sha: 'head', parents: ['root'] }, { sha: 'root', parents: [] }])
+      const hover = scope.run(() => useGraphHover(nodes, ref('repo')))!
+      hover.enter('head')
+      vi.advanceTimersByTime(GRAPH_HOVER_DELAY_MS)
+      dimmedBeforeExit += hover.dimmed.value.size
+      exit()
+      expect(hover.target.value).toBeNull()
+      expect(hover.dimmed.value.size).toBe(0)
+      scope.stop()
+    }
+    expect(dimmedBeforeExit).toBeGreaterThanOrEqual(exits.length)
+  })
+
+  it('keeps the lineage while the pointer moves between rows inside the document', () => {
+    const scope = effectScope()
+    const nodes = ref([{ sha: 'child', parents: ['head'] }, { sha: 'head', parents: [] }])
+    const hover = scope.run(() => useGraphHover(nodes, ref('repo')))!
+    hover.enter('head')
+    vi.advanceTimersByTime(GRAPH_HOVER_DELAY_MS)
+    document.dispatchEvent(new MouseEvent('mouseout', { relatedTarget: document.body }))
+    expect(hover.target.value).toBe('head')
+    scope.stop()
+  })
+})

@@ -30,7 +30,7 @@ const props = withDefaults(defineProps<{
   commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; now: number; widths?: GraphColumnWidths
   worktreePaths?: readonly string[]; worktreeBranches?: readonly GraphRefWorktree[]; repositoryKey?: string | null
   contextKey?: string | null; activeRefSha?: string | null; pinnedRef?: string | null
-  dimmed?: boolean; highlighted?: boolean; reorderModifierHeld?: boolean
+  dimmed?: boolean; highlighted?: boolean; hoverOrigin?: boolean; reorderModifierHeld?: boolean
   refActionPending?: boolean; refActionError?: string | null
 }>(), {
   widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), worktreePaths: () => [], worktreeBranches: () => [],
@@ -266,7 +266,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
-  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :draggable="reorderModifierHeld"
+  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" :data-hover-origin="hoverOrigin === true" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :draggable="reorderModifierHeld"
     :actions="commitActions()" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     @open="startPullRequest.check()" @close="startPullRequest.close()"
     class="commit-row graph-hover-row grid items-center border-b text-gc-12"

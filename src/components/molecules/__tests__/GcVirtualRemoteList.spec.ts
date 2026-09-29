@@ -62,6 +62,20 @@ describe('virtual remote navigation', () => {
     expect(remote.text()).not.toMatch(/core|not available/i)
   })
 
+  it('shows the remote host once followed by the repository path', () => {
+    const url = 'github.com:exploshot/next-git-gui.git'
+    const wrapper = mount(GcVirtualRemoteList, {
+      props: { remotes: [{ name: 'origin', url, branches: [] }] },
+      global: { plugins: [createPinia()] },
+    })
+    const lines = wrapper.get('[data-ui="explorer-remote-group"]').findAll('p')
+    expect(lines).toHaveLength(2)
+    const detail = lines[1]!
+    expect(detail.text()).toBe(EXPLORER_COPY.remoteDetails('github.com', 'exploshot/next-git-gui'))
+    expect(detail.text().split('github.com')).toHaveLength(2)
+    expect(detail.attributes('title')).toBe(url)
+  })
+
   it('mounts and focuses the last remote branch and skips headers when crossing groups', async () => {
     const remotes = Array.from({ length: 100 }, (_, index) => ({ name: `remote-${index}`, url: null, branches: [makeBranch(`remote-${index}/main`, String(index), 'remoteBranch')] }))
     const wrapper = mount(GcVirtualRemoteList, { props: { remotes }, attachTo: document.body, global: { plugins: [createPinia()] } })

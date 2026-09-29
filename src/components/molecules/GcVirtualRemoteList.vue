@@ -5,7 +5,7 @@ import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import type { ExplorerRemote } from '@/composables/useExplorer'
 import { useExplorerListKeyboardNavigation } from '@/composables/useExplorerListKeyboardNavigation'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
-import { classifyRemoteProvider } from '@/composables/useRemoteProvider'
+import { classifyRemoteProvider, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
 import { EXPLORER_COPY, EXPLORER_LIST_MAX_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer'
 import type { BranchRef, IpcError } from '@/types/generated/bindings'
 
@@ -22,7 +22,9 @@ function providerLabel(url: string | null): string {
 function detailLabel(url: string | null): string | null {
   if (url === null) return null
   const { host } = classifyRemoteProvider(url)
-  return host === null ? url : EXPLORER_COPY.remoteDetails(host, url)
+  if (host === null) return url
+  const path = repositoryPathFromSanitizedRemoteUrl(url)
+  return path === null ? host : EXPLORER_COPY.remoteDetails(host, path)
 }
 const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(
   items, EXPLORER_REF_ROW_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS,
@@ -42,7 +44,7 @@ const navigate = useExplorerListKeyboardNavigation(items, containerRef, EXPLORER
       <div v-for="(row, index) in visibleItems" :key="row.key" data-virtual-remote-row class="absolute inset-x-0" :style="{ top: `${(range.first + index) * EXPLORER_REF_ROW_HEIGHT_PX}px`, height: `${EXPLORER_REF_ROW_HEIGHT_PX}px` }">
         <div v-if="row.kind === 'remote'" data-ui="explorer-remote-group" class="remote-heading px-gc-12 text-gc-10">
           <p class="truncate text-tx2" :title="row.name">{{ row.name }} · {{ providerLabel(row.url) }}</p>
-          <p v-if="detailLabel(row.url) !== null" class="truncate text-tx3" :title="detailLabel(row.url) ?? undefined">{{ detailLabel(row.url) }}</p>
+          <p v-if="detailLabel(row.url) !== null" class="truncate text-tx3" :title="row.url ?? undefined">{{ detailLabel(row.url) }}</p>
         </div>
         <GcExplorerRefRow v-else :branch="row.branch" compact class="h-full" @select="emit('select', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
       </div>

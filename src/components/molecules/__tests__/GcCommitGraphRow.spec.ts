@@ -430,3 +430,20 @@ describe('GcUncommittedRow', () => {
     expect(wrapper.classes()).toContain('bg-acbg')
   })
 })
+
+describe('commit row hover lineage state', () => {
+  it('marks only the hovered origin distinctly from dimmed and highlighted rows', () => {
+    const states = [
+      { props: { hoverOrigin: true, highlighted: true, dimmed: false }, origin: 'true', dimmed: 'false' },
+      { props: { highlighted: true, dimmed: false }, origin: 'false', dimmed: 'false' },
+      { props: { dimmed: true }, origin: 'false', dimmed: 'true' },
+    ] as const
+    const rendered = states.map(state => {
+      const row = mountCommitRow(state.props).get('[data-commit-row]')
+      return { origin: row.attributes('data-hover-origin'), dimmed: row.attributes('data-hover-dimmed') }
+    })
+    expect(rendered.filter(row => row.origin !== undefined && row.dimmed !== undefined)).toHaveLength(states.length)
+    expect(rendered.filter(row => row.origin === 'true')).toHaveLength(1)
+    expect(rendered).toEqual(states.map(({ origin, dimmed }) => ({ origin, dimmed })))
+  })
+})

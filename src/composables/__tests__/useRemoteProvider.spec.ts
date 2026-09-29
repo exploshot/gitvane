@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyRemoteProvider, hostFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
+import { classifyRemoteProvider, hostFromSanitizedRemoteUrl, repositoryPathFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
 
 describe('classifyRemoteProvider', () => {
   it('classifies a GitHub HTTPS origin with URL and host populated', () => {
@@ -66,5 +66,28 @@ describe('hostFromSanitizedRemoteUrl', () => {
 
   it('extracts the host from an ssh:// remote with a non-default port', () => {
     expect(hostFromSanitizedRemoteUrl('ssh://git@github.com:22/owner/repo.git')).toBe('github.com')
+  })
+})
+
+describe('repositoryPathFromSanitizedRemoteUrl', () => {
+  const cases = [
+    ['github.com:exploshot/next-git-gui.git', 'exploshot/next-git-gui'],
+    ['git@github.com:exploshot/next-git-gui.git', 'exploshot/next-git-gui'],
+    ['https://github.com/exploshot/next-git-gui.git', 'exploshot/next-git-gui'],
+    ['ssh://git@github.com:22/owner/repo.git/', 'owner/repo'],
+    ['gitlab.example.com:group/sub/repo', 'group/sub/repo'],
+  ] as const
+
+  it('extracts the owner and repository path without the host or .git suffix', () => {
+    const parsed = cases.map(([url]) => ({ path: repositoryPathFromSanitizedRemoteUrl(url), host: hostFromSanitizedRemoteUrl(url) }))
+    const resolved = parsed.filter(entry => entry.path !== null && entry.host !== null)
+    expect(resolved).toHaveLength(cases.length)
+    expect(parsed.map(entry => entry.path)).toEqual(cases.map(([, path]) => path))
+    for (const { path, host } of resolved) expect(path).not.toContain(host)
+  })
+
+  it('returns null when no repository path is present or the URL is unparsable', () => {
+    expect(repositoryPathFromSanitizedRemoteUrl('https://github.com/')).toBeNull()
+    expect(repositoryPathFromSanitizedRemoteUrl('not-a-remote-url')).toBeNull()
   })
 })

@@ -315,7 +315,7 @@ describe('automatic repository refresh', () => {
 
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(refresh).toHaveBeenCalledTimes(2)
-    expect(store.refreshState).toBe('loading')
+    expect(store.refreshState).toBe('ready')
     expect(store.refreshError).toBeNull()
 
     delete store.stagingPending['file']
@@ -324,6 +324,23 @@ describe('automatic repository refresh', () => {
     expect(getToken).toHaveBeenCalledTimes(3)
     expect(store.refreshState).toBe('ready')
     expect(store.refreshError).toBeNull()
+  })
+  it('clears the updating indicator when a changed-token refresh is skipped and nothing retries it', async () => {
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(store.refreshState).toBe('ready')
+    getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
+    const states: string[] = []
+    refresh.mockImplementation(async () => { states.push(store.refreshState); return false })
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(states).toEqual(['loading'])
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(states.length).toBeGreaterThanOrEqual(2)
+    expect(store.refreshState).toBe('ready')
   })
   it('retries a blocked local native invalidation as soon as staging clears', async () => {
     const { store, refresh, tabId } = setup()

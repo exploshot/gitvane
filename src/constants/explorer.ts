@@ -25,7 +25,7 @@ export const EXPLORER_COPY = {
   providerGitHub: 'GitHub',
   remoteMetadataError: 'Remote details could not be loaded.',
   retry: 'Retry',
-  remoteDetails: (host: string, url: string) => `${host} · ${url}`,
+  remoteDetails: (host: string, path: string) => `${host} · ${path}`,
   statusUnknown: 'Status unavailable',
   branchesLoading: 'Loading branches…',
   remotesLoading: 'Loading remotes…',

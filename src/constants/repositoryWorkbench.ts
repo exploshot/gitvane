@@ -21,7 +21,7 @@ export const WORKBENCH_COPY = {
   historyActions: 'History actions',
   closeDiff: 'Close diff', focusDiff: 'Expand diff', restoreDiff: 'Restore graph',
   unified: 'Unified', split: 'Split', staged: 'Staged', unstaged: 'Unstaged',
-  loading: 'Loading changes…', retry: 'Retry', empty: 'No changes in this comparison.',
+  loading: 'Loading changes…', retry: 'Retry', unstagedEmpty: 'No unstaged changes.', stagedEmpty: 'No staged changes.',
   chooseFile: 'Select a file to inspect its diff.', worktree: 'Worktree changes',
   openWorktree: 'Open worktree', inspecting: 'Inspection only · active workspace unchanged',
   settings: 'Repository settings', back: 'Back to repository', general: 'General', integrations: 'Integrations',

@@ -14,7 +14,7 @@ import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { isRepositoryChangeToken, REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
-import type { RepositoryWatchStatusKind } from '@/stores/repository'
+import type { RepositoryLoadState, RepositoryWatchStatusKind } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError, RemoteRepositoryEvent } from '@/types/generated/bindings'
@@ -96,6 +96,8 @@ function createTabController(
     if (remote && (closed.has(path) || (!pendingInvalidation && trigger !== 'manual'))) return
     let deferred = false
     let refreshSkipped = false
+    let settledBeforeCheck: RepositoryLoadState = 'idle'
+    let refreshGenerationBeforeRefresh: number | null = null
     const generationAtStart = loadGeneration.value
     const acceptedToken = accepted?.repoPath === path && accepted.loadGeneration === generationAtStart ? accepted.token : null
     const requestedGraphContext = graphContext(path)
@@ -120,6 +122,7 @@ function createTabController(
       }
       const checking = store.resolveTab(tabId)
       if (checking !== null && checking.state.refreshState !== 'error') {
+        if (checking.state.refreshState !== 'loading') settledBeforeCheck = checking.state.refreshState
         checking.state.refreshState = 'loading'
       }
       const result = await commands.getRepositoryChangeToken(path)
@@ -133,6 +136,7 @@ function createTabController(
         const skipGraph = trigger === 'reconcile' && acceptedToken !== null
           && result.data === acceptedToken && tab?.state.graphLoadError === null
           && accepted?.graphContext === requestedGraphContext
+        refreshGenerationBeforeRefresh = tab?.handles.refreshGeneration ?? null
         const refreshed = await store.refreshRepository(tabId, skipGraph)
         refreshSkipped = !refreshed
         if (refreshed && alive && current === generation && path === repoPath.value) {
@@ -164,10 +168,13 @@ function createTabController(
       if (running === current) running = null
       if (current === generation) {
         const settled = store.resolveTab(tabId)
-        if (settled !== null && path === settled.state.repoPath && settled.state.refreshState === 'loading' && !refreshSkipped) {
-          settled.state.refreshState = 'ready'
-        }
         const retryNow = pendingInvalidation && !deferred && alive && visible()
+        if (settled !== null && path === settled.state.repoPath && settled.state.refreshState === 'loading') {
+          if (!refreshSkipped) settled.state.refreshState = 'ready'
+          else if (!retryNow && refreshGenerationBeforeRefresh === settled.handles.refreshGeneration) {
+            settled.state.refreshState = settledBeforeCheck
+          }
+        }
         if (retryNow) {
           void poll('native')
         } else {

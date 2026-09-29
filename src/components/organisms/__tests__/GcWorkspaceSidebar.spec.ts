@@ -14,6 +14,7 @@ import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX,
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { STASH_COPY } from '@/constants/stash'
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { BUTTON_SIZES } from '@/constants/shell'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostSpecs, RepositoryStatus, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
 
@@ -159,6 +160,39 @@ function mountScrollingSidebar() {
 }
 
 describe('GcWorkspaceSidebar Explorer', () => {
+  it('keeps the stash and subtree header actions at the compact sidebar row size', () => {
+    const { wrapper } = mountSidebar(true)
+    const actions = wrapper.findAll('.stash-group-header [data-ui$=".save"], .subtree-group-header [data-ui$=".add"]')
+    expect(actions.map(action => action.attributes('data-ui'))).toEqual(['explorer-subtrees.add', 'explorer-stashes.save'])
+    const rowClasses = BUTTON_SIZES.row.split(' ')
+    const defaultOnly = BUTTON_SIZES.default.split(' ').filter(name => !rowClasses.includes(name))
+    expect(defaultOnly.length).toBeGreaterThan(0)
+    for (const action of actions) {
+      expect(action.classes()).toEqual(expect.arrayContaining(rowClasses))
+      for (const name of defaultOnly) expect(action.classes()).not.toContain(name)
+    }
+  })
+
+  it('renders the overflow cue from the explorer scroll position and clears it at the last entry', async () => {
+    const { wrapper } = mountSidebar(true)
+    const scroller = wrapper.get(ui('explorer-content'))
+    const metrics = { scrollTop: 0, clientHeight: 200, scrollHeight: 900 }
+    for (const key of Object.keys(metrics) as (keyof typeof metrics)[]) {
+      Object.defineProperty(scroller.element, key, { configurable: true, get: () => metrics[key], set: (value: number) => { metrics[key] = value } })
+    }
+    await scroller.trigger('scroll')
+    const shown = wrapper.findAll(ui('explorer-overflow-cue'))
+    expect(shown).toHaveLength(1)
+    expect(shown[0]!.attributes('aria-hidden')).toBe('true')
+    metrics.scrollTop = metrics.scrollHeight - metrics.clientHeight
+    await scroller.trigger('scroll')
+    expect(wrapper.findAll(ui('explorer-overflow-cue'))).toHaveLength(0)
+    await wrapper.setProps({ collapsed: true })
+    metrics.scrollTop = 0
+    await scroller.trigger('scroll')
+    expect(wrapper.findAll(ui('explorer-overflow-cue'))).toHaveLength(0)
+  })
+
   it('defaults absent stash and subtree pending callbacks to false', () => {
     const { wrapper } = mountSidebar(true)
     expect(wrapper.props('isStashActionPending')?.(0)).toBe(false)

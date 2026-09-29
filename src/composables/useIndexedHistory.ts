@@ -99,7 +99,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     try {
       const result = await commands.getCommitRange(repo, token, first, count, pinnedSha.value)
       if (disposed || owned !== generation || token !== snapshot.value) return
-      if (result.status === 'error') { layoutPending.value = false; rangeError.value = result.error.message; return }
+      if (result.status === 'error') { layoutPending.value = false; rangeError.value = errorMessage(result.error, INDEX_COPY.rangeUnavailable); return }
       const range = result.data
       if (range.snapshot !== token || range.start !== first || (range.nodes.length === 0 && !range.layoutPending) || range.nodes.length > count || !isCommitNodeArray(range.nodes)
         || !Array.isArray(range.layout) || range.layout.length !== range.nodes.length
@@ -155,7 +155,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         ? await commands.getCommitIndexStatus(repo, filter.value, retryFailed)
         : await commands.getCommitIndexProgress(repo, token)
       if (owned !== generation || disposed) return
-      if (result.status === 'error') { statusError.value = result.error.message; retryStatus(owned); return }
+      if (result.status === 'error') { statusError.value = errorMessage(result.error, INDEX_COPY.indexUnavailable); retryStatus(owned); return }
       const value = result.data
       if (token !== null && value.snapshot !== token || !Number.isSafeInteger(value.indexedCount) || value.indexedCount < 0 || typeof value.snapshot !== 'string' || typeof value.isComplete !== 'boolean'
         || (value.totalCount !== null && (!Number.isSafeInteger(value.totalCount) || value.totalCount < value.indexedCount

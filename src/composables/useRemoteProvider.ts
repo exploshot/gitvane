@@ -8,6 +8,8 @@ export interface RemoteProviderClassification {
 const SCP_LIKE_REMOTE_URL_HOST_PATTERN = /^(?:[^@/]+@)?([^:/]+):(?!\/\/)(.+)$/
 const KNOWN_REMOTE_URL_PROTOCOLS = new Set(['ssh:', 'https:', 'http:', 'git:', 'file:'])
 const GITHUB_HOST = 'github.com'
+const REMOTE_PATH_EDGE_SLASHES = /^\/+|\/+$/g
+const REMOTE_PATH_GIT_SUFFIX = /\.git$/
 
 export function hostFromSanitizedRemoteUrl(sanitizedUrl: string): string | null {
   const scpMatch = SCP_LIKE_REMOTE_URL_HOST_PATTERN.exec(sanitizedUrl)
@@ -20,6 +22,23 @@ export function hostFromSanitizedRemoteUrl(sanitizedUrl: string): string | null 
     if (!KNOWN_REMOTE_URL_PROTOCOLS.has(url.protocol)) return null
     const host = url.hostname.toLocaleLowerCase()
     return host.length === 0 ? null : host
+  } catch {
+    return null
+  }
+}
+
+function normalizedRemotePath(path: string): string | null {
+  const trimmed = path.replace(REMOTE_PATH_EDGE_SLASHES, '').replace(REMOTE_PATH_GIT_SUFFIX, '')
+  return trimmed.length === 0 ? null : trimmed
+}
+
+export function repositoryPathFromSanitizedRemoteUrl(sanitizedUrl: string): string | null {
+  const scpMatch = SCP_LIKE_REMOTE_URL_HOST_PATTERN.exec(sanitizedUrl)
+  if (scpMatch !== null) return normalizedRemotePath(scpMatch[2] ?? '')
+  try {
+    const url = new URL(sanitizedUrl)
+    if (!KNOWN_REMOTE_URL_PROTOCOLS.has(url.protocol)) return null
+    return normalizedRemotePath(decodeURIComponent(url.pathname))
   } catch {
     return null
   }

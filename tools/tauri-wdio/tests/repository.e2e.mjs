@@ -63,6 +63,9 @@ async function refreshUntilHead(expected) {
   await browser.$('[data-ui="repo.history"]').click()
   await browser.$(`[data-commit-row][data-commit-sha="${expected}"]`).waitForExist()
 }
+function workingTreeRow(group, path) {
+  return `[data-ui="working-tree-scroll"] [data-status-group="${group}"][data-working-tree-row="${path}"] > button`
+}
 async function openHistoryPurge() {
   const trigger = await browser.$('[data-ui="repo.history.actions"] [data-ui="menu-button.trigger"]')
   await trigger.waitForDisplayed()
@@ -455,7 +458,7 @@ describe('real binary repository workflow', () => {
     await browser.$('[data-ui="repo-source.open"]').click()
     await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
     await browser.$('[data-ui="repo.changes"]').click()
-    const file = await browser.$('[data-comparison="workdirToIndex"] [data-commit-file-path="story.txt"]')
+    const file = await browser.$(workingTreeRow('unstaged', 'story.txt'))
     await file.waitForDisplayed()
     await file.click()
     const stage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="stage"]')
@@ -464,7 +467,7 @@ describe('real binary repository workflow', () => {
     await browser.waitUntil(async () => (await git('diff', '--cached', '--unified=0')).includes('first hunk'))
     assert.ok(!(await git('diff', '--cached', '--unified=0')).includes('second hunk'))
 
-    const stagedFile = await browser.$('[data-comparison="indexToHead"] [data-commit-file-path="story.txt"]')
+    const stagedFile = await browser.$(workingTreeRow('staged', 'story.txt'))
     await stagedFile.waitForDisplayed()
     await stagedFile.click()
     const unstage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="unstage"]')
@@ -479,7 +482,7 @@ describe('real binary repository workflow', () => {
   it('stages one hunk and commits through real IPC', async () => {
     assert.equal(await git('diff', '--cached', '--', 'story.txt'), '')
     const originalHead = (await git('rev-parse', 'HEAD')).trim()
-    const file = await browser.$('[data-comparison="workdirToIndex"] [data-commit-file-path="story.txt"]')
+    const file = await browser.$(workingTreeRow('unstaged', 'story.txt'))
     await file.waitForDisplayed()
     await file.click()
     const stage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="stage"]')

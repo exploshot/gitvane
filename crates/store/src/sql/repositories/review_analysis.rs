@@ -1423,12 +1423,17 @@ fn validate_preindex_analysis(
         .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
     row.generation = stored_manifest.generation.clone();
     row.order_rule_digest = stored_manifest.order_rule_digest.clone();
-    let manifest = decode_manifest(&row, &stored_manifest.scope)?;
     let account = ProviderAccountRepository::find(connection, &row.provider_account_id)?
         .ok_or_else(|| invalid(INVALID_PROVENANCE))?;
-    if provider_kind(manifest.scope.provider_kind) != account.provider_kind {
-        return Err(invalid(INVALID_PROVENANCE));
-    }
+    let scope = ReviewAnalysisScope {
+        provider_kind: review_provider_kind(account.provider_kind),
+        provider_account_id: row.provider_account_id.as_str().to_owned(),
+        provider_repository_id: row.provider_repository_id.as_str().to_owned(),
+        pull_request_id: row.pull_request_id.as_str().to_owned(),
+        base_oid: row.effective_base_oid.as_str().to_owned(),
+        head_oid: row.head_oid.as_str().to_owned(),
+    };
+    let manifest = decode_manifest(&row, &scope)?;
     let chunk_count: i64 = review_analysis_chunk::table
         .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
         .count()

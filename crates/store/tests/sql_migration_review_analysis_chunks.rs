@@ -335,6 +335,35 @@ fn file_index_migration_backfills_valid_analysis_for_point_lookup() {
 }
 
 #[test]
+fn file_index_migration_discards_manifest_with_different_repository_provenance() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
+    assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    preindex_analysis(&mut connection, &page_payload());
+    let (mut manifest, pages) =
+        analysis().manifest_and_pages(&inventory(), "test-generation").expect("valid pages");
+    manifest.scope.provider_repository_id = seeded_id("d5").as_str().to_owned();
+    assert!(shared_types::ReviewAnalysis::from_pages(manifest.clone(), pages).is_ok());
+    let payload = serde_json::to_vec(&manifest).expect("mismatched manifest JSON");
+    let payload_bytes = i32::try_from(payload.len()).expect("manifest length");
+    let invalid_id = seeded_id("f6");
+    diesel::sql_query("UPDATE review_analysis SET payload = ?1, payload_bytes = ?2 WHERE id = ?3")
+        .bind::<Binary, _>(payload)
+        .bind::<Integer, _>(payload_bytes)
+        .bind::<Text, _>(invalid_id.as_str())
+        .execute(&mut connection)
+        .expect("mismatched manifest fixture");
+    preindex_valid_sibling(&mut connection);
+    assert_eq!(count(&mut connection, "review_analysis"), 2);
+    assert_eq!(count(&mut connection, "review_analysis_chunk"), 2);
+    drop(connection);
+    let connection = open_in(directory.path());
+    assert_surviving_sibling(directory.path(), connection, &seeded_id("f7"));
+}
+
+#[test]
 fn file_index_migration_discards_analysis_with_empty_file_inventory() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

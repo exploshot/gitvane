@@ -307,6 +307,53 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
         .is_none());
 }
 
+#[derive(diesel::QueryableByName)]
+struct QueryPlanDetail {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    detail: String,
+}
+
+#[test]
+fn out_of_range_page_lookup_uses_ordinal_index() {
+    use store::sql_schema::review_analysis;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    let analysis = analysis();
+    save_review_analysis(
+        &mut connection,
+        &analysis,
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("analysis saved");
+    let analysis_id: String = review_analysis::table
+        .select(review_analysis::id)
+        .first(&mut connection)
+        .expect("analysis ID");
+    let absent_ordinal = i32::try_from(analysis.stacks.len()).expect("absent ordinal fits");
+    let plan: QueryPlanDetail = diesel::sql_query(
+        "EXPLAIN QUERY PLAN SELECT ordinal FROM review_analysis_file_index \
+         WHERE review_analysis_id = ?1 AND ordinal = ?2 LIMIT 1",
+    )
+    .bind::<diesel::sql_types::Text, _>(&analysis_id)
+    .bind::<diesel::sql_types::Integer, _>(absent_ordinal)
+    .get_result(&mut connection)
+    .expect("absent page query plan");
+    assert!(plan.detail.contains("review_analysis_file_index_ordinal"), "{}", plan.detail);
+    assert!(store::get_review_analysis_page(
+        &mut connection,
+        &scope(),
+        u32::try_from(absent_ordinal).expect("absent ordinal fits"),
+    )
+    .expect("absent page lookup")
+    .is_none());
+}
+
 #[test]
 fn page_lookup_does_not_decode_the_manifest() {
     use store::sql_schema::review_analysis;

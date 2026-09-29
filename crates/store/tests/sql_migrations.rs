@@ -14,6 +14,7 @@ const VERSION_SEPARATOR: char = '_';
 const MINIMUM_MIGRATIONS: usize = 1;
 const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
 const INDEX_OBJECT_TYPE: &str = "index";
+const REVIEW_ANALYSIS_ORDINAL_INDEX: &str = "review_analysis_file_index_ordinal";
 const SAVED_VIEW_FILTER_INDEXES: [&str; 3] =
     ["pull_request_author", "saved_pr_view_provider_account_id", "saved_pr_view_unscoped_name"];
 
@@ -140,6 +141,10 @@ fn the_saved_view_filter_indexes_exist() {
         .copied()
         .collect();
     assert!(absent.is_empty(), "indexes missing after migration: {absent:?}");
+    assert!(
+        catalogued.iter().any(|found| found.as_str() == REVIEW_ANALYSIS_ORDINAL_INDEX),
+        "review analysis ordinal index missing after migration"
+    );
 }
 
 diesel::table! {

@@ -1337,15 +1337,37 @@ pub(crate) fn get_review_analysis_file_cached(
     cache: &mut ReviewPageCache,
 ) -> Result<Option<ReviewFile>> {
     let Some(row) = fetch_review_analysis_file_header(connection, scope)? else { return Ok(None) };
-    let ordinal: Option<i32> = review_analysis_file_index::table
-        .filter(review_analysis_file_index::review_analysis_id.eq(&row.id))
+    get_review_analysis_file_from_header(connection, &row, file_id, cache)
+}
+
+pub(crate) fn has_review_analysis(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<bool> {
+    fetch_review_analysis_file_header(connection, scope).map(|row| row.is_some())
+}
+
+fn review_file_ordinal(
+    connection: &mut SqliteConnection,
+    analysis_id: &RecordId,
+    file_id: &str,
+) -> Result<Option<i32>> {
+    review_analysis_file_index::table
+        .filter(review_analysis_file_index::review_analysis_id.eq(analysis_id))
         .filter(review_analysis_file_index::file_id.eq(file_id))
         .select(review_analysis_file_index::ordinal)
         .first(connection)
         .optional()
-        .map_err(|error| {
-            map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error)
-        })?;
+        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error))
+}
+
+fn get_review_analysis_file_from_header(
+    connection: &mut SqliteConnection,
+    row: &DbReviewAnalysisFileHeader,
+    file_id: &str,
+    cache: &mut ReviewPageCache,
+) -> Result<Option<ReviewFile>> {
+    let ordinal = review_file_ordinal(connection, &row.id, file_id)?;
     let Some(ordinal) = ordinal else { return Ok(None) };
     if let Some(file) = cache.cached_file(&row.id, &row.generation, ordinal, file_id)? {
         return Ok(Some(file));
@@ -1457,8 +1479,9 @@ pub(crate) fn load_review_node_expansions(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<Vec<ReviewNodeId>>> {
-    let Some(analysis) = fetch_review_analysis_row(connection, scope)? else { return Ok(None) };
-    let manifest = decode_manifest(&analysis, scope)?;
+    let Some(analysis) = fetch_review_analysis_file_header(connection, scope)? else {
+        return Ok(None);
+    };
     let rows: Vec<(String, String, Option<String>)> = review_analysis_node_expansion::table
         .filter(review_analysis_node_expansion::review_analysis_id.eq(&analysis.id))
         .select((
@@ -1475,10 +1498,9 @@ pub(crate) fn load_review_node_expansions(
         .map_err(|error| {
             map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error)
         })?;
-    let file_ids: BTreeSet<&str> = manifest.file_ids.iter().map(String::as_str).collect();
     rows.into_iter()
         .map(|(kind, file_id, section_id)| {
-            if !file_ids.contains(file_id.as_str()) {
+            if review_file_ordinal(connection, &analysis.id, &file_id)?.is_none() {
                 return Err(invalid("review analysis expansion row is invalid"));
             }
             match (kind.as_str(), section_id) {
@@ -1594,36 +1616,29 @@ pub(crate) fn set_review_node_expanded(
     connection: &mut SqliteConnection,
     request: &SetReviewNodeExpandedRequest,
 ) -> Result<()> {
-    let stored = fetch_review_analysis_row(connection, &request.scope)?
+    set_review_node_expanded_cached(connection, request, &mut ReviewPageCache::default())
+}
+
+pub(crate) fn set_review_node_expanded_cached(
+    connection: &mut SqliteConnection,
+    request: &SetReviewNodeExpandedRequest,
+    cache: &mut ReviewPageCache,
+) -> Result<()> {
+    let stored = fetch_review_analysis_file_header(connection, &request.scope)?
         .ok_or_else(|| invalid(STALE_COMPARISON))?;
-    let manifest = decode_manifest(&stored, &request.scope)?;
-    let analysis_id = stored.id;
+    let analysis_id = stored.id.clone();
     let (node_kind, file_id, section_id) = node_parts(&request.node_id)?;
-    let mut node_exists =
-        section_id.is_none() && manifest.file_ids.iter().any(|id| id.as_str() == file_id);
-    if let Some(section_id) = section_id {
-        for ordinal in 0..manifest.stack_ids.len() {
-            let page_ordinal = i32::try_from(ordinal)
-                .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
-            let chunk = review_analysis_chunk::table
-                .filter(review_analysis_chunk::review_analysis_id.eq(&analysis_id))
-                .filter(review_analysis_chunk::ordinal.eq(page_ordinal))
-                .select(DbReviewAnalysisChunk::as_select())
-                .first(connection)
-                .optional()
-                .map_err(|error| {
-                    map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error)
-                })?
-                .ok_or_else(|| invalid("review analysis stack page is missing"))?;
-            let page = decode_page(chunk, &manifest)?;
-            if let Some(file) = page.files.iter().find(|file| file.id == file_id) {
-                node_exists = file.section_tree.as_ref().is_some_and(|tree| {
-                    tree.sections.iter().any(|section| section.id == section_id)
-                });
-                break;
-            }
-        }
-    }
+    let node_exists = match section_id {
+        Some(section_id) => get_review_analysis_file_from_header(
+            connection, &stored, file_id, cache,
+        )?
+        .is_some_and(|file| {
+            file.section_tree
+                .as_ref()
+                .is_some_and(|tree| tree.sections.iter().any(|section| section.id == section_id))
+        }),
+        None => review_file_ordinal(connection, &analysis_id, file_id)?.is_some(),
+    };
     if !node_exists {
         return Err(invalid("review analysis node does not belong to the current analysis"));
     }

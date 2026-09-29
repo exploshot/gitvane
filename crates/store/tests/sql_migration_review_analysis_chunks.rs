@@ -245,6 +245,62 @@ fn file_index_migration_backfills_valid_analysis_for_point_lookup() {
 }
 
 #[test]
+fn file_index_migration_discards_duplicate_stack_ids() {
+    const FILE_COUNT: usize = 4;
+    const STACK_COUNT: usize = 2;
+    let migration = include_str!("../migrations/00000000000045_review_analysis_file_index/up.sql");
+    assert!(migration.contains("GROUP BY stack.stack_id HAVING COUNT(*) > 1"));
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
+    assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    connection
+        .batch_execute(
+            "DROP TABLE review_analysis_chunk; \
+             CREATE TABLE review_analysis_chunk ( \
+                 review_analysis_id TEXT NOT NULL REFERENCES review_analysis(id) ON DELETE CASCADE, \
+                 ordinal INTEGER NOT NULL CHECK (ordinal >= 0), \
+                 stack_id TEXT NOT NULL, \
+                 payload BLOB NOT NULL, \
+                 payload_bytes INTEGER NOT NULL CHECK (payload_bytes BETWEEN 1 AND 16777216), \
+                 PRIMARY KEY (review_analysis_id, ordinal), \
+                 CHECK (length(payload) = payload_bytes) \
+             ) STRICT",
+        )
+        .expect("duplicate stack fixture table");
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let (analysis, inventory) = large_analysis_and_inventory_for(FILE_COUNT, STACK_COUNT);
+    let (mut manifest, mut pages) =
+        analysis.manifest_and_pages(&inventory, "test-generation").expect("valid pages");
+    assert_eq!(manifest.stack_ids.len(), STACK_COUNT);
+    assert_eq!(pages.len(), STACK_COUNT);
+    let duplicate_id = manifest.stack_ids[0].clone();
+    manifest.stack_ids[1] = duplicate_id.clone();
+    manifest.file_tree_stack_ids[1] = duplicate_id.clone();
+    pages[1].stack.id = duplicate_id.clone();
+    pages[1].file_tree.stack_id = duplicate_id.clone();
+    preindex_manifest(&mut connection, &manifest);
+    for page in pages {
+        preindex_chunk(
+            &mut connection,
+            i32::try_from(page.ordinal).expect("ordinal fits"),
+            &page.stack.id,
+            &serde_json::to_vec(&page).expect("page JSON"),
+        );
+    }
+    assert_eq!(count(&mut connection, "review_analysis"), 1);
+    assert_eq!(
+        count(&mut connection, "review_analysis_chunk"),
+        i64::try_from(STACK_COUNT).expect("stack count fits")
+    );
+    let applied = connection.run_next_migration(MIGRATIONS).expect("apply file index");
+    assert_eq!(applied.to_string(), FILE_INDEX_MIGRATION_VERSION);
+    assert_eq!(count(&mut connection, "review_analysis"), 0);
+    assert_eq!(count(&mut connection, "review_analysis_chunk"), 0);
+    assert_eq!(count(&mut connection, "review_analysis_file_index"), 0);
+}
+
+#[test]
 fn file_index_migration_removes_unindexable_analysis_and_cascades_chunks() {
     let mut missing_manifest_file: ReviewAnalysisPage =
         serde_json::from_slice(&page_payload()).expect("page JSON");

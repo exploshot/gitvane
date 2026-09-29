@@ -221,7 +221,7 @@ pub(crate) async fn validate_review_mark_scope(
                 .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
         }
     }
-    if store.get_review_analysis_manifest(scope.clone()).await.map_err(IpcError::from)?.is_none() {
+    if !store.has_review_analysis(scope.clone()).await.map_err(IpcError::from)? {
         return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
     }
     Err(IpcError::from(invalid(REVIEW_MARK_NODE_UNKNOWN)))

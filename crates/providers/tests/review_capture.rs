@@ -84,7 +84,8 @@ fn paged_response(value: Value, next: Option<&str>) -> TransportResult {
     Ok(reply)
 }
 
-fn github_file_pages(files: &[Value], page_size: usize) -> Vec<TransportResult> {
+fn github_file_pages(files: &[Value]) -> Vec<TransportResult> {
+    let page_size = DEFAULT_PAGE_SIZE as usize;
     let page_count = files.chunks(page_size).count();
     assert!(page_count > 0);
     files
@@ -227,26 +228,27 @@ fn gitlab_version_with_id(id: u64) -> Value {
 
 #[tokio::test]
 async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_compare_request() {
+    const FILE_COUNT: usize = 1_001;
     let scope = github_scope();
-    let mut first: Vec<_> = (0..1_000).map(|index| github_file(index, index == 0)).collect();
-    first[1]["status"] = Value::String("renamed".to_owned());
-    first[1]["previous_filename"] = Value::String("src/previous.rs".to_owned());
-    first[1].as_object_mut().unwrap().remove("patch");
-    let next = "https://api.github.com:443/repositories/42/pulls/7/files?per_page=100&page=2";
-    let transport = ScriptedTransport::new(vec![
+    let mut files: Vec<_> = (0..FILE_COUNT).map(|index| github_file(index, index == 0)).collect();
+    files[1]["status"] = Value::String("renamed".to_owned());
+    files[1]["previous_filename"] = Value::String("src/previous.rs".to_owned());
+    files[1].as_object_mut().unwrap().remove("patch");
+    let expected_file_requests = files.len().div_ceil(DEFAULT_PAGE_SIZE as usize);
+    let mut replies = vec![
         response(github_repository()),
-        response(github_pull(1_001, HEAD)),
+        response(github_pull(FILE_COUNT as u64, HEAD)),
         response(compare()),
-        paged_response(Value::Array(first), Some(next)),
-        response(json!([github_file(1_000, false)])),
-        response(github_pull(1_001, HEAD)),
-    ]);
+    ];
+    replies.extend(github_file_pages(&files));
+    replies.push(response(github_pull(FILE_COUNT as u64, HEAD)));
+    let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("the complete capture must succeed");
     };
-    assert_eq!(capture.files.len(), 1_001);
+    assert_eq!(capture.files.len(), FILE_COUNT);
     assert_eq!(capture.comparison_candidate.oid, CANDIDATE);
     assert_eq!(
         capture.comparison_candidate.source,
@@ -254,12 +256,18 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
     );
     assert_eq!(capture.files[0].coverage, ReviewPatchCoverage::ProviderOmitted);
     assert_eq!(capture.files[1].coverage, ReviewPatchCoverage::ProviderOmitted);
-    assert_eq!(capture.inventory_provenance.expected_file_count, 1_001);
+    assert_eq!(capture.inventory_provenance.expected_file_count, FILE_COUNT);
     assert!(capture.inventory_provenance.terminal_page_observed);
     assert_eq!(
         transport.request_paths()[2],
         format!("/repos/group/project/compare/{BASE}...{HEAD}"),
     );
+    let file_requests = transport
+        .request_paths()
+        .into_iter()
+        .filter(|path| path.ends_with("/pulls/7/files"))
+        .count();
+    assert_eq!(file_requests, expected_file_requests);
     transport.assert_consumed();
 }
 
@@ -276,7 +284,7 @@ async fn github_refuses_a_collected_inventory_at_the_3000_file_endpoint_ceiling(
         response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)),
         response(compare()),
     ];
-    replies.extend(github_file_pages(&fixture, DEFAULT_PAGE_SIZE as usize));
+    replies.extend(github_file_pages(&fixture));
     replies.push(response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -367,7 +375,7 @@ async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_invent
         response(github_pull(files.len() as u64, HEAD)),
         response(compare()),
     ];
-    let pages = github_file_pages(&files, page_size);
+    let pages = github_file_pages(&files);
     assert!(pages.len() > consumed_pages);
     for reply in pages.iter().take(consumed_pages) {
         assert!(reply.as_ref().expect("file page response").body.len() < MAX_RESPONSE_BYTES);

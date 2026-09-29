@@ -663,6 +663,10 @@ impl SqlStore {
         .await
     }
 
+    pub async fn has_review_analysis(&self, scope: ReviewAnalysisScope) -> Result<bool> {
+        self.call(move |connection| store::has_review_analysis(connection, &scope)).await
+    }
+
     #[cfg(feature = "test-fixtures")]
     pub fn review_analysis_page_decode_count(&self) -> Result<usize> {
         self.review_page_cache.lock().map(|cache| cache.decode_count()).map_err(|_| {
@@ -754,7 +758,18 @@ impl SqlStore {
         &self,
         request: SetReviewNodeExpandedRequest,
     ) -> Result<()> {
-        self.call(move |connection| store::set_review_node_expanded(connection, &request)).await
+        let cache = Arc::clone(&self.review_page_cache);
+        self.call(move |connection| {
+            let mut cache = cache.lock().map_err(|_| {
+                sql_failure(
+                    REVIEW_ANALYSIS_DECODE_OPERATION,
+                    SQL_DATABASE_SUBJECT,
+                    "review analysis page cache lock is poisoned".to_owned(),
+                )
+            })?;
+            store::set_review_node_expanded_cached(connection, &request, &mut cache)
+        })
+        .await
     }
 
     #[cfg(feature = "test-fixtures")]

@@ -2225,6 +2225,65 @@ fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
 }
 
 #[test]
+fn last_stack_section_expansion_decodes_only_its_indexed_page() {
+    use store::sql_schema::review_analysis_chunk;
+
+    const FILE_COUNT: usize = 6;
+    const STACK_COUNT: usize = 3;
+    let (mut analysis, mut inventory) = large_analysis_and_inventory_for(FILE_COUNT, STACK_COUNT);
+    assert_eq!(analysis.files.len(), FILE_COUNT);
+    assert_eq!(analysis.stacks.len(), STACK_COUNT);
+    let last_file = analysis.files.last_mut().expect("last file exists");
+    last_file.line_coverage = ReviewFileLineCoverage::Complete;
+    let mut section_tree =
+        section_analysis().files[0].section_tree.clone().expect("section tree exists");
+    section_tree.sections[0].changed_line_ranges[0].file_path = last_file.path.clone();
+    last_file.section_tree = Some(section_tree);
+    inventory.files.last_mut().expect("last inventory file exists").line_coverage =
+        ReviewFileLineCoverage::Complete;
+    let node_id = ReviewNodeId::Section {
+        file_id: last_file.id.clone(),
+        section_id: "section-main".to_string(),
+    };
+    assert_eq!(
+        analysis.stacks.last().expect("last stack exists").file_ids.last(),
+        Some(&last_file.id)
+    );
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
+        .expect("analysis saved");
+    let last_ordinal = i32::try_from(STACK_COUNT - 1).expect("last ordinal fits");
+    let corrupted = diesel::update(
+        review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.ne(last_ordinal)),
+    )
+    .set((
+        review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+        review_analysis_chunk::payload_bytes.eq(2),
+    ))
+    .execute(&mut connection)
+    .expect("corrupt preceding chunks");
+    assert_eq!(corrupted, STACK_COUNT - 1);
+    store::take_review_analysis_page_decode_count();
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest { scope: scope(), node_id: node_id.clone(), expanded: true },
+    )
+    .expect("last stack section expanded");
+    assert_eq!(store::take_review_analysis_page_decode_count(), 1);
+    assert_eq!(
+        load_review_node_expansions(&mut connection, &scope())
+            .expect("expansions read")
+            .expect("analysis exists"),
+        vec![node_id]
+    );
+    assert_eq!(store::take_review_analysis_page_decode_count(), 0);
+}
+
+#[test]
 fn retention_keeps_three_newest_invalid_heads_and_expires_after_seven_days() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

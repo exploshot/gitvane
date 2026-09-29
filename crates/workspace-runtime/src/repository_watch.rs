@@ -556,6 +556,8 @@ impl RepositoryWatchService {
         let callback_ref_changes = ref_changes.clone();
         let callback_common =
             if remote { Some(git_engine::repository_identity(repo_path)?) } else { None };
+        let relevance =
+            if remote { None } else { Some(git_engine::repository_watch_relevance(repo_path)?) };
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                 if callback_stop.load(Ordering::Acquire)
@@ -578,6 +580,18 @@ impl RepositoryWatchService {
                     }
                     Ok(event) if matches!(event.kind, EventKind::Access(_)) => return,
                     Ok(event) => {
+                        if let Some(relevance) = &relevance {
+                            match relevance.affects_repository(&event.paths) {
+                                Ok(true) => {}
+                                Ok(false) => return,
+                                Err(error) => {
+                                    if !record_callback_error(&callback_error, &error.to_string()) {
+                                        callback_stop.store(true, Ordering::Release);
+                                        return;
+                                    }
+                                }
+                            }
+                        }
                         if let (Some(ref_changes), Some(common)) =
                             (&callback_ref_changes, &callback_common)
                         {
@@ -601,18 +615,12 @@ impl RepositoryWatchService {
                             }
                         }
                     }
-                    Err(error) => match callback_error.lock() {
-                        Ok(mut latest) => {
-                            *latest = Some(
-                                error.to_string().chars().take(MAX_ERROR_CHARACTERS).collect(),
-                            );
-                        }
-                        Err(_) => {
-                            eprintln!("repository watcher error state lock poisoned");
+                    Err(error) => {
+                        if !record_callback_error(&callback_error, &error.to_string()) {
                             callback_stop.store(true, Ordering::Release);
                             return;
                         }
-                    },
+                    }
                 }
                 match sender.try_send(()) {
                     Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
@@ -1044,6 +1052,19 @@ fn run_events(
         }
     }
     Ok(())
+}
+
+fn record_callback_error(slot: &Mutex<Option<String>>, detail: &str) -> bool {
+    match slot.lock() {
+        Ok(mut latest) => {
+            *latest = Some(detail.chars().take(MAX_ERROR_CHARACTERS).collect());
+            true
+        }
+        Err(_) => {
+            eprintln!("repository watcher error state lock poisoned");
+            false
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, Error> {

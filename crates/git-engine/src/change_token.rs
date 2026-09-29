@@ -11,7 +11,7 @@ use crate::worktrees::list_worktrees;
 // watcher and the frontend reconciliation refresh. see NGG-172
 const CHANGE_TOKEN_OPERATION: &str = "repository_change_token";
 
-const WORKTREE_ENTRIES: [&str; 15] = [
+pub(crate) const WORKTREE_ENTRIES: [&str; 15] = [
     "HEAD",
     "index",
     "ORIG_HEAD",
@@ -29,7 +29,7 @@ const WORKTREE_ENTRIES: [&str; 15] = [
     "locked",
 ];
 
-const COMMON_ENTRIES: [&str; 9] = [
+pub(crate) const COMMON_ENTRIES: [&str; 9] = [
     "config",
     "packed-refs",
     "shallow",

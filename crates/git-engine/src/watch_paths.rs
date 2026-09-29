@@ -1,11 +1,15 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use git2::Repository;
 use shared_errors::Error;
 
+use crate::change_token::{COMMON_ENTRIES, WORKTREE_ENTRIES};
 use crate::repository::{git_err, open_repository};
 
 const MAX_DIRECTORIES: usize = 2048;
+const LOCK_SUFFIX: &str = ".lock";
+const TRACKED_STAGE: i32 = 0;
 const MAX_ENTRIES: usize = 100_000;
 const OPERATION: &str = "repository_watch_paths";
 
@@ -92,6 +96,99 @@ pub fn repository_watch_paths(repo_path: &str) -> Result<Vec<PathBuf>, Error> {
         }
     }
     Ok(directories.into_iter().collect())
+}
+
+struct WatchedWorktree {
+    root: PathBuf,
+    repository: Repository,
+}
+
+impl WatchedWorktree {
+    fn affects_repository(&self, path: &Path) -> Result<bool, Error> {
+        let relative = path
+            .strip_prefix(&self.root)
+            .map_err(|_| invalid("watch event escaped its worktree"))?;
+        if relative.as_os_str().is_empty()
+            || !self
+                .repository
+                .status_should_ignore(relative)
+                .map_err(|error| git_err(OPERATION, error))?
+        {
+            return Ok(true);
+        }
+        let mut index = self.repository.index().map_err(|error| git_err(OPERATION, error))?;
+        index.read(false).map_err(|error| git_err(OPERATION, error))?;
+        Ok(index.get_path(relative, TRACKED_STAGE).is_some())
+    }
+}
+
+pub struct RepositoryWatchRelevance {
+    git_dirs: Vec<PathBuf>,
+    worktrees: Vec<WatchedWorktree>,
+}
+
+impl RepositoryWatchRelevance {
+    pub fn affects_repository(&self, paths: &[PathBuf]) -> Result<bool, Error> {
+        if paths.is_empty() {
+            return Ok(true);
+        }
+        for path in paths {
+            if self.path_affects_repository(path)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn path_affects_repository(&self, path: &Path) -> Result<bool, Error> {
+        let git_dir = self
+            .git_dirs
+            .iter()
+            .filter(|directory| path.starts_with(directory))
+            .max_by_key(|directory| directory.components().count());
+        let worktree = self
+            .worktrees
+            .iter()
+            .filter(|worktree| path.starts_with(&worktree.root))
+            .max_by_key(|worktree| worktree.root.components().count());
+        match (git_dir, worktree) {
+            (Some(directory), Some(worktree))
+                if worktree.root.components().count() > directory.components().count() =>
+            {
+                worktree.affects_repository(path)
+            }
+            (Some(directory), _) => path
+                .strip_prefix(directory)
+                .map(is_git_state_path)
+                .map_err(|_| invalid("watch event escaped its git directory")),
+            (None, Some(worktree)) => worktree.affects_repository(path),
+            (None, None) => Ok(true),
+        }
+    }
+}
+
+fn is_git_state_path(relative: &Path) -> bool {
+    relative.as_os_str().is_empty()
+        || WORKTREE_ENTRIES.iter().chain(COMMON_ENTRIES.iter()).any(|entry| {
+            relative.starts_with(entry) || relative == Path::new(&format!("{entry}{LOCK_SUFFIX}"))
+        })
+}
+
+// NGG-954: a write to a gitignored file or a non-state git-dir file (e.g.
+// the gate's streamed gate.raw.log) must not invalidate the repository.
+pub fn repository_watch_relevance(repo_path: &str) -> Result<RepositoryWatchRelevance, Error> {
+    let mut git_dirs = vec![crate::repository_identity(repo_path)?];
+    let mut worktrees = Vec::new();
+    for worktree in crate::list_worktrees(repo_path)? {
+        if worktree.prunable {
+            continue;
+        }
+        let repository = open_repository(&worktree.path)?;
+        let root = Path::new(&worktree.path).canonicalize().map_err(io_error)?;
+        git_dirs.push(repository.path().canonicalize().map_err(io_error)?);
+        worktrees.push(WatchedWorktree { root, repository });
+    }
+    Ok(RepositoryWatchRelevance { git_dirs, worktrees })
 }
 
 // NGG-302: canonical rebase recovery/sequencer roots for every registered

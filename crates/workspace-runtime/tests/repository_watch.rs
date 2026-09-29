@@ -1095,3 +1095,90 @@ fn remote_aggregate_watch_capacity_binds_before_the_owner_subscription_limit() {
     assert_eq!(service.active_subscription_count().unwrap(), 0);
     service.shutdown().unwrap();
 }
+
+#[test]
+fn watch_relevance_drops_ignored_and_non_state_git_dir_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    git(&root, &["init"]);
+    std::fs::write(root.join(".gitignore"), "*.log\ntarget/\n").unwrap();
+    std::fs::create_dir_all(root.join("target/tracked")).unwrap();
+    std::fs::write(root.join("target/tracked/source.rs"), "tracked\n").unwrap();
+    git(&root, &["add", "-f", "target/tracked/source.rs"]);
+    let git_dir = root.join(".git");
+    let relevance = git_engine::repository_watch_relevance(root.to_str().unwrap()).unwrap();
+    let relevant = [
+        root.join("changed.txt"),
+        root.join(".gitignore"),
+        root.join("target/tracked/source.rs"),
+        git_dir.join("HEAD"),
+        git_dir.join("index"),
+        git_dir.join("index.lock"),
+        git_dir.join("config.lock"),
+        git_dir.join("refs/heads/feature"),
+        git_dir.join("worktrees/linked/HEAD"),
+    ];
+    let irrelevant = [
+        root.join("gate.log"),
+        root.join("target/build/output.o"),
+        root.join("target"),
+        git_dir.join("gate.raw.log"),
+        git_dir.join("gate.lock/pid"),
+        git_dir.join("FETCH_HEAD"),
+    ];
+    assert!(relevant.len() >= 9 && irrelevant.len() >= 6);
+    for path in &relevant {
+        assert!(
+            relevance.affects_repository(std::slice::from_ref(path)).unwrap(),
+            "{} must invalidate",
+            path.display()
+        );
+    }
+    for path in &irrelevant {
+        assert!(
+            !relevance.affects_repository(std::slice::from_ref(path)).unwrap(),
+            "{} must not invalidate",
+            path.display()
+        );
+    }
+    assert!(relevance.affects_repository(&[]).unwrap());
+    assert!(relevance.affects_repository(&[irrelevant[0].clone(), relevant[0].clone()]).unwrap());
+}
+
+#[test]
+fn local_watcher_stays_quiet_for_ignored_and_gate_log_writes() {
+    const QUIET_WINDOW: Duration = Duration::from_millis(1_500);
+    const WRITE_ROUNDS: usize = 20;
+    const DELIVERY_DEADLINE: Duration = Duration::from_secs(10);
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    git(&root, &["init"]);
+    std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::new(move |event| {
+        sender.send(event).map_err(|error| Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("main", "main").unwrap();
+    let request = service.begin_subscription("main").unwrap().unwrap();
+    let subscription = service.subscribe(request, root.to_str().unwrap(), 1).unwrap();
+    while receiver.recv_timeout(QUIET_WINDOW).is_ok() {}
+    let noisy = [root.join("gate.log"), root.join(".git/gate.raw.log")];
+    let mut writes = 0;
+    for round in 0..WRITE_ROUNDS {
+        for path in &noisy {
+            std::fs::write(path, format!("line {round}\n")).unwrap();
+            writes += 1;
+        }
+    }
+    assert_eq!(writes, WRITE_ROUNDS * noisy.len());
+    assert!(
+        receiver.recv_timeout(QUIET_WINDOW).is_err(),
+        "writes to ignored and non-state git-dir files invalidated the repository"
+    );
+    std::fs::write(root.join("tracked.txt"), "change\n").unwrap();
+    let event = receiver.recv_timeout(DELIVERY_DEADLINE).unwrap();
+    assert_eq!(event.subscription, subscription.subscription);
+    assert!(event.error.is_none());
+    service.shutdown().unwrap();
+}

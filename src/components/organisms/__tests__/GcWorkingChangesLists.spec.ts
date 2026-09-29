@@ -12,6 +12,7 @@ import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
+import { workingListScope } from '@/composables/useDiffTarget'
 import type { DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
 const { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile, refresh, viewport } = vi.hoisted(() => ({
@@ -31,7 +32,7 @@ function create() {
   const wrapper = mount(GcWorkingChangesLists, { props: {
     repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [file('active.ts')],
     stats: { 'active.ts': { kind: 'ready', path: 'active.ts', additions: 9, deletions: 2, binary: false } },
-    selectedPath: 'active.ts', loadedFor: { repoPath: '/repo', comparison: 'workdirToIndex' }, query: '', revision: 1,
+    selectedPath: 'active.ts', loadedFor: workingListScope('/repo', { kind: 'workdirToIndex' }), target: { kind: 'workdirToIndex' }, query: '', revision: 1,
   }, global: { plugins: [createPinia()] } })
   wrappers.push(wrapper)
   return wrapper
@@ -347,13 +348,13 @@ describe('working changes groups', () => {
   })
 })
 
-const loadedFor = (repoPath: string, comparison: WorkingComparison = 'workdirToIndex'): WorkingListScope => ({ repoPath, comparison })
+const loadedFor = (repoPath: string, comparison: WorkingComparison = 'workdirToIndex'): WorkingListScope => workingListScope(repoPath, { kind: comparison })
 
 describe('background refresh', () => {
   it('shows loading placeholders only until the owning store records a load', async () => {
     const wrapper = mount(GcWorkingChangesLists, { props: {
       repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {},
-      selectedPath: null, loadedFor: null, query: '', revision: 1,
+      selectedPath: null, loadedFor: null, target: { kind: 'workdirToIndex' }, query: '', revision: 1,
     }, global: { plugins: [createPinia()] } })
     wrappers.push(wrapper)
     const unstaged = () => wrapper.get(groupSelector('workdirToIndex'))
@@ -400,7 +401,7 @@ describe('loaded scope from the owning store', () => {
     wrappers = wrappers.filter(wrapper => wrapper !== first)
     const remounted = mount(GcWorkingChangesLists, { props: {
       repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {},
-      selectedPath: null, loadedFor: loadedFor('/repo'), query: '', revision: 1,
+      selectedPath: null, loadedFor: loadedFor('/repo'), target: { kind: 'workdirToIndex' }, query: '', revision: 1,
     }, global: { plugins: [createPinia()] } })
     wrappers.push(remounted)
     const unstaged = remounted.get(groupSelector('workdirToIndex'))
@@ -425,7 +426,29 @@ describe('loaded scope from the owning store', () => {
     expect(unstaged().text()).not.toContain(WORKBENCH_COPY.loading)
     expect(unstaged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
 
-    await wrapper.setProps({ activeComparison: 'indexToHead' })
+    await wrapper.setProps({ activeComparison: 'indexToHead', target: { kind: 'indexToHead' } })
     expect(wrapper.get(groupSelector('indexToHead')).text()).toContain(WORKBENCH_COPY.loading)
+  })
+})
+
+describe('loaded scope for non-working diff targets', () => {
+  const sha = 'c'.repeat(40)
+  const other = 'd'.repeat(40)
+  it.each([
+    { name: 'treeToWorkdir', target: { kind: 'treeToWorkdir', sha }, stale: { kind: 'treeToWorkdir', sha: other } },
+    { name: 'treeToTree', target: { kind: 'treeToTree', oldSha: other, newSha: sha }, stale: { kind: 'treeToTree', oldSha: sha, newSha: other } },
+  ] as const)('settles once the store records a load for the current $name target', async ({ target, stale }) => {
+    const wrapper = mount(GcWorkingChangesLists, { props: {
+      repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {},
+      selectedPath: null, loadedFor: workingListScope('/repo', stale), target, query: '', revision: 1,
+    }, global: { plugins: [createPinia()] } })
+    wrappers.push(wrapper)
+    const active = () => wrapper.get(groupSelector('workdirToIndex'))
+    expect(active().text()).toContain(WORKBENCH_COPY.loading)
+    expect(active().get('.changes-disclosure').attributes('aria-busy')).toBe('true')
+    await wrapper.setProps({ loadedFor: workingListScope('/repo', target) })
+    expect(active().text()).not.toContain(WORKBENCH_COPY.loading)
+    expect(active().get('.changes-disclosure').attributes('aria-busy')).not.toBe('true')
+    expect(active().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
   })
 })

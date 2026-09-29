@@ -9,6 +9,7 @@ import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__te
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
 import { useGraphPages } from '@/composables/useGraphPages'
+import { workingListScope } from '@/composables/useDiffTarget'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
@@ -452,10 +453,27 @@ describe('diff reload background task', () => {
     expect(store.diffLoadedFor).toBeNull()
     await loading
     expect(store.diffLoadState).toBe('ready')
-    expect(store.diffLoadedFor).toEqual({ repoPath, comparison: 'workdirToIndex' })
+    expect(store.diffLoadedFor).toEqual(workingListScope(repoPath, { kind: 'workdirToIndex' }))
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(0)
     store.resetDiff()
     expect(store.diffLoadedFor).toBeNull()
+  })
+})
+
+describe('loaded scope for every diff target', () => {
+  const sha = childCommit.sha
+  const parent = rootCommit.sha
+  it.each([
+    { name: 'treeToWorkdir', target: { kind: 'treeToWorkdir', sha } },
+    { name: 'treeToTree', target: { kind: 'treeToTree', oldSha: parent, newSha: sha } },
+  ] as const)('records the $name target the lists were loaded for', async ({ target }) => {
+    const store = ready()
+    store.setDiffTarget(target)
+    expect(store.diffLoadedFor).toBeNull()
+    await store.loadDiff()
+    expect(store.diffLoadState).toBe('ready')
+    expect(store.diffLoadedFor).toEqual(workingListScope(repoPath, target))
+    expect(store.diffLoadedFor).not.toEqual(workingListScope(repoPath, { kind: 'workdirToIndex' }))
   })
 })

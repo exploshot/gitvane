@@ -3,7 +3,7 @@ import { markRaw, toRaw } from 'vue'
 
 import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
-import { commitDiffTarget } from '@/composables/useDiffTarget'
+import { commitDiffTarget, workingListScope } from '@/composables/useDiffTarget'
 import { graphPinFor } from '@/composables/graphPin'
 import { localBranchNameOf, localFullNameOf } from '@/composables/useBranchTargets'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
@@ -1600,6 +1600,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.diffLoadState = 'loading'
       if (repoPath === null || (target.kind === 'treeToTree' && (!target.oldSha.trim() || !target.newSha.trim()))
         || (target.kind === 'emptyTreeToTree' && !target.newSha.trim())) {
+        tab.state.diffLoadedFor = repoPath === null ? null : workingListScope(repoPath, target)
         tab.state.diffLoadState = 'error'
         tab.state.diffError = { code: 'validation', message: repoPath === null ? DIFF_COPY.noRepository : DIFF_COPY.invalidTarget }
         return
@@ -1609,8 +1610,7 @@ export const useRepositoryStore = defineStore('repository', {
         return live !== null && live.handles.diffReadOwner.working === owner && generation === live.handles.diffGeneration
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath ? live : null
       }
-      const loadedFor: WorkingListScope | null = target.kind === 'workdirToIndex' || target.kind === 'indexToHead'
-        ? { repoPath, comparison: target.kind } : null
+      const loadedFor = workingListScope(repoPath, target)
       const read = async (): Promise<void> => {
         try {
           const result = await fetchDiffFiles(repoPath, target)

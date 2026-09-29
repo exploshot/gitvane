@@ -1061,6 +1061,7 @@ watch(tab, async value => {
                 :selected-path="inspectionPath !== null ? inspectionSelectedPath : workingDiffPath"
                 :staging-enabled="inspectionPath === null && repoPath !== null"
                 :loaded-for="inspectionPath !== null ? inspection.loadedFor.value : repository.diffLoadedFor"
+                :target="inspectionPath !== null ? { kind: workingComparison } : diffTarget"
                 :revision="repository.refreshRevision" :collection-revision="inspectionPath === null ? repository.diffGeneration : repository.worktreeGeneration" @select="selectChangesFile"
                 @prioritize="paths => inspectionPath !== null ? inspection.counts.prioritize(paths) : workingCounts.prioritize(paths)"
                 @mutate-file="(path, verb) => repository.mutateFile(path, verb)"

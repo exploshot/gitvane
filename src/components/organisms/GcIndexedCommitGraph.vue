@@ -105,7 +105,8 @@ watch([pendingRowFocus, mapping, history.snapshot, history.nodes], async () => {
   }
   const rendered = rows.value.find(row => row.index === targetRow)
   if (lookup.kind === 'commit') {
-    if (pending.commitSha === null || rendered?.node?.sha !== pending.commitSha) return
+    const verified = history.indexedCount.value === 0 ? rendered?.node : history.nodes.value.get(lookup.commitIndex)
+    if (pending.commitSha === null || verified?.sha !== pending.commitSha) return
   } else if (rendered?.worktree?.path !== lookup.worktree.path
     || rendered.worktree.headOid !== lookup.worktree.headOid) return
   const target = pending.container.querySelector<HTMLElement>(`[data-index-row="${targetRow}"]`)

@@ -12,7 +12,7 @@ it('keeps each staging action beside an independent native disclosure button', a
   const mutateFiles = vi.fn()
   const wrapper = mount(GcWorkingChangesLists, { props: {
     repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {}, selectedPath: null,
-    loadedFor: { repoPath: '/repo', comparison: 'workdirToIndex' }, query: '', revision: 1, stagingEnabled: true, mutateFiles,
+    loadedFor: { repoPath: '/repo', target: JSON.stringify(['workdirToIndex']) }, target: { kind: 'workdirToIndex' }, query: '', revision: 1, stagingEnabled: true, mutateFiles,
   }, global: { plugins: [createPinia()] } })
   await flushPromises()
   const headings = wrapper.findAll('.changes-heading')

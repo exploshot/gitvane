@@ -7,6 +7,7 @@ import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
+import { workingListScope } from '@/composables/useDiffTarget'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -185,7 +186,8 @@ export function useWorktreeInspection() {
     if (!retain) { clearEntries(); files.value = []; if (!preserve) selectedPath.value = null }
     error.value = null
     listLoading.value = true
-    const listedFor: WorkingListScope = { repoPath: capturedOpPath, comparison: comparison.value }
+    const listedComparison = comparison.value
+    const listedFor = workingListScope(capturedOpPath, { kind: listedComparison })
     if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable) {
       error.value = row.value?.error ?? { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
       loadedFor.value = listedFor
@@ -193,7 +195,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await commands.listDiffFiles(capturedOpPath, { kind: listedFor.comparison })
+      const result = await commands.listDiffFiles(capturedOpPath, { kind: listedComparison })
       if (!current()) return
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
@@ -273,7 +275,7 @@ export function useWorktreeInspection() {
     entries.value = view?.entries ?? []
     const restoredFor = operationPath.value
     loadedFor.value = view !== null && view.path !== null && !view.pending && restoredFor !== null
-      ? { repoPath: restoredFor, comparison: comparison.value } : null
+      ? workingListScope(restoredFor, { kind: comparison.value }) : null
     files.value = view?.files ?? []
     error.value = view?.error ?? null
     contentScope = scope()

@@ -24,8 +24,9 @@ import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging
 import type { FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
+import { diffTargetKey } from '@/composables/useDiffTarget'
 import { commands } from '@/types/generated/bindings'
-import type { DiffFileSummary } from '@/types/generated/bindings'
+import type { DiffFileSummary, DiffTarget } from '@/types/generated/bindings'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 
 const props = defineProps<{
@@ -36,6 +37,7 @@ const props = defineProps<{
   selectedPath: string | null
   activeUpdating?: ReadonlySet<string>
   loadedFor: WorkingListScope | null
+  target: DiffTarget
   query: string
   revision: number
   collectionRevision?: number
@@ -60,7 +62,7 @@ const peerEntries = shallowRef<DiffFileSummary[]>([])
 const peerLoading = ref(false)
 const peerSettled = ref(false)
 const peerError = ref<string | null>(null)
-const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.comparison === props.activeComparison)
+const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.target === diffTargetKey(props.target))
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 const peerCounts = useDiffFileStats()
 const peerViewport = computed(() => peerComparison.value === 'workdirToIndex' ? unstagedViewport.value : stagedViewport.value)

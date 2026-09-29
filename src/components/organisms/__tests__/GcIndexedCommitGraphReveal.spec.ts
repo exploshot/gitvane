@@ -609,7 +609,8 @@ it.each([false, true])('preserves scrolled/focused commit identity across catalo
   await vi.advanceTimersByTimeAsync(160)
   if (delayRange) {
     expect(resolveRange).not.toBeNull()
-    expect(wrapper.get('[data-index-row="4"]').attributes('aria-label')).toBe('Loading commit')
+    expect(wrapper.get('[data-index-row="4"]').attributes('aria-label')).toBeUndefined()
+    expect(wrapper.get('[data-index-row="4"]').text()).toContain(commitAt(4).summary)
     expect(document.activeElement).not.toBe(wrapper.get('[data-index-row="4"]').element)
     holdRange = false
     const finishRange = resolveRange as (() => void) | null

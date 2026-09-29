@@ -44,7 +44,7 @@ export type WorkingComparison = 'workdirToIndex' | 'indexToHead'
 
 export interface WorkingListScope {
   repoPath: string
-  comparison: WorkingComparison
+  target: string
 }
 export type DiffMode = 'unified' | 'split'
 

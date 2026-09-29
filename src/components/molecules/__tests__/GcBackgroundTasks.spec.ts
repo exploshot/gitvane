@@ -5,7 +5,7 @@ import { nextTick } from 'vue'
 
 import GcBackgroundTasks from '@/components/molecules/GcBackgroundTasks.vue'
 import { BACKGROUND_TASK_ANNOUNCE_MS, BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const TRIGGER = '[data-ui="background-tasks.trigger"]'
 const PANEL = '[data-ui="background-tasks.panel"]'
@@ -126,7 +126,7 @@ describe('GcBackgroundTasks', () => {
   it('lists a failed task with its error text and retries it from the popover', async () => {
     const { tasks, wrapper } = setup()
     const retry = vi.fn()
-    tasks.fail(tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' }), 'Could not resolve host', retry)
+    tasks.fail(tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' }), 'Could not resolve host', retryAlways(retry))
     await nextTick()
     expect(wrapper.get('[data-ui="background-tasks.failed"]').text()).toBe(BACKGROUND_TASK_COPY.failureCount(1))
     await wrapper.get(TRIGGER).trigger('click')
@@ -146,7 +146,7 @@ describe('GcBackgroundTasks', () => {
   it('dismisses a failure without retrying it', async () => {
     const { tasks, wrapper } = setup()
     const retry = vi.fn()
-    tasks.recordFailure({ kind: 'refresh', repoPath: '/repo' }, 'Automatic refresh failed.', retry)
+    tasks.recordFailure({ kind: 'refresh', repoPath: '/repo' }, 'Automatic refresh failed.', retryAlways(retry))
     await nextTick()
     await wrapper.get(TRIGGER).trigger('click')
     await nextTick()
@@ -169,5 +169,21 @@ describe('GcBackgroundTasks', () => {
     expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_ANNOUNCE_MS)
     expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('fetch', 'origin'))
+  })
+
+  it('disables Retry for a failure that cannot be retried from the current repository', async () => {
+    const { tasks, wrapper } = setup()
+    const run = vi.fn()
+    tasks.recordFailure({ kind: 'fetch', repoPath: '/elsewhere', subject: 'origin' }, 'offline', { available: () => false, run })
+    await nextTick()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    const retry = panel()?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')
+    expect(retry?.disabled).toBe(true)
+    expect(retry?.title).toBe(BACKGROUND_TASK_COPY.retryElsewhere)
+    retry?.click()
+    await nextTick()
+    expect(run).not.toHaveBeenCalled()
+    expect(tasks.failures).toHaveLength(1)
   })
 })

@@ -444,12 +444,18 @@ describe('diff reload background task', () => {
     expect(tasks.failures).toHaveLength(0)
   })
 
-  it('registers no task for a first diff load', async () => {
+  it('registers no task for a first diff load and records the scope the lists were loaded for', async () => {
     const store = ready()
     const tasks = useBackgroundTasksStore()
-    await store.loadDiff()
+    expect(store.diffLoadedFor).toBeNull()
+    const loading = store.loadDiff()
+    expect(store.diffLoadedFor).toBeNull()
+    await loading
     expect(store.diffLoadState).toBe('ready')
+    expect(store.diffLoadedFor).toEqual({ repoPath, comparison: 'workdirToIndex' })
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(0)
+    store.resetDiff()
+    expect(store.diffLoadedFor).toBeNull()
   })
 })

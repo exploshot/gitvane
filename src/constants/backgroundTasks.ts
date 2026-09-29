@@ -37,6 +37,7 @@ export const BACKGROUND_TASK_COPY = {
   cancel: 'Cancel',
   cancelling: 'Cancelling…',
   retry: 'Retry',
+  retryElsewhere: 'Switch to this repository and wait for running commands to finish to retry.',
   dismiss: 'Dismiss',
   unknownFailure: 'The background task failed.',
   cancelTask: (label: string) => `Cancel ${label}`,

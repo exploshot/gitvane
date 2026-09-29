@@ -23,7 +23,7 @@ import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED
 import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
 import type { FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
-import type { WorkingComparison } from '@/constants/repositoryWorkbench'
+import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
 import { commands } from '@/types/generated/bindings'
 import type { DiffFileSummary } from '@/types/generated/bindings'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
@@ -35,7 +35,7 @@ const props = defineProps<{
   stats: Record<string, PathDiffFileStats>
   selectedPath: string | null
   activeUpdating?: ReadonlySet<string>
-  loading: boolean
+  loadedFor: WorkingListScope | null
   query: string
   revision: number
   collectionRevision?: number
@@ -60,9 +60,7 @@ const peerEntries = shallowRef<DiffFileSummary[]>([])
 const peerLoading = ref(false)
 const peerSettled = ref(false)
 const peerError = ref<string | null>(null)
-const activeSettled = ref(!props.loading)
-watch(() => [props.repoPath, props.activeComparison] as const, () => { activeSettled.value = !props.loading }, { flush: 'sync' })
-watch(() => props.loading, loading => { if (!loading) activeSettled.value = true }, { flush: 'sync' })
+const activeSettled = computed(() => props.loadedFor?.repoPath === props.repoPath && props.loadedFor.comparison === props.activeComparison)
 const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 const peerCounts = useDiffFileStats()
 const peerViewport = computed(() => peerComparison.value === 'workdirToIndex' ? unstagedViewport.value : stagedViewport.value)
@@ -82,7 +80,7 @@ const groups = computed(() => comparisons.map(comparison => {
     empty: comparison === 'workdirToIndex' ? copy.unstagedEmpty : copy.stagedEmpty,
     total: entries.length, stats: active ? props.stats : peerCounts.stats.value,
     updating: active ? props.activeUpdating : peerCounts.updating.value,
-    loading: active ? props.loading && !activeSettled.value : peerLoading.value && !peerSettled.value,
+    loading: active ? !activeSettled.value : peerLoading.value && !peerSettled.value,
     error: active ? null : peerError.value,
     rows: filtered.flatMap(file => { const path = diffFilePath(file); return path === null ? [] : [{ file, path }] }),
   }

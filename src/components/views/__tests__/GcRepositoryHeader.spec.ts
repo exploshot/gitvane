@@ -23,6 +23,8 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const HEAD_SHA = childCommit.sha
+const E2E_WINDOW_WORKSPACE_PX = 1188
+const E2E_COMPACT_MARGIN_PX = 64
 const unmerged: StatusEntry = { path: 'story.txt', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 const observed: { callback: ResizeObserverCallback; target: Element | null }[] = []
 
@@ -158,6 +160,37 @@ describe('merged repository header', () => {
     expect(wrapper.get('[data-ui="repo.mode.summary"]').text()).toBe(REPOSITORY_HEADER_COPY.rebaseSummary(1, rootCommit.sha.slice(0, DETAIL_SHA_LENGTH)))
   })
 
+  it('asks before a commit context menu request replaces a draft onto another base', async () => {
+    const replacement = { upstreamOid: rootCommit.sha, headOid: HEAD_SHA, steps: [] }
+    commands.buildRebasePlan.mockResolvedValue({ status: 'ok', data: replacement })
+    const { wrapper, repository, rebase } = mountView()
+    await flushPromises()
+    const draft = { upstreamOid: 'f'.repeat(40), headOid: HEAD_SHA, steps: [{ action: 'pick' as const, commitOid: HEAD_SHA, message: null }] }
+    rebase.sessionFor('/repo').plan = draft
+    wrapper.getComponent(GcIndexedCommitGraph).vm.$emit('commitAction', {
+      repositoryKey: '/repo', contextKey: JSON.stringify([repository.activeTabId, '/repo', repository.loadGeneration]),
+      sha: rootCommit.sha, fullName: null, action: COMMIT_ACTION_IDS.rebaseInteractive,
+    })
+    await flushPromises()
+    expect(commands.buildRebasePlan).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="repo.mode.replace-prompt"]').text()).toBe(REPOSITORY_HEADER_COPY.replaceDraft(rootCommit.sha.slice(0, DETAIL_SHA_LENGTH)))
+    expect(wrapper.find('[data-ui="repo.mode.apply"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="repo.mode.replace-draft"]').trigger('click')
+    await flushPromises()
+    expect(commands.buildRebasePlan).toHaveBeenCalledWith('/repo', rootCommit.sha, HEAD_SHA)
+    expect(rebase.sessionFor('/repo').plan).toEqual(replacement)
+    expect(wrapper.find('[data-ui="repo.mode.replace-prompt"]').exists()).toBe(false)
+  })
+
+  it('moves focus to the mode bar when the focused tab disappears into rebase mode', async () => {
+    const { wrapper, shell } = mountView()
+    await flushPromises()
+    wrapper.get<HTMLButtonElement>('[data-repository-surface="graph"]').element.focus()
+    shell.navigate({ view: 'repository', surface: 'rebase' })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.mode"]').element)
+  })
+
   it('opens Compare with current from the Branch menu against HEAD', async () => {
     const { wrapper, repository, shell } = mountView()
     await flushPromises()
@@ -190,9 +223,10 @@ describe('merged repository header', () => {
   })
 
   it('collapses the actions into an overflow menu below the compact width', async () => {
+    expect(E2E_WINDOW_WORKSPACE_PX - REPOSITORY_HEADER_COMPACT_BELOW_PX).toBeGreaterThanOrEqual(E2E_COMPACT_MARGIN_PX)
     const { wrapper } = mountView()
     await flushPromises()
-    resizeWorkspace(REPOSITORY_HEADER_COMPACT_BELOW_PX + 100)
+    resizeWorkspace(E2E_WINDOW_WORKSPACE_PX)
     await nextTick()
     expect(wrapper.find('[data-ui="repo.command.overflow"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="repo.command.fetch"]').exists()).toBe(true)

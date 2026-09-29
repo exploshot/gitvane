@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import { onTablistKeydown } from '@/composables/useTablistKeyboard'
 import { COMPARE_VIEW_TAB, CONFLICTS_VIEW_TAB, REPOSITORY_HEADER_COPY as copy, REPOSITORY_VIEW_TABS } from '@/constants/repositoryHeader'
 import type { RepositoryViewTab } from '@/constants/repositoryHeader'
 import type { RepositorySurface } from '@/constants/repositoryView'
@@ -21,10 +20,37 @@ const contextual = computed<RepositoryViewTab[]>(() => [
 ])
 const tabs = computed(() => [...REPOSITORY_VIEW_TABS, ...contextual.value])
 const focusable = computed(() => tabs.value.some(tab => tab.id === props.surface) ? props.surface : REPOSITORY_VIEW_TABS[0]?.id)
+const FOCUS_KEYS = ['ArrowRight', 'ArrowLeft', 'Home', 'End'] as const
+const ACTIVATE_KEY = 'Enter'
+
+function focusTarget(key: typeof FOCUS_KEYS[number], index: number, count: number): number {
+  if (key === 'ArrowRight') return (index + 1) % count
+  if (key === 'ArrowLeft') return (index - 1 + count) % count
+  return key === 'Home' ? 0 : count - 1
+}
+function isFocusKey(key: string): key is typeof FOCUS_KEYS[number] {
+  return (FOCUS_KEYS as readonly string[]).includes(key)
+}
+function onKeydown(event: KeyboardEvent): void {
+  const list = event.currentTarget
+  const target = event.target
+  if (!(list instanceof HTMLElement) || !(target instanceof Element)) return
+  const current = target.closest<HTMLButtonElement>('[role="tab"]')
+  if (current === null) return
+  if (event.key === ACTIVATE_KEY) {
+    event.preventDefault()
+    current.click()
+    return
+  }
+  if (!isFocusKey(event.key)) return
+  const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+  event.preventDefault()
+  buttons[focusTarget(event.key, buttons.indexOf(current), buttons.length)]?.focus()
+}
 </script>
 
 <template>
-  <div role="tablist" :aria-label="copy.views" data-ui="repo.view-switcher" class="view-switcher" @keydown="onTablistKeydown">
+  <div role="tablist" :aria-label="copy.views" data-ui="repo.view-switcher" class="view-switcher" @keydown="onKeydown">
     <template v-for="tab in tabs" :key="tab.id">
       <span v-if="tab === contextual[0]" aria-hidden="true" class="view-divider" />
       <button type="button" role="tab" :data-repository-surface="tab.id" :aria-selected="tab.id === surface"

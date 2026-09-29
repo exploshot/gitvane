@@ -41,6 +41,11 @@ export const WORKBENCH_COPY = {
 export const REPO_SETTINGS_TABS = ['general', 'integrations', 'agents', 'rules', 'access', 'submodules'] as const
 export type RepoSettingsTab = typeof REPO_SETTINGS_TABS[number]
 export type WorkingComparison = 'workdirToIndex' | 'indexToHead'
+
+export interface WorkingListScope {
+  repoPath: string
+  comparison: WorkingComparison
+}
 export type DiffMode = 'unified' | 'split'
 
 export const REPO_PANE_FOCUS = {

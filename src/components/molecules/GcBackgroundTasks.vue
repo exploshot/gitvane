@@ -219,6 +219,7 @@ onBeforeUnmount(() => {
                 <span class="min-w-0 flex-1 truncate" data-ui="background-tasks.failure-label">{{ copy.failed(failure.kind, failure.subject) }}</span>
                 <button
                   v-if="failure.retry !== null" type="button" data-ui="background-tasks.retry" class="gc-settings-button shrink-0"
+                  :disabled="!failure.retry.available()" :title="failure.retry.available() ? undefined : copy.retryElsewhere"
                   :aria-label="copy.retryTask(label(failure))" @click="retry(failure)"
                 >{{ copy.retry }}</button>
                 <button

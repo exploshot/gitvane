@@ -24,11 +24,12 @@ import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { createLatestReadQueue } from '@/composables/latestReadQueue'
 import { DIFF_COPY } from '@/constants/diff'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
+import type { WorkingListScope } from '@/constants/repositoryWorkbench'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
 import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
@@ -155,6 +156,7 @@ export interface RepositoryTabState {
   agentWorktreeLeases: AgentWorktreeLease[]
   agentWorktreeLeasesUnavailable: boolean
   diffFileSummaries: DiffFileSummary[]
+  diffLoadedFor: WorkingListScope | null
   workingDiffPath: string | null
   commitDiffFileSummaries: DiffFileSummary[]
   diffTarget: DiffTarget
@@ -244,6 +246,7 @@ function initialTabState(): RepositoryTabState {
     agentWorktreeLeases: [],
     agentWorktreeLeasesUnavailable: false,
     diffFileSummaries: [],
+    diffLoadedFor: null,
     workingDiffPath: null,
     commitDiffFileSummaries: [],
     diffTarget: { kind: 'workdirToIndex' },
@@ -313,6 +316,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     agentWorktreeLeases: source.agentWorktreeLeases,
     agentWorktreeLeasesUnavailable: source.agentWorktreeLeasesUnavailable,
     diffFileSummaries: source.diffFileSummaries,
+    diffLoadedFor: source.diffLoadedFor,
     workingDiffPath: source.workingDiffPath,
     commitDiffFileSummaries: source.commitDiffFileSummaries,
     diffTarget: source.diffTarget,
@@ -798,7 +802,7 @@ export const useRepositoryStore = defineStore('repository', {
         const slice = this.resolveTab(scope)
         const failure = slice !== null && generation === slice.handles.refreshGeneration
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
-        if (failure !== null) tasks.fail(task, failure.message, () => { void this.refreshRepository(scope) })
+        if (failure !== null) tasks.fail(task, failure.message, retryAlways(() => { void this.refreshRepository(scope) }))
         else if (refreshed) tasks.settle(task)
         else tasks.abandon(task)
       })
@@ -1554,6 +1558,7 @@ export const useRepositoryStore = defineStore('repository', {
       ++tab.handles.diffFileGeneration
       tab.state.diffFiles = []
       tab.state.diffFileSummaries = []
+      tab.state.diffLoadedFor = null
       tab.state.workingDiffPath = null
       tab.state.diffError = null
       tab.state.diffLoadState = 'idle'
@@ -1590,7 +1595,7 @@ export const useRepositoryStore = defineStore('repository', {
       const target = { ...tab.state.diffTarget }
       const previousPath = preferredPath ?? tab.state.workingDiffPath
       if (preferredPath !== null) tab.state.workingDiffPath = preferredPath
-      if (!preserve) { tab.state.diffFiles = []; tab.state.diffFileSummaries = [] }
+      if (!preserve) { tab.state.diffFiles = []; tab.state.diffFileSummaries = []; tab.state.diffLoadedFor = null }
       tab.state.diffError = null
       tab.state.diffLoadState = 'loading'
       if (repoPath === null || (target.kind === 'treeToTree' && (!target.oldSha.trim() || !target.newSha.trim()))
@@ -1604,11 +1609,14 @@ export const useRepositoryStore = defineStore('repository', {
         return live !== null && live.handles.diffReadOwner.working === owner && generation === live.handles.diffGeneration
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath ? live : null
       }
+      const loadedFor: WorkingListScope | null = target.kind === 'workdirToIndex' || target.kind === 'indexToHead'
+        ? { repoPath, comparison: target.kind } : null
       const read = async (): Promise<void> => {
         try {
           const result = await fetchDiffFiles(repoPath, target)
           const live = current()
           if (live === null) return
+          live.state.diffLoadedFor = loadedFor
           if (result.status === 'error') {
             live.state.diffLoadState = 'error'; live.state.diffError = result.error; return
           }
@@ -1627,6 +1635,7 @@ export const useRepositoryStore = defineStore('repository', {
         } catch (reason: unknown) {
           const live = current()
           if (live === null) return
+          live.state.diffLoadedFor = loadedFor
           live.state.diffLoadState = 'error'; live.state.diffError = toIpcError(reason, SHELL_COPY.ipcFailed)
         }
       }
@@ -1639,7 +1648,7 @@ export const useRepositoryStore = defineStore('repository', {
         const settled = current()
         if (task !== null && settled === null) tasks.abandon(task)
         else if (task !== null && settled !== null && settled.state.diffLoadState === 'error' && settled.state.diffError !== null) {
-          tasks.fail(task, settled.state.diffError.message, () => { void this.loadDiff(true, scope) })
+          tasks.fail(task, settled.state.diffError.message, retryAlways(() => { void this.loadDiff(true, scope) }))
         } else if (task !== null) tasks.settle(task)
       }
     },

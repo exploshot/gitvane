@@ -11,7 +11,7 @@ import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { STAGING_COPY, WORKING_CHANGES_OVERSCAN_ROWS } from '@/constants/staging'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
-import type { WorkingComparison } from '@/constants/repositoryWorkbench'
+import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
 import type { DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
 const { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile, refresh, viewport } = vi.hoisted(() => ({
@@ -31,7 +31,7 @@ function create() {
   const wrapper = mount(GcWorkingChangesLists, { props: {
     repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [file('active.ts')],
     stats: { 'active.ts': { kind: 'ready', path: 'active.ts', additions: 9, deletions: 2, binary: false } },
-    selectedPath: 'active.ts', loading: false, query: '', revision: 1,
+    selectedPath: 'active.ts', loadedFor: { repoPath: '/repo', comparison: 'workdirToIndex' }, query: '', revision: 1,
   }, global: { plugins: [createPinia()] } })
   wrappers.push(wrapper)
   return wrapper
@@ -347,11 +347,13 @@ describe('working changes groups', () => {
   })
 })
 
+const loadedFor = (repoPath: string, comparison: WorkingComparison = 'workdirToIndex'): WorkingListScope => ({ repoPath, comparison })
+
 describe('background refresh', () => {
-  it('shows loading placeholders only until the first load settles', async () => {
+  it('shows loading placeholders only until the owning store records a load', async () => {
     const wrapper = mount(GcWorkingChangesLists, { props: {
       repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {},
-      selectedPath: null, loading: true, query: '', revision: 1,
+      selectedPath: null, loadedFor: null, query: '', revision: 1,
     }, global: { plugins: [createPinia()] } })
     wrappers.push(wrapper)
     const unstaged = () => wrapper.get(groupSelector('workdirToIndex'))
@@ -360,12 +362,12 @@ describe('background refresh', () => {
     expect(staged().text()).toContain(WORKBENCH_COPY.loading)
     expect(unstaged().get('.changes-disclosure').attributes('aria-busy')).toBe('true')
     await resolve(0, [])
-    await wrapper.setProps({ loading: false })
+    await wrapper.setProps({ loadedFor: loadedFor('/repo') })
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
     expect(unstaged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
     expect(staged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.stagedEmpty)
 
-    await wrapper.setProps({ loading: true, revision: 2 })
+    await wrapper.setProps({ revision: 2 })
     expect(pending).toHaveLength(2)
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
     expect(unstaged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
@@ -376,7 +378,6 @@ describe('background refresh', () => {
     expect(expanded).toEqual(['true', 'true'])
 
     await resolve(1, [file('staged.ts')])
-    await wrapper.setProps({ loading: false })
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
     expect(rows(wrapper, 'indexToHead').map(row => row.text()).join(' ')).toContain('staged.ts')
   })
@@ -385,8 +386,46 @@ describe('background refresh', () => {
     const wrapper = create()
     await resolve(0, [])
     expect(rows(wrapper, 'workdirToIndex')).toHaveLength(1)
-    await wrapper.setProps({ loading: true })
+    await wrapper.setProps({ entries: [file('active.ts')], revision: 2 })
     expect(wrapper.text()).not.toContain(WORKBENCH_COPY.loading)
     expect(rows(wrapper, 'workdirToIndex')).toHaveLength(1)
+  })
+})
+
+describe('loaded scope from the owning store', () => {
+  it('shows a remounted list whose store already loaded it without a placeholder', async () => {
+    const first = create()
+    await resolve(0, [])
+    first.unmount()
+    wrappers = wrappers.filter(wrapper => wrapper !== first)
+    const remounted = mount(GcWorkingChangesLists, { props: {
+      repoPath: '/repo', activeComparison: 'workdirToIndex', entries: [], stats: {},
+      selectedPath: null, loadedFor: loadedFor('/repo'), query: '', revision: 1,
+    }, global: { plugins: [createPinia()] } })
+    wrappers.push(remounted)
+    const unstaged = remounted.get(groupSelector('workdirToIndex'))
+    expect(unstaged.text()).not.toContain(WORKBENCH_COPY.loading)
+    expect(unstaged.get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
+    expect(unstaged.get('.changes-disclosure').attributes('aria-busy')).not.toBe('true')
+  })
+
+  it('keeps the placeholder after a repository switch until the store records a load for it', async () => {
+    const wrapper = create()
+    await resolve(0, [])
+    const unstaged = () => wrapper.get(groupSelector('workdirToIndex'))
+    await wrapper.setProps({ entries: [] })
+    expect(unstaged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
+
+    await wrapper.setProps({ repoPath: '/other', entries: [] })
+    expect(unstaged().text()).toContain(WORKBENCH_COPY.loading)
+    expect(unstaged().find('[data-changes-empty]').exists()).toBe(false)
+    expect(unstaged().get('.changes-disclosure').attributes('aria-busy')).toBe('true')
+
+    await wrapper.setProps({ loadedFor: loadedFor('/other') })
+    expect(unstaged().text()).not.toContain(WORKBENCH_COPY.loading)
+    expect(unstaged().get('[data-changes-empty]').text()).toBe(WORKBENCH_COPY.unstagedEmpty)
+
+    await wrapper.setProps({ activeComparison: 'indexToHead' })
+    expect(wrapper.get(groupSelector('indexToHead')).text()).toContain(WORKBENCH_COPY.loading)
   })
 })

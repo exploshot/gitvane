@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryAlways, TASK_ABANDONED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 
 const REPO = '/repo'
 
@@ -40,14 +40,15 @@ describe('background tasks store', () => {
 
   it('records a failure with its retry and clears it when the same source later succeeds', () => {
     const tasks = useBackgroundTasksStore()
-    const retry = vi.fn()
+    const run = vi.fn()
+    const retry = retryAlways(run)
     const failed = tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'origin' })
     tasks.fail(failed, 'network unreachable', retry)
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(1)
     expect(tasks.failures[0]).toMatchObject({ kind: 'fetch', repoPath: REPO, subject: 'origin', message: 'network unreachable' })
     tasks.retry(tasks.failures[0]!.id)
-    expect(retry).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledOnce()
     expect(tasks.failures).toHaveLength(0)
     tasks.fail(tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'origin' }), 'again', retry)
     tasks.fail(tasks.begin({ kind: 'fetch', repoPath: REPO, subject: 'upstream' }), 'other remote', retry)
@@ -92,7 +93,7 @@ describe('background tasks store', () => {
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(0)
     const value = await tasks.track({ kind: 'fetch', repoPath: REPO, subject: 'origin' }, async () => ({ status: 'error', message: 'denied' }), {
-      failure: result => result.status === 'error' ? result.message : null,
+      outcome: result => taskFailed(result.message),
     })
     expect(value.status).toBe('error')
     expect(tasks.failures.map(failure => failure.message)).toEqual(['denied'])
@@ -100,18 +101,42 @@ describe('background tasks store', () => {
 
   it('records a thrown task as a failure and rethrows it', async () => {
     const tasks = useBackgroundTasksStore()
-    const retry = vi.fn()
+    const run = vi.fn()
+    const retry = retryAlways(run)
     const reason = new Error('bridge closed')
     await expect(tasks.track({ kind: 'push', repoPath: REPO, subject: 'origin' }, async () => { throw reason }, { retry })).rejects.toBe(reason)
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(1)
     expect(tasks.failures[0]).toMatchObject({ kind: 'push', message: 'bridge closed' })
-    expect(tasks.failures[0]?.retry).toBe(retry)
+    expect(tasks.failures[0]?.retry?.run).toBe(run)
   })
 
   it('falls back to generic copy when a thrown reason carries no message', async () => {
     const tasks = useBackgroundTasksStore()
     await expect(tasks.track({ kind: 'refresh', repoPath: REPO }, async () => { throw 'opaque' })).rejects.toBe('opaque')
     expect(tasks.failures[0]?.message).toBe(BACKGROUND_TASK_COPY.unknownFailure)
+  })
+
+  it('keeps a failure whose retry is unavailable and runs nothing', () => {
+    const tasks = useBackgroundTasksStore()
+    const run = vi.fn()
+    let available = false
+    tasks.recordFailure({ kind: 'fetch', repoPath: '/elsewhere', subject: 'origin' }, 'offline', { available: () => available, run })
+    const id = tasks.failures[0]!.id
+    tasks.retry(id)
+    expect(run).not.toHaveBeenCalled()
+    expect(tasks.failures.map(failure => failure.id)).toEqual([id])
+    available = true
+    tasks.retry(id)
+    expect(run).toHaveBeenCalledOnce()
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('abandons a tracked run whose outcome is abandoned without clearing an earlier failure', async () => {
+    const tasks = useBackgroundTasksStore()
+    tasks.recordFailure({ kind: 'pull', repoPath: REPO, subject: 'main' }, 'diverged', null)
+    await tasks.track({ kind: 'pull', repoPath: REPO, subject: 'main' }, async () => 'cancelled', { outcome: () => TASK_ABANDONED })
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures.map(failure => failure.message)).toEqual(['diverged'])
   })
 })

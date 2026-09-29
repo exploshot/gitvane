@@ -34,4 +34,5 @@ const emit = defineEmits<{ resolve: []; continue: []; abort: [] }>()
 .operation-label strong { color: var(--gc-amber); font-weight: 600; }
 .operation-actions { display: flex; flex: none; align-items: center; gap: var(--gc-size-6); }
 .operation-abort { color: var(--gc-red); }
+.operation-actions button:disabled { opacity: .5; }
 </style>

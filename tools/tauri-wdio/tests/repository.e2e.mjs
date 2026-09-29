@@ -115,8 +115,11 @@ async function chooseHeaderMenuItem(item) {
   await entry.click()
 }
 async function openRebaseMode() {
-  await chooseHeaderMenuItem('repo.branch-menu.rebase')
+  if (!(await browser.$('[data-ui="repo.mode"]').isExisting())) await chooseHeaderMenuItem('repo.branch-menu.rebase')
   await browser.$('[data-ui="repo.mode"]').waitForDisplayed()
+}
+async function waitForCommandEnabled(kind) {
+  await browser.$(`[data-ui="repo.command.${kind}"], [data-ui="repo.command.overflow"] button`).waitForEnabled()
 }
 async function command(kind) {
   const trigger = await browser.$(`[data-ui="repo.command.${kind}"]`)
@@ -740,7 +743,7 @@ describe('real binary repository workflow', () => {
     await fields[0].setValue(TOPIC_BRANCH)
     await panel.$('form:not(.delete-branch) .command-submit').click()
     await browser.waitUntil(async () => (await git('branch', '--list', TOPIC_BRANCH)).trim() !== '')
-    await browser.$('[data-ui="repo.command.branch"], [data-ui="repo.command.overflow"] button').waitForEnabled()
+    await waitForCommandEnabled('branch')
     assert.equal(await oid(repo, `refs/heads/${TOPIC_BRANCH}`), baseline)
     assert.equal((await git('symbolic-ref', 'HEAD')).trim(), MAIN_REF)
 
@@ -776,7 +779,7 @@ describe('real binary repository workflow', () => {
     await panel.$('.command-submit').waitForEnabled()
     await panel.$('.command-submit').click()
     await waitForCommandOutcome(async () => await oid(remote, MAIN_REF) === localBeforePush, staleBeforePush)
-    await browser.$('[data-ui="repo.command.push"]').waitForEnabled()
+    await waitForCommandEnabled('push')
     assert.equal(await oid(repo), localBeforePush)
 
     await gitAt(peer, 'pull', '--ff-only', 'origin', 'main')

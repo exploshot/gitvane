@@ -947,7 +947,7 @@ watch(tab, async value => {
       <GcRepositoryViewSwitcher v-else :surface="surface" :conflicts="operation !== null || surface === 'conflicts'"
         :conflict-count="operation?.conflicts ?? null" :compare="surface === 'compare'" @select="selectView" />
       <div class="repo-tools">
-        <button data-ui="repo.refresh" :aria-label="copy.refresh" :title="copy.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻<template v-if="!compactHeader"> {{ copy.refresh }}</template></button>
+        <button data-ui="repo.refresh" :aria-label="copy.refresh" :title="copy.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻<template v-if="!compactHeader">&nbsp;{{ copy.refresh }}</template></button>
         <GcRepositoryCommands ref="repositoryCommands" inline-commit :compact="compactHeader" :locked="rebaseMode" @focus-commit="focusCommit"
           @rebase-interactive="modes.openInteractiveRebase()" @compare-with-current="modes.compareWithCurrent()" />
       </div>
@@ -1060,7 +1060,7 @@ watch(tab, async value => {
                 :active-updating="inspectionPath !== null ? inspection.counts.updating.value : workingCounts.updating.value"
                 :selected-path="inspectionPath !== null ? inspectionSelectedPath : workingDiffPath"
                 :staging-enabled="inspectionPath === null && repoPath !== null"
-                :loading="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'"
+                :loaded-for="inspectionPath !== null ? inspection.loadedFor.value : repository.diffLoadedFor"
                 :revision="repository.refreshRevision" :collection-revision="inspectionPath === null ? repository.diffGeneration : repository.worktreeGeneration" @select="selectChangesFile"
                 @prioritize="paths => inspectionPath !== null ? inspection.counts.prioritize(paths) : workingCounts.prioritize(paths)"
                 @mutate-file="(path, verb) => repository.mutateFile(path, verb)"
@@ -1131,7 +1131,7 @@ watch(tab, async value => {
 .refresh-note { font-size: var(--gc-size-11); color: var(--gc-tx2); white-space: nowrap; }
 .refresh-error { flex: none; padding: var(--gc-size-4) var(--gc-size-12); color: var(--gc-red); overflow-wrap: anywhere; }
 .parent-link { flex: none; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-11); color: var(--gc-tx2); }
-.repo-tools { display: flex; flex-wrap: nowrap; align-items: center; min-width: 0; gap: var(--gc-size-4); margin-left: auto; }
+.repo-tools { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--gc-size-4); margin-left: auto; }
 button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-3); }
 button:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-acbg); color: var(--gc-ac2); }
 button:disabled { opacity: .4; cursor: default; }

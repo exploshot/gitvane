@@ -6,8 +6,8 @@ import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MIL
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { pushWarningMessages } from '@/composables/pushWarnings'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import type { BackgroundTaskStart } from '@/stores/backgroundTasks'
+import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
@@ -61,10 +61,24 @@ export function useRepositoryCommands() {
 
   function clearFeedback(): void { error.value = null; notice.value = null; pullOutcome.value = null }
 
-  function tracked<T>(start: Omit<BackgroundTaskStart, 'repoPath'>, action: (path: string) => Promise<Result<T, IpcError>>, again: () => void) {
+  function resultOutcome(result: Result<unknown, IpcError>): BackgroundTaskOutcome {
+    return result.status === 'error' ? taskFailed(result.error.message) : TASK_SETTLED
+  }
+  function pullOutcomeOf(result: Result<PullOutcome, IpcError>): BackgroundTaskOutcome {
+    if (result.status === 'error') return taskFailed(result.error.message)
+    if (!isPullOutcome(result.data)) return taskFailed(copy.invalid)
+    const { status, refusalReason } = result.data
+    if (status === 'cancelled') return TASK_ABANDONED
+    if (status === 'refused') return taskFailed(refusalReason === null ? PULL_STATUS_COPY.refused : PULL_REFUSAL_COPY[refusalReason])
+    return TASK_SETTLED
+  }
+  function tracked<T>(
+    start: Omit<BackgroundTaskStart, 'repoPath'>, action: (path: string) => Promise<Result<T, IpcError>>, again: () => void,
+    outcome: (result: Result<T, IpcError>) => BackgroundTaskOutcome = resultOutcome,
+  ) {
     return (path: string): Promise<Result<T, IpcError>> => tasks.track({ ...start, repoPath: path }, () => action(path), {
-      failure: result => result.status === 'error' ? result.error.message : null,
-      retry: () => { if (repository.repoPath === path) again() },
+      outcome,
+      retry: { available: () => repository.repoPath === path && !busy.value, run: again },
     })
   }
 
@@ -197,7 +211,7 @@ export function useRepositoryCommands() {
     try {
       const completed = await execute(tracked({ kind: 'pull', subject: repository.currentBranch?.name ?? null, cancel: () => { void cancelPull() } },
         path => commands.pullBranch(path, { policy }, job),
-        () => { void pull(policy) }), data => {
+        () => { void pull(policy) }, pullOutcomeOf), data => {
         if (!isPullOutcome(data)) return false
         if (requestEpoch === epoch) pullOutcome.value = data
         return true

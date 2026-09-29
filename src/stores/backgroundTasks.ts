@@ -42,12 +42,30 @@ export interface BackgroundTaskFailure {
   detail: string | null
   message: string
   failedAt: number
-  retry: (() => void) | null
+  retry: BackgroundTaskRetry | null
 }
 
+export interface BackgroundTaskRetry {
+  available: () => boolean
+  run: () => void
+}
+
+export type BackgroundTaskOutcome = { kind: 'settled' } | { kind: 'failed'; message: string } | { kind: 'abandoned' }
+
 export interface BackgroundTaskTracking<T> {
-  failure?: (value: T) => string | null
-  retry?: (() => void) | null
+  outcome?: (value: T) => BackgroundTaskOutcome
+  retry?: BackgroundTaskRetry | null
+}
+
+export function retryAlways(run: () => void): BackgroundTaskRetry {
+  return { available: () => true, run }
+}
+
+export const TASK_SETTLED: BackgroundTaskOutcome = { kind: 'settled' }
+export const TASK_ABANDONED: BackgroundTaskOutcome = { kind: 'abandoned' }
+
+export function taskFailed(message: string): BackgroundTaskOutcome {
+  return { kind: 'failed', message }
 }
 
 function sameSource(left: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }, right: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }): boolean {
@@ -109,7 +127,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     remove(id)
   }
 
-  function recordFailure(start: BackgroundTaskStart, message: string, retry: (() => void) | null): BackgroundFailureId {
+  function recordFailure(start: BackgroundTaskStart, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId {
     const failure: BackgroundTaskFailure = {
       id: ++nextId, kind: start.kind, repoPath: start.repoPath, subject: start.subject ?? null, detail: start.detail ?? null,
       message, failedAt: Date.now(), retry,
@@ -119,7 +137,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     return failure.id
   }
 
-  function fail(id: BackgroundTaskId, message: string, retry: (() => void) | null): BackgroundFailureId | null {
+  function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId | null {
     const task = remove(id)
     return task === undefined ? null : recordFailure(task, message, retry)
   }
@@ -137,18 +155,19 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function retry(id: BackgroundFailureId): void {
     const failure = failures.value.find(candidate => candidate.id === id)
-    if (failure === undefined || failure.retry === null) return
+    if (failure === undefined || failure.retry === null || !failure.retry.available()) return
+    failure.retry.run()
     dismiss(id)
-    failure.retry()
   }
 
   async function track<T>(start: BackgroundTaskStart, run: () => Promise<T>, tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
     const id = begin(start)
     try {
       const value = await run()
-      const message = tracking.failure?.(value) ?? null
-      if (message === null) settle(id)
-      else fail(id, message, tracking.retry ?? null)
+      const outcome = tracking.outcome?.(value) ?? TASK_SETTLED
+      if (outcome.kind === 'settled') settle(id)
+      else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null)
+      else abandon(id)
       return value
     } catch (reason: unknown) {
       fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null)

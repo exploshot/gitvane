@@ -24,7 +24,7 @@ describe('repository view switcher', () => {
     expect(tabs.map(tab => tab.attributes('data-repository-surface'))).toEqual(REPOSITORY_VIEW_TABS.map(tab => tab.id))
   })
 
-  it('moves focus and selection with arrow, Home and End keys', async () => {
+  it('moves focus only with arrow, Home and End keys and activates on click', async () => {
     const wrapper = mountSwitcher({ surface: 'graph' })
     const tabs = wrapper.findAll<HTMLButtonElement>('[role="tab"]')
     expect(tabs.length).toBeGreaterThan(2)
@@ -35,7 +35,22 @@ describe('repository view switcher', () => {
     await tabs[tabs.length - 1]!.trigger('keydown', { key: 'ArrowRight' })
     expect(document.activeElement).toBe(tabs[0]!.element)
     await tabs[0]!.trigger('keydown', { key: 'ArrowLeft' })
-    expect(wrapper.emitted('select')?.map(([surface]) => surface)).toEqual(['pullRequests', 'issues', 'graph', 'issues'])
+    expect(document.activeElement).toBe(tabs[tabs.length - 1]!.element)
+    expect(wrapper.emitted('select')).toBeUndefined()
+    expect(tabs.map(tab => tab.attributes('aria-selected'))).toEqual(['true', 'false', 'false', 'false'])
+    await tabs[tabs.length - 1]!.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('select')).toEqual([['issues']])
+    await tabs[1]!.trigger('click')
+    expect(wrapper.emitted('select')).toEqual([['issues'], ['pullRequests']])
+  })
+
+  it('keeps selection when arrowing onto the temporary conflicts segment', async () => {
+    const wrapper = mountSwitcher({ surface: 'graph', conflicts: true, conflictCount: 2 })
+    const tabs = wrapper.findAll<HTMLButtonElement>('[role="tab"]')
+    expect(tabs).toHaveLength(REPOSITORY_VIEW_TABS.length + 1)
+    await tabs[0]!.trigger('keydown', { key: 'End' })
+    expect(document.activeElement).toBe(wrapper.get(`[data-repository-surface="${CONFLICTS_VIEW_TAB.id}"]`).element)
+    expect(wrapper.emitted('select')).toBeUndefined()
   })
 
   it('adds the temporary conflicts segment with its count only when asked', async () => {

@@ -6,7 +6,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
-import type { WorkingComparison } from '@/constants/repositoryWorkbench'
+import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -41,6 +41,11 @@ export function useWorktreeInspection() {
   })
   const comparison = ref<WorkingComparison>('workdirToIndex')
   const entries = shallowRef<DiffFileSummary[]>([])
+  const loadedFor = shallowRef<WorkingListScope | null>(null)
+  function clearEntries(): void {
+    entries.value = []
+    loadedFor.value = null
+  }
   const files = shallowRef<DiffFile[]>([])
   const selectedPath = ref<string | null>(null)
   const listLoading = ref(false)
@@ -62,7 +67,7 @@ export function useWorktreeInspection() {
   watch(operationPath, (current) => {
     if (ownsInspection() && path.value !== null && current === null) {
       counts.stop()
-      entries.value = []
+      clearEntries()
       files.value = []
       selectedPath.value = null
       error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
@@ -75,7 +80,7 @@ export function useWorktreeInspection() {
     counts.stop()
     path.value = null
     selectedPath.value = null
-    entries.value = []
+    clearEntries()
     files.value = []
     error.value = null
     listLoading.value = false
@@ -161,7 +166,7 @@ export function useWorktreeInspection() {
     if (opPath === null) {
       error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
       counts.stop()
-      entries.value = []
+      clearEntries()
       files.value = []
       selectedPath.value = null
       listLoading.value = false
@@ -177,16 +182,18 @@ export function useWorktreeInspection() {
     const current = () => requestIsCurrent(request, repository, repositoryGeneration, tabEpoch)
       && path.value === requestedPath
       && operationPath.value === capturedOpPath && operationScope.value === capturedScope
-    if (!retain) { entries.value = []; files.value = []; if (!preserve) selectedPath.value = null }
+    if (!retain) { clearEntries(); files.value = []; if (!preserve) selectedPath.value = null }
     error.value = null
     listLoading.value = true
+    const listedFor: WorkingListScope = { repoPath: capturedOpPath, comparison: comparison.value }
     if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable) {
       error.value = row.value?.error ?? { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
+      loadedFor.value = listedFor
       listLoading.value = false
       return
     }
     try {
-      const result = await commands.listDiffFiles(capturedOpPath, { kind: comparison.value })
+      const result = await commands.listDiffFiles(capturedOpPath, { kind: listedFor.comparison })
       if (!current()) return
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
@@ -210,6 +217,7 @@ export function useWorktreeInspection() {
     } catch (reason: unknown) {
       if (current()) error.value = worktreeError(reason)
     } finally {
+      if (current()) loadedFor.value = listedFor
       if (request === generation) listLoading.value = false
     }
   }
@@ -217,7 +225,7 @@ export function useWorktreeInspection() {
     counts.stop()
     captureOwner()
     path.value = nextPath
-    entries.value = []
+    clearEntries()
     files.value = []
     selectedPath.value = null
     const repository = store.repoPath
@@ -263,6 +271,9 @@ export function useWorktreeInspection() {
     comparison.value = view?.comparison ?? 'workdirToIndex'
     selectedPath.value = view?.selectedPath ?? null
     entries.value = view?.entries ?? []
+    const restoredFor = operationPath.value
+    loadedFor.value = view !== null && view.path !== null && !view.pending && restoredFor !== null
+      ? { repoPath: restoredFor, comparison: comparison.value } : null
     files.value = view?.files ?? []
     error.value = view?.error ?? null
     contentScope = scope()
@@ -314,7 +325,7 @@ export function useWorktreeInspection() {
     if (path.value === null || exists) return
     generation += 1
     counts.stop()
-    entries.value = []
+    clearEntries()
     files.value = []
     selectedPath.value = null
     listLoading.value = false
@@ -322,5 +333,5 @@ export function useWorktreeInspection() {
     error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
   })
   onScopeDispose(close)
-  return { counts, path, operationPath, comparison, entries, files, selectedPath, selectedFile, row, loading, error, close, load, inspect, selectFile }
+  return { counts, path, operationPath, comparison, entries, loadedFor, files, selectedPath, selectedFile, row, loading, error, close, load, inspect, selectFile }
 }

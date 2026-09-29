@@ -27,7 +27,7 @@ export const REPOSITORY_VIEW_TABS: readonly RepositoryViewTab[] = [
 export const CONFLICTS_VIEW_TAB: RepositoryViewTab = { id: 'conflicts', label: 'Conflicts', title: surfaceTitle('conflicts') }
 export const COMPARE_VIEW_TAB: RepositoryViewTab = { id: 'compare', label: 'Compare', title: surfaceTitle('compare') }
 export const REBASE_MODE_SURFACE: RepositorySurface = 'rebase'
-export const REPOSITORY_HEADER_COMPACT_BELOW_PX = 1180
+export const REPOSITORY_HEADER_COMPACT_BELOW_PX = 1100
 
 export const REPOSITORY_HEADER_COPY = {
   views: 'Repository views',
@@ -44,6 +44,9 @@ export const REPOSITORY_HEADER_COPY = {
   rebaseDraft: 'Prepare a plan to apply',
   apply: 'Apply',
   cancel: 'Cancel',
+  replaceDraft: (upstream: string) => `Replace the draft with a plan onto ${upstream}?`,
+  keepDraft: 'Keep draft',
+  replace: 'Replace',
   rebasing: (source: string, target: string) => `Rebasing ${source} onto ${target}`,
   merging: (source: string, target: string) => `Merging ${source} into ${target}`,
   interactiveRebase: (head: string, upstream: string) => `Interactive rebase of ${head} onto ${upstream} stopped`,

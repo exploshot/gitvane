@@ -4,7 +4,7 @@ import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/types/generated/bindings'
 import type { CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
@@ -76,17 +76,15 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function trackProgress(repo: string, indexed: number, total: number | null, complete: boolean): void {
     if (progressFailure !== null) tasks.dismiss(progressFailure)
     progressFailure = null
-    if (complete) {
-      if (progressTask !== null) tasks.settle(progressTask)
-      progressTask = null
-      return
-    }
     progressTask ??= tasks.begin({ kind: 'indexing', repoPath: repo })
     tasks.report(progressTask, indexed, total)
+    if (!complete) return
+    tasks.settle(progressTask)
+    progressTask = null
   }
   function failProgress(message: string): void {
     if (progressTask === null) return
-    progressFailure = tasks.fail(progressTask, message, retry)
+    progressFailure = tasks.fail(progressTask, message, retryAlways(retry))
     progressTask = null
   }
   function retire(): void {

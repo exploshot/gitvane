@@ -27,7 +27,15 @@ interface RebaseSession {
   recoveryState: 'idle' | 'loading' | 'ready' | 'error'
   recoveryError: IpcError | null
   abortConfirmation: { pause: RebasePause; generation: number; recoveryGeneration: number } | null
+  replacement: RebaseBase | null
 }
+
+export interface RebaseBase {
+  upstreamOid: string
+  headOid: string
+}
+
+export type RebasePlanRequest = 'prepared' | 'incomplete' | 'kept' | 'confirm' | 'blocked'
 
 interface RebaseStoreState {
   sessions: Record<string, RebaseSession>
@@ -80,7 +88,7 @@ export const useRebaseStore = defineStore('rebase', {
           generation: 0, busy: false, upstreamOid: '', headOid: '', plan: null,
           execution: null, error: null, executionFailed: false,
           recoveries: [], unavailableRecoveries: [], recovery: null, recoveryGeneration: 0, recoveryState: 'idle',
-          recoveryError: null, abortConfirmation: null,
+          recoveryError: null, abortConfirmation: null, replacement: null,
         }
       }
       return this.sessions[repoPath]
@@ -144,16 +152,35 @@ export const useRebaseStore = defineStore('rebase', {
       session.abortConfirmation = { pause: { ...pause }, generation: session.generation, recoveryGeneration: session.recoveryGeneration }
     },
     cancelAbort(repoPath: string): void { this.sessionFor(repoPath).abortConfirmation = null },
-    prefillPlan(repoPath: string, upstreamOid: string, headOid: string): boolean {
+    requestPlan(repoPath: string, base: RebaseBase, explicit: boolean): RebasePlanRequest {
       const session = this.sessionFor(repoPath)
-      if (session.busy || session.executionFailed || session.execution?.pause || session.recovery !== null
-        || (session.plan !== null && session.execution === null)) return false
-      if (upstreamOid.trim() !== '') session.upstreamOid = upstreamOid
-      if (headOid.trim() !== '') session.headOid = headOid
-      return session.upstreamOid.trim() !== '' && session.headOid.trim() !== ''
+      session.replacement = null
+      if (session.busy || session.executionFailed || session.execution?.pause || session.recovery !== null) return 'blocked'
+      const draft = session.plan !== null && session.execution === null ? session.plan : null
+      if (draft !== null) {
+        if (!explicit || (draft.upstreamOid === base.upstreamOid && draft.headOid === base.headOid)) return 'kept'
+        session.replacement = { ...base }
+        return 'confirm'
+      }
+      if (base.upstreamOid.trim() !== '') session.upstreamOid = base.upstreamOid
+      if (base.headOid.trim() !== '') session.headOid = base.headOid
+      return session.upstreamOid.trim() !== '' && session.headOid.trim() !== '' ? 'prepared' : 'incomplete'
     },
+    async replaceDraft(repoPath: string): Promise<void> {
+      const session = this.sessionFor(repoPath)
+      const base = session.replacement
+      session.replacement = null
+      if (base === null || !editable(session)) return
+      ++session.generation
+      session.plan = null
+      session.upstreamOid = base.upstreamOid
+      session.headOid = base.headOid
+      await this.buildPlan(repoPath)
+    },
+    keepDraft(repoPath: string): void { this.sessionFor(repoPath).replacement = null },
     discardPlan(repoPath: string): void {
       const session = this.sessionFor(repoPath)
+      session.replacement = null
       if (session.busy || session.executionFailed || session.execution?.pause || session.recovery !== null) return
       ++session.generation
       session.plan = null

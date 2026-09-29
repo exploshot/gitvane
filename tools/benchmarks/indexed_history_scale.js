@@ -1,12 +1,13 @@
 (async () => {
   const { useRepositoryNavigation } = await import('/src/composables/useRepositoryNavigation.ts')
   const { canonicalRepositoryPath } = await import('/src/composables/useRepositoryPath.ts')
-  const { useHistoryProgressStore } = await import('/src/stores/historyProgress.ts')
+  const { useBackgroundTasksStore } = await import('/src/stores/backgroundTasks.ts')
+  const { commands } = await import('/src/types/generated/bindings.ts')
   const { useRepositoryStore } = await import('/src/stores/repository.ts')
   const { INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, physicalScroll } = await import('/src/composables/useIndexedHistory.ts')
   const { INDEX_VISIBLE_ROW_PADDING } = await import('/src/constants/indexedHistory.ts')
   const navigation = useRepositoryNavigation()
-  const progress = useHistoryProgressStore()
+  const tasks = useBackgroundTasksStore()
   const repository = useRepositoryStore()
   const minimumCommits = 1_000_000
   const seekBudgetMs = 500
@@ -20,13 +21,18 @@
   async function waitForIndex(path) {
     const started = performance.now()
     while (performance.now() - started < indexingTimeoutMs) {
-      const state = progress.repositories[path]
-      if (state?.failed) throw Error('History indexing failed')
-      if (state?.isComplete) {
-        if (state.indexedCount < minimumCommits || state.totalCount !== state.indexedCount) {
-          throw Error(`Expected at least ${minimumCommits} indexed commits; got ${state.indexedCount}`)
+      const failure = tasks.failures.find(entry => entry.kind === 'indexing' && entry.repoPath === path)
+      if (failure) throw Error(`History indexing failed: ${failure.message}`)
+      if (!tasks.tasks.some(task => task.kind === 'indexing' && task.repoPath === path)) {
+        const status = await commands.getCommitIndexStatus(path, null, false)
+        if (status.status === 'error') throw Error(`History index status failed: ${status.error.message}`)
+        const state = status.data
+        if (state.isComplete) {
+          if (state.indexedCount < minimumCommits || state.totalCount !== state.indexedCount) {
+            throw Error(`Expected at least ${minimumCommits} indexed commits; got ${state.indexedCount}`)
+          }
+          return state.indexedCount
         }
-        return state.indexedCount
       }
       await frame()
     }

@@ -20,9 +20,9 @@ export function useRepositoryModes() {
   function openInteractiveRebase(fromSha: string | null = null): void {
     const path = repository.repoPath
     if (path === null) return
-    const prepared = rebase.prefillPlan(path, fromSha ?? upstreamOid(), headOid())
+    const request = rebase.requestPlan(path, { upstreamOid: fromSha ?? upstreamOid(), headOid: headOid() }, fromSha !== null)
     shell.navigate({ view: 'repository', surface: 'rebase' })
-    if (prepared && fromSha !== null) void rebase.buildPlan(path)
+    if (request === 'prepared' && fromSha !== null) void rebase.buildPlan(path)
   }
 
   function leaveInteractiveRebase(): void {

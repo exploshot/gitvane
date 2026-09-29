@@ -28,6 +28,9 @@ it('seeks into million-commit history with bounded IPC ranges and mounted rows',
     layout: Array.from({ length: count }, (_, offset) => ({ sha: (start + offset).toString(16).padStart(40, '0'), row: offset, lane: 0, edges: [] })),
   } }))
   const pinia = createPinia()
+  const tasks = useBackgroundTasksStore(pinia)
+  const reported: number[] = []
+  tasks.$onAction(action => { if (action.name === 'report') reported.push(action.args[1]) })
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'scale', seedFilter: null,
@@ -40,13 +43,17 @@ it('seeks into million-commit history with bounded IPC ranges and mounted rows',
       GcCommitGraphRow: { props: ['commit'], template: '<div :data-commit-sha="commit.sha" />' },
     } },
   })
-  const indexing = () => useBackgroundTasksStore(pinia).tasks.filter(task => task.kind === 'indexing' && task.repoPath === '/repo')
+  const indexing = () => tasks.tasks.filter(task => task.kind === 'indexing' && task.repoPath === '/repo')
   expect(indexing()).toHaveLength(1)
   await vi.advanceTimersByTimeAsync(250)
   const viewport = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
   const track = wrapper.get<HTMLElement>('[data-ui="indexed-history-track"]')
+  expect(reported.length).toBeGreaterThan(0)
+  const indexedCount = reported.at(-1)
+  expect(indexedCount).toBe(COMMIT_COUNT)
+  expect(indexedCount).toBeGreaterThan(DEEP_ROW)
   expect(indexing()).toHaveLength(0)
-  expect(COMMIT_COUNT).toBeGreaterThan(DEEP_ROW)
+  expect(tasks.failures).toHaveLength(0)
   expect(track.attributes('style')).toContain(`height: ${INDEX_TRACK_LIMIT}px`)
   viewport.element.scrollTop = physicalScroll(DEEP_ROW * INDEX_ROW_HEIGHT, COMMIT_COUNT, VIEWPORT_HEIGHT)
   await viewport.trigger('scroll')

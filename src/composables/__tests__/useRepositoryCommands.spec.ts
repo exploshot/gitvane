@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { TOAST_SUCCESS_MS } from '@/constants/toasts'
-import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
@@ -361,4 +362,47 @@ it('keeps live remote results when a store update leaves the repository scope un
   await nextTick()
   expect(actions.remotes.value).toHaveLength(1)
   expect(actions.fetchOutcome.value).toEqual({ remoteName: 'upstream', updates: [] })
+})
+
+describe('background tasks for remote commands', () => {
+  it('records a refused pull as a failure with its refusal reason', async () => {
+    const { actions } = setup()
+    const tasks = useBackgroundTasksStore()
+    mocks.pullBranch.mockResolvedValue({ status: 'ok', data: pullResult() })
+    expect(await actions.pull('fastForwardOnly')).toBe(false)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures.map(failure => [failure.kind, failure.message])).toEqual([['pull', PULL_REFUSAL_COPY.diverged]])
+  })
+
+  it('treats a cancelled pull as neither a success nor a failure', async () => {
+    const { actions } = setup()
+    const tasks = useBackgroundTasksStore()
+    mocks.pullBranch.mockResolvedValueOnce({ status: 'ok', data: pullResult() })
+    await actions.pull('fastForwardOnly')
+    expect(tasks.failures).toHaveLength(1)
+    mocks.pullBranch.mockResolvedValueOnce({ status: 'ok', data: pullResult({ status: 'cancelled', refusalReason: null }) })
+    expect(await actions.pull('fastForwardOnly')).toBe(false)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures.map(failure => failure.message)).toEqual([PULL_REFUSAL_COPY.diverged])
+    mocks.pullBranch.mockResolvedValueOnce({ status: 'ok', data: pullResult({ status: 'fastForwarded', refusalReason: null }) })
+    await actions.pull('fastForwardOnly')
+    expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('keeps a failed fetch retryable only from its own repository and never dismisses it unretried', async () => {
+    const { actions, repository } = setup()
+    const tasks = useBackgroundTasksStore()
+    mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'origin', sanitizedUrl: 'https://forge.example/repo' }] })
+    await actions.loadRemotes()
+    mocks.fetchRemote.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Could not resolve host' } })
+    expect(await actions.fetch('origin', false, false)).toBe(false)
+    expect(tasks.failures.map(failure => [failure.kind, failure.repoPath, failure.message])).toEqual([['fetch', '/repo', 'Could not resolve host']])
+    const failure = tasks.failures[0]!
+    expect(failure.retry?.available()).toBe(true)
+    repository.repoPath = '/other'
+    expect(failure.retry?.available()).toBe(false)
+    tasks.retry(failure.id)
+    expect(mocks.fetchRemote).toHaveBeenCalledTimes(1)
+    expect(tasks.failures.map(entry => entry.id)).toEqual([failure.id])
+  })
 })

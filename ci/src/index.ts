@@ -1129,7 +1129,7 @@ export class Ci {
 
   @func()
   async tauriWdio(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
-    const target = await this.nativeLinuxTauriTarget()
+    const target = await this.nativeLinuxTauriTarget(source)
     const builder = this.linuxTauriBuilder(source, target, await this.probedCargoJobs(source, cargoJobs),
       'debug', ['deb'], ['--debug', '--features', 'wdio-webdriver'])
       .withExec(['sh', '-ec', [
@@ -1199,8 +1199,9 @@ export class Ci {
     return runtime.directory('/bundle').withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
-  private async nativeLinuxTauriTarget(): Promise<string> {
-    const version = await dag.container().from(RUST_IMAGE).withExec(['rustc', '-vV']).stdout()
+  private async nativeLinuxTauriTarget(source: Directory): Promise<string> {
+    const version = await this.withInstalledToolchain(dag.container().from(RUST_IMAGE), source)
+      .withExec(['rustc', '-vV']).stdout()
     const host = version.split('\n').find(line => line.startsWith(RUST_HOST_PREFIX))
     if (host === undefined) throw new Error(RUST_HOST_UNKNOWN)
     const target = host.slice(RUST_HOST_PREFIX.length).trim()

@@ -188,7 +188,12 @@ pub(crate) async fn validate_review_mark_scope(
     provider: &ProviderService,
 ) -> Result<(), IpcError> {
     let target = resolve_review_target(review, store, provider).await?;
-    if cached_scope(&target)? != *scope {
+    let current_scope = store
+        .current_review_analysis_scope(selector(&target))
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
+    if current_scope != *scope {
         return Err(IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)));
     }
     require_current_order_rule_digest(&target, scope, store).await?;

@@ -244,25 +244,6 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
 }
 
 #[tokio::test]
-async fn github_refuses_the_2001st_file_before_file_page_traversal() {
-    let scope = github_scope();
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository()),
-        response(github_pull(2_001, HEAD)),
-        response(compare()),
-    ]);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    assert_eq!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-            ReviewInventoryTruncation::FileLimit,
-        )),
-    );
-    transport.assert_consumed();
-}
-
-#[tokio::test]
 async fn github_captures_a_moved_head_through_the_compare_and_the_file_pages() {
     let scope = github_scope();
     let transport = ScriptedTransport::new(vec![

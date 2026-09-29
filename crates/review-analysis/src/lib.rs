@@ -34,9 +34,8 @@ use shared_types::{
     ReviewChangeKind, ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewNodeId,
     ReviewOrderRuleTable, ReviewPriority, ReviewScoreComponent, ReviewSection, ReviewSectionTree,
     ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, INBOX_RANKING_POLICY_VERSION,
-    MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANCHOR_SPAN_LINES, PR_INBOX_LIST_LIMIT,
-    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, UNRELATED_STACK_ID,
-    UNRELATED_STACK_TITLE,
+    MAX_REVIEW_ANCHOR_SPAN_LINES, PR_INBOX_LIST_LIMIT, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    REVIEW_ORDER_RULE_TABLE_VERSION, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -169,8 +168,8 @@ fn validate_inventory_fence(inventory: &ReviewAnalysisInventory) -> Result<()> {
     if inventory.completeness != shared_types::ReviewInventoryCompleteness::Complete {
         return Err(invalid("review analysis inventory is truncated"));
     }
-    if inventory.files.is_empty() || inventory.files.len() > MAX_REVIEW_ANALYSIS_FILES {
-        return Err(invalid("review analysis inventory file count is invalid"));
+    if inventory.files.is_empty() {
+        return Err(invalid("review analysis inventory is empty"));
     }
     Ok(())
 }

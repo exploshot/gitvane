@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
 
 use shared_errors::{Error, Result};
-use shared_types::{
-    ReviewNodeId, ReviewOrderRuleTable, ReviewRelationKind, ReviewStackCohesion, MAX_REVIEW_STACKS,
-};
+use shared_types::{ReviewNodeId, ReviewOrderRuleTable, ReviewRelationKind, ReviewStackCohesion};
 
 use crate::graph::RelationGraph;
 use crate::tokens::path_directory;
@@ -167,21 +165,6 @@ pub(crate) fn group(
         }
     }
 
-    let stack_budget = match unrelated.is_empty() {
-        true => MAX_REVIEW_STACKS,
-        false => MAX_REVIEW_STACKS.saturating_sub(1),
-    };
-    while groups.len() > stack_budget {
-        let Some(position) = groups
-            .iter()
-            .enumerate()
-            .min_by_key(|(position, members)| (members.len(), std::cmp::Reverse(*position)))
-            .map(|(position, _)| position)
-        else {
-            break;
-        };
-        unrelated.extend(groups.remove(position));
-    }
     unrelated.sort_unstable();
 
     let mut result = Vec::with_capacity(groups.len().saturating_add(1));

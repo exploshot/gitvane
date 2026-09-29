@@ -308,10 +308,9 @@ fn every_review_analysis_enum_variant_has_the_exact_wire_shape() {
             ReviewInventoryTruncationReason::ProviderTruncated,
             serde_json::json!("providerTruncated"),
         ),
-        (ReviewInventoryTruncationReason::FileLimit, serde_json::json!("fileLimit")),
         (ReviewInventoryTruncationReason::ByteLimit, serde_json::json!("byteLimit")),
     ];
-    assert_eq!(truncation_reasons.len(), 5);
+    assert_eq!(truncation_reasons.len(), 4);
     assert_wire_matrix(&truncation_reasons);
 
     let completeness = [
@@ -336,18 +335,12 @@ fn every_review_analysis_enum_variant_has_the_exact_wire_shape() {
         ),
         (
             ReviewInventoryCompleteness::Truncated {
-                reason: ReviewInventoryTruncationReason::FileLimit,
-            },
-            serde_json::json!({"kind": "truncated", "reason": "fileLimit"}),
-        ),
-        (
-            ReviewInventoryCompleteness::Truncated {
                 reason: ReviewInventoryTruncationReason::ByteLimit,
             },
             serde_json::json!({"kind": "truncated", "reason": "byteLimit"}),
         ),
     ];
-    assert_eq!(completeness.len(), 6);
+    assert_eq!(completeness.len(), 5);
     assert_wire_matrix(&completeness);
 
     let node_ids = [

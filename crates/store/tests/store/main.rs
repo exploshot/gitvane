@@ -90,6 +90,8 @@ mod sql_migration_pull_request_sync_failure_cause;
 mod sql_migration_repository_provider_link;
 #[path = "../sql_migration_review_analysis.rs"]
 mod sql_migration_review_analysis;
+#[path = "../sql_migration_review_analysis_chunks.rs"]
+mod sql_migration_review_analysis_chunks;
 #[path = "../sql_migration_review_analysis_v2.rs"]
 mod sql_migration_review_analysis_v2;
 #[path = "../sql_migration_review_marks.rs"]

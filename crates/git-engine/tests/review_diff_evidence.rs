@@ -10,7 +10,7 @@ use shared_types::{DiffFileStatus, DiffTarget};
 
 use git_engine::{
     checked_review_file_diff, exact_tree_to_tree_review_evidence, ReviewDiffLineOrigin,
-    ReviewDiffPatchEvidence, MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES,
+    ReviewDiffPatchEvidence, MAX_REVIEW_DIFF_PATCH_BYTES,
 };
 
 const COPY_SOURCE_PATH: &str = "copy-source.txt";
@@ -296,25 +296,26 @@ fn evidence_resolves_the_requested_commit_objects_and_refuses_invalid_inputs() {
 }
 
 #[test]
-fn evidence_refuses_inventory_larger_than_the_review_file_contract() {
+fn evidence_accepts_inventory_larger_than_the_previous_file_contract() {
+    const LARGE_FILE_COUNT: usize = 3_145;
     let fixture = Fixture::new("review-diff-file-bound");
-    for index in 0..=MAX_REVIEW_DIFF_FILES {
+    for index in 0..LARGE_FILE_COUNT {
         let path = format!("file-{index:04}.txt");
         fixture.write_and_stage(&path, b"content\n");
     }
-    let head = fixture.commit("too many files", fixture.base);
+    let head = fixture.commit("large file inventory", fixture.base);
     let result = exact_tree_to_tree_review_evidence(
         fixture.path(),
         &fixture.base.to_string(),
         &head.to_string(),
     );
-    assert!(matches!(result, Err(Error::Diff { .. })));
+    assert_eq!(result.unwrap().len(), LARGE_FILE_COUNT);
 }
 
 #[test]
 fn evidence_keeps_small_changed_inventory_with_many_unmodified_similarity_sources() {
     let fixture = Fixture::new("review-diff-many-copy-sources");
-    for index in 0..=MAX_REVIEW_DIFF_FILES {
+    for index in 0..=git_engine::REVIEW_SIMILARITY_SOURCE_LIMIT {
         let path = format!("source-{index:04}.txt");
         fixture.write_and_stage(&path, b"source\n");
     }

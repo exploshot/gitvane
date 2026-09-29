@@ -691,6 +691,22 @@ impl SqlStore {
         })?
     }
 
+    pub async fn get_review_analysis_manifest(
+        &self,
+        scope: ReviewAnalysisScope,
+    ) -> Result<Option<shared_types::ReviewAnalysisManifest>> {
+        self.call(move |connection| store::get_review_analysis_manifest(connection, &scope)).await
+    }
+
+    pub async fn get_review_analysis_page(
+        &self,
+        scope: ReviewAnalysisScope,
+        ordinal: u32,
+    ) -> Result<Option<shared_types::ReviewAnalysisPage>> {
+        self.call(move |connection| store::get_review_analysis_page(connection, &scope, ordinal))
+            .await
+    }
+
     pub async fn get_review_analysis_for_rule_table(
         &self,
         scope: ReviewAnalysisScope,

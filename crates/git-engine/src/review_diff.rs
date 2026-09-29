@@ -7,7 +7,7 @@ use git2::{
 use shared_errors::Error;
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk as CompatibleDiffHunk, DiffLine as CompatibleDiffLine,
-    DiffLineOrigin, DiffTarget, MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    DiffLineOrigin, DiffTarget, MAX_REVIEW_ANALYSIS_JSON_BYTES,
 };
 
 use crate::{
@@ -15,11 +15,10 @@ use crate::{
     repository::{git_err, open_repository},
 };
 
-pub const MAX_REVIEW_DIFF_FILES: usize = MAX_REVIEW_ANALYSIS_FILES;
 pub const MAX_REVIEW_DIFF_PATCH_BYTES: usize = MAX_REVIEW_ANALYSIS_JSON_BYTES;
 pub const REVIEW_RENAME_SIMILARITY_THRESHOLD: u16 = 50;
 pub const REVIEW_COPY_SIMILARITY_THRESHOLD: u16 = 50;
-pub const REVIEW_SIMILARITY_SOURCE_LIMIT: usize = MAX_REVIEW_DIFF_FILES;
+pub const REVIEW_SIMILARITY_SOURCE_LIMIT: usize = 2_000;
 
 const DUPLICATE_CURRENT_PATH_REASON: &str = "review diff contains duplicate current paths";
 const PREVIOUS_PATH_MISMATCH_REASON: &str =
@@ -359,19 +358,7 @@ fn review_tree_to_tree_diff<'repository>(
     let mut find = review_similarity_options();
     diff.find_similar(Some(&mut find))
         .map_err(|error| git_err("review_diff_find_similar", error))?;
-    ensure_review_file_bound(diff.deltas().len())?;
     Ok(diff)
-}
-
-fn ensure_review_file_bound(file_count: usize) -> Result<(), Error> {
-    if file_count <= MAX_REVIEW_DIFF_FILES {
-        return Ok(());
-    }
-    Err(Error::Diff {
-        detail: format!(
-            "review diff contains {file_count} files; maximum is {MAX_REVIEW_DIFF_FILES}"
-        ),
-    })
 }
 
 fn review_similarity_options() -> DiffFindOptions {

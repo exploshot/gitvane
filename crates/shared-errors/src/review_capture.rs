@@ -34,8 +34,6 @@ pub enum ReviewCaptureRejection {
     DuplicatePath,
     #[error("the provider inventory exceeded the page bound")]
     InventoryPageCapExceeded,
-    #[error("the change request holds more files than an analysis may cover")]
-    InventoryFileLimitExceeded,
     #[error("the provider truncated the change request inventory")]
     InventoryProviderTruncated,
     #[error("the provider inventory repeated a page cursor")]

@@ -583,9 +583,6 @@ fn refusal_rejection(refusal: &ReviewCaptureRefusal) -> ReviewCaptureRejection {
         ReviewCaptureRefusal::DuplicatePath { .. } => ReviewCaptureRejection::DuplicatePath,
         ReviewCaptureRefusal::InventoryTruncated(truncation) => match truncation {
             ReviewInventoryTruncation::PageCap => ReviewCaptureRejection::InventoryPageCapExceeded,
-            ReviewInventoryTruncation::FileLimit => {
-                ReviewCaptureRejection::InventoryFileLimitExceeded
-            }
             ReviewInventoryTruncation::ProviderTruncated => {
                 ReviewCaptureRejection::InventoryProviderTruncated
             }

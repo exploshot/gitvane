@@ -672,7 +672,6 @@ fn review_capture_refusals_preserve_codes_and_serialize_only_discriminants() {
         (Reason::GitlabDiffBaseUnavailable, "gitlabDiffBaseUnavailable"),
         (Reason::DuplicatePath, "duplicatePath"),
         (Reason::InventoryPageCapExceeded, "inventoryPageCapExceeded"),
-        (Reason::InventoryFileLimitExceeded, "inventoryFileLimitExceeded"),
         (Reason::InventoryProviderTruncated, "inventoryProviderTruncated"),
         (Reason::InventoryCursorRepeated, "inventoryCursorRepeated"),
         (Reason::InventoryCountMismatch, "inventoryCountMismatch"),

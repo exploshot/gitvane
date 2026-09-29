@@ -4,9 +4,10 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
-    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewNodeId, ReviewOrderRuleTable,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisPage,
+    ReviewAnalysisScope, ReviewDensity, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewNodeId, ReviewOrderRuleTable, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
     REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 
@@ -17,12 +18,13 @@ use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::repositories::pull_request::PullRequestRepository;
 use crate::sql::schema::{
     pull_request_review_comparison, pull_request_review_publication_state, review_analysis,
-    review_analysis_configured_teammate, review_analysis_node_expansion, review_analysis_settings,
+    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_node_expansion,
+    review_analysis_settings,
 };
 use crate::sql::tables::{
     PULL_REQUEST_REVIEW_COMPARISON_TABLE, PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE,
-    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
+    REVIEW_ANALYSIS_CHUNK_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
 };
 use crate::sql::types::{CommitOid, PullRequestState, RecordId, StoredProviderKind};
 
@@ -197,6 +199,39 @@ struct DbNewReviewAnalysis<'a> {
     candidate_metadata: &'a str,
     saved_at: i64,
     invalidated_at: Option<i64>,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = review_analysis_chunk)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbReviewAnalysisChunk {
+    review_analysis_id: RecordId,
+    ordinal: i32,
+    stack_id: String,
+    payload: Vec<u8>,
+    payload_bytes: i32,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = review_analysis_chunk)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbNewReviewAnalysisChunk<'a> {
+    review_analysis_id: &'a RecordId,
+    ordinal: i32,
+    stack_id: &'a str,
+    payload: &'a [u8],
+    payload_bytes: i32,
+}
+
+fn bounded_chunk_bytes<T: serde::Serialize>(value: &T, subject: &str) -> Result<Vec<u8>> {
+    let payload = serde_json::to_vec(value)
+        .map_err(|error| invalid(format!("review analysis {subject} JSON is invalid: {error}")))?;
+    if payload.len() > MAX_REVIEW_ANALYSIS_CHUNK_BYTES {
+        return Err(invalid(format!(
+            "review analysis {subject} exceeds {MAX_REVIEW_ANALYSIS_CHUNK_BYTES} bytes"
+        )));
+    }
+    Ok(payload)
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -694,10 +729,8 @@ pub(crate) fn save_review_analysis(
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
     verify_capture(connection, &owned, capture)?;
-    let payload = analysis.to_validated_json(inventory)?.into_bytes();
-    if payload.len() > MAX_REVIEW_ANALYSIS_JSON_BYTES {
-        return Err(invalid("review analysis JSON exceeds the byte limit"));
-    }
+    let (manifest, pages) = analysis.manifest_and_pages(inventory)?;
+    let payload = bounded_chunk_bytes(&manifest, "manifest")?;
     let payload_bytes = i32::try_from(payload.len())
         .map_err(|_| invalid("review analysis JSON byte count is unrepresentable"))?;
     diesel::update(
@@ -724,9 +757,9 @@ pub(crate) fn save_review_analysis(
         .first(connection)
         .optional()
         .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
-    match existing {
+    let analysis_id = match existing {
         Some(existing) => {
-            diesel::update(review_analysis::table.find(existing))
+            diesel::update(review_analysis::table.find(&existing))
                 .set((
                     review_analysis::schema_version.eq(REVIEW_ANALYSIS_SCHEMA_VERSION),
                     review_analysis::payload.eq(&payload),
@@ -737,6 +770,7 @@ pub(crate) fn save_review_analysis(
                 ))
                 .execute(connection)
                 .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+            existing
         }
         None => {
             let id = RecordId::generate()?;
@@ -760,7 +794,34 @@ pub(crate) fn save_review_analysis(
                 .values(&row)
                 .execute(connection)
                 .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+            id
         }
+    };
+    diesel::delete(
+        review_analysis_chunk::table
+            .filter(review_analysis_chunk::review_analysis_id.eq(&analysis_id)),
+    )
+    .execute(connection)
+    .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?;
+    for page in &pages {
+        let page_payload = bounded_chunk_bytes(page, "stack page")?;
+        let ordinal = i32::try_from(page.ordinal)
+            .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+        let page_bytes = i32::try_from(page_payload.len())
+            .map_err(|_| invalid("review analysis stack page byte count is unrepresentable"))?;
+        let row = DbNewReviewAnalysisChunk {
+            review_analysis_id: &analysis_id,
+            ordinal,
+            stack_id: &page.stack.id,
+            payload: &page_payload,
+            payload_bytes: page_bytes,
+        };
+        diesel::insert_into(review_analysis_chunk::table)
+            .values(&row)
+            .execute(connection)
+            .map_err(|error| {
+                map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error)
+            })?;
     }
     prune(connection, &owned.pull_request_id, saved_at)
 }
@@ -823,10 +884,10 @@ fn fetch_valid_review_analysis(
         .transpose()
 }
 
-pub(crate) fn fetch_review_analysis_payload(
+fn fetch_review_analysis_row(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<DbReviewAnalysis>> {
     let owned = resolve_scope(connection, scope)?;
     let comparison: Option<DbComparison> = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
@@ -878,14 +939,126 @@ pub(crate) fn fetch_review_analysis_payload(
     {
         return Err(invalid(INVALID_PROVENANCE));
     }
-    Ok(Some(row.payload))
+    Ok(Some(row))
+}
+
+fn decode_manifest(
+    row: &DbReviewAnalysis,
+    scope: &ReviewAnalysisScope,
+) -> Result<ReviewAnalysisManifest> {
+    let manifest: ReviewAnalysisManifest = serde_json::from_slice(&row.payload)
+        .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
+    if manifest.schema_version != row.schema_version
+        || manifest.scope != *scope
+        || manifest.scope.base_oid != row.effective_base_oid.as_str()
+        || manifest.scope.head_oid != row.head_oid.as_str()
+        || manifest.stack_ids.is_empty()
+        || manifest.stack_ids.iter().collect::<BTreeSet<_>>().len() != manifest.stack_ids.len()
+    {
+        return Err(invalid(INVALID_PROVENANCE));
+    }
+    Ok(manifest)
+}
+
+fn decode_page(
+    row: DbReviewAnalysisChunk,
+    manifest: &ReviewAnalysisManifest,
+) -> Result<ReviewAnalysisPage> {
+    let bytes = usize::try_from(row.payload_bytes)
+        .map_err(|_| invalid("review analysis stack page byte count is invalid"))?;
+    if bytes != row.payload.len() || bytes > MAX_REVIEW_ANALYSIS_CHUNK_BYTES {
+        return Err(invalid("review analysis stack page byte count is invalid"));
+    }
+    let page: ReviewAnalysisPage = serde_json::from_slice(&row.payload)
+        .map_err(|error| invalid(format!("review analysis stack page is invalid: {error}")))?;
+    let ordinal = usize::try_from(row.ordinal)
+        .map_err(|_| invalid("review analysis stack page ordinal is invalid"))?;
+    let expected_next = if ordinal + 1 < manifest.stack_ids.len() {
+        Some(
+            u32::try_from(ordinal + 1)
+                .map_err(|_| invalid("review analysis next page ordinal is unrepresentable"))?,
+        )
+    } else {
+        None
+    };
+    if page.ordinal != row.ordinal as u32
+        || page.next_ordinal != expected_next
+        || manifest.stack_ids.get(ordinal) != Some(&row.stack_id)
+        || page.stack.id != row.stack_id
+        || page.file_tree.stack_id != row.stack_id
+    {
+        return Err(invalid("review analysis stack page identity is invalid"));
+    }
+    Ok(page)
+}
+
+pub(crate) fn get_review_analysis_manifest(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<ReviewAnalysisManifest>> {
+    fetch_review_analysis_row(connection, scope)?
+        .map(|row| decode_manifest(&row, scope))
+        .transpose()
+}
+
+pub(crate) fn get_review_analysis_page(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    ordinal: u32,
+) -> Result<Option<ReviewAnalysisPage>> {
+    let Some(row) = fetch_review_analysis_row(connection, scope)? else { return Ok(None) };
+    let manifest = decode_manifest(&row, scope)?;
+    let ordinal = i32::try_from(ordinal)
+        .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+    let chunk = review_analysis_chunk::table
+        .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
+        .filter(review_analysis_chunk::ordinal.eq(ordinal))
+        .select(DbReviewAnalysisChunk::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?;
+    match chunk {
+        Some(chunk) => decode_page(chunk, &manifest).map(Some),
+        None if usize::try_from(ordinal).is_ok_and(|index| index >= manifest.stack_ids.len()) => {
+            Ok(None)
+        }
+        None => Err(invalid("review analysis stack page is missing")),
+    }
+}
+
+pub(crate) fn fetch_review_analysis_payload(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<Vec<u8>>> {
+    let Some(row) = fetch_review_analysis_row(connection, scope)? else { return Ok(None) };
+    let manifest = decode_manifest(&row, scope)?;
+    let chunks = review_analysis_chunk::table
+        .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
+        .order(review_analysis_chunk::ordinal.asc())
+        .select(DbReviewAnalysisChunk::as_select())
+        .load::<DbReviewAnalysisChunk>(connection)
+        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?;
+    let pages = chunks
+        .into_iter()
+        .map(|chunk| {
+            if chunk.review_analysis_id != row.id {
+                return Err(invalid("review analysis stack page owner is invalid"));
+            }
+            decode_page(chunk, &manifest)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let analysis = ReviewAnalysis::from_pages(manifest, pages)?;
+    serde_json::to_vec(&analysis)
+        .map(Some)
+        .map_err(|error| invalid(format!("review analysis JSON is invalid: {error}")))
 }
 
 pub(crate) fn decode_review_analysis_payload(
     scope: &ReviewAnalysisScope,
     payload: &[u8],
 ) -> Result<ReviewAnalysis> {
-    let analysis = ReviewAnalysis::decode_json_slice(payload)?;
+    let analysis: ReviewAnalysis = serde_json::from_slice(payload)
+        .map_err(|error| invalid(format!("review analysis JSON is invalid: {error}")))?;
     if analysis.scope != *scope {
         return Err(invalid(INVALID_PROVENANCE));
     }

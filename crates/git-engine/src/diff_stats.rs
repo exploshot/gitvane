@@ -15,7 +15,7 @@ use shared_types::{DiffFileStats, DiffTarget};
 
 use crate::diff::{live_diff, live_diff_with_untracked, tree_diff, workdir_diff};
 use crate::repository::{git_err, open_repository};
-use crate::review_diff::{MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES};
+use crate::review_diff::MAX_REVIEW_DIFF_PATCH_BYTES;
 use crate::validation::validated_diff_path;
 
 pub const MAX_STATS_PATHS: usize = 32;
@@ -295,10 +295,6 @@ pub fn get_diff_file_stats_with_checkpoint(
         let mut bytes = 0u64;
         for (index, delta) in diff.deltas().enumerate() {
             checkpoint()?;
-            if index >= MAX_REVIEW_DIFF_FILES {
-                stats.push(truncated_stats(stats.len(), total)?);
-                break;
-            }
             let old_bytes =
                 file_bytes(&repo, &odb, delta.old_file(), false, options.core_symlinks)?;
             let new_bytes = file_bytes(

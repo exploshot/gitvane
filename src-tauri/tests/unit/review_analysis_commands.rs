@@ -508,11 +508,6 @@ fn provider_refusal_cases(
             IpcReviewCaptureRefusal::InventoryPageCapExceeded,
         ),
         (
-            ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::FileLimit),
-            ReviewCaptureRejection::InventoryFileLimitExceeded,
-            IpcReviewCaptureRefusal::InventoryFileLimitExceeded,
-        ),
-        (
             ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::ProviderTruncated),
             ReviewCaptureRejection::InventoryProviderTruncated,
             IpcReviewCaptureRefusal::InventoryProviderTruncated,
@@ -654,60 +649,6 @@ async fn ownership_guard_refuses_a_connection_that_no_longer_holds_the_cached_ac
         ),
         Ok(()) => panic!("a rotated connection account must not serve the cached target"),
     }
-}
-
-#[tokio::test]
-async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analysis() {
-    let directory = tempfile::tempdir().unwrap();
-    let worktree = directory.path().join("worktree");
-    std::fs::create_dir(&worktree).unwrap();
-    let head = committed_repository(&worktree);
-    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
-    let target = target_with_head(head.clone());
-    store.upsert_provider_account(target.account.clone()).await.unwrap();
-    store.upsert_provider_repository(target.repository.clone()).await.unwrap();
-    store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
-    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
-
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository_for_capture()),
-        response(github_pull_for_capture(&head, 2_001)),
-        response(json!({"merge_base_commit":{"sha":head}})),
-    ]);
-    let account_scope = scope();
-    let provider = connected_service(
-        Arc::clone(&store),
-        &target.account,
-        connection_with_transport(&account_scope, Arc::clone(&transport)),
-    )
-    .await;
-    let result = analyze_pull_request_impl(
-        WorkspaceReview {
-            connection_id: "fixture-connection".to_owned(),
-            remote_id: REMOTE_REPOSITORY_ID.to_owned(),
-            full_path: "fixture/repository".to_owned(),
-            number: PULL_REQUEST_NUMBER as u64,
-        },
-        &store,
-        &provider,
-        &credentials(),
-        &ReviewRepositoryService::new(directory.path().join("app")),
-        &Channel::new(|_| Ok(())),
-    )
-    .await;
-    match result {
-        Err(error) => assert_eq!(
-            ipc_capture_refusal(&error),
-            IpcReviewCaptureRefusal::InventoryFileLimitExceeded
-        ),
-        Ok(_) => panic!("provider inventory refusal must not publish an analysis"),
-    }
-    assert_eq!(store.current_review_analysis_scope(selector(&target)).await.unwrap(), None);
-    transport.assert_paths(&[
-        "/repos/fixture/repository".into(),
-        "/repositories/42/pulls/7".into(),
-        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
-    ]);
 }
 
 #[tokio::test]

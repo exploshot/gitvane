@@ -34,6 +34,8 @@ const STALE_CAPTURE_REASON: &str = "review analysis comparison capture is stale"
 const UNKNOWN_OWNERSHIP_REASON: &str = "review analysis scope does not name an owned pull request";
 const RETENTION_DAY_SECONDS: i64 = 86_400;
 const VALID_RETENTION_DAYS: i64 = 90;
+const LARGE_FILE_COUNT: usize = 3_145;
+const LARGE_STACK_COUNT: usize = 300;
 
 #[derive(Debug, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = store::sql_schema::review_analysis)]
@@ -155,6 +157,88 @@ fn analysis() -> ReviewAnalysis {
             tree: ReviewTree { branches: vec![] },
         }],
     }
+}
+
+fn large_analysis_and_inventory() -> (ReviewAnalysis, ReviewAnalysisInventory) {
+    let template = analysis();
+    let file_template = template.files[0].clone();
+    let stack_template = template.stacks[0].clone();
+    let mut analysis = template;
+    analysis.files.clear();
+    analysis.stacks.clear();
+    analysis.file_tree.clear();
+    let mut inventory = inventory();
+    inventory.files.clear();
+    for stack_index in 0..LARGE_STACK_COUNT {
+        let stack_id = format!("stack-{stack_index:04}");
+        let mut stack = stack_template.clone();
+        stack.id = stack_id.clone();
+        stack.file_ids.clear();
+        let start = stack_index * LARGE_FILE_COUNT / LARGE_STACK_COUNT;
+        let end = (stack_index + 1) * LARGE_FILE_COUNT / LARGE_STACK_COUNT;
+        for file_index in start..end {
+            let id = format!("file-{file_index:04}");
+            let path = format!("src/file-{file_index:04}.rs");
+            let mut file = file_template.clone();
+            file.id = id.clone();
+            file.path = path.clone();
+            file.ranking = ranking(u32::try_from(file_index - start).expect("rank fits"));
+            stack.file_ids.push(id.clone());
+            inventory.files.push(ReviewInventoryFile {
+                id,
+                path,
+                previous_path: None,
+                line_coverage: file.line_coverage,
+            });
+            analysis.files.push(file);
+        }
+        analysis
+            .file_tree
+            .push(ReviewStackTree { stack_id, tree: ReviewTree { branches: Vec::new() } });
+        analysis.stacks.push(stack);
+    }
+    (analysis, inventory)
+}
+
+#[test]
+fn large_contract_round_trips_through_stack_pages_and_store() {
+    use store::sql_schema::review_analysis_chunk;
+
+    let (analysis, inventory) = large_analysis_and_inventory();
+    assert!(analysis.files.len() > 3_000);
+    assert!(analysis.stacks.len() > 256);
+    assert_eq!(analysis.files.len(), LARGE_FILE_COUNT);
+    assert_eq!(analysis.stacks.len(), LARGE_STACK_COUNT);
+    analysis.validated_against(&inventory).expect("large contract validates");
+    let (manifest, pages) =
+        analysis.manifest_and_pages(&inventory).expect("large contract paginates");
+    assert_eq!(pages.len(), analysis.stacks.len());
+    assert_eq!(ReviewAnalysis::from_pages(manifest, pages).expect("pages reassemble"), analysis);
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
+        .expect("large analysis saved");
+    let persisted_rows: i64 =
+        review_analysis_chunk::table.count().get_result(&mut connection).expect("chunk count");
+    assert_eq!(persisted_rows, i64::try_from(LARGE_STACK_COUNT).expect("stack count fits"));
+    let loaded = get_review_analysis(&mut connection, &scope())
+        .expect("large analysis loaded")
+        .expect("large analysis exists");
+    assert_eq!(loaded, analysis);
+    let loaded_manifest = store::get_review_analysis_manifest(&mut connection, &scope())
+        .expect("manifest loaded")
+        .expect("manifest exists");
+    assert_eq!(loaded_manifest.stack_ids.len(), LARGE_STACK_COUNT);
+    let page = store::get_review_analysis_page(&mut connection, &scope(), 0)
+        .expect("first page loaded")
+        .expect("first page exists");
+    assert_eq!(page.stack.id, analysis.stacks[0].id);
+    assert_eq!(page.next_ordinal, Some(1));
 }
 
 fn section_inventory() -> ReviewAnalysisInventory {

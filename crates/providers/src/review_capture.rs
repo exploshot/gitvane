@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use reqwest::StatusCode;
 use serde_json::Value;
 use shared_errors::{Error, Result};
-use shared_types::{MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANALYSIS_JSON_BYTES};
+use shared_types::MAX_REVIEW_ANALYSIS_JSON_BYTES;
 
 use crate::contract::{
     dto::ChangedFile,
@@ -15,7 +15,6 @@ use crate::transport::pagination::PageCursor;
 use crate::{github, gitlab, wire};
 
 pub const MAX_REVIEW_CAPTURE_PATCH_BYTES: usize = MAX_REVIEW_ANALYSIS_JSON_BYTES;
-pub const MAX_REVIEW_CAPTURE_PAGES: usize = MAX_REVIEW_ANALYSIS_FILES;
 pub const GITHUB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/pull/";
 pub const GITLAB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/merge-requests/";
 pub const CHANGE_REQUEST_HEAD_REF_SUFFIX: &str = "/head";
@@ -75,7 +74,6 @@ pub enum ReviewInventoryCompleteness {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewInventoryTruncation {
     PageCap,
-    FileLimit,
     ProviderTruncated,
     RepeatedCursor,
     ExpectedCountMismatch,
@@ -182,11 +180,6 @@ impl GithubAdapter {
                 ReviewInventoryTruncation::ProviderTruncated,
             )));
         };
-        if expected_file_count > MAX_REVIEW_ANALYSIS_FILES {
-            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-                ReviewInventoryTruncation::FileLimit,
-            )));
-        }
         let collected =
             collect_github_files(self, &repository_path, number, expected_file_count).await?;
         let after =
@@ -218,11 +211,6 @@ impl GitlabAdapter {
                 ReviewInventoryTruncation::ProviderTruncated,
             )));
         };
-        if expected_file_count > MAX_REVIEW_ANALYSIS_FILES {
-            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
-                ReviewInventoryTruncation::FileLimit,
-            )));
-        }
         let selected_version = before.selected_version.as_ref().ok_or_else(|| {
             Error::Validation { reason: "gitlab review version is unavailable".to_owned() }
         })?;
@@ -459,9 +447,6 @@ async fn gitlab_selected_version(
     let mut pages = 0usize;
     let mut selected = None;
     loop {
-        if pages == MAX_REVIEW_CAPTURE_PAGES {
-            return Ok((None, None));
-        }
         let page = adapter.client().page(&borrow_path(&path), &page_query(), cursor).await?;
         pages = pages.checked_add(1).ok_or_else(|| Error::Validation {
             reason: "gitlab version page count overflowed".to_owned(),
@@ -578,11 +563,6 @@ fn gitlab_version_diffs(value: &Value) -> Result<&Vec<Value>> {
     let diffs = value.get("diffs").and_then(Value::as_array).ok_or_else(|| Error::Validation {
         reason: "gitlab selected version diffs are unavailable".to_owned(),
     })?;
-    if diffs.len() > MAX_REVIEW_ANALYSIS_FILES {
-        return Err(Error::Validation {
-            reason: "gitlab selected version exceeds file limit".to_owned(),
-        });
-    }
     Ok(diffs)
 }
 
@@ -659,15 +639,6 @@ where
     let mut pages = 0usize;
     let mut files = Vec::new();
     loop {
-        if pages == MAX_REVIEW_CAPTURE_PAGES {
-            return Ok(refused_collection(
-                files,
-                expected_file_count,
-                expected_file_count_provenance,
-                pages,
-                ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::PageCap),
-            ));
-        }
         let page = fetch(cursor).await?;
         pages = pages.checked_add(1).ok_or_else(|| Error::Validation {
             reason: "provider review page count overflowed".to_owned(),
@@ -681,15 +652,6 @@ where
                     expected_file_count_provenance,
                     pages,
                     ReviewCaptureRefusal::DuplicatePath { path: file.path },
-                ));
-            }
-            if files.len() == MAX_REVIEW_ANALYSIS_FILES {
-                return Ok(refused_collection(
-                    files,
-                    expected_file_count,
-                    expected_file_count_provenance,
-                    pages,
-                    ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::FileLimit),
                 ));
             }
             if let Some(patch) = &file.patch {

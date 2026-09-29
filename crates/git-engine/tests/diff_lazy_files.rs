@@ -691,7 +691,8 @@ fn count_batches_reject_duplicate_and_oversized_requests() {
 }
 
 #[test]
-fn whole_range_stats_report_truncation_and_honor_cancellation() {
+fn whole_range_stats_cover_large_inventory_and_honor_cancellation() {
+    const LARGE_FILE_COUNT: usize = 3_145;
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
     let signature = git2::Signature::now("Test", "test@example.invalid").unwrap();
@@ -699,7 +700,7 @@ fn whole_range_stats_report_truncation_and_honor_cancellation() {
     let old = repo.commit(Some("HEAD"), &signature, &signature, "old", &empty_tree, &[]).unwrap();
     let blob = repo.blob(b"line\n").unwrap();
     let mut builder = repo.treebuilder(None).unwrap();
-    for index in 0..=git_engine::MAX_REVIEW_DIFF_FILES {
+    for index in 0..LARGE_FILE_COUNT {
         builder.insert(format!("file-{index:04}.txt"), blob, 0o100644).unwrap();
     }
     let new_tree = repo.find_tree(builder.write().unwrap()).unwrap();
@@ -708,19 +709,12 @@ fn whole_range_stats_report_truncation_and_honor_cancellation() {
         repo.commit(Some("HEAD"), &signature, &signature, "new", &new_tree, &[&parent]).unwrap();
     let expected =
         repo.diff_tree_to_tree(Some(&empty_tree), Some(&new_tree), None).unwrap().deltas().len();
-    assert_eq!(expected, git_engine::MAX_REVIEW_DIFF_FILES + 1);
+    assert_eq!(expected, LARGE_FILE_COUNT);
     let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
     let path = directory.path().to_str().unwrap();
     let stats = git_engine::get_diff_file_stats(path, &target, &[]).unwrap();
     assert_eq!(stats.len(), expected);
-    assert!(matches!(
-        stats.last(),
-        Some(DiffFileStats::Truncated { shown, total })
-            if *shown as usize == git_engine::MAX_REVIEW_DIFF_FILES && *total as usize == expected
-    ));
-    assert!(stats[..git_engine::MAX_REVIEW_DIFF_FILES]
-        .iter()
-        .all(|entry| matches!(entry, DiffFileStats::Ready { .. })));
+    assert!(stats.iter().all(|entry| matches!(entry, DiffFileStats::Ready { .. })));
 
     let checks = Cell::new(0usize);
     let cancelled =

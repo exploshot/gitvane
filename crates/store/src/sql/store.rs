@@ -212,6 +212,21 @@ pub fn get_review_analysis(
     review_analysis::get_review_analysis(connection, scope)
 }
 
+pub fn get_review_analysis_manifest(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<shared_types::ReviewAnalysisManifest>> {
+    review_analysis::get_review_analysis_manifest(connection, scope)
+}
+
+pub fn get_review_analysis_page(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    ordinal: u32,
+) -> Result<Option<shared_types::ReviewAnalysisPage>> {
+    review_analysis::get_review_analysis_page(connection, scope, ordinal)
+}
+
 pub fn get_review_analysis_for_rule_table(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,

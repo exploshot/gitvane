@@ -178,7 +178,6 @@ export const REVIEW_CAPTURE_COPY = {
   gitlabDiffBaseUnavailable: 'GitLab did not return a diff base for this merge request.',
   duplicatePath: 'The provider listed the same file twice in one changed-file page.',
   inventoryPageCapExceeded: 'The provider paged past the limit this capture will walk.',
-  inventoryFileLimitExceeded: 'This pull request changes more files than one capture can hold.',
   inventoryProviderTruncated: 'The provider truncated its changed-file list.',
   inventoryCursorRepeated: 'The provider repeated a page cursor, so paging could not finish.',
   inventoryCountMismatch: 'The provider reported a changed-file count that its pages do not match.',

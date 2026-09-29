@@ -11,7 +11,6 @@ use shared_types::{
     provider::ProviderKind, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind,
     ReviewDensity, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
     ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeId,
-    MAX_REVIEW_ANALYSIS_FILES,
 };
 use tempfile::TempDir;
 
@@ -544,19 +543,12 @@ fn truncated_inventory_is_rejected_before_analysis() {
 }
 
 #[test]
-fn inventory_file_bounds_refuse_an_analysis_before_repository_access() {
+fn large_inventory_reaches_repository_access() {
+    const LARGE_FILE_COUNT: usize = 3_145;
     let fixture = fixture();
-    let at_limit = inventory_with_file_count(&fixture.inventory, MAX_REVIEW_ANALYSIS_FILES);
-    assert_eq!(at_limit.files.len(), MAX_REVIEW_ANALYSIS_FILES);
-    assert!(analyze_pull_request(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &at_limit,
-    )
-    .is_err());
-
-    let over_limit = inventory_with_file_count(&fixture.inventory, MAX_REVIEW_ANALYSIS_FILES + 1);
-    assert_eq!(over_limit.files.len(), MAX_REVIEW_ANALYSIS_FILES + 1);
-    let error = analyze_pull_request("/review-analysis-repository-missing", &over_limit)
-        .expect_err("over-limit inventory must be rejected without opening a repository");
-    assert!(matches!(error, Error::Validation { .. }));
+    let inventory = inventory_with_file_count(&fixture.inventory, LARGE_FILE_COUNT);
+    assert_eq!(inventory.files.len(), LARGE_FILE_COUNT);
+    let error = analyze_pull_request("/review-analysis-repository-missing", &inventory)
+        .expect_err("missing repository must be reported");
+    assert!(matches!(error, Error::Git { .. }));
 }

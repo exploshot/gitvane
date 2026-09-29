@@ -10,8 +10,8 @@ use shared_types::{
     validate_id, validate_oid, validate_repository_path, validate_text, DiffFileStatus,
     DiffLineOrigin, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
     ReviewInventoryCompleteness, ReviewInventoryFile, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
-    MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES,
+    ReviewNoTextualChangeReason, MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_ID_BYTES,
+    MAX_REVIEW_PATH_BYTES,
 };
 
 use crate::phase::PhaseTimer;
@@ -191,9 +191,6 @@ fn validate_fence(fence: &ProviderReviewFence) -> Result<()> {
 fn validate_capture(capture: &ProviderReviewCapture) -> Result<()> {
     if capture.observed_file_count != capture.files.len() {
         return Err(invalid("provider review inventory counter does not match its files"));
-    }
-    if capture.files.len() > MAX_REVIEW_ANALYSIS_FILES {
-        return Err(invalid("provider review inventory file count is invalid"));
     }
     let oid_reason = "provider review comparison oid is invalid";
     capture_validation(
@@ -846,8 +843,8 @@ pub fn reconcile_review_capture(
         }
     }
     local_phase.finish(LOCAL_DIFF_PHASE, local_by_path.len());
-    if local_by_path.is_empty() || local_by_path.len() > MAX_REVIEW_ANALYSIS_FILES {
-        return Err(invalid("local exact diff file count is invalid"));
+    if local_by_path.is_empty() {
+        return Err(invalid("local exact diff is empty"));
     }
 
     let corroboration_phase = PhaseTimer::start();

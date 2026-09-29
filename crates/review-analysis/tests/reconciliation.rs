@@ -10,8 +10,7 @@ use review_analysis::{
 use shared_errors::Error;
 use shared_types::{
     provider::ProviderKind, ReviewAnalysisScope, ReviewFileLineCoverage,
-    ReviewLineUnavailableReason, MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
-    MAX_REVIEW_PATH_BYTES,
+    ReviewLineUnavailableReason, MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_PATH_BYTES,
 };
 use tempfile::TempDir;
 
@@ -393,12 +392,13 @@ fn analyzes_unavailable_non_utf8_local_evidence_without_anchors() {
 }
 
 #[test]
-fn reconciles_the_frozen_complete_file_limit() {
+fn reconciles_a_complete_large_inventory() {
+    const LARGE_FILE_COUNT: usize = 3_145;
     let directory = tempfile::tempdir().expect("create fixture directory");
     let repository = Repository::init(directory.path()).expect("initialize fixture repository");
     let base_oid = commit(&repository, "base");
     let mut files = Vec::new();
-    for index in 0..MAX_REVIEW_ANALYSIS_FILES {
+    for index in 0..LARGE_FILE_COUNT {
         let path = format!("src/file-{index:04}.rs");
         write(directory.path(), &path, b"value\n");
         files.push(ProviderReviewFile {
@@ -425,33 +425,11 @@ fn reconciles_the_frozen_complete_file_limit() {
     };
     let reconciled =
         reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
-            .expect("reconcile complete file limit");
+            .expect("reconcile complete large inventory");
 
-    assert_eq!(reconciled.inventory.files.len(), MAX_REVIEW_ANALYSIS_FILES);
-    assert_eq!(reconciled.proof.complete_patch_file_count, MAX_REVIEW_ANALYSIS_FILES);
-    assert_eq!(reconciled.proof.corroborated_file_count, MAX_REVIEW_ANALYSIS_FILES);
-}
-
-#[test]
-fn refuses_inventory_above_the_frozen_file_limit_before_git_access() {
-    let fixture = fixture();
-    let files = (0..=MAX_REVIEW_ANALYSIS_FILES)
-        .map(|index| ProviderReviewFile {
-            collector_id: format!("{index}:src/file-{index:04}.rs"),
-            path: format!("src/file-{index:04}.rs"),
-            previous_path: None,
-            status: ProviderReviewFileStatus::Added,
-            patch: None,
-            coverage: ProviderPatchCoverage::Unavailable {
-                reason: ReviewLineUnavailableReason::AggregateBudget,
-            },
-        })
-        .collect::<Vec<_>>();
-    let result = reconcile_review_capture(
-        fixture.directory.path().to_str().expect("fixture path"),
-        capture(&fixture, files),
-    );
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_eq!(reconciled.inventory.files.len(), LARGE_FILE_COUNT);
+    assert_eq!(reconciled.proof.complete_patch_file_count, LARGE_FILE_COUNT);
+    assert_eq!(reconciled.proof.corroborated_file_count, LARGE_FILE_COUNT);
 }
 
 #[test]
@@ -537,7 +515,7 @@ fn binds_scope_and_acquisition_fence_into_the_digest() {
 #[test]
 fn rejects_an_aggregate_capture_over_the_byte_limit_before_git_access() {
     let fixture = fixture();
-    let files = (0..MAX_REVIEW_ANALYSIS_FILES)
+    let files = (0..(MAX_REVIEW_ANALYSIS_JSON_BYTES / (2 * MAX_REVIEW_PATH_BYTES) + 1))
         .map(|index| {
             let path = format!("src/{}{:04}", "a".repeat(MAX_REVIEW_PATH_BYTES - 8), index);
             let previous_path =

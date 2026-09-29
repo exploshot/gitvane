@@ -100,7 +100,7 @@ fn file_endpoints(
 pub(crate) fn group(
     graph: &RelationGraph,
     table: &ReviewOrderRuleTable,
-) -> Result<Vec<StackGroup>> {
+) -> Result<(Vec<StackGroup>, usize)> {
     let maximum = usize::try_from(table.maximum_stack_files)
         .map_err(|_| invalid("review stack maximum is invalid"))?;
     let minimum = usize::try_from(table.minimum_stack_files)
@@ -167,17 +167,57 @@ pub(crate) fn group(
 
     unrelated.sort_unstable();
 
+    let mut group_by_file = vec![None; graph.file_nodes];
+    for (group_index, members) in groups.iter().enumerate() {
+        for member in members {
+            let assigned = group_by_file
+                .get_mut(*member)
+                .ok_or_else(|| invalid("review stack member is unknown"))?;
+            if assigned.replace(group_index).is_some() {
+                return Err(invalid("review file belongs to multiple stacks"));
+            }
+        }
+    }
+    for member in &unrelated {
+        let assigned = group_by_file
+            .get_mut(*member)
+            .ok_or_else(|| invalid("review stack member is unknown"))?;
+        if assigned.replace(groups.len()).is_some() {
+            return Err(invalid("review file belongs to multiple stacks"));
+        }
+    }
+    if group_by_file.iter().any(Option::is_none) {
+        return Err(invalid("review file has no stack"));
+    }
+    let mut relation_counts = vec![0usize; groups.len()];
+    let mut relation_visits = 0usize;
+    for relation in &graph.relations {
+        relation_visits = relation_visits
+            .checked_add(1)
+            .ok_or_else(|| invalid("review stack relation visit count overflowed"))?;
+        if relation.kind == ReviewRelationKind::SiblingPath {
+            continue;
+        }
+        let Some((from, to)) =
+            file_endpoints(graph, &node_index, &relation.from_node_id, &relation.to_node_id)
+        else {
+            continue;
+        };
+        let from_group = group_by_file[from].ok_or_else(|| invalid("review file has no stack"))?;
+        if from_group == groups.len() {
+            continue;
+        }
+        if group_by_file[to] == Some(from_group) {
+            let count = relation_counts
+                .get_mut(from_group)
+                .ok_or_else(|| invalid("review stack is unknown"))?;
+            *count = count
+                .checked_add(1)
+                .ok_or_else(|| invalid("review stack relation count overflowed"))?;
+        }
+    }
     let mut result = Vec::with_capacity(groups.len().saturating_add(1));
-    for members in groups {
-        let relation_count = graph
-            .relations
-            .iter()
-            .filter(|relation| relation.kind != ReviewRelationKind::SiblingPath)
-            .filter(|relation| {
-                file_endpoints(graph, &node_index, &relation.from_node_id, &relation.to_node_id)
-                    .is_some_and(|(from, to)| members.contains(&from) && members.contains(&to))
-            })
-            .count();
+    for (members, relation_count) in groups.into_iter().zip(relation_counts) {
         let cohesion = match u32::try_from(relation_count) {
             Ok(0) => {
                 let paths = members
@@ -197,5 +237,5 @@ pub(crate) fn group(
     if result.is_empty() {
         return Err(invalid("review analysis produced no stacks"));
     }
-    Ok(result)
+    Ok((result, relation_visits))
 }

@@ -5,7 +5,7 @@ use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{
     analyze_pull_request, reconcile_review_capture, ProviderPatchCoverage,
     ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
-    ProviderReviewFileStatus,
+    ProviderReviewFileStatus, ReviewInventorySource,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -185,6 +185,7 @@ fn reconciles_complete_raw_patch_against_candidate_tree() {
     assert_eq!(reconciled.inventory.scope.head_oid, fixture.head_oid);
     assert_eq!(reconciled.proof.complete_patch_file_count, 1);
     assert_eq!(reconciled.proof.corroborated_file_count, 1);
+    assert_eq!(reconciled.proof.inventory_source, ReviewInventorySource::Provider);
     assert_eq!(reconciled.inventory.files.len(), 1);
 }
 
@@ -317,6 +318,8 @@ fn degrades_a_truncated_provider_page_to_local_line_evidence() {
     assert_eq!(reconciled.proof.corroborated_file_count, 1);
     assert_eq!(reconciled.proof.divergent_file_count, 0);
     assert_eq!(reconciled.proof.provider_only_file_count, 0);
+    assert_eq!(reconciled.proof.inventory_source, ReviewInventorySource::Local);
+    assert_eq!(reconciled.proof.discrepancy.local_only_file_count, 1);
     assert_eq!(reconciled.proof.complete_patch_file_count, 2);
     let analysis = analyze_pull_request(
         fixture.directory.path().to_str().expect("fixture path"),
@@ -347,7 +350,44 @@ fn counts_provider_files_absent_from_the_local_diff() {
     assert_eq!(reconciled.inventory.files.len(), 2);
     assert_eq!(reconciled.proof.corroborated_file_count, 2);
     assert_eq!(reconciled.proof.provider_only_file_count, 1);
+    assert_eq!(reconciled.proof.inventory_source, ReviewInventorySource::Local);
+    assert_eq!(reconciled.proof.discrepancy.provider_only_file_count, 1);
     assert!(reconciled.inventory.files.iter().all(|file| file.path != "src/phantom.rs"));
+}
+
+#[test]
+fn records_incomplete_provider_inventory_even_when_observations_match() {
+    let fixture = fixture();
+    let mut incomplete = capture(&fixture, vec![complete_file()]);
+    incomplete.complete_inventory = false;
+    incomplete.terminal_page_observed = false;
+    incomplete.expected_file_count = 3;
+    let reconciled = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        incomplete,
+    )
+    .expect("reconcile incomplete provider capture");
+
+    assert!(reconciled.inventory.files.len() > 0);
+    assert_eq!(reconciled.inventory.files.len(), 1);
+    assert_eq!(reconciled.proof.inventory_source, ReviewInventorySource::Local);
+    assert!(!reconciled.proof.discrepancy.provider_complete_inventory);
+    assert!(!reconciled.proof.discrepancy.provider_terminal_page_observed);
+    assert_eq!(reconciled.proof.discrepancy.provider_expected_file_count, 3);
+    assert_eq!(reconciled.proof.discrepancy.provider_observed_file_count, 1);
+}
+
+#[test]
+fn rejects_duplicate_provider_collector_identity() {
+    let fixture = dual_fixture();
+    let mut repeated = dual_file(1, "src/z.rs", "z0", "z1");
+    repeated.collector_id = "0:src/a.rs".to_string();
+    let result = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        capture(&fixture, vec![dual_file(0, "src/a.rs", "a0", "a1"), repeated]),
+    );
+
+    assert!(matches!(result, Err(Error::Validation { .. })));
 }
 
 #[test]
@@ -427,9 +467,11 @@ fn reconciles_a_complete_large_inventory() {
         reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
             .expect("reconcile complete large inventory");
 
+    assert!(reconciled.inventory.files.len() > 3_000);
     assert_eq!(reconciled.inventory.files.len(), LARGE_FILE_COUNT);
     assert_eq!(reconciled.proof.complete_patch_file_count, LARGE_FILE_COUNT);
     assert_eq!(reconciled.proof.corroborated_file_count, LARGE_FILE_COUNT);
+    assert_eq!(reconciled.proof.inventory_source, ReviewInventorySource::Provider);
 }
 
 #[test]

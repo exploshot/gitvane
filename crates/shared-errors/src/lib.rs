@@ -105,7 +105,7 @@ pub enum DispatchPhase {
     PostSend,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("history purge refused: {reason}")]
     HistoryPurgeRefused { reason: String },

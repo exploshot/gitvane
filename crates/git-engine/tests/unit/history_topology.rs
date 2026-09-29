@@ -419,9 +419,137 @@ fn executable_discovery_requires_an_existing_regular_executable() {
     )
     .unwrap()
     .is_none());
-    let (_executable_directory, candidate) = program("exit 0");
+    let candidate = native_fixture(directory.path(), "native-git");
     assert_eq!(
         discover_executable([absent.as_path(), candidate.as_path()].into_iter()).unwrap(),
         Some(std::fs::canonicalize(candidate).unwrap())
+    );
+}
+
+fn executable_fixture(directory: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = directory.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+fn native_fixture(directory: &Path, name: &str) -> PathBuf {
+    let mut image = NATIVE_IMAGE_MAGIC[0].to_vec();
+    image.extend_from_slice(b"fixture image");
+    executable_fixture(directory, name, &image)
+}
+
+#[test]
+fn executable_discovery_skips_scripts_that_cannot_run_in_the_hermetic_environment() {
+    let directory = tempfile::tempdir().unwrap();
+    let wrappers = [
+        executable_fixture(directory.path(), "env-script", b"#!/usr/bin/env python3\nexit 0\n"),
+        executable_fixture(directory.path(), "shell-script", b"#!/bin/sh\nexec git \"$@\"\n"),
+        executable_fixture(directory.path(), "truncated", &NATIVE_IMAGE_MAGIC[0][..1]),
+    ];
+    let native = native_fixture(directory.path(), "native-git");
+    let runnable = wrappers
+        .iter()
+        .filter(|wrapper| {
+            let metadata = std::fs::metadata(wrapper).unwrap();
+            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+        })
+        .count();
+    assert!(runnable > 0);
+    assert_eq!(runnable, wrappers.len());
+    assert!(discover_executable(wrappers.iter().map(PathBuf::as_path)).unwrap().is_none());
+    assert_eq!(
+        discover_executable(wrappers.iter().chain([&native]).map(PathBuf::as_path)).unwrap(),
+        Some(std::fs::canonicalize(&native).unwrap())
+    );
+}
+
+#[test]
+fn failed_process_reports_exit_status_and_stderr() {
+    const DIAGNOSTIC: &str = "env: 'python3': No such file or directory";
+    let (directory, executable) =
+        program(&format!("cat >/dev/null; printf '%s\\n' \"{DIAGNOSTIC}\" >&2; exit 127"));
+    let result = stream(
+        &executable,
+        directory.path(),
+        None,
+        &[],
+        std::iter::empty(),
+        &mut || Ok(()),
+        |_| Ok(()),
+    );
+    let error = result.unwrap_err();
+    let rendered = error.to_string();
+    assert!(
+        matches!(&error, Error::GitExit { operation: OPERATION, exit_code: 127, stderr, .. }
+            if stderr == DIAGNOSTIC),
+        "{error:?}"
+    );
+    assert_eq!(
+        rendered,
+        format!("git operation '{OPERATION}' exited with status 127: {DIAGNOSTIC}")
+    );
+    assert!(!rendered.contains("validation rejected input"));
+}
+
+#[test]
+fn signalled_process_reports_the_signal_and_stderr() {
+    let (directory, executable) =
+        program("cat >/dev/null; printf 'terminating\\n' >&2; kill -9 $$");
+    let result = stream(
+        &executable,
+        directory.path(),
+        None,
+        &[],
+        std::iter::empty(),
+        &mut || Ok(()),
+        |_| Ok(()),
+    );
+    assert!(
+        matches!(&result, Err(Error::Git { operation: OPERATION, detail })
+            if detail.contains("signal 9") && detail.ends_with("terminating")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn executable_discovery_skips_an_unreadable_candidate() {
+    let directory = tempfile::tempdir().unwrap();
+    let unreadable = executable_fixture(directory.path(), "unreadable-git", b"#!/bin/sh\n");
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o111)).unwrap();
+    let native = native_fixture(directory.path(), "native-git");
+    let expected = match std::fs::File::open(&unreadable) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => ImageKind::Unreadable,
+        Ok(_) => ImageKind::Foreign,
+        Err(error) => panic!("unexpected fixture open failure: {error}"),
+    };
+    assert_eq!(image_kind(&unreadable).unwrap(), expected);
+    assert_eq!(image_kind(&native).unwrap(), ImageKind::Native);
+    assert_eq!(
+        discover_executable([unreadable.as_path(), native.as_path()].into_iter()).unwrap(),
+        Some(std::fs::canonicalize(&native).unwrap())
+    );
+}
+
+#[test]
+fn failed_process_keeps_exit_status_and_a_truncated_stderr_prefix() {
+    let excess = MAX_STDERR + CHUNK;
+    let (directory, executable) =
+        program(&format!("cat >/dev/null; yes x | head -c {excess} >&2; exit 3"));
+    let result = stream(
+        &executable,
+        directory.path(),
+        None,
+        &[],
+        std::iter::empty(),
+        &mut || Ok(()),
+        |_| Ok(()),
+    );
+    assert!(
+        matches!(&result, Err(Error::GitExit { operation: OPERATION, exit_code: 3, stderr, .. })
+            if stderr.starts_with('x')
+                && stderr.ends_with(STDERR_TRUNCATED)
+                && stderr.len() <= MAX_STDERR + STDERR_TRUNCATED.len()),
+        "{result:?}"
     );
 }

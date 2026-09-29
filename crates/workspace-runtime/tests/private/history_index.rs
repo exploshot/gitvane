@@ -374,7 +374,7 @@ async fn pending_pin_membership_stops_on_index_failure_or_pin_change() {
         pin: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         cancel: Arc::new(AtomicBool::new(false)),
         pin_cancel: Arc::new(AtomicBool::new(false)),
-        failure: Arc::new(Mutex::new(Some("index failed".to_owned()))),
+        failure: Arc::new(Mutex::new(Some(invalid("index failed")))),
         maintenance_only: false,
     };
     assert!(pin_membership(&job, &admission)
@@ -432,7 +432,7 @@ async fn replacing_an_entry_records_stale_pin_failure_without_failing_the_new_st
     service.start(repo, None, snapshot, admission, true).expect("replacement starts");
     let retired = service.retirement_failures.lock().expect("retired failures");
     assert_eq!(retired.len(), 1);
-    assert!(retired[0].1.contains("stale pin failed"));
+    assert!(retired[0].1.to_string().contains("stale pin failed"));
     drop(retired);
     assert!(service
         .0
@@ -1776,4 +1776,78 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
         assert!(matches!(error, Error::RepositoryNotInSession { .. }));
     }
     service.shutdown().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_worker_replays_its_typed_git_error_on_every_surface() {
+    const DIAGNOSTIC: &str = "env: 'python3': No such file or directory";
+    const VALIDATION_PREFIX: &str = "validation rejected input";
+    const GIT_EXIT_PREFIX: &str = "git operation 'history_topology' exited with status 127";
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "one"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = path.to_str().expect("repo path").to_owned();
+    let deliveries = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&deliveries);
+    let service = FixtureService(HistoryIndexService::new(
+        Arc::new(store::open_in_memory().expect("store")),
+        dispatch::scope(),
+        dispatch::scheduler(),
+        tokio::runtime::Handle::current(),
+        Arc::new(move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            Err(Error::GitExit {
+                operation: "history_topology",
+                exit_code: 127,
+                stdout: String::new(),
+                stderr: DIAGNOSTIC.to_owned(),
+            })
+        }),
+    ));
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+    let token = snapshot.identity().to_owned();
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    service.start(repo.clone(), None, snapshot, admission, false).expect("start");
+    settled(&service).await;
+    let delivered = deliveries.load(Ordering::SeqCst);
+    assert!(delivered > 0, "the failing progress sink never ran");
+    let mut replays = vec![
+        service.progress(&repo, &token).expect_err("progress replays the worker failure"),
+        service.range(&repo, &token, 0, 1).expect_err("range replays the worker failure"),
+    ];
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    replays.push(
+        service
+            .start(repo.clone(), None, snapshot, admission, false)
+            .expect_err("start replays the worker failure"),
+    );
+    let population = replays.len();
+    let mut verified = 0;
+    for error in &replays {
+        let rendered = error.to_string();
+        assert!(
+            matches!(error, Error::GitExit { exit_code: 127, stderr, .. } if stderr == DIAGNOSTIC),
+            "{error:?}"
+        );
+        assert_eq!(error.code(), "git_exit");
+        assert_eq!(rendered.matches(GIT_EXIT_PREFIX).count(), 1, "{rendered}");
+        assert!(!rendered.contains(VALIDATION_PREFIX), "{rendered}");
+        verified += 1;
+    }
+    assert!(population > 0);
+    assert_eq!(verified, population);
+    assert_eq!(deliveries.load(Ordering::SeqCst), delivered);
+    service.shutdown();
 }

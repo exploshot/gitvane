@@ -1,4 +1,4 @@
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum LeaseError {
     #[error("lease state is unavailable")]
     StateUnavailable,

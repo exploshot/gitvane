@@ -20,6 +20,8 @@ const PIN_LAYOUT_WORKER_CAPACITY: &str = "pinned layout worker capacity reached"
 const BATCH_SIZE: usize = 256;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
 const INDEX_STOPPED: &str = "history indexing was cancelled";
+const PIN_WORKER_PANICKED: &str = "pinned layout worker panicked";
+const FAILURE_SEPARATOR: &str = "; ";
 const OWNER_BYTES: usize = 512;
 const LOCAL_OWNER: &str = "gitvane:in-process";
 const OWNER_INVALID: &str = "history index owner is invalid";
@@ -102,11 +104,11 @@ struct Entry {
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     total: Arc<AtomicU64>,
-    failure: Arc<Mutex<Option<String>>>,
+    failure: Arc<Mutex<Option<Error>>>,
     membership: Arc<Mutex<Option<Arc<HashSet<String>>>>>,
     preferred_pin: Option<String>,
     requested_pin: Option<String>,
-    pin_failure: Option<(String, String)>,
+    pin_failure: Option<(String, Error)>,
     pin_workers: HashMap<String, PinWorker>,
     retired_pin_workers: Vec<PinWorker>,
     pin_guard: Arc<Mutex<()>>,
@@ -144,7 +146,7 @@ pub struct HistoryIndexService {
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
     entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
     pin_guards: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    retirement_failures: Mutex<Vec<(HistoryOwner, String)>>,
+    retirement_failures: Mutex<Vec<(HistoryOwner, Error)>>,
     retiring: Mutex<HashMap<String, usize>>,
     retiring_pin_workers: AtomicUsize,
     retirement_ready: Condvar,
@@ -157,6 +159,29 @@ pub struct HistoryIndexService {
 
 fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
+}
+
+fn failure_detail(error: &Error) -> String {
+    match error {
+        Error::Validation { reason } => reason.clone(),
+        error => error.to_string(),
+    }
+}
+
+fn settle(failures: Vec<Error>) -> Result<()> {
+    let mut remaining = failures.into_iter();
+    let Some(first) = remaining.next() else { return Ok(()) };
+    let rest = remaining.collect::<Vec<_>>();
+    if rest.is_empty() {
+        return Err(first);
+    }
+    Err(invalid(
+        std::iter::once(&first)
+            .chain(&rest)
+            .map(failure_detail)
+            .collect::<Vec<_>>()
+            .join(FAILURE_SEPARATOR),
+    ))
 }
 
 fn live_status(status: CommitIndexStatus, total: &AtomicU64) -> HistoryIndexStatus {
@@ -203,15 +228,11 @@ fn join_pin_workers(entry: &mut Entry) -> Result<()> {
         match worker.handle.join() {
             Ok(Ok(())) => {}
             Ok(Err(Error::Validation { reason })) if reason == INDEX_STOPPED => {}
-            Ok(Err(error)) => failures.push(error.to_string()),
-            Err(_) => failures.push("pinned layout worker panicked".to_owned()),
+            Ok(Err(error)) => failures.push(error),
+            Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
         }
     }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(invalid(failures.join("; ")))
-    }
+    settle(failures)
 }
 
 fn cancel_and_join_unregistered_worker(cancel: &AtomicBool, worker: JoinHandle<()>) -> Result<()> {
@@ -219,7 +240,7 @@ fn cancel_and_join_unregistered_worker(cancel: &AtomicBool, worker: JoinHandle<(
     worker.join().map_err(|_| invalid("replacement history worker panicked while cancelling"))
 }
 
-fn reap_retired_pin_workers(entry: &mut Entry) -> Vec<String> {
+fn reap_retired_pin_workers(entry: &mut Entry) -> Vec<Error> {
     let mut running = Vec::new();
     let mut failures = Vec::new();
     for worker in entry.retired_pin_workers.drain(..) {
@@ -230,8 +251,8 @@ fn reap_retired_pin_workers(entry: &mut Entry) -> Vec<String> {
         match worker.handle.join() {
             Ok(Ok(())) => {}
             Ok(Err(Error::Validation { reason })) if reason == INDEX_STOPPED => {}
-            Ok(Err(error)) => failures.push(error.to_string()),
-            Err(_) => failures.push("pinned layout worker panicked".to_owned()),
+            Ok(Err(error)) => failures.push(error),
+            Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
         }
     }
     entry.retired_pin_workers = running;
@@ -281,7 +302,7 @@ struct IndexWork {
     cancel: Arc<AtomicBool>,
     total: Arc<AtomicU64>,
     preferred_pin: Option<String>,
-    worker_failure: Arc<Mutex<Option<String>>>,
+    worker_failure: Arc<Mutex<Option<Error>>>,
 }
 
 fn ensure_live(cancel: &AtomicBool) -> Result<()> {
@@ -301,7 +322,7 @@ struct PinLayoutJob {
     pin: String,
     cancel: Arc<AtomicBool>,
     pin_cancel: Arc<AtomicBool>,
-    failure: Arc<Mutex<Option<String>>>,
+    failure: Arc<Mutex<Option<Error>>>,
     maintenance_only: bool,
 }
 
@@ -310,10 +331,10 @@ fn pin_checkpoint(job: &PinLayoutJob, admission: &HistoryAdmission) -> Result<()
     if job.cancel.load(Ordering::Acquire) || job.pin_cancel.load(Ordering::Acquire) {
         return Err(invalid(INDEX_STOPPED));
     }
-    if let Some(message) =
+    if let Some(error) =
         job.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
     {
-        return Err(invalid(message.clone()));
+        return Err(error.clone());
     }
     Ok(())
 }
@@ -965,8 +986,8 @@ impl HistoryIndexService {
                     }));
                     let error = match outcome {
                         Ok(Ok(())) => None,
-                        Ok(Err(error)) => Some(error.to_string()),
-                        Err(_) => Some("history worker panicked".to_owned()),
+                        Ok(Err(error)) => Some(error),
+                        Err(_) => Some(invalid("history worker panicked")),
                     };
                     if let Some(error) = error {
                         worker_cancel.store(true, Ordering::Release);
@@ -1025,20 +1046,18 @@ impl HistoryIndexService {
             if let Err(error) = join_pin_workers(&mut old) {
                 match self.retirement_failures.lock() {
                     Ok(mut failures) => {
-                        failures.push((old.authority.owner.clone(), error.to_string()));
+                        failures.push((old.authority.owner.clone(), error));
                     }
-                    Err(_) => retirement_errors.push(error.to_string()),
+                    Err(_) => retirement_errors.push(error),
                 }
             }
             if let Err(error) = self.finish_retiring(&old.authority.owner) {
-                retirement_errors.push(error.to_string());
+                retirement_errors.push(error);
             }
         }
         drop(retiring_pin_workers);
         drop(start_gate);
-        if !retirement_errors.is_empty() {
-            return Err(invalid(retirement_errors.join("; ")));
-        }
+        settle(retirement_errors)?;
         if let Some(message) = history_failure {
             return Err(invalid(message));
         }
@@ -1061,8 +1080,8 @@ impl HistoryIndexService {
                 entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?;
             let failed = failure.is_some();
             if entry.snapshot == token && (!retry_failed || !finished) {
-                if let Some(message) = failure.as_ref() {
-                    return Err(invalid(message.clone()));
+                if let Some(error) = failure.as_ref() {
+                    return Err(error.clone());
                 }
             }
             let authority_live = entry.authority.checkpoint().is_ok();
@@ -1110,10 +1129,10 @@ impl HistoryIndexService {
         let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
         entry.authority.checkpoint()?;
-        if let Some(message) =
+        if let Some(error) =
             entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
         {
-            return Err(invalid(message.clone()));
+            return Err(error.clone());
         }
         if entry.cancel.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
@@ -1177,10 +1196,10 @@ impl HistoryIndexService {
                 .extend(retired.into_iter().map(|error| (entry.authority.owner.clone(), error)));
         }
         entry.authority.checkpoint()?;
-        if let Some(message) =
+        if let Some(error) =
             entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
         {
-            return Err(invalid(message.clone()));
+            return Err(error.clone());
         }
         if entry.cancel.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
@@ -1216,10 +1235,10 @@ impl HistoryIndexService {
         let range = match pinned_sha {
             None => store::get_commit_range(&self.db, &entry.store_key, snapshot, start, count)?,
             Some(pin) => {
-                if let Some((_, message)) =
+                if let Some((_, error)) =
                     entry.pin_failure.as_ref().filter(|(failed_pin, _)| failed_pin.as_str() == pin)
                 {
-                    return Err(invalid(message.clone()));
+                    return Err(error.clone());
                 }
                 let status = store::get_commit_index_status(&self.db, &entry.store_key)?
                     .ok_or_else(|| invalid("history snapshot metadata missing"))?;
@@ -1236,9 +1255,8 @@ impl HistoryIndexService {
                     match worker.handle.join() {
                         Ok(Ok(())) => {}
                         Ok(Err(error)) => {
-                            let message = error.to_string();
-                            entry.pin_failure = Some((pin.to_owned(), message.clone()));
-                            return Err(invalid(message));
+                            entry.pin_failure = Some((pin.to_owned(), error.clone()));
+                            return Err(error);
                         }
                         Err(_) => return Err(invalid("pinned layout worker panicked")),
                     }
@@ -1313,10 +1331,10 @@ impl HistoryIndexService {
                 self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
             let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
             entry.authority.checkpoint()?;
-            if let Some(message) =
+            if let Some(error) =
                 entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
             {
-                return Err(invalid(message.clone()));
+                return Err(error.clone());
             }
             entry.authority.checkpoint()?;
             (entry.store_key.clone(), Arc::clone(&entry.cancel), entry.authority.clone())
@@ -1386,11 +1404,11 @@ impl HistoryIndexService {
         for mut entry in stopped {
             if let Some(worker) = entry.worker.take() {
                 if worker.join().is_err() {
-                    failures.push("history worker panicked during owner shutdown".to_owned());
+                    failures.push(invalid("history worker panicked during owner shutdown"));
                 }
             }
             if let Err(error) = join_pin_workers(&mut entry) {
-                failures.push(error.to_string());
+                failures.push(error);
             }
             self.finish_retiring(&entry.authority.owner)?;
         }
@@ -1407,11 +1425,7 @@ impl HistoryIndexService {
                     true
                 }
             });
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(invalid(failures.join("; ")))
-        }
+        settle(failures)
     }
 
     pub fn shutdown(&self) -> Result<()> {
@@ -1426,7 +1440,7 @@ impl HistoryIndexService {
                 (std::mem::take(&mut *entries), retiring_pin_workers)
             }
             Err(poisoned) => {
-                failures.push("history index lock poisoned".to_owned());
+                failures.push(invalid("history index lock poisoned"));
                 let mut entries = poisoned.into_inner();
                 self.register_retiring_entries(entries.values())?;
                 let retiring_pin_workers = self.reserve_retiring_pin_workers(entries.values());
@@ -1440,11 +1454,11 @@ impl HistoryIndexService {
         for (_, mut entry) in entries {
             if let Some(worker) = entry.worker.take() {
                 if worker.join().is_err() {
-                    failures.push("history worker panicked during shutdown".to_owned());
+                    failures.push(invalid("history worker panicked during shutdown"));
                 }
             }
             if let Err(error) = join_pin_workers(&mut entry) {
-                failures.push(error.to_string());
+                failures.push(error);
             }
             self.finish_retiring(&entry.authority.owner)?;
         }
@@ -1457,11 +1471,7 @@ impl HistoryIndexService {
                 .drain(..)
                 .map(|(_, error)| error),
         );
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(invalid(failures.join("; ")))
-        }
+        settle(failures)
     }
 }
 

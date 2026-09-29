@@ -20,6 +20,21 @@ const MAX_OBJECT: u64 = 8 * 1024 * 1024;
 const MAX_LINE: usize = MAX_OBJECT as usize;
 const MAX_PARENTS: usize = MAX_LINE / 48;
 const MAX_STDERR: usize = 8192;
+const FINAL_DRAIN_ROUNDS: usize = MAX_STDERR + 1;
+const STDERR_TRUNCATED: &str = " [stderr truncated]";
+const STDERR_LIMIT_EXCEEDED: &str = "history metadata stderr limit exceeded";
+const IMAGE_MAGIC_BYTES: usize = 4;
+#[cfg(target_os = "macos")]
+const NATIVE_IMAGE_MAGIC: &[[u8; IMAGE_MAGIC_BYTES]] = &[
+    [0xfe, 0xed, 0xfa, 0xce],
+    [0xfe, 0xed, 0xfa, 0xcf],
+    [0xce, 0xfa, 0xed, 0xfe],
+    [0xcf, 0xfa, 0xed, 0xfe],
+    [0xca, 0xfe, 0xba, 0xbe],
+    [0xca, 0xfe, 0xba, 0xbf],
+];
+#[cfg(not(target_os = "macos"))]
+const NATIVE_IMAGE_MAGIC: &[[u8; IMAGE_MAGIC_BYTES]] = &[[0x7f, b'E', b'L', b'F']];
 const CHUNK: usize = 8192;
 const IO_ROUNDS: usize = 32;
 const POLL: Duration = Duration::from_millis(2);
@@ -76,10 +91,33 @@ fn discover_executable<'a>(
             if canonical == Path::new("/usr/bin/git") {
                 continue;
             }
-            return Ok(Some(canonical));
+            match image_kind(&canonical)? {
+                ImageKind::Native => return Ok(Some(canonical)),
+                ImageKind::Foreign | ImageKind::Unreadable => continue,
+            }
         }
     }
     Ok(None)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageKind {
+    Native,
+    Foreign,
+    Unreadable,
+}
+
+fn image_kind(path: &Path) -> Result<ImageKind, Error> {
+    let mut magic = [0u8; IMAGE_MAGIC_BYTES];
+    match std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut magic)) {
+        Ok(()) if NATIVE_IMAGE_MAGIC.contains(&magic) => Ok(ImageKind::Native),
+        Ok(()) => Ok(ImageKind::Foreign),
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(ImageKind::Foreign),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            Ok(ImageKind::Unreadable)
+        }
+        Err(error) => Err(fault(error)),
+    }
 }
 
 pub(super) struct Topology {
@@ -391,7 +429,7 @@ where
     let mut outgoing = Vec::new();
     let mut written = 0;
     let mut line = Vec::new();
-    let mut stderr_bytes = 0usize;
+    let mut diagnostics = Diagnostics::default();
     let mut stdout_done = false;
     let mut stderr_done = false;
     loop {
@@ -451,23 +489,10 @@ where
                 Err(error) => return Err(fault(error)),
             }
         }
-        for _ in 0..IO_ROUNDS {
-            match stderr.read(&mut buffer) {
-                Ok(0) => {
-                    stderr_done = true;
-                    break;
-                }
-                Ok(count) => {
-                    progressed = true;
-                    stderr_bytes += count;
-                    if stderr_bytes > MAX_STDERR {
-                        return Err(invalid("history metadata stderr limit exceeded"));
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(fault(error)),
-            }
+        if !stderr_done {
+            let drained = drain_diagnostics(&mut stderr, &mut diagnostics, IO_ROUNDS)?;
+            progressed |= drained.progressed;
+            stderr_done = drained.closed;
         }
         if let Some(status) = waitid(
             WaitId::Pid(pid(child)?),
@@ -476,9 +501,19 @@ where
         .map_err(fault)?
         {
             if status.exit_status() != Some(0) {
-                return Err(invalid("history metadata process failed"));
+                if !stderr_done {
+                    drain_diagnostics(&mut stderr, &mut diagnostics, FINAL_DRAIN_ROUNDS)?;
+                }
+                return Err(process_failure(
+                    status.exit_status(),
+                    status.terminating_signal(),
+                    &diagnostics,
+                ));
             }
             if stdout_done && stderr_done {
+                if diagnostics.truncated {
+                    return Err(invalid(STDERR_LIMIT_EXCEEDED));
+                }
                 if stdin.is_some() || !line.is_empty() {
                     return Err(invalid("history metadata stream is truncated"));
                 }
@@ -488,6 +523,78 @@ where
         if !progressed {
             std::thread::sleep(POLL);
         }
+    }
+}
+
+struct Drained {
+    progressed: bool,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Diagnostics {
+    retained: Vec<u8>,
+    truncated: bool,
+}
+
+impl Diagnostics {
+    fn record(&mut self, bytes: &[u8]) {
+        let room = MAX_STDERR.saturating_sub(self.retained.len());
+        let kept = bytes.len().min(room);
+        self.retained.extend_from_slice(&bytes[..kept]);
+        self.truncated |= kept < bytes.len();
+    }
+
+    fn render(&self) -> String {
+        let text = String::from_utf8_lossy(&self.retained);
+        let text = text.trim_end();
+        if self.truncated {
+            format!("{text}{STDERR_TRUNCATED}")
+        } else {
+            text.to_owned()
+        }
+    }
+}
+
+fn drain_diagnostics(
+    stderr: &mut impl Read,
+    diagnostics: &mut Diagnostics,
+    rounds: usize,
+) -> Result<Drained, Error> {
+    let mut buffer = [0u8; CHUNK];
+    let mut progressed = false;
+    for _ in 0..rounds {
+        match stderr.read(&mut buffer) {
+            Ok(0) => return Ok(Drained { progressed, closed: true }),
+            Ok(count) => {
+                progressed = true;
+                diagnostics.record(&buffer[..count]);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(fault(error)),
+        }
+    }
+    Ok(Drained { progressed, closed: false })
+}
+
+fn process_failure(
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    diagnostics: &Diagnostics,
+) -> Error {
+    let stderr = diagnostics.render();
+    match (exit_code, signal) {
+        (Some(code), _) => match u8::try_from(code) {
+            Ok(exit_code) => {
+                Error::GitExit { operation: OPERATION, exit_code, stdout: String::new(), stderr }
+            }
+            Err(error) => fault(format!("history metadata exit status {code}: {error}: {stderr}")),
+        },
+        (None, Some(signal)) => {
+            fault(format!("history metadata process terminated by signal {signal}: {stderr}"))
+        }
+        (None, None) => fault(format!("history metadata process reported no exit: {stderr}")),
     }
 }
 

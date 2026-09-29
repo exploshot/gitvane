@@ -295,6 +295,41 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
         .expect("one chunk remains readable")
         .is_some());
     assert!(store::get_review_analysis_page(&mut connection, &scope(), 1).is_err());
+    diesel::delete(review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.eq(1)))
+        .execute(&mut connection)
+        .expect("remove an indexed page");
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), 1).is_err());
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), LARGE_STACK_COUNT as u32)
+        .expect("out-of-range page lookup succeeds")
+        .is_none());
+}
+
+#[test]
+fn page_lookup_does_not_decode_the_manifest() {
+    use store::sql_schema::review_analysis;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("analysis saved");
+    diesel::update(review_analysis::table)
+        .set((review_analysis::payload.eq(b"{}".to_vec()), review_analysis::payload_bytes.eq(2)))
+        .execute(&mut connection)
+        .expect("manifest corrupted");
+    assert!(store::get_review_analysis_manifest(&mut connection, &scope()).is_err());
+    let page = store::get_review_analysis_page(&mut connection, &scope(), 0)
+        .expect("page read succeeds")
+        .expect("page exists");
+    assert_eq!(page.stack.id, analysis().stacks[0].id);
 }
 
 #[test]

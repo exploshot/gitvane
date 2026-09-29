@@ -1286,8 +1286,9 @@ pub(crate) fn get_review_analysis_page(
     scope: &ReviewAnalysisScope,
     ordinal: u32,
 ) -> Result<Option<ReviewAnalysisPage>> {
-    let Some(row) = fetch_review_analysis_row(connection, scope)? else { return Ok(None) };
-    let manifest = decode_manifest(&row, scope)?;
+    let Some(row) = fetch_review_analysis_file_header(connection, scope)? else {
+        return Ok(None);
+    };
     let ordinal = i32::try_from(ordinal)
         .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
     let chunk = review_analysis_chunk::table
@@ -1298,11 +1299,26 @@ pub(crate) fn get_review_analysis_page(
         .optional()
         .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?;
     match chunk {
-        Some(chunk) => decode_page(chunk, &manifest).map(Some),
-        None if usize::try_from(ordinal).is_ok_and(|index| index >= manifest.stack_ids.len()) => {
-            Ok(None)
+        Some(chunk) if chunk.review_analysis_id == row.id && chunk.ordinal == ordinal => {
+            decode_file_page(chunk, &row.generation).map(Some)
         }
-        None => Err(invalid("review analysis stack page is missing")),
+        Some(_) => Err(invalid("review analysis stack page identity is invalid")),
+        None => {
+            let indexed_ordinal: Option<i32> = review_analysis_file_index::table
+                .filter(review_analysis_file_index::review_analysis_id.eq(&row.id))
+                .filter(review_analysis_file_index::ordinal.eq(ordinal))
+                .select(review_analysis_file_index::ordinal)
+                .first(connection)
+                .optional()
+                .map_err(|error| {
+                    map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error)
+                })?;
+            if indexed_ordinal.is_some() {
+                Err(invalid("review analysis stack page is missing"))
+            } else {
+                Ok(None)
+            }
+        }
     }
 }
 

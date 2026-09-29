@@ -18,7 +18,7 @@ use providers::review_capture::{
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::DEFAULT_PAGE_SIZE;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, MAX_RESPONSE_BYTES,
 };
 use reqwest::{
     header::{HeaderMap, HeaderValue},
@@ -346,11 +346,16 @@ async fn github_refuses_a_moving_fence_at_the_file_endpoint_ceiling() {
 #[tokio::test]
 async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_inventory_budget() {
     let scope = github_scope();
-    const CUMULATIVE_BUDGET_FILE_COUNT: usize = 32;
-    let patch_size = MAX_REVIEW_CAPTURE_INVENTORY_BYTES / CUMULATIVE_BUDGET_FILE_COUNT;
-    let file_count = CUMULATIVE_BUDGET_FILE_COUNT + 1;
+    const RETAINED_AND_SERIALIZED_COPIES: usize = 2;
+    const EXPECTED_BUDGET_PAGE_COUNT: usize = 16;
+    let page_size = DEFAULT_PAGE_SIZE as usize;
+    let consumed_pages = EXPECTED_BUDGET_PAGE_COUNT;
+    let patch_size = (MAX_REVIEW_CAPTURE_INVENTORY_BYTES
+        / (consumed_pages * page_size * RETAINED_AND_SERIALIZED_COPIES))
+        .min(MAX_RESPONSE_BYTES / page_size / RETAINED_AND_SERIALIZED_COPIES);
+    let file_count = consumed_pages * page_size + 1;
+    assert!(file_count < GITHUB_REVIEW_FILES_PAGE_CEILING);
     let mut files: Vec<_> = (0..file_count).map(|index| github_file(index, false)).collect();
-    assert!(files.len() > 1);
     for file in &mut files {
         file["patch"] = Value::String("x".repeat(patch_size));
         assert!(file["patch"]
@@ -362,9 +367,12 @@ async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_invent
         response(github_pull(files.len() as u64, HEAD)),
         response(compare()),
     ];
-    const RETAINED_AND_SERIALIZED_COPIES: usize = 2;
-    let consumed_pages = CUMULATIVE_BUDGET_FILE_COUNT / RETAINED_AND_SERIALIZED_COPIES;
-    replies.extend(github_file_pages(&files, 1).into_iter().take(consumed_pages));
+    let pages = github_file_pages(&files, page_size);
+    assert!(pages.len() > consumed_pages);
+    for reply in pages.iter().take(consumed_pages) {
+        assert!(reply.as_ref().expect("file page response").body.len() < MAX_RESPONSE_BYTES);
+    }
+    replies.extend(pages.into_iter().take(consumed_pages));
     replies.push(response(github_pull(file_count as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -379,7 +387,14 @@ async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_invent
         capture.inventory_completeness,
         ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProtocolBytesExceeded),
     );
+    assert_eq!(capture.inventory_provenance.page_count, consumed_pages);
     assert!(capture.files.len() < capture.inventory_provenance.expected_file_count);
+    let file_requests = transport
+        .request_paths()
+        .into_iter()
+        .filter(|path| path.ends_with("/pulls/7/files"))
+        .count();
+    assert_eq!(file_requests, consumed_pages);
     transport.assert_consumed();
 }
 

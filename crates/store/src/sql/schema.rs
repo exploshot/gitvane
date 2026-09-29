@@ -395,7 +395,6 @@ diesel::table! {
         effective_base_oid -> Text,
         head_oid -> Text,
         schema_version -> Text,
-        generation -> Text,
         is_valid -> Bool,
         payload -> Binary,
         payload_bytes -> Integer,
@@ -403,6 +402,7 @@ diesel::table! {
         candidate_metadata -> Text,
         saved_at -> BigInt,
         invalidated_at -> Nullable<BigInt>,
+        generation -> Text,
     }
 }
 

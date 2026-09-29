@@ -692,7 +692,9 @@ fn file_index_migration_propagates_storage_failure_without_deleting_analysis() {
     let database = sql_database_path(directory.path());
     let outcome = open_migrated(&database);
     assert!(matches!(outcome, Err(shared_errors::Error::Store { .. })));
-    let mut connection = SqliteConnection::establish(&database).expect("inspect failed migration");
+    let mut connection =
+        SqliteConnection::establish(database.to_str().expect("utf-8 database path"))
+            .expect("inspect failed migration");
     assert_eq!(count(&mut connection, "review_analysis"), 1);
 }
 

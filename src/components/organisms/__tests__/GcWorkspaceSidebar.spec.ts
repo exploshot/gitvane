@@ -1150,6 +1150,9 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     expect(commands.removeWorktree).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH, false)
     expect(commands.listWorktrees.mock.calls.length).toBe(listings + 1)
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    const remaining = wrapper.findAll(ui('explorer-worktree'))
+    expect(remaining).toHaveLength(worktrees.length - 1)
+    expect(remaining.filter(row => row.find(`[title="${REPO_PATH}"]`).exists())).toHaveLength(1)
     expect(wrapper.find(`[title="${LINKED_PATH}"]`).exists()).toBe(false)
   })
 
@@ -1164,8 +1167,11 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await flushPromises()
     expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
     expect(commands.removeWorktree).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH, false)
-    expect(wrapper.get('[role="alert"]').text()).toContain(refusal.message)
-    expect(wrapper.find(`[title="${LINKED_PATH}"]`).exists()).toBe(true)
+    expect(wrapper.get(`${ui('explorer-messages')} [role="alert"]`).text()).toContain(refusal.message)
+    expect(wrapper.get(ui('explorer-worktrees.toggle')).attributes('aria-expanded')).toBe('true')
+    const retained = wrapper.findAll(ui('explorer-worktree'))
+    expect(retained).toHaveLength(worktrees.length)
+    expect(retained.filter(row => row.find(`[title="${LINKED_PATH}"]`).exists())).toHaveLength(1)
   })
 
   it.each([REPO_PATH, LOCKED_PATH])('refuses ordinary removal of protected worktree %s', async (path) => {

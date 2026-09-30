@@ -6,7 +6,7 @@ import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { ReviewAnalysis, ReviewFile, ReviewStack } from '@/types/generated/bindings'
+import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
 function file(id: string): ReviewFile {
   return reviewFile({
@@ -131,4 +131,40 @@ it('keeps long stack copy in fixed-height rows with full text in tooltips', () =
   expect(row.get('.review-stack-explanation').attributes('title')).toBe(explanation)
   expect(row.get('.review-stack-counts').attributes('title')).toBe(row.get('.review-stack-counts').text())
   expect(row.get('[data-review-progress]').attributes('title')).toBe(row.get('[data-review-progress]').text())
+})
+
+it('shows named pending stacks before their chunks arrive and renders each published stack', async () => {
+  const full = analysis(2)
+  const partial = {
+    ...full,
+    stacks: full.stacks.slice(0, 1),
+    files: full.files.slice(0, 1),
+    fileTree: full.fileTree.slice(0, 1),
+  }
+  const manifest: ReviewAnalysisManifest = {
+    schemaVersion: full.schemaVersion,
+    generation: 'generation',
+    scope: full.scope,
+    intent: full.intent,
+    summary: full.summary,
+    confidence: full.confidence,
+    orderRuleVersion: full.orderRuleVersion,
+    orderRuleDigest: full.orderRuleDigest,
+    relationsTruncated: full.relationsTruncated,
+    stackIds: full.stacks.map(stack => stack.id),
+    stackSummaries: full.stacks.map(stack => ({ id: stack.id, title: stack.title, fileCount: stack.fileIds.length })),
+    fileIds: full.files.map(file => file.id),
+    fileTreeStackIds: full.fileTree.map(tree => tree.stackId),
+    pendingStackIds: [full.stacks[1]!.id],
+    complete: false,
+  }
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: partial, manifest, selectedStackId: null } })
+  const pending = wrapper.get('[data-review-stack="stack-1"]')
+  expect(pending.text()).toContain(full.stacks[1]!.title)
+  expect(pending.text()).toContain(REVIEW_ANALYSIS_COPY.pendingStack(1))
+  expect(pending.attributes('disabled')).toBeDefined()
+  await wrapper.setProps({ analysis: full, manifest: { ...manifest, pendingStackIds: [], complete: true } })
+  const published = wrapper.get('[data-review-stack="stack-1"]')
+  expect(published.attributes('disabled')).toBeUndefined()
+  expect(published.text()).toContain(full.stacks[1]!.title)
 })

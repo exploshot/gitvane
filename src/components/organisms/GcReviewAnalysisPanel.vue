@@ -117,7 +117,10 @@ const panelTitle = computed(() => props.analysis?.intent ?? (props.error === nul
 const busy = computed(() => props.loading || props.analyzing)
 const busyLabel = computed(() => props.phase === null
   ? (props.analyzing ? copy.analyzing : copy.loading)
-  : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
+  : props.phase !== 'analyzing' ? REVIEW_REPOSITORY_PHASE_COPY[props.phase]
+    : props.progress?.stacksTotal == null ? copy.progressPartition
+      : (props.progress.stacksDone ?? 0) < props.progress.stacksTotal ? copy.progressDetail
+        : copy.progressPublishing)
 const progressValue = computed(() => reviewProgressFraction(props.progress, props.phase))
 const actionLabel = computed(() => {
   if (props.error !== null) return props.recovery === 'linkLocalRepository' ? copy.linkLocalRepository : copy.retry

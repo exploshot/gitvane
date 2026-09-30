@@ -31,12 +31,13 @@ use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffSide, InboxRanking, InboxRankingSignal,
     InboxScoreComponent, InboxSignalValue, PrInboxAccountStatus, PrInboxRow, RankedInboxRow,
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewAnchor, ReviewBranch,
-    ReviewChangeKind, ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewNodeId,
-    ReviewOrderRuleTable, ReviewPriority, ReviewScoreComponent, ReviewSection, ReviewSectionTree,
-    ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, INBOX_RANKING_POLICY_VERSION,
-    MAX_REVIEW_ANCHOR_SPAN_LINES, PR_INBOX_LIST_LIMIT, REVIEW_ANALYSIS_SCHEMA_VERSION,
-    REVIEW_ORDER_RULE_TABLE_VERSION, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnchor,
+    ReviewBranch, ReviewChangeKind, ReviewDensity, ReviewFile, ReviewFileLineCoverage,
+    ReviewNodeId, ReviewOrderRuleTable, ReviewPriority, ReviewScoreComponent, ReviewSection,
+    ReviewSectionTree, ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree,
+    INBOX_RANKING_POLICY_VERSION, MAX_REVIEW_ANCHOR_SPAN_LINES, PR_INBOX_LIST_LIMIT,
+    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, UNRELATED_STACK_ID,
+    UNRELATED_STACK_TITLE,
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -552,15 +553,13 @@ fn file_change_kind(
     }
 }
 
-fn build_file<'source>(
-    base_reader: &RevisionBlobReader<'source>,
-    head_reader: &RevisionBlobReader<'source>,
-    scope: &ReviewAnalysisScope,
+fn build_file(
+    head_reader: &RevisionBlobReader<'_>,
     inventory_file: &shared_types::ReviewInventoryFile,
     diff_file: Option<&DiffFile>,
 ) -> Result<FileDraft> {
     let path_classification = path_kind(&inventory_file.path);
-    let mut section_anchors = Vec::new();
+    let section_anchors = Vec::new();
     let mut sections = Vec::new();
     if inventory_file.line_coverage == ReviewFileLineCoverage::Complete {
         let diff_file = diff_file
@@ -568,7 +567,6 @@ fn build_file<'source>(
         if diff_file.binary || diff_file.hunks.is_empty() {
             return Err(invalid("complete review coverage has no textual hunks"));
         }
-        let mut revisions = FileRevisions::for_file(base_reader, head_reader, diff_file);
         let module_scopes = if language_family(&inventory_file.path) == LanguageFamily::Rust {
             match head_reader.read_blob_text(&inventory_file.path)? {
                 Some(source) => rust_module_scopes(&source),
@@ -585,7 +583,6 @@ fn build_file<'source>(
                 change_kind: classify_hunk(path_classification, hunk),
                 tokens: tokenize_hunk(&inventory_file.path, hunk, &module_scopes)?,
             });
-            section_anchors.push(ranges_for_hunk(&mut revisions, scope, diff_file, hunk)?);
         }
     }
     let change_kind = file_change_kind(path_classification, &sections);
@@ -600,6 +597,27 @@ fn build_file<'source>(
             sections,
         },
     })
+}
+
+fn materialize_file_anchors(
+    draft: &mut FileDraft,
+    diff: &BTreeMap<String, AuthoritativeDiffFile>,
+    base_reader: &RevisionBlobReader<'_>,
+    head_reader: &RevisionBlobReader<'_>,
+    scope: &ReviewAnalysisScope,
+) -> Result<()> {
+    if draft.line_coverage != ReviewFileLineCoverage::Complete {
+        return Ok(());
+    }
+    let diff_file = diff
+        .get(&draft.facts.path)
+        .and_then(|file| file.compatible.as_ref())
+        .ok_or_else(|| invalid("complete review coverage local patch is unavailable"))?;
+    let mut revisions = FileRevisions::for_file(base_reader, head_reader, diff_file);
+    for hunk in &diff_file.hunks {
+        draft.section_anchors.push(ranges_for_hunk(&mut revisions, scope, diff_file, hunk)?);
+    }
+    Ok(())
 }
 
 fn section_nodes_by_file(graph: &RelationGraph) -> Result<Vec<Vec<usize>>> {
@@ -709,14 +727,34 @@ fn build_section_tree(
     Ok(Some(ReviewSectionTree { sections, branches }))
 }
 
-fn assemble(
-    drafts: &[FileDraft],
-    graph: &RelationGraph,
-    groups: &[stacks::StackGroup],
-    scored: &ScoredNodes,
-    table: &ReviewOrderRuleTable,
-    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
-) -> Result<(Vec<ReviewStack>, Vec<ReviewFile>, Vec<ReviewStackTree>)> {
+struct AssemblyContext<'a, 'source> {
+    graph: &'a RelationGraph,
+    groups: &'a [stacks::StackGroup],
+    scored: &'a ScoredNodes,
+    table: &'a ReviewOrderRuleTable,
+    inventory: &'a ReviewAnalysisInventory,
+    diff: &'a BTreeMap<String, AuthoritativeDiffFile>,
+    base_reader: &'a RevisionBlobReader<'source>,
+    head_reader: &'a RevisionBlobReader<'source>,
+    begin: &'a mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
+    publish: &'a mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+    progress: &'a mut dyn FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
+}
+
+fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Result<ReviewAnalysis> {
+    let AssemblyContext {
+        graph,
+        groups,
+        scored,
+        table,
+        inventory,
+        diff,
+        base_reader,
+        head_reader,
+        begin,
+        publish,
+        progress,
+    } = context;
     let sections_by_file = section_nodes_by_file(graph)?;
     let mut file_ranks: BTreeMap<usize, (u32, OrderedNode)> = BTreeMap::new();
     let mut stacks = Vec::with_capacity(groups.len());
@@ -766,45 +804,128 @@ fn assemble(
             cohesion: group.cohesion.clone(),
         });
         trees.push(ReviewStackTree { stack_id, tree: ReviewTree { branches } });
-        progress(drafts.len(), drafts.len(), Some(stacks.len()), Some(groups.len()))?;
     }
 
-    let mut files = Vec::with_capacity(drafts.len());
-    for (index, draft) in drafts.iter().enumerate() {
-        let members = sections_by_file
-            .get(index)
-            .ok_or_else(|| invalid("review file section nodes are unavailable"))?;
-        let section_tree = build_section_tree(graph, draft, members, scored, table)?;
-        let (rank, node) = file_ranks
-            .get(&index)
-            .ok_or_else(|| invalid("review file is not assigned to a stack"))?;
-        let score = *scored
-            .scores
-            .get(&index)
-            .ok_or_else(|| invalid("review file score is unavailable"))?;
-        let breakdown = scored
-            .breakdowns
-            .get(&index)
-            .ok_or_else(|| invalid("review file score breakdown is unavailable"))?;
-        files.push(ReviewFile {
-            id: draft.facts.id.clone(),
-            path: draft.facts.path.clone(),
-            previous_path: draft.previous_path.clone(),
-            review_priority: priority_for(score, table),
-            change_kind: draft.facts.change_kind,
-            explanation: titles::node_explanation(graph, index)?,
-            line_coverage: draft.line_coverage,
-            section_tree,
-            ranking: ranking_for(
-                graph.role(index)?,
-                *rank,
-                node.reason.clone(),
-                score,
-                breakdown.clone(),
-            ),
-        });
+    let file_count = drafts.len();
+    let stack_count = stacks.len();
+    let relation_count = graph.relations.len();
+    let truncation_notice = if graph.relations_truncated {
+        " Relation limit reached; additional relations were omitted."
+    } else {
+        ""
+    };
+    let mut analysis = ReviewAnalysis {
+        schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
+        scope: inventory.scope.clone(),
+        intent: "Review the pull request in dependency order, one related stack at a time."
+            .to_string(),
+        summary: format!(
+            "Review {file_count} changed files across {stack_count} stacks linked by \
+             {relation_count} relations.{truncation_notice}"
+        ),
+        confidence: None,
+        stacks,
+        files: Vec::with_capacity(file_count),
+        file_tree: trees,
+        order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
+        order_rule_digest: table.digest(),
+        relations: graph.relations.clone(),
+        relations_truncated: graph.relations_truncated,
+    };
+    let generation = begin(&analysis)?;
+    let file_stacks = analysis
+        .stacks
+        .iter()
+        .flat_map(|stack| {
+            stack.file_ids.iter().map(move |file_id| (file_id.as_str(), stack.id.as_str()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut relations_by_stack = BTreeMap::<String, Vec<_>>::new();
+    for relation in &graph.relations {
+        let file_id = match &relation.from_node_id {
+            ReviewNodeId::File { file_id } | ReviewNodeId::Section { file_id, .. } => file_id,
+        };
+        let stack_id = file_stacks
+            .get(file_id.as_str())
+            .ok_or_else(|| invalid("review relation file is outside the stack partition"))?;
+        relations_by_stack.entry((*stack_id).to_owned()).or_default().push(relation.clone());
     }
-    Ok((stacks, files, trees))
+    for (position, group) in groups.iter().enumerate() {
+        let stack = analysis
+            .stacks
+            .get(position)
+            .ok_or_else(|| invalid("review stack partition is unavailable"))?;
+        let tree = analysis
+            .file_tree
+            .get(position)
+            .ok_or_else(|| invalid("review stack tree is unavailable"))?;
+        let mut stack_files = Vec::with_capacity(group.members.len());
+        for index in &group.members {
+            let draft = drafts
+                .get_mut(*index)
+                .ok_or_else(|| invalid("review stack file draft is unavailable"))?;
+            materialize_file_anchors(draft, diff, base_reader, head_reader, &inventory.scope)?;
+            let members = sections_by_file
+                .get(*index)
+                .ok_or_else(|| invalid("review file section nodes are unavailable"))?;
+            let section_tree = build_section_tree(graph, draft, members, scored, table)?;
+            let (rank, node) = file_ranks
+                .get(index)
+                .ok_or_else(|| invalid("review file is not assigned to a stack"))?;
+            let score = *scored
+                .scores
+                .get(index)
+                .ok_or_else(|| invalid("review file score is unavailable"))?;
+            let breakdown = scored
+                .breakdowns
+                .get(index)
+                .ok_or_else(|| invalid("review file score breakdown is unavailable"))?;
+            stack_files.push(ReviewFile {
+                id: draft.facts.id.clone(),
+                path: draft.facts.path.clone(),
+                previous_path: draft.previous_path.clone(),
+                review_priority: priority_for(score, table),
+                change_kind: draft.facts.change_kind,
+                explanation: titles::node_explanation(graph, *index)?,
+                line_coverage: draft.line_coverage,
+                section_tree,
+                ranking: ranking_for(
+                    graph.role(*index)?,
+                    *rank,
+                    node.reason.clone(),
+                    score,
+                    breakdown.clone(),
+                ),
+            });
+        }
+        let relations = match relations_by_stack.remove(&stack.id) {
+            Some(relations) => relations,
+            None => Vec::new(),
+        };
+        let ordinal = u32::try_from(position)
+            .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+        let next_ordinal =
+            if position + 1 < stack_count {
+                Some(ordinal.checked_add(1).ok_or_else(|| {
+                    invalid("review analysis next page ordinal is unrepresentable")
+                })?)
+            } else {
+                None
+            };
+        progress(file_count, file_count, Some(position + 1), Some(stack_count))?;
+        publish(ReviewAnalysisPage {
+            generation: generation.clone(),
+            ordinal,
+            next_ordinal,
+            stack: stack.clone(),
+            files: stack_files.clone(),
+            file_tree: tree.clone(),
+            relations,
+        })?;
+        analysis.files.extend(stack_files);
+    }
+    analysis.files.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(analysis)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -868,6 +989,26 @@ pub fn analyze_pull_request_with_rules_and_phase_durations_and_progress(
     table_source: &ReviewOrderRuleSource,
     progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    analyze_pull_request_with_rules_and_publication(
+        repo_path,
+        inventory,
+        rule_table,
+        table_source,
+        progress,
+        &mut |_| Ok(String::new()),
+        &mut |_| Ok(()),
+    )
+}
+
+pub fn analyze_pull_request_with_rules_and_publication(
+    repo_path: &str,
+    inventory: &ReviewAnalysisInventory,
+    rule_table: &ReviewOrderRuleTable,
+    table_source: &ReviewOrderRuleSource,
+    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
+    begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
+    publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let setup_phase = PhaseTimer::start();
     validate_inventory_fence(inventory)?;
     let rule_table = rule_table.validated(table_source)?;
@@ -884,13 +1025,7 @@ pub fn analyze_pull_request_with_rules_and_phase_durations_and_progress(
         let diff_file = diff.get(&inventory_file.path).ok_or_else(|| {
             invalid("review inventory file is absent from the authoritative diff")
         })?;
-        drafts.push(build_file(
-            &base_reader,
-            &head_reader,
-            &inventory.scope,
-            inventory_file,
-            diff_file.compatible.as_ref(),
-        )?);
+        drafts.push(build_file(&head_reader, inventory_file, diff_file.compatible.as_ref())?);
         progress(drafts.len(), inventory.files.len(), None, None)?;
     }
     if diff.len() != drafts.len() {
@@ -908,36 +1043,23 @@ pub fn analyze_pull_request_with_rules_and_phase_durations_and_progress(
     let stack_grouping_duration = grouping_phase.finish(STACK_GROUPING_PHASE, groups.len());
     let ordering_phase = PhaseTimer::start();
     let scored = score_all(&graph, rule_table)?;
-    let (stacks, files, file_tree) =
-        assemble(&drafts, &graph, &groups, &scored, rule_table, progress)?;
+    let analysis = assemble(
+        &mut drafts,
+        AssemblyContext {
+            graph: &graph,
+            groups: &groups,
+            scored: &scored,
+            table: rule_table,
+            inventory,
+            diff: &diff,
+            base_reader: &base_reader,
+            head_reader: &head_reader,
+            begin,
+            publish,
+            progress,
+        },
+    )?;
     let node_ordering_duration = ordering_phase.finish(NODE_ORDERING_PHASE, graph.nodes.len());
-
-    let file_count = files.len();
-    let stack_count = stacks.len();
-    let relation_count = graph.relations.len();
-    let truncation_notice = if graph.relations_truncated {
-        " Relation limit reached; additional relations were omitted."
-    } else {
-        ""
-    };
-    let analysis = ReviewAnalysis {
-        schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
-        scope: inventory.scope.clone(),
-        intent: "Review the pull request in dependency order, one related stack at a time."
-            .to_string(),
-        summary: format!(
-            "Review {file_count} changed files across {stack_count} stacks linked by \
-             {relation_count} relations.{truncation_notice}"
-        ),
-        confidence: None,
-        stacks,
-        files,
-        file_tree,
-        order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
-        order_rule_digest: rule_table.digest(),
-        relations: graph.relations.clone(),
-        relations_truncated: graph.relations_truncated,
-    };
     let validation_phase = PhaseTimer::start();
     validate_analysis_against_diff(
         &base_reader,

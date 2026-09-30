@@ -69,6 +69,7 @@ function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
     confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
     orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
     stackIds: stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
+    stackSummaries: stacks.map(stack => ({ id: stack.id, title: stack.title, fileCount: stack.fileIds.length })),
     fileTreeStackIds: stacks.map(stack => stack.id),
     pendingStackIds: [], complete: true,
   }

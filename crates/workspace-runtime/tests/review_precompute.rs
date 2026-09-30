@@ -4,14 +4,60 @@ use std::time::Duration;
 
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 use shared_types::team_membership::PrTeamMembershipStatus;
-use shared_types::{ReviewRepositoryPhase, ReviewRepositoryProgress};
+use shared_types::{
+    provider::ProviderKind, ReviewAnalysisManifest, ReviewAnalysisScope, ReviewRepositoryPhase,
+    ReviewRepositoryProgress,
+};
 use tokio::sync::{mpsc, Notify, Semaphore};
 use workspace_runtime::review_precompute::{
-    complete_pr_sync_with_precompute, enqueue_missing_review_precompute, ReviewPrecomputeQueue,
-    REVIEW_PRECOMPUTE_CAPACITY,
+    complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
+    precompute_manifest_current, ReviewPrecomputeQueue, REVIEW_PRECOMPUTE_CAPACITY,
 };
 
 const TEST_DEADLINE: Duration = Duration::from_secs(2);
+
+#[test]
+fn complete_manifest_with_changed_order_rules_requires_precompute() {
+    let matching_digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let changed_digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let head = "cccccccccccccccccccccccccccccccccccccccc";
+    let manifest = ReviewAnalysisManifest {
+        schema_version: shared_types::REVIEW_ANALYSIS_SCHEMA_VERSION.to_owned(),
+        generation: "generation".to_owned(),
+        scope: ReviewAnalysisScope {
+            provider_kind: ProviderKind::GitHub,
+            provider_account_id: "account".to_owned(),
+            provider_repository_id: "repository".to_owned(),
+            pull_request_id: "review".to_owned(),
+            base_oid: "dddddddddddddddddddddddddddddddddddddddd".to_owned(),
+            head_oid: head.to_owned(),
+        },
+        intent: "Review".to_owned(),
+        summary: "Review files".to_owned(),
+        confidence: None,
+        order_rule_version: shared_types::REVIEW_ORDER_RULE_TABLE_VERSION,
+        order_rule_digest: matching_digest.to_owned(),
+        relations_truncated: false,
+        stack_ids: vec!["stack-0001".to_owned()],
+        stack_summaries: Vec::new(),
+        file_ids: vec!["file".to_owned()],
+        file_tree_stack_ids: vec!["stack-0001".to_owned()],
+        pending_stack_ids: Vec::new(),
+        complete: true,
+    };
+    assert!(precompute_manifest_current(&manifest, head, matching_digest));
+    assert!(!precompute_manifest_current(&manifest, head, changed_digest));
+    assert!(!precompute_manifest_current(
+        &manifest,
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        matching_digest
+    ));
+    assert!(!precompute_manifest_current(
+        &ReviewAnalysisManifest { complete: false, ..manifest },
+        head,
+        matching_digest,
+    ));
+}
 
 #[tokio::test]
 async fn opening_during_running_precompute_attaches_without_starting_another_job() {

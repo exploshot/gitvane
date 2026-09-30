@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::PrSyncSummary;
-use shared_types::{ReviewRepositoryPhase, ReviewRepositoryProgress, WorkspaceReview};
+use shared_types::{
+    ReviewAnalysisManifest, ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress,
+    WorkspaceReview,
+};
 use store::{PullRequestState, PullRequestSyncScope, ReviewPublicationSelector, SqlStore};
 use tokio::sync::{watch, Notify};
 
@@ -364,6 +367,10 @@ where
     F: FnMut(WorkspaceReview, ReviewPrecomputeProgressSink) -> Fut,
     Fut: Future<Output = Result<()>> + Send + 'static,
 {
+    let rules = store::get_app_settings(store)?
+        .map_or_else(ReviewOrderRules::default, |settings| settings.review_order);
+    let (table, _) = rules.resolve(&repository.remote_id);
+    let order_rule_digest = table.digest();
     let rows = store.list_pull_requests(scope.provider_repository_id.clone()).await?;
     for row in rows {
         let key = row.id.as_str().to_owned();
@@ -380,12 +387,15 @@ where
         let target = async {
             let current = store.current_review_analysis_scope(selector).await?;
             if let Some(analysis_scope) = current {
-                if analysis_scope.head_oid == row.head_oid.as_str()
-                    && store
-                        .get_review_analysis_manifest(analysis_scope)
-                        .await?
-                        .is_some_and(|manifest| manifest.complete)
-                {
+                if store.get_review_analysis_manifest(analysis_scope).await?.as_ref().is_some_and(
+                    |manifest| {
+                        precompute_manifest_current(
+                            manifest,
+                            row.head_oid.as_str(),
+                            &order_rule_digest,
+                        )
+                    },
+                ) {
                     return Ok(None);
                 }
             }
@@ -419,4 +429,14 @@ where
         }
     }
     Ok(())
+}
+
+pub fn precompute_manifest_current(
+    manifest: &ReviewAnalysisManifest,
+    head_oid: &str,
+    order_rule_digest: &str,
+) -> bool {
+    manifest.complete
+        && manifest.scope.head_oid == head_oid
+        && manifest.order_rule_digest == order_rule_digest
 }

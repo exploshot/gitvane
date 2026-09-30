@@ -379,6 +379,43 @@ fn stack_publication_exposes_each_committed_chunk_before_completion() {
     );
 }
 
+#[test]
+fn partition_manifest_and_first_chunk_exist_before_other_stack_details() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let (analysis, inventory) = large_analysis_and_inventory_for(4, 2);
+    let baseline = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("publication baseline");
+    let mut partition = analysis.clone();
+    partition.files.clear();
+    partition.file_tree.clear();
+    let manifest = begin_review_analysis_publication(
+        &mut connection,
+        &baseline,
+        &partition,
+        &inventory,
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("partition is published before file detail");
+    assert_eq!(manifest.stack_summaries.len(), 2);
+    assert_eq!(manifest.stack_summaries[0].file_count, 2);
+    assert_eq!(manifest.pending_stack_ids.len(), 2);
+    let first_page =
+        analysis.pages(&manifest.generation).next().expect("first stack").expect("page");
+    let first = publish_review_analysis_stack(&mut connection, &scope(), &first_page)
+        .expect("first stack persisted");
+    assert_eq!(first.pending_stack_ids.len(), 1);
+    assert_eq!(first.pending_stack_ids[0], analysis.stacks[1].id);
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), 0)
+        .expect("first stack lookup")
+        .is_some());
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), 1)
+        .expect("pending stack lookup")
+        .is_none());
+}
+
 #[derive(diesel::QueryableByName)]
 struct QueryPlanDetail {
     #[diesel(sql_type = diesel::sql_types::Text)]

@@ -11,7 +11,7 @@ use providers::review_capture::{
     ReviewComparisonBaseSource, ReviewInventoryTruncation, ReviewPatchCoverage,
 };
 use review_analysis::{
-    analyze_pull_request_with_rules_and_phase_durations_and_progress,
+    analyze_pull_request_with_rules_and_publication,
     rank_pull_request_inbox as rank_cached_pull_request_inbox, reconcile_review_capture,
     InboxRankingContext, InboxRankingInput, InboxRankingWeights, ProviderPatchCoverage,
     ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
@@ -658,7 +658,7 @@ fn accepted_capture(outcome: ReviewCaptureOutcome) -> Result<CapturedReview, Err
 
 struct ReviewPublicationContext<'a> {
     review: &'a WorkspaceReview,
-    store: &'a store::SqlStore,
+    store: &'a Arc<store::SqlStore>,
     provider: &'a ProviderService,
     prefer_local: bool,
 }
@@ -672,8 +672,8 @@ async fn publish_captured_review(
     table_source: &ReviewOrderRuleSource,
     publication: ReviewPublicationContext<'_>,
     progress: &Channel<ReviewRepositoryProgress>,
-) -> Result<ReviewAnalysis, IpcError> {
-    let (capture, mut comparison) =
+) -> Result<ReviewAnalysisScope, IpcError> {
+    let (capture, comparison) =
         captured_review(target, &connection, captured, publication.prefer_local)
             .map_err(IpcError::from)?;
     let access = repository_access(target)?;
@@ -681,9 +681,18 @@ async fn publish_captured_review(
     let table = table.clone();
     let table_source = table_source.clone();
     let analysis_progress = progress.clone();
-    let (analysis, inventory, reconciliation_digest) = access
+    let publication_store = Arc::clone(publication.store);
+    let handle = tokio::runtime::Handle::current();
+    let saved_at = current_time().map_err(IpcError::from)?;
+    revalidate_repository(publication.review, target, publication.store, publication.provider)
+        .await?;
+    let (scope, generation) = access
         .run(move |_| -> shared_errors::Result<_> {
             let reconciled = reconcile_review_capture(&workdir, capture)?;
+            let inventory = reconciled.inventory;
+            let mut comparison = comparison;
+            comparison.reconciliation_digest = reconciled.proof.digest;
+            let persisted = std::cell::Cell::new(0_u32);
             let mut report = |files_done: usize,
                               files_total: usize,
                               stacks_done: Option<usize>,
@@ -707,76 +716,93 @@ async fn publish_captured_review(
                         files_total: Some(files_total),
                         stacks_done,
                         stacks_total,
-                        stacks_persisted: Some(0),
+                        stacks_persisted: Some(persisted.get()),
                     })
                     .map_err(|error| Error::Ipc { detail: error.to_string() })
             };
-            let (analysis, durations) =
-                analyze_pull_request_with_rules_and_phase_durations_and_progress(
-                    &workdir,
-                    &reconciled.inventory,
-                    &table,
-                    &table_source,
-                    &mut report,
-                )?;
+            let mut generation = None;
+            let begin_store = Arc::clone(&publication_store);
+            let begin_handle = handle.clone();
+            let mut begin =
+                |partition: &ReviewAnalysis| {
+                    let manifest =
+                        begin_handle.block_on(begin_store.begin_review_analysis_publication(
+                            baseline.clone(),
+                            partition.clone(),
+                            inventory.clone(),
+                            comparison.clone(),
+                            saved_at,
+                        ))?;
+                    generation = Some(manifest.generation.clone());
+                    analysis_progress
+                        .send(ReviewRepositoryProgress {
+                            phase: ReviewRepositoryPhase::Analyzing,
+                            files_done: Some(u32::try_from(inventory.files.len()).map_err(
+                                |_| invalid("review file count exceeds progress range"),
+                            )?),
+                            files_total: Some(u32::try_from(inventory.files.len()).map_err(
+                                |_| invalid("review file count exceeds progress range"),
+                            )?),
+                            stacks_done: Some(0),
+                            stacks_total: Some(u32::try_from(manifest.stack_ids.len()).map_err(
+                                |_| invalid("review stack count exceeds progress range"),
+                            )?),
+                            stacks_persisted: Some(0),
+                        })
+                        .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+                    Ok(manifest.generation)
+                };
+            let publish_store = Arc::clone(&publication_store);
+            let publish_handle = handle.clone();
+            let publish_progress = analysis_progress.clone();
+            let mut publish = |page: shared_types::ReviewAnalysisPage| {
+                let scope = inventory.scope.clone();
+                let file_count = u32::try_from(inventory.files.len())
+                    .map_err(|_| invalid("review file count exceeds progress range"))?;
+                let published = publish_handle
+                    .block_on(publish_store.publish_review_analysis_stack(scope, page))?;
+                let stack_count = u32::try_from(published.stack_ids.len())
+                    .map_err(|_| invalid("review stack count exceeds progress range"))?;
+                let pending = u32::try_from(published.pending_stack_ids.len())
+                    .map_err(|_| invalid("review pending stack count exceeds progress range"))?;
+                let completed = stack_count
+                    .checked_sub(pending)
+                    .ok_or_else(|| invalid("review pending stack count is invalid"))?;
+                persisted.set(completed);
+                publish_progress
+                    .send(ReviewRepositoryProgress {
+                        phase: ReviewRepositoryPhase::Analyzing,
+                        files_done: Some(file_count),
+                        files_total: Some(file_count),
+                        stacks_done: Some(completed),
+                        stacks_total: Some(stack_count),
+                        stacks_persisted: Some(completed),
+                    })
+                    .map_err(|error| Error::Ipc { detail: error.to_string() })
+            };
+            let (analysis, durations) = analyze_pull_request_with_rules_and_publication(
+                &workdir,
+                &inventory,
+                &table,
+                &table_source,
+                &mut report,
+                &mut begin,
+                &mut publish,
+            )?;
             log_review_analysis_phase_durations(&durations);
-            Ok((analysis, reconciled.inventory, reconciled.proof.digest))
+            let generation = generation
+                .ok_or_else(|| invalid("review analysis publication generation is missing"))?;
+            Ok((analysis.scope, generation))
         })
         .await?;
-    comparison.reconciliation_digest = reconciliation_digest;
-    let file_count = u32::try_from(analysis.files.len())
-        .map_err(|_| IpcError::from(invalid("review file count exceeds progress range")))?;
-    let stack_count = u32::try_from(analysis.stacks.len())
-        .map_err(|_| IpcError::from(invalid("review stack count exceeds progress range")))?;
-    send_analysis_progress(
-        progress,
-        file_count,
-        file_count,
-        Some(stack_count),
-        Some(stack_count),
-        Some(0),
-    )?;
     revalidate_repository(publication.review, target, publication.store, publication.provider)
         .await?;
-    let scope = analysis.scope.clone();
-    let manifest = publication
-        .store
-        .begin_review_analysis_publication(
-            baseline,
-            analysis.clone(),
-            inventory,
-            comparison,
-            current_time().map_err(IpcError::from)?,
-        )
-        .await
-        .map_err(IpcError::from)?;
-    for page in analysis.pages(&manifest.generation) {
-        let page = page.map_err(IpcError::from)?;
-        let published = publication
-            .store
-            .publish_review_analysis_stack(scope.clone(), page)
-            .await
-            .map_err(IpcError::from)?;
-        let persisted = stack_count
-            .checked_sub(u32::try_from(published.pending_stack_ids.len()).map_err(|_| {
-                IpcError::from(invalid("review pending stack count exceeds progress range"))
-            })?)
-            .ok_or_else(|| IpcError::from(invalid("review pending stack count is invalid")))?;
-        send_analysis_progress(
-            progress,
-            file_count,
-            file_count,
-            Some(stack_count),
-            Some(stack_count),
-            Some(persisted),
-        )?;
-    }
     publication
         .store
-        .complete_review_analysis_publication(scope, manifest.generation)
+        .complete_review_analysis_publication(scope.clone(), generation)
         .await
         .map_err(IpcError::from)?;
-    Ok(analysis)
+    Ok(scope)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1090,7 +1116,7 @@ async fn run_review_analysis(
     }
     let baseline =
         store.snapshot_review_publication(selector(&target)).await.map_err(IpcError::from)?;
-    let analysis = publish_captured_review(
+    let scope = publish_captured_review(
         &target,
         baseline,
         connection,
@@ -1103,7 +1129,7 @@ async fn run_review_analysis(
     .await?;
     repository_access(&target)?.analyzed().await?;
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
-    Ok(analysis.scope)
+    Ok(scope)
 }
 
 pub(crate) async fn analyze_pull_request_manifest_impl(

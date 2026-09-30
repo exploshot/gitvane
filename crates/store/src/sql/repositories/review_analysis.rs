@@ -8,8 +8,9 @@ use shared_types::provider::ProviderKind;
 use shared_types::{
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisPage,
     ReviewAnalysisPageValidator, ReviewAnalysisScope, ReviewDensity, ReviewFile, ReviewNodeId,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
-    MAX_REVIEW_ANALYSIS_JSON_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    ReviewStackSummary, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 
 use crate::sql::error::{bounded_value, map_backend_error, sql_err, transaction};
@@ -1035,11 +1036,11 @@ fn save_review_analysis_contents(
     }
     verify_capture(connection, &owned, capture)?;
     let generation = RecordId::generate()?;
-    let mut manifest = analysis.manifest(inventory, generation.as_str())?;
-    if !publish_pages {
-        manifest.pending_stack_ids = manifest.stack_ids.clone();
-        manifest.complete = false;
-    }
+    let manifest = if publish_pages {
+        analysis.manifest(inventory, generation.as_str())?
+    } else {
+        partition_manifest(analysis, inventory, generation.as_str())?
+    };
     let payload = bounded_chunk_bytes(&manifest, "manifest")?;
     let payload_bytes = i32::try_from(payload.len())
         .map_err(|_| invalid("review analysis JSON byte count is unrepresentable"))?;
@@ -1162,6 +1163,65 @@ fn save_review_analysis_contents(
     prune(connection, &owned.pull_request_id, saved_at)
 }
 
+fn partition_manifest(
+    analysis: &ReviewAnalysis,
+    inventory: &ReviewAnalysisInventory,
+    generation: &str,
+) -> Result<ReviewAnalysisManifest> {
+    if analysis.scope != inventory.scope
+        || inventory.completeness != shared_types::ReviewInventoryCompleteness::Complete
+    {
+        return Err(invalid("review analysis partition inventory is invalid"));
+    }
+    let mut ordered_files = inventory.files.iter().collect::<Vec<_>>();
+    ordered_files.sort_by(|left, right| left.path.cmp(&right.path));
+    let file_ids = ordered_files.iter().map(|file| file.id.clone()).collect::<Vec<_>>();
+    let expected = file_ids.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    let actual = analysis
+        .stacks
+        .iter()
+        .flat_map(|stack| stack.file_ids.iter().map(String::as_str))
+        .collect::<Vec<_>>();
+    if expected.len() != file_ids.len()
+        || actual.len() != file_ids.len()
+        || actual.iter().copied().collect::<BTreeSet<_>>() != expected
+    {
+        return Err(invalid("review analysis stacks do not partition the file inventory"));
+    }
+    let stack_ids = analysis.stacks.iter().map(|stack| stack.id.clone()).collect::<Vec<_>>();
+    let stack_summaries = analysis
+        .stacks
+        .iter()
+        .map(|stack| {
+            Ok(ReviewStackSummary {
+                id: stack.id.clone(),
+                title: stack.title.clone(),
+                file_count: u32::try_from(stack.file_ids.len())
+                    .map_err(|_| invalid("review stack file count is unrepresentable"))?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let manifest = ReviewAnalysisManifest {
+        schema_version: analysis.schema_version.clone(),
+        generation: generation.to_owned(),
+        scope: analysis.scope.clone(),
+        intent: analysis.intent.clone(),
+        summary: analysis.summary.clone(),
+        confidence: analysis.confidence,
+        order_rule_version: analysis.order_rule_version,
+        order_rule_digest: analysis.order_rule_digest.clone(),
+        relations_truncated: analysis.relations_truncated,
+        stack_ids: stack_ids.clone(),
+        stack_summaries,
+        file_ids,
+        file_tree_stack_ids: stack_ids.clone(),
+        pending_stack_ids: stack_ids,
+        complete: false,
+    };
+    ReviewAnalysisPageValidator::new(&manifest)?;
+    Ok(manifest)
+}
+
 pub(crate) fn publish_review_analysis(
     connection: &mut SqliteConnection,
     baseline: &ReviewPublicationBaseline,
@@ -1228,6 +1288,15 @@ pub(crate) fn publish_review_analysis_stack(
     }
     let ordinal = usize::try_from(page.ordinal)
         .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+    if let Some(summary) = manifest.stack_summaries.get(ordinal) {
+        if summary.title != page.stack.title
+            || usize::try_from(summary.file_count)
+                .map_err(|_| invalid("review stack file count is unrepresentable"))?
+                != page.files.len()
+        {
+            return Err(invalid("review stack page does not match its manifest summary"));
+        }
+    }
     if manifest.stack_ids.get(ordinal) != Some(&page.stack.id)
         || page.generation != manifest.generation
         || page.file_tree.stack_id != page.stack.id

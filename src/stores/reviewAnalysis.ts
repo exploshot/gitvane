@@ -273,6 +273,14 @@ export function validManifest(value: ReviewAnalysisManifest): boolean {
   if (typeof value !== 'object' || value === null || !Array.isArray(value.stackIds)
     || !Array.isArray(value.fileIds) || !Array.isArray(value.fileTreeStackIds)
     || !Array.isArray(value.pendingStackIds)) return false
+  const summaries = (value as ReviewAnalysisManifest & { stackSummaries?: ReadonlyArray<{ id: string; title: string; fileCount: number }> }).stackSummaries
+  if (summaries !== undefined && (!Array.isArray(summaries)
+    || summaries.length !== 0 && (summaries.length !== value.stackIds.length
+      || summaries.some((summary, index) => summary === null || typeof summary !== 'object'
+        || summary.id !== value.stackIds[index]
+        || typeof summary.title !== 'string' || summary.title.length === 0
+        || !Number.isSafeInteger(summary.fileCount) || summary.fileCount <= 0)
+      || summaries.reduce((count, summary) => count + summary.fileCount, 0) !== value.fileIds.length))) return false
   const stackIds = new Set(value.stackIds)
   return typeof value === 'object' && value !== null && typeof value.generation === 'string'
     && value.generation.length > 0
@@ -304,6 +312,7 @@ export function validPage(manifest: ReviewAnalysisManifest, ordinal: number, pag
     || !Array.isArray(page.files)) return false
   const stackFileIds = new Set(page.stack.fileIds)
   const manifestFileIds = manifestFileOrder(manifest)
+  const summary = (manifest as ReviewAnalysisManifest & { stackSummaries?: ReadonlyArray<{ id: string; title: string; fileCount: number }> }).stackSummaries?.[ordinal]
   return typeof page === 'object' && page !== null && page.generation === manifest.generation
     && page.ordinal === ordinal && page.stack?.id === manifest.stackIds[ordinal]
     && page.fileTree?.stackId === page.stack.id
@@ -311,6 +320,7 @@ export function validPage(manifest: ReviewAnalysisManifest, ordinal: number, pag
     && Array.isArray(page.relations)
     && page.nextOrdinal === (ordinal + 1 < manifest.stackIds.length ? ordinal + 1 : null)
     && page.files.length === page.stack.fileIds.length
+    && (summary === undefined || summary.title === page.stack.title && summary.fileCount === page.files.length)
     && new Set(page.files.map(file => file.id)).size === page.files.length
     && stackFileIds.size === page.stack.fileIds.length
     && page.files.every(file => stackFileIds.has(file.id) && manifestFileIds.has(file.id))

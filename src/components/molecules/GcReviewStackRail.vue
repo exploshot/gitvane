@@ -11,6 +11,8 @@ import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewNodeId, 
 
 interface StackRow {
   stack: ReviewStack | null
+  summary: { id: string; title: string; fileCount: number } | null
+  pending: boolean
   id: string
   index: number
   ordinal: string
@@ -97,9 +99,12 @@ const visibleFiles = computed(() => currentFiles.value.slice(fileWindowStart.val
 const rows = computed<readonly StackRow[]>(() => {
   const filesById = new Map(props.analysis.files.map((file) => [file.id, file]))
   const stacksById = new Map(props.analysis.stacks.map(stack => [stack.id, stack]))
+  const summaries = (props.manifest as ReviewAnalysisManifest & { stackSummaries?: ReadonlyArray<{ id: string; title: string; fileCount: number }> } | null)?.stackSummaries ?? []
   return (props.manifest?.stackIds ?? props.analysis.stacks.map(stack => stack.id)).map((id, index) => {
     const stack = stacksById.get(id)
-    if (stack === undefined) return { stack: null, id, index, ordinal: copy.stackOrdinal(index), priority: 'skim' as ReviewPriority, fileCount: 0,
+    const summary = summaries[index] ?? null
+    const pending = props.manifest?.pendingStackIds.includes(id) ?? false
+    if (stack === undefined) return { stack: null, summary, pending, id, index, ordinal: copy.stackOrdinal(index), priority: 'skim' as ReviewPriority, fileCount: summary?.fileCount ?? 0,
       changedLineCount: null, reviewed: 0, total: 0 }
     let priorityRank = REVIEW_PRIORITY_ORDER.length - 1
     let changedLineCount: number | null = 0
@@ -121,6 +126,8 @@ const rows = computed<readonly StackRow[]>(() => {
     if (priority === undefined) throw new RangeError(String(priorityRank))
     return {
       stack,
+      summary,
+      pending,
       id,
       index,
       ordinal: copy.stackOrdinal(index),
@@ -160,19 +167,19 @@ watch(() => props.selectedStackId, (id) => {
       :data-review-stack="row.id"
       :data-review-priority="row.priority"
       :aria-current="row.id === selectedStackId ? 'true' : undefined"
-      :aria-label="row.stack ? copy.selectStack(row.stack.title) : pageRecoveries[row.index] === 'reanalyze' ? routeCopy.pageUnavailable : pageErrors[row.index] ? routeCopy.pageRetry : pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad"
-      :disabled="row.stack === null && pageRecoveries[row.index] === 'reanalyze'"
-      :title="row.stack ? `${row.stack.title}\n${row.stack.explanation}` : row.id"
+      :aria-label="row.stack ? copy.selectStack(row.stack.title) : row.pending ? routeCopy.pagePreparing : pageRecoveries[row.index] === 'reanalyze' ? routeCopy.pageUnavailable : pageErrors[row.index] ? routeCopy.pageRetry : pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad"
+      :disabled="row.stack === null && (row.pending || pageRecoveries[row.index] === 'reanalyze')"
+      :title="row.stack ? `${row.stack.title}\n${row.stack.explanation}` : row.summary?.title ?? row.id"
       :style="{ height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` }"
       @click="row.stack ? emit('select', row.stack) : emit('requestOrdinal', row.index)"
     >
       <span class="review-stack-bar" aria-hidden="true" />
       <span class="review-stack-copy">
-        <span class="review-stack-title" :title="row.stack?.title ?? row.id">
-          <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.id }}
+        <span class="review-stack-title" :title="row.stack?.title ?? row.summary?.title ?? row.id">
+          <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.summary?.title ?? row.id }}
         </span>
         <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation" :title="row.stack.explanation">{{ row.stack.explanation }}</span>
-        <span v-if="row.stack === null" class="review-stack-counts" role="status" :title="pageErrors[row.index] ?? (pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad)">{{ pageErrors[row.index] ?? (pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad) }}</span>
+        <span v-if="row.stack === null" class="review-stack-counts" role="status" :title="row.pending ? routeCopy.pagePreparing : pageErrors[row.index] ?? (pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad)">{{ row.pending ? copy.pendingStack(row.fileCount) : pageErrors[row.index] ?? (pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad) }}</span>
         <span v-if="row.stack" class="review-stack-meta">
           <GcReviewPriorityBadge :priority="row.priority" />
           <span class="review-stack-counts" :title="copy.stackCounts(row.fileCount, row.changedLineCount)">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>

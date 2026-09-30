@@ -228,6 +228,32 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
+  it('keeps one footer task attached to analysis across a view switch', async () => {
+    const id = openReviewWorkspace()
+    useReviewTabsStore().records[id]!.detail = review()
+    let finish!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const firstView = mountWorkspace()
+    await flushPromises()
+    await firstView.findAll('button').find(button => button.text() === REVIEW_ANALYSIS_COPY.analyze)!.trigger('click')
+    await flushPromises()
+
+    const tasks = useBackgroundTasksStore()
+    const taskId = tasks.tasks.find(task => task.kind === 'review-analysis')?.id
+    expect(taskId).toBeDefined()
+    firstView.unmount()
+
+    const returnedView = mountWorkspace()
+    await flushPromises()
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
+
+    finish({ status: 'error', error: { code: 'transport', message: 'Analysis unavailable' } })
+    await flushPromises()
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.kind === 'review-analysis')).toHaveLength(1)
+    returnedView.unmount()
+  })
+
   it('loads PR B while PR A analysis is pending and ignores A when it finishes', async () => {
     const first = openReviewWorkspace()
     const workspace = useWorkspaceStore()

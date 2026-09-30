@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
@@ -32,6 +32,7 @@ import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { REVIEW_REPOSITORY_PHASE_COPY, REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
+const analysisTasks = new Map<string, { taskId: number; promise: Promise<void> }>()
 const workspace = useWorkspaceStore()
 const providers = useProvidersStore()
 const reviews = useReviewTabsStore()
@@ -45,7 +46,6 @@ const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
 const scopedStackId = ref<string | null>(null)
 const recovering = ref(false)
-const analysisTasks = new Map<string, number>()
 const dependencyPaneOpen = ref(false)
 const dependencyReturnFocus = ref<HTMLElement | null>(null)
 const detailReturnFocus = ref<HTMLElement | null>(null)
@@ -73,21 +73,10 @@ function analysisTaskKey(id: string, headOid: string | null): string {
 }
 const activeAnalysisTaskKey = computed(() => providerTab.value === null ? null
   : analysisTaskKey(providerTab.value.id, record.value?.detail?.request.headOid ?? null))
-watch(activeAnalysisTaskKey, (activeKey) => {
-  for (const [key, taskId] of analysisTasks) {
-    if (key === activeKey) continue
-    backgroundTasks.abandon(taskId)
-    analysisTasks.delete(key)
-  }
-})
 watch(() => [activeAnalysisTaskKey.value, analysis.active.phase] as const, ([key, phase]) => {
   if (key === null || phase === null) return
-  const taskId = analysisTasks.get(key)
-  if (taskId !== undefined) backgroundTasks.describe(taskId, REVIEW_REPOSITORY_PHASE_COPY[phase])
-})
-onBeforeUnmount(() => {
-  for (const taskId of analysisTasks.values()) backgroundTasks.abandon(taskId)
-  analysisTasks.clear()
+  const task = analysisTasks.get(key)
+  if (task !== undefined) backgroundTasks.describe(task.taskId, REVIEW_REPOSITORY_PHASE_COPY[phase])
 })
 const localReview = computed(() => localTab.value === null ? null : localPullRequests.reviews[localTab.value.id] ?? null)
 watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyInsights.clearSelection() })
@@ -128,24 +117,30 @@ function load(): void {
 }
 async function trackAnalysis(id: string, review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void): Promise<void> {
   const key = analysisTaskKey(id, headOid)
-  if (analysisTasks.has(key)) return
+  const existing = analysisTasks.get(key)
+  if (existing !== undefined) {
+    await existing.promise
+    return
+  }
   const taskAccount = accountFor(review.connectionId)
   const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
     identityKey: providerReviewTaskKey(review, taskAccount) })
-  analysisTasks.set(key, taskId)
-  try {
-    await run()
-    if (analysisTasks.get(key) !== taskId || activeAnalysisTaskKey.value !== key) return
-    const message = analysis.active.error
-    if (message !== null) backgroundTasks.fail(taskId, message, {
-      available: () => activeAnalysisTaskKey.value === key,
-      run: retry,
-    })
-    else backgroundTasks.settle(taskId)
-  } finally {
-    if (analysisTasks.get(key) === taskId) analysisTasks.delete(key)
-    if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.abandon(taskId)
-  }
+  const promise = (async () => {
+    try {
+      await run()
+      const message = analysis.active.error
+      if (message !== null) backgroundTasks.fail(taskId, message, {
+        available: () => activeAnalysisTaskKey.value === key,
+        run: retry,
+      })
+      else backgroundTasks.settle(taskId)
+    } finally {
+      if (analysisTasks.get(key)?.taskId === taskId) analysisTasks.delete(key)
+      if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.abandon(taskId)
+    }
+  })()
+  analysisTasks.set(key, { taskId, promise })
+  await promise
 }
 function loadAnalysis(): void {
   const current = providerTab.value

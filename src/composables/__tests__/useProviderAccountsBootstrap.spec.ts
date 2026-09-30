@@ -8,6 +8,7 @@ import {
   resetProviderAccountsBootstrap,
   useProviderAccountsBootstrap,
 } from '@/composables/useProviderAccountsBootstrap'
+import { PROVIDER_COPY } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
@@ -84,6 +85,6 @@ describe('useProviderAccountsBootstrap', () => {
 
     expect(providers.accounts).toEqual([])
     expect(providers.accountsLoading).toBe(false)
-    expect(providers.error).toBe('bridge closed')
+    expect(providers.error).toBe(PROVIDER_COPY.operationFailed)
   })
 })

@@ -44,6 +44,7 @@ const RAIL_WIDTH_CLASS_PREFIX = 'w-gc-'
 const TRAFFIC_LIGHT_BUTTON_SIZE_PX = 14
 const TRAFFIC_LIGHT_BUTTON_PITCH_PX = 20
 const TRAFFIC_LIGHT_BUTTON_COUNT = 3
+const SHIPPED_RAIL_VIEWS = ['home', 'repository', 'pullRequests'] as const
 
 type WindowConfig = { label: string; trafficLightPosition?: { x: number; y: number } }
 type TauriConfig = { app: { windows: WindowConfig[] } }
@@ -126,8 +127,7 @@ describe('GcNavigationRail', () => {
   it('hides unavailable destinations and removes the duplicate rail search', () => {
     const wrapper = mount(GcNavigationRail, { global: { plugins: [createPinia()] } })
 
-    expect(RAIL_DESTINATIONS.length).toBeGreaterThan(0)
-    expect(RAIL_DESTINATIONS.some(destination => destination.view === 'agents')).toBe(false)
+    expect(RAIL_DESTINATIONS.map(({ view }) => view)).toEqual(SHIPPED_RAIL_VIEWS)
     expect(wrapper.text()).not.toContain('Coming soon')
     const icons = wrapper.findAllComponents(GcIcon)
     expect(icons.length).toBeGreaterThan(0)
@@ -161,7 +161,7 @@ describe('GcNavigationRail', () => {
 
   it('labels the empty avatar menu as disconnected', () => {
     const wrapper = mount(GcNavigationRail, { global: { plugins: [createPinia()] } })
-    const avatar = wrapper.get('[role="img"]')
+    const avatar = wrapper.get(`[aria-label="${SHELL_COPY.identityUnavailable}"][role="img"]`)
     const accountMenu = wrapper.get('[data-ui="menu-button.trigger"]')
 
     expect(avatar.attributes('aria-label')).toBe(SHELL_COPY.identityUnavailable)
@@ -202,7 +202,7 @@ describe('GcNavigationRail', () => {
         expect(pullRequests.get('h1').text()).toBe(PROVIDER_COPY.title)
         expect(pullRequests.find('.provider-content').exists()).toBe(true)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
-      } else if (destination.view !== 'agents') {
+      } else {
         expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(destination.view === 'home' ? 0 : 1)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       }

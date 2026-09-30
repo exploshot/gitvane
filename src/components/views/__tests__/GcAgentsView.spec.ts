@@ -5,12 +5,13 @@ import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { SETTINGS_COPY } from '@/constants/settings'
 import { RAIL_DESTINATIONS } from '@/constants/shell'
 
+const SHIPPED_RAIL_VIEWS = ['home', 'repository', 'pullRequests'] as const
+
 enableAutoUnmount(afterEach)
 
 describe('GcAgentsView', () => {
   it('keeps the unavailable agent view out of primary navigation and renders no dispatch control', () => {
-    expect(RAIL_DESTINATIONS.length).toBeGreaterThan(0)
-    expect(RAIL_DESTINATIONS.some(destination => destination.view === 'agents')).toBe(false)
+    expect(RAIL_DESTINATIONS.map(({ view }) => view)).toEqual(SHIPPED_RAIL_VIEWS)
 
     const wrapper = mount(GcAgentsView)
 

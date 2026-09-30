@@ -17,6 +17,7 @@ use store::{
 use crate::sql_support::{
     open_in, provider_account, provider_repository, pull_request, repository, revert_after,
     saved_pr_view, scratch, seeded_id, seeded_oid, stack, stack_node, BASE_TIMESTAMP,
+    PROVIDER_ACCOUNT_LOGIN,
 };
 
 const FIRST_REPOSITORY_SEED: &str = "d4";
@@ -1041,7 +1042,8 @@ fn migrating_an_existing_pr_marks_its_facts_for_refresh() {
         ))
         .execute(&mut connection)
         .expect("undecodable historical view");
-    let old_stacked_id = seeded_id("a5");
+    let old_stacked_id = preset_id(&provider_account().id, PRESET_STACKED_ON_MY_BRANCHES_SLOT)
+        .expect("stacked preset id");
     diesel::insert_into(view_dsl::saved_pr_view)
         .values((
             view_dsl::id.eq(&old_stacked_id),
@@ -1104,6 +1106,212 @@ fn migrating_an_existing_pr_marks_its_facts_for_refresh() {
         .map(|target| target.provider_repository_id)
         .collect();
     assert_eq!(pending_ids, vec![untouched_repository.id]);
+}
+
+#[test]
+fn fact_refresh_migration_converts_reordered_defaults_by_id_and_preserves_custom_stack_views() {
+    const BEFORE_FACT_REFRESH: &str = "00000000000047";
+    const FACT_REFRESH_VERSION: &str = "00000000000048";
+    const CUSTOM_ACCOUNT_SEED: &str = "c4";
+    const CUSTOM_VIEW_SEED: &str = "c5";
+    const CUSTOM_REMOTE_ACCOUNT_ID: &str = "4712";
+    const CUSTOM_LOGIN: &str = "another-user";
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, BEFORE_FACT_REFRESH);
+    seed_provider(&mut connection);
+    let account = provider_account();
+    let legacy = [
+        (
+            PRESET_ASSIGNED_TO_ME_SLOT,
+            PRESET_ASSIGNED_TO_ME_NAME,
+            PrQuery::Assignee(account.remote_account_id.clone()),
+            PrQuery::Assignee(CURRENT_ACCOUNT_IDENTITY.to_string()),
+        ),
+        (
+            PRESET_REVIEW_REQUESTED_SLOT,
+            store::PRESET_REVIEW_REQUESTED_NAME,
+            PrQuery::ReviewRequested(account.remote_account_id.clone()),
+            PrQuery::ReviewRequested(CURRENT_ACCOUNT_IDENTITY.to_string()),
+        ),
+        (
+            PRESET_STACKED_ON_MY_BRANCHES_SLOT,
+            store::PRESET_STACKED_ON_MY_BRANCHES_NAME,
+            PrQuery::IsStacked(true),
+            PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (slot, name, old_predicate, new_predicate) in legacy {
+        let mut view = saved_pr_view(Some(&account.id));
+        view.id = preset_id(&account.id, slot).expect("default id");
+        view.name = name.to_string();
+        view.filter = PrQuery::And(vec![PrQuery::State(PrQueryState::Open), old_predicate]);
+        store::upsert_saved_pr_view(&mut connection, &view).expect("legacy default");
+        expected
+            .push((view.id, PrQuery::And(vec![PrQuery::State(PrQueryState::Open), new_predicate])));
+    }
+    let mut custom_account = provider_account();
+    custom_account.id = seeded_id(CUSTOM_ACCOUNT_SEED);
+    custom_account.remote_account_id = CUSTOM_REMOTE_ACCOUNT_ID.to_string();
+    custom_account.login = Some(CUSTOM_LOGIN.to_string());
+    store::upsert_provider_account(&mut connection, &custom_account).expect("custom account");
+    let mut custom = saved_pr_view(Some(&custom_account.id));
+    custom.id = seeded_id(CUSTOM_VIEW_SEED);
+    custom.name = store::PRESET_STACKED_ON_MY_BRANCHES_NAME.to_string();
+    custom.filter =
+        PrQuery::And(vec![PrQuery::State(PrQueryState::Open), PrQuery::IsStacked(true)]);
+    store::upsert_saved_pr_view(&mut connection, &custom).expect("custom stacked view");
+    let edited_filters = [
+        (
+            PRESET_ASSIGNED_TO_ME_SLOT,
+            PRESET_ASSIGNED_TO_ME_NAME,
+            PrQuery::Assignee(custom_account.remote_account_id.clone()),
+        ),
+        (
+            PRESET_REVIEW_REQUESTED_SLOT,
+            store::PRESET_REVIEW_REQUESTED_NAME,
+            PrQuery::ReviewRequested(custom_account.remote_account_id.clone()),
+        ),
+    ];
+    let mut edited_defaults = Vec::new();
+    for (slot, name, predicate) in edited_filters {
+        let mut edited = saved_pr_view(Some(&custom_account.id));
+        edited.id = preset_id(&custom_account.id, slot).expect("edited default id");
+        edited.name = name.to_string();
+        edited.filter = PrQuery::And(vec![PrQuery::State(PrQueryState::Closed), predicate]);
+        store::upsert_saved_pr_view(&mut connection, &edited).expect("edited default");
+        edited_defaults.push(edited);
+    }
+    let reordered: Vec<_> = expected.iter().rev().map(|(id, _)| id.clone()).collect();
+    store::reorder_saved_pr_views(&mut connection, &account.id, &reordered, BASE_TIMESTAMP)
+        .expect("reordered defaults");
+    let before = store::load_saved_pr_views_for_account(&mut connection, &account.id)
+        .expect("legacy defaults");
+    assert_eq!(before.views.len(), 3);
+    assert!(before.views.iter().all(|view| view.updated_at == BASE_TIMESTAMP));
+    let applied = connection.run_next_migration(store::MIGRATIONS).expect("fact refresh migration");
+    assert_eq!(applied.to_string(), FACT_REFRESH_VERSION);
+    let loaded = store::load_saved_pr_views_for_account(&mut connection, &account.id)
+        .expect("migrated defaults");
+    assert_eq!(loaded.views.len(), expected.len());
+    assert!(loaded.rejected.is_empty());
+    for (id, filter) in expected {
+        let view = loaded.views.iter().find(|view| view.id == id).expect("default view");
+        assert_eq!(view.filter, filter);
+        assert_eq!(view.updated_at, BASE_TIMESTAMP);
+    }
+    let unchanged = store::find_saved_pr_view(&mut connection, &custom.id)
+        .expect("custom view lookup")
+        .expect("custom view exists");
+    assert_eq!(unchanged.filter, custom.filter);
+    for edited in edited_defaults {
+        let unchanged = store::find_saved_pr_view(&mut connection, &edited.id)
+            .expect("edited default lookup")
+            .expect("edited default exists");
+        assert_eq!(unchanged.filter, edited.filter);
+    }
+}
+
+#[test]
+fn repair_migration_converts_a_previously_missed_reordered_stack_default() {
+    const BEFORE_REPAIR: &str = "00000000000047";
+    const REPAIR_VERSION: &str = "00000000000048";
+    const CUSTOM_ACCOUNT_SEED: &str = "c4";
+    const CUSTOM_VIEW_SEED: &str = "c5";
+    const CUSTOM_REMOTE_ACCOUNT_ID: &str = "4712";
+    const MY_BRANCH: &str = "mine";
+    const OTHER_BRANCH: &str = "theirs";
+    const OTHER_LOGIN: &str = "another-user";
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, BEFORE_REPAIR);
+    seed_provider(&mut connection);
+    let account = provider_account();
+    let mut default = saved_pr_view(Some(&account.id));
+    default.id =
+        preset_id(&account.id, PRESET_STACKED_ON_MY_BRANCHES_SLOT).expect("stacked default id");
+    default.name = store::PRESET_STACKED_ON_MY_BRANCHES_NAME.to_string();
+    default.filter =
+        PrQuery::And(vec![PrQuery::State(PrQueryState::Open), PrQuery::IsStacked(true)]);
+    store::upsert_saved_pr_view(&mut connection, &default).expect("missed default");
+    let mut custom_account = provider_account();
+    custom_account.id = seeded_id(CUSTOM_ACCOUNT_SEED);
+    custom_account.remote_account_id = CUSTOM_REMOTE_ACCOUNT_ID.to_string();
+    store::upsert_provider_account(&mut connection, &custom_account).expect("custom account");
+    let mut custom = saved_pr_view(Some(&custom_account.id));
+    custom.id = seeded_id(CUSTOM_VIEW_SEED);
+    custom.name = default.name.clone();
+    custom.filter = default.filter.clone();
+    store::upsert_saved_pr_view(&mut connection, &custom).expect("custom stacked view");
+    store::reorder_saved_pr_views(
+        &mut connection,
+        &account.id,
+        &[default.id.clone()],
+        BASE_TIMESTAMP,
+    )
+    .expect("reordered default");
+    let before = store::find_saved_pr_view(&mut connection, &default.id)
+        .expect("default lookup")
+        .expect("default exists");
+    assert_eq!(before.updated_at, BASE_TIMESTAMP);
+    assert_eq!(before.filter, default.filter);
+    let repo = provider_repository();
+    let mut my_parent = pull_request_for(
+        "d3",
+        3,
+        Some(PROVIDER_ACCOUNT_LOGIN),
+        None,
+        PullRequestState::Open,
+        &repo.id,
+    );
+    my_parent.facts.head_ref_name = Some(MY_BRANCH.to_string());
+    let mut other_parent =
+        pull_request_for("d4", 4, Some(OTHER_LOGIN), None, PullRequestState::Open, &repo.id);
+    other_parent.facts.head_ref_name = Some(OTHER_BRANCH.to_string());
+    let mut on_mine =
+        pull_request_for("d5", 5, Some(OTHER_LOGIN), None, PullRequestState::Open, &repo.id);
+    on_mine.facts.base_ref_name = Some(MY_BRANCH.to_string());
+    on_mine.facts.is_stacked = Some(true);
+    let mut on_theirs = pull_request_for(
+        "d6",
+        6,
+        Some(PROVIDER_ACCOUNT_LOGIN),
+        None,
+        PullRequestState::Open,
+        &repo.id,
+    );
+    on_theirs.facts.base_ref_name = Some(OTHER_BRANCH.to_string());
+    on_theirs.facts.is_stacked = Some(true);
+    for record in [&my_parent, &other_parent, &on_mine, &on_theirs] {
+        write(&mut connection, record);
+    }
+    let population = store::list_pull_requests(&mut connection, &repo.id)
+        .expect("pull request population")
+        .len();
+    assert!(population >= 4);
+    let applied = connection.run_next_migration(store::MIGRATIONS).expect("repair migration");
+    assert_eq!(applied.to_string(), REPAIR_VERSION);
+    let repaired = store::find_saved_pr_view(&mut connection, &default.id)
+        .expect("repaired default lookup")
+        .expect("repaired default exists");
+    assert_eq!(
+        repaired.filter,
+        PrQuery::And(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
+        ])
+    );
+    assert_eq!(repaired.updated_at, BASE_TIMESTAMP);
+    let unchanged = store::find_saved_pr_view(&mut connection, &custom.id)
+        .expect("custom view lookup")
+        .expect("custom view exists");
+    assert_eq!(unchanged.filter, custom.filter);
+    let matched =
+        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &default.id)
+            .expect("repaired view results");
+    assert_eq!(matched.pull_requests.len(), 1);
+    assert_eq!(matched.pull_requests[0].id, on_mine.id);
 }
 
 #[test]

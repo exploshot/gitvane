@@ -236,7 +236,8 @@ fn read_view_state_row(
     key: &str,
 ) -> Result<Option<Vec<u8>>, Error> {
     diesel::sql_query(format!(
-        "SELECT payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} WHERE record_key = ?1"
+        "SELECT substr(CAST(payload AS BLOB), 1, {}) AS payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} WHERE record_key = ?1",
+        durable_records::OVER_BUDGET_READ_BYTES
     ))
     .bind::<Text, _>(key)
     .get_result::<ViewStatePayload>(connection)
@@ -255,7 +256,8 @@ fn read_view_state_rows(
     connection: &mut diesel::sqlite::SqliteConnection,
 ) -> Result<Vec<ViewStateRecord>, Error> {
     diesel::sql_query(format!(
-        "SELECT record_key, payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
+        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {}) AS payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}",
+        durable_records::OVER_BUDGET_READ_BYTES
     ))
     .load(connection)
     .map_err(sql_err(READ_ROWS_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
@@ -550,23 +552,31 @@ fn recover_oversized_view_state(
         }
     }
     let mut shed = Vec::new();
-    let mut individually_oversized_selection = Vec::new();
-    selection.retain(|candidate| {
-        if candidate.savings > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES - JSON_NULL_BYTES {
-            individually_oversized_selection
-                .push(RecoverableCandidate { field: candidate.field, savings: candidate.savings });
-            false
-        } else {
-            true
+    regular.sort_unstable_by(|left, right| right.savings.cmp(&left.savings));
+    selection.sort_unstable_by(|left, right| right.savings.cmp(&left.savings));
+    let mut floor = state.clone();
+    floor.search.clear();
+    floor.explorer_query.clear();
+    floor.graph_seed_filter = None;
+    floor.graph_reveal = None;
+    if let Some(inspection) = floor.inspection.as_mut() {
+        inspection.path.clear();
+        inspection.comparison = WorktreeInspectionComparison::IndexToHead;
+    }
+    floor.pinned_ref = None;
+    floor.working_comparison = WorktreeInspectionComparison::IndexToHead;
+    while VIEW_STATE_FRAMING_BYTES + encoded_len(&(key, &floor))?
+        > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES
+    {
+        if selection.is_empty() {
+            return Err(recovery("worktree identity, layout, and scroll alone exceed the budget"));
         }
-    });
-    for candidate in individually_oversized_selection {
+        let candidate = selection.remove(0);
         let name = clear_selection_field(state, candidate.field, key)?;
+        clear_selection_field(&mut floor, candidate.field, key)?;
         remaining -= candidate.savings;
         shed.push(name);
     }
-    regular.sort_unstable_by(|left, right| right.savings.cmp(&left.savings));
-    selection.sort_unstable_by(|left, right| right.savings.cmp(&left.savings));
     for candidate in regular {
         if remaining <= WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {
             break;

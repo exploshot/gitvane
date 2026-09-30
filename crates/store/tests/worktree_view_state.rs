@@ -13,6 +13,8 @@ const PINNED_REF_FIELD: &str = "pinnedRef";
 const HISTORICAL_SEARCH_BYTES: usize = store::DURABLE_RECORD_BUDGET_BYTES + 1;
 const OVERSIZED_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES + 1;
 const OVERSIZED_SELECTION_BYTES: usize = 70 * 1024;
+const NEAR_BUDGET_SELECTION_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES - 16;
+const MASSIVE_HISTORICAL_SEARCH_BYTES: usize = store::DURABLE_RECORD_BUDGET_BYTES * 32;
 const LARGER_RECOVERY_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES * 3 / 4;
 const SMALLER_RECOVERY_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES / 2;
 const LARGE_REF_FILTER_COUNT: usize = 15_000;
@@ -332,18 +334,13 @@ fn historical_record_above_durable_budget_recovers_on_get_and_load() {
     let sql = sql_store(root.path());
 
     let recovered = store::get_worktree_view_state(&sql, &first).unwrap();
-    assert!(recovered.recovery.is_some());
-    let first_state = recovered.state.unwrap();
-    assert_eq!(first_state.search, "");
-    assert_eq!(first_state.layout.explorer_width, view_state(&first).layout.explorer_width);
+    assert!(matches!(recovered.recovery, Some(shared_errors::Error::ViewStateRecovery { .. })));
+    assert!(recovered.state.is_none());
     let loaded = store::load_worktree_view_states(&sql).unwrap();
-    assert_eq!(loaded.states.len(), 2);
+    assert!(loaded.states.is_empty());
     assert_eq!(loaded.recoveries.len(), 1);
-    assert!(loaded.states.iter().all(|state| state.search.is_empty()));
-    assert_eq!(
-        store::get_worktree_view_state(&sql, &second).unwrap().state.unwrap().selected_sha,
-        view_state(&second).selected_sha
-    );
+    assert!(matches!(&loaded.recoveries[0], shared_errors::Error::ViewStateRecovery { .. }));
+    assert!(store::get_worktree_view_state(&sql, &second).unwrap().state.is_none());
     let mut replacement = view_state(&first);
     replacement.search = "new search".into();
     store::put_worktree_view_state(&sql, &replacement).unwrap();
@@ -353,6 +350,42 @@ fn historical_record_above_durable_budget_recovers_on_get_and_load() {
         store::get_worktree_view_state(&reopened, &first).unwrap().state.unwrap().search,
         replacement.search
     );
+}
+
+#[test]
+fn massive_historical_payload_is_removed_before_a_later_save() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    let peer = root.path().join("peer");
+    std::fs::create_dir(&worktree).unwrap();
+    std::fs::create_dir(&peer).unwrap();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut oversized = view_state(&worktree);
+    oversized.search = "x".repeat(MASSIVE_HISTORICAL_SEARCH_BYTES);
+    let payload = framed(&key, &oversized);
+    assert!(payload.len() > store::DURABLE_RECORD_BUDGET_BYTES);
+    insert_historical_oversized(root.path(), &key, &payload);
+    let sql = sql_store(root.path());
+
+    let peer_state = view_state(&peer);
+    store::put_worktree_view_state(&sql, &peer_state).unwrap();
+    let read = store::get_worktree_view_state(&sql, &worktree).unwrap();
+    assert!(read.state.is_none());
+    assert!(matches!(read.recovery, Some(shared_errors::Error::ViewStateRecovery { .. })));
+
+    let replacement = view_state(&worktree);
+    store::put_worktree_view_state(&sql, &replacement).unwrap();
+    drop(sql);
+    let reloaded = store::get_worktree_view_state(&sql_store(root.path()), &worktree).unwrap();
+    assert!(reloaded.recovery.is_none());
+    assert_eq!(
+        serde_json::to_value(reloaded.state.unwrap()).unwrap(),
+        serde_json::to_value(replacement).unwrap()
+    );
+    assert!(store::get_worktree_view_state(&sql_store(root.path()), &peer)
+        .unwrap()
+        .state
+        .is_some());
 }
 
 #[test]
@@ -610,6 +643,45 @@ fn oversized_selected_sha_does_not_shed_valid_view_state_fields() {
     assert_eq!(state.search, oversized.search);
     assert_eq!(state.graph_seed_filter, oversized.graph_seed_filter);
     assert_eq!(state.inspection.as_ref().unwrap().path, oversized.inspection.unwrap().path);
+}
+
+#[test]
+fn near_budget_selected_sha_does_not_shed_valid_view_state_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut oversized = view_state(&worktree);
+    oversized.selected_sha = Some("x".repeat(NEAR_BUDGET_SELECTION_BYTES));
+    oversized.graph_seed_filter = Some(shared_types::GraphSeedFilter {
+        hidden_refs: vec!["refs/heads/topic".into()],
+        solo_ref: Some("refs/heads/main".into()),
+    });
+    let payload = framed(&key, &oversized);
+    assert!(payload.len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    assert!(payload.len() < store::DURABLE_RECORD_BUDGET_BYTES);
+    insert_raw(root.path(), &key, &payload);
+
+    let recovered = store::get_worktree_view_state(&sql_store(root.path()), &worktree).unwrap();
+    assert!(matches!(
+        recovered.recovery,
+        Some(shared_errors::Error::ViewStateRecovery { detail, .. }) if detail.contains("selected_sha")
+            && !detail.contains("search")
+            && !detail.contains("graph_seed_filter")
+    ));
+    let state = recovered.state.unwrap();
+    assert!(state.selected_sha.is_none());
+    assert_eq!(state.search, oversized.search);
+    assert_eq!(state.explorer_query, oversized.explorer_query);
+    assert_eq!(state.graph_seed_filter, oversized.graph_seed_filter);
+    assert_eq!(state.graph_reveal, oversized.graph_reveal);
+    assert_eq!(
+        serde_json::to_value(state.inspection).unwrap(),
+        serde_json::to_value(oversized.inspection).unwrap()
+    );
+    assert_eq!(state.pinned_ref, oversized.pinned_ref);
+    assert_eq!(state.working_path, oversized.working_path);
+    assert_eq!(state.working_row_key, oversized.working_row_key);
 }
 
 #[test]

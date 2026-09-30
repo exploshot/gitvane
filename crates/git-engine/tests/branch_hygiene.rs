@@ -353,7 +353,7 @@ fn cleanup_removes_patch_equivalent_landed_branch() {
     set_branch(&scratch.repo, WIP_BRANCH, branch_tip);
     check_out(&scratch, BASE_BRANCH);
     let report = classify(&scratch);
-    assert!(report.entries.len() >= 1);
+    assert!(!report.entries.is_empty());
     let classified = entry(&report, WIP_BRANCH);
     assert!(matches!(
         &classified.verdict,
@@ -1069,7 +1069,7 @@ fn cleanup_rejects_a_branch_advanced_after_classification() {
     set_branch(&scratch.repo, LANDED_BRANCH, landed);
     check_out(&scratch, BASE_BRANCH);
     let report = classify(&scratch);
-    assert!(report.entries.len() >= 1);
+    assert!(!report.entries.is_empty());
     let classified = entry(&report, LANDED_BRANCH);
     let advanced =
         commit_with_files(&scratch.repo, landed, RIVAL_MESSAGE, &[(UNIQUE_FILE, UNIQUE_CONTENT)]);
@@ -1128,7 +1128,7 @@ fn reachable_landed_branch_reports_commits_since_its_merge_fork() {
     set_branch(&scratch.repo, LANDED_BRANCH, branch_tip);
     check_out(&scratch, BASE_BRANCH);
     let report = classify(&scratch);
-    assert!(report.entries.len() >= 1);
+    assert!(!report.entries.is_empty());
     let branch = entry(&report, LANDED_BRANCH);
     assert!(matches!(branch.verdict, BranchHygieneVerdict::Landed { .. }));
     assert_eq!(branch.commits_since_fork, Some(1));

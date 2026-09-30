@@ -725,7 +725,7 @@ fn every_provider_refusal_carries_its_own_rejection_and_ipc_payload() {
 #[tokio::test]
 async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_rows() {
     let directory = tempfile::tempdir().unwrap();
-    let store = store::open_app_sql_store(&directory.path().join("app")).unwrap();
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
     let target = target();
     let selector = selector(&target);
     store.upsert_provider_account(target.account.clone()).await.unwrap();
@@ -1356,6 +1356,7 @@ fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
         }],
         authored_count: 1,
         review_requested_count: 0,
+        all_count: 1,
         truncated: false,
         states: Vec::new(),
     };
@@ -2481,7 +2482,7 @@ async fn publish_card_fixture_with_stacks(
         .await
         .unwrap();
     let reconciled = reconcile_review_capture(fixture.worktree.to_str().unwrap(), capture).unwrap();
-    let (mut analysis, _) = analyze_pull_request_with_rules_and_phase_durations(
+    let (mut analysis, _) = review_analysis::analyze_pull_request_with_rules_and_phase_durations(
         fixture.worktree.to_str().unwrap(),
         &reconciled.inventory,
         &ReviewOrderRuleTable::default(),

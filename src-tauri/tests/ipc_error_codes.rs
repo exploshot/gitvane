@@ -18,6 +18,7 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
             IpcErrorCode::ReviewPrecomputeFailed,
         ),
         (Error::RepositoryLeaseHandoffRefused, IpcErrorCode::RepositoryLeaseHandoffRefused),
+        (Error::CliOutputClosed, IpcErrorCode::CliOutputClosed),
         (Error::RebasePlanEmpty, IpcErrorCode::RebasePlanEmpty),
         (
             Error::RebasePlanCommitOutsideRange { oid: "outside".into() },

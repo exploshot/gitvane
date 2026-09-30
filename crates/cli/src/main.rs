@@ -53,7 +53,7 @@ async fn run() -> Result<ExitCode, Error> {
                 if json {
                     write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
                 } else {
-                    write_error(std::io::stderr().lock(), &views::error(&failure.message()))?;
+                    write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
                 }
                 Ok(ExitCode::from(failure.exit_code()))
             }
@@ -70,7 +70,7 @@ async fn run() -> Result<ExitCode, Error> {
                 write_error(std::io::stderr().lock(), stderr)?;
             }
             if let Some(warning) = output.warning() {
-                write_error(std::io::stderr().lock(), &format!("{WARNING_PREFIX}{warning}\n"))?;
+                write_error(std::io::stderr().lock(), format!("{WARNING_PREFIX}{warning}\n"))?;
             }
             Ok(ExitCode::from(output.exit_code()))
         }
@@ -83,10 +83,10 @@ async fn run() -> Result<ExitCode, Error> {
                     write_output(std::io::stdout().lock(), stdout)?;
                     write_error(std::io::stderr().lock(), stderr)?;
                 } else {
-                    write_error(std::io::stderr().lock(), &views::error(&failure.message()))?;
+                    write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
                 }
                 if let Some(warning) = failure.warning() {
-                    write_error(std::io::stderr().lock(), &format!("{WARNING_PREFIX}{warning}\n"))?;
+                    write_error(std::io::stderr().lock(), format!("{WARNING_PREFIX}{warning}\n"))?;
                 }
             }
             Ok(ExitCode::from(failure.exit_code()))
@@ -96,14 +96,14 @@ async fn run() -> Result<ExitCode, Error> {
 
 fn usage(arguments: &[std::ffi::OsString], error: &clap::Error) -> Result<ExitCode, Error> {
     if matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
-        write_output(std::io::stdout().lock(), &error.to_string())?;
+        write_output(std::io::stdout().lock(), error.to_string())?;
         return Ok(ExitCode::SUCCESS);
     }
     if arguments.iter().any(|argument| argument == JSON_FLAG) {
         let failure = Failure::from_clap(error)?;
         write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
     } else {
-        write_error(std::io::stderr().lock(), &error.to_string())?;
+        write_error(std::io::stderr().lock(), error.to_string())?;
     }
     Ok(ExitCode::from(EXIT_INVALID_INPUT))
 }

@@ -5,6 +5,8 @@ use common::{
 };
 use serde_json::Value;
 #[cfg(unix)]
+use std::os::fd::OwnedFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -116,7 +118,7 @@ fn take_broken_stdout_pipe_exits_quietly_in_text_and_json_modes() {
             .args(mode)
             .args(["lease", "take", "--owner", "marc", "--task", "ngg-975"])
             .stdin(Stdio::null())
-            .stdout(Stdio::from(writer))
+            .stdout(Stdio::from(OwnedFd::from(writer)))
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -143,7 +145,7 @@ fn take_broken_stdout_pipe_releases_lease_in_text_and_json_modes() {
             .args(mode)
             .args(["lease", "take", "--owner", "marc", "--task", "ngg-975"])
             .stdin(Stdio::null())
-            .stdout(Stdio::from(writer))
+            .stdout(Stdio::from(OwnedFd::from(writer)))
             .output()
             .unwrap();
 

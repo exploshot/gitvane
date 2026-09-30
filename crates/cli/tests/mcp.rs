@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
+use std::os::fd::OwnedFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -77,7 +79,7 @@ fn mcp_broken_stdout_pipe_exits_quietly() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
         .arg("mcp")
         .stdin(Stdio::piped())
-        .stdout(Stdio::from(writer))
+        .stdout(Stdio::from(OwnedFd::from(writer)))
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();

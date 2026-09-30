@@ -42,3 +42,11 @@ class LanePopulationTests(unittest.TestCase):
                     module.assert_discovered(
                         'workspace-runtime', 'workspace_runtime_integration', 1,
                     )
+
+    def test_renamed_push_test_is_approved_by_the_inventory_digest(self):
+        name = 'help::push_help_describes_source_and_destination'
+        listing = f'{name}: test\n\n1 test, 0 benchmarks\n'
+        digest = hashlib.sha256(name.rsplit('::', 1)[-1].encode()).hexdigest()
+        with mock.patch.object(module, 'cargo', return_value=listing):
+            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'gitvane-cli': digest}):
+                module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)

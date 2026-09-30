@@ -10,6 +10,7 @@ import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 const TRIGGER = '[data-ui="background-tasks.trigger"]'
 const PANEL = '[data-ui="background-tasks.panel"]'
 const ANNOUNCEMENT = '[data-ui="background-tasks.announcement"]'
+const TIMER_BOUNDARY_MS = 1
 
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.useFakeTimers() })
@@ -216,14 +217,17 @@ describe('GcBackgroundTasks', () => {
     const { tasks, wrapper } = setup()
     const refresh = tasks.begin({ kind: 'refresh', repoPath: '/repo' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
-    await vi.waitFor(() => { expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null)) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
     tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     tasks.settle(refresh)
     await nextTick()
     expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
-    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_ANNOUNCE_MS)
-    await vi.waitFor(() => { expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('fetch', 'origin')) })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_ANNOUNCE_MS - BACKGROUND_TASK_REVEAL_MS - TIMER_BOUNDARY_MS)
+    expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
+    await vi.advanceTimersByTimeAsync(TIMER_BOUNDARY_MS)
+    expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('fetch', 'origin'))
   })
 
   it('disables Retry for a failure that cannot be retried from the current repository', async () => {

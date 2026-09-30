@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { repositoryTabLabel } from '@/composables/useRepositoryPath'
-import { EXPLORER_EXPANSION_MAX_KEYS, EXPLORER_EXPANSION_MAX_KEY_BYTES } from '@/constants/explorer'
+import { EXPLORER_EXPANSION_MAX_KEYS, EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES } from '@/constants/explorer'
 import { WORKSPACE_TAB_COPY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -69,8 +69,10 @@ describe('useWorkspaceStore', () => {
     expect(store.setExplorerExpansion(second, 'x'.repeat(EXPLORER_EXPANSION_MAX_KEY_BYTES + 1), true)).toBe(false)
     const bounded = Object.fromEntries(Array.from({ length: EXPLORER_EXPANSION_MAX_KEYS }, (_, index) => [`ref:${index}`, true]))
     expect(store.restoreExplorerExpansions(second, bounded)).toBe(true)
-    expect(Object.keys(store.explorerExpansionFor(second))).toHaveLength(EXPLORER_EXPANSION_MAX_KEYS)
-    expect(store.setExplorerExpansion(second, 'ref:overflow', true)).toBe(false)
+    expect(Object.keys(store.explorerExpansionFor(second)).length).toBeLessThanOrEqual(EXPLORER_EXPANSION_MAX_KEYS)
+    expect(new TextEncoder().encode(JSON.stringify(store.explorerExpansionFor(second))).length)
+      .toBeLessThanOrEqual(EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES)
+    expect(store.setExplorerExpansion(second, 'ref:overflow', true)).toBe(true)
   })
 
   it('opens one tab per repository path and activates an existing tab instead of duplicating it', () => {

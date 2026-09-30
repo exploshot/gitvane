@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/composables/graphSeedFilter'
-import { isExplorerExpansionMap, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
+import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
@@ -46,8 +46,10 @@ export function isWorktreeViewState(value: unknown): value is WorktreeViewState 
     && (inspection === null || object(inspection) && typeof inspection.path === 'string' && comparison(inspection.comparison) && stringOrNull(inspection.selectedPath))
 }
 export function normalizeWorktreeViewState(value: unknown): NormalizedWorktreeViewState | null {
-  if (!isWorktreeViewState(value)) return null
-  return { ...value, explorerSections: normalizeExplorerExpansions(value.explorerSections), graphScrollTop: value.graphScrollTop ?? 0, diffScrollTop: value.diffScrollTop ?? 0, diffScrollLeft: value.diffScrollLeft ?? 0 }
+  if (!object(value) || value.explorerSections !== undefined && !isExplorerExpansionMapShape(value.explorerSections)) return null
+  const normalized = { ...value, explorerSections: normalizeExplorerExpansions(value.explorerSections) }
+  if (!isWorktreeViewState(normalized)) return null
+  return { ...normalized, graphScrollTop: normalized.graphScrollTop ?? 0, diffScrollTop: normalized.diffScrollTop ?? 0, diffScrollLeft: normalized.diffScrollLeft ?? 0 }
 }
 function clone(state: WorktreeViewState): WorktreeViewState { return JSON.parse(JSON.stringify(state)) as WorktreeViewState }
 

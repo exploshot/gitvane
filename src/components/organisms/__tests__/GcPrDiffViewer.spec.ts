@@ -202,7 +202,7 @@ describe('GcPrDiffViewer', () => {
     }
   })
 
-  it('handles hunk shortcuts from both toolbar buttons', async () => {
+  it('matches macOS Option bracket hunk shortcuts by physical key code', async () => {
     const wrapper = mount(GcPrDiffViewer, {
       attachTo: document.body,
       props: { files, selectedPath: 'src/b.ts' },
@@ -211,9 +211,9 @@ describe('GcPrDiffViewer', () => {
     const next = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.nextHunk}"]`)
     const summaries = wrapper.findAll('.diff-hunk-summary')
 
-    await next.trigger('keydown', { key: ']', altKey: true })
+    await next.trigger('keydown', { key: '‘', code: 'BracketRight', altKey: true })
     expect(document.activeElement).toBe(summaries[1]?.element)
-    await previous.trigger('keydown', { key: '[', altKey: true })
+    await previous.trigger('keydown', { key: '“', code: 'BracketLeft', altKey: true })
     expect(document.activeElement).toBe(summaries[0]?.element)
     wrapper.unmount()
   })

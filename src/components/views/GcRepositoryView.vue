@@ -880,9 +880,6 @@ const viewPersistence = useWorktreeViewPersistence({
   ready: computed(() => repository.loadState === 'ready' && ['ready', 'error'].includes(repository.worktreeLoadState)),
   capture: captureView,
   restore: restoreView,
-  restoreExplorerSections: sections => {
-    if (workspace.activeTabId !== null) workspace.restoreExplorerExpansions(workspace.activeTabId, sections)
-  },
 })
 const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
 watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,

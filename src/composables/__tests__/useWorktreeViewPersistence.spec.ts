@@ -2,6 +2,7 @@ import { effectScope, nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
+import { clearGraphPins, toggleGraphPin } from '@/composables/graphPin'
 import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES } from '@/constants/explorer'
 import { VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
@@ -24,13 +25,12 @@ function setup(initiallyReady = true) {
   const state = ref(fixture())
   const restore = vi.fn(async (saved: WorktreeViewState): Promise<string | null> => { state.value = saved; return null })
   const scope = effectScope(); scopes.push(scope)
-  const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore,
-    restoreExplorerSections: sections => { state.value.explorerSections = sections } }))!
+  const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
   return { key, path, ready, state, restore, persistence, scope }
 }
 async function settle() { await Promise.resolve(); await Promise.resolve(); await nextTick(); await Promise.resolve() }
 beforeEach(() => {
-  clearGraphSeedFilters(); vi.useFakeTimers(); vi.resetAllMocks()
+  clearGraphSeedFilters(); clearGraphPins(); vi.useFakeTimers(); vi.resetAllMocks()
   getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
   saveWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
 })
@@ -205,15 +205,67 @@ describe('worktree view persistence', () => {
     expect(restore).not.toHaveBeenCalled()
     expect(state.value.worktreePath).toBe('/other')
   })
-  it('lets deliberate input cancel a delayed restore without losing the new input', async () => {
+  it('merges deliberate input with a delayed restore and saves it', async () => {
     let resolve!: (value: unknown) => void
     getWorktreeViewState.mockImplementation(() => new Promise(done => { resolve = done }))
     const { state, restore, persistence } = setup(); await settle()
     persistence.interact(); state.value.search = 'my query'
     resolve({ status: 'ok', data: { state: { ...fixture(), search: 'old query' }, recovery: null } })
     await settle(); await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
-    expect(restore).not.toHaveBeenCalled()
+    expect(restore).toHaveBeenCalledWith(expect.objectContaining({ search: 'my query' }), expect.any(Function))
     expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ search: 'my query' }))
+  })
+  const pendingEditCases: { name: string; edit: (state: WorktreeViewState) => void; read: (state: WorktreeViewState) => unknown; expected: unknown }[] = [
+    { name: 'surface', edit: state => { state.surface = 'changes' }, read: state => state.surface, expected: 'changes' },
+    { name: 'search', edit: state => { state.search = 'new query' }, read: state => state.search, expected: 'new query' },
+    { name: 'search reverted before read', edit: state => { state.search = 'temporary'; state.search = '' }, read: state => state.search, expected: '' },
+    { name: 'explorer query', edit: state => { state.explorerQuery = 'new ref' }, read: state => state.explorerQuery, expected: 'new ref' },
+    { name: 'graph reveal', edit: state => { state.graphReveal = { kind: 'commit', sha: 'abc' } }, read: state => state.graphReveal, expected: { kind: 'commit', sha: 'abc' } },
+    { name: 'selected commit', edit: state => { state.selectedSha = 'abc' }, read: state => state.selectedSha, expected: 'abc' },
+    { name: 'working path', edit: state => { state.workingPath = 'src/file.ts' }, read: state => state.workingPath, expected: 'src/file.ts' },
+    { name: 'working row', edit: state => { state.workingRowKey = 'row-1' }, read: state => state.workingRowKey, expected: 'row-1' },
+    { name: 'comparison', edit: state => { state.workingComparison = 'indexToHead' }, read: state => state.workingComparison, expected: 'indexToHead' },
+    { name: 'inspection', edit: state => { state.inspection = { path: '/linked', comparison: 'workdirToIndex', selectedPath: null } }, read: state => state.inspection, expected: { path: '/linked', comparison: 'workdirToIndex', selectedPath: null } },
+    { name: 'graph scroll', edit: state => { state.graphScrollTop = 812 }, read: state => state.graphScrollTop, expected: 812 },
+    { name: 'diff scroll top', edit: state => { state.diffScrollTop = 813 }, read: state => state.diffScrollTop, expected: 813 },
+    { name: 'diff scroll left', edit: state => { state.diffScrollLeft = 814 }, read: state => state.diffScrollLeft, expected: 814 },
+    { name: 'explorer sections', edit: state => { state.explorerSections = { 'section:stashes': false } }, read: state => state.explorerSections, expected: { 'section:tags': false, 'section:stashes': false } },
+    { name: 'explorer width', edit: state => { state.layout.explorerWidth = 311 }, read: state => state.layout.explorerWidth, expected: 311 },
+    { name: 'inspector width', edit: state => { state.layout.inspectorWidth = 411 }, read: state => state.layout.inspectorWidth, expected: 411 },
+    { name: 'diff height', edit: state => { state.layout.diffHeight = 412 }, read: state => state.layout.diffHeight, expected: 412 },
+    { name: 'explorer collapsed', edit: state => { state.layout.explorerCollapsed = true }, read: state => state.layout.explorerCollapsed, expected: true },
+    { name: 'inspector collapsed', edit: state => { state.layout.inspectorCollapsed = true }, read: state => state.layout.inspectorCollapsed, expected: true },
+    { name: 'diff closed', edit: state => { state.layout.diffClosed = true }, read: state => state.layout.diffClosed, expected: true },
+    { name: 'pinned ref', edit: () => { toggleGraphPin('/repo', 'refs/heads/topic') }, read: state => state.pinnedRef, expected: 'refs/heads/topic' },
+    { name: 'graph filter', edit: () => { toggleHiddenGraphRef('/repo', 'refs/heads/topic') }, read: state => state.graphSeedFilter, expected: { hiddenRefs: ['refs/heads/topic'], soloRef: null } },
+  ]
+  it.each(pendingEditCases)('saves a pending $name edit over the loaded view and restores it after restart', async ({ name, edit, read, expected }) => {
+    const disk = new Map<string, WorktreeViewState>()
+    const saved: WorktreeViewState = { ...fixture(), search: 'disk query', explorerQuery: 'disk filter',
+      explorerSections: { 'section:tags': false }, layout: { ...fixture().layout, explorerWidth: 280, inspectorWidth: 420 } }
+    let resolve!: (value: unknown) => void
+    getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+      .mockImplementation(async (path: string) => ({ status: 'ok', data: { state: disk.get(path) ?? null, recovery: null } }))
+    saveWorktreeViewState.mockImplementation(async (state: WorktreeViewState) => {
+      disk.set(state.worktreePath, structuredClone(state))
+      return { status: 'ok', data: null }
+    })
+    const first = setup(); await settle()
+    first.persistence.interact()
+    edit(first.state.value)
+    resolve({ status: 'ok', data: { state: saved, recovery: null } })
+    await settle()
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    const written = disk.get('/repo')
+    expect(written).toBeDefined()
+    expect(read(written!)).toEqual(expected)
+    expect(written?.explorerQuery).toBe(name === 'explorer query' ? 'new ref' : 'disk filter')
+    expect(written?.explorerSections['section:tags']).toBe(false)
+    expect(written?.layout.explorerWidth).toBe(name === 'explorer width' ? 311 : 280)
+    first.scope.stop(); await settle()
+    clearGraphPins(); clearGraphSeedFilters()
+    const second = setup(); await settle()
+    expect(read(second.state.value)).toEqual(expected)
   })
   it('shows corruption and save failures while keeping the view usable', async () => {
     getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: { code: 'store', message: 'Corrupt row removed' } } })
@@ -347,8 +399,7 @@ describe('remote worktree view persistence', () => {
     const state = ref(fixture(endpoint))
     const restore = vi.fn(async (saved: WorktreeViewState): Promise<string | null> => { state.value = saved; return null })
     const scope = effectScope(); scopes.push(scope)
-    const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore,
-      restoreExplorerSections: sections => { state.value.explorerSections = sections } }))!
+    const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
     return { key, path, state, restore, persistence, scope }
   }
 

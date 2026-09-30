@@ -5,7 +5,7 @@ import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/compo
 import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { VIEW_STATE_COPY as copy, VIEW_STATE_EXPANSION_NAVIGATION_KEYS, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/types/generated/bindings'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 
@@ -20,7 +20,6 @@ interface ViewAdapter {
   ready: Readonly<Ref<boolean>>
   capture: () => WorktreeViewState
   restore: (state: NormalizedWorktreeViewState, current: () => boolean) => Promise<string | null>
-  restoreExplorerSections: (sections: Record<string, boolean>) => void
 }
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const stringOrNull = (value: unknown): boolean => value === null || typeof value === 'string'
@@ -55,19 +54,58 @@ export function normalizeWorktreeViewState(value: unknown): NormalizedWorktreeVi
 function clone(state: WorktreeViewState): WorktreeViewState { return JSON.parse(JSON.stringify(state)) as WorktreeViewState }
 function mergeExplorerExpansionChanges(
   saved: Record<string, boolean>,
-  initial: Record<string, boolean>,
   interim: Record<string, boolean>,
+  touched: ReadonlySet<string>,
 ): Record<string, boolean> {
   const merged = Object.assign(Object.create(null) as Record<string, boolean>, saved)
-  const keys = new Set([...Object.keys(initial), ...Object.keys(interim)])
-  for (const key of keys) {
-    const hadInitial = Object.hasOwn(initial, key)
+  for (const key of touched) {
     const hasInterim = Object.hasOwn(interim, key)
-    if (hadInitial === hasInterim && initial[key] === interim[key]) continue
     if (hasInterim) merged[key] = interim[key]!
     else delete merged[key]
   }
   return normalizeExplorerExpansions(merged)
+}
+interface PendingViewRead {
+  key: string | null
+  path: string | null
+  initial: WorktreeViewState
+  latest?: WorktreeViewState
+  fields: Set<keyof WorktreeViewState>
+  layoutFields: Set<keyof WorktreeViewState['layout']>
+  sectionKeys: Set<string>
+}
+
+function recordPendingViewChange(pending: PendingViewRead, state: WorktreeViewState): void {
+  const previous = pending.latest ?? pending.initial
+  for (const key of Object.keys(state) as (keyof WorktreeViewState)[]) {
+    if (key === 'worktreePath' || key === 'explorerSections' || key === 'layout') continue
+    if (JSON.stringify(previous[key]) !== JSON.stringify(state[key])) pending.fields.add(key)
+  }
+  for (const key of Object.keys(state.layout) as (keyof WorktreeViewState['layout'])[]) {
+    if (previous.layout[key] !== state.layout[key]) pending.layoutFields.add(key)
+  }
+  for (const key of new Set([...Object.keys(previous.explorerSections), ...Object.keys(state.explorerSections)])) {
+    if (Object.hasOwn(previous.explorerSections, key) !== Object.hasOwn(state.explorerSections, key)
+      || previous.explorerSections[key] !== state.explorerSections[key]) pending.sectionKeys.add(key)
+  }
+  pending.latest = clone(state)
+}
+
+function mergePendingViewRead(saved: NormalizedWorktreeViewState, pending: PendingViewRead | null): {
+  state: NormalizedWorktreeViewState
+  edited: boolean
+} {
+  if (pending?.latest === undefined) return { state: saved, edited: false }
+  const state = clone(saved) as NormalizedWorktreeViewState
+  const interim = pending.latest
+  for (const key of pending.fields) {
+    Object.assign(state, { [key]: interim[key] })
+  }
+  for (const key of pending.layoutFields) {
+    Object.assign(state.layout, { [key]: interim.layout[key] })
+  }
+  state.explorerSections = mergeExplorerExpansionChanges(saved.explorerSections, interim.explorerSections, pending.sectionKeys)
+  return { state, edited: pending.fields.size > 0 || pending.layoutFields.size > 0 || pending.sectionKeys.size > 0 }
 }
 
 function failureDetail(reason: unknown): string {
@@ -104,7 +142,9 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   let latest: WorktreeViewState | null = null
-  let pendingInteraction: { key: string | null; path: string | null; state: WorktreeViewState; restore: boolean; latest?: WorktreeViewState } | null = null
+  let pendingRead: PendingViewRead | null = null
+  let restoringRequest: number | null = null
+  let captureRestoringEdits = false
   let dirty = false
   let disposed = false
   const snapshot = computed(() => {
@@ -139,8 +179,8 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   }
   function capture(): void {
     if (disposed) return
-    if (!loaded && pendingInteraction?.key === adapter.key.value && pendingInteraction.path === adapter.path.value) {
-      pendingInteraction.latest = clone(snapshot.value)
+    if (!loaded && pendingRead?.key === adapter.key.value && pendingRead.path === adapter.path.value) {
+      if (restoringRequest !== generation || captureRestoringEdits) recordPendingViewChange(pendingRead, snapshot.value)
       return
     }
     if (!loaded || restoring.value || activeKey === null || activeKey !== adapter.key.value || activePath !== adapter.path.value) return
@@ -155,9 +195,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     if (key === activeKey && path === activePath) return
     const previousWrites = flush()
     const request = ++generation
-    let retainedInteraction = pendingInteraction?.key === key && pendingInteraction.path === path
-      ? pendingInteraction : null
-    pendingInteraction = retainedInteraction
+    pendingRead = pendingRead?.key === key && pendingRead.path === path ? pendingRead : null
     activeKey = key; activePath = path; latest = null; loaded = false; dirty = false; notice.value = null
     restoreError.value = null
     restoring.value = key !== null && path !== null
@@ -181,29 +219,22 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
           state = result.data.state
         }
       }
-      retainedInteraction = pendingInteraction?.key === key && pendingInteraction.path === path
-        ? pendingInteraction : null
-      let loadedExplorerSections: Record<string, boolean> | null = null
+      const retainedRead = pendingRead?.key === key && pendingRead.path === path ? pendingRead : null
+      let interimEdited = false
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)
         if (normalized === null || normalized.worktreePath !== path) { restoreError.value = copy.invalid; return }
-        loadedExplorerSections = normalized.explorerSections
-        seedGraphPin(path, normalized.pinnedRef ?? null)
-        seedGraphFilter(path, normalized.graphSeedFilter ?? null)
-        const mergedSections = retainedInteraction === null
-          ? normalized.explorerSections
-          : mergeExplorerExpansionChanges(
-            normalized.explorerSections,
-            retainedInteraction.state.explorerSections,
-            (retainedInteraction.latest ?? retainedInteraction.state).explorerSections,
-          )
-        if (retainedInteraction?.restore === false) adapter.restoreExplorerSections(mergedSections)
-        else {
-          const restoredNotice = await adapter.restore({ ...normalized, explorerSections: mergedSections }, current)
-          retainedInteraction = pendingInteraction?.key === key && pendingInteraction.path === path
-            ? pendingInteraction : null
+        const merged = mergePendingViewRead(normalized, retainedRead)
+        interimEdited = merged.edited
+        if (retainedRead !== null) retainedRead.latest = undefined
+        restoringRequest = request
+        captureRestoringEdits = false
+        try {
+          seedGraphPin(path, merged.state.pinnedRef ?? null)
+          seedGraphFilter(path, merged.state.graphSeedFilter ?? null)
+          const restoredNotice = await adapter.restore(merged.state, current)
           if (current()) notice.value = restoredNotice
-        }
+        } finally { if (restoringRequest === request) restoringRequest = null }
       } else {
         seedGraphPin(path, null)
         seedGraphFilter(path, null)
@@ -211,22 +242,13 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
       if (!current()) return
       loaded = true
       latest = clone(snapshot.value)
-      if (retainedInteraction?.latest !== undefined) {
-        const saved = loadedExplorerSections ?? retainedInteraction.state.explorerSections
-        const merged = mergeExplorerExpansionChanges(
-          saved,
-          retainedInteraction.state.explorerSections,
-          retainedInteraction.latest.explorerSections,
-        )
-        if (JSON.stringify(latest.explorerSections) !== JSON.stringify(saved)
-          || JSON.stringify(merged) !== JSON.stringify(saved)) {
-          pendingInteraction = null
-          dirty = true
-          clearTimer()
-          timer = setTimeout(() => { void flush() }, VIEW_STATE_SAVE_DELAY_MS)
-        }
+      const finalRead = pendingRead?.key === key && pendingRead.path === path ? pendingRead : null
+      if (interimEdited || finalRead?.latest !== undefined) {
+        dirty = true
+        clearTimer()
+        timer = setTimeout(() => { void flush() }, VIEW_STATE_SAVE_DELAY_MS)
       }
-      if (retainedInteraction !== null) pendingInteraction = null
+      pendingRead = null
     } catch (reason: unknown) {
       if (current()) restoreError.value = `${copy.restoreFailed} ${failureDetail(reason)}`
     } finally { if (current()) restoring.value = false }
@@ -234,24 +256,11 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   function interact(event?: Event): void {
     if (event?.target instanceof Element && event.target.closest(VIEW_STATE_SELECTORS.retry) !== null) return
     if (loaded) return
-    const expansionToggle = event?.target instanceof Element && (
-      event.target.closest(VIEW_STATE_SELECTORS.expansionToggle) !== null
-      || event instanceof KeyboardEvent && (VIEW_STATE_EXPANSION_NAVIGATION_KEYS as readonly string[]).includes(event.key)
-        && event.target.closest(VIEW_STATE_SELECTORS.explorerTree) !== null
-    )
-    if (expansionToggle) {
-      if (pendingInteraction === null || pendingInteraction.key !== adapter.key.value || pendingInteraction.path !== adapter.path.value) {
-        pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value), restore: true }
-      }
-      return
+    if (restoringRequest === generation) captureRestoringEdits = true
+    if (pendingRead === null || pendingRead.key !== adapter.key.value || pendingRead.path !== adapter.path.value) {
+      pendingRead = { key: adapter.key.value, path: adapter.path.value, initial: clone(snapshot.value),
+        fields: new Set(), layoutFields: new Set(), sectionKeys: new Set() }
     }
-    if (!adapter.ready.value) {
-      pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value), restore: false }
-      return
-    }
-    if (pendingInteraction === null || pendingInteraction.key !== adapter.key.value || pendingInteraction.path !== adapter.path.value) {
-      pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value), restore: false }
-    } else pendingInteraction.restore = false
   }
   function clearNotice(): void { notice.value = null }
   watch(snapshot, capture, { deep: true, flush: 'sync' })

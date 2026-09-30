@@ -6,6 +6,7 @@ use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::{ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
 use tauri::ipc::Channel;
 use workspace_runtime::repository_scope::RepositoryAdmission;
+use workspace_runtime::review_precompute::ReviewPrecomputeCancellation;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::managed_review::{
@@ -226,14 +227,23 @@ impl ReviewRepositoryService {
         request: ManagedReviewRequest,
         scope: ReviewAnalysisScope,
         credentials: Arc<dyn CredentialSource>,
+        cancellation: Option<&ReviewPrecomputeCancellation>,
     ) -> Result<ResolvedReviewRepository, IpcError> {
         let app_data_dir = self.app_data_dir.clone();
-        let cancellation = PreparationCancellation(new_review_control());
-        let control = cancellation.0.clone();
+        let control = match cancellation {
+            Some(cancellation) => {
+                let cancellation = cancellation.clone();
+                ManagedReviewControl::with_checkpoint(Arc::new(move || cancellation.checkpoint()))
+            }
+            None => new_review_control(),
+        };
+        let preparation = PreparationCancellation(control.clone());
         #[cfg(debug_assertions)]
         let preparer = self.preparer.clone();
-        let result = blocking(move || {
+        let mut worker = tokio::task::spawn_blocking(move || {
+            control.check()?;
             let root = Arc::new(open_review_root(&app_data_dir)?);
+            control.check()?;
             #[cfg(debug_assertions)]
             let lease = match preparer {
                 Some(driver) => driver(&root, &request, &control)?,
@@ -247,10 +257,33 @@ impl ReviewRepositoryService {
                 request: Arc::new(request),
                 scope,
             })
-        })
-        .await;
-        drop(cancellation);
-        result.map_err(IpcError::from)
+        });
+        let result = match cancellation {
+            Some(cancellation) => match cancellation.race(&mut worker).await {
+                Ok(result) => result,
+                Err(error) => {
+                    preparation.0.cancel();
+                    let settled = worker
+                        .await
+                        .map_err(|_| refused(ReviewRepositoryRejection::Interrupted))?;
+                    if let Err(worker_error) = settled {
+                        if !matches!(
+                            &worker_error,
+                            Error::ReviewAnalysisCancelled
+                                | Error::ReviewRepository {
+                                    reason: ReviewRepositoryRejection::Interrupted
+                                }
+                        ) {
+                            return Err(IpcError::from(worker_error));
+                        }
+                    }
+                    return Err(IpcError::from(error));
+                }
+            },
+            None => worker.await,
+        };
+        drop(preparation);
+        result.map_err(|_| refused(ReviewRepositoryRejection::Interrupted))?.map_err(IpcError::from)
     }
 }
 

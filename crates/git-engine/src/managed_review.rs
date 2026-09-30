@@ -1448,7 +1448,7 @@ fn fetch(
     remote
         .set_advertisement_limits(MAX_ADVERTISEMENT_BYTES, MAX_ADVERTISED_REFS)
         .map_err(|_| refused(Rejection::FetchRefused))?;
-    let failure = Cell::new(None);
+    let failure = Cell::<Option<Error>>::new(None);
     let totals = Cell::new((0_usize, 0_usize));
     let mut refs: Vec<String> = wanted.iter().map(Oid::to_string).collect();
     for attempt in 0..=MAX_REF_FALLBACKS {
@@ -1462,36 +1462,53 @@ fn fetch(
             totals.set((bytes, objects));
             match control.check_progress(bytes, objects) {
                 Ok(()) => true,
-                Err(Error::ReviewRepository { reason }) => {
-                    failure.set(Some(reason));
-                    false
-                }
-                Err(_) => {
-                    failure.set(Some(Rejection::FetchRefused));
+                Err(error) => {
+                    failure.set(Some(error));
                     false
                 }
             }
         });
         callbacks.sideband_progress(|_| match control.check() {
             Ok(()) => true,
-            Err(Error::ReviewRepository { reason }) => {
-                failure.set(Some(reason));
-                false
-            }
-            Err(_) => {
-                failure.set(Some(Rejection::FetchRefused));
+            Err(error) => {
+                failure.set(Some(error));
                 false
             }
         });
-        let mut connection = remote
-            .connect_auth_with_redirects(
-                Direction::Fetch,
-                session.callbacks(RemoteIntent::Fetch),
-                RemoteRedirect::None,
-            )
-            .map_err(|error| managed_fetch_error(session.error(MANAGED_FETCH_OPERATION, error)))?;
+        let mut connect_callbacks = session.callbacks(RemoteIntent::Fetch);
+        connect_callbacks.sideband_progress(|_| match control.check() {
+            Ok(()) => true,
+            Err(error) => {
+                failure.set(Some(error));
+                false
+            }
+        });
+        let mut connection = match remote.connect_auth_with_redirects(
+            Direction::Fetch,
+            connect_callbacks,
+            RemoteRedirect::None,
+        ) {
+            Ok(connection) => connection,
+            Err(error) => {
+                if let Some(cause) = failure.take() {
+                    return Err(cause);
+                }
+                control.check()?;
+                return Err(managed_fetch_error(session.error(MANAGED_FETCH_OPERATION, error)));
+            }
+        };
         control.check()?;
-        let advertised = connection.list().map_err(|_| refused(Rejection::FetchRefused))?;
+        let advertised = match connection.list() {
+            Ok(advertised) => advertised,
+            Err(_) => {
+                if let Some(cause) = failure.take() {
+                    return Err(cause);
+                }
+                control.check()?;
+                return Err(refused(Rejection::FetchRefused));
+            }
+        };
+        control.check()?;
         check_advertised_ref_count(advertised.len())?;
         let mut bounded = Vec::with_capacity(advertised.len());
         for reference in advertised {
@@ -1517,8 +1534,8 @@ fn fetch(
         });
         drop(options);
         control.check()?;
-        if let Some(reason) = failure.get() {
-            return Err(refused(reason));
+        if let Some(error) = failure.take() {
+            return Err(error);
         }
         match outcome {
             Ok(()) => return verify_pair(repo, request, control),

@@ -67,8 +67,7 @@ const shortcutSheetOpen = ref(false)
 const constellation = ref<InstanceType<typeof GcReviewConstellation> | null>(null)
 const providerReview = ref<InstanceType<typeof GcProviderReview> | null>(null)
 const detailPane = ref<InstanceType<typeof GcReviewDetailPane> | null>(null)
-const showAnalysis = computed(() => analysis.active.analysis !== null || analysis.active.error !== null
-  || analysis.active.loading || analysis.active.analyzing)
+const showAnalysis = computed(() => analysis.active.analysis !== null)
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
 const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)
@@ -559,6 +558,7 @@ watch(mode, (next) => {
                 :analysis="analysis.active.analysis"
                 :manifest="analysis.active.manifest"
                 :page-errors="analysis.active.pageErrors"
+                :page-loading="analysis.active.pageLoading"
                 :page-recoveries="analysis.active.pageRecoveries"
                 :density="analysis.active.density"
                 :density-busy="analysis.active.preferencesLoading"
@@ -639,6 +639,7 @@ watch(mode, (next) => {
             :analysis="analysis.active.analysis"
             :manifest="analysis.active.manifest"
             :page-errors="analysis.active.pageErrors"
+            :page-loading="analysis.active.pageLoading"
             :page-recoveries="analysis.active.pageRecoveries"
             :density="analysis.active.density"
             :density-busy="analysis.active.preferencesLoading"

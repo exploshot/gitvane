@@ -450,8 +450,7 @@ async function fetchReadyManifest(
     return await fetchManifest(review, onProgress)
   } catch (initialReason: unknown) {
     if (!(initialReason instanceof ReviewAnalysisApiError) || initialReason.ipcError.code !== 'not_found' || headOid === null) throw initialReason
-    const deadline = Date.now() + REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS
-    while (current() && Date.now() < deadline) {
+    while (current()) {
       const progress = await getReviewPrecomputeProgress(review, headOid)
       if (progress === null) {
         const manifest = await fetchManifest(review, onProgress)
@@ -467,8 +466,7 @@ async function fetchReadyManifest(
         if (!(reason instanceof ReviewAnalysisApiError) || reason.ipcError.code !== 'not_found') throw reason
       }
     }
-    if (!current()) return null
-    throw new ReviewAnalysisApiError({ code: 'transport', message: REVIEW_ANALYSIS_COPY.progressLost })
+    return null
   }
 }
 

@@ -1238,8 +1238,33 @@ pub async fn connect_provider(
 #[specta::specta]
 pub async fn list_provider_accounts(
     state: State<'_, Arc<ProviderService>>,
+    store: State<'_, Arc<store::SqlStore>>,
+    credentials: State<'_, Arc<dyn crate::ipc::dispatch::RepositoryCredentials>>,
+    service: State<'_, Arc<crate::review_repository::ReviewRepositoryService>>,
+    queue: State<'_, Arc<workspace_runtime::review_precompute::ReviewPrecomputeQueue>>,
 ) -> Result<ProviderAccountListing, IpcError> {
-    state.restore().await.map_err(IpcError::from)
+    let listing = state.restore().await.map_err(IpcError::from)?;
+    let provider = Arc::clone(state.inner());
+    let store = Arc::clone(store.inner());
+    let credentials = Arc::clone(credentials.inner());
+    let service = Arc::clone(service.inner());
+    let queue = Arc::clone(queue.inner());
+    let accounts = listing.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = crate::pull_request_commands::reconcile_cached_review_precomputes(
+            &accounts,
+            store,
+            &queue,
+            provider,
+            credentials,
+            service,
+        )
+        .await
+        {
+            eprintln!("cached review precompute reconciliation failed: {error}");
+        }
+    });
+    Ok(listing)
 }
 
 #[tauri::command]

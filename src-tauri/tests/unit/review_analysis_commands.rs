@@ -61,6 +61,7 @@ const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
+const STARTUP_REPOSITORY_COUNT: usize = 2;
 
 async fn analyze_pull_request_manifest_impl(
     review: WorkspaceReview,
@@ -161,7 +162,7 @@ async fn get_review_analysis_impl(
     };
     let connection =
         provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
-    prepare_repository(&mut target, &connection, scope, service, Some(progress)).await?;
+    prepare_repository(&mut target, &connection, scope, service, Some(progress), None).await?;
     revalidate_repository(&review, &target, store, provider).await?;
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
     match cached {
@@ -356,6 +357,67 @@ fn target_with_head(head_oid: String) -> ResolvedReviewTarget {
     let mut target = target();
     target.pull_request.head_oid = CommitOid::parse(&head_oid).unwrap();
     target
+}
+
+#[tokio::test]
+async fn startup_schedules_existing_synced_reviews_with_cached_repositories() {
+    let directory = tempfile::tempdir().unwrap();
+    let worktree = directory.path().join("worktree");
+    git2::Repository::init(&worktree).unwrap();
+    let database = store::open_app_sql_store(&directory.path().join("app")).unwrap();
+    let target = target();
+    database.upsert_provider_account(target.account.clone()).await.unwrap();
+    database.upsert_provider_repository(target.repository.clone()).await.unwrap();
+    database.upsert_pull_request(target.pull_request.clone()).await.unwrap();
+    let _grant = link_admitted_repository(&database, target.repository.clone(), &worktree).await;
+    let mut unlinked_repository = target.repository.clone();
+    unlinked_repository.id = RecordId::generate().unwrap();
+    unlinked_repository.remote_repository_id = UNRELATED_REMOTE_REPOSITORY_ID.to_owned();
+    unlinked_repository.full_path = "fixture/unlinked".to_owned();
+    unlinked_repository.display_name = unlinked_repository.full_path.clone();
+    let mut unlinked_review = target.pull_request.clone();
+    unlinked_review.id = RecordId::generate().unwrap();
+    unlinked_review.provider_repository_id = unlinked_repository.id.clone();
+    database.upsert_provider_repository(unlinked_repository.clone()).await.unwrap();
+    database.upsert_pull_request(unlinked_review).await.unwrap();
+    let population = database.list_pull_requests(target.repository.id.clone()).await.unwrap().len()
+        + database.list_pull_requests(unlinked_repository.id.clone()).await.unwrap().len();
+    assert!(population >= STARTUP_REPOSITORY_COUNT);
+    let accounts = shared_types::provider::ProviderAccountListing {
+        accounts: vec![shared_types::provider::ProviderAccountView {
+            connection_id: workspace_review().connection_id,
+            kind: shared_types::provider::ProviderKind::GitHub,
+            deployment: shared_types::provider::ProviderDeployment::Cloud,
+            account_id: ACCOUNT_ID.to_owned(),
+            login: "fixture".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+            provider_account_id: target.account.id.as_str().to_owned(),
+        }],
+        unavailable: Vec::new(),
+    };
+    let mut scheduled = Vec::new();
+    let discovered = crate::pull_request_commands::schedule_cached_review_precomputes(
+        &accounts,
+        &database,
+        |scope, repository| {
+            scheduled.push((scope, repository));
+            async { Ok(()) }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(discovered, STARTUP_REPOSITORY_COUNT);
+    assert_eq!(scheduled.len(), STARTUP_REPOSITORY_COUNT);
+    assert!(scheduled
+        .iter()
+        .any(|(scope, repository)| scope.provider_repository_id == target.repository.id
+            && repository.remote_id == REMOTE_REPOSITORY_ID));
+    assert!(scheduled
+        .iter()
+        .any(|(scope, repository)| scope.provider_repository_id == unlinked_repository.id
+            && repository.remote_id == UNRELATED_REMOTE_REPOSITORY_ID));
 }
 
 #[tokio::test]
@@ -2221,6 +2283,177 @@ async fn precompute_failure_retains_link_local_repository_refusal() {
 }
 
 #[tokio::test]
+async fn head_change_interrupts_managed_preparation_before_replacement_starts() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+    const DRIVER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+    const POLL: std::time::Duration = std::time::Duration::from_millis(1);
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let (entered, mut preparation_started) = tokio::sync::mpsc::unbounded_channel();
+    let (cancelled, mut preparation_cancelled) = tokio::sync::mpsc::unbounded_channel();
+    let (stopped, mut preparation_stopped) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_release = Arc::clone(&release);
+    let service = Arc::new(ReviewRepositoryService::with_preparer(
+        fixture.directory.path().join("app"),
+        Arc::new(move |_, _, control| {
+            entered.send(()).expect("preparation starts");
+            let deadline = std::time::Instant::now() + DRIVER_DEADLINE;
+            loop {
+                match control.check() {
+                    Ok(()) => {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "preparation was not cancelled"
+                        );
+                        std::thread::sleep(POLL);
+                    }
+                    Err(error) => {
+                        cancelled.send(()).expect("preparation observes cancellation");
+                        while !worker_release.load(std::sync::atomic::Ordering::SeqCst) {
+                            std::thread::sleep(POLL);
+                        }
+                        stopped.send(()).expect("preparation stops");
+                        return Err(error);
+                    }
+                }
+            }
+        }),
+    ));
+    let queue = ReviewPrecomputeQueue::default();
+    let account = fixture.target.account.id.as_str().to_owned();
+    let key = fixture.target.pull_request.id.as_str().to_owned();
+    let store = Arc::clone(&fixture.store);
+    let provider = Arc::new(fixture.provider);
+    queue
+        .enqueue_with_progress(
+            account.clone(),
+            key.clone(),
+            fixture.head.clone(),
+            ReviewOrderRuleTable::default().digest(),
+            move |sink, cancellation| {
+                review_precompute_work(
+                    workspace_review(),
+                    sink,
+                    cancellation,
+                    store,
+                    provider,
+                    credentials(),
+                    service,
+                )
+            },
+        )
+        .expect("enqueue original analysis");
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, preparation_started.recv())
+            .await
+            .expect("preparation begins"),
+        Some(())
+    );
+    let (replacement_started, mut replacement_received) = tokio::sync::mpsc::unbounded_channel();
+    queue
+        .enqueue_with_progress(
+            account,
+            key,
+            HEAD_OID.to_owned(),
+            ReviewOrderRuleTable::default().digest(),
+            move |_, _| async move {
+                replacement_started.send(()).expect("replacement starts");
+                Ok(())
+            },
+        )
+        .expect("enqueue replacement analysis");
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, preparation_cancelled.recv())
+            .await
+            .expect("managed preparation observes cancellation"),
+        Some(())
+    );
+    assert!(replacement_received.try_recv().is_err());
+    release.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, preparation_stopped.recv())
+            .await
+            .expect("managed preparation exits"),
+        Some(())
+    );
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, replacement_received.recv())
+            .await
+            .expect("replacement gets account slot"),
+        Some(())
+    );
+    queue.shutdown_and_drain().await.expect("drain jobs");
+}
+
+#[tokio::test]
+async fn cancelled_managed_preparation_joins_worker_and_returns_cancellation() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+    const POLL: std::time::Duration = std::time::Duration::from_millis(1);
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let review_scope = cached_scope(&fixture.target).expect("review scope");
+    let connection = connection(&scope());
+    let identity =
+        managed_identity(&connection, &fixture.target.account, &fixture.target.repository)
+            .expect("managed identity");
+    let request = managed_request(&identity, &review_scope, PULL_REQUEST_NUMBER as u64)
+        .expect("managed request");
+    let (started, mut worker_started) = tokio::sync::mpsc::unbounded_channel();
+    let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_exited = Arc::clone(&exited);
+    let service = ReviewRepositoryService::with_preparer(
+        fixture.directory.path().join("app"),
+        Arc::new(move |_, _, control| {
+            started.send(()).expect("worker starts");
+            loop {
+                match control.check() {
+                    Ok(()) => std::thread::sleep(POLL),
+                    Err(error) => {
+                        worker_exited.store(true, std::sync::atomic::Ordering::SeqCst);
+                        return Err(error);
+                    }
+                }
+            }
+        }),
+    );
+    let (completed, mut result_received) = tokio::sync::mpsc::unbounded_channel();
+    let queue = ReviewPrecomputeQueue::default();
+    queue
+        .enqueue_with_progress(
+            fixture.target.account.id.as_str().to_owned(),
+            fixture.target.pull_request.id.as_str().to_owned(),
+            review_scope.head_oid.clone(),
+            ReviewOrderRuleTable::default().digest(),
+            move |_, cancellation| async move {
+                let result = service
+                    .prepare(
+                        request,
+                        review_scope,
+                        Arc::new(FixtureCredentials),
+                        Some(&cancellation),
+                    )
+                    .await;
+                completed.send(result.map(|_| ())).expect("preparation returns");
+                Ok(())
+            },
+        )
+        .expect("enqueue preparation");
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, worker_started.recv())
+            .await
+            .expect("worker starts promptly"),
+        Some(())
+    );
+    queue.cancel(fixture.target.pull_request.id.as_str()).expect("cancel preparation");
+    let result = tokio::time::timeout(DEADLINE, result_received.recv())
+        .await
+        .expect("worker exits promptly")
+        .expect("preparation result arrives");
+    assert!(matches!(result, Err(error) if error.code == crate::error::IpcErrorCode::JobCancelled));
+    assert!(exited.load(std::sync::atomic::Ordering::SeqCst));
+    queue.shutdown_and_drain().await.expect("drain jobs");
+}
+
+#[tokio::test]
 async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
     const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
     let directory = tempfile::tempdir().expect("temporary store");
@@ -2531,7 +2764,7 @@ async fn publish_card_fixture_with_stacks(
     let request = managed_request(&identity, &capture.scope, PULL_REQUEST_NUMBER as u64).unwrap();
     let access = fixture
         .service
-        .prepare(request, capture.scope.clone(), Arc::new(FixtureCredentials))
+        .prepare(request, capture.scope.clone(), Arc::new(FixtureCredentials), None)
         .await
         .unwrap();
     let reconciled = reconcile_review_capture(fixture.worktree.to_str().unwrap(), capture).unwrap();

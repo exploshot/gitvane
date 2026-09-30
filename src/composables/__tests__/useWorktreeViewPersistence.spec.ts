@@ -1,7 +1,7 @@
 import { effectScope, nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { flushWorktreeViewPatchesOnClose, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import { flushWorktreeViewPatchesOnClose, isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import { clearGraphSeedFilters } from '@/composables/graphSeedFilter'
 import { clearGraphPins } from '@/composables/graphPin'
 import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_KEYS } from '@/constants/explorer'
@@ -36,6 +36,33 @@ beforeEach(() => {
 afterEach(async () => { for (const scope of scopes.splice(0)) scope.stop(); await settle(); vi.useRealTimers() })
 
 describe('worktree view patches', () => {
+  it('keeps recovery details private while retaining a selection notice', async () => {
+    getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: fixture(), recovery: { message: 'Corrupt row removed at /repo/.git/worktrees/topic' } } })
+    const { restore, persistence } = setup()
+    restore.mockResolvedValue('Saved commit is unavailable')
+    await settle()
+    expect(persistence.notice.value).toBe('Saved commit is unavailable')
+    expect(persistence.error.value).toBe('The saved workspace view needed repair and was restored where possible.')
+    persistence.clearNotice()
+    expect(persistence.notice.value).toBeNull()
+    expect(persistence.error.value).not.toContain('/repo')
+  })
+
+  it.each([
+    [{ code: 'store_unavailable', message: '' }, 'store_unavailable'],
+    ['invalid layout argument', 'invalid layout argument'],
+    [new Error(''), 'No error details were returned.'],
+  ])('keeps useful patch failure details and retries the retained edit', async (reason, expected) => {
+    const { state, persistence } = setup(); await settle()
+    patchWorktreeViewState.mockRejectedValueOnce(reason)
+    state.value.search = 'retained view'
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(persistence.error.value).toContain(expected)
+    await persistence.retry()
+    expect(patchWorktreeViewState).toHaveBeenLastCalledWith({ worktreePath: '/repo', changes: { search: 'retained view' } })
+    expect(persistence.error.value).toBeNull()
+  })
+
   it('saves only the edited section before the initial read finishes and preserves other stored sections on hydration', async () => {
     let resolve!: (value: unknown) => void
     getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolve = done }))
@@ -126,6 +153,15 @@ describe('worktree view patches', () => {
     expect(normalizeWorktreeViewState({ ...fixture(), explorerSections: { ['x'.repeat(EXPLORER_EXPANSION_MAX_KEY_BYTES + 1)]: true } })).toBeNull()
     const tooMany = Object.fromEntries(Array.from({ length: EXPLORER_EXPANSION_MAX_KEYS + 1 }, (_, index) => [`section:${index}`, false]))
     expect(normalizeWorktreeViewState({ ...fixture(), explorerSections: tooMany })).toBeNull()
+  })
+
+  it('rejects malformed state and oversized scroll coordinates', () => {
+    const valid = fixture()
+    expect(isWorktreeViewState(valid)).toBe(true)
+    expect(isWorktreeViewState({ ...valid, graphScrollTop: -1 })).toBe(false)
+    expect(isWorktreeViewState({ ...valid, diffScrollTop: Number.MAX_SAFE_INTEGER })).toBe(false)
+    expect(isWorktreeViewState({ ...valid, inspection: { path: '/repo', comparison: 'invalid', selectedPath: null } })).toBe(false)
+    expect(isWorktreeViewState({ ...valid, layout: null })).toBe(false)
   })
 
   it('keeps remote view edits in memory without local patch IPC', async () => {

@@ -211,12 +211,14 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
       await pendingWrites
       if (!current()) return
       let state: WorktreeViewState | null
-      if (isRemoteRepository(path)) state = remoteMemory.get(path) ?? null
-      else {
+      if (isRemoteRepository(path)) {
+        const remembered = remoteMemory.get(path)
+        state = remembered !== undefined ? clone(remembered) : null
+      } else {
         const result = await commands.getWorktreeViewState(path)
         if (!current()) return
         if (result.status === 'error') { restoreError.value = `${copy.restoreFailed} ${result.error.message}`; return }
-        if (result.data.recovery !== null) restoreError.value = result.data.recovery.message
+        if (result.data.recovery !== null) restoreError.value = copy.recovered
         state = result.data.state
       }
       if (state !== null) {

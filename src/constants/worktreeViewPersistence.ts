@@ -4,6 +4,7 @@ export const VIEW_STATE_RENDER_FRAMES = 180
 export const VIEW_STATE_SELECTORS = { retry: '[data-ui="repo.view-state.retry"]', graph: '[data-ui="indexed-history-scroll"], [data-ui="history-scroll"]', diff: '[data-ui="repo.diff"] .diff-viewport', preparing: '[data-ui="repo.diff"] .diff-preparing' } as const
 export const VIEW_STATE_COPY = {
   restoring: 'Restoring workspace view…', restoreFailed: 'Could not restore the saved workspace view.',
+  recovered: 'The saved workspace view needed repair and was restored where possible.',
   saveFailed: 'Could not save the workspace view.', invalid: 'The saved workspace view is invalid.',
   missing: 'Some saved selections are no longer available and were not restored.',
   commitNotLoaded: (sha: string) => `Saved commit ${sha} is not in the loaded history yet.`,

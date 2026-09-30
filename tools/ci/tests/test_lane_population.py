@@ -20,9 +20,9 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1853))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1852)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 15))
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 599))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '4e356115a653c2e2fb089d00e9cdad7f6b1777d339d334d12effd6f39cfbb6b3')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 598))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 612))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '7d0ae44dde818b6c6cd6122aeeba67fe196d440a95793cf909b5e5fca2a77a8d')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 611))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 15)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 392))
@@ -91,6 +91,26 @@ class LanePopulationTests(unittest.TestCase):
             with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
                 with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
                     module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+
+    def test_store_inventory_matches_the_merged_modules(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'crates/store/tests/store/main.rs'
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)')
+        names = []
+        for relative in modules:
+            source = (main.parent / relative).read_text()
+            for attributes, name in declarations.findall(source):
+                if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
+                    continue
+                if 'target_os = "macos"' not in attributes:
+                    names.append(name)
+        self.assertGreaterEqual(len(names), 598)
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['store'][1])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['store'],
+        )
 
     def test_workspace_runtime_digest_covers_renamed_cleanup_and_new_specs(self):
         root = Path(__file__).resolve().parents[3]

@@ -8,7 +8,7 @@ use crate::sql::error::{sql_err, sql_failure};
 use crate::sql::limits::DURABLE_RECORD_LIST_LIMIT;
 
 const OVERSIZED_OPERATION: &str = "durable_oversized";
-const OVER_BUDGET_READ_BYTES: usize = DURABLE_RECORD_BUDGET_BYTES + 1;
+pub(crate) const OVER_BUDGET_READ_BYTES: usize = DURABLE_RECORD_BUDGET_BYTES + 1;
 
 fn validate_payload(table: &'static str, payload: &[u8]) -> Result<()> {
     if payload.len() > DURABLE_RECORD_BUDGET_BYTES {

@@ -28,6 +28,8 @@ mod lease_gate;
 mod local_checks;
 #[path = "../mutations.rs"]
 mod mutations;
+#[path = "../path_probe.rs"]
+mod path_probe;
 #[path = "../native_mutation_protocol.rs"]
 mod native_mutation_protocol;
 #[path = "../read_lane_isolation.rs"]

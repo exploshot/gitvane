@@ -49,6 +49,8 @@ const TAURI_ICONS = 'src-tauri/icons'
 const TAURI_BUNDLE_OUTPUT = '/tauri-bundle'
 const TAURI_SMOKE_IMAGE = 'debian:bookworm'
 const TAURI_SMOKE_PACKAGES = ['xvfb', 'xauth', 'dbus', 'python3']
+const TAURI_E2E_PROFILE_ENV = 'GITVANE_E2E_PROFILE'
+const TAURI_E2E_PROFILE_ENABLED = '1'
 const DESKTOP_SMOKE = 'tools/ci/desktop_smoke.py'
 const MACOS_APP_BUNDLE = 'tools/ci/macos_app_bundle.py'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
@@ -1146,6 +1148,7 @@ export class Ci {
       .withExec(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund'])
       .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
       .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
+      .withEnvVariable(TAURI_E2E_PROFILE_ENV, TAURI_E2E_PROFILE_ENABLED)
       .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER}; export GITVANE_E2E_APP_BINARY=/usr/bin/ngg; dbus-run-session -- xvfb-run -a node run.mjs`])
       .stdout()
   }

@@ -6,6 +6,7 @@ pub mod jobs;
 pub mod lease_gate;
 pub mod local_checks;
 pub mod mutations;
+pub mod path_probe;
 pub mod reads;
 pub mod remote_codec;
 pub mod remote_watch;

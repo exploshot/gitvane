@@ -2090,6 +2090,12 @@ pub async fn canonicalize_repository_path(path: String) -> Result<String, IpcErr
 
 #[tauri::command]
 #[specta::specta]
+pub async fn probe_repository_path(path: String) -> Result<bool, IpcError> {
+    blocking_ipc(move || workspace_runtime::path_probe::repository_path_exists(&path)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn list_repository_grants(
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<RepositoryGrantList, IpcError> {

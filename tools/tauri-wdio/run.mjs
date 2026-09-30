@@ -10,6 +10,8 @@ const peer = join(fixtureRoot, 'peer')
 const FIXTURE_LINE_COUNT = 40
 const BACKEND_LOG_DIRECTORY = resolve('logs')
 const BACKEND_LOG_TAIL_LINES = 200
+const E2E_PROFILE_ENV = 'GITVANE_E2E_PROFILE'
+const E2E_PROFILE_ENABLED = '1'
 const FIRST_HUNK_LINE = 1
 const SECOND_HUNK_LINE = 38
 const lines = Array.from({ length: FIXTURE_LINE_COUNT }, (_, index) => `line ${index + 1}`)
@@ -17,6 +19,7 @@ const fixtureEnv = {
   ...process.env,
   HOME: fixtureRoot,
   GITVANE_E2E_REPOSITORY_PATH: fixture,
+  [E2E_PROFILE_ENV]: E2E_PROFILE_ENABLED,
   GITVANE_E2E_REMOTE_PATH: remote,
   GITVANE_E2E_PEER_PATH: peer,
   GITVANE_E2E_CLONE_PATH: join(fixtureRoot, 'clone'),

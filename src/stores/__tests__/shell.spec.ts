@@ -2,7 +2,7 @@ import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+import { currentRecentRepositoriesKey } from '@/constants/shell'
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
@@ -65,7 +65,7 @@ describe('useShellStore', () => {
     await loading
     expect(repository.loadState).toBe('ready')
     expect(localStorage.setItem).toHaveBeenCalledTimes(1)
-    expect(localStorage.setItem).toHaveBeenCalledWith(RECENT_REPOSITORIES_KEY, JSON.stringify([{ path, openedAt }]))
+    expect(localStorage.setItem).toHaveBeenCalledWith(currentRecentRepositoriesKey(), JSON.stringify([{ path, openedAt }]))
   })
 
   it('does not record failed loads', async () => {

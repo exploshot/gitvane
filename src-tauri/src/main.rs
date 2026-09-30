@@ -57,6 +57,11 @@ mod mcp {
 }
 
 const NORMAL_EXIT_CODE: i32 = 0;
+const E2E_PROFILE_ENV: &str = "GITVANE_E2E_PROFILE";
+const E2E_PROFILE_ENABLED: &str = "1";
+const E2E_MCP_QA_PROFILE: bool = cfg!(feature = "mcp-bridge");
+const E2E_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = true;";
+const RELEASE_PROFILE_SCRIPT: &str = ";window.__GITVANE_E2E_PROFILE__ = false;";
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 const COMMIT_GRAPH_STORE_ALREADY_MANAGED: &str = "commit graph store state is already managed";
 const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
@@ -414,7 +419,15 @@ fn main() {
     let specta_builder = ngg::specta_builder();
 
     let context = tauri::generate_context!();
+    let profile_script = if E2E_MCP_QA_PROFILE
+        || std::env::var(E2E_PROFILE_ENV).is_ok_and(|value| value == E2E_PROFILE_ENABLED)
+    {
+        E2E_PROFILE_SCRIPT
+    } else {
+        RELEASE_PROFILE_SCRIPT
+    };
     let builder = tauri::Builder::default()
+        .append_invoke_initialization_script(profile_script)
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             for window in app.webview_windows().values() {
                 if let Err(error) = window.set_focus() {

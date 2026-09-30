@@ -11,10 +11,11 @@ interface AttentionItem {
   repoPath: string
   repositoryName: string
   actionId: DashboardAction
-  lastKnown: boolean
   icon: IconName
   title: string
   action: string
+  stale: boolean
+  checking: boolean
 }
 
 export function useDashboardAttention() {
@@ -29,15 +30,15 @@ export function useDashboardAttention() {
     for (const row of dashboard.rows) {
       const summary = row.summary
       if (summary === null) continue
-      const context = { repoPath: row.path, repositoryName: row.displayName, lastKnown: row.phase !== 'ready' || row.source === 'snapshot' }
+      const context = { repoPath: row.path, repositoryName: row.displayName }
+      const stale = row.phase === 'stale' || row.phase === 'loading'
+      const checking = row.phase === 'loading'
       if (summary.conflicts > 0) {
-        attention.push({ ...context, id: `${row.path}:conflicts`, actionId: 'conflicts', icon: 'warning', title: WORKSPACE_COPY.conflicts(summary.conflicts), action: WORKSPACE_COPY.resolve })
-      }
-      if (summary.changed > 0) {
-        attention.push({ ...context, id: `${row.path}:changes`, actionId: 'changes', icon: 'file', title: WORKSPACE_COPY.changes(summary.changed), action: WORKSPACE_COPY.reviewChanges })
-      }
-      if (summary.detached) {
-        attention.push({ ...context, id: `${row.path}:branches`, actionId: 'branches', icon: 'branch', title: WORKSPACE_COPY.detached, action: WORKSPACE_COPY.inspectBranch })
+        attention.push({ ...context, id: `${row.path}:conflicts`, actionId: 'conflicts', icon: 'warning', title: WORKSPACE_COPY.conflicts(summary.conflicts), action: checking ? DASHBOARD_ATTENTION_COPY.checking : stale ? DASHBOARD_ATTENTION_COPY.staleAction : WORKSPACE_COPY.resolve, stale, checking })
+      } else if (summary.changed > 0) {
+        attention.push({ ...context, id: `${row.path}:changes`, actionId: 'changes', icon: 'file', title: WORKSPACE_COPY.changes(summary.changed), action: checking ? DASHBOARD_ATTENTION_COPY.checking : stale ? DASHBOARD_ATTENTION_COPY.staleAction : WORKSPACE_COPY.reviewChanges, stale, checking })
+      } else if (summary.detached) {
+        attention.push({ ...context, id: `${row.path}:branches`, actionId: 'branches', icon: 'branch', title: WORKSPACE_COPY.detached, action: checking ? DASHBOARD_ATTENTION_COPY.checking : stale ? DASHBOARD_ATTENTION_COPY.staleAction : WORKSPACE_COPY.inspectBranch, stale, checking })
       }
     }
     return attention

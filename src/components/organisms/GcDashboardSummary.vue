@@ -17,9 +17,11 @@ const { pages, loading, syncing, error, syncError } = storeToRefs(useDashboardPu
 const { accounts } = storeToRefs(useProvidersStore())
 const { items, valid, hasStatus } = useDashboardAttention()
 const readyCount = computed(() => rows.value.filter(row => row.phase === 'ready' && row.summary !== null).length)
+const unavailableCount = computed(() => rows.value.filter(row => row.phase !== 'ready' || row.summary === null).length)
 const attentionCount = computed(() => new Set(items.value.map(item => item.repoPath)).size)
 const attentionValue = computed(() => !hasStatus.value || (attentionCount.value === 0 && !valid.value) ? copy.unknown : String(attentionCount.value))
-const attentionDetail = computed(() => refreshing.value ? copy.checking : valid.value ? copy.currentStatus : copy.partialStatus)
+const attentionDetail = computed(() => refreshing.value ? copy.checking : valid.value ? copy.currentStatus
+  : copy.partialStatus(unavailableCount.value, rows.value.length))
 
 function reviewSummary(bucket: PrInboxBucket) {
   const page = pages.value[bucket]

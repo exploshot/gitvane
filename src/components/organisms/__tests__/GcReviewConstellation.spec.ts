@@ -611,18 +611,39 @@ describe('GcReviewConstellation', () => {
     expect(failed.text()).not.toContain(raw)
   })
 
-  it('keeps loaded cards visible without inline analysis progress', () => {
+  it('keeps loaded cards visible while reporting saved stacks', () => {
     const wrapper = mount(GcReviewConstellation, { props: {
       analysis: analysis(), density: '1x', analyzing: true, phase: 'analyzing',
       progress: {
-        phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
+        phase: 'analyzing', stage: 'buildingStacks', filesDone: 1200, filesTotal: 3145,
         stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
       },
     } })
     expect(wrapper.find('.review-canvas-stage').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('1200 / 3145 files')
+    const progress = wrapper.get('[data-ui="review-constellation.progress"]')
+    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressDetail)
+    expect(progress.text()).toContain('1200 / 3145 files')
+    expect(progress.text()).toContain('2 / 8 stacks')
+    expect(progress.text()).toContain('1 stack saved')
+    expect(Number(progress.get('progress').attributes('value'))).toBeGreaterThan(0)
     expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
     expect(wrapper.find('.review-constellation-busy').exists()).toBe(false)
+  })
+
+  it('shows sync precompute progress without a frontend analysis task', () => {
+    const wrapper = mount(GcReviewConstellation, { props: {
+      analysis: null, density: '1x', analyzing: false, phase: null,
+      progress: {
+        phase: 'analyzing', stage: 'processingFiles', filesDone: 1200, filesTotal: 3145,
+        stacksDone: 0, stacksTotal: 8, stacksPersisted: 0,
+      },
+    } })
+    const progress = wrapper.get('[data-ui="review-constellation.progress"]')
+    expect(progress.text()).toContain('Processing changed files')
+    expect(progress.text()).toContain('1200 / 3145 files')
+    expect(progress.text()).toContain('0 / 8 stacks')
+    expect(progress.text()).toContain('0 stacks saved')
+    expect(Number(progress.get('progress').attributes('value'))).toBeGreaterThan(0)
   })
 
   it('gives the empty state a primary action that analyzes the pull request', async () => {
@@ -1338,7 +1359,7 @@ describe('constellation QA regressions', () => {
       },
       attrs: { 'page-loading': { 0: true } },
     })
-    expect(wrapper.get('.review-constellation-empty').exists()).toBe(true)
+    expect(wrapper.find('.review-constellation-empty').exists()).toBe(true)
     expect(wrapper.find('[data-ui="review-constellation.page-progress"]').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/Loading/i)
     expect(wrapper.find('.review-stack-counts[role="status"]').exists()).toBe(false)

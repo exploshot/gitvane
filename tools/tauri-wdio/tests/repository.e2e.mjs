@@ -77,8 +77,8 @@ async function scrollToEndAndWheel(selector) {
     element.scrollTop = element.scrollHeight
     const bounds = element.getBoundingClientRect()
     return {
-      x: bounds.left + bounds.width / 2,
-      y: bounds.top + bounds.height / 2,
+      x: Math.round(bounds.left + bounds.width / 2),
+      y: Math.round(bounds.top + bounds.height / 2),
       scrollHeight: element.scrollHeight,
       clientHeight: element.clientHeight,
       scrollTop: element.scrollTop,
@@ -109,6 +109,10 @@ async function scrollToEndAndWheel(selector) {
   assert.equal(shellState.scrollTop, 0)
   assert.equal(shellState.scrollHeight, shellState.clientHeight)
   assert.equal(shellState.shellTop, 0)
+  await browser.execute((scrollSelector) => {
+    const element = document.querySelector(scrollSelector)
+    if (element instanceof HTMLElement) element.scrollTop = 0
+  }, selector)
 }
 function workingTreeRow(group, path) {
   return `[data-ui="working-tree-scroll"] [data-status-group="${group}"][data-working-tree-row="${path}"] > button`

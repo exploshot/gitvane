@@ -221,9 +221,10 @@ it('loads GitHub and automatically resolved YouTrack issues together', async () 
   await wrapper.get('[aria-label="Issue filter"]').setValue('assigned')
   await flushPromises()
   expect(ipc.listAssignedIssueTrackerIssues).toHaveBeenCalledWith('/repos/next-git-gui', 'work', 'NGG', 0)
-  expect(wrapper.findAll('li')).toHaveLength(1)
+  expect(wrapper.findAll('li')).toHaveLength(2)
+  expect(wrapper.text()).toContain(issue.title)
   expect(wrapper.text()).toContain('NGG-978')
-  await wrapper.get('li button:last-child').trigger('click')
+  await wrapper.get('[data-source="youtrack"] button:last-child').trigger('click')
   await flushPromises()
   expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/NGG-978-multi-source-issues', startPoint: 'HEAD' })
   await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
@@ -274,10 +275,10 @@ it('renders a valid tracker project and toasts one mapped failure for another de
   const lookupFailures = [{ connectionId: 'work', projectKey: 'ABC', reason: 'network' }]
   ipc.listOpenIssueTrackerIssues.mockImplementation(async (_path: string, _connectionId: string, projectKey: string) => ({
     status: 'ok', data: projectKey === 'ABC'
-      ? { kind: 'unavailable', reason: 'network', lookupFailures }
+      ? { kind: 'unavailable', reason: 'network', lookupFailures: lookupFailures }
       : { kind: 'fresh', issues: [{ connectionId: 'work', issueId: 'NGG-978', summary: 'Valid project issue',
         project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, priority: null,
-        assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }], records: [], lookupFailures,
+        assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }], records: [], lookupFailures: lookupFailures,
         nextOffset: null, fetchedAtMillis: 1 },
   }))
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })

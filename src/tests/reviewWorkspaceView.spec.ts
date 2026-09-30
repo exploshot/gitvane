@@ -7,7 +7,7 @@ import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
-import { REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
+import { REVIEW_DIFF_COPY, REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { useProvidersStore } from '@/stores/providers'
@@ -54,6 +54,8 @@ const fixtureAnalysis = vi.hoisted(() => vi.fn())
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 const HEAD = 'a'.repeat(40)
+const ZERO_PROGRESS_FILE_COUNT = 2122
+const TEST_FILE_SCROLL_PX = 48
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
 const repository: ProviderRepository = { connectionId: account.connectionId, remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true }
@@ -220,7 +222,7 @@ describe('GcReviewWorkspaceView', () => {
         message: REVIEW_ANALYSIS_COPY.connectionFailed,
       })
       expect(toast).not.toHaveProperty('details')
-      expect(wrapper.find('.review-analysis-panel').exists()).toBe(true)
+      expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
       expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
       expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.progressLost)
       expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.connectionFailed)
@@ -244,11 +246,96 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Review 7')
-    expect(wrapper.text()).toContain('Files (3145)')
-    expect(wrapper.text()).toContain('145 files not shown')
+    expect(wrapper.text()).toContain('Files changed (3145)')
+    expect(wrapper.text()).toContain(`${cached.request.changedFiles! - cached.files.items.length} files not shown`)
     expect(wrapper.find('[data-file-index="1"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.text()).not.toContain('Loading...')
     expect(commands.getProviderReview).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('renders provider files and a diff while analysis has zero progress', async () => {
+    const id = openReviewWorkspace()
+    const detail = reviewWithFiles(analysis())
+    detail.files.items[0]!.patch = '@@ -1,1 +1,1 @@\n-old\n+ready now\n'
+    useReviewTabsStore().records[id]!.detail = detail
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const state = useReviewAnalysisStore().active
+    state.analysis = null
+    state.analyzing = true
+    state.progress = { phase: 'analyzing', filesDone: 0, filesTotal: ZERO_PROGRESS_FILE_COUNT,
+      stacksDone: 0, stacksTotal: 0, stacksPersisted: 0 }
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.findAll('[data-file-index]').length).toBeGreaterThan(0)
+    expect(useReviewTabsStore().records[id]!.section).toBe('files')
+    expect(wrapper.get('[data-ui="pr-diff-pane"]').text()).toContain('ready now')
+    expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
+    expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps Constellation open with determinate progress before a manifest exists', async () => {
+    const id = openReviewWorkspace()
+    useReviewTabsStore().records[id]!.detail = review()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const state = useReviewAnalysisStore().active
+    state.analysis = null
+    state.manifest = null
+    state.analyzing = true
+    state.phase = 'analyzing'
+    state.progress = { phase: 'analyzing', stage: 'buildingStacks', filesDone: 1200, filesTotal: 3145,
+      stacksDone: 2, stacksTotal: 8, stacksPersisted: 1 }
+
+    await wrapper.get('[data-review-mode="constellation"]').trigger('click')
+    await flushPromises()
+
+    expect(useReviewTabsStore().records[id]!.section).toBe('constellation')
+    expect(wrapper.get('[data-review-mode="constellation"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('.review-constellation-host').exists()).toBe(true)
+    const progress = wrapper.get('[data-ui="review-constellation.progress"]')
+    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressDetail)
+    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressFiles(1200, 3145))
+    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressStacks(2, 8))
+    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressPersisted(1))
+    expect(Number(progress.get('progress').attributes('value'))).toBeGreaterThan(0)
+    expect(commands.analyzePullRequest).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('layers persisted stacks over the directory list without resetting the open diff', async () => {
+    const id = openReviewWorkspace()
+    const plan = routedAnalysis()
+    const detail = reviewWithFiles(plan)
+    detail.files.items[1]!.patch = '@@ -1,1 +1,1 @@\n-old\n+selected diff\n'
+    const reviews = useReviewTabsStore()
+    reviews.records[id]!.detail = detail
+    reviews.records[id]!.selectedPath = 'docs/request.md'
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const list = wrapper.get('.diff-file-scroll').element as HTMLElement
+    const pane = wrapper.get('[data-ui="pr-diff-pane"]').element
+    list.scrollTop = TEST_FILE_SCROLL_PX
+    await wrapper.get('.diff-file-scroll').trigger('scroll')
+    const state = useReviewAnalysisStore().active
+    state.manifest = paged(plan)
+    state.analysis = { ...plan, stacks: plan.stacks.slice(0, 1),
+      files: plan.files.filter(file => plan.stacks[0]!.fileIds.includes(file.id)),
+      fileTree: plan.fileTree.slice(0, 1) }
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.get('.review-analysis-panel').text()).toContain('Runtime path')
+    state.analysis = plan
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.get('.diff-file-scroll').element).toBe(list)
+    expect(list.scrollTop).toBe(TEST_FILE_SCROLL_PX)
+    expect(wrapper.get('[data-ui="pr-diff-pane"]').element).toBe(pane)
+    expect(wrapper.get('[data-file-index="1"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-ui="pr-diff-pane"]').text()).toContain('selected diff')
+    expect(wrapper.get('.review-analysis-panel').text()).toContain('Documentation')
     wrapper.unmount()
   })
 
@@ -260,8 +347,11 @@ describe('GcReviewWorkspaceView', () => {
     const wrapper = mountWorkspace()
     await flushPromises()
 
-    const action = wrapper.findAll('button').find(button => button.text() === REVIEW_ANALYSIS_COPY.analyze)!
-    await action.trigger('click')
+    await wrapper.find(`[aria-label="${REVIEW_DIFF_COPY.actions}"]`).trigger('click')
+    await flushPromises()
+    const action = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find(button => button.textContent === REVIEW_ANALYSIS_COPY.analyze)!
+    action.click()
     await flushPromises()
     expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(true)
     expect(useBackgroundTasksStore().tasks.find(task => task.kind === 'review-analysis')?.detail).toBe('Resolving repository')
@@ -279,7 +369,10 @@ describe('GcReviewWorkspaceView', () => {
     commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const firstView = mountWorkspace()
     await flushPromises()
-    await firstView.findAll('button').find(button => button.text() === REVIEW_ANALYSIS_COPY.analyze)!.trigger('click')
+    await firstView.find(`[aria-label="${REVIEW_DIFF_COPY.actions}"]`).trigger('click')
+    await flushPromises()
+    Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find(button => button.textContent === REVIEW_ANALYSIS_COPY.analyze)!.click()
     await flushPromises()
 
     const tasks = useBackgroundTasksStore()
@@ -457,12 +550,12 @@ describe('GcReviewWorkspaceView', () => {
     const store = useReviewAnalysisStore()
     const pending = store.analyze(useReviewTabsStore().records[id].context, HEAD)
     await flushPromises()
-    expect(wrapper.get('.review-analysis-panel').text()).not.toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
     finish({ status: 'error', error: { code: 'not_found', message: 'Opaque failure' } })
     await pending
     await flushPromises()
-    expect(wrapper.get('.review-analysis-panel').text()).not.toContain(REVIEW_REPOSITORY_UNAVAILABLE)
-    expect(wrapper.get('.review-analysis-panel').text()).not.toContain('Opaque failure')
+    expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Opaque failure')
     expect(useToastStore().items[0]?.message).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')
@@ -473,7 +566,7 @@ describe('GcReviewWorkspaceView', () => {
   it('unlinked_repository_is_modelled_without_an_unhandled_rejection', async () => {
     const refusal = { status: 'error', error: { code: 'not_found', message: 'Opaque diagnostic' } }
     commands.resolveReviewTabRepository.mockResolvedValue(refusal)
-    fixtureAnalysis.mockResolvedValue(refusal)
+    fixtureAnalysis.mockResolvedValue({ status: 'error', error: { code: 'repository_not_in_session', message: refusal.error.message } })
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()

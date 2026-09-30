@@ -13,6 +13,7 @@ import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensi
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
+  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_TREE_INDENT_PX,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
@@ -40,6 +41,7 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageLoading?: Readonly<Record<number, boolean>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   density: ReviewDensity
   densityBusy?: boolean
@@ -47,6 +49,7 @@ const props = withDefaults(defineProps<{
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
   error?: string | null
+  showFailureDetail?: boolean
   recovery?: ReviewAnalysisRecovery | null
   loading?: boolean
   phase?: ReviewRepositoryPhase | null
@@ -58,6 +61,7 @@ const props = withDefaults(defineProps<{
   selectedStackId: null,
   selectedAnchor: null,
   error: null,
+  showFailureDetail: true,
   recovery: null,
   loading: false,
   analyzing: false,
@@ -65,6 +69,7 @@ const props = withDefaults(defineProps<{
   progress: null,
   manifest: null,
   pageErrors: () => ({}),
+  pageLoading: () => ({}),
   pageRecoveries: () => ({}),
 })
 
@@ -109,6 +114,10 @@ const confidence = computed(() => props.analysis?.confidence === null || props.a
   : `${Math.round(props.analysis.confidence * 100)}%`)
 const needsRepository = computed(() => props.recovery === 'linkLocalRepository')
 const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null || needsRepository.value ? copy.noPlanTitle : copy.unavailableTitle))
+const emptyDetail = computed(() => {
+  if (needsRepository.value) return props.showFailureDetail ? props.error ?? undefined : undefined
+  return props.error === null ? copy.noPlanBody : copy.unavailableBody
+})
 const busy = computed(() => props.loading || props.analyzing)
 const actionLabel = computed(() => {
   if (props.error !== null) return copy.retry
@@ -265,6 +274,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
 
 <template>
   <aside class="review-analysis-panel" :aria-label="copy.title">
+    <span v-if="busy && phase" class="sr-only" role="status">{{ REVIEW_REPOSITORY_PHASE_COPY[phase] }}</span>
     <header class="review-analysis-header">
       <div class="review-analysis-identity">
         <p class="review-analysis-kicker">{{ copy.title }}</p>
@@ -291,7 +301,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       <GcEmptyState
         :icon="REVIEW_ANALYSIS_ICONS.noPlan"
         :line="needsRepository || error === null ? copy.noPlanTitle : copy.unavailableTitle"
-        :detail="needsRepository ? error ?? undefined : error === null ? copy.noPlanBody : copy.unavailableBody"
+        :detail="emptyDetail"
       />
       <GcButton v-if="needsRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
@@ -315,6 +325,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           :analysis="analysis"
           :manifest="manifest"
           :page-errors="pageErrors"
+          :page-loading="pageLoading"
           :page-recoveries="pageRecoveries"
           :selected-stack-id="selectedStackId"
           @select="emit('selectStack', $event)"

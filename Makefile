@@ -2,7 +2,7 @@ SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-read-dagger-var = $(strip $(shell if [ -f .env.dagger ] || [ -f .env.dagger.local ]; then python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES); fi))
+read-dagger-var = $(strip $(shell python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES)))
 
 DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
 DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
@@ -58,6 +58,9 @@ GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
 GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
 ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES)),)
 $(error Invalid .env.dagger assignment)
+endif
+ifneq ($(findstring __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES)),)
+$(error Dagger main worktree is unavailable)
 endif
 ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)

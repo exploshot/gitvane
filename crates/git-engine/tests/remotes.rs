@@ -497,6 +497,82 @@ fn push_request(force: bool) -> PushRequest {
 }
 
 #[test]
+fn refspec_push_resolves_a_raw_commit_oid() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let local = advance_local(&fixture);
+    let source = CountingCredentialSource::default();
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: local.to_string(),
+        destination_branch: ALIAS_BRANCH.to_string(),
+        expected_remote_oid: None,
+    };
+
+    let outcome = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(outcome.branch_name, ALIAS_BRANCH);
+    assert_eq!(outcome.local_oid, local.to_string());
+    assert_eq!(fixture.remote.refname_to_id(ALIAS_REF).unwrap(), local);
+}
+
+#[test]
+fn refspec_push_refuses_a_non_fast_forward_destination() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let (local, remote) = fixture.diverge();
+    let source = CountingCredentialSource::default();
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: MAIN_BRANCH.to_string(),
+        destination_branch: MAIN_BRANCH.to_string(),
+        expected_remote_oid: None,
+    };
+
+    let error = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::PushNonFastForward { .. }));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
+    assert_ne!(local, remote);
+}
+
+#[test]
+fn refspec_push_refuses_an_empty_source() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let source = CountingCredentialSource::default();
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: String::new(),
+        destination_branch: MAIN_BRANCH.to_string(),
+        expected_remote_oid: None,
+    };
+
+    let error = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::Validation { .. }));
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
 fn list_remotes_reports_the_configured_origin() {
     let fixture = BareRemoteFixture::new(LIST_FIXTURE);
     let entries = list_remotes(repo_path(&fixture)).unwrap();

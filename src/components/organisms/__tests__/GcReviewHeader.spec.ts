@@ -13,7 +13,7 @@ const detail: ProviderReviewDetail = {
   request: {
     id: 'review-id', number: 7, title: 'Review title', body: '', state: 'open', draft: false,
     author: 'author', sourceBranch: 'topic', targetBranch: 'main', headOid: HEAD_OID,
-    baseOid: 'a'.repeat(40), fromFork: false, webUrl: 'https://example.test/review', updatedAt: '',
+    baseOid: 'a'.repeat(40), changedFiles: null, fromFork: false, webUrl: 'https://example.test/review', updatedAt: '',
   },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
   checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null },

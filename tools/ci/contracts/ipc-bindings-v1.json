@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "4dd409f76fea9d669af20580fb0429d442de9d09",
-  "commandCount": 241,
+  "baselineCommit": "fefa59bf840fa3ff41d629bbd4f28ef1c78f1de8",
+  "commandCount": 243,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -11,6 +11,7 @@
     "remove_issue_tracker_binding",
     "get_issue_tracker_preview",
     "list_assigned_issue_tracker_issues",
+    "list_open_issue_tracker_issues",
     "get_issue_tracker_asset",
     "open_issue_tracker_issue",
     "connect_provider",
@@ -18,6 +19,7 @@
     "disconnect_provider",
     "map_provider_repository",
     "list_provider_issues",
+    "get_provider_issue",
     "open_provider_issue_in_browser",
     "get_provider_review",
     "load_provider_review_page",
@@ -245,6 +247,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 168032,
-  "sha256": "07a0043f46b60a13d802437a3da102b749b4c9cf0f78b7c16cf5fca744c0888d"
+  "byteLength": 173121,
+  "sha256": "ad0c07b19e14e7d5192b7b79cb7cac2b051ca71547ae38a014b4b48c149611f7"
 }

@@ -806,7 +806,7 @@ describe('GcPrDiffViewer', () => {
     expect(wrapper.get('.diff-file-scope').text())
       .toContain(REVIEW_FILE_TREE_COPY.scopeSummary(stackScope.title, included.length))
 
-    const next = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.nextFile)!
+    const next = wrapper.get(`[aria-label="${REVIEW_DIFF_COPY.nextFile}"]`)
     await next.trigger('click')
     expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/stores/one.ts'])
     await wrapper.setProps({ selectedPath: 'src/stores/one.ts' })

@@ -30,6 +30,66 @@ pub mod saved_pr_view_commands;
 pub mod stack_commands;
 pub mod stack_submission;
 
+use std::path::Path;
+
+use specta::Language;
+
+const CONSTANTS_START: &str = "/** user-defined constants **/\n\n";
+const TYPES_START: &str = "\n\n/** user-defined types **/";
+
+pub struct StableSpectaBuilder {
+    inner: tauri_specta::Builder<tauri::Wry>,
+}
+
+impl StableSpectaBuilder {
+    pub fn export_str(
+        &self,
+        config: specta_typescript::Typescript,
+    ) -> Result<String, specta_typescript::ExportError> {
+        self.render(&config)
+    }
+
+    fn render(
+        &self,
+        config: &specta_typescript::Typescript,
+    ) -> Result<String, specta_typescript::ExportError> {
+        let bindings = self.inner.export_str(config)?;
+        let missing_section = || {
+            specta_typescript::ExportError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "generated binding constants section is missing",
+            ))
+        };
+        let (before, remainder) =
+            bindings.split_once(CONSTANTS_START).ok_or_else(missing_section)?;
+        let (constants, after) = remainder.split_once(TYPES_START).ok_or_else(missing_section)?;
+        let mut lines: Vec<&str> = constants.lines().collect();
+        lines.sort_unstable();
+        Ok(format!("{before}{CONSTANTS_START}{}{TYPES_START}{after}", lines.join("\n")))
+    }
+
+    pub fn export(
+        &self,
+        config: specta_typescript::Typescript,
+        path: impl AsRef<Path>,
+    ) -> Result<(), specta_typescript::ExportError> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let bindings = self.render(&config)?;
+        std::fs::write(path, bindings)?;
+        config.format(path)?;
+        Ok(())
+    }
+
+    pub fn invoke_handler(
+        &self,
+    ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+        self.inner.invoke_handler()
+    }
+}
+
 #[derive(serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 struct PrInboxBindingConstants {
@@ -47,8 +107,8 @@ pub fn specta_typescript_config() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
 }
 
-pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new()
+pub fn specta_builder() -> StableSpectaBuilder {
+    let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             issue_tracker_commands::list_issue_tracker_connections,
             issue_tracker_commands::connect_issue_tracker,
@@ -344,5 +404,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::SetReviewDensityRequest>()
         .typ::<shared_types::SetReviewNodeExpandedRequest>()
         .typ::<shared_types::ReviewNodeExpansion>()
-        .typ::<shared_types::InboxRanking>()
+        .typ::<shared_types::InboxRanking>();
+    StableSpectaBuilder { inner }
 }

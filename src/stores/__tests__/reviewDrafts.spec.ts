@@ -228,7 +228,7 @@ describe('useReviewDraftsStore register', () => {
 
   it('keeps a saved draft state when sync resolves the same repository again', async () => {
     const store = useReviewDraftsStore()
-    seedAvailableRecord(store, { localRepositoryId: 'repo-id', repoPath: '/path', syncState: 'saved', draft: draft({ localRepositoryId: 'repo-id' }) })
+    seedAvailableRecord(store, { localRepositoryId: 'repo-id', repoPath: '/path', pullRequestId: 'pull-request-42', syncState: 'saved', draft: draft({ localRepositoryId: 'repo-id', pullRequestId: 'pull-request-42' }) })
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } })
 
     await store.refreshRepository(TAB_ID)

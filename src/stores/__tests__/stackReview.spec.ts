@@ -4,9 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
+import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useStackReviewStore } from '@/stores/stackReview'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { linearStackFixture, providerBinding, stackEdge, stackNode } from '@/tests/support/stackFixtures'
 import type { ProviderReviewDetail, StackNavigationView } from '@/types/generated/bindings'
@@ -60,6 +62,7 @@ describe('stack review navigation', () => {
     const wrapper = mount(GcReviewWorkspaceView)
     await flushPromises()
     expect(wrapper.getComponent(GcProviderReview).props('detail').files.items[0].path).toBe('1.ts')
+    await wrapper.get(`[aria-label="${REVIEW_DIFF_COPY.stackActions}"]`).trigger('click')
     const target = wrapper.getComponent(GcStackReviewNavigation).findAll('button').find(button => button.text().includes('#2'))
     if (!target) throw new Error('Child navigation button missing')
     await target.trigger('click')
@@ -148,7 +151,8 @@ describe('stack review navigation', () => {
     await store.associate(id, stack().id)
     commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'refresh failed' } })
     await store.navigate(id, 'two')
-    expect(reviews.records[target].error).toBe('refresh failed')
+    expect(reviews.records[target].error).toBeNull()
+    expect(useToastStore().items.some(item => item.details === 'refresh failed')).toBe(true)
     expect(store.records[target]).toBeUndefined()
   })
   it('does not overwrite a newer target association after an older navigation load finishes', async () => {

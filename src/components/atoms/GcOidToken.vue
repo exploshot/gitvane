@@ -9,7 +9,6 @@ import { useToastStore } from '@/stores/toasts'
 
 const props = defineProps<{ oid: string }>()
 const feedback = ref<'idle' | 'copied'>('idle')
-const toasts = useToastStore()
 const COPY_FAILURE_TOAST_KEY = 'oid-copy-failure'
 let copyRequest = 0
 watch(() => props.oid, () => { copyRequest++; feedback.value = 'idle' }, { flush: 'sync' })
@@ -22,7 +21,7 @@ async function copyOid(): Promise<void> {
     await navigator.clipboard.writeText(props.oid)
     if (request === copyRequest) feedback.value = 'copied'
   } catch {
-    if (request === copyRequest) toasts.show({ key: COPY_FAILURE_TOAST_KEY, kind: 'error', message: copy.copyFailed })
+    if (request === copyRequest) useToastStore().show({ key: COPY_FAILURE_TOAST_KEY, kind: 'error', message: copy.copyFailed })
   }
 }
 </script>

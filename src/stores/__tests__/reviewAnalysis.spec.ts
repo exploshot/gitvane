@@ -29,7 +29,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
+import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
@@ -213,7 +213,7 @@ describe('review analysis store', () => {
   })
 
   it('uses the stored expansion list after false removes an override', async () => {
-    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
     mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([{ kind: 'file', fileId: 'request' }]))
     mockCommands.setReviewNodeExpanded.mockResolvedValue(ok({ nodeId: { kind: 'file', fileId: 'request' }, expanded: false }))
     const store = useReviewAnalysisStore()
@@ -441,9 +441,7 @@ describe('review analysis store', () => {
       })).mockResolvedValue(ok(null))
       const store = useReviewAnalysisStore()
       const loading = store.load(review, headOid)
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
       expect(store.active.loading).toBe(true)
       expect(store.active.progress?.filesDone).toBe(1200)
       expect(mockCommands.getReviewPrecomputeProgress).toHaveBeenCalledWith(review, headOid)
@@ -451,6 +449,37 @@ describe('review analysis store', () => {
       await loading
       expect(store.active.manifest?.scope.headOid).toBe(headOid)
       expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps waiting beyond the progress timeout while precompute remains active', async () => {
+    vi.useFakeTimers()
+    try {
+      let manifestReady = false
+      mockCommands.getReviewAnalysisManifest.mockImplementation(async () => manifestReady
+        ? ok(paged(analysis()))
+        : { status: 'error', error: { code: 'not_found', message: 'review analysis manifest is pending' } })
+      mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
+        phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
+        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
+      }))
+      const store = useReviewAnalysisStore()
+      const loading = store.load(review, headOid)
+      await Promise.resolve()
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(
+        REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS + REVIEW_PRECOMPUTE_POLL_MS * 2,
+      )
+      expect(store.active.loading).toBe(true)
+      expect(store.active.error).toBeNull()
+      expect(store.active.progress?.filesDone).toBe(1200)
+      manifestReady = true
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await loading
+      expect(store.active.manifest?.scope.headOid).toBe(headOid)
+      expect(store.active.error).toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -489,9 +518,7 @@ describe('review analysis store', () => {
       }))
       const store = useReviewAnalysisStore()
       const loading = store.load(review, headOid)
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
       expect(store.active.progress?.filesDone).toBe(7)
       vi.advanceTimersByTime(REVIEW_PRECOMPUTE_POLL_MS)
       await Promise.resolve()
@@ -535,7 +562,7 @@ describe('review analysis store', () => {
   it('settles lost preference reads and allows a later load to retry', async () => {
     vi.useFakeTimers()
     try {
-      mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+      mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
       mockCommands.getReviewDensity.mockImplementationOnce(() => new Promise(() => {}))
       mockCommands.getReviewNodeExpansions.mockImplementationOnce(() => new Promise(() => {}))
       const store = useReviewAnalysisStore()
@@ -643,7 +670,7 @@ describe('review analysis store', () => {
     const file = plan.files[0]
     if (file === undefined) throw new Error('review file fixture is missing')
     file.sectionTree = {
-      sections: Array.from({ length: expandedSectionCount }, (_, ordinal) => ({
+      sections: Array.from({ length: expandedSectionCount }, (_, ordinal) => reviewSection({
         id: `section-${ordinal}`, title: `Section ${ordinal}`, reviewPriority: 'primary' as const,
         changeKind: 'runtime' as const, explanation: '', changedLineRanges: [],
       })),

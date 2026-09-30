@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
+import { REVIEW_CANVAS_NODE_COPY } from '@/constants/reviewAnalysis'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewFileDraft } from '@/tests/support/reviewAnalysisFixtures'
 

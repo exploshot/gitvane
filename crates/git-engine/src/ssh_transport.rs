@@ -874,7 +874,10 @@ pub(super) fn push(
             }
         }
     } else if let Some(remote_oid) = advertised_oid {
-        if !push_target.force && !is_fast_forward(repo, local_oid, remote_oid)? {
+        if !push_target.force
+            && push_target.expected_oid.is_none()
+            && !is_fast_forward(repo, local_oid, remote_oid)?
+        {
             return Err(Error::PushNonFastForward {
                 remote_name: remote_name.to_owned(),
                 branch_name: branch_name.to_owned(),

@@ -28,11 +28,15 @@ import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
+  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_RECOVERY_COPY,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_ICONS,
   REVIEW_CANVAS_NODE_COPY as nodeCopy,
   REVIEW_CONSTELLATION_COPY as copy,
+  REVIEW_PROGRESS_MAX,
+  reviewProgressFraction,
+  reviewProgressTaskDetail,
 } from '@/constants/reviewAnalysis'
 import {
   REVIEW_CANVAS_CULL_MARGIN_PX,
@@ -92,6 +96,7 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageLoading?: Readonly<Record<number, boolean>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   density: ReviewDensity
   densityBusy?: boolean
@@ -133,6 +138,7 @@ const props = withDefaults(defineProps<{
   localAnalysisMode: false,
   manifest: null,
   pageErrors: () => ({}),
+  pageLoading: () => ({}),
   pageRecoveries: () => ({}),
 })
 
@@ -204,6 +210,9 @@ const stepTotal = computed(() => steps.value.length)
 const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepIndex.value + 1, stepTotal.value)))
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
 const busy = computed(() => props.loading || props.analyzing)
+const activePhase = computed(() => props.progress?.phase ?? props.phase)
+const progressDetail = computed(() => reviewProgressTaskDetail(activePhase.value, props.progress, props.analyzing))
+const progressFraction = computed(() => reviewProgressFraction(props.progress, activePhase.value))
 const currentStepId = computed(() => selectedId.value)
 const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])
 const stackNumber = computed(() => {
@@ -808,6 +817,7 @@ defineExpose({
     class="review-constellation"
     :aria-label="copy.canvas"
   >
+    <span v-if="busy && phase" class="sr-only" role="status">{{ REVIEW_REPOSITORY_PHASE_COPY[phase] }}</span>
     <aside
       class="review-rail"
       role="group"
@@ -818,7 +828,7 @@ defineExpose({
         :density="density"
         :shown="view.visibleCount.value"
         :folded="view.foldedCount.value"
-        :busy="analysis === null || busy || densityBusy"
+        :busy="analysis === null || densityBusy"
         @update:density="chooseDensity"
       />
       <GcReviewStackRail
@@ -827,6 +837,7 @@ defineExpose({
         :analysis="analysis"
         :manifest="manifest"
         :page-errors="pageErrors"
+        :page-loading="pageLoading"
         :page-recoveries="pageRecoveries"
         :selected-stack-id="selectedStackId ?? (currentStepId === null ? null : stackForStep(currentStepId)?.id ?? null)"
         :selected-file-id="selectedFileId"
@@ -840,6 +851,13 @@ defineExpose({
       ref="canvasRef"
       class="review-canvas"
     >
+      <div v-if="progress !== null && progress.phase !== 'complete'"
+        class="review-constellation-progress"
+        role="status"
+        data-ui="review-constellation.progress">
+        <span>{{ progressDetail }}</span>
+        <progress :value="progressFraction" :max="REVIEW_PROGRESS_MAX" :aria-label="progressDetail" />
+      </div>
       <div v-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">
         <p v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">{{ copy.pageUnavailable }}</p>
@@ -847,7 +865,7 @@ defineExpose({
         <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
       </div>
       <div
-        v-else-if="layout.nodes.length === 0 && !busy"
+        v-else-if="layout.nodes.length === 0"
         class="review-constellation-empty"
       >
         <GcEmptyState
@@ -996,12 +1014,7 @@ defineExpose({
                     data-review-canvas-diff
                   >
                     <p v-if="props.fileDiffs[placed.card.fileId]?.error" role="status">{{ nodeCopy.diffUnavailable }}</p>
-                    <p
-                      v-else-if="diffFor(placed.card.fileId) === null"
-                      role="status"
-                    >
-                      {{ nodeCopy.diffLoading }}
-                    </p>
+                    <div v-else-if="diffFor(placed.card.fileId) === null" class="review-canvas-preview-pending" :aria-label="nodeCopy.diffLoading" />
                     <div
                       v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
                       class="review-canvas-node-diff-content"
@@ -1053,7 +1066,7 @@ defineExpose({
             <button type="button" @click="showOlderSection">{{ designCopy.showOlderSection }}</button>
           </div>
       <GcReviewCanvasMinimap
-        v-if="minimapVisible && !busy"
+        v-if="minimapVisible"
         class="review-canvas-minimap-slot"
         :nodes="minimapNodes"
         :selected-id="currentStepId"
@@ -1160,6 +1173,19 @@ defineExpose({
   background-size: var(--gc-review-canvas-grid-size) var(--gc-review-canvas-grid-size);
   touch-action: none;
 }
+.review-constellation-progress {
+  position: absolute;
+  z-index: 1;
+  top: var(--gc-size-8);
+  left: var(--gc-size-8);
+  display: grid;
+  gap: var(--gc-size-4);
+  max-width: calc(100% - var(--gc-size-8) * 2);
+  padding: var(--gc-size-8);
+  border: var(--gc-size-1) solid var(--gc-bd);
+  background: var(--gc-review-canvas-bg);
+}
+.review-constellation-progress progress { width: 100%; }
 .review-canvas-pan {
   position: absolute;
   inset: 0 auto auto 0;

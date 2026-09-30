@@ -6,6 +6,7 @@ import {
   portIsFree,
 } from './port-guard.mjs';
 import { superviseChild } from './supervised-child.mjs';
+import { runRestartLoop } from './restart-loop.mjs';
 
 const DEV_PORT = 5173;
 const LOOPBACK_HOSTS = ['::1', '127.0.0.1'];
@@ -14,6 +15,7 @@ const FORCE_CLEAN_ENV = 'GITVANE_DEV_FORCE_CLEAN_STALE_PORT';
 const KILL_GRACE_MS = 5000;
 const STALE_RECHECK_MS = 300;
 const STALE_RECHECK_ATTEMPTS = 10;
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 function wantsForceClean() {
   return process.argv.includes(FORCE_CLEAN_FLAG) || process.env[FORCE_CLEAN_ENV] === '1';
@@ -89,8 +91,10 @@ async function ensurePortFree() {
 }
 
 let launch = null;
+let stopping = false;
 
 function abandonLaunch(error) {
+  stopping = true;
   if (launch !== null) launch.stop();
   console.error(`The GitVane dev launch failed: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
@@ -107,8 +111,11 @@ async function spawnDevServer() {
       killGraceMs: KILL_GRACE_MS,
     },
   );
-  const result = await launch.done;
-  process.exitCode = result.code ?? (result.signal ? 1 : 0);
+  return launch.done;
+}
+
+for (const signal of STOP_SIGNALS) {
+  process.on(signal, () => { stopping = true; });
 }
 
 process.on('uncaughtException', abandonLaunch);
@@ -116,7 +123,8 @@ process.on('unhandledRejection', abandonLaunch);
 
 await ensurePortFree();
 try {
-  await spawnDevServer();
+  const result = await runRestartLoop(spawnDevServer, () => stopping);
+  if (result) process.exitCode = result.code ?? (result.signal ? 1 : 0);
 } catch (error) {
   abandonLaunch(error);
 }

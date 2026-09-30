@@ -1,7 +1,11 @@
 import importlib.util
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'read_dagger_var.py'
 SPEC = importlib.util.spec_from_file_location('read_dagger_var', SCRIPT)
@@ -10,6 +14,86 @@ SPEC.loader.exec_module(reader)
 
 
 class ReadDaggerVarTests(unittest.TestCase):
+    def test_linked_worktree_reads_main_settings_and_local_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            main = root / 'main checkout'
+            linked = root / 'linked worktree'
+            common = root / 'separate metadata'
+            initialized = subprocess.run(
+                ['git', 'init', '--separate-git-dir', str(common), str(main)],
+                capture_output=True, text=True)
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            committed = subprocess.run(
+                ['git', '-C', str(main), '-c', 'user.name=Fixture',
+                 '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty',
+                 '-m', 'fixture'], capture_output=True, text=True)
+            self.assertEqual(committed.returncode, 0, committed.stderr)
+            added = subprocess.run(
+                ['git', '-C', str(main), 'worktree', 'add', '-b', 'linked-fixture',
+                 str(linked)], capture_output=True, text=True)
+            self.assertEqual(added.returncode, 0, added.stderr)
+            self.assertTrue((main / '.git').is_file())
+            self.assertNotEqual(common.name, '.git')
+            (linked / 'tools/ci').mkdir(parents=True)
+            shutil.copyfile(SCRIPT, linked / 'tools/ci/read_dagger_var.py')
+            shutil.copyfile(SCRIPT.parents[2] / 'Makefile', linked / 'Makefile')
+            (linked / 'flake.nix').write_text('daggerVersion = "0.21.9";\n')
+            (linked / 'probe.mk').write_text(
+                'print-dagger-selection:\n'
+                '\t@printf "%s\\n" "$(DAGGER_ENGINE)" "$(DAGGER_DOCKER_HOST)" '
+                '"$(GATE_CARGO_JOBS)" "$(GATE_LANES)" "$(DAGGER_LOCAL_DEFAULT)"\n')
+            (main / '.env.dagger').write_text(
+                '_EXPERIMENTAL_DAGGER_RUNNER_HOST=tcp://base-engine:1234\n')
+            (main / '.env.dagger.local').write_text(
+                '_EXPERIMENTAL_DAGGER_RUNNER_HOST=tcp://main-engine:1234\n'
+                'DOCKER_HOST=ssh://main-docker\n'
+                'GATE_CARGO_JOBS=12\n'
+                'GATE_LANES=3\n')
+            environment = os.environ.copy()
+            for name in ('_EXPERIMENTAL_DAGGER_RUNNER_HOST', 'DOCKER_HOST',
+                         'GATE_CARGO_JOBS', 'GATE_LANES', 'DAGGER_ENGINE',
+                         'DAGGER_RUN', 'DAGGER_LOCAL_DEFAULT'):
+                environment.pop(name, None)
+            cases = [
+                (None, ['tcp://main-engine:1234', 'ssh://main-docker', '12', '3', '']),
+                ('_EXPERIMENTAL_DAGGER_RUNNER_HOST=tcp://linked-engine:1234\n'
+                 'GATE_LANES=4\n',
+                 ['tcp://linked-engine:1234', 'ssh://main-docker', '12', '4', '']),
+            ]
+            checked = 0
+            for override, expected in cases:
+                if override is not None:
+                    (linked / '.env.dagger.local').write_text(override)
+                result = subprocess.run(
+                    ['make', '--silent', '-f', 'Makefile', '-f', 'probe.mk',
+                     'print-dagger-selection', 'GATE_LOCK=fixture', 'GATE_RAW_LOG=fixture'],
+                    cwd=linked, env=environment, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), expected)
+                checked += 1
+            self.assertGreater(checked, 0)
+            self.assertEqual(checked, len(cases))
+
+    def test_common_dir_lookup_failure_blocks_local_fallback(self):
+        with mock.patch.object(reader.subprocess, 'run', side_effect=OSError):
+            files = reader.env_files(['.env.dagger', '.env.dagger.local'])
+        self.assertEqual(files, [reader.INVALID])
+        self.assertGreater(len(files), 0)
+
+    def test_bare_common_dir_reports_missing_main_worktree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            common = Path(directory)
+            common_result = subprocess.CompletedProcess(
+                [], 0, stdout=str(common) + '\n', stderr='')
+            worktree_result = subprocess.CompletedProcess(
+                [], 0, stdout=b'worktree ' + os.fsencode(common) + b'\0bare\0\0',
+                stderr=b'')
+            with mock.patch.object(reader.subprocess, 'run',
+                                   side_effect=[common_result, worktree_result]):
+                files = reader.env_files(['.env.dagger'])
+        self.assertEqual(files, [reader.MISSING_MAIN_WORKTREE])
+
     def test_quoted_unquoted_and_exported_assignments(self):
         cases = [
             ('GATE_CARGO_JOBS=2\n', '2'),

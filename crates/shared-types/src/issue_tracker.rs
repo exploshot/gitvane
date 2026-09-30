@@ -146,6 +146,7 @@ pub enum TrackerIssueListOutcome {
     Fresh {
         issues: Vec<TrackerIssuePreview>,
         records: Vec<crate::ConnectedIssue>,
+        #[serde(rename = "lookupFailures")]
         lookup_failures: Vec<TrackerProjectLookupFailure>,
         #[serde(rename = "nextOffset")]
         next_offset: Option<u32>,
@@ -155,6 +156,7 @@ pub enum TrackerIssueListOutcome {
     Stale {
         issues: Vec<TrackerIssuePreview>,
         records: Vec<crate::ConnectedIssue>,
+        #[serde(rename = "lookupFailures")]
         lookup_failures: Vec<TrackerProjectLookupFailure>,
         #[serde(rename = "nextOffset")]
         next_offset: Option<u32>,
@@ -164,9 +166,11 @@ pub enum TrackerIssueListOutcome {
     },
     Unavailable {
         reason: TrackerIssueListFailure,
+        #[serde(rename = "lookupFailures")]
         lookup_failures: Vec<TrackerProjectLookupFailure>,
     },
     MissingMapping {
+        #[serde(rename = "lookupFailures")]
         lookup_failures: Vec<TrackerProjectLookupFailure>,
     },
 }

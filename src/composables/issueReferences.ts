@@ -33,7 +33,7 @@ export function referenceMatchesRepository(repository: string | null, fullPath: 
   if (repository === null) return true
   const candidate = repository.toLowerCase()
   const target = fullPath.toLowerCase()
-  return candidate === target || candidate.endsWith(`/${target}`)
+  return candidate === target
 }
 const TRACKER_PATTERN = /(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*)-([0-9]+)(?![A-Za-z0-9_])/g
 const QUALIFIED_PATTERN = /(?<![A-Za-z0-9_])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)([#!])([0-9]+)(?![A-Za-z0-9_])/g

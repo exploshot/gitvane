@@ -28,6 +28,11 @@ it('resolves numeric references only against the repository provider and recogni
   expect(issueReferences('Fix !123', [], provider)).toEqual([])
 })
 
+it('matches qualified references against the complete repository path', () => {
+  const provider = { connectionId: 'gitlab', fullPath: 'team/repo' }
+  expect(issueReferences('other/team/repo#973 TEAM/REPO#974', [], provider).map(reference => reference.issueId)).toEqual(['#974'])
+})
+
 it('ignores numeric release segments and round-trips every generated issue branch shape', () => {
   expect(parseIssueReferences('release/2026/09')).toEqual([])
   expect(parseIssueReferences('fix/NGG-978/release/2026/09').map(reference => reference.issueId)).toEqual(['NGG-978'])

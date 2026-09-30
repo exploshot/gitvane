@@ -398,7 +398,7 @@ pub(crate) async fn dependency_repository(
             .review_capture_connection(&review.connection_id)
             .await
             .map_err(IpcError::from)?;
-        prepare_repository(&mut target, &connection, review_scope, service, None).await?;
+        prepare_repository(&mut target, &connection, review_scope, service, None, None).await?;
     }
     let repository = Arc::clone(repository_access(&target)?);
     revalidate_repository(review, &target, store, provider).await?;
@@ -411,7 +411,11 @@ async fn prepare_repository(
     scope: ReviewAnalysisScope,
     service: &ReviewRepositoryService,
     progress: Option<&Channel<ReviewRepositoryProgress>>,
+    cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<(), IpcError> {
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     if target.repository_access.is_some() {
         return Ok(());
     }
@@ -435,7 +439,7 @@ async fn prepare_repository(
         .review_repository_credentials(&identity, login)
         .await
         .map_err(IpcError::from)?;
-    let repository = service.prepare(request, scope, Arc::new(credentials)).await?;
+    let repository = service.prepare(request, scope, Arc::new(credentials), cancellation).await?;
     target.repository_access = Some(Arc::new(repository));
     Ok(())
 }
@@ -1244,13 +1248,15 @@ async fn run_review_analysis(
     let prefer_local = matches!(selection, ReviewInventorySelection::Local { .. });
     let (capture, _) = captured_review(&target, &connection, captured.clone(), prefer_local)
         .map_err(IpcError::from)?;
-    let preparation =
-        prepare_repository(&mut target, &connection, capture.scope, service, Some(progress));
-    if let Some(cancellation) = cancellation {
-        cancellation.race(preparation).await.map_err(IpcError::from)?;
-    } else {
-        preparation.await
-    }?;
+    prepare_repository(
+        &mut target,
+        &connection,
+        capture.scope,
+        service,
+        Some(progress),
+        cancellation,
+    )
+    .await?;
     if let Some(cancellation) = cancellation {
         cancellation.checkpoint().map_err(IpcError::from)?;
     }

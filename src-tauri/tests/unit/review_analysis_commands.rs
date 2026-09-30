@@ -162,7 +162,7 @@ async fn get_review_analysis_impl(
     };
     let connection =
         provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
-    prepare_repository(&mut target, &connection, scope, service, Some(progress)).await?;
+    prepare_repository(&mut target, &connection, scope, service, Some(progress), None).await?;
     revalidate_repository(&review, &target, store, provider).await?;
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
     match cached {
@@ -2289,7 +2289,10 @@ async fn head_change_interrupts_managed_preparation_before_replacement_starts() 
     const POLL: std::time::Duration = std::time::Duration::from_millis(1);
     let fixture = ManagedCommandFixture::new(false, false).await;
     let (entered, mut preparation_started) = tokio::sync::mpsc::unbounded_channel();
+    let (cancelled, mut preparation_cancelled) = tokio::sync::mpsc::unbounded_channel();
     let (stopped, mut preparation_stopped) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_release = Arc::clone(&release);
     let service = Arc::new(ReviewRepositoryService::with_preparer(
         fixture.directory.path().join("app"),
         Arc::new(move |_, _, control| {
@@ -2305,6 +2308,10 @@ async fn head_change_interrupts_managed_preparation_before_replacement_starts() 
                         std::thread::sleep(POLL);
                     }
                     Err(error) => {
+                        cancelled.send(()).expect("preparation observes cancellation");
+                        while !worker_release.load(std::sync::atomic::Ordering::SeqCst) {
+                            std::thread::sleep(POLL);
+                        }
                         stopped.send(()).expect("preparation stops");
                         return Err(error);
                     }
@@ -2356,17 +2363,93 @@ async fn head_change_interrupts_managed_preparation_before_replacement_starts() 
         )
         .expect("enqueue replacement analysis");
     assert_eq!(
+        tokio::time::timeout(DEADLINE, preparation_cancelled.recv())
+            .await
+            .expect("managed preparation observes cancellation"),
+        Some(())
+    );
+    assert!(replacement_received.try_recv().is_err());
+    release.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, preparation_stopped.recv())
+            .await
+            .expect("managed preparation exits"),
+        Some(())
+    );
+    assert_eq!(
         tokio::time::timeout(DEADLINE, replacement_received.recv())
             .await
             .expect("replacement gets account slot"),
         Some(())
     );
+    queue.shutdown_and_drain().await.expect("drain jobs");
+}
+
+#[tokio::test]
+async fn cancelled_managed_preparation_joins_worker_and_returns_cancellation() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+    const POLL: std::time::Duration = std::time::Duration::from_millis(1);
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let review_scope = cached_scope(&fixture.target).expect("review scope");
+    let connection = connection(&scope());
+    let identity =
+        managed_identity(&connection, &fixture.target.account, &fixture.target.repository)
+            .expect("managed identity");
+    let request = managed_request(&identity, &review_scope, PULL_REQUEST_NUMBER as u64)
+        .expect("managed request");
+    let (started, mut worker_started) = tokio::sync::mpsc::unbounded_channel();
+    let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_exited = Arc::clone(&exited);
+    let service = ReviewRepositoryService::with_preparer(
+        fixture.directory.path().join("app"),
+        Arc::new(move |_, _, control| {
+            started.send(()).expect("worker starts");
+            loop {
+                match control.check() {
+                    Ok(()) => std::thread::sleep(POLL),
+                    Err(error) => {
+                        worker_exited.store(true, std::sync::atomic::Ordering::SeqCst);
+                        return Err(error);
+                    }
+                }
+            }
+        }),
+    );
+    let (completed, mut result_received) = tokio::sync::mpsc::unbounded_channel();
+    let queue = ReviewPrecomputeQueue::default();
+    queue
+        .enqueue_with_progress(
+            fixture.target.account.id.as_str().to_owned(),
+            fixture.target.pull_request.id.as_str().to_owned(),
+            review_scope.head_oid.clone(),
+            ReviewOrderRuleTable::default().digest(),
+            move |_, cancellation| async move {
+                let result = service
+                    .prepare(
+                        request,
+                        review_scope,
+                        Arc::new(FixtureCredentials),
+                        Some(&cancellation),
+                    )
+                    .await;
+                completed.send(result.map(|_| ())).expect("preparation returns");
+                Ok(())
+            },
+        )
+        .expect("enqueue preparation");
     assert_eq!(
-        tokio::time::timeout(DEADLINE, preparation_stopped.recv())
+        tokio::time::timeout(DEADLINE, worker_started.recv())
             .await
-            .expect("managed preparation observes cancellation"),
+            .expect("worker starts promptly"),
         Some(())
     );
+    queue.cancel(fixture.target.pull_request.id.as_str()).expect("cancel preparation");
+    let result = tokio::time::timeout(DEADLINE, result_received.recv())
+        .await
+        .expect("worker exits promptly")
+        .expect("preparation result arrives");
+    assert!(matches!(result, Err(error) if error.code == crate::error::IpcErrorCode::JobCancelled));
+    assert!(exited.load(std::sync::atomic::Ordering::SeqCst));
     queue.shutdown_and_drain().await.expect("drain jobs");
 }
 
@@ -2681,7 +2764,7 @@ async fn publish_card_fixture_with_stacks(
     let request = managed_request(&identity, &capture.scope, PULL_REQUEST_NUMBER as u64).unwrap();
     let access = fixture
         .service
-        .prepare(request, capture.scope.clone(), Arc::new(FixtureCredentials))
+        .prepare(request, capture.scope.clone(), Arc::new(FixtureCredentials), None)
         .await
         .unwrap();
     let reconciled = reconcile_review_capture(fixture.worktree.to_str().unwrap(), capture).unwrap();

@@ -717,25 +717,22 @@ async fn connected_accounts(
     Ok(accounts)
 }
 
-async fn enqueue_gitlab_fact_refreshes(
+pub fn fact_refresh_account_ids<S>(accounts: &[InboxAccount<S>]) -> Vec<String> {
+    accounts
+        .iter()
+        .filter(|account| account.source.is_ok())
+        .map(|account| account.id.provider_account_id.as_str().to_owned())
+        .collect()
+}
+
+async fn enqueue_fact_refreshes(
     provider: &Arc<ProviderService>,
     accounts: &[InboxAccount<ConnectionInboxSource>],
     app: AppHandle,
 ) {
     let emit = app_fact_refresh_emitter(app);
-    for account in accounts {
-        if account
-            .source
-            .as_ref()
-            .is_ok_and(|source| source.scope().instance().kind() == ProviderKind::GitLab)
-        {
-            provider
-                .enqueue_fact_refresh_for_account(
-                    account.id.provider_account_id.as_str().to_owned(),
-                    Arc::clone(&emit),
-                )
-                .await;
-        }
+    for provider_account_id in fact_refresh_account_ids(accounts) {
+        provider.enqueue_fact_refresh_for_account(provider_account_id, Arc::clone(&emit)).await;
     }
 }
 
@@ -752,7 +749,7 @@ pub async fn sweep_pull_request_inbox(
     let summary = sweep_pull_request_inbox_with(&store, &gate, &accounts, &reconnect, &SystemClock)
         .await
         .map_err(IpcError::from)?;
-    enqueue_gitlab_fact_refreshes(provider.inner(), &accounts, app).await;
+    enqueue_fact_refreshes(provider.inner(), &accounts, app).await;
     Ok(summary)
 }
 
@@ -771,7 +768,7 @@ pub async fn poll_pull_request_inbox(
         &accounts,
         &app,
         &SystemClock,
-        enqueue_gitlab_fact_refreshes(provider.inner(), &accounts, app.clone()),
+        enqueue_fact_refreshes(provider.inner(), &accounts, app.clone()),
     )
     .await
     .map_err(IpcError::from)?;

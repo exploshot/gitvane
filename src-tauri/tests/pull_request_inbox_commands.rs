@@ -13,7 +13,7 @@ use gitvane_core::inbox_filters::{
 use gitvane_core::pull_request_teams::TeamMembershipSource;
 use ngg::provider_commands::ProviderService;
 use ngg::pull_request_inbox_commands::{
-    list_pull_request_inbox_with, poll_pull_request_inbox_with,
+    fact_refresh_account_ids, list_pull_request_inbox_with, poll_pull_request_inbox_with,
     poll_pull_request_inbox_with_refresh, sweep_pull_request_inbox_with, InboxAccount,
     InboxAccountId, PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource,
     ReconnectAccount, MIN_PR_INBOX_POLL_SECONDS,
@@ -764,7 +764,7 @@ async fn successful_sweep_commits_and_persists_validators_and_emits_once() {
 }
 
 #[tokio::test]
-async fn unchanged_gitlab_inbox_poll_still_dispatches_fact_refresh() {
+async fn unchanged_inbox_poll_dispatches_fact_refresh_for_github_and_gitlab() {
     let directory = TempDir::new().unwrap();
     let store = sql_store(&directory);
     let clock = TestClock::new(BASE_TIMESTAMP);
@@ -772,12 +772,26 @@ async fn unchanged_gitlab_inbox_poll_still_dispatches_fact_refresh() {
     let sink = RecordingSink::default();
     let provider_account_id = register_account(&store, "4101").await;
     let source = FakeSource::new_gitlab("4101");
+    let github_provider_account_id = register_account(&store, "4102").await;
+    let github_source = FakeSource::new("4102");
     source.script_signal(Ok(InboxSignalPoll {
         signal: InboxSignal::Unchanged { poll_interval: None },
         pending: Vec::new(),
     }));
-    let accounts =
-        vec![InboxAccount { id: account_id("gitlab", &provider_account_id), source: Ok(source) }];
+    let accounts = vec![
+        InboxAccount { id: account_id("gitlab", &provider_account_id), source: Ok(source) },
+        InboxAccount {
+            id: account_id("github", &github_provider_account_id),
+            source: Ok(github_source),
+        },
+    ];
+    assert_eq!(
+        fact_refresh_account_ids(&accounts),
+        vec![
+            provider_account_id.as_str().to_owned(),
+            github_provider_account_id.as_str().to_owned()
+        ]
+    );
     let scheduled = AtomicUsize::new(0);
 
     let outcome =

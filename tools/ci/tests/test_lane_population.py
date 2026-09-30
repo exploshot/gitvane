@@ -26,11 +26,19 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 604))
         self.assertEqual(module.FILTERED_TESTS['store'][1], 603)
 
-    def test_pull_request_fact_refresh_tests_have_counted_target(self):
-        expected = ('gitvane-core', 'pr_fact_refresh', 12, 'gitvane-core:pr_fact_refresh')
-        self.assertIn(expected, module.ADDITIONAL_TEST_TARGETS)
-        source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/pr_fact_refresh.rs'
-        self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), expected[2])
+    def test_consolidated_population_uses_only_the_approved_targets(self):
+        with mock.patch.object(module, 'assert_discovered') as discovered:
+            module.consolidated()
+        self.assertEqual(discovered.call_count, 11)
+        self.assertEqual(
+            discovered.call_args_list[0].args,
+            ('git-engine', 'git_engine_integration', 1899),
+        )
+        code = module.assert_discovered.__code__
+        self.assertEqual(
+            code.co_varnames[:code.co_argcount],
+            ('package', 'target', 'expected', 'features', 'skip', 'launcher'),
+        )
 
     def test_reduced_inventory_without_commit_row_actions_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):

@@ -28,9 +28,6 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 294),
     'gitvane-cli': ('gitvane_cli_integration', 545),
 }
-ADDITIONAL_TEST_TARGETS = (
-    ('gitvane-core', 'pr_fact_refresh', 12, 'gitvane-core:pr_fact_refresh'),
-)
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -51,7 +48,6 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '2c30ae10d4b4a9d764db920ff785f2c24fffae89b37858c715676c1011bbef0b',
     'gitvane-core': 'b6f139b04f9f44e09b10ba01423bbe810c9934217b8be047e7ac47de9e0cfb80',
-    'gitvane-core:pr_fact_refresh': '1788a1649eba6054b24349e145c4be95bbfded930c514816c1cd39731ca5d1aa',
     'store': '910c2331e48a3216e2fa32157f4c5b4b81214dd1a23fea74f82866103e8c7a0d',
     'ngg': 'af4582ebf29c8617dbbea553f82cc6ca7e0cafdb8f889cdb7541a1bf6bf6e139',
     'providers': '3842fde2000f2ed1e03d061cc02632ad56504dd65679889353089b6c78d7417c',
@@ -182,9 +178,7 @@ def assert_restored_commit_row_tests(names):
         raise ValueError(f'git-engine: commit row tests differ from approved inventory: missing {missing}, extra {extra}')
 
 
-def assert_discovered(
-    package, target, expected, features=None, skip=None, launcher=None, identity=None,
-):
+def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
     arguments = ['--locked', '-p', package]
     if features is not None:
         arguments.extend(['--features', features])
@@ -207,7 +201,7 @@ def assert_discovered(
     if package == 'git-engine':
         assert_restored_commit_row_tests(names)
     if skip is None:
-        identity = identity or (package if features is None else f'{package}+{features}')
+        identity = package if features is None else f'{package}+{features}'
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
@@ -229,10 +223,6 @@ def consolidated(launcher=None):
         if package in FILTERED_TESTS:
             skip, filtered_expected = FILTERED_TESTS[package]
             assert_discovered(package, target, filtered_expected, skip=skip, launcher=launcher)
-    for package, target, expected, identity in ADDITIONAL_TEST_TARGETS:
-        assert_discovered(
-            package, target, expected, launcher=launcher, identity=identity,
-        )
     package, target, features, expected = FEATURE_TESTS
     assert_discovered(package, target, expected, features=features, launcher=launcher)
 

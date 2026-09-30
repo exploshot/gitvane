@@ -174,17 +174,29 @@ function failureToastKey(review: WorkspaceReview): string {
   return `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
 }
 
-function notifyFailure(review: WorkspaceReview, reason: unknown, retry: () => Promise<void>, message = reviewAnalysisMessage(reason).message): void {
-  useToastStore().show({
+function notifyFailure(review: WorkspaceReview, headOid: string | null, reason: unknown, retry: () => Promise<void>, message = reviewAnalysisMessage(reason).message): void {
+  const store = useReviewAnalysisStore()
+  const toasts = useToastStore()
+  const generation = store.requestGeneration
+  let toastId: number | null = null
+  const canRetry = (): boolean => {
+    const activeReview = store.activeReview
+    return activeReview !== null && sameReview(activeReview, review)
+      && store.requestGeneration === generation
+      && (store.activeKey === reviewKey(review, headOid) || store.active.manifest?.scope.headOid === headOid)
+      && !store.active.loading && !store.active.analyzing && !store.active.preferencesLoading
+      && toasts.items.some(item => item.id === toastId)
+  }
+  toastId = toasts.show({
     key: failureToastKey(review),
     kind: 'error',
     message,
     details: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed),
     action: {
       label: REVIEW_ANALYSIS_COPY.retry,
+      disabled: () => !canRetry(),
       run: async () => {
-        const activeReview = useReviewAnalysisStore().activeReview
-        if (activeReview === null || !sameReview(activeReview, review)) return
+        if (!canRetry()) return
         await retry()
       },
     },
@@ -411,7 +423,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (current()) {
             state.error = reviewAnalysisMessage(reason).message
             const review = record.review
-            if (review !== null) notifyFailure(review, reason, () => this.analyze(review, scope.headOid))
+            if (review !== null) notifyFailure(review, scope.headOid, reason, () => this.analyze(review, scope.headOid))
           }
         } finally {
           state.loading = false
@@ -580,7 +592,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record && record.manifest === manifest) {
           record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
           record.pageRecoveries[ordinal] = pageRecovery(reason)
-          notifyFailure(review, reason, () => this.analyze(review, manifest.scope.headOid))
+          notifyFailure(review, manifest.scope.headOid, reason, () => this.analyze(review, manifest.scope.headOid))
         }
       } finally {
         if (this.records[scopeKey] === record && record.manifest === manifest) record.pageLoading[ordinal] = false
@@ -633,7 +645,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) {
           fail(record, reason)
           const review = record.review
-          if (review !== null) notifyFailure(review, reason, () => this.analyze(review, scope.headOid))
+          if (review !== null) notifyFailure(review, scope.headOid, reason, () => this.analyze(review, scope.headOid))
         }
       } finally {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) record.preferencesLoading = false
@@ -643,9 +655,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const key = reviewKey(review, headOid)
       if (this.activeKey === key && !reload && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
-      if (this.activeReview !== null && !sameReview(this.activeReview, review)) {
-        useToastStore().remove(failureToastKey(this.activeReview))
-      }
+      if (this.activeReview !== null && !sameReview(this.activeReview, review)) useToastStore().remove(failureToastKey(this.activeReview))
+      useToastStore().remove(failureToastKey(review))
       this.activeKey = key
       this.activeReview = review
       this.clearSelectedDiff()
@@ -666,7 +677,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.phase = null
           this.transient.error = REVIEW_ANALYSIS_COPY.stale
           this.transient.recovery = 'syncAndRetry'
-          notifyFailure(review, new Error(REVIEW_ANALYSIS_COPY.stale), () => this.analyze(review, headOid), REVIEW_ANALYSIS_COPY.stale)
+          notifyFailure(review, headOid, new Error(REVIEW_ANALYSIS_COPY.stale), () => this.analyze(review, headOid), REVIEW_ANALYSIS_COPY.stale)
           return
         }
         const record = this.activate(manifest.scope)
@@ -698,7 +709,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.loading = false
           this.transient.phase = null
           failTarget(this.transient, reason)
-          notifyFailure(review, reason, () => this.analyze(review, headOid))
+          notifyFailure(review, headOid, reason, () => this.analyze(review, headOid))
         }
       }
     },
@@ -706,9 +717,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const key = reviewKey(review, headOid)
       if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
-      if (this.activeReview !== null && !sameReview(this.activeReview, review)) {
-        useToastStore().remove(failureToastKey(this.activeReview))
-      }
+      if (this.activeReview !== null && !sameReview(this.activeReview, review)) useToastStore().remove(failureToastKey(this.activeReview))
+      useToastStore().remove(failureToastKey(review))
       this.activeKey = key
       this.activeReview = review
       this.clearSelectedDiff()
@@ -725,7 +735,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           pending.phase = null
           pending.error = REVIEW_ANALYSIS_COPY.stale
           pending.recovery = 'syncAndRetry'
-          notifyFailure(review, new Error(REVIEW_ANALYSIS_COPY.stale), () => this.analyze(review, headOid), REVIEW_ANALYSIS_COPY.stale)
+          notifyFailure(review, headOid, new Error(REVIEW_ANALYSIS_COPY.stale), () => this.analyze(review, headOid), REVIEW_ANALYSIS_COPY.stale)
           return
         }
         const record = this.activate(manifest.scope)
@@ -756,7 +766,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           failTarget(pending, reason)
           pending.analyzing = false
           pending.phase = null
-          notifyFailure(review, reason, () => this.analyze(review, headOid))
+          notifyFailure(review, headOid, reason, () => this.analyze(review, headOid))
         }
       }
     },
@@ -778,7 +788,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             fail(record, reason)
             const review = record.review
             const headOid = record.analysis?.scope.headOid
-            if (review !== null && headOid !== undefined) notifyFailure(review, reason, () => this.analyze(review, headOid))
+            if (review !== null && headOid !== undefined) notifyFailure(review, headOid, reason, () => this.analyze(review, headOid))
           }
         }
       }
@@ -799,7 +809,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (this.activeScopeKey === scopeKey) {
             fail(record, reason)
             const review = record.review
-            if (review !== null) notifyFailure(review, reason, () => this.analyze(review, request.scope.headOid))
+            if (review !== null) notifyFailure(review, request.scope.headOid, reason, () => this.analyze(review, request.scope.headOid))
           }
         }
       }

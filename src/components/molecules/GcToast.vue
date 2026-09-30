@@ -29,7 +29,7 @@ onBeforeUnmount(clear)
         <pre data-toast-details class="mt-gc-8 max-h-[40vh] overflow-auto whitespace-pre-wrap font-mono text-gc-11 [overflow-wrap:anywhere]">{{ toast.details }}</pre>
       </details>
     </div>
-    <button v-if="toast.action" type="button" class="shrink-0 whitespace-nowrap text-ac underline disabled:cursor-wait disabled:opacity-dimmed" data-toast-action :disabled="toast.busy" @click="store.act(toast.id)">{{ toast.action.label }}</button>
+    <button v-if="toast.action" type="button" class="shrink-0 whitespace-nowrap text-ac underline disabled:cursor-wait disabled:opacity-dimmed" data-toast-action :disabled="toast.busy || toast.action.disabled?.()" @click="store.act(toast.id)">{{ toast.action.label }}</button>
     <button type="button" class="shrink-0 text-tx3" :aria-label="TOAST_COPY.dismiss" @click="store.dismiss(toast.id)"><GcIcon name="x" aria-hidden="true" /></button>
   </div>
 </template>

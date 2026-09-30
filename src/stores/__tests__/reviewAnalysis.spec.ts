@@ -414,6 +414,27 @@ describe('review analysis store', () => {
     expect(store.activeReview).toEqual(nextReview)
   })
 
+  it('dismisses an earlier head failure before loading a newer head of the same review', async () => {
+    const nextHeadOid = '3'.repeat(headOid.length)
+    mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    const toast = useToastStore().items[0]
+    expect(toast?.action).toBeDefined()
+
+    let finishLoad!: (value: unknown) => void
+    mockCommands.fixtureAnalysis.mockImplementation(() => new Promise(resolve => { finishLoad = resolve }))
+    const loading = store.load(review, nextHeadOid)
+    expect(useToastStore().items).toHaveLength(0)
+    await toast?.action?.run()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+
+    finishLoad(ok(analysis(nextHeadOid)))
+    await loading
+    expect(store.active.analysis?.scope.headOid).toBe(nextHeadOid)
+    expect(store.active.error).toBeNull()
+  })
+
   it('dismisses a provider failure toast and invalidates Retry when a local review becomes active', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(null))
     mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
@@ -841,6 +862,39 @@ it('keeps Retry from starting analysis while a saved plan page is pending', asyn
   await loading
   expect(store.active.loading).toBe(false)
   expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
+})
+
+it('enables a page failure Retry only after the other saved plan page settles', async () => {
+  const plan = analysis()
+  plan.stacks = [
+    reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] }),
+    reviewStack({ id: 'second', title: 'Second', explanation: '', fileIds: [] }),
+  ]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  let finishPage!: (value: unknown) => void
+  mockCommands.getReviewAnalysisPage.mockImplementation((_review, ordinal: number) => ordinal === 0
+    ? Promise.resolve({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
+    : new Promise(resolve => { finishPage = resolve }))
+
+  const store = useReviewAnalysisStore()
+  const loading = store.load(review, headOid)
+  await vi.waitFor(() => expect(useToastStore().items).toHaveLength(1))
+  const toast = useToastStore().items[0]
+  expect(toast?.action?.disabled?.()).toBe(true)
+  if (toast === undefined) throw new Error('Failure toast is missing')
+  await useToastStore().act(toast.id)
+  expect(mockCommands.analyzePullRequest).not.toHaveBeenCalled()
+
+  const secondPage = pages[1]
+  if (secondPage === undefined) throw new Error('Second page fixture is missing')
+  finishPage(ok(secondPage))
+  await loading
+  expect(toast.action?.disabled?.()).toBe(false)
+
+  mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
+  mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
+  await useToastStore().act(toast.id)
+  expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
 })
 
 it('serializes visible diffs, drops superseded pending files and shares selection requests', async () => {

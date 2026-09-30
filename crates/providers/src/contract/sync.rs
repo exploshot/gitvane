@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use shared_errors::Result;
+use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 use crate::contract::{
     identity::{AccountScope, RemoteRepositoryId},
@@ -222,7 +223,9 @@ pub struct PullRequestSyncFacts {
     pub deletions: Option<i64>,
     pub change_size_head_oid: Option<String>,
     pub change_size_base_oid: Option<String>,
+    pub change_size_status: Option<ChangeSizeStatus>,
     pub changes_count: Option<i64>,
+    pub changes_count_capped: bool,
     pub head_ref_name: Option<String>,
     pub base_ref_name: Option<String>,
 }

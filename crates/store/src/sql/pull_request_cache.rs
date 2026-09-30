@@ -211,29 +211,31 @@ fn repository_needs_fact_refresh(
         StoredProviderKind::GitHub => query.filter(
             pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state.eq(PullRequestState::Open).and(
                 pr_dsl::has_conflict.is_null().and(
-                    pr_dsl
-                        .conflict_attempt_head_oid
+                    pr_dsl::conflict_attempt_head_oid
                         .is_null()
-                        .or(pr_dsl.conflict_attempt_head_oid.ne(pr_dsl.head_oid))
-                        .or(pr_dsl.conflict_retry_after.is_null())
-                        .or(pr_dsl.conflict_retry_after.le(now)),
+                        .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid))
+                        .or(pr_dsl::conflict_retry_after.is_null())
+                        .or(pr_dsl::conflict_retry_after.le(now)),
                 ),
             )),
         ),
-        StoredProviderKind::GitLab => query.filter(
-            pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state.eq(PullRequestState::Open).and(
-                pr_dsl::change_size_head_oid
+        StoredProviderKind::GitLab => {
+            let open = pr_dsl::state.eq(PullRequestState::Open);
+            let needs_refresh = pr_dsl::facts_refreshed_at
+                .is_null()
+                .or(pr_dsl::change_size_status.is_null())
+                .or(pr_dsl::change_size_head_oid
                     .is_null()
-                    .or(pr_dsl::change_size_head_oid.ne(pr_dsl::head_oid))
-                    .or(pr_dsl::has_conflict.is_null().and(
-                        pr_dsl::conflict_attempt_head_oid
-                            .is_null()
-                            .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid))
-                            .or(pr_dsl::conflict_retry_after.is_null())
-                            .or(pr_dsl::conflict_retry_after.le(now)),
-                    )),
-            )),
-        ),
+                    .or(pr_dsl::change_size_head_oid.ne(pr_dsl::head_oid)))
+                .or(pr_dsl::has_conflict.is_null().and(
+                    pr_dsl::conflict_attempt_head_oid
+                        .is_null()
+                        .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid))
+                        .or(pr_dsl::conflict_retry_after.is_null())
+                        .or(pr_dsl::conflict_retry_after.le(now)),
+                ));
+            query.filter(open.and(needs_refresh))
+        }
     };
     diesel::select(diesel::dsl::exists(query)).get_result(conn)
 }

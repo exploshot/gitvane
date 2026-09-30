@@ -1935,11 +1935,18 @@ fn inbox_rows(
         let connection_id = connections
             .get(&row.provider_account_id)
             .ok_or_else(|| invalid("Cached inbox row belongs to an inactive provider account"))?;
+        let change_size_too_large = gitvane_core::pull_requests::is_gitlab_change_size_too_large(
+            row.provider_kind,
+            &row.pull_request.facts,
+            &row.pull_request.head_oid,
+            row.pull_request.base_oid.as_ref(),
+        );
         let rendered = PrInboxRow {
             ci_status: row.pull_request.facts.ci_status.clone(),
             additions: row.pull_request.facts.additions,
             deletions: row.pull_request.facts.deletions,
             changes_count: row.pull_request.facts.changes_count,
+            change_size_too_large,
             pull_request: normalize_pull_request(row.pull_request),
             is_draft: row.is_draft,
             connection_id: connection_id.clone(),

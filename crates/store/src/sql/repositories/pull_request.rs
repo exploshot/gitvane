@@ -176,7 +176,7 @@ impl PullRequestRepository {
         } else {
             previous.as_ref().and_then(|stored| stored.conflict_retry_after)
         };
-        let change_size_fetched = presence.additions || presence.deletions;
+        let change_size_fetched = record.facts.change_size_status.is_some();
         let change_size_head_oid = if repository_changed || change_size_fetched {
             record.facts.change_size_head_oid.clone()
         } else {
@@ -191,9 +191,19 @@ impl PullRequestRepository {
                 previous.as_ref().and_then(|stored| stored.change_size_base_oid.clone())
             })
         };
+        let change_size_key_changed = previous.as_ref().is_some_and(|stored| {
+            stored.head_oid != record.head_oid || stored.base_oid != record.base_oid
+        });
+        let change_size_status =
+            if repository_changed || change_size_key_changed || change_size_fetched {
+                record.facts.change_size_status.map(|status| status.as_str().to_owned())
+            } else {
+                previous.as_ref().and_then(|stored| stored.change_size_status.clone())
+            };
         let change_size_changed = change_size_fetched
             || record.facts.change_size_head_oid.is_some()
             || record.facts.change_size_base_oid.is_some()
+            || record.facts.change_size_status.is_some()
             || previous.as_ref().is_some_and(|stored| stored.head_oid != record.head_oid)
             || previous.as_ref().is_some_and(|stored| stored.base_oid != record.base_oid)
             || repository_changed;
@@ -249,6 +259,7 @@ impl PullRequestRepository {
                 pull_request_dsl::deletions.eq(deletions),
                 pull_request_dsl::change_size_head_oid.eq(&change_size_head_oid),
                 pull_request_dsl::change_size_base_oid.eq(&change_size_base_oid),
+                pull_request_dsl::change_size_status.eq(&change_size_status),
                 pull_request_dsl::changes_count.eq(changes_count),
                 pull_request_dsl::facts_refreshed_at.eq(facts_refreshed_at),
                 pull_request_dsl::head_ref_name.eq(&head_ref_name),
@@ -277,6 +288,7 @@ impl PullRequestRepository {
                     || stored.deletions != deletions
                     || stored.change_size_head_oid != change_size_head_oid
                     || stored.change_size_base_oid != change_size_base_oid
+                    || stored.change_size_status != change_size_status
                     || stored.changes_count != changes_count
                     || stored.head_ref_name != head_ref_name
                     || stored.base_ref_name != base_ref_name

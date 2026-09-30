@@ -122,6 +122,7 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
             .as_deref()
             .map(CommitOid::parse)
             .transpose()?,
+        change_size_status: item.facts.change_size_status,
         changes_count: item.facts.changes_count,
         head_ref_name: item.facts.head_ref_name,
         base_ref_name: item.facts.base_ref_name,

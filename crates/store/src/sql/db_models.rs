@@ -1,5 +1,6 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
+use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 use crate::sql::filter::{parse_persisted_filter, validate_supported, SavedPrViewRecord};
 use crate::sql::pull_request_sync::PullRequestSyncState;
@@ -160,6 +161,7 @@ pub(crate) struct DbPullRequest {
     pub(crate) deletions: Option<i64>,
     pub(crate) change_size_head_oid: Option<CommitOid>,
     pub(crate) change_size_base_oid: Option<CommitOid>,
+    pub(crate) change_size_status: Option<String>,
     pub(crate) changes_count: Option<i64>,
     pub(crate) facts_refreshed_at: Option<i64>,
     pub(crate) head_ref_name: Option<String>,
@@ -484,6 +486,11 @@ impl DbPullRequest {
                 deletions: self.deletions,
                 change_size_head_oid: self.change_size_head_oid,
                 change_size_base_oid: self.change_size_base_oid,
+                change_size_status: self
+                    .change_size_status
+                    .as_deref()
+                    .map(ChangeSizeStatus::parse)
+                    .transpose()?,
                 changes_count: self.changes_count,
                 head_ref_name: self.head_ref_name,
                 base_ref_name: self.base_ref_name,
@@ -531,6 +538,10 @@ impl DbPullRequest {
             deletions: record.facts.deletions,
             change_size_head_oid: record.facts.change_size_head_oid.clone(),
             change_size_base_oid: record.facts.change_size_base_oid.clone(),
+            change_size_status: record
+                .facts
+                .change_size_status
+                .map(|status| status.as_str().to_owned()),
             changes_count: record.facts.changes_count,
             facts_refreshed_at: record.facts.refresh_marker_at(record.fetched_at, &record.head_oid),
             head_ref_name: record.facts.head_ref_name.clone(),

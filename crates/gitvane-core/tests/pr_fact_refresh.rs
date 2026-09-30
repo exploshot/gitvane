@@ -133,6 +133,10 @@ fn github_repository_response() -> TransportResult {
     }))
 }
 
+fn gitlab_complete_changes() -> Value {
+    json!({"changes_count": "1", "changes": [{}], "overflow": false})
+}
+
 fn gitlab_merge_request(merge_status: &str, detailed_status: &str, has_conflicts: bool) -> Value {
     json!({
         "id": 900,
@@ -261,6 +265,7 @@ async fn pending_gitlab_conflict_refreshes_from_the_single_merge_request_and_dri
             vec![
                 response(json!([gitlab_merge_request("checking", "checking", false)])),
                 response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(gitlab_complete_changes()),
                 response(json!([gitlab_merge_request("checking", "checking", false)])),
                 response(gitlab_merge_request("cannot_be_merged", "conflict", true)),
             ]
@@ -311,8 +316,8 @@ async fn pending_gitlab_conflict_refreshes_from_the_single_merge_request_and_dri
     assert_eq!(settled.targets.len(), population);
     assert!(!settled.targets[0].needs_fact_refresh);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
-    assert_eq!(requests[3].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert_eq!(requests.len(), 5);
+    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests/7");
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -326,6 +331,7 @@ async fn pending_gitlab_list_invalidates_a_cached_conflict_when_the_target_chang
             vec![
                 response(json!([settled])),
                 response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(gitlab_complete_changes()),
                 response(json!([retargeted.clone()])),
                 response(json!([retargeted.clone()])),
                 response(retargeted),
@@ -408,8 +414,8 @@ async fn pending_gitlab_list_invalidates_a_cached_conflict_when_the_target_chang
     assert_eq!(pending.base_oid.as_ref().map(store::CommitOid::as_str), Some(TEST_BASE));
     assert!(pending.facts.conflict_retry_after.is_some());
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 5);
-    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert_eq!(requests.len(), 6);
+    assert_eq!(requests[5].url().path(), "/api/v4/projects/42/merge_requests/7");
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -423,6 +429,7 @@ async fn gitlab_detail_for_a_new_head_leaves_the_list_head_pending_for_retry() {
             vec![
                 response(json!([pending.clone()])),
                 response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(gitlab_complete_changes()),
                 response(json!([pending])),
                 response(advanced),
             ]
@@ -561,6 +568,7 @@ async fn pending_gitlab_conflict_detail_waits_for_retry_interval() {
             vec![
                 response(json!([mr.clone()])),
                 response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(gitlab_complete_changes()),
                 response(json!([mr.clone()])),
                 response(mr.clone()),
                 response(json!([mr])),
@@ -636,9 +644,9 @@ async fn pending_gitlab_conflict_detail_waits_for_retry_interval() {
     assert_eq!(still_settled.targets.len(), pending.targets.len());
     assert!(!still_settled.targets[0].needs_fact_refresh);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 5);
-    assert_eq!(requests[3].url().path(), "/api/v4/projects/42/merge_requests/7");
-    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests");
+    assert_eq!(requests.len(), 6);
+    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert_eq!(requests[5].url().path(), "/api/v4/projects/42/merge_requests");
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -650,6 +658,7 @@ async fn pending_gitlab_conflict_resolves_on_the_same_head_after_retry_and_stays
             vec![
                 response(json!([pending.clone()])),
                 response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(gitlab_complete_changes()),
                 response(json!([pending.clone()])),
                 response(pending.clone()),
                 response(json!([pending.clone()])),
@@ -728,10 +737,10 @@ async fn pending_gitlab_conflict_resolves_on_the_same_head_after_retry_and_stays
         sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
     assert_eq!(retained.pull_requests.len(), matching.pull_requests.len());
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 7);
-    assert_eq!(requests[3].url().path(), "/api/v4/projects/42/merge_requests/7");
-    assert_eq!(requests[5].url().path(), requests[3].url().path());
-    assert_eq!(requests[6].url().path(), "/api/v4/projects/42/merge_requests");
+    assert_eq!(requests.len(), 8);
+    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert_eq!(requests[6].url().path(), requests[4].url().path());
+    assert_eq!(requests[7].url().path(), "/api/v4/projects/42/merge_requests");
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -743,6 +752,7 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
             vec![
                 response(json!([pending.clone()])),
                 response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(gitlab_complete_changes()),
                 response(json!([pending.clone()])),
                 failed_response(),
                 response(json!([pending])),
@@ -830,9 +840,9 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
     assert_eq!(settled.targets.len(), targets.targets.len());
     assert!(!settled.targets[0].needs_fact_refresh);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 6);
-    assert_eq!(requests[3].url().path(), "/api/v4/projects/42/merge_requests/7");
-    assert_eq!(requests[5].url().path(), requests[3].url().path());
+    assert_eq!(requests.len(), 7);
+    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert_eq!(requests[6].url().path(), requests[4].url().path());
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -846,6 +856,7 @@ async fn failed_gitlab_change_size_retries_and_only_then_records_the_head() {
                 failed_response(),
                 response(json!([merge_request])),
                 response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(gitlab_complete_changes()),
             ]
             .into(),
         ),
@@ -914,7 +925,7 @@ async fn failed_gitlab_change_size_retries_and_only_then_records_the_head() {
         Some(TEST_HEAD)
     );
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 5);
     assert_eq!(requests[1].url().path(), "/api/v4/projects/42/merge_requests/7/diffs");
     assert_eq!(requests[3].url().path(), requests[1].url().path());
     assert!(transport.replies.lock().unwrap().is_empty());

@@ -182,6 +182,19 @@ pub fn process_cache_snapshot(
     })
 }
 
+pub fn is_gitlab_change_size_too_large(
+    provider_kind: store::StoredProviderKind,
+    facts: &store::PullRequestFacts,
+    head_oid: &store::CommitOid,
+    base_oid: Option<&store::CommitOid>,
+) -> bool {
+    provider_kind == store::StoredProviderKind::GitLab
+        && facts.change_size_status
+            == Some(shared_types::pull_request_change_size::ChangeSizeStatus::TooLarge)
+        && facts.change_size_head_oid.as_ref() == Some(head_oid)
+        && facts.change_size_base_oid.as_ref() == base_oid
+}
+
 pub async fn list_cached_pull_requests_for_scope(
     store: &store::SqlStore,
     scope: store::PullRequestSyncScope,

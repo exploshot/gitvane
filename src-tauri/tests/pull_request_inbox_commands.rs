@@ -282,6 +282,26 @@ async fn register_account(store: &SqlStore, remote_account: &str) -> RecordId {
     id
 }
 
+async fn register_gitlab_account(store: &SqlStore, remote_account: &str) -> RecordId {
+    let id = RecordId::generate().unwrap();
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: id.clone(),
+            provider_kind: StoredProviderKind::GitLab,
+            deployment: StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("gitlab.com").unwrap(),
+            remote_account_id: remote_account.to_owned(),
+            credential_reference: CredentialReference::parse(&format!(
+                "keychain:gitlab.com/{remote_account}"
+            ))
+            .unwrap(),
+            login: Some(format!("login-{remote_account}")),
+        })
+        .await
+        .unwrap();
+    id
+}
+
 fn sync_item(id: i64, number: u32, title: &str) -> PullRequestSyncItem {
     PullRequestSyncItem {
         full_database_id: FullDatabaseId::parse(&serde_json::json!(id)).unwrap(),
@@ -569,8 +589,8 @@ async fn listing_honours_the_draft_filter() {
     let store = sql_store(&directory);
     let clock = TestClock::new(BASE_TIMESTAMP);
     let gate = PullRequestInboxGate::default();
-    let provider_account_id = register_account(&store, "2001").await;
-    let source = FakeSource::new("2001");
+    let provider_account_id = register_gitlab_account(&store, "2001").await;
+    let source = FakeSource::new_gitlab("2001");
     source.script_page(
         PrInboxBucket::ReviewRequested,
         Ok(CapabilityOutcome::Available(page(vec![
@@ -581,6 +601,22 @@ async fn listing_honours_the_draft_filter() {
     let accounts =
         vec![InboxAccount { id: account_id("drafts", &provider_account_id), source: Ok(source) }];
     sweep_pull_request_inbox_with(&store, &gate, &accounts, &[], &clock).await.unwrap();
+    let cached = store
+        .list_pull_request_inbox(
+            vec![provider_account_id],
+            PrInboxBucket::ReviewRequested.into(),
+            every_row(),
+            50,
+        )
+        .await
+        .unwrap();
+    assert_eq!(cached.rows.len(), 2);
+    let mut oversized =
+        cached.rows.into_iter().find(|row| row.pull_request.number == 10).unwrap().pull_request;
+    oversized.facts.change_size_status =
+        Some(shared_types::pull_request_change_size::ChangeSizeStatus::TooLarge);
+    oversized.facts.change_size_head_oid = Some(oversized.head_oid.clone());
+    store.upsert_pull_request(oversized).await.unwrap();
     let connected = vec![accounts[0].id.clone()];
 
     let with_drafts = list_pull_request_inbox_with(
@@ -599,6 +635,14 @@ async fn listing_honours_the_draft_filter() {
     let expected_with_drafts = 2;
     assert_eq!(with_drafts.items.len(), expected_with_drafts);
     assert_eq!(with_drafts.items.iter().filter(|row| row.is_draft).count(), 1);
+    assert!(
+        with_drafts
+            .items
+            .iter()
+            .find(|row| row.pull_request.number == 10)
+            .unwrap()
+            .change_size_too_large
+    );
 
     let without_drafts = list_pull_request_inbox_with(
         &store,

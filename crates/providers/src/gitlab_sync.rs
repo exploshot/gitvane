@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use reqwest::Url;
 use serde_json::Value;
 use shared_errors::{Error, Result};
+use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 use crate::contract::{
     capability::CapabilityOutcome,
@@ -34,12 +35,21 @@ const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provide
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
 pub const MAX_GITLAB_DIFF_PAGES: usize = 4;
 pub const MAX_GITLAB_DIFF_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_GITLAB_DIFF_READINESS_RETRIES: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitlabChangeSize {
     Unchanged,
-    Absent,
+    Pending,
+    TooLarge,
     Counted { additions: i64, deletions: i64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GitlabDiffCoverage {
+    Complete,
+    Pending,
+    TooLarge,
 }
 
 enum GitlabMergeStatus {
@@ -190,17 +200,23 @@ impl GitlabAdapter {
         base_oid: Option<&str>,
         cached_head_oid: Option<&str>,
         cached_base_oid: Option<&str>,
-        cached_additions: Option<i64>,
-        cached_deletions: Option<i64>,
+        cached_status: Option<ChangeSizeStatus>,
+        changes_count_capped: bool,
     ) -> Result<GitlabChangeSize> {
-        let mut path = self.repository_path(repository)?;
+        if changes_count_capped {
+            return Ok(GitlabChangeSize::TooLarge);
+        }
         if cached_head_oid == Some(head_oid)
             && cached_base_oid == base_oid
-            && (cached_additions.is_some() == cached_deletions.is_some())
+            && cached_status.is_some()
         {
             return Ok(GitlabChangeSize::Unchanged);
         }
-        path.extend(["merge_requests".into(), number.to_string(), "diffs".into()]);
+        let mut diff_path = self.repository_path(repository)?;
+        diff_path.extend(["merge_requests".into(), number.to_string()]);
+        let mut changes_path = diff_path.clone();
+        changes_path.push("changes".into());
+        diff_path.push("diffs".into());
         let query = page_query();
         let mut cursor = PageCursor::First;
         let mut pages = 0usize;
@@ -208,48 +224,127 @@ impl GitlabAdapter {
         let mut files = 0usize;
         let mut additions = 0i64;
         let mut deletions = 0i64;
+        let mut readiness_retries = 0u32;
         loop {
             if pages >= MAX_GITLAB_DIFF_PAGES {
-                return Ok(GitlabChangeSize::Absent);
+                return Ok(GitlabChangeSize::TooLarge);
             }
-            let page = self.client().page(&borrow_path(&path), &query, cursor).await?;
+            let page = self.client().page(&borrow_path(&diff_path), &query, cursor).await?;
             pages += 1;
+            let mut pending_page = false;
             for file in &page.items {
                 files += 1;
-                if wire::optional_flag(file, "too_large")? == Some(true)
-                    || wire::optional_flag(file, "collapsed")? == Some(true)
-                {
-                    return Ok(GitlabChangeSize::Absent);
+                if wire::optional_flag(file, "too_large")? == Some(true) {
+                    return Ok(GitlabChangeSize::TooLarge);
                 }
-                let diff =
-                    wire::present(file, "diff")?.as_str().ok_or_else(|| wire::rejected("diff"))?;
-                bytes = bytes.saturating_add(diff.len());
-                if bytes > MAX_GITLAB_DIFF_BYTES || diff.is_empty() {
-                    return Ok(GitlabChangeSize::Absent);
-                }
-                let mut in_hunk = false;
-                for line in diff.lines() {
-                    if line.starts_with("@@") {
-                        in_hunk = true;
-                    } else if in_hunk && line.starts_with('+') {
-                        additions = additions
-                            .checked_add(1)
-                            .ok_or_else(|| wire::rejected("diff.additions"))?;
-                    } else if in_hunk && line.starts_with('-') {
-                        deletions = deletions
-                            .checked_add(1)
-                            .ok_or_else(|| wire::rejected("diff.deletions"))?;
+                let collapsed = wire::optional_flag(file, "collapsed")? == Some(true);
+                let supplied_diff = match file.get("diff") {
+                    Some(Value::String(diff)) => Some(diff.as_str()),
+                    None | Some(Value::Null) => None,
+                    Some(_) => return Err(wire::rejected("diff")),
+                };
+                if collapsed && supplied_diff.is_none_or(str::is_empty) {
+                    match self.pull_request_raw_change_size(&changes_path).await? {
+                        GitlabChangeSize::Pending => {
+                            pending_page = true;
+                            break;
+                        }
+                        size => return Ok(size),
                     }
                 }
-            }
-            match page.next {
-                Some(next) => cursor = PageCursor::Next(next),
-                None if files > 0 => {
-                    return Ok(GitlabChangeSize::Counted { additions, deletions });
+                let diff = supplied_diff.ok_or_else(|| wire::rejected("diff"))?;
+                bytes = bytes.saturating_add(diff.len());
+                if bytes > MAX_GITLAB_DIFF_BYTES {
+                    return Ok(GitlabChangeSize::TooLarge);
                 }
-                None => return Err(wire::rejected("diffs")),
+                count_gitlab_diff_lines(diff, &mut additions, &mut deletions)?;
             }
+            let coverage = if pending_page {
+                GitlabDiffCoverage::Pending
+            } else if let Some(next) = page.next {
+                cursor = PageCursor::Next(next);
+                continue;
+            } else {
+                self.pull_request_changes_coverage(&changes_path, files).await?
+            };
+            if coverage == GitlabDiffCoverage::TooLarge {
+                return Ok(GitlabChangeSize::TooLarge);
+            }
+            if coverage == GitlabDiffCoverage::Complete {
+                return Ok(GitlabChangeSize::Counted { additions, deletions });
+            }
+            if readiness_retries >= MAX_GITLAB_DIFF_READINESS_RETRIES {
+                return Ok(GitlabChangeSize::Pending);
+            }
+            self.client().wait_for_retry_backoff(readiness_retries).await?;
+            readiness_retries += 1;
+            cursor = PageCursor::First;
+            pages = 0;
+            bytes = 0;
+            files = 0;
+            additions = 0;
+            deletions = 0;
         }
+    }
+
+    async fn pull_request_changes_coverage(
+        &self,
+        changes_path: &[String],
+        files: usize,
+    ) -> Result<GitlabDiffCoverage> {
+        let value = self.client().get(&borrow_path(changes_path)).await?;
+        let changes = wire::present(&value, "changes")?
+            .as_array()
+            .ok_or_else(|| wire::rejected("changes"))?;
+        match wire::optional_flag(&value, "overflow")? {
+            Some(true) => return Ok(GitlabDiffCoverage::TooLarge),
+            Some(false) => {}
+            None => return Ok(GitlabDiffCoverage::Pending),
+        }
+        let expected_count = crate::gitlab::parse_changes_count(&value)?;
+        if files > 0 && changes.len() == files && expected_count == Some(files as u64) {
+            Ok(GitlabDiffCoverage::Complete)
+        } else {
+            Ok(GitlabDiffCoverage::Pending)
+        }
+    }
+
+    async fn pull_request_raw_change_size(
+        &self,
+        changes_path: &[String],
+    ) -> Result<GitlabChangeSize> {
+        let value = self
+            .client()
+            .get_with_query(&borrow_path(changes_path), &[("access_raw_diffs", "true".to_owned())])
+            .await?;
+        match wire::optional_flag(&value, "overflow")? {
+            Some(true) => return Ok(GitlabChangeSize::TooLarge),
+            Some(false) => {}
+            None => return Ok(GitlabChangeSize::Pending),
+        }
+        let changes = wire::present(&value, "changes")?
+            .as_array()
+            .ok_or_else(|| wire::rejected("changes"))?;
+        let expected_count = crate::gitlab::parse_changes_count(&value)?;
+        if changes.is_empty() || expected_count != Some(changes.len() as u64) {
+            return Ok(GitlabChangeSize::Pending);
+        }
+        let mut bytes = 0usize;
+        let mut additions = 0i64;
+        let mut deletions = 0i64;
+        for file in changes {
+            if wire::optional_flag(file, "too_large")? == Some(true) {
+                return Ok(GitlabChangeSize::TooLarge);
+            }
+            let diff =
+                wire::present(file, "diff")?.as_str().ok_or_else(|| wire::rejected("diff"))?;
+            bytes = bytes.saturating_add(diff.len());
+            if bytes > MAX_GITLAB_DIFF_BYTES {
+                return Ok(GitlabChangeSize::TooLarge);
+            }
+            count_gitlab_diff_lines(diff, &mut additions, &mut deletions)?;
+        }
+        Ok(GitlabChangeSize::Counted { additions, deletions })
     }
 
     pub async fn sync_pull_requests(
@@ -316,6 +411,22 @@ impl GitlabAdapter {
             rate_limit: page.rate_limit,
         }))
     }
+}
+
+fn count_gitlab_diff_lines(diff: &str, additions: &mut i64, deletions: &mut i64) -> Result<()> {
+    let mut in_hunk = false;
+    for line in diff.lines() {
+        if line.starts_with("@@") {
+            in_hunk = true;
+        } else if in_hunk && line.starts_with('+') {
+            *additions =
+                additions.checked_add(1).ok_or_else(|| wire::rejected("diff.additions"))?;
+        } else if in_hunk && line.starts_with('-') {
+            *deletions =
+                deletions.checked_add(1).ok_or_else(|| wire::rejected("diff.deletions"))?;
+        }
+    }
+    Ok(())
 }
 
 fn parse_gitlab_cursor_url(instance: &ProviderInstance, raw: &str) -> Result<Url> {
@@ -511,6 +622,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         deletions: None,
         change_size_head_oid: None,
         change_size_base_oid: None,
+        change_size_status: None,
         changes_count: match value.get("changes_count") {
             None | Some(Value::Null) => None,
             Some(Value::String(raw)) if raw.is_empty() || raw == GITLAB_CHANGE_COUNT_CAPPED => None,
@@ -523,6 +635,8 @@ pub(crate) fn parse_gitlab_item_for_project(
             }
             Some(_) => return Err(wire::rejected("changes_count")),
         },
+        changes_count_capped: matches!(value.get("changes_count"),
+            Some(Value::String(raw)) if raw == GITLAB_CHANGE_COUNT_CAPPED),
         head_ref_name: if source_id == target_id { source_branch } else { None },
         base_ref_name: wire::optional_text(value, "target_branch")?,
     };

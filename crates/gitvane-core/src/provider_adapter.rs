@@ -985,8 +985,8 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             item.base_oid.as_deref(),
                             cached_head,
                             cached_base,
-                            cached.as_ref().and_then(|record| record.facts.additions),
-                            cached.as_ref().and_then(|record| record.facts.deletions),
+                            cached.as_ref().and_then(|record| record.facts.change_size_status),
+                            item.facts.changes_count_capped,
                         )
                         .await?
                     {
@@ -997,13 +997,20 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             item.facts.presence.deletions = true;
                             item.facts.change_size_head_oid = Some(item.head_oid.clone());
                             item.facts.change_size_base_oid = item.base_oid.clone();
+                            item.facts.change_size_status = Some(
+                                shared_types::pull_request_change_size::ChangeSizeStatus::Counted,
+                            );
                         }
-                        GitlabChangeSize::Absent => {
+                        GitlabChangeSize::TooLarge => {
                             item.facts.presence.additions = true;
                             item.facts.presence.deletions = true;
                             item.facts.change_size_head_oid = Some(item.head_oid.clone());
                             item.facts.change_size_base_oid = item.base_oid.clone();
+                            item.facts.change_size_status = Some(
+                                shared_types::pull_request_change_size::ChangeSizeStatus::TooLarge,
+                            );
                         }
+                        GitlabChangeSize::Pending => {}
                         GitlabChangeSize::Unchanged => {}
                     }
                 }

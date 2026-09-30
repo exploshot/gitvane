@@ -86,6 +86,7 @@ export const PR_INBOX_COPY = {
   ciStatus: (status: string) => `CI: ${status}`,
   changeSize: (additions: number, deletions: number) => `+${additions} −${deletions}`,
   fileCount: (count: number) => `${count} files changed`,
+  changeSizeTooLarge: 'Change size unavailable: too large to calculate',
   filterTitle: 'Title contains',
   filterRepository: 'Repository contains',
   includeDrafts: 'Include drafts',

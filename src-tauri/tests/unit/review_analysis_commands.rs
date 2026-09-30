@@ -1452,15 +1452,24 @@ fn every_capture_target_clause_is_rejected_with_its_own_reason() {
 
 #[test]
 fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
-    let target = target();
+    let mut target = target();
+    target.account.provider_kind = StoredProviderKind::GitLab;
+    target.account.host = ProviderHost::parse("gitlab.com").unwrap();
+    target.pull_request.facts = store::PullRequestFacts {
+        change_size_status: Some(
+            shared_types::pull_request_change_size::ChangeSizeStatus::TooLarge,
+        ),
+        change_size_head_oid: Some(target.pull_request.head_oid.clone()),
+        ..store::PullRequestFacts::default()
+    };
     let account_id = target.account.id.clone();
     let mut connections = BTreeMap::new();
     connections.insert(account_id.clone(), "reconnected-account".to_owned());
     let listing = PullRequestInboxListing {
         rows: vec![PullRequestInboxRow {
             provider_account_id: account_id,
-            provider_kind: StoredProviderKind::GitHub,
-            provider_host: ProviderHost::parse("github.com").expect("provider host"),
+            provider_kind: StoredProviderKind::GitLab,
+            provider_host: ProviderHost::parse("gitlab.com").expect("provider host"),
             bucket: PullRequestInboxBucket::Authored,
             is_draft: false,
             repository_remote_id: REMOTE_REPOSITORY_ID.to_owned(),
@@ -1476,6 +1485,7 @@ fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
     let mut inputs = BTreeMap::new();
     inbox_rows(listing, &connections, None, &mut inputs).unwrap();
     assert_eq!(inputs.len(), 1, "one cached inbox row must become one ranking input");
+    assert!(inputs.values().next().unwrap().row.change_size_too_large);
     let ranking = rank_cached_pull_request_inbox(
         &inputs.into_values().collect::<Vec<_>>(),
         &InboxRankingContext {

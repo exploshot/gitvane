@@ -15,6 +15,7 @@ import {
   setReviewNodeExpanded,
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
+import { useToastStore } from '@/stores/toasts'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_REPOSITORY_REFUSAL_COPY,
@@ -24,6 +25,7 @@ import {
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
+  REVIEW_FAILURE_TOAST_PREFIX,
   REVIEW_PAGE_WINDOW_RADIUS,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
@@ -46,6 +48,13 @@ import type {
 
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
+const REVIEW_FAILURE_SOURCE = {
+  analysis: 'analysis',
+  preferences: 'preferences',
+  density: 'density',
+  fileDiff: 'fileDiff',
+  expansion: 'expansion',
+} as const
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
 
@@ -64,6 +73,11 @@ export interface ReviewAnalysisFailure {
   recovery: ReviewAnalysisRecovery | null
 }
 
+interface ReviewAnalysisFailureState extends ReviewAnalysisFailure {
+  details: string
+  repositoryRefusal: IpcReviewRepositoryRefusal | null
+}
+
 export interface ReviewFileDiffState {
   diff: DiffFile | null
   loading: boolean
@@ -77,6 +91,7 @@ export interface ReviewAnalysisRecord {
   manifest: ReviewAnalysisManifest | null
   pages: Record<number, ReviewAnalysisPage>
   pageErrors: Record<number, string>
+  pageErrorDetails: Record<number, string>
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
   activeOrdinal: number
@@ -90,15 +105,19 @@ export interface ReviewAnalysisRecord {
   phase: ReviewRepositoryPhase | null
   repositoryRefusal: IpcReviewRepositoryRefusal | null
   error: string | null
+  errorDetails: string | null
+  failures: Record<string, ReviewAnalysisFailureState>
   recovery: ReviewAnalysisRecovery | null
 }
 
 interface ReviewAnalysisState {
+  reviewViewMounted: boolean
   visibleDiffFileIds: string[]
   fileDiffGeneration: number
   fileDiffSequence: number
   records: Record<string, ReviewAnalysisRecord>
   activeKey: string | null
+  activeHeadOid: string | null
   activeReview: WorkspaceReview | null
   activeScopeKey: string | null
   transient: ReviewAnalysisRecord
@@ -131,6 +150,9 @@ function repositoryRefusal(reason: unknown): IpcReviewRepositoryRefusal | null {
 }
 
 export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
+  if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
+    return { message: REVIEW_REPOSITORY_UNAVAILABLE, recovery: 'linkLocalRepository' }
+  }
   const preparationRefusal = repositoryRefusal(reason)
   if (preparationRefusal !== null) {
     const recoveryCopy = preparationRefusal.kind === 'overBudget'
@@ -152,26 +174,64 @@ export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
         : REVIEW_CAPTURE_SYNC_REFUSALS.includes(refusal) ? 'syncAndRetry' : null,
     }
   }
-  return { message: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed), recovery: null }
+  if (reason instanceof ReviewAnalysisApiError) {
+    const code = reason.ipcError.code
+    const message = code === 'validation' ? REVIEW_ANALYSIS_COPY.invalidPayload
+      : code === 'store' ? REVIEW_ANALYSIS_COPY.storageFailed
+        : code === 'transport' ? REVIEW_ANALYSIS_COPY.connectionFailed
+          : code === 'busy' || code === 'scheduler_saturated' || code === 'remote_request_capacity_busy'
+            ? REVIEW_ANALYSIS_COPY.busyFailed
+            : code === 'provider' ? REVIEW_ANALYSIS_COPY.providerFailed : REVIEW_ANALYSIS_COPY.loadFailed
+    return { message, recovery: null }
+  }
+  return { message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null }
 }
 
-function fail(record: ReviewAnalysisRecord, reason: unknown): void {
+function failureToastKey(review: WorkspaceReview): string {
+  return `${REVIEW_FAILURE_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}`
+}
+
+type FailureToastUpdate =
+  | { kind: 'failure' | 'success'; review: WorkspaceReview; headOid: string | null }
+  | { kind: 'close'; review: WorkspaceReview }
+  | { kind: 'switch'; review: WorkspaceReview }
+  | { kind: 'mount' | 'deactivate' | 'unmount' }
+
+function failureSource(kind: (typeof REVIEW_FAILURE_SOURCE)[keyof typeof REVIEW_FAILURE_SOURCE], id?: string): string {
+  return JSON.stringify([kind, id])
+}
+
+function syncFailure(record: ReviewAnalysisRecord): void {
+  const current = Object.values(record.failures).at(-1)
+  record.error = current?.message ?? null
+  record.errorDetails = current?.details ?? null
+  record.recovery = current?.recovery ?? null
+  record.repositoryRefusal = current?.repositoryRefusal ?? null
+}
+
+function clearFailure(record: ReviewAnalysisRecord, source: string): boolean {
+  if (!Object.hasOwn(record.failures, source)) return false
+  delete record.failures[source]
+  syncFailure(record)
+  return true
+}
+
+function fail(record: ReviewAnalysisRecord, reason: unknown, source: string): void {
   const failure = reviewAnalysisMessage(reason)
-  record.error = failure.message
-  record.recovery = failure.recovery
-  record.repositoryRefusal = repositoryRefusal(reason)
+  delete record.failures[source]
+  record.failures[source] = {
+    ...failure,
+    details: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed),
+    repositoryRefusal: repositoryRefusal(reason),
+  }
+  syncFailure(record)
 }
 
 function failTarget(record: ReviewAnalysisRecord, reason: unknown): void {
   record.phase = null
   record.analysis = null
   record.manifest = null
-  if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
-    record.error = REVIEW_REPOSITORY_UNAVAILABLE
-    record.recovery = 'linkLocalRepository'
-    return
-  }
-  fail(record, reason)
+  fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.analysis))
 }
 
 function reviewKey(review: WorkspaceReview, headOid: string | null): string {
@@ -200,6 +260,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     manifest: null,
     pages: {},
     pageErrors: {},
+    pageErrorDetails: {},
     pageRecoveries: {},
     pageLoading: {},
     activeOrdinal: 0,
@@ -213,6 +274,8 @@ function emptyRecord(): ReviewAnalysisRecord {
     phase: null,
     repositoryRefusal: null,
     error: null,
+    errorDetails: null,
+    failures: {},
     recovery: null,
   }
 }
@@ -312,11 +375,13 @@ const pageGenerationReloads = new WeakMap<object, string>()
 
 export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   state: (): ReviewAnalysisState => ({
+    reviewViewMounted: false,
     visibleDiffFileIds: [],
     fileDiffGeneration: 0,
     fileDiffSequence: 0,
     records: {},
     activeKey: null,
+    activeHeadOid: null,
     activeReview: null,
     activeScopeKey: null,
     transient: emptyRecord(),
@@ -336,6 +401,60 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
   },
   actions: {
+    updateFailureToast(update: FailureToastUpdate): void {
+      if (update.kind === 'mount') this.reviewViewMounted = true
+      if (update.kind === 'unmount') this.reviewViewMounted = false
+      const toasts = useToastStore()
+      const review = this.activeReview
+      const activeToastKey = this.reviewViewMounted && review !== null ? failureToastKey(review) : null
+      for (const toast of toasts.items) {
+        if (toast.key.startsWith(REVIEW_FAILURE_TOAST_PREFIX) && toast.key !== activeToastKey) toasts.remove(toast.key)
+      }
+      if (review === null || activeToastKey === null) return
+      const record = this.active
+      const failedPages = Object.keys(record.pageErrors).map(Number)
+      const toast = toasts.items.find(item => item.key === activeToastKey)
+      if (record.error === null && failedPages.length === 0) {
+        if (toast !== undefined) toasts.remove(activeToastKey)
+        return
+      }
+      const headOid = record.manifest?.scope.headOid ?? this.activeHeadOid
+      if (update.kind === 'failure' && (!sameReview(update.review, review)
+        || this.activeKey !== reviewKey(review, update.headOid) && record.manifest?.scope.headOid !== update.headOid)) return
+      const message = record.error ?? record.pageErrors[failedPages[0]!]
+      if (message === undefined) return
+      const details = record.error !== null ? record.errorDetails ?? message
+        : record.pageErrorDetails[failedPages[0]!] ?? message
+      if (toast?.message === message && toast.details === details) return
+      const generation = this.requestGeneration
+      let toastId: number | null = null
+      const canRetry = (): boolean => this.reviewViewMounted && this.activeReview !== null && sameReview(this.activeReview, review)
+        && this.requestGeneration === generation
+        && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
+        && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
+        && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
+        && toasts.items.some(item => item.id === toastId)
+      toastId = toasts.show({
+        key: activeToastKey,
+        kind: 'error',
+        message,
+        details,
+        action: {
+          label: REVIEW_ANALYSIS_COPY.retry,
+          disabled: () => !canRetry(),
+          run: async () => {
+            if (!canRetry()) return
+            const current = this.active
+            if (current.error !== null || current.manifest === null
+              || Object.values(current.pageRecoveries).includes('reanalyze')) {
+              await this.analyze(review, headOid)
+            } else {
+              await Promise.all(Object.keys(current.pageErrors).map(ordinal => this.requestPage(Number(ordinal), true)))
+            }
+          },
+        },
+      })
+    },
     invalidateFileDiffRequests(): void {
       this.fileDiffGeneration += 1
       const pending = diffRequests.get(toRaw(this))
@@ -352,6 +471,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scope = analysis.scope
       const scopeKey = reviewAnalysisScopeKey(scope)
       const key = JSON.stringify([scopeKey, fileId])
+      const source = failureSource(REVIEW_FAILURE_SOURCE.fileDiff, fileId)
       let requests = diffRequests.get(toRaw(this))
       if (requests === undefined) {
         requests = new Map()
@@ -375,9 +495,19 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           else if (diff.context !== null && (diff.context.target.kind !== 'treeToTree'
             || diff.context.target.oldSha !== scope.baseOid || diff.context.target.newSha !== scope.headOid)) {
             state.error = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
-          } else state.diff = diff
+          } else {
+            state.diff = diff
+            if (clearFailure(record, source) && record.review !== null) {
+              this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
+            }
+          }
         } catch (reason: unknown) {
-          if (current()) state.error = reviewAnalysisMessage(reason).message
+          if (current()) {
+            state.error = reviewAnalysisMessage(reason).message
+            fail(record, reason, source)
+            const review = record.review
+            if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid: scope.headOid })
+          }
         } finally {
           state.loading = false
         }
@@ -437,6 +567,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.invalidateFileDiffRequests()
         this.activeScopeKey = null
         this.activeKey = null
+        this.activeHeadOid = null
         this.activeReview = null
         this.requestGeneration += 1
         this.transient = emptyRecord()
@@ -457,6 +588,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pages = {}
       record.fileDiffs = {}
       record.pageErrors = {}
+      record.pageErrorDetails = {}
       record.pageRecoveries = {}
       record.pageLoading = {}
       record.pinnedOrdinals = []
@@ -469,6 +601,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       }
       if (this.activeReview !== null && sameReview(this.activeReview, review)) {
         this.activeKey = null
+        this.activeHeadOid = null
         this.activeReview = null
         this.activeScopeKey = null
         this.requestGeneration += 1
@@ -476,6 +609,18 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.clearSelectedDiff()
         this.invalidateFileDiffRequests()
       }
+      this.updateFailureToast({ kind: 'close', review })
+    },
+    deactivate(unmounted = false): void {
+      this.activeKey = null
+      this.activeHeadOid = null
+      this.activeReview = null
+      this.activeScopeKey = null
+      this.requestGeneration += 1
+      this.transient = emptyRecord()
+      this.clearSelectedDiff()
+      this.invalidateFileDiffRequests()
+      this.updateFailureToast({ kind: unmounted ? 'unmount' : 'deactivate' })
     },
     updateProgress(key: string, generation: number, progress: ReviewRepositoryProgress): void {
       if (!this.isCurrent(key, generation) || !this.active.loading && !this.active.analyzing) return
@@ -510,7 +655,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
       record.pageLoading[ordinal] = true
       delete record.pageErrors[ordinal]
+      delete record.pageErrorDetails[ordinal]
       delete record.pageRecoveries[ordinal]
+      this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
       try {
         const progress = new Channel<ReviewRepositoryProgress>()
         progress.onmessage = () => {}
@@ -530,10 +677,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pages[ordinal] = markRaw(page)
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
+        this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
       } catch (reason: unknown) {
         if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record && record.manifest === manifest) {
           record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
+          record.pageErrorDetails[ordinal] = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           record.pageRecoveries[ordinal] = pageRecovery(reason)
+          this.updateFailureToast({ kind: 'failure', review, headOid: manifest.scope.headOid })
         }
       } finally {
         if (this.records[scopeKey] === record && record.manifest === manifest) record.pageLoading[ordinal] = false
@@ -582,25 +732,35 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.savedDensity = density
         }
         record.expandedNodes = expandedNodes ?? []
+        if (clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.preferences)) && record.review !== null) {
+          this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
+        }
       } catch (reason: unknown) {
-        if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) fail(record, reason)
+        if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) {
+          fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.preferences))
+          const review = record.review
+          if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid: scope.headOid })
+        }
       } finally {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) record.preferencesLoading = false
       }
     },
     async load(review: WorkspaceReview, headOid: string | null, reload = false): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading && !reload)) return
+      if (this.activeKey === key && !reload && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
+      this.activeHeadOid = headOid
       this.activeReview = review
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
       this.activeScopeKey = null
       this.transient = { ...emptyRecord(), loading: true, phase: 'resolving' }
+      this.updateFailureToast({ kind: 'switch', review })
       try {
         const manifest = await fetchManifest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
+        this.updateFailureToast({ kind: 'success', review, headOid })
         if (manifest === null) {
           this.transient.loading = false
           this.transient.phase = null
@@ -610,7 +770,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.loading = false
           this.transient.phase = null
           this.transient.error = REVIEW_ANALYSIS_COPY.stale
+          this.transient.errorDetails = REVIEW_ANALYSIS_COPY.stale
           this.transient.recovery = 'syncAndRetry'
+          this.updateFailureToast({ kind: 'failure', review, headOid })
           return
         }
         const record = this.activate(manifest.scope)
@@ -620,44 +782,58 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
+        record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
         record.analysis = assembledAnalysis(record)
-        record.loading = false
+        record.loading = true
         record.error = null
+        record.errorDetails = null
+        record.failures = {}
         record.recovery = null
-        await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+        try {
+          await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+        } finally {
+          if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(manifest.scope)) record.loading = false
+        }
+        if (this.isCurrent(key, generation)) this.updateFailureToast({ kind: 'success', review, headOid })
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           this.transient.loading = false
           this.transient.phase = null
           failTarget(this.transient, reason)
+          this.updateFailureToast({ kind: 'failure', review, headOid })
         }
       }
     },
-    async analyze(review: WorkspaceReview, headOid: string): Promise<void> {
+    async analyze(review: WorkspaceReview, headOid: string | null): Promise<void> {
       const key = reviewKey(review, headOid)
       if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
+      this.activeHeadOid = headOid
       this.activeReview = review
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
       this.activeScopeKey = null
       this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving' }
+      this.updateFailureToast({ kind: 'switch', review })
       const pending = this.transient
       try {
         const manifest = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
         if (!validManifest(manifest)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
-        if (manifest.scope.headOid !== headOid) {
+        this.updateFailureToast({ kind: 'success', review, headOid })
+        if (headOid !== null && manifest.scope.headOid !== headOid) {
           pending.analyzing = false
           pending.phase = null
           pending.error = REVIEW_ANALYSIS_COPY.stale
+          pending.errorDetails = REVIEW_ANALYSIS_COPY.stale
           pending.recovery = 'syncAndRetry'
+          this.updateFailureToast({ kind: 'failure', review, headOid })
           return
         }
         const record = this.activate(manifest.scope)
@@ -667,6 +843,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.review = review
         record.pages = {}
         record.pageErrors = {}
+        record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.fileDiffs = {}
@@ -674,14 +851,21 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.activeOrdinal = 0
         record.analysis = assembledAnalysis(record)
         record.error = null
+        record.errorDetails = null
+        record.failures = {}
         record.recovery = null
-        record.analyzing = false
-        await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, generation)])
+        try {
+          await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, generation)])
+        } finally {
+          record.analyzing = false
+        }
+        if (this.isCurrent(key, generation)) this.updateFailureToast({ kind: 'success', review, headOid })
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           failTarget(pending, reason)
           pending.analyzing = false
           pending.phase = null
+          this.updateFailureToast({ kind: 'failure', review, headOid })
         }
       }
     },
@@ -690,6 +874,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const record = this.active
       if (scopeKey === null || record.preferencesLoading || record.analysis === null
         || record.analysis.scope.providerAccountId !== request.providerAccountId) return
+      const headOid = record.analysis.scope.headOid
       const generation = ++this.densityGeneration
       record.density = request.density
       const write = async (): Promise<void> => {
@@ -697,10 +882,17 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           const density = await setReviewDensity(request)
           record.savedDensity = density
           if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) record.density = density
+          if (this.activeScopeKey === scopeKey && record.review !== null) {
+            if (clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.density))) {
+              this.updateFailureToast({ kind: 'success', review: record.review, headOid })
+            }
+          }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) {
             record.density = record.savedDensity
-            fail(record, reason)
+            fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.density))
+            const review = record.review
+            if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid })
           }
         }
       }
@@ -713,12 +905,22 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = this.activeScopeKey
       const record = this.active
       if (scopeKey === null || record.analysis === null || reviewAnalysisScopeKey(request.scope) !== scopeKey) return
+      const source = failureSource(REVIEW_FAILURE_SOURCE.expansion, JSON.stringify(request.nodeId))
       const write = async (): Promise<void> => {
         try {
           const expandedNodes = await setReviewNodeExpanded(request)
-          if (this.activeScopeKey === scopeKey) record.expandedNodes = expandedNodes
+          if (this.activeScopeKey === scopeKey) {
+            record.expandedNodes = expandedNodes
+            if (clearFailure(record, source) && record.review !== null) {
+              this.updateFailureToast({ kind: 'success', review: record.review, headOid: request.scope.headOid })
+            }
+          }
         } catch (reason: unknown) {
-          if (this.activeScopeKey === scopeKey) fail(record, reason)
+          if (this.activeScopeKey === scopeKey) {
+            fail(record, reason, source)
+            const review = record.review
+            if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid: request.scope.headOid })
+          }
         }
       }
       const previous = expansionWrites.get(toRaw(this))

@@ -224,12 +224,15 @@ const detailedEdges = computed(() => viewport.zoom.value >= REVIEW_CANVAS_EDGE_D
 
 const actionLabel = computed(() => {
   if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
-  if (props.error !== null) return REVIEW_ANALYSIS_COPY.retry
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
-const emptyLine = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
-const emptyDetail = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
+const emptyLine = computed(() => props.analysis === null
+  ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : REVIEW_ANALYSIS_COPY.unavailableTitle)
+  : copy.noSteps)
+const emptyDetail = computed(() => props.analysis === null
+  ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanBody : REVIEW_ANALYSIS_COPY.unavailableBody)
+  : undefined)
 
 function primaryAction(): void {
   if (props.canRecover) emit('recover')
@@ -840,22 +843,6 @@ defineExpose({
         {{ copy.partialStacks(stacks.length, manifest.stackIds.length) }}
       </p>
       <div
-        v-if="error"
-        class="review-constellation-error"
-        role="alert"
-      >
-        <p class="review-constellation-error-message">
-          {{ error }}
-        </p>
-        <GcButton
-          variant="primary"
-          :disabled="actionDisabled"
-          @click="primaryAction"
-        >
-          {{ actionLabel }}
-        </GcButton>
-      </div>
-      <div
         v-if="busy"
         class="review-constellation-busy"
         role="status"
@@ -881,7 +868,7 @@ defineExpose({
           :detail="emptyDetail"
         />
         <GcButton
-          v-if="!error"
+          v-if="error === null || canRecover"
           variant="ghost"
           :disabled="actionDisabled"
           @click="primaryAction"
@@ -1020,12 +1007,8 @@ defineExpose({
                     class="review-canvas-node-diff"
                     data-review-canvas-diff
                   >
-                    <p
-                      v-if="props.fileDiffs[placed.card.fileId]?.error"
-                      role="alert"
-                      class="review-canvas-node-diff-error"
-                    >
-                      {{ props.fileDiffs[placed.card.fileId]?.error }}
+                    <p v-if="props.fileDiffs[placed.card.fileId]?.error">
+                      {{ nodeCopy.diffUnavailable }}
                     </p>
                     <p
                       v-else-if="diffFor(placed.card.fileId) === null"
@@ -1241,20 +1224,6 @@ defineExpose({
   pointer-events: auto;
   background: var(--gc-panel);
 }
-.review-constellation-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gc-size-12);
-  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
-  border-left: var(--gc-size-2) solid var(--gc-red);
-  background: var(--gc-elev);
-  padding: var(--gc-size-10) var(--gc-size-12);
-  color: var(--gc-red);
-  font-size: var(--gc-size-11);
-  line-height: var(--gc-line-body);
-}
-.review-constellation-error-message { flex: 1; min-width: 0; }
 .review-constellation-busy { padding: var(--gc-size-24); }
 .review-constellation-empty {
   display: flex;
@@ -1347,7 +1316,6 @@ defineExpose({
   font-size: var(--gc-size-11);
   user-select: text;
 }
-.review-canvas-node-diff-error { color: var(--gc-red); padding: var(--gc-size-8); }
 .review-canvas-tile {
   display: flex;
   align-items: center;

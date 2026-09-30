@@ -13,6 +13,9 @@ import type {
 export type ReviewKindGroup = 'code' | 'support' | 'noise'
 
 export const REVIEW_UNKNOWN_COUNT = '—'
+export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
+export const REVIEW_FIRST_PAGE_ORDINAL = 0
+export const REVIEW_SECOND_PAGE_ORDINAL = 1
 
 export function reviewCountLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`
@@ -35,6 +38,10 @@ export const REVIEW_ANALYSIS_COPY = {
   loading: 'Loading review plan…',
   invalidPayload: 'Review data could not be read.',
   loadFailed: 'Review plan could not be loaded.',
+  storageFailed: 'The review plan could not be saved. Retry the analysis.',
+  connectionFailed: 'The review plan could not reach the service. Retry the analysis.',
+  busyFailed: 'The review plan is busy. Retry in a moment.',
+  providerFailed: 'The pull request provider could not prepare the review plan.',
   stale: 'The pull request changed before the review plan was ready.',
   rankingUnavailable: 'Ranking details are unavailable.',
   exactDiffLabel: 'Exact review diff',
@@ -44,6 +51,7 @@ export const REVIEW_ANALYSIS_COPY = {
   anchorDiffMissing: 'The provider returned no diff for this file.',
   anchorTargetMismatch: 'The returned diff does not match the analyzed revision.',
   unavailableTitle: 'Review plan unavailable',
+  unavailableBody: 'Retry the analysis when you are ready.',
   filesUnavailable: 'Line evidence is unavailable for this file.',
   noTextualChanges: 'This file has no textual changes to inspect.',
   stackRail: 'Review stacks',

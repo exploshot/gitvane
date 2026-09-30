@@ -358,6 +358,7 @@ impl ReadResult {
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
         into_tags => Tags: Vec<String>,
+        into_resolve_merge_base => ResolveMergeBase: String,
         into_status => Status: RepositoryStatus,
         into_status_snapshot => StatusSnapshot: git_engine::StatusSnapshot,
         into_change_token => ChangeToken: String,

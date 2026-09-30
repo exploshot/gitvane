@@ -385,7 +385,7 @@ useReviewKeyboard({
     closeDetailPane()
   },
   enabled: () => record.value !== null || localReview.value !== null,
-  composerOpen: () => reviewComposerOpen.value && isReviewKeyboardTargetEditable(document.activeElement),
+  composerOpen: (target) => reviewComposerOpen.value && isReviewKeyboardTargetEditable(target),
 })
 onMounted(() => {
   analysis.updateFailureToast({ kind: 'mount' })
@@ -649,6 +649,7 @@ watch(mode, (next) => {
             :density-busy="analysis.active.preferencesLoading"
             :expanded-node-keys-by-stack-id="expansionKeysByStackId"
             :error="analysis.active.error"
+            :show-failure-detail="false"
             :recovery="analysis.active.recovery"
             :loading="analysis.active.loading"
             :analyzing="analysis.active.analyzing"

@@ -86,7 +86,7 @@ fn github_response(value: Value) -> TransportResult {
     response(json!({"data": value}))
 }
 
-fn github_pull_request(mergeable: &str) -> Value {
+fn github_pull_request(mergeable: Value) -> Value {
     json!({
         "fullDatabaseId": 900,
         "number": 7,
@@ -109,7 +109,7 @@ fn github_pull_request(mergeable: &str) -> Value {
     })
 }
 
-fn github_page(mergeable: &str) -> TransportResult {
+fn github_page(mergeable: Value) -> TransportResult {
     github_response(json!({
         "repository": {
             "databaseId": 42,
@@ -925,11 +925,11 @@ async fn failed_github_unknown_refresh_retries_before_recording_the_head() {
             vec![
                 response(json!([])),
                 github_repository_response(),
-                github_page("UNKNOWN"),
+                github_page(json!("UNKNOWN")),
                 github_repository_response(),
                 failed_response(),
                 github_repository_response(),
-                github_page("UNKNOWN"),
+                github_page(json!("UNKNOWN")),
             ]
             .into(),
         ),
@@ -1016,17 +1016,86 @@ async fn failed_github_unknown_refresh_retries_before_recording_the_head() {
 }
 
 #[tokio::test]
+async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([])),
+                github_repository_response(),
+                github_page(json!(null)),
+                github_repository_response(),
+                github_page(json!(null)),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = github_connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://github.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(targets.targets.len(), 1);
+    assert!(targets.targets[0].needs_fact_refresh);
+
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let pending = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("pull request with null mergeability");
+    assert_eq!(pending.facts.has_conflict, None);
+    assert_eq!(
+        pending.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_HEAD)
+    );
+    assert!(pending.facts.conflict_retry_after.is_some());
+    let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(waiting.targets.len(), targets.targets.len());
+    assert!(!waiting.targets[0].needs_fact_refresh);
+    assert_eq!(transport.requests.lock().unwrap().len(), 5);
+    assert!(transport.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
             vec![
                 response(json!([])),
                 github_repository_response(),
-                github_page("UNKNOWN"),
+                github_page(json!(null)),
                 github_repository_response(),
-                github_page("UNKNOWN"),
+                github_page(json!(null)),
                 github_repository_response(),
-                github_page("MERGEABLE"),
+                github_page(json!("MERGEABLE")),
             ]
             .into(),
         ),

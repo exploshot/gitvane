@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use gitvane_core::provider_adapter::CONFLICT_DETAIL_RETRY_SECONDS;
 use providers::transport::{HttpResponse, ResponseFuture};
 use reqwest::{header::HeaderMap, StatusCode};
 use serde_json::json;
@@ -15,6 +16,20 @@ const PULL_REQUEST_ID: &str = "7";
 const HEAD_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
+const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
+const INBOX_BUCKETS: [&str; 2] = ["authored", "review_requested"];
+const PULL_REQUEST_NUMBER: u32 = 7;
+
+struct NoopInboxSink;
+
+impl crate::pull_request_inbox_commands::PrInboxChangeSink for NoopInboxSink {
+    fn inbox_changed(
+        &self,
+        _: shared_types::pull_request_inbox::PrInboxChangedEvent,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+}
 
 struct ReconnectCredentials;
 
@@ -50,6 +65,7 @@ impl HttpTransport for RefreshTransport {
             let body = match path.as_str() {
                 "/user" => json!({ "id": 1, "login": "fixture-user" }),
                 "/user/teams" => json!([]),
+                "/notifications" => json!([]),
                 "/repos/team/repo" => json!({
                     "id": 42,
                     "full_name": REPOSITORY_PATH,
@@ -257,4 +273,91 @@ async fn target_listing_failure_emits_a_typed_completion_for_the_account() {
 
     assert_eq!(completion.provider_account_id, connected.provider_account_id);
     assert_eq!(completion.outcome, PrFactRefreshOutcome::TargetListingFailed);
+}
+
+#[tokio::test]
+async fn timed_inbox_poll_refreshes_due_unknown_github_mergeability() {
+    let (directory, profiles, sql) = fixture();
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(
+            profiles,
+            Arc::clone(&sql),
+            Arc::new(ReconnectCredentials),
+        )
+        .unwrap(),
+    );
+    let transport = RefreshTransport::new();
+    let connected = service
+        .connect_with_transport(request(), Arc::clone(&transport) as Arc<dyn HttpTransport>)
+        .await
+        .unwrap();
+    let pull_request_id = pending_pull_request(&directory, &sql).await;
+    let now = providers::contract::time::SystemClock.unix_seconds().unwrap();
+    let database =
+        rusqlite::Connection::open(directory.path().join("app").join("state.sqlite3")).unwrap();
+    let prepared = database
+        .execute(
+            "UPDATE pull_request SET facts_refreshed_at = ?1, conflict_attempt_head_oid = ?2, conflict_retry_after = ?3 WHERE id = ?4",
+            rusqlite::params![
+                now,
+                HEAD_OID,
+                now + CONFLICT_DETAIL_RETRY_SECONDS,
+                pull_request_id.as_str()
+            ],
+        )
+        .unwrap();
+    assert_eq!(prepared, 1);
+    for bucket in INBOX_BUCKETS {
+        let inserted = database
+            .execute(
+                "INSERT INTO pull_request_inbox_state (provider_account_id, bucket, sweep_generation, status, last_attempt_at, last_complete_at) VALUES (?1, ?2, 1, 'complete', ?3, ?3)",
+                rusqlite::params![connected.provider_account_id.as_str(), bucket, now],
+            )
+            .unwrap();
+        assert_eq!(inserted, 1);
+    }
+    let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(waiting.targets.len(), 1);
+    assert!(!waiting.targets[0].needs_fact_refresh);
+    let expired = database
+        .execute(
+            "UPDATE pull_request SET conflict_retry_after = ?1 WHERE id = ?2",
+            rusqlite::params![now - RETRY_DUE_OFFSET_SECONDS, pull_request_id.as_str()],
+        )
+        .unwrap();
+    assert_eq!(expired, 1);
+    let due = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(due.targets.len(), 1);
+    assert_eq!(due.targets[0].provider_account_id.as_str(), connected.provider_account_id);
+    assert!(due.targets[0].needs_fact_refresh);
+    assert!(!transport.paths.lock().unwrap().iter().any(|path| path == "/graphql"));
+
+    let (emit, mut events) = emitter();
+    let outcome = crate::pull_request_inbox_commands::poll_pull_request_inbox_with_service(
+        &service,
+        &sql,
+        &crate::pull_request_inbox_commands::PullRequestInboxGate::default(),
+        &NoopInboxSink,
+        &providers::contract::time::SystemClock,
+        emit,
+    )
+    .await
+    .unwrap();
+    assert!(!outcome.changed);
+    let completion = tokio::time::timeout(EVENT_TIMEOUT, events.recv()).await.unwrap().unwrap();
+    assert_eq!(completion.provider_account_id, connected.provider_account_id);
+    assert_eq!(completion.outcome, PrFactRefreshOutcome::Succeeded);
+    let resolved = sql
+        .find_pull_request_by_provider_repository_and_number(
+            due.targets[0].provider_repository_id.clone(),
+            PULL_REQUEST_NUMBER,
+        )
+        .await
+        .unwrap()
+        .expect("refreshed pull request");
+    assert_eq!(resolved.facts.has_conflict, Some(false));
+    assert_eq!(resolved.facts.conflict_retry_after, None);
+    let paths = transport.paths.lock().unwrap();
+    assert!(paths.iter().any(|path| path == "/notifications"));
+    assert!(paths.iter().any(|path| path == "/graphql"));
 }

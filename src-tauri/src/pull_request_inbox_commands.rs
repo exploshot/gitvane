@@ -9,6 +9,7 @@ use gitvane_core::inbox_filters::{
     list_saved_pr_inbox_filters_impl, set_pr_inbox_last_used_filter_impl,
     upsert_saved_pr_inbox_filter_impl, validated_query,
 };
+use gitvane_core::pr_fact_refresh::FactRefreshEmitter;
 use providers::contract::{
     capability::CapabilityOutcome,
     identity::{AccountScope, ProviderKind},
@@ -613,24 +614,6 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
     Ok(PrInboxPollOutcome { changed, next_poll_after_seconds })
 }
 
-pub async fn poll_pull_request_inbox_with_refresh<
-    S: PullRequestInboxSource,
-    K: PrInboxChangeSink,
-    F: Future<Output = ()>,
-    R: FnOnce(Vec<String>) -> F,
->(
-    store: &store::SqlStore,
-    gate: &PullRequestInboxGate,
-    accounts: &[InboxAccount<S>],
-    sink: &K,
-    clock: &dyn Clock,
-    refresh: R,
-) -> Result<PrInboxPollOutcome, Error> {
-    let outcome = poll_pull_request_inbox_with(store, gate, accounts, sink, clock).await?;
-    refresh(fact_refresh_account_ids(accounts)).await;
-    Ok(outcome)
-}
-
 pub async fn list_pull_request_inbox_with(
     store: &store::SqlStore,
     connected: &[InboxAccountId],
@@ -718,7 +701,7 @@ async fn connected_accounts(
     Ok(accounts)
 }
 
-pub fn fact_refresh_account_ids<S>(accounts: &[InboxAccount<S>]) -> Vec<String> {
+fn fact_refresh_account_ids<S>(accounts: &[InboxAccount<S>]) -> Vec<String> {
     accounts
         .iter()
         .filter(|account| account.source.is_ok())
@@ -729,20 +712,33 @@ pub fn fact_refresh_account_ids<S>(accounts: &[InboxAccount<S>]) -> Vec<String> 
 async fn enqueue_fact_refreshes(
     provider: &Arc<ProviderService>,
     accounts: &[InboxAccount<ConnectionInboxSource>],
-    app: AppHandle,
+    emit: FactRefreshEmitter,
 ) {
-    enqueue_fact_refresh_account_ids(provider, fact_refresh_account_ids(accounts), app).await;
+    enqueue_fact_refresh_account_ids(provider, fact_refresh_account_ids(accounts), emit).await;
 }
 
 async fn enqueue_fact_refresh_account_ids(
     provider: &Arc<ProviderService>,
     provider_account_ids: Vec<String>,
-    app: AppHandle,
+    emit: FactRefreshEmitter,
 ) {
-    let emit = app_fact_refresh_emitter(app);
     for provider_account_id in provider_account_ids {
         provider.enqueue_fact_refresh_for_account(provider_account_id, Arc::clone(&emit)).await;
     }
+}
+
+pub(crate) async fn poll_pull_request_inbox_with_service<K: PrInboxChangeSink>(
+    provider: &Arc<ProviderService>,
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    sink: &K,
+    clock: &dyn Clock,
+    emit: FactRefreshEmitter,
+) -> Result<PrInboxPollOutcome, Error> {
+    let accounts = connected_accounts(provider).await?;
+    let outcome = poll_pull_request_inbox_with(store, gate, &accounts, sink, clock).await?;
+    enqueue_fact_refreshes(provider, &accounts, emit).await;
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -758,7 +754,7 @@ pub async fn sweep_pull_request_inbox(
     let summary = sweep_pull_request_inbox_with(&store, &gate, &accounts, &reconnect, &SystemClock)
         .await
         .map_err(IpcError::from)?;
-    enqueue_fact_refreshes(provider.inner(), &accounts, app).await;
+    enqueue_fact_refreshes(provider.inner(), &accounts, app_fact_refresh_emitter(app)).await;
     Ok(summary)
 }
 
@@ -770,17 +766,14 @@ pub async fn poll_pull_request_inbox(
     store: State<'_, Arc<store::SqlStore>>,
     gate: State<'_, Arc<PullRequestInboxGate>>,
 ) -> Result<PrInboxPollOutcome, IpcError> {
-    let accounts = connected_accounts(&provider).await?;
-    let outcome = poll_pull_request_inbox_with_refresh(
+    let emit = app_fact_refresh_emitter(app.clone());
+    let outcome = poll_pull_request_inbox_with_service(
+        provider.inner(),
         &store,
         &gate,
-        &accounts,
         &app,
         &SystemClock,
-        |provider_account_ids| async {
-            enqueue_fact_refresh_account_ids(provider.inner(), provider_account_ids, app.clone())
-                .await;
-        },
+        emit,
     )
     .await
     .map_err(IpcError::from)?;

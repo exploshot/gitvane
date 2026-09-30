@@ -21,7 +21,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 15))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 15)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 393))
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 392))
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 611))
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 604))
         self.assertEqual(module.FILTERED_TESTS['store'][1], 603)

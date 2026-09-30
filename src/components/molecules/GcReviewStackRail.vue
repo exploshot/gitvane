@@ -99,11 +99,12 @@ const visibleFiles = computed(() => currentFiles.value.slice(fileWindowStart.val
 const rows = computed<readonly StackRow[]>(() => {
   const filesById = new Map(props.analysis.files.map((file) => [file.id, file]))
   const stacksById = new Map(props.analysis.stacks.map(stack => [stack.id, stack]))
+  const pendingIds = new Set(props.manifest?.pendingStackIds ?? [])
   const summaries = (props.manifest as ReviewAnalysisManifest & { stackSummaries?: ReadonlyArray<{ id: string; title: string; fileCount: number }> } | null)?.stackSummaries ?? []
   return (props.manifest?.stackIds ?? props.analysis.stacks.map(stack => stack.id)).map((id, index) => {
     const stack = stacksById.get(id)
     const summary = summaries[index] ?? null
-    const pending = props.manifest?.pendingStackIds.includes(id) ?? false
+    const pending = pendingIds.has(id)
     if (stack === undefined) return { stack: null, summary, pending, id, index, ordinal: copy.stackOrdinal(index), priority: 'skim' as ReviewPriority, fileCount: summary?.fileCount ?? 0,
       changedLineCount: null, reviewed: 0, total: 0 }
     let priorityRank = REVIEW_PRIORITY_ORDER.length - 1

@@ -1,4 +1,4 @@
-ALTER TABLE pull_request ADD COLUMN provider_is_stacked BOOLEAN;
+ALTER TABLE pull_request ADD COLUMN provider_is_stacked INTEGER;
 CREATE INDEX pull_request_stack_parent_idx
   ON pull_request(provider_repository_id, state, head_ref_name);
 

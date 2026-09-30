@@ -233,12 +233,16 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     let additions = value
         .get("additions")
         .filter(|field| !field.is_null())
-        .map(|_| wire::count(value, "additions").map(i64::from))
+        .map(|_| {
+            i64::try_from(wire::count(value, "additions")?).map_err(|_| wire::rejected("additions"))
+        })
         .transpose()?;
     let deletions = value
         .get("deletions")
         .filter(|field| !field.is_null())
-        .map(|_| wire::count(value, "deletions").map(i64::from))
+        .map(|_| {
+            i64::try_from(wire::count(value, "deletions")?).map_err(|_| wire::rejected("deletions"))
+        })
         .transpose()?;
     let facts = PullRequestSyncFacts {
         presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {

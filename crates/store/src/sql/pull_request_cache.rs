@@ -212,11 +212,11 @@ fn repository_needs_fact_refresh(
             pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state.eq(PullRequestState::Open).and(
                 pr_dsl::change_size_head_oid
                     .is_null()
-                    .or(pr_dsl::change_size_head_oid.ne(pr_dsl::head_oid))
+                    .or(pr_dsl::change_size_head_oid.ne(pr_dsl::head_oid.nullable()))
                     .or(pr_dsl::has_conflict.is_null().and(
                         pr_dsl::conflict_attempt_head_oid
                             .is_null()
-                            .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid))
+                            .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid.nullable()))
                             .or(pr_dsl::conflict_retry_after.le(now)),
                     )),
             )),

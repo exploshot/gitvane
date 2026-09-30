@@ -17,7 +17,7 @@ def env_files(files):
     except (OSError, UnicodeError):
         return [INVALID]
     if result.returncode != 0:
-        return [INVALID]
+        return files if not Path('.git').exists() else [INVALID]
     common_dir = Path(result.stdout.strip())
     if not common_dir.is_absolute() or not common_dir.is_dir():
         return [INVALID]
@@ -35,6 +35,16 @@ def env_files(files):
     if b'bare' in first_record:
         return [MISSING_MAIN_WORKTREE]
     main = Path(os.fsdecode(first_record[0][len(b'worktree '):]))
+    if main == common_dir:
+        try:
+            configured = subprocess.run(
+                ['git', '-C', str(common_dir), 'config', '--get', 'core.worktree'],
+                capture_output=True, text=True, check=False)
+        except (OSError, UnicodeError):
+            return [INVALID]
+        if configured.returncode != 0:
+            return [MISSING_MAIN_WORKTREE]
+        main = Path(configured.stdout.strip())
     if not main.is_absolute():
         return [INVALID]
     if not main.is_dir():

@@ -21,7 +21,6 @@ import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import {
   REVIEW_ANALYSIS_COPY,
-  REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS,
   REVIEW_CONSTELLATION_COPY,
   REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_REPOSITORY_REFUSAL_COPY,

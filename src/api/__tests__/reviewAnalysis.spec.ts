@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ReviewAnalysisApiError, getReviewAnalysisManifest, getReviewAnalysisPage, getReviewDensity, getReviewNodeExpansions, getReviewFileDiff } from '@/api/reviewAnalysis'
+import { analyzePullRequest, ReviewAnalysisApiError, getReviewAnalysisManifest, getReviewAnalysisPage, getReviewDensity, getReviewNodeExpansions, getReviewFileDiff } from '@/api/reviewAnalysis'
+import { IpcApiError } from '@/api/ipcResult'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS } from '@/constants/reviewAnalysis'
 import type { DiffFile, ReviewAnalysisScope, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
+  analyzePullRequest: vi.fn(),
   getReviewFileDiff: vi.fn(),
   getReviewAnalysisManifest: vi.fn(),
   getReviewAnalysisPage: vi.fn(),
@@ -47,6 +49,7 @@ function baseDiff(overrides: Partial<DiffFile> = {}): DiffFile {
 }
 
 beforeEach(() => {
+  mockCommands.analyzePullRequest.mockReset()
   mockCommands.getReviewFileDiff.mockReset()
   mockCommands.getReviewAnalysisManifest.mockReset()
   mockCommands.getReviewAnalysisPage.mockReset()
@@ -55,6 +58,28 @@ beforeEach(() => {
 })
 
 describe('review progress channel', () => {
+  it('maps rejected analysis, manifest, and page IPC requests to typed errors', async () => {
+    vi.useFakeTimers()
+    try {
+      const rejection = new Error('Webview channel closed')
+      const requests = [
+        { command: mockCommands.analyzePullRequest, call: () => analyzePullRequest(review, vi.fn()) },
+        { command: mockCommands.getReviewAnalysisManifest, call: () => getReviewAnalysisManifest(review, vi.fn()) },
+        { command: mockCommands.getReviewAnalysisPage, call: () => getReviewAnalysisPage(review, 0) },
+      ]
+      for (const { command, call } of requests) {
+        command.mockRejectedValue(rejection)
+        const error = await call().catch((reason: unknown) => reason)
+        expect(error).toBeInstanceOf(ReviewAnalysisApiError)
+        expect(error).toMatchObject({ ipcError: { code: 'ipc', message: rejection.message } })
+        expect(command).toHaveBeenCalledTimes(1)
+        expect(vi.getTimerCount()).toBe(0)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('rejects a lost progress channel with a typed transport error', async () => {
     vi.useFakeTimers()
     try {
@@ -63,9 +88,12 @@ describe('review progress channel', () => {
       const rejection = expect(pending).rejects.toMatchObject({
         ipcError: { code: 'transport', message: REVIEW_ANALYSIS_COPY.progressLost },
       })
+      const typed = expect(pending).rejects.toBeInstanceOf(ReviewAnalysisApiError)
       expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
       await rejection
+      await typed
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }
@@ -77,9 +105,12 @@ describe('review progress channel', () => {
       mockCommands.getReviewAnalysisPage.mockImplementation(() => new Promise(() => {}))
       const pending = getReviewAnalysisPage(review, 0)
       const rejection = expect(pending).rejects.toMatchObject({ ipcError: { code: 'transport' } })
+      const typed = expect(pending).rejects.toBeInstanceOf(ReviewAnalysisApiError)
       expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
       await rejection
+      await typed
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }
@@ -87,19 +118,41 @@ describe('review progress channel', () => {
 })
 
 describe('review preference reads', () => {
+  it('maps rejected ordinary IPC requests and clears their deadlines', async () => {
+    vi.useFakeTimers()
+    try {
+      const rejection = new IpcApiError({ code: 'transport', message: 'Webview disconnected' })
+      mockCommands.getReviewDensity.mockRejectedValue(rejection)
+      mockCommands.getReviewFileDiff.mockRejectedValue(new Error('IPC unavailable'))
+      const density = await getReviewDensity(scope.providerAccountId).catch((reason: unknown) => reason)
+      const diff = await getReviewFileDiff(scope, 'file', job).catch((reason: unknown) => reason)
+      expect(density).toBeInstanceOf(ReviewAnalysisApiError)
+      expect(density).toMatchObject({ ipcError: rejection.ipcError })
+      expect(diff).toBeInstanceOf(ReviewAnalysisApiError)
+      expect(diff).toMatchObject({ ipcError: { code: 'ipc', message: 'IPC unavailable' } })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('rejects both lost IPC responses with typed transport errors', async () => {
     vi.useFakeTimers()
     try {
       mockCommands.getReviewDensity.mockImplementation(() => new Promise(() => {}))
       mockCommands.getReviewNodeExpansions.mockImplementation(() => new Promise(() => {}))
-      const density = expect(getReviewDensity(scope.providerAccountId)).rejects.toMatchObject({
+      const densityRequest = getReviewDensity(scope.providerAccountId)
+      const expansionsRequest = getReviewNodeExpansions(scope)
+      const density = expect(densityRequest).rejects.toMatchObject({
         ipcError: { code: 'transport', message: REVIEW_ANALYSIS_COPY.progressLost },
       })
-      const expansions = expect(getReviewNodeExpansions(scope)).rejects.toMatchObject({
+      const expansions = expect(expansionsRequest).rejects.toMatchObject({
         ipcError: { code: 'transport', message: REVIEW_ANALYSIS_COPY.progressLost },
       })
+      const typed = expect(densityRequest).rejects.toBeInstanceOf(ReviewAnalysisApiError)
       await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
-      await Promise.all([density, expansions])
+      await Promise.all([density, expansions, typed])
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }

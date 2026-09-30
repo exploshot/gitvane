@@ -1,4 +1,5 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
+import { toIpcError } from '@/utils/ipcError'
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS } from '@/constants/reviewAnalysis'
@@ -90,6 +91,12 @@ function exactDiff(value: unknown): value is DiffFile {
 
 export class ReviewAnalysisApiError extends IpcApiError {}
 
+function requestError(reason: unknown): ReviewAnalysisApiError {
+  if (reason instanceof ReviewAnalysisApiError) return reason
+  if (reason instanceof IpcApiError) return new ReviewAnalysisApiError(reason.ipcError)
+  return new ReviewAnalysisApiError(toIpcError(reason, REVIEW_ANALYSIS_COPY.connectionFailed))
+}
+
 async function withRequestDeadline<T>(request: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -99,6 +106,8 @@ async function withRequestDeadline<T>(request: () => Promise<T>): Promise<T> {
   })
   try {
     return await Promise.race([request(), deadline])
+  } catch (reason: unknown) {
+    throw requestError(reason)
   } finally {
     if (timer !== undefined) clearTimeout(timer)
   }
@@ -128,6 +137,8 @@ async function withProgressDeadline<T>(
   arm()
   try {
     return await Promise.race([request(progress), deadline])
+  } catch (reason: unknown) {
+    throw requestError(reason)
   } finally {
     expired = true
     if (timer !== undefined) clearTimeout(timer)

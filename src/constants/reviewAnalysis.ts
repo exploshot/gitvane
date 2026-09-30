@@ -13,6 +13,7 @@ import type {
 export type ReviewKindGroup = 'code' | 'support' | 'noise'
 
 export const REVIEW_UNKNOWN_COUNT = '—'
+export const REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS = 180_000
 
 export function reviewCountLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`
@@ -35,6 +36,7 @@ export const REVIEW_ANALYSIS_COPY = {
   loading: 'Loading review plan…',
   invalidPayload: 'Review data could not be read.',
   loadFailed: 'Review plan could not be loaded.',
+  progressLost: 'The review request stopped responding. Retry the review plan.',
   stale: 'The pull request changed before the review plan was ready.',
   rankingUnavailable: 'Ranking details are unavailable.',
   exactDiffLabel: 'Exact review diff',

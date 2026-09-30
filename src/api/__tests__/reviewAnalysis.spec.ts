@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ReviewAnalysisApiError, getReviewFileDiff } from '@/api/reviewAnalysis'
-import type { DiffFile, ReviewAnalysisScope } from '@/types/generated/bindings'
+import { ReviewAnalysisApiError, getReviewAnalysisManifest, getReviewAnalysisPage, getReviewFileDiff } from '@/api/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS } from '@/constants/reviewAnalysis'
+import type { DiffFile, ReviewAnalysisScope, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   getReviewFileDiff: vi.fn(),
+  getReviewAnalysisManifest: vi.fn(),
+  getReviewAnalysisPage: vi.fn(),
 }))
+
+vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
@@ -15,6 +20,7 @@ vi.mock('@/types/generated/bindings', async () => {
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 
 const job = { queryKey: 'review-card-diff:test', sequence: 1 }
+const review: WorkspaceReview = { connectionId: 'connection-1', remoteId: 'remote-1', fullPath: 'team/project', number: 4 }
 
 const scope: ReviewAnalysisScope = {
   providerKind: 'gitHub',
@@ -40,6 +46,40 @@ function baseDiff(overrides: Partial<DiffFile> = {}): DiffFile {
 
 beforeEach(() => {
   mockCommands.getReviewFileDiff.mockReset()
+  mockCommands.getReviewAnalysisManifest.mockReset()
+  mockCommands.getReviewAnalysisPage.mockReset()
+})
+
+describe('review progress channel', () => {
+  it('rejects a lost progress channel with a typed transport error', async () => {
+    vi.useFakeTimers()
+    try {
+      mockCommands.getReviewAnalysisManifest.mockImplementation(() => new Promise(() => {}))
+      const pending = getReviewAnalysisManifest(review, vi.fn())
+      const rejection = expect(pending).rejects.toMatchObject({
+        ipcError: { code: 'transport', message: REVIEW_ANALYSIS_COPY.progressLost },
+      })
+      expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
+      await rejection
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects a page request that never returns after its progress channel is lost', async () => {
+    vi.useFakeTimers()
+    try {
+      mockCommands.getReviewAnalysisPage.mockImplementation(() => new Promise(() => {}))
+      const pending = getReviewAnalysisPage(review, 0)
+      const rejection = expect(pending).rejects.toMatchObject({ ipcError: { code: 'transport' } })
+      expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
+      await rejection
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('getReviewFileDiff validation', () => {

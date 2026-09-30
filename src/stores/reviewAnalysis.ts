@@ -1,13 +1,12 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
-import { Channel } from '@tauri-apps/api/core'
-import { commands } from '@/types/generated/bindings'
-import { unwrapIpc } from '@/api/ipcResult'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
 import {
   analyzePullRequest,
+  getReviewAnalysisManifest,
+  getReviewAnalysisPage,
   getReviewDensity,
   getReviewFileDiff,
   getReviewNodeExpansions,
@@ -285,14 +284,6 @@ export function validPage(manifest: ReviewAnalysisManifest, ordinal: number, pag
     && page.files.every(file => stackFileIds.has(file.id) && manifestFileIds.has(file.id))
 }
 
-async function fetchManifest(review: WorkspaceReview, onProgress: (progress: ReviewRepositoryProgress) => void): Promise<ReviewAnalysisManifest | null> {
-  const progress = new Channel<ReviewRepositoryProgress>()
-  progress.onmessage = onProgress
-  const value = unwrapIpc(await commands.getReviewAnalysisManifest(review, progress), ReviewAnalysisApiError)
-  if (value !== null && !validManifest(value)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
-  return value
-}
-
 function needsFileDiff(state: ReviewFileDiffState | undefined): boolean {
   return state === undefined || !state.loading && state.diff === null && state.error === null
 }
@@ -512,9 +503,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       delete record.pageErrors[ordinal]
       delete record.pageRecoveries[ordinal]
       try {
-        const progress = new Channel<ReviewRepositoryProgress>()
-        progress.onmessage = () => {}
-        const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
+        const page = await getReviewAnalysisPage(review, ordinal)
         if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
         if (page !== null && page.generation !== manifest.generation) {
           if (pageGenerationReloads.get(record) === manifest.generation) {
@@ -599,8 +588,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.activeScopeKey = null
       this.transient = { ...emptyRecord(), loading: true, phase: 'resolving' }
       try {
-        const manifest = await fetchManifest(review, (progress) => this.updateProgress(key, generation, progress))
+        const manifest = await getReviewAnalysisManifest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
+        if (manifest !== null && !validManifest(manifest)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         if (manifest === null) {
           this.transient.loading = false
           this.transient.phase = null

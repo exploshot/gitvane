@@ -1,12 +1,13 @@
 import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
-import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS } from '@/constants/reviewAnalysis'
 import type {
   InboxRanking,
   JobId,
   DiffFile,
   ReviewAnalysisManifest,
+  ReviewAnalysisPage,
   ReviewAnalysisScope,
   ReviewRepositoryProgress,
   ReviewDensity,
@@ -89,6 +90,36 @@ function exactDiff(value: unknown): value is DiffFile {
 
 export class ReviewAnalysisApiError extends IpcApiError {}
 
+async function withProgressDeadline<T>(
+  request: (progress: Channel<ReviewRepositoryProgress>) => Promise<T>,
+  onProgress: (progress: ReviewRepositoryProgress) => void,
+): Promise<T> {
+  const progress = new Channel<ReviewRepositoryProgress>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let expired = false
+  let rejectDeadline!: (reason: ReviewAnalysisApiError) => void
+  const deadline = new Promise<never>((_resolve, reject) => { rejectDeadline = reject })
+  const arm = (): void => {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = setTimeout(() => {
+      expired = true
+      rejectDeadline(new ReviewAnalysisApiError({ code: 'transport', message: REVIEW_ANALYSIS_COPY.progressLost }))
+    }, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
+  }
+  progress.onmessage = (update) => {
+    if (expired) return
+    onProgress(update)
+    arm()
+  }
+  arm()
+  try {
+    return await Promise.race([request(progress), deadline])
+  } finally {
+    expired = true
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 function validated<T>(value: unknown, guard: (candidate: unknown) => candidate is T): T {
   if (!guard(value)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
   return value
@@ -98,9 +129,26 @@ export async function analyzePullRequest(
   review: WorkspaceReview,
   onProgress: (progress: ReviewRepositoryProgress) => void,
 ): Promise<ReviewAnalysisManifest> {
-  const progress = new Channel<ReviewRepositoryProgress>()
-  progress.onmessage = onProgress
-  return validated(unwrapIpc(await commands.analyzePullRequest(review, progress), ReviewAnalysisApiError), manifest)
+  const value = await withProgressDeadline(progress => commands.analyzePullRequest(review, progress), onProgress)
+  return validated(unwrapIpc(value, ReviewAnalysisApiError), manifest)
+}
+
+export async function getReviewAnalysisManifest(
+  review: WorkspaceReview,
+  onProgress: (progress: ReviewRepositoryProgress) => void,
+): Promise<ReviewAnalysisManifest | null> {
+  const value = unwrapIpc(
+    await withProgressDeadline(progress => commands.getReviewAnalysisManifest(review, progress), onProgress),
+    ReviewAnalysisApiError,
+  )
+  return value === null ? null : validated(value, manifest)
+}
+
+export async function getReviewAnalysisPage(review: WorkspaceReview, ordinal: number): Promise<ReviewAnalysisPage | null> {
+  return unwrapIpc(
+    await withProgressDeadline(progress => commands.getReviewAnalysisPage(review, ordinal, progress), () => {}),
+    ReviewAnalysisApiError,
+  )
 }
 
 export async function getReviewDensity(providerAccountId: string): Promise<ReviewDensity | null> {

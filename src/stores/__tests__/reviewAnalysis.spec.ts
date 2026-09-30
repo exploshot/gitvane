@@ -11,6 +11,7 @@ import {
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
+  REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
@@ -120,6 +121,42 @@ beforeEach(() => {
 })
 
 describe('review analysis store', () => {
+  it('leaves the resolving phase after a reloaded webview loses its progress channel', async () => {
+    vi.useFakeTimers()
+    try {
+      mockCommands.fixtureAnalysis.mockImplementation(() => new Promise(() => {}))
+      const store = useReviewAnalysisStore()
+      const loading = store.load(review, headOid)
+      expect(store.active.phase).toBe('resolving')
+      expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
+      await loading
+      expect(store.active.loading).toBe(false)
+      expect(store.active.phase).toBeNull()
+      expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.progressLost)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('finishes an analysis request whose progress channel stops responding', async () => {
+    vi.useFakeTimers()
+    try {
+      mockCommands.analyzePullRequest.mockImplementation(() => new Promise(() => {}))
+      const store = useReviewAnalysisStore()
+      const analyzing = store.analyze(review, headOid)
+      expect(store.active.analyzing).toBe(true)
+      expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
+      await analyzing
+      expect(store.active.analyzing).toBe(false)
+      expect(store.active.phase).toBeNull()
+      expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.progressLost)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('restores persisted density and expansion overrides from the returned local scope', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewDensity.mockResolvedValue(ok('10x'))

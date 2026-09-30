@@ -10,6 +10,7 @@ use crate::sql::records::ProviderAccountRecord;
 use crate::sql::repositories::preset_seed::PresetSeedRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
+use crate::sql::tables::SAVED_PR_VIEW_TABLE;
 use crate::sql::types::RecordId;
 
 pub const DEFAULT_PRESET_COUNT: usize = 4;

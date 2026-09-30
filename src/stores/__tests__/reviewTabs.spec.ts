@@ -411,6 +411,24 @@ describe('auto-paging the files section', () => {
     expect(tasks.failures.some(failure => failure.kind === 'pr-approvals')).toBe(true)
   })
 
+  it('preserves section failures while a refresh fails again', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    const failedSections = review()
+    failedSections.diagnostics = ['Checks: Provider checks unavailable.', 'Approvals: Provider approvals unavailable.']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failedSections })
+    await reviews.load(id)
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Second refresh failed' } })
+    await reviews.load(id)
+
+    expect(tasks.failures.some(failure => failure.kind === 'pr-checks'
+      && failure.message === 'Provider checks unavailable.')).toBe(true)
+    expect(tasks.failures.some(failure => failure.kind === 'pr-approvals'
+      && failure.message === 'Provider approvals unavailable.')).toBe(true)
+    expect(tasks.failures.some(failure => failure.kind === 'pr-load'
+      && failure.message === 'Second refresh failed')).toBe(true)
+  })
+
   it('shows the metadata total from first paint while page progress streams separately', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), workspace = useWorkspaceStore()
     const id = open()

@@ -149,12 +149,12 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     remove(id)
   }
 
-  function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[]): void {
+  function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[], clearFailures = true): void {
     const owns = (entry: { identityKey: string | null; kind: BackgroundTaskKind }): boolean =>
       entry.identityKey === identityKey && (kinds === undefined || kinds.includes(entry.kind))
     const owned = tasks.value.filter(owns)
     for (const task of owned) remove(task.id)
-    failures.value = failures.value.filter(failure => !owns(failure))
+    if (clearFailures) failures.value = failures.value.filter(failure => !owns(failure))
   }
 
   function recordFailure(start: BackgroundTaskStart, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId {

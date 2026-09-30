@@ -17,9 +17,10 @@ import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, revi
 import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useProvidersStore } from '@/stores/providers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
@@ -624,6 +625,32 @@ it('ends a pending stack page task on PR switch and drops its late progress', as
   expect(store.records[reviewAnalysisScopeKey(plan.scope)]?.pageLoading[0]).toBeUndefined()
   channel.onmessage({ phase: 'preparingRepository' })
   expect(describe).not.toHaveBeenCalled()
+})
+
+it('abandons a pending page task after its provider account is removed', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'test-stack', title: 'Test stack', explanation: '', fileIds: [] })]
+  plan.fileTree = [{ stackId: 'test-stack', tree: { branches: [] } }]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const providers = useProvidersStore()
+  const account: ProviderAccountView = { connectionId: review.connectionId, kind: 'gitHub', deployment: 'cloud', accountId: 'account-1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
+  providers.accounts = [account]
+  const store = useReviewAnalysisStore()
+  const tasks = useBackgroundTasksStore()
+  await store.load(review, headOid)
+  store.active.pages = {}
+  store.active.analysis = null
+  mockCommands.getReviewAnalysisPage.mockImplementationOnce(() => new Promise(() => {}))
+  void store.requestPage(0, true)
+  const task = tasks.tasks.find(candidate => candidate.kind === 'review-analysis-page')
+  expect(task?.identityKey).not.toBeNull()
+  providers.accounts = []
+  mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(() => {}))
+  void store.load({ ...review, number: review.number + 1 }, headOid)
+
+  expect(task).toBeDefined()
+  expect(tasks.tasks.some(candidate => candidate.id === task?.id)).toBe(false)
 })
 
 it('evicts pages with drafts while retaining draft anchors for a revisited stack', async () => {

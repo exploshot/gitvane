@@ -86,6 +86,7 @@ export interface ReviewAnalysisRecord {
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
   pageTaskIds: Record<number, BackgroundTaskId>
+  pageTaskOwnerKey: string | null
   pageGeneration: number
   activeOrdinal: number
   pinnedOrdinals: number[]
@@ -211,6 +212,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageRecoveries: {},
     pageLoading: {},
     pageTaskIds: {},
+    pageTaskOwnerKey: null,
     pageGeneration: 0,
     activeOrdinal: 0,
     pinnedOrdinals: [],
@@ -348,11 +350,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   actions: {
     invalidatePageRequests(record: ReviewAnalysisRecord): void {
       const tasks = useBackgroundTasksStore()
-      const review = record.review
-      if (review !== null) {
-        const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
-        tasks.abandonOwner(providerReviewTaskKey(review, account), ['review-analysis-page'])
-      }
+      if (record.pageTaskOwnerKey !== null) tasks.abandonOwner(record.pageTaskOwnerKey, ['review-analysis-page'])
+      record.pageTaskOwnerKey = null
       record.pageTaskIds = {}
       record.pageLoading = {}
       record.pageGeneration += 1
@@ -539,8 +538,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       delete record.pageRecoveries[ordinal]
       const tasks = useBackgroundTasksStore()
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
+      const ownerKey = providerReviewTaskKey(review, account)
+      record.pageTaskOwnerKey = ownerKey
       const taskId = tasks.begin({ kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
-        identityKey: providerReviewTaskKey(review, account),
+        identityKey: ownerKey,
         detail: REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY.resolving) })
       record.pageTaskIds[ordinal] = taskId
       const current = (): boolean => this.activeScopeKey === scopeKey && this.records[scopeKey] === record

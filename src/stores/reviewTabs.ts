@@ -111,8 +111,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
         linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null }
     },
-    invalidateTasks(record: ReviewTabState): void {
-      if (record.identityKey !== null) useBackgroundTasksStore().abandonOwner(record.identityKey)
+    invalidateTasks(record: ReviewTabState, clearFailures = true): void {
+      if (record.identityKey !== null) useBackgroundTasksStore().abandonOwner(record.identityKey, undefined, clearFailures)
       record.filesTaskId = null
       record.loadTaskId = null
       record.filesAutoPaging = false
@@ -169,7 +169,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!record || record.submitting) return
       const generation = ++this.sequence
       record.generation = generation
-      this.invalidateTasks(record)
+      this.invalidateTasks(record, false)
       if (!this.available(record)) {
         const providers = useProvidersStore()
         if (!providers.accountsLoading) { providers.error = null; await providers.loadAccounts() }

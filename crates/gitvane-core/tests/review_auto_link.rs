@@ -14,6 +14,7 @@ use tempfile::TempDir;
 
 const HOST: &str = "github.com";
 const FULL_PATH: &str = "exploshot/gitvane";
+const MIXED_CASE_FULL_PATH: &str = "ExploShot/GitVane";
 const OTHER_PATH: &str = "exploshot/other";
 const REMOTE_ID: &str = "42";
 const ACCOUNT_ID: &str = "1001";
@@ -28,7 +29,9 @@ fn granted_worktree(git_dir: &Path) -> Result<Option<String>, shared_errors::Err
     Ok(Some(root.to_str().expect("worktree path").to_string()))
 }
 
-async fn fixture() -> (TempDir, SqlStore, ConnectedAccountIdentity, RecordId) {
+async fn fixture_with_path(
+    full_path: &str,
+) -> (TempDir, SqlStore, ConnectedAccountIdentity, RecordId) {
     let root = TempDir::new().expect("fixture directory");
     let store = open_app_sql_store(&root.path().join("state")).expect("fixture store");
     let account_id = RecordId::generate().expect("account id");
@@ -57,11 +60,15 @@ async fn fixture() -> (TempDir, SqlStore, ConnectedAccountIdentity, RecordId) {
             provider_account_id: account_id,
             remote_repository_id: REMOTE_ID.to_string(),
             display_name: "gitvane".to_string(),
-            full_path: FULL_PATH.to_string(),
+            full_path: full_path.to_string(),
         })
         .await
         .expect("provider repository stored");
     (root, store, identity, provider_id)
+}
+
+async fn fixture() -> (TempDir, SqlStore, ConnectedAccountIdentity, RecordId) {
+    fixture_with_path(FULL_PATH).await
 }
 
 async fn known_clone(
@@ -179,6 +186,46 @@ async fn silently_links_the_only_known_clone_with_a_matching_remote() {
         .await
         .expect("link lookup")
         .expect("link persisted");
+    assert_eq!(link.local_repository_id, local_id);
+}
+
+#[tokio::test]
+async fn mixed_case_cached_path_matches_lowercase_remote_for_auto_and_manual_links() {
+    let (root, store, identity, provider_id) = fixture_with_path(MIXED_CASE_FULL_PATH).await;
+    let local_id = known_clone(&store, &root, "automatic", FULL_PATH, true).await;
+    let (resolved, _) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("mixed-case provider repository auto-linked");
+    assert_eq!(resolved, local_id);
+    assert!(store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("provider link lookup")
+        .is_some());
+
+    let (root, store, identity, provider_id) = fixture_with_path(MIXED_CASE_FULL_PATH).await;
+    let local_id = known_clone(&store, &root, "manual", FULL_PATH, true).await;
+    let selected = root.path().join("manual");
+    let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
+        .expect("selected identity");
+    let mut discovery = repository_link_discovery(&selected, &git_dir).expect("selected remotes");
+    for remote in &mut discovery.identities {
+        remote.host = HOST.to_ascii_uppercase();
+    }
+    link_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, discovery)
+        .await
+        .expect("mixed-case provider repository manually linked");
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("provider link lookup")
+        .expect("provider link persisted");
     assert_eq!(link.local_repository_id, local_id);
 }
 

@@ -34,6 +34,14 @@ pub const REVIEW_TAB_DANGLING_LINK: &str =
 pub const REVIEW_TAB_SELECTED_REMOTE_MISMATCH: &str =
     "selected local repository does not match the pull request repository";
 
+fn remote_matches_repository(
+    remote: &RemoteRepositoryIdentitySnapshot,
+    host: &str,
+    full_path: &str,
+) -> bool {
+    remote.host.eq_ignore_ascii_case(host) && remote.full_path.eq_ignore_ascii_case(full_path)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RemoteRepositoryIdentitySnapshot {
     pub host: String,
@@ -522,8 +530,11 @@ pub async fn resolve_review_tab_repository_impl(
                 }
                 let discovery = repository_link_discovery(path, Path::new(&git_dir))?;
                 if discovery.identities.iter().any(|remote| {
-                    remote.host == account.host.as_str()
-                        && remote.full_path == provider_repository.full_path
+                    remote_matches_repository(
+                        remote,
+                        account.host.as_str(),
+                        &provider_repository.full_path,
+                    )
                 }) {
                     matching.push(git_dir);
                 }
@@ -628,7 +639,7 @@ pub async fn link_review_tab_repository_impl(
             detail: format!("{REVIEW_TAB_REPO_NOT_CACHED}: remote_id {remote_id}"),
         })?;
     if !discovery.identities.iter().any(|remote| {
-        remote.host == account.host.as_str() && remote.full_path == repository.full_path
+        remote_matches_repository(remote, account.host.as_str(), &repository.full_path)
     }) {
         return Err(Error::RecordNotFound {
             table: store::REPOSITORY_PROVIDER_LINK_TABLE,

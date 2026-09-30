@@ -10,6 +10,7 @@ import { commands } from '@/types/generated/bindings'
 import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bindings'
 
 export type NormalizedWorktreeViewState = WorktreeViewState & {
+  explorerSections: Record<string, boolean>
   graphScrollTop: number
   diffScrollTop: number
   diffScrollLeft: number
@@ -90,8 +91,10 @@ function diffView(previous: WorktreeViewState, current: WorktreeViewState): View
   }
   if (Object.keys(layout).length > 0) changes.layout = layout
   const sections: NestedChanges = {}
-  for (const key of new Set([...Object.keys(previous.explorerSections), ...Object.keys(current.explorerSections)])) {
-    if (previous.explorerSections[key] !== current.explorerSections[key]) sections[key] = current.explorerSections[key] ?? null
+  const previousSections = previous.explorerSections ?? {}
+  const currentSections = current.explorerSections ?? {}
+  for (const key of new Set([...Object.keys(previousSections), ...Object.keys(currentSections)])) {
+    if (previousSections[key] !== currentSections[key]) sections[key] = currentSections[key] ?? null
   }
   if (Object.keys(sections).length > 0) changes.explorerSections = sections
   return changes

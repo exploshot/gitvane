@@ -89,12 +89,13 @@ describe('worktree view patches', () => {
   })
 
   it('retains and reports an oversized inactive tab patch for retry', async () => {
+    const { state, key, path, persistence } = setup(); await settle()
     patchWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: {
       code: 'store', message: 'worktree view state exceeds its storage budget',
     } })
-    const { state, key, path, persistence } = setup(); await settle()
     state.value.search = 'edited A'
     await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    await settle()
     key.value = 'repo-2'; path.value = '/other'; state.value = fixture('/other')
     await settle()
     expect(persistence.error.value).toContain('exceeds its storage budget')

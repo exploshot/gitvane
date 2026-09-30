@@ -617,6 +617,7 @@ async fn listing_honours_the_draft_filter() {
     oversized.facts.change_size_status =
         Some(shared_types::pull_request_change_size::ChangeSizeStatus::TooLarge);
     oversized.facts.change_size_head_oid = Some(oversized.head_oid.clone());
+    oversized.facts.change_size_base_oid = oversized.base_oid.clone();
     store.upsert_pull_request(oversized).await.unwrap();
     let connected = vec![accounts[0].id.clone()];
 

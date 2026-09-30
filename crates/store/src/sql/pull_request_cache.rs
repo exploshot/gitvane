@@ -211,11 +211,12 @@ fn repository_needs_fact_refresh(
         StoredProviderKind::GitHub => query.filter(
             pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state.eq(PullRequestState::Open).and(
                 pr_dsl::has_conflict.is_null().and(
-                    pr_dsl::conflict_attempt_head_oid
-                        .is_null()
-                        .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid.nullable()))
-                        .or(pr_dsl::conflict_retry_after.is_null())
-                        .or(pr_dsl::conflict_retry_after.le(now)),
+                    pr_dsl::conflict_attempt_head_oid.is_not_null().and(
+                        pr_dsl::conflict_attempt_head_oid
+                            .ne(pr_dsl::head_oid.nullable())
+                            .or(pr_dsl::conflict_retry_after.is_null())
+                            .or(pr_dsl::conflict_retry_after.le(now)),
+                    ),
                 ),
             )),
         ),
@@ -227,6 +228,9 @@ fn repository_needs_fact_refresh(
                 .or(pr_dsl::change_size_head_oid
                     .is_null()
                     .or(pr_dsl::change_size_head_oid.ne(pr_dsl::head_oid.nullable())))
+                .or(pr_dsl::change_size_base_oid.is_null().and(pr_dsl::base_oid.is_not_null()))
+                .or(pr_dsl::change_size_base_oid.is_not_null().and(pr_dsl::base_oid.is_null()))
+                .or(pr_dsl::change_size_base_oid.ne(pr_dsl::base_oid))
                 .or(pr_dsl::has_conflict.is_null().and(
                     pr_dsl::conflict_attempt_head_oid
                         .is_null()

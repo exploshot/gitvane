@@ -91,6 +91,8 @@ function camelCase(name: string): string {
 }
 
 function rustType(tokens: Token[]): string {
+  if (tokens.length === 3 && tokens[0] === 'shared_types' && tokens[1] === '::'
+    && typeof tokens[2] === 'string' && IDENTIFIER.test(tokens[2])) return tokens[2]
   if (tokens.length === 3 && tokens[0] === 'workers' && tokens[1] === '::'
     && (tokens[2] === 'RemoteWorkerOutputEvent' || tokens[2] === 'RemoteWorkerSubscription')) return tokens[2]
 

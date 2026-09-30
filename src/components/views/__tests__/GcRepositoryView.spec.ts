@@ -910,7 +910,7 @@ const tabViewStubs = {
   GcWorkingChangesLists: true,
 }
 
-async function tabbedView() {
+async function tabbedView(realSidebar = false) {
   const pinia = createPinia()
   const workspace = useWorkspaceStore(pinia)
   const first = workspace.openRepositoryTab('/repo-a')
@@ -923,7 +923,8 @@ async function tabbedView() {
     commitGraph: [rootCommit], commitGraphLayout: graphData([rootCommit]).layout, selectedSha: rootCommit.sha, selectedPath: 'after.ts',
     commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], commitDiffLoadState: 'ready' })
   workspace.activateTab(first)
-  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  const stubs = realSidebar ? { ...tabViewStubs, GcWorkspaceSidebar: false } : tabViewStubs
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs } })
   await flushPromises()
   return { wrapper, workspace, store, first, second }
 }
@@ -944,7 +945,7 @@ describe('repository view tab round trips', () => {
   it('merges a real stash collapse with saved tags while the view read is pending', async () => {
     let resolve!: (value: unknown) => void
     commands.getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolve = done }))
-    const { wrapper, workspace, first } = await tabbedView()
+    const { wrapper, workspace, first } = await tabbedView(true)
     workspace.setExplorerExpansion(first, 'section:stashes', true)
     await nextTick()
     await wrapper.get('[data-ui="explorer-stashes.toggle"]').trigger('click')

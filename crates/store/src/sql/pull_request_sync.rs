@@ -600,6 +600,7 @@ pub(crate) fn fail(
             sync_dsl::failure_code.eq(failure_code),
             sync_dsl::failure_status.eq(failure_status),
             sync_dsl::failure_message.eq(failure_message),
+            sync_dsl::fact_refresh_pending.eq(current.fact_refresh_pending && current.revision > 0),
         ))
         .execute(conn)
         .map_err(|error| {

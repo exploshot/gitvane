@@ -482,7 +482,7 @@ async fn gitlab_detail_for_a_new_head_leaves_the_list_head_pending_for_retry() {
     let matching =
         sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
     assert!(matching.pull_requests.is_empty());
-    assert_eq!(transport.requests.lock().unwrap().len(), 4);
+    assert_eq!(transport.requests.lock().unwrap().len(), 5);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 

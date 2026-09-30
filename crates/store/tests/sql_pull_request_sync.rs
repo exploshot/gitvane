@@ -279,6 +279,7 @@ fn unknown_gitlab_conflict_is_requeued_only_after_the_head_changes() {
     assert!(pending.targets[0].needs_fact_refresh);
 
     record.facts.conflict_attempt_head_oid = Some(first_head.clone());
+    record.facts.conflict_retry_after = Some(FUTURE_RETRY_TIMESTAMP);
     store::upsert_pull_request(&mut connection, &record).expect("attempted conflict stored");
     let attempted = store::find_pull_request(&mut connection, &id)
         .expect("attempted pull request lookup")
@@ -608,6 +609,7 @@ fn gitlab_unknown_conflict_without_a_deadline_is_due_until_definitive() {
     record.facts.presence.has_conflict = true;
     record.facts.conflict_attempt_head_oid = Some(head.clone());
     record.facts.change_size_head_oid = Some(head);
+    record.facts.change_size_status = Some(ChangeSizeStatus::TooLarge);
     store::upsert_pull_request(&mut connection, &record).expect("unknown conflict stored");
     let targets = store::list_pull_request_cache_targets(&mut connection, None)
         .expect("unknown cache targets");

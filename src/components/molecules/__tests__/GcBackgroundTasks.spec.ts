@@ -216,8 +216,11 @@ describe('GcBackgroundTasks', () => {
   it('announces status changes through the live region at most once per throttle window', async () => {
     const { tasks, wrapper } = setup()
     const refresh = tasks.begin({ kind: 'refresh', repoPath: '/repo' })
+    await nextTick()
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await nextTick()
     await vi.advanceTimersByTimeAsync(0)
+    await nextTick()
     expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
     tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)

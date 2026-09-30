@@ -549,6 +549,20 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
     );
     checked.insert("PushWarning");
+    let patch = WorktreeViewPatch {
+        worktree_path: "/repo".into(),
+        changes: BTreeMap::from([("search".into(), serde_json::json!("topic"))]),
+    };
+    let patch_json = serde_json::to_value(&patch).unwrap();
+    assert_eq!(
+        patch_json,
+        serde_json::json!({
+            "changes": { "search": "topic" }, "worktreePath": "/repo"
+        })
+    );
+    let decoded: WorktreeViewPatch = serde_json::from_value(patch_json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), patch_json);
+    checked.insert("WorktreeViewPatch");
     check!(
         PushOutcome,
         PushOutcome {

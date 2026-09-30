@@ -224,6 +224,8 @@ fn gitlab_inbox_size_gap_remains_a_fact_refresh_target() {
     item.pull_request.facts.additions = Some(2);
     item.pull_request.facts.deletions = Some(1);
     item.pull_request.facts.change_size_head_oid = Some(item.pull_request.head_oid.clone());
+    item.pull_request.facts.change_size_status =
+        Some(shared_types::pull_request_change_size::ChangeSizeStatus::Counted);
     item.pull_request.facts.presence.additions = true;
     item.pull_request.facts.presence.deletions = true;
     let second = store::begin_pull_request_inbox_sweep(
@@ -271,6 +273,8 @@ fn pending_gitlab_conflict_stays_unknown_and_queued_until_settled() {
     item.pull_request.facts.additions = Some(2);
     item.pull_request.facts.deletions = Some(1);
     item.pull_request.facts.change_size_head_oid = Some(item.pull_request.head_oid.clone());
+    item.pull_request.facts.change_size_status =
+        Some(shared_types::pull_request_change_size::ChangeSizeStatus::Counted);
     let mut cached = item.clone();
     cached.pull_request.facts.has_conflict = Some(false);
     let seeded = store::begin_pull_request_inbox_sweep(

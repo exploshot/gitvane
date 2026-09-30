@@ -32,22 +32,73 @@ const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
 const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
 const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
-const GITLAB_CONFLICT_STATUS: &str = "conflict";
-const GITLAB_NON_CONFLICT_STATUSES: &[&str] = &[
-    "ci_must_pass",
-    "ci_still_running",
-    "commits_status",
-    "discussions_not_resolved",
-    "draft_status",
-    "jira_association_missing",
-    "mergeable",
-    "merge_request_blocked",
-    "merge_time",
-    "need_rebase",
-    "not_approved",
-    "not_open",
-    "requested_changes",
-];
+
+enum GitlabMergeStatus {
+    CanBeMerged,
+    Mergeable,
+    CannotBeMerged,
+    Conflict,
+    Unchecked,
+    Checking,
+    CannotBeMergedRecheck,
+    Preparing,
+    Other,
+}
+
+impl GitlabMergeStatus {
+    fn parse(raw: &str) -> Self {
+        match raw {
+            "can_be_merged" => Self::CanBeMerged,
+            "mergeable" => Self::Mergeable,
+            "cannot_be_merged" => Self::CannotBeMerged,
+            "conflict" => Self::Conflict,
+            "unchecked" => Self::Unchecked,
+            "checking" => Self::Checking,
+            "cannot_be_merged_recheck" => Self::CannotBeMergedRecheck,
+            "preparing" => Self::Preparing,
+            _ => Self::Other,
+        }
+    }
+
+    fn conflict(&self) -> Option<bool> {
+        match self {
+            Self::CannotBeMerged | Self::Conflict => Some(true),
+            Self::CanBeMerged | Self::Mergeable => Some(false),
+            Self::Unchecked
+            | Self::Checking
+            | Self::CannotBeMergedRecheck
+            | Self::Preparing
+            | Self::Other => None,
+        }
+    }
+}
+
+fn gitlab_merge_status(value: &Value) -> Result<Option<GitlabMergeStatus>> {
+    let detailed = match value.get("detailed_merge_status") {
+        Some(Value::String(status)) => Some(GitlabMergeStatus::parse(status)),
+        Some(Value::Null) | None => None,
+        Some(_) => return Err(wire::rejected("detailed_merge_status")),
+    };
+    let legacy = match value.get("merge_status") {
+        Some(Value::String(status)) => Some(GitlabMergeStatus::parse(status)),
+        Some(Value::Null) | None => None,
+        Some(_) => return Err(wire::rejected("merge_status")),
+    };
+    Ok(detailed.or(legacy))
+}
+
+fn gitlab_has_conflict(value: &Value) -> Result<Option<bool>> {
+    let has_conflicts = match value.get("has_conflicts") {
+        Some(Value::Bool(has_conflicts)) => Some(*has_conflicts),
+        Some(Value::Null) | None => None,
+        Some(_) => return Err(wire::rejected("has_conflicts")),
+    };
+    let status = gitlab_merge_status(value)?;
+    if has_conflicts == Some(true) {
+        return Ok(Some(true));
+    }
+    Ok(status.and_then(|status| status.conflict()))
+}
 
 impl GitlabAdapter {
     pub async fn sync_pull_requests(
@@ -278,27 +329,15 @@ pub(crate) fn parse_gitlab_item_for_project(
         None | Some(Value::Null) => None,
         _ => return Err(wire::rejected("head_pipeline")),
     };
-    let has_conflict = match value.get("has_conflicts") {
-        Some(Value::Bool(has_conflicts)) => Some(*has_conflicts),
-        Some(Value::Null) | None => match value.get("detailed_merge_status") {
-            Some(Value::String(status)) if status == GITLAB_CONFLICT_STATUS => Some(true),
-            Some(Value::String(status))
-                if GITLAB_NON_CONFLICT_STATUSES.contains(&status.as_str()) =>
-            {
-                Some(false)
-            }
-            Some(Value::String(_)) | Some(Value::Null) | None => None,
-            Some(_) => return Err(wire::rejected("detailed_merge_status")),
-        },
-        Some(_) => return Err(wire::rejected("has_conflicts")),
-    };
+    let has_conflict = gitlab_has_conflict(value)?;
     let source_branch = wire::optional_text(value, "source_branch")?;
     let facts = PullRequestSyncFacts {
         presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
             assignees: value.get("assignees").is_some(),
             ci_status: value.get("head_pipeline").is_some(),
             has_conflict: value.get("has_conflicts").is_some()
-                || value.get("detailed_merge_status").is_some(),
+                || value.get("detailed_merge_status").is_some()
+                || value.get("merge_status").is_some(),
             is_stacked: false,
             additions: false,
             deletions: false,

@@ -1426,12 +1426,12 @@ async fn gitlab_merge_blocks_are_not_reported_as_conflicts() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let statuses = [
-        ("not_approved", None, Some(false)),
-        ("commits_status", None, Some(false)),
+        ("not_approved", None, None),
+        ("commits_status", None, None),
         ("conflict", None, Some(true)),
         ("future_status", None, None),
         ("not_approved", Some(true), Some(true)),
-        ("conflict", Some(false), Some(false)),
+        ("conflict", Some(false), Some(true)),
     ];
     let mut nodes = Vec::new();
     for (index, (status, has_conflicts, _)) in statuses.iter().enumerate() {
@@ -1460,6 +1460,59 @@ async fn gitlab_merge_blocks_are_not_reported_as_conflicts() {
     assert_eq!(population, statuses.len());
     for (item, (_, _, expected)) in page.items.iter().zip(statuses) {
         assert_eq!(item.facts.has_conflict, expected);
+    }
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_conflict_requires_a_completed_merge_check() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let statuses = [
+        (Some("checking"), Some("can_be_merged"), false, None),
+        (Some("unchecked"), Some("can_be_merged"), false, None),
+        (Some("cannot_be_merged_recheck"), None, false, None),
+        (Some("preparing"), None, false, None),
+        (Some("future_status"), None, false, None),
+        (Some("mergeable"), Some("checking"), false, Some(false)),
+        (Some("conflict"), Some("checking"), false, Some(true)),
+        (Some("checking"), None, true, Some(true)),
+        (None, Some("can_be_merged"), false, Some(false)),
+        (None, Some("cannot_be_merged"), false, Some(true)),
+        (None, Some("checking"), false, None),
+        (Some("not_approved"), Some("can_be_merged"), false, None),
+    ];
+    let mut nodes = Vec::new();
+    for (index, (detailed, legacy, has_conflicts, _)) in statuses.iter().enumerate() {
+        let mut node = make_gitlab_mr_node(
+            900 + index as i64,
+            7 + index as u32,
+            42,
+            "MR",
+            "opened",
+            None,
+            &[],
+        );
+        if let Some(detailed) = detailed {
+            node["detailed_merge_status"] = json!(detailed);
+        }
+        if let Some(legacy) = legacy {
+            node["merge_status"] = json!(legacy);
+        }
+        node["has_conflicts"] = json!(has_conflicts);
+        nodes.push(node);
+    }
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(json!(nodes), None, &[])]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    let population = page.items.len();
+    assert_eq!(population, statuses.len());
+    assert!(population >= 1);
+    for (item, (_, _, _, expected)) in page.items.iter().zip(statuses) {
+        assert_eq!(item.facts.has_conflict, expected);
+        assert!(item.facts.presence.has_conflict);
     }
     transport.assert_exhausted(1);
 }

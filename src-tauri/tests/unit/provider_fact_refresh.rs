@@ -21,7 +21,6 @@ const CACHED_TITLE: &str = "Fact refresh";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
 const INBOX_BUCKETS: [&str; 2] = ["authored", "review_requested"];
-const PULL_REQUEST_NUMBER: i32 = 7;
 
 struct NoopInboxSink;
 
@@ -302,7 +301,7 @@ async fn timed_inbox_poll_refreshes_due_unknown_github_mergeability() {
         .connect_with_transport(request(), Arc::clone(&transport) as Arc<dyn HttpTransport>)
         .await
         .unwrap();
-    let pull_request_id = pending_pull_request(&directory, &sql).await;
+    let pull_request_id = pending_pull_request(&sql).await;
     let now = providers::contract::time::SystemClock.unix_seconds().unwrap();
     let database =
         rusqlite::Connection::open(directory.path().join("app").join("state.sqlite3")).unwrap();

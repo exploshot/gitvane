@@ -12,32 +12,6 @@ use shared_errors::Error;
 use shared_types::{GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
 use tempfile::TempDir;
 
-const STOCK_LOG_SCRUBBED_ENVIRONMENT: [&str; 23] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_GRAFT_FILE",
-    "GIT_NAMESPACE",
-    "GIT_PREFIX",
-    "GIT_CEILING_DIRECTORIES",
-    "GIT_SHALLOW_FILE",
-    "GIT_AUTHOR_NAME",
-    "GIT_AUTHOR_EMAIL",
-    "GIT_AUTHOR_DATE",
-    "GIT_COMMITTER_NAME",
-    "GIT_COMMITTER_EMAIL",
-    "GIT_COMMITTER_DATE",
-    "EMAIL",
-    "GIT_CONFIG_COUNT",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_GLOBAL",
-    "GIT_CONFIG_SYSTEM",
-    "GIT_CONFIG_NOSYSTEM",
-];
-
 const GRAPH_SEED_TIP_BUDGET: usize = 10_000;
 const NEGATIVE_ONLY_LOG_CHECKPOINTS: usize = 2;
 const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
@@ -2359,101 +2333,6 @@ fn streamed_page(
             || Ok(()),
         )
         .unwrap()
-}
-
-fn assert_streamed_graph_text_matches_stock_git(
-    store: &GraphPageStore,
-    fixture: &Fixture,
-    positive: &[String],
-    filter: &LogFilter,
-    limit: u32,
-) -> Vec<GraphPage> {
-    let case = LogCase {
-        positive: positive.to_vec(),
-        hidden: Vec::new(),
-        filter: filter.clone(),
-        commits: 0,
-    };
-    let path = std::env::var_os("PATH").unwrap();
-    let system_git = std::env::split_paths(&path)
-        .map(|directory| directory.join("git"))
-        .find(|candidate| candidate.is_file())
-        .unwrap();
-    let stock = |flags: &[&str]| {
-        let mut command = Command::new(&system_git);
-        for name in STOCK_LOG_SCRUBBED_ENVIRONMENT {
-            command.env_remove(name);
-        }
-        let output = command
-            .arg("-C")
-            .arg(fixture.path())
-            .arg("log")
-            .args(flags)
-            .args(case.selection())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        String::from_utf8(output.stdout).unwrap()
-    };
-    let expected_shas =
-        stock(&["--topo-order", "--format=%H"]).lines().map(str::to_owned).collect::<Vec<_>>();
-    assert!(expected_shas.len() > 1);
-    let flags = ["--graph", "--oneline", "--no-decorate", "--topo-order"];
-    let expected_text = stock(&flags);
-    assert!(!expected_text.is_empty());
-    let mut pages = Vec::new();
-    let mut cursor = None;
-    let mut shas = Vec::new();
-    let mut text = String::new();
-    let mut previous_stock = String::new();
-    loop {
-        let page = streamed_page(store, fixture, positive, filter, true, cursor.clone(), limit);
-        assert!(!page.nodes.is_empty());
-        assert!(page.nodes.len() <= limit as usize);
-        assert_eq!(page.has_more, page.next_cursor.is_some());
-        assert!(page.truncation.is_none());
-        shas.extend(page_shas(&page));
-        assert!(shas.len() <= expected_shas.len());
-        assert_eq!(shas, expected_shas[..shas.len()]);
-        let rendered = git_engine::render_graph_page(
-            fixture.path(),
-            cursor.as_ref(),
-            &page,
-            true,
-            &case.hidden,
-            filter,
-            test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
-        )
-        .unwrap();
-        let max_count = format!("--max-count={}", shas.len());
-        let mut page_flags = flags.to_vec();
-        page_flags.push(&max_count);
-        let current_stock = stock(&page_flags);
-        let expected_page = current_stock.strip_prefix(&previous_stock).unwrap();
-        assert_eq!(rendered, expected_page, "page={} limit={limit}", pages.len());
-        text.push_str(&rendered);
-        assert_eq!(text, current_stock);
-        previous_stock = current_stock;
-        cursor = page.next_cursor.clone();
-        pages.push(page);
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(shas, expected_shas);
-    assert_eq!(text, expected_text);
-    if pages.len() == 1 {
-        let split_limit = u32::try_from(shas.len().div_ceil(2)).unwrap();
-        let split = assert_streamed_graph_text_matches_stock_git(
-            store,
-            fixture,
-            positive,
-            filter,
-            split_limit,
-        );
-        assert!(split.len() > 1);
-    }
-    pages
 }
 
 fn page_shas(page: &GraphPage) -> Vec<String> {

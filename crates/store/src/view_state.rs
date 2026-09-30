@@ -7,7 +7,10 @@ use diesel::sql_types::{Binary, Text};
 use redb::TableHandle;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::{GraphSeedFilter, WorktreeInspectionComparison, WorktreeViewState};
+use shared_types::{
+    GraphSeedFilter, RepositoryPaneLayout, RepositorySurfaceTab, WorktreeInspectionComparison,
+    WorktreeViewPatch, WorktreeViewState,
+};
 
 use crate::error::store_err;
 use crate::schema::{worktree_view_state_key, WORKTREE_VIEW_STATE_TABLE};
@@ -33,6 +36,11 @@ const EVICTION_LEN_OPERATION: &str = "view_state_eviction_len";
 const EMPTY_VALUE_DETAIL: &str = "empty worktree view state value";
 const TRUNCATED_FRAMING_DETAIL: &str = "worktree view state value framing is truncated";
 const PUT_OPERATION: &str = "put_worktree_view_state";
+const PATCH_OPERATION: &str = "patch_worktree_view_state";
+const EXPLORER_SECTION_KEY_MAX_BYTES: usize = 1024;
+const DEFAULT_EXPLORER_WIDTH: u32 = 220;
+const DEFAULT_INSPECTOR_WIDTH: u32 = 360;
+const DEFAULT_DIFF_HEIGHT: u32 = 360;
 const GET_OPERATION: &str = "get_worktree_view_state";
 const LOAD_OPERATION: &str = "load_worktree_view_states";
 const READ_ROW_OPERATION: &str = "read_worktree_view_state_row";
@@ -67,6 +75,7 @@ enum DecodedViewState {
 enum RecoverableField {
     Search,
     ExplorerQuery,
+    ExplorerSections,
     HiddenRef(usize),
     SoloRef,
     GraphFilter,
@@ -116,6 +125,166 @@ pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> R
                 evict_beyond_row_limit(connection)
             },
         )
+    })
+}
+
+pub fn patch_worktree_view_state(store: &SqlStore, patch: &WorktreeViewPatch) -> Result<(), Error> {
+    let key = worktree_view_state_key(Path::new(&patch.worktree_path))?;
+    let canonical_path = std::fs::canonicalize(&patch.worktree_path)
+        .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| Error::Validation {
+            reason: "worktree path is not valid UTF-8".to_string(),
+        })?;
+    let changes = patch.changes.clone();
+    store.call_blocking(move |connection| {
+        write_transaction(
+            connection,
+            PATCH_OPERATION,
+            DURABLE_WORKTREE_VIEW_STATE_TABLE,
+            |connection| {
+                let records = read_view_state_rows(connection)?;
+                let stamp =
+                    next_persisted_nanos(records.iter().map(|record| record.payload.as_slice()))?;
+                let existing = read_view_state_row(connection, &key)?;
+                let state = match existing {
+                    Some(bytes) => match decode_view_state(&key, &bytes)? {
+                        DecodedViewState::Available(state, _, _) => *state,
+                        DecodedViewState::Unavailable(error) => return Err(error),
+                    },
+                    None => empty_view_state(canonical_path.clone()),
+                };
+                if state.worktree_path != canonical_path {
+                    return Err(Error::Validation {
+                        reason: "saved view belongs to a different worktree path".to_string(),
+                    });
+                }
+                let merged = merge_view_patch(state, &changes)?;
+                let encoded = encode_view_state(stamp, &key, &merged)?;
+                durable_records::put(
+                    connection,
+                    DURABLE_WORKTREE_VIEW_STATE_TABLE,
+                    &key,
+                    &encoded,
+                )?;
+                evict_beyond_row_limit(connection)
+            },
+        )
+    })
+}
+
+fn empty_view_state(worktree_path: String) -> WorktreeViewState {
+    WorktreeViewState {
+        graph_seed_filter: None,
+        working_comparison: WorktreeInspectionComparison::WorkdirToIndex,
+        graph_scroll_top: 0,
+        diff_scroll_top: 0,
+        diff_scroll_left: 0,
+        worktree_path,
+        surface: RepositorySurfaceTab::History,
+        search: String::new(),
+        explorer_query: String::new(),
+        graph_reveal: None,
+        selected_sha: None,
+        working_path: None,
+        working_row_key: None,
+        inspection: None,
+        pinned_ref: None,
+        explorer_sections: Default::default(),
+        layout: RepositoryPaneLayout {
+            explorer_width: DEFAULT_EXPLORER_WIDTH,
+            inspector_width: DEFAULT_INSPECTOR_WIDTH,
+            diff_height: DEFAULT_DIFF_HEIGHT,
+            explorer_collapsed: false,
+            inspector_collapsed: false,
+            diff_closed: false,
+        },
+    }
+}
+
+fn merge_view_patch(
+    state: WorktreeViewState,
+    changes: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<WorktreeViewState, Error> {
+    const FIELDS: &[&str] = &[
+        "graphSeedFilter",
+        "workingComparison",
+        "graphScrollTop",
+        "diffScrollTop",
+        "diffScrollLeft",
+        "surface",
+        "search",
+        "explorerQuery",
+        "graphReveal",
+        "selectedSha",
+        "workingPath",
+        "workingRowKey",
+        "inspection",
+        "pinnedRef",
+    ];
+    const LAYOUT_FIELDS: &[&str] = &[
+        "explorerWidth",
+        "inspectorWidth",
+        "diffHeight",
+        "explorerCollapsed",
+        "inspectorCollapsed",
+        "diffClosed",
+    ];
+    let mut value = serde_json::to_value(state)
+        .map_err(store_err(PATCH_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
+    let root = value
+        .as_object_mut()
+        .ok_or_else(|| Error::Validation { reason: "invalid worktree view state".to_string() })?;
+    for (field, change) in changes {
+        if FIELDS.contains(&field.as_str()) {
+            root.insert(field.clone(), change.clone());
+        } else if field == "layout" {
+            let edits = change
+                .as_object()
+                .ok_or_else(|| Error::Validation { reason: "invalid layout patch".to_string() })?;
+            let layout = root
+                .get_mut("layout")
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or_else(|| Error::Validation { reason: "invalid saved layout".to_string() })?;
+            for (key, edit) in edits {
+                if !LAYOUT_FIELDS.contains(&key.as_str()) {
+                    return Err(Error::Validation { reason: "unknown layout field".to_string() });
+                }
+                layout.insert(key.clone(), edit.clone());
+            }
+        } else if field == "explorerSections" {
+            let edits = change.as_object().ok_or_else(|| Error::Validation {
+                reason: "invalid explorer section patch".to_string(),
+            })?;
+            let sections = root
+                .get_mut("explorerSections")
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or_else(|| Error::Validation {
+                    reason: "invalid saved explorer sections".to_string(),
+                })?;
+            for (key, edit) in edits {
+                if key.is_empty() || key.len() > EXPLORER_SECTION_KEY_MAX_BYTES {
+                    return Err(Error::Validation {
+                        reason: "invalid explorer section key length".to_string(),
+                    });
+                }
+                if edit.is_null() {
+                    sections.remove(key);
+                } else if edit.is_boolean() {
+                    sections.insert(key.clone(), edit.clone());
+                } else {
+                    return Err(Error::Validation {
+                        reason: "invalid explorer section value".to_string(),
+                    });
+                }
+            }
+        } else {
+            return Err(Error::Validation { reason: "unknown worktree view field".to_string() });
+        }
+    }
+    serde_json::from_value(value).map_err(|error| Error::Validation {
+        reason: format!("invalid worktree view patch: {error}"),
     })
 }
 
@@ -294,12 +463,7 @@ fn encode_view_state(
     key: &str,
     state: &WorktreeViewState,
 ) -> Result<Vec<u8>, Error> {
-    let body = serde_json::to_vec(&(key, state))
-        .map_err(store_err(ENCODE_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
-    let mut encoded = Vec::with_capacity(VIEW_STATE_FRAMING_BYTES + body.len());
-    encoded.push(VIEW_STATE_ENCODING_VERSION);
-    encoded.extend_from_slice(&last_persisted_nanos.to_be_bytes());
-    encoded.extend_from_slice(&body);
+    let encoded = encode_view_state_bytes(last_persisted_nanos, key, state)?;
     if encoded.len() > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {
         return Err(Error::Store {
             operation: OVERSIZED_OPERATION,
@@ -310,6 +474,20 @@ fn encode_view_state(
             ),
         });
     }
+    Ok(encoded)
+}
+
+fn encode_view_state_bytes(
+    last_persisted_nanos: u64,
+    key: &str,
+    state: &WorktreeViewState,
+) -> Result<Vec<u8>, Error> {
+    let body = serde_json::to_vec(&(key, state))
+        .map_err(store_err(ENCODE_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
+    let mut encoded = Vec::with_capacity(VIEW_STATE_FRAMING_BYTES + body.len());
+    encoded.push(VIEW_STATE_ENCODING_VERSION);
+    encoded.extend_from_slice(&last_persisted_nanos.to_be_bytes());
+    encoded.extend_from_slice(&body);
     Ok(encoded)
 }
 
@@ -437,6 +615,12 @@ fn recover_oversized_view_state(
         encoded_len(&state.explorer_query)?,
         JSON_STRING_EMPTY_BYTES,
     );
+    add_candidate(
+        &mut regular,
+        RecoverableField::ExplorerSections,
+        encoded_len(&state.explorer_sections)?,
+        encoded_len(&std::collections::BTreeMap::<String, bool>::new())?,
+    );
     let mut hidden_count = 0;
     let mut hidden_removed = Vec::new();
     let empty_filter_len =
@@ -557,6 +741,7 @@ fn recover_oversized_view_state(
     let mut floor = state.clone();
     floor.search.clear();
     floor.explorer_query.clear();
+    floor.explorer_sections.clear();
     floor.graph_seed_filter = None;
     floor.graph_reveal = None;
     if let Some(inspection) = floor.inspection.as_mut() {
@@ -590,6 +775,10 @@ fn recover_oversized_view_state(
             RecoverableField::ExplorerQuery => {
                 state.explorer_query.clear();
                 "explorer_query"
+            }
+            RecoverableField::ExplorerSections => {
+                state.explorer_sections.clear();
+                "explorer_sections"
             }
             RecoverableField::HiddenRef(index) => {
                 hidden_removed[index] = true;

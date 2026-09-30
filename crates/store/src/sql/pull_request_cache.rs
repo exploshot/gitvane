@@ -25,6 +25,7 @@ pub const REGISTER_ACCOUNT_OPERATION: &str = "provider_account_register";
 pub const REBIND_ACCOUNT_OPERATION: &str = "pull_request_cache_rebind_account";
 pub const READ_CACHE_OPERATION: &str = "pull_request_cache_read";
 pub const LIST_TARGETS_OPERATION: &str = "pull_request_cache_list_targets";
+pub const NEXT_CONFLICT_RETRY_OPERATION: &str = "pull_request_cache_next_conflict_retry";
 
 const DEPLOYMENT_MISMATCH: &str = "provider account deployment mismatch";
 const CREDENTIAL_REFERENCE_MISMATCH: &str = "provider account credential reference mismatch";
@@ -207,7 +208,18 @@ fn repository_needs_fact_refresh(
     let mut query =
         pr_dsl::pull_request.filter(pr_dsl::provider_repository_id.eq(repository_id)).into_boxed();
     query = match provider_kind {
-        StoredProviderKind::GitHub => query.filter(pr_dsl::facts_refreshed_at.is_null()),
+        StoredProviderKind::GitHub => query.filter(
+            pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state.eq(PullRequestState::Open).and(
+                pr_dsl::has_conflict.is_null().and(
+                    pr_dsl
+                        .conflict_attempt_head_oid
+                        .is_null()
+                        .or(pr_dsl.conflict_attempt_head_oid.ne(pr_dsl.head_oid))
+                        .or(pr_dsl.conflict_retry_after.is_null())
+                        .or(pr_dsl.conflict_retry_after.le(now)),
+                ),
+            )),
+        ),
         StoredProviderKind::GitLab => query.filter(
             pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state.eq(PullRequestState::Open).and(
                 pr_dsl::change_size_head_oid
@@ -217,12 +229,44 @@ fn repository_needs_fact_refresh(
                         pr_dsl::conflict_attempt_head_oid
                             .is_null()
                             .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid))
+                            .or(pr_dsl::conflict_retry_after.is_null())
                             .or(pr_dsl::conflict_retry_after.le(now)),
                     )),
             )),
         ),
     };
     diesel::select(diesel::dsl::exists(query)).get_result(conn)
+}
+
+pub fn next_conflict_retry_after(
+    connection: &mut SqliteConnection,
+    provider_account_id: &RecordId,
+) -> Result<Option<i64>> {
+    use crate::sql::schema::provider_repository::dsl as repo_dsl;
+    use crate::sql::schema::pull_request::dsl as pr_dsl;
+
+    let retry = pr_dsl::pull_request
+        .inner_join(repo_dsl::provider_repository)
+        .filter(repo_dsl::provider_account_id.eq(provider_account_id))
+        .filter(pr_dsl::state.eq(PullRequestState::Open))
+        .filter(pr_dsl::has_conflict.is_null())
+        .filter(pr_dsl::conflict_attempt_head_oid.eq(pr_dsl::head_oid))
+        .order(pr_dsl::conflict_retry_after.asc())
+        .select(pr_dsl::conflict_retry_after)
+        .first::<Option<i64>>(connection)
+        .optional()
+        .map_err(|error| {
+            crate::sql::error::map_backend_error(
+                NEXT_CONFLICT_RETRY_OPERATION,
+                PULL_REQUEST_TABLE,
+                error,
+            )
+        })?;
+    match retry {
+        Some(Some(deadline)) => Ok(Some(deadline)),
+        None => Ok(None),
+        Some(None) => Ok(Some(current_unix_seconds()?)),
+    }
 }
 
 pub fn register_provider_account(

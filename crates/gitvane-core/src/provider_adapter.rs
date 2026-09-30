@@ -842,8 +842,9 @@ pub struct AdapterPageSource<'a> {
     refresh_pending_conflicts: bool,
 }
 
-pub const GITLAB_CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
-const GITLAB_CONFLICT_RETRY_TIME_INVALID: &str = "GitLab conflict detail retry time overflowed";
+pub const CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
+const CONFLICT_RETRY_TIME_INVALID: &str = "conflict detail retry time overflowed";
+const PULL_REQUEST_NUMBER_OUT_OF_RANGE: &str = "pull request number exceeds the store range";
 
 impl<'a> AdapterPageSource<'a> {
     pub fn new(
@@ -884,7 +885,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                         continue;
                     }
                     let number = i32::try_from(item.number).map_err(|_| Error::Validation {
-                        reason: "pull request number exceeds the store range".to_owned(),
+                        reason: PULL_REQUEST_NUMBER_OUT_OF_RANGE.to_owned(),
                     })?;
                     let cached = self
                         .store
@@ -926,7 +927,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             || cached
                                 .as_ref()
                                 .and_then(|record| record.facts.conflict_retry_after)
-                                .is_some_and(|retry_after| retry_after <= now))
+                                .is_none_or(|retry_after| retry_after <= now))
                     {
                         let conflict = match adapter
                             .pull_request_conflict(
@@ -959,13 +960,13 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                         item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
                         item.facts.conflict_retry_after = match conflict {
                             Some(_) => None,
-                            None => Some(
-                                now.checked_add(GITLAB_CONFLICT_DETAIL_RETRY_SECONDS).ok_or_else(
+                            None => {
+                                Some(now.checked_add(CONFLICT_DETAIL_RETRY_SECONDS).ok_or_else(
                                     || Error::Validation {
-                                        reason: GITLAB_CONFLICT_RETRY_TIME_INVALID.to_owned(),
+                                        reason: CONFLICT_RETRY_TIME_INVALID.to_owned(),
                                     },
-                                )?,
-                            ),
+                                )?)
+                            }
                         };
                     }
                     let cached_head = cached
@@ -1007,11 +1008,41 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                     }
                 }
             }
-            if self.refresh_pending_conflicts && matches!(self.adapter, Adapter::GitHub(_)) {
+            if matches!(self.adapter, Adapter::GitHub(_)) {
+                let now = self.clock.unix_seconds()?;
                 for item in &mut page.items {
-                    if item.facts.presence.has_conflict && item.facts.has_conflict.is_none() {
-                        item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
+                    if !item.facts.presence.has_conflict || item.facts.has_conflict.is_some() {
+                        continue;
                     }
+                    let number = i32::try_from(item.number).map_err(|_| Error::Validation {
+                        reason: PULL_REQUEST_NUMBER_OUT_OF_RANGE.to_owned(),
+                    })?;
+                    let cached = self
+                        .store
+                        .find_pull_request_by_provider_repository_and_number(
+                            self.repository_id.clone(),
+                            number,
+                        )
+                        .await?;
+                    let cached_retry = cached
+                        .as_ref()
+                        .filter(|record| {
+                            record.head_oid.as_str() == item.head_oid
+                                && record
+                                    .facts
+                                    .conflict_attempt_head_oid
+                                    .as_ref()
+                                    .map(store::CommitOid::as_str)
+                                    == Some(item.head_oid.as_str())
+                        })
+                        .and_then(|record| record.facts.conflict_retry_after);
+                    item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
+                    item.facts.conflict_retry_after = Some(match cached_retry {
+                        Some(retry_after) if retry_after > now => retry_after,
+                        _ => now.checked_add(CONFLICT_DETAIL_RETRY_SECONDS).ok_or_else(|| {
+                            Error::Validation { reason: CONFLICT_RETRY_TIME_INVALID.to_owned() }
+                        })?,
+                    });
                 }
             }
             Ok(page)

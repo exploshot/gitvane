@@ -57,6 +57,8 @@ import { useSubmodules } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBTREE_ADD_ACTION_KEY, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import { normalizeExplorerExpansions } from '@/composables/explorerExpansion'
+import { WORKTREE_VIEW_SEARCH_MAX_LENGTH } from '@/constants/explorer'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
 import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
@@ -746,6 +748,7 @@ function captureScroll(event: Event): void {
   }
 }
 function captureView(): WorktreeViewState {
+  const tabId = workspace.activeTabId
   return {
     worktreePath: repoPath.value ?? '', surface: tab.value, search: search.value, explorerQuery: explorerQuery.value,
     graphReveal: graphReveal.value, selectedSha: selectedSha.value,
@@ -754,6 +757,7 @@ function captureView(): WorktreeViewState {
     workingComparison: diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex',
     inspection: inspectionPath.value === null ? null : { path: inspectionPath.value, comparison: inspectionComparison.value, selectedPath: inspectionSelectedPath.value },
     graphScrollTop: graphScrollTop.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
+    explorerSections: tabId === null ? {} : normalizeExplorerExpansions(workspace.explorerExpansionFor(tabId)),
     layout: { explorerWidth: Math.round(leftWidth.value), inspectorWidth: Math.round(rightWidth.value), diffHeight: Math.round(diffHeight.value),
       explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, diffClosed: diffClosed.value },
   }
@@ -783,6 +787,7 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   const scopedTab = repository.activeTabId
   const worktreeLoadState = repository.worktreeLoadState
   const worktreeRows = repository.worktreeRows
+  if (workspace.activeTabId !== null) workspace.restoreExplorerExpansions(workspace.activeTabId, state.explorerSections)
   inspection.close()
   graphReveal.value = null
   search.value = state.search
@@ -809,8 +814,6 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
         inspectionSelectedPath.value = null
         notices.add(VIEW_STATE_COPY.fileUnavailable(state.inspection.selectedPath))
       }
-    } else {
-      notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
     }
   } else if (state.selectedSha !== null && state.surface === 'history') {
     const knownCommit = repository.commitGraph.some(commit => commit.sha === state.selectedSha)
@@ -936,7 +939,7 @@ watch(tab, async value => {
     <button type="button" data-ui="repo.grant-action" class="gc-settings-button" :disabled="picker.opening.value" @click="reopenRepository">{{ REPOSITORY_COPY.sessionGrantAction }}</button>
     <p v-if="picker.error.value" role="alert" class="text-red">{{ picker.error.value }}</p>
   </div>
-  <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
+  <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-refresh-state="repository.refreshState" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @click.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcWorkspaceToolbar class="repo-toolbar">
       <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></button>
       <div data-ui="repo.pickers" class="header-pickers" :class="{ 'mode-locked': rebaseMode }" :inert="rebaseMode || undefined">
@@ -1013,7 +1016,7 @@ watch(tab, async value => {
               <template #panel><button type="button" role="menuitem" data-ui="repo.history.purge" class="text-red" @click="historyPurge.open(repoPath, selectedPath === null ? [] : [selectedPath])">{{ HISTORY_PURGE_COPY.action }}</button></template>
             </GcMenuButton>
             <button v-if="tab === 'history' && compareSha !== null && selectedSha !== null" data-ui="repo.history.compare" :title="REPOSITORY_HEADER_COPY.compareSelectedTitle" @click="compareSelected">{{ REPOSITORY_HEADER_COPY.compareSelected }}</button>
-            <input v-if="tab === 'history'" v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope">
+            <input v-if="tab === 'history'" v-model="search" type="search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :aria-label="copy.search" :placeholder="copy.search" :title="copy.searchScope">
           </div>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" @inspect-worktree="inspectWorktree" @extend-selection="compareSha = $event" @select="compareSha = null; acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">

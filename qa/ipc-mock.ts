@@ -922,7 +922,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_worktree_state: worktreeState,
   get_worktree_states: (): WorktreeStateRead[] => [],
   get_worktree_view_state: (): WorktreeViewRead => ({ state: null, recovery: null }),
-  save_worktree_view_state: (): null => null,
+  patch_worktree_view_state: (): null => null,
   get_app_settings: (): AppSettings => ({
     general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' },
     reviewOrder: defaultReviewOrderRules(),

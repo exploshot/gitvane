@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
 import { canonicalRepositoryPath, repositoryTabLabel } from '@/composables/useRepositoryPath'
+import { isExplorerExpansionKey, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { EXPLORER_SCROLL_START } from '@/constants/explorer'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import {
@@ -297,7 +298,19 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
     setExplorerExpansion(id: TabId, key: string, expanded: boolean): boolean {
       if (this.tabFor(id) === null) return false
-      this.explorerExpansions[id] = { ...this.explorerExpansions[id], [key]: expanded }
+      if (!isExplorerExpansionKey(key)) return false
+      const expansions = Object.fromEntries([
+        ...Object.entries(this.explorerExpansions[id] ?? {}).filter(([existingKey]) => existingKey !== key),
+        [key, expanded],
+      ])
+      const normalized = normalizeExplorerExpansions(expansions, key)
+      if (!Object.prototype.hasOwnProperty.call(normalized, key)) return false
+      this.explorerExpansions[id] = normalized
+      return true
+    },
+    restoreExplorerExpansions(id: TabId, expansions: Record<string, boolean>): boolean {
+      if (this.tabFor(id) === null) return false
+      this.explorerExpansions[id] = normalizeExplorerExpansions(expansions)
       return true
     },
     // see NGG-136 unit 6

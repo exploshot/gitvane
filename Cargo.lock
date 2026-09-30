@@ -5302,6 +5302,7 @@ checksum = "4ccbb212565d2dc177bc15ecb7b039d66c4490da892436a4eee5b394d620c9bc"
 dependencies = [
  "paste",
  "serde",
+ "serde_json",
  "specta-macros",
  "thiserror 1.0.69",
 ]

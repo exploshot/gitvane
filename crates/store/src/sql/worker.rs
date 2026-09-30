@@ -1466,6 +1466,16 @@ impl SqlStore {
         .await
     }
 
+    pub async fn next_conflict_retry_after(
+        &self,
+        provider_account_id: RecordId,
+    ) -> Result<Option<i64>> {
+        self.call(move |connection| {
+            pull_request_cache::next_conflict_retry_after(connection, &provider_account_id)
+        })
+        .await
+    }
+
     pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {
         self.with_state(move |state| {
             checkpoint(state.connection()?)?;
@@ -1584,21 +1594,6 @@ impl SqlStore {
     pub async fn delete_saved_pr_inbox_filter(&self, id: RecordId) -> Result<()> {
         self.call(move |connection| {
             pull_request_inbox_filters::delete_saved_pr_inbox_filter(connection, &id)
-        })
-        .await
-    }
-
-    pub async fn reorder_saved_pr_inbox_filters(
-        &self,
-        ordered_ids: Vec<RecordId>,
-        updated_at: i64,
-    ) -> Result<()> {
-        self.call(move |connection| {
-            pull_request_inbox_filters::reorder_saved_pr_inbox_filters(
-                connection,
-                &ordered_ids,
-                updated_at,
-            )
         })
         .await
     }

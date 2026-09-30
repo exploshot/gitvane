@@ -25,7 +25,7 @@ use shared_types::{
     SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
     SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
     WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead, WorktreeViewState,
+    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -1394,13 +1394,13 @@ fn read_worktree_view_state(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn save_worktree_view_state(
-    view: WorktreeViewState,
+pub async fn patch_worktree_view_state(
+    patch: shared_types::WorktreeViewPatch,
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
     let sql_store = Arc::clone(sql_store.inner());
-    run_repository_operation(view.worktree_path.clone(), GitOperationKind::Read, move || {
-        store::put_worktree_view_state(sql_store.as_ref(), &view)
+    run_repository_operation(patch.worktree_path.clone(), GitOperationKind::Read, move || {
+        store::patch_worktree_view_state(sql_store.as_ref(), &patch)
     })
     .await
 }

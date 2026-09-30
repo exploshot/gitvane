@@ -275,7 +275,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::get_worktree_state,
             ipc::get_worktree_states,
             ipc::get_worktree_view_state,
-            ipc::save_worktree_view_state,
+            ipc::patch_worktree_view_state,
             ipc::get_app_settings,
             ipc::save_app_settings,
             ipc::get_workspace_session,
@@ -392,8 +392,6 @@ pub fn specta_builder() -> StableSpectaBuilder {
         .typ::<shared_types::RepositoryTrackerBinding>()
         .typ::<shared_types::TrackerIssueOutcome>()
         .typ::<shared_types::TrackerIssueListOutcome>()
-        .typ::<shared_types::repository_configuration::EffectiveConfiguration>()
-        .typ::<shared_types::repository_configuration::ResolutionContext>()
         .typ::<shared_types::Stack>()
         .typ::<shared_types::StackReconciliation>()
         .typ::<shared_types::ObservedBranchTip>()

@@ -96,9 +96,9 @@ pub use schema::{
     WORKTREE_VIEW_STATE_TABLE,
 };
 pub use view_state::{
-    get_worktree_view_state, load_worktree_view_states, put_worktree_view_state,
-    WorktreeViewStateLoad, WorktreeViewStateRead, WORKTREE_VIEW_STATE_ROW_LIMIT,
-    WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES,
+    get_worktree_view_state, load_worktree_view_states, patch_worktree_view_state,
+    put_worktree_view_state, WorktreeViewStateLoad, WorktreeViewStateRead,
+    WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES,
 };
 
 pub use provider_profiles::{
@@ -117,19 +117,8 @@ pub use remote_consent::{
 };
 pub use schema::REMOTE_DEPLOYMENT_CONSENT_TABLE;
 
-pub use repository_configuration::{
-    get_repository_configuration, list_repository_configurations, put_repository_configuration,
-    RepositoryConfigurationLoad, MAX_REPOSITORY_IDENTITY_BYTES,
-    REPOSITORY_CONFIGURATION_ENCODING_VERSION, REPOSITORY_CONFIGURATION_LAYER_LIMIT,
-    REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES, REPOSITORY_CONFIGURATION_TABLE_LIMIT,
-};
 pub use schema::{repository_configuration_identity, REPOSITORY_CONFIGURATION_TABLE};
 
-pub use account_registry::{
-    clear_account_registry, get_account_registry, put_account_registry,
-    ACCOUNT_REGISTRY_CURRENT_KEY, ACCOUNT_REGISTRY_ENCODING_VERSION,
-    ACCOUNT_REGISTRY_RECORD_BUDGET_BYTES, ACCOUNT_REGISTRY_TABLE_LIMIT,
-};
 pub use schema::ACCOUNT_REGISTRY_TABLE;
 
 pub use job_sequence_ledger::JobSequenceLedger;
@@ -170,20 +159,20 @@ pub use sql::{
     list_pull_requests_matching_saved_view, list_repositories, list_review_drafts_by_state,
     list_review_drafts_for_pull_request, list_worktrees, load_conditional_validators,
     load_review_node_expansions, load_saved_pr_inbox_filters, load_saved_pr_views,
-    load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account, open_app_sql_store,
-    open_migrated, open_peer_sql_store, parse_persisted_filter, persist_repository_provider_link,
-    preset_id, publish_review_analysis, publish_review_analysis_stack, put_local_check_definition,
-    read_pull_request_cache, rebind_pull_request_cache_account, record_local_check_run,
-    register_provider_account, register_pull_request_cache, relink_repository_provider_link,
+    load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
+    next_conflict_retry_after, open_app_sql_store, open_migrated, open_peer_sql_store,
+    parse_persisted_filter, persist_repository_provider_link, preset_id, publish_review_analysis,
+    publish_review_analysis_stack, put_local_check_definition, read_pull_request_cache,
+    rebind_pull_request_cache_account, record_local_check_run, register_provider_account,
+    register_pull_request_cache, relink_repository_provider_link,
     relink_repository_provider_link_if_current, relocate_draft_comment,
     remove_local_check_definition, remove_repository_provider_link,
-    reopen_unconfirmed_review_draft, reorder_saved_pr_inbox_filters, reorder_saved_pr_views,
-    replace_configured_review_teammates, replace_current_review_comparison,
-    replace_provider_account_teams, review_density, save_review_analysis, save_review_draft,
-    seed_default_presets, seed_default_presets_once, set_pr_inbox_last_used_filter,
-    set_review_density, set_review_node_expanded, sidecar_path, snapshot_review_publication,
-    sql_database_path, transition_review_draft_state, unsupported_predicate,
-    unsupported_predicate_error, upsert_conditional_validator,
+    reopen_unconfirmed_review_draft, reorder_saved_pr_views, replace_configured_review_teammates,
+    replace_current_review_comparison, replace_provider_account_teams, review_density,
+    save_review_analysis, save_review_draft, seed_default_presets, seed_default_presets_once,
+    set_pr_inbox_last_used_filter, set_review_density, set_review_node_expanded, sidecar_path,
+    snapshot_review_publication, sql_database_path, transition_review_draft_state,
+    unsupported_predicate, unsupported_predicate_error, upsert_conditional_validator,
     upsert_local_pull_request_projection, upsert_provider_account, upsert_pull_request,
     upsert_saved_pr_inbox_filter, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
     upsert_worktree, validate_body_field, validate_local_check_definition, validate_supported,
@@ -233,9 +222,8 @@ pub use sql::{
     PULL_REQUEST_INBOX_STATE_TABLE, PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT,
     PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_REVIEW_COMPARISON_TABLE,
     PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
-    RECORD_ID_BYTES, RECORD_ID_LENGTH, REJECTED_VALUE_PREFIX_CHARS,
-    REORDER_SAVED_INBOX_FILTERS_OPERATION, REPOSITORY_LIST_LIMIT, REPOSITORY_PROVIDER_LINK_TABLE,
-    REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+    RECORD_ID_BYTES, RECORD_ID_LENGTH, REJECTED_VALUE_PREFIX_CHARS, REPOSITORY_LIST_LIMIT,
+    REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
     REVIEW_DRAFT_LIST_LIMIT, REVIEW_DRAFT_TABLE, SAVED_PR_INBOX_FILTER_LIST_LIMIT,
     SAVED_PR_INBOX_FILTER_TABLE, SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_PRESET_SEED_TABLE,

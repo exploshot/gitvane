@@ -7,15 +7,14 @@ use std::time::Duration;
 
 use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, get_pr_inbox_last_used_filter_impl,
-    list_saved_pr_inbox_filters_impl, reorder_saved_pr_inbox_filters_impl,
-    set_pr_inbox_last_used_filter_impl, upsert_saved_pr_inbox_filter_impl,
+    list_saved_pr_inbox_filters_impl, set_pr_inbox_last_used_filter_impl,
+    upsert_saved_pr_inbox_filter_impl,
 };
 use gitvane_core::pull_request_teams::TeamMembershipSource;
 use ngg::provider_commands::ProviderService;
 use ngg::pull_request_inbox_commands::{
-    list_pull_request_inbox_with, poll_pull_request_inbox_with,
-    poll_pull_request_inbox_with_refresh, sweep_pull_request_inbox_with, InboxAccount,
-    InboxAccountId, PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource,
+    list_pull_request_inbox_with, poll_pull_request_inbox_with, sweep_pull_request_inbox_with,
+    InboxAccount, InboxAccountId, PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource,
     ReconnectAccount, MIN_PR_INBOX_POLL_SECONDS,
 };
 use providers::contract::{
@@ -764,35 +763,6 @@ async fn successful_sweep_commits_and_persists_validators_and_emits_once() {
 }
 
 #[tokio::test]
-async fn unchanged_gitlab_inbox_poll_still_dispatches_fact_refresh() {
-    let directory = TempDir::new().unwrap();
-    let store = sql_store(&directory);
-    let clock = TestClock::new(BASE_TIMESTAMP);
-    let gate = PullRequestInboxGate::default();
-    let sink = RecordingSink::default();
-    let provider_account_id = register_account(&store, "4101").await;
-    let source = FakeSource::new_gitlab("4101");
-    source.script_signal(Ok(InboxSignalPoll {
-        signal: InboxSignal::Unchanged { poll_interval: None },
-        pending: Vec::new(),
-    }));
-    let accounts =
-        vec![InboxAccount { id: account_id("gitlab", &provider_account_id), source: Ok(source) }];
-    let scheduled = AtomicUsize::new(0);
-
-    let outcome =
-        poll_pull_request_inbox_with_refresh(&store, &gate, &accounts, &sink, &clock, async {
-            scheduled.fetch_add(1, Ordering::SeqCst);
-        })
-        .await
-        .unwrap();
-
-    assert!(!outcome.changed);
-    assert_eq!(scheduled.load(Ordering::SeqCst), 1);
-    assert!(sink.events().is_empty());
-}
-
-#[tokio::test]
 async fn saved_filters_round_trip_and_last_used_filter_is_restored() {
     let directory = TempDir::new().unwrap();
     let store = sql_store(&directory);
@@ -830,13 +800,6 @@ async fn saved_filters_round_trip_and_last_used_filter_is_restored() {
     assert_eq!(listed.filters.len(), expected_filters);
     assert!(listed.rejected.is_empty());
     assert_eq!(i64::from(listed.limit), store::SAVED_PR_INBOX_FILTER_LIST_LIMIT);
-
-    reorder_saved_pr_inbox_filters_impl(&store, vec![drafts.id.clone(), mine.id.clone()], &clock)
-        .await
-        .unwrap();
-    let reordered = list_saved_pr_inbox_filters_impl(&store).await.unwrap();
-    assert_eq!(reordered.filters.len(), expected_filters);
-    assert_eq!(reordered.filters[0].id, drafts.id);
 
     delete_saved_pr_inbox_filter_impl(&store, mine.id.clone()).await.unwrap();
     let remaining = list_saved_pr_inbox_filters_impl(&store).await.unwrap();

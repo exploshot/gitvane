@@ -129,7 +129,7 @@ describe('branch checkout store action', () => {
 
   it.each(['', 'topic', 'refs/heads/missing', 'refs/tags/topic'])('refuses unavailable or non-local target %s before IPC', async target => {
     const store = ready()
-    store.branches.push({ ...topic, name: 'origin/topic', fullName: 'refs/remotes/origin/topic', kind: 'remoteBranch' },
+    store.branches.push({ ...topic, name: 'origin/topic', fullName: 'refs/remotes/origin/topic', kind: 'remoteBranch', remoteName: 'origin' },
       { ...topic, fullName: 'refs/tags/topic', kind: 'tag' })
     expect(store.branches.length).toBeGreaterThan(store.localBranches.length)
     expect(await store.checkoutBranch(target)).toBe(false)
@@ -140,7 +140,7 @@ describe('branch checkout store action', () => {
 
   it('resolves a remote-tracking target onto its existing local branch before IPC', async () => {
     const store = ready()
-    store.branches.push({ ...topic, name: 'origin/topic', fullName: 'refs/remotes/origin/topic', kind: 'remoteBranch', isHead: false })
+    store.branches.push({ ...topic, name: 'origin/topic', fullName: 'refs/remotes/origin/topic', kind: 'remoteBranch', remoteName: 'origin', isHead: false })
     expect(store.branches.filter(branch => branch.kind === 'remoteBranch')).toHaveLength(1)
     expect(store.localBranches.some(branch => branch.name === 'topic')).toBe(true)
     expect(await store.checkoutBranch('refs/remotes/origin/topic')).toBe(true)
@@ -152,7 +152,7 @@ describe('branch checkout store action', () => {
 
   it('checks out a remote-only branch through its remote ref and verifies the created local branch', async () => {
     const store = ready()
-    const remote = { ...topic, name: 'origin/feature', fullName: 'refs/remotes/origin/feature', kind: 'remoteBranch' as const, isHead: false }
+    const remote = { ...topic, name: 'origin/feature', fullName: 'refs/remotes/origin/feature', kind: 'remoteBranch' as const, remoteName: 'origin', isHead: false }
     const created = { ...makeBranch('feature', childCommit.sha), fullName: 'refs/heads/feature', isHead: true }
     store.branches.push(remote)
     expect(store.branches.map(toRaw)).toContain(remote)
@@ -174,7 +174,7 @@ describe('branch checkout store action', () => {
 
   it('refuses a remote default-branch pointer with a distinct message', async () => {
     const store = ready()
-    store.branches.push({ ...topic, name: 'origin/HEAD', fullName: 'refs/remotes/origin/HEAD', kind: 'remoteBranch', isHead: false })
+    store.branches.push({ ...topic, name: 'origin/HEAD', fullName: 'refs/remotes/origin/HEAD', kind: 'remoteBranch', remoteName: 'origin', isHead: false })
     expect(store.branches.filter(branch => branch.kind === 'remoteBranch')).toHaveLength(1)
     expect(await store.checkoutBranch('refs/remotes/origin/HEAD')).toBe(false)
     expect(store.branchCheckoutError).toEqual({ code: 'validation', message: SWITCHER_COPY.remoteHead })

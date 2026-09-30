@@ -324,6 +324,7 @@ pub struct BranchRef {
     pub name: String,
     pub full_name: String,
     pub kind: RefKind,
+    pub remote_name: Option<String>,
     pub target_sha: String,
     pub is_head: bool,
     pub upstream: Option<String>,
@@ -1211,11 +1212,14 @@ pub use feedback::{FeedbackDraft, FeedbackKind, FeedbackReceipt, FeedbackReporte
 mod youtrack;
 pub use youtrack::IssuePreviewDto;
 
+mod issue_source;
 mod issue_tracker;
+pub use issue_source::{ConnectedIssue, IssueSource};
 pub use issue_tracker::{
-    RepositoryTrackerBinding, TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection,
-    TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
-    TrackerIssuePreview, TrackerProject, TrackerUnavailableReason,
+    RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerAsset, TrackerAssignee,
+    TrackerColor, TrackerConnection, TrackerField, TrackerIssueListFailure,
+    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProject,
+    TrackerProjectLookupFailure, TrackerUnavailableReason, MAX_REPOSITORY_ISSUE_PREFIXES,
 };
 
 mod repository_provider_link;

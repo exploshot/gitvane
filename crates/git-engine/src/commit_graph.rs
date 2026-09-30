@@ -10,7 +10,7 @@ use shared_types::{CommitNode, GraphSeedFilter, Signature};
 
 use crate::repository::{git_err, open_captured_repository, open_repository};
 
-const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
+pub const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
 pub const INITIAL_COMMIT_GRAPH_NODES: usize = 256;
 const MAX_GRAPH_SEED_TIPS: usize = 10_000;
 const GRAPH_SHA1_HEX_BYTES: usize = 40;

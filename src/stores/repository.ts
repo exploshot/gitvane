@@ -409,6 +409,7 @@ function isBranchRef(value: unknown): value is BranchRef {
   return (
     isRecord(value) &&
     typeof value.name === 'string' &&
+    (value.remoteName === null || typeof value.remoteName === 'string') &&
     typeof value.targetSha === 'string' &&
     typeof value.isHead === 'boolean' &&
     typeof value.ahead === 'number' &&

@@ -17,11 +17,11 @@ const plan: RebasePlan = {
   ],
 }
 const branch: BranchRef = {
-  name: 'feature', fullName: 'refs/heads/feature', kind: 'localBranch', targetSha: 'head', isHead: true,
+  name: 'feature', fullName: 'refs/heads/feature', kind: 'localBranch', remoteName: null, targetSha: 'head', isHead: true,
   upstream: 'origin/main', ahead: plan.steps.length, behind: 0,
 }
 const upstream: BranchRef = {
-  name: 'origin/main', fullName: 'refs/remotes/origin/main', kind: 'remoteBranch', targetSha: base,
+  name: 'origin/main', fullName: 'refs/remotes/origin/main', kind: 'remoteBranch', remoteName: 'origin', targetSha: base,
   isHead: false, upstream: null, ahead: 0, behind: 0,
 }
 

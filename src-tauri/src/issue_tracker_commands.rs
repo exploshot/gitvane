@@ -3,7 +3,8 @@ use std::sync::Arc;
 use gitvane_core::issue_trackers::{self, TrackerPersistence};
 use shared_errors::Error;
 use shared_types::{
-    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerIssueOutcome,
+    RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
+    TrackerIssueListOutcome, TrackerIssueOutcome,
 };
 use tauri::State;
 
@@ -115,9 +116,18 @@ pub async fn disconnect_issue_tracker(
 #[specta::specta]
 pub async fn get_issue_tracker_bindings(
     repo_path: String,
+    refresh: bool,
     service: State<'_, Arc<TrackerService>>,
-) -> Result<Vec<RepositoryTrackerBinding>, IpcError> {
-    admitted_bindings(service.store(), repo_path).await
+) -> Result<RepositoryTrackerBindingsOutcome, IpcError> {
+    let candidates = admitted_bindings(service.store(), repo_path.clone()).await?;
+    if refresh {
+        service.refresh_project_lists(&candidates).await;
+    }
+    let verified = service
+        .verify_detected_bindings(&repo_path, candidates, !refresh)
+        .await
+        .map_err(IpcError::from)?;
+    Ok(verified)
 }
 
 #[tauri::command]
@@ -185,6 +195,26 @@ pub async fn list_assigned_issue_tracker_issues(
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<TrackerIssueListOutcome, IpcError> {
     issue_trackers::list_assigned_admitted(
+        &service,
+        repo_path,
+        connection_id,
+        project_key,
+        offset,
+        admitted_bindings,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_open_issue_tracker_issues(
+    repo_path: String,
+    connection_id: String,
+    project_key: String,
+    offset: u32,
+    service: State<'_, Arc<TrackerService>>,
+) -> Result<TrackerIssueListOutcome, IpcError> {
+    issue_trackers::list_open_admitted(
         &service,
         repo_path,
         connection_id,

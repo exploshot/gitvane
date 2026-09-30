@@ -26,7 +26,7 @@ const fixtureData = vi.hoisted(() => {
     SESSION, INCARNATION, GRANT, ENDPOINT, HOST_ALIAS, REMOTE_PATH, HEAD_SHA,
     COMMITS: [{ sha: HEAD_SHA, parents: [], author: signature, committer: signature, summary: 'Initial commit', body: null }],
     BRANCHES: [{
-      name: 'main', fullName: 'refs/heads/main', kind: 'localBranch' as const,
+      name: 'main', fullName: 'refs/heads/main', kind: 'localBranch' as const, remoteName: null,
       targetSha: HEAD_SHA, isHead: true, upstream: null, ahead: 0, behind: 0,
     }],
     STATUS: { head: 'main', headSha: HEAD_SHA, detached: false, entries: [] },

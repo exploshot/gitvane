@@ -67,7 +67,7 @@ function mountView(entries: StatusEntry[] = []) {
   repository.$patch({
     repoPath: '/repo', commitGraph: [childCommit, rootCommit],
     status: { head: 'main', headSha: HEAD_SHA, detached: false, entries },
-    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: HEAD_SHA, isHead: true, upstream: null, ahead: 0, behind: 0 }],
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: HEAD_SHA, isHead: true, upstream: null, ahead: 0, behind: 0 }],
   })
   const wrapper = mount(GcRepositoryView, {
     attachTo: document.body,

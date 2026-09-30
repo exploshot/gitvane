@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+pub const MAX_REPOSITORY_ISSUE_PREFIXES: usize = 16;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerConnection {
@@ -15,6 +17,13 @@ pub struct RepositoryTrackerBinding {
     pub repository_path: String,
     pub connection_id: String,
     pub prefixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryTrackerBindingsOutcome {
+    pub bindings: Vec<RepositoryTrackerBinding>,
+    pub lookup_failures: Vec<TrackerProjectLookupFailure>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -65,6 +74,7 @@ pub struct TrackerIssuePreview {
     pub state: Option<TrackerField>,
     pub priority: Option<TrackerField>,
     pub assignees: Vec<TrackerAssignee>,
+    pub labels: Vec<String>,
     pub due_date_millis: Option<i64>,
     pub resolved_at_millis: Option<i64>,
 }
@@ -123,10 +133,20 @@ pub enum TrackerIssueListFailure {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerProjectLookupFailure {
+    pub connection_id: String,
+    pub project_key: String,
+    pub reason: TrackerIssueListFailure,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TrackerIssueListOutcome {
     Fresh {
         issues: Vec<TrackerIssuePreview>,
+        records: Vec<crate::ConnectedIssue>,
+        lookup_failures: Vec<TrackerProjectLookupFailure>,
         #[serde(rename = "nextOffset")]
         next_offset: Option<u32>,
         #[serde(rename = "fetchedAtMillis")]
@@ -134,6 +154,8 @@ pub enum TrackerIssueListOutcome {
     },
     Stale {
         issues: Vec<TrackerIssuePreview>,
+        records: Vec<crate::ConnectedIssue>,
+        lookup_failures: Vec<TrackerProjectLookupFailure>,
         #[serde(rename = "nextOffset")]
         next_offset: Option<u32>,
         #[serde(rename = "fetchedAtMillis")]
@@ -142,6 +164,9 @@ pub enum TrackerIssueListOutcome {
     },
     Unavailable {
         reason: TrackerIssueListFailure,
+        lookup_failures: Vec<TrackerProjectLookupFailure>,
     },
-    MissingMapping,
+    MissingMapping {
+        lookup_failures: Vec<TrackerProjectLookupFailure>,
+    },
 }

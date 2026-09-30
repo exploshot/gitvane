@@ -57,6 +57,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   removeIssueTrackerBinding: notFixtured('removeIssueTrackerBinding'),
   getIssueTrackerPreview: notFixtured('getIssueTrackerPreview'),
   listAssignedIssueTrackerIssues: notFixtured('listAssignedIssueTrackerIssues'),
+  listOpenIssueTrackerIssues: notFixtured('listOpenIssueTrackerIssues'),
   getIssueTrackerAsset: notFixtured('getIssueTrackerAsset'),
   openIssueTrackerIssue: notFixtured('openIssueTrackerIssue'),
 

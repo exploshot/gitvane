@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use shared_types::{
-    RepositoryTrackerBinding, TrackerAsset, TrackerColor, TrackerConnection,
-    TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
+    ConnectedIssue, IssueSource, RepositoryTrackerBinding, TrackerAsset, TrackerColor,
+    TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
 };
 
 fn issue_wire() -> Value {
@@ -17,6 +17,7 @@ fn issue_wire() -> Value {
             { "login": "alice", "name": "Alice", "avatar": { "assetId": "asset-1" } },
             { "login": "bob", "name": null, "avatar": null }
         ],
+        "labels": ["triage"],
         "dueDateMillis": 1_800_000_000_000_i64,
         "resolvedAtMillis": null
     })
@@ -24,6 +25,16 @@ fn issue_wire() -> Value {
 
 #[test]
 fn rich_issue_preserves_nullable_fields_multiple_assignees_and_timestamp_precision() {
+    let connected = ConnectedIssue {
+        id: "PROJECT_KEY-239".to_owned(),
+        title: "Review".to_owned(),
+        state: "Open".to_owned(),
+        assignee: Some("alice".to_owned()),
+        labels: vec!["triage".to_owned()],
+        url: "https://tracker.example/issue/PROJECT_KEY-239".to_owned(),
+        source: IssueSource::YouTrack,
+    };
+    assert_eq!(serde_json::to_value(&connected).unwrap()["source"], "youTrack");
     let wire = issue_wire();
     let preview: TrackerIssuePreview = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!(preview.assignees.len(), 2);

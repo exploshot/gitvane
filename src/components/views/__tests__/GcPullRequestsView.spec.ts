@@ -186,8 +186,8 @@ describe('GcPullRequestsView', () => {
     const repository = useRepositoryStore()
     repository.repoPath = '/work/repository'
     repository.branches = [
-      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 },
-      { name: 'feature', fullName: 'refs/heads/feature', kind: 'localBranch', targetSha: 'b'.repeat(40), isHead: false, upstream: null, ahead: 0, behind: 0 },
+      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 },
+      { name: 'feature', fullName: 'refs/heads/feature', kind: 'localBranch', remoteName: null, targetSha: 'b'.repeat(40), isHead: false, upstream: null, ahead: 0, behind: 0 },
     ]
     const wrapper = mount(GcPullRequestsView, { global: { stubs: { teleport: true } } })
     await flushPromises()

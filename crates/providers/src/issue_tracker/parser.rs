@@ -40,6 +40,13 @@ pub fn parse_issue_preview(
         state: None,
         priority: None,
         assignees: Vec::new(),
+        labels: match value.get("tags") {
+            None => Vec::new(),
+            Some(_) => wire::list(value, "tags")?
+                .iter()
+                .map(|tag| wire::text(tag, "name"))
+                .collect::<Result<Vec<_>>>()?,
+        },
         due_date_millis: None,
         resolved_at_millis: timestamp(wire::present(value, "resolved")?)?,
     };

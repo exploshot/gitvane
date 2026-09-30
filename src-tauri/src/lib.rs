@@ -37,6 +37,12 @@ struct PrInboxBindingConstants {
     list_limit: u32,
 }
 
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+struct IssueTrackerBindingConstants {
+    max_prefixes: usize,
+}
+
 pub fn specta_typescript_config() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
 }
@@ -52,6 +58,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             issue_tracker_commands::remove_issue_tracker_binding,
             issue_tracker_commands::get_issue_tracker_preview,
             issue_tracker_commands::list_assigned_issue_tracker_issues,
+            issue_tracker_commands::list_open_issue_tracker_issues,
             issue_tracker_commands::get_issue_tracker_asset,
             issue_tracker_commands::open_issue_tracker_issue,
             provider_commands::connect_provider,
@@ -59,6 +66,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             provider_commands::disconnect_provider,
             provider_commands::map_provider_repository,
             provider_commands::list_provider_issues,
+            provider_commands::get_provider_issue,
             provider_commands::open_provider_issue_in_browser,
             provider_commands::get_provider_review,
             provider_commands::load_provider_review_page,
@@ -292,6 +300,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             PrInboxBindingConstants {
                 changed_event: shared_types::pull_request_inbox::PR_INBOX_CHANGED_EVENT,
                 list_limit: shared_types::pull_request_inbox::PR_INBOX_LIST_LIMIT,
+            },
+        )
+        .constant(
+            "ISSUE_TRACKER_CONSTANTS",
+            IssueTrackerBindingConstants {
+                max_prefixes: shared_types::MAX_REPOSITORY_ISSUE_PREFIXES,
             },
         )
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()

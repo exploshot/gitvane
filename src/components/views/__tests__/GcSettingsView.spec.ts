@@ -54,7 +54,7 @@ async function panel(openRepository = false) {
     repository.$patch({
       repoPath: '/repo', loadState: 'ready',
       status: { head: 'main', headSha: head, detached: false, entries: [] },
-      branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: head, isHead: true, upstream: null, ahead: 0, behind: 0 }],
+      branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: head, isHead: true, upstream: null, ahead: 0, behind: 0 }],
     })
     vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
   }

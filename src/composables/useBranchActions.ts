@@ -30,7 +30,6 @@ import type {
   TagCreateOutcome,
 } from '@/types/generated/bindings'
 
-const REMOTE_BRANCH_SEPARATOR = '/'
 
 class BranchActionFailure extends Error {
   readonly code: IpcErrorCode
@@ -178,8 +177,8 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   function requestRemoteDelete(): void {
     if (remoteDeleteReason.value !== null) { error.value = remoteDeleteReason.value; return }
     const branchName = localBranchNameOf(branch.value)
-    if (branchName === null) { error.value = CONTEXT_MENU_COPY.unavailable.remoteDelete; return }
-    const remoteName = branch.value.name.slice(0, branch.value.name.length - branchName.length - REMOTE_BRANCH_SEPARATOR.length)
+    const remoteName = branch.value.remoteName
+    if (branchName === null || remoteName === null) { error.value = CONTEXT_MENU_COPY.unavailable.remoteDelete; return }
     error.value = null
     notice.value = null
     remoteDelete.value = { kind: 'deleteRemoteBranch', remoteName, branchName, expectedRemoteOid: branch.value.targetSha }

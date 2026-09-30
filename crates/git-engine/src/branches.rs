@@ -36,6 +36,7 @@ fn collect_local_branches(repo: &Repository, out: &mut Vec<BranchRef>) -> Result
             name,
             full_name,
             kind: RefKind::LocalBranch,
+            remote_name: None,
             target_sha: target.to_string(),
             is_head: branch.is_head(),
             upstream,
@@ -67,11 +68,19 @@ fn collect_remote_branches(repo: &Repository, out: &mut Vec<BranchRef>) -> Resul
         let Some((name, full_name, target)) = branch_identity(&branch)? else {
             continue;
         };
+        let remote_name = match repo.branch_remote_name(&full_name) {
+            Ok(name) => Some(
+                name.as_str().map_err(|err| git_err("branch_remote_name_utf8", err))?.to_string(),
+            ),
+            Err(err) if err.code() == ErrorCode::NotFound => None,
+            Err(err) => return Err(git_err("branch_remote_name", err)),
+        };
 
         out.push(BranchRef {
             name,
             full_name,
             kind: RefKind::RemoteBranch,
+            remote_name,
             target_sha: target.to_string(),
             is_head: false,
             upstream: None,
@@ -103,6 +112,7 @@ fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error
             name: name.to_string(),
             full_name,
             kind: RefKind::Tag,
+            remote_name: None,
             target_sha: target.to_string(),
             is_head: false,
             upstream: None,

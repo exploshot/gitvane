@@ -1,4 +1,7 @@
-use providers::issue_tracker::{parse_issue_preview, validate_prefix, ValidatedTrackerConnection};
+use providers::issue_sources;
+use providers::issue_tracker::{
+    parse_issue_preview, validate_prefix, TrackerIssueQuery, ValidatedTrackerConnection,
+};
 use serde_json::{json, Value};
 use shared_types::TrackerConnection;
 
@@ -20,6 +23,7 @@ fn issue() -> Value {
         "summary": "Render <script> as text",
         "resolved": null,
         "project": {"shortName": "PROJECT_KEY", "name": "Project", "iconUrl": "https://evil.example/icon.svg"},
+        "tags": [{"name": "triage"}],
         "customFields": [
             {"name": "State", "$type": "StateIssueCustomField", "value": {"name": "Open", "color": {"background": "#aAbBcC"}}},
             {"name": "Priority", "value": null},
@@ -36,6 +40,14 @@ fn issue() -> Value {
 
 #[test]
 fn real_issue_shape_preserves_optional_fields_assignees_and_dates_without_asset_urls() {
+    assert_eq!(
+        TrackerIssueQuery::Open.search("PROJECT_KEY").unwrap(),
+        "in: PROJECT_KEY #Unresolved"
+    );
+    assert_eq!(
+        TrackerIssueQuery::Assigned.search("PROJECT_KEY").unwrap(),
+        "in: PROJECT_KEY for: me #Unresolved"
+    );
     let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &issue()).unwrap();
     assert_eq!(preview.connection_id, "tracker-1");
     assert_eq!(preview.summary, "Render <script> as text");
@@ -45,11 +57,17 @@ fn real_issue_shape_preserves_optional_fields_assignees_and_dates_without_asset_
     assert_eq!(preview.assignees[0].avatar, None);
     assert_eq!(preview.project.icon, None);
     assert_eq!(preview.priority, None);
-    assert_eq!(preview.issue_type.unwrap().name, "Bug");
-    let color = preview.state.unwrap().color.unwrap();
+    assert_eq!(preview.issue_type.as_ref().unwrap().name, "Bug");
+    let color = preview.state.as_ref().unwrap().color.unwrap();
     assert_eq!((color.red, color.green, color.blue), (170, 187, 204));
     assert_eq!(preview.due_date_millis, Some(1_800_000_000_000));
     assert_eq!(preview.resolved_at_millis, None);
+    let normalized =
+        issue_sources::youtrack(&connection("https://tracker.example/youtrack/"), &preview)
+            .unwrap();
+    assert_eq!(normalized.labels, vec!["triage".to_owned()]);
+    assert_eq!(normalized.assignee.as_deref(), Some("alice"));
+    assert!(normalized.url.ends_with("/issue/PROJECT_KEY-239"));
 }
 
 #[test]

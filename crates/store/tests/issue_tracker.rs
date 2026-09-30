@@ -3,7 +3,9 @@
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
 use serde_json::json;
-use shared_types::{RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection};
+use shared_types::{
+    RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection, MAX_REPOSITORY_ISSUE_PREFIXES,
+};
 use store::*;
 
 fn connection(id: &str) -> TrackerConnection {
@@ -226,7 +228,7 @@ fn corrupt_binding_aborts_cascade_and_prefix_limit_applies_to_stored_rows() {
     two.prefixes = (0..9).map(|i| format!("SECOND{i}")).collect();
     put_repository_tracker_binding(&sql, &one).unwrap();
     assert!(put_repository_tracker_binding(&sql, &two).is_err());
-    two.prefixes.truncate(TRACKER_PREFIX_LIMIT - one.prefixes.len());
+    two.prefixes.truncate(MAX_REPOSITORY_ISSUE_PREFIXES - one.prefixes.len());
     put_repository_tracker_binding(&sql, &two).unwrap();
     assert_eq!(
         get_repository_tracker_bindings(&sql, &repository)
@@ -234,6 +236,6 @@ fn corrupt_binding_aborts_cascade_and_prefix_limit_applies_to_stored_rows() {
             .iter()
             .map(|b| b.prefixes.len())
             .sum::<usize>(),
-        TRACKER_PREFIX_LIMIT
+        MAX_REPOSITORY_ISSUE_PREFIXES
     );
 }

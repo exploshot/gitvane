@@ -22,7 +22,7 @@ async function refusedPull() {
   repository.$patch({
     repoPath: '/repo', loadState: 'ready',
     status: { head: 'main', headSha: previousOid, detached: false, entries: [] },
-    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: previousOid,
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: previousOid,
       isHead: true, upstream: 'origin/main', ahead: 1, behind: 1 }],
   })
   const refresh = vi.spyOn(repository, 'refreshRepository').mockImplementation(async () => {

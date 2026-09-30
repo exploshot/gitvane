@@ -8,10 +8,9 @@ import { RAIL_DESTINATIONS } from '@/constants/shell'
 enableAutoUnmount(afterEach)
 
 describe('GcAgentsView', () => {
-  it('shows agent availability without tracker IDs and renders no dispatch control that cannot work', () => {
-    const agents = RAIL_DESTINATIONS.find(destination => destination.view === 'agents')
-    expect(agents).toBeDefined()
-    expect(agents?.comingSoon).toBe(true)
+  it('keeps the unavailable agent view out of primary navigation and renders no dispatch control', () => {
+    expect(RAIL_DESTINATIONS.length).toBeGreaterThan(0)
+    expect(RAIL_DESTINATIONS.some(destination => destination.view === 'agents')).toBe(false)
 
     const wrapper = mount(GcAgentsView)
 

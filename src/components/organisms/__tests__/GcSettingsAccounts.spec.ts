@@ -13,7 +13,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
-const account = { connectionId: 'conn-1', kind: 'gitHub', login: 'octocat', webOrigin: 'https://github.com' }
+const account = { connectionId: 'conn-1', kind: 'gitHub', login: 'octocat', webOrigin: 'https://github.com:443' }
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -33,6 +33,9 @@ describe('GcSettingsAccounts', () => {
     const rows = wrapper.findAll('[data-settings-accounts-account]')
     expect(rows).toHaveLength(1)
     expect(rows[0]!.text()).toContain(account.login)
+    expect(rows[0]!.text()).toContain('https://github.com')
+    expect(rows[0]!.text()).not.toContain(':443')
+    expect(rows[0]!.find('[aria-label="GitHub"]').exists()).toBe(true)
     commands.disconnectProvider.mockResolvedValue({ status: 'ok', data: null })
     await rows[0]!.get('button').trigger('click')
     await flushPromises()

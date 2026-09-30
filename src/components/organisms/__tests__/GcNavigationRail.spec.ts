@@ -10,8 +10,8 @@ import App from '@/App.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
-import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import GcRailItem from '@/components/molecules/GcRailItem.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
@@ -27,6 +27,7 @@ import {
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
 
 const TAURI_PLATFORM_ENV = 'TAURI_ENV_PLATFORM'
@@ -122,33 +123,38 @@ describe('GcNavigationRail', () => {
     }
   })
 
-  it('marks unavailable destinations without exposing tracker IDs in text or accessibility labels', async () => {
+  it('hides unavailable destinations and removes the duplicate rail search', () => {
+    const wrapper = mount(GcNavigationRail, { global: { plugins: [createPinia()] } })
+
+    expect(RAIL_DESTINATIONS.length).toBeGreaterThan(0)
+    expect(RAIL_DESTINATIONS.some(destination => destination.view === 'agents')).toBe(false)
+    expect(wrapper.text()).not.toContain('Coming soon')
+    const icons = wrapper.findAllComponents(GcIcon)
+    expect(icons.length).toBeGreaterThan(0)
+    expect(icons.some(icon => icon.props('name') === 'search')).toBe(false)
+  })
+
+  it('shows the connected provider login and opens its accounts settings section', async () => {
     const pinia = createPinia()
-    const repository = useRepositoryStore(pinia)
+    const providers = useProvidersStore(pinia)
+    providers.accounts = [{
+      connectionId: 'conn-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'exploshot',
+      apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null,
+      providerAccountId: 'provider_account:1',
+    }]
     const shell = useShellStore(pinia)
-    repository.repoPath = '/repository'
     const wrapper = mount(GcNavigationRail, { global: { plugins: [pinia] } })
-    const blocked = RAIL_DESTINATIONS.filter(destination => destination.comingSoon)
+    const avatar = wrapper.get('[aria-label="exploshot"][role="img"]')
 
-    expect(blocked.length).toBeGreaterThan(0)
-    expect(blocked.map(destination => destination.view)).toContain('agents')
-
-    for (const destination of blocked) {
-      const index = RAIL_DESTINATIONS.findIndex(candidate => candidate.view === destination.view)
-      const item = wrapper.findAllComponents(GcRailItem)[index]!
-      const badge = item.element.parentElement!.querySelector('[data-ui="rail-item.blocked-badge"]')
-
-      expect(badge).not.toBeNull()
-      expect(badge!.textContent).toBe('Soon')
-      expect(item.props('label')).toContain('Coming soon')
-      expect(item.element.parentElement!.textContent).not.toMatch(/NGG-\d+/)
-      expect(item.get('button').attributes('aria-label')).not.toMatch(/NGG-\d+/)
-      expect(item.get('button').attributes('aria-label')).not.toMatch(/not implemented/i)
-      expect(item.get('button').element.disabled).toBe(false)
-
-      await item.get('button').trigger('click')
-      expect(shell.activeView).toBe(destination.view)
-    }
+    expect(avatar.text()).toBe('EX')
+    expect(avatar.attributes('aria-label')).toBe('exploshot')
+    await wrapper.get('[data-ui="menu-button.trigger"]').trigger('click')
+    expect(document.body.textContent).toContain('exploshot')
+    const manage = Array.from(document.body.querySelectorAll('button')).find(button => button.textContent?.includes(PROVIDER_COPY.manageAccounts))
+    expect(manage).toBeDefined()
+    manage?.click()
+    expect(shell.activeView).toBe('settings')
+    expect(shell.settingsSection).toBe('accounts')
   })
 
   it('navigates the mounted shell regions and returns to the Dashboard', async () => {
@@ -161,7 +167,7 @@ describe('GcNavigationRail', () => {
         stubs: { GcRebasePanel: true, GcDiffViewer: true, GcRepositoryStatusPanel: true, GcWorktreeManager: true },
       },
     })
-    const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView, agents: GcAgentsView }
+    const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView }
     const header = wrapper.getComponent(GcTopBar).element
     const footer = wrapper.getComponent(GcStatusBar).element
     const rail = wrapper.getComponent(GcNavigationRail).element

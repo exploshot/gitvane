@@ -15,14 +15,12 @@ export const HOUR_FORMAT = { hour: 'numeric', hourCycle: 'h23' } as const
 export interface RailDestination {
   view: ShellView
   icon: IconName
-  comingSoon: boolean
 }
 
 export const RAIL_DESTINATIONS = [
-  { view: 'home', icon: 'home', comingSoon: false },
-  { view: 'repository', icon: 'repository', comingSoon: false },
-  { view: 'pullRequests', icon: 'pullRequests', comingSoon: false },
-  { view: 'agents', icon: 'agents', comingSoon: true },
+  { view: 'home', icon: 'home' },
+  { view: 'repository', icon: 'repository' },
+  { view: 'pullRequests', icon: 'pullRequests' },
 ] as const satisfies readonly RailDestination[]
 
 export const NAVIGATION_HISTORY_LIMIT = 50

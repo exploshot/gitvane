@@ -1,4 +1,8 @@
 export const PROVIDER_COPY = {
+  accountMenu: 'Connected Git host account',
+  manageAccounts: 'Manage Git host accounts',
+  accountInitials: (login: string) => login.slice(0, 2).toUpperCase(),
+  accountWebOrigin: (origin: string) => new URL(origin).origin,
   unavailableAccount: 'Saved account unavailable',
   retryAccounts: 'Retry saved accounts',
   restoringAccounts: 'Restoring saved accounts…',
@@ -46,6 +50,11 @@ export const PROVIDER_COPY = {
   signInCopyFailed: 'Could not copy the code automatically. Copy it manually.',
   signInExpired: 'This code expired.', signInRetry: 'Get a new code',
   advanced: 'Advanced: connect with a token',
+} as const
+
+export const PROVIDER_BRAND_COLORS = {
+  gitHub: 'currentColor',
+  gitLab: '#fc6d26',
 } as const
 
 export const PROVIDER_ENDPOINTS = {

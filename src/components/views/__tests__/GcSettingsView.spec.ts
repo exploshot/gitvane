@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
@@ -124,6 +125,16 @@ describe('GcSettingsView', () => {
     expect(wrapper.get('.gc-settings-section-heading h2').text()).toBe(accounts?.label)
     expect(wrapper.find('.gc-settings-detail [aria-disabled="true"]').exists()).toBe(false)
     expect(wrapper.find('.provider-connect').exists()).toBe(true)
+  })
+
+  it('opens the accounts section when selected by the shell account menu', async () => {
+    const accounts = SETTINGS_SECTIONS.find(section => section.id === 'accounts')
+    expect(accounts).toBeDefined()
+    const { wrapper, shell } = await panel()
+    shell.openSettings('accounts')
+    await nextTick()
+    expect(wrapper.get('.gc-settings-section-heading h2').text()).toBe(accounts?.label)
+    expect(wrapper.get('[aria-current="page"]').attributes('data-settings-section')).toBe('accounts')
   })
 
   it('uses the returned store identity in the navigation footer and reports absent migration metadata', async () => {

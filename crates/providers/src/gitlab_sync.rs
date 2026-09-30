@@ -101,11 +101,10 @@ impl GitlabMergeStatus {
             Self::CannotBeMerged | Self::CanBeMerged | Self::Mergeable | Self::Finished => {
                 has_conflicts
             }
-            Self::Unchecked
-            | Self::Checking
-            | Self::CannotBeMergedRecheck
-            | Self::Preparing
-            | Self::Other => None,
+            Self::Unchecked | Self::Checking | Self::CannotBeMergedRecheck | Self::Preparing => {
+                None
+            }
+            Self::Other => has_conflicts,
         }
     }
 }
@@ -478,6 +477,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         assignees,
         ci_status,
         has_conflict,
+        conflict_attempt_head_oid: None,
         is_stacked: None,
         additions: None,
         deletions: None,

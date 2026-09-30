@@ -890,6 +890,11 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                     if self.refresh_pending_conflicts
                         && item.facts.presence.has_conflict
                         && item.facts.has_conflict.is_none()
+                        && cached
+                            .as_ref()
+                            .and_then(|record| record.facts.conflict_attempt_head_oid.as_ref())
+                            .map(store::CommitOid::as_str)
+                            != Some(item.head_oid.as_str())
                     {
                         match adapter
                             .pull_request_conflict(
@@ -911,6 +916,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 item.facts.presence.has_conflict = true;
                             }
                         }
+                        item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
                     }
                     let cached_head = cached
                         .as_ref()
@@ -954,6 +960,13 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 item.number
                             );
                         }
+                    }
+                }
+            }
+            if self.refresh_pending_conflicts && matches!(self.adapter, Adapter::GitHub(_)) {
+                for item in &mut page.items {
+                    if item.facts.presence.has_conflict && item.facts.has_conflict.is_none() {
+                        item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
                     }
                 }
             }

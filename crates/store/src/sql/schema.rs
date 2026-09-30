@@ -254,6 +254,7 @@ diesel::table! {
         assignees_json -> Nullable<Text>,
         ci_status -> Nullable<Text>,
         has_conflict -> Nullable<Bool>,
+        conflict_attempt_head_oid -> Nullable<Text>,
         is_stacked -> Nullable<Bool>,
         provider_is_stacked -> Nullable<Bool>,
         additions -> Nullable<BigInt>,

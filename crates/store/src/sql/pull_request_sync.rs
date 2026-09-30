@@ -400,7 +400,17 @@ pub(crate) fn ingest_page(
         };
 
         let metadata_change = PullRequestRepository::upsert_metadata(conn, &record, false)?;
-        let facts_refreshed_at = (!item.facts.has_pending_conflict()).then_some(page.observed_at);
+        let conflict_attempt_head_oid: Option<crate::sql::types::CommitOid> =
+            pull_request_dsl::pull_request
+                .find(&record.id)
+                .select(pull_request_dsl::conflict_attempt_head_oid)
+                .first(conn)
+                .map_err(|error| {
+                    map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error)
+                })?;
+        let facts_refreshed_at = (!item.facts.has_pending_conflict()
+            || conflict_attempt_head_oid.as_ref() == Some(&record.head_oid))
+        .then_some(page.observed_at);
         diesel::update(pull_request_dsl::pull_request.find(&record.id))
             .set(pull_request_dsl::facts_refreshed_at.eq(facts_refreshed_at))
             .execute(conn)

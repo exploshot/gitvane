@@ -283,6 +283,92 @@ async fn capped_gitlab_change_size_stays_settled_for_the_same_head() {
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn unavailable_gitlab_conflict_attempt_is_not_repeated_for_the_same_head() {
+    let mut mr = gitlab_merge_request("checking", "checking", false);
+    mr.as_object_mut().unwrap().remove("has_conflicts");
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([mr.clone()])),
+                response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(json!([mr.clone()])),
+                response(mr.clone()),
+                response(json!([mr])),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://gitlab.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let pending = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(pending.targets.len(), 1);
+    assert!(pending.targets[0].needs_fact_refresh);
+
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let cached = sql
+        .find_pull_request_by_provider_repository_and_number(
+            pending.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("merge request");
+    assert_eq!(cached.facts.has_conflict, None);
+    assert_eq!(
+        cached.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_HEAD)
+    );
+    let settled = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(settled.targets.len(), pending.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let still_settled = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(still_settled.targets.len(), pending.targets.len());
+    assert!(!still_settled.targets[0].needs_fact_refresh);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(requests[3].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests");
+    assert!(transport.replies.lock().unwrap().is_empty());
+}
+
 #[test]
 fn incomplete_or_unsupported_sync_is_not_reported_as_a_successful_fact_refresh() {
     let summary = |status| PrSyncSummary::Synced {

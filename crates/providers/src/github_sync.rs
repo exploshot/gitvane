@@ -255,6 +255,7 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         assignees,
         ci_status,
         has_conflict,
+        conflict_attempt_head_oid: None,
         is_stacked,
         additions,
         deletions,

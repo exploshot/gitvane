@@ -138,6 +138,13 @@ impl PullRequestRepository {
         let repository_changed = previous
             .as_ref()
             .is_some_and(|stored| stored.provider_repository_id != record.provider_repository_id);
+        let conflict_attempt_head_oid = if repository_changed {
+            record.facts.conflict_attempt_head_oid.clone()
+        } else {
+            record.facts.conflict_attempt_head_oid.clone().or_else(|| {
+                previous.as_ref().and_then(|stored| stored.conflict_attempt_head_oid.clone())
+            })
+        };
         let change_size_fetched = presence.additions || presence.deletions;
         let change_size_head_oid = if repository_changed || change_size_fetched {
             record.facts.change_size_head_oid.clone()
@@ -185,7 +192,12 @@ impl PullRequestRepository {
             previous.as_ref().and_then(|stored| stored.base_ref_name.clone()),
         );
         let pending_conflict = record.facts.has_pending_conflict();
-        let facts_refreshed_at = record.facts.refresh_marker_at(record.fetched_at);
+        let facts_refreshed_at =
+            if pending_conflict && conflict_attempt_head_oid.as_ref() == Some(&record.head_oid) {
+                Some(record.fetched_at)
+            } else {
+                record.facts.refresh_marker_at(record.fetched_at, &record.head_oid)
+            };
         let facts_refreshed_at = merged_fact(
             pending_conflict || facts_refreshed_at.is_some(),
             facts_refreshed_at,
@@ -207,6 +219,7 @@ impl PullRequestRepository {
                 pull_request_dsl::assignees_json.eq(&assignees_json),
                 pull_request_dsl::ci_status.eq(&ci_status),
                 pull_request_dsl::has_conflict.eq(has_conflict),
+                pull_request_dsl::conflict_attempt_head_oid.eq(&conflict_attempt_head_oid),
                 pull_request_dsl::is_stacked.eq(provider_is_stacked),
                 pull_request_dsl::provider_is_stacked.eq(provider_is_stacked),
                 pull_request_dsl::additions.eq(additions),
@@ -233,6 +246,7 @@ impl PullRequestRepository {
                     || stored.assignees_json != assignees_json
                     || stored.ci_status != ci_status
                     || stored.has_conflict != has_conflict
+                    || stored.conflict_attempt_head_oid != conflict_attempt_head_oid
                     || stored.provider_is_stacked != provider_is_stacked
                     || stored.additions != additions
                     || stored.deletions != deletions

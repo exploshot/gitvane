@@ -1478,7 +1478,7 @@ async fn gitlab_conflict_requires_a_completed_merge_check() {
         (Some("cannot_be_merged_recheck"), None, false, None),
         (Some("preparing"), None, false, None),
         (Some("approvals_syncing"), None, false, None),
-        (Some("future_status"), None, false, None),
+        (Some("future_status"), None, false, Some(false)),
         (Some("mergeable"), Some("checking"), false, None),
         (Some("conflict"), Some("checking"), false, None),
         (Some("checking"), None, true, None),
@@ -1521,6 +1521,32 @@ async fn gitlab_conflict_requires_a_completed_merge_check() {
         assert!(item.facts.presence.has_conflict);
     }
     transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn unknown_gitlab_merge_status_uses_has_conflicts_on_list_and_detail() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut mr = make_gitlab_mr_node(900, 7, 42, "MR", "opened", None, &[]);
+    mr["merge_status"] = json!("future_status");
+    mr["detailed_merge_status"] = json!("future_status");
+    mr["has_conflicts"] = json!(true);
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!([mr.clone()]), None, &[]),
+        gitlab_ok_response(mr, None, &[]),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert_eq!(page.items.len(), 1);
+    let item = &page.items[0];
+    assert_eq!(item.facts.has_conflict, Some(true));
+    assert_eq!(
+        adapter.pull_request_conflict(&repo, item.number, item.full_database_id).await.unwrap(),
+        Some(true)
+    );
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]

@@ -127,6 +127,7 @@ pub struct PullRequestFacts {
     pub assignees: Option<Vec<String>>,
     pub ci_status: Option<String>,
     pub has_conflict: Option<bool>,
+    pub conflict_attempt_head_oid: Option<CommitOid>,
     pub is_stacked: Option<bool>,
     pub additions: Option<i64>,
     pub deletions: Option<i64>,
@@ -142,8 +143,11 @@ impl PullRequestFacts {
         self.presence.has_conflict && self.has_conflict.is_none()
     }
 
-    pub fn refresh_marker_at(&self, fetched_at: i64) -> Option<i64> {
-        (self.has_refresh_evidence() && !self.has_pending_conflict()).then_some(fetched_at)
+    pub fn refresh_marker_at(&self, fetched_at: i64, head_oid: &CommitOid) -> Option<i64> {
+        (self.has_refresh_evidence()
+            && (!self.has_pending_conflict()
+                || self.conflict_attempt_head_oid.as_ref() == Some(head_oid)))
+        .then_some(fetched_at)
     }
 
     pub fn has_refresh_evidence(&self) -> bool {
@@ -151,6 +155,7 @@ impl PullRequestFacts {
             || self.assignees.is_some()
             || self.ci_status.is_some()
             || self.has_conflict.is_some()
+            || self.conflict_attempt_head_oid.is_some()
             || self.is_stacked.is_some()
             || self.additions.is_some()
             || self.deletions.is_some()

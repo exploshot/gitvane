@@ -197,6 +197,88 @@ fn capped_gitlab_change_size_is_settled_for_the_recorded_head() {
 }
 
 #[test]
+fn unknown_gitlab_conflict_is_requeued_only_after_the_head_changes() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let first_head = seeded_oid(FIRST_HEAD_SEED);
+    let second_head = seeded_oid(SECOND_HEAD_SEED);
+    seed_chain(&mut connection, &first_head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    record.facts.change_size_head_oid = Some(first_head.clone());
+    record.facts.presence.additions = true;
+    record.facts.presence.deletions = true;
+    store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
+    let pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending cache targets");
+    assert_eq!(pending.targets.len(), 1);
+    assert!(pending.targets[0].needs_fact_refresh);
+
+    record.facts.conflict_attempt_head_oid = Some(first_head.clone());
+    store::upsert_pull_request(&mut connection, &record).expect("attempted conflict stored");
+    let attempted = store::find_pull_request(&mut connection, &id)
+        .expect("attempted pull request lookup")
+        .expect("attempted pull request exists");
+    assert_eq!(attempted.facts.has_conflict, None);
+    assert_eq!(attempted.facts.conflict_attempt_head_oid, Some(first_head));
+    let settled = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("settled cache targets");
+    assert_eq!(settled.targets.len(), pending.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+
+    record.head_oid = second_head.clone();
+    record.facts.change_size_head_oid = Some(second_head);
+    store::upsert_pull_request(&mut connection, &record).expect("new head stored");
+    let changed = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("changed cache targets");
+    assert_eq!(changed.targets.len(), pending.targets.len());
+    assert!(changed.targets[0].needs_fact_refresh);
+}
+
+#[test]
+fn unknown_github_conflict_is_requeued_only_after_the_head_changes() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let first_head = seeded_oid(FIRST_HEAD_SEED);
+    let second_head = seeded_oid(SECOND_HEAD_SEED);
+    seed_chain(&mut connection, &first_head);
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
+    let pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending cache targets");
+    assert_eq!(pending.targets.len(), 1);
+    assert!(pending.targets[0].needs_fact_refresh);
+
+    record.facts.conflict_attempt_head_oid = Some(first_head);
+    store::upsert_pull_request(&mut connection, &record).expect("attempted conflict stored");
+    let settled = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("settled cache targets");
+    assert_eq!(settled.targets.len(), pending.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+
+    record.head_oid = second_head;
+    store::upsert_pull_request(&mut connection, &record).expect("new head stored");
+    let changed = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("changed cache targets");
+    assert_eq!(changed.targets.len(), pending.targets.len());
+    assert!(changed.targets[0].needs_fact_refresh);
+}
+
+#[test]
 fn full_fact_refresh_restarts_at_the_first_page_after_a_saved_cursor() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

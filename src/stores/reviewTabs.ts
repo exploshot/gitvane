@@ -322,7 +322,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     },
     async autoPageFiles(id: string): Promise<void> {
       const record = this.records[id]
-      if (!record || record.busy || record.detail?.files.nextCursor == null) return
+      if (!record || record.busy || record.detail === null) return
       const generation = record.generation
       if (record.filesPagingGeneration === generation) return
       record.filesAutoPaging = true
@@ -342,39 +342,36 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             && (detail.files.items.length >= GITHUB_CHANGED_FILES_LIMIT
               || record.pageCounts.files >= GITHUB_CHANGED_FILES_PAGE_LIMIT)) detail.files.nextCursor = null
           const cursor = detail?.files.nextCursor ?? null
-          if (cursor === null) {
-            const loadedCount = detail?.files.items.length ?? 0
-            if (total === null || loadedCount === total) {
-              tasks.report(taskId, loadedCount, total)
-              tasks.settle(taskId)
-              return
-            }
-            const recovered = await this.loadFilesFromLinkedRepository(id, record, generation)
-            if (!this.current(id, record, generation)) return
-            if (recovered) {
-              tasks.report(taskId, record.detail?.files.items.length ?? 0, total)
-              tasks.settle(taskId)
-              return
-            }
-            const missing = Math.max(0, total - (record.detail?.files.items.length ?? 0))
-            const github = useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
-            const warning = REVIEW_TAB_COPY.filesTruncated(missing, github)
-            record.filesTruncated = missing
-            tasks.fail(taskId, warning, null)
-            useToastStore().show({ key: `provider-review-files:${record.identityKey ?? taskIdentity(record.context)}`,
-              kind: 'warning', message: warning })
-            return
-          }
+          if (cursor === null) break
           const loaded = await this.more(id, 'files')
           if (!this.current(id, record, generation)) return
           if (!loaded) {
-            if (record.filesPageError !== null) {
-              tasks.fail(taskId, record.filesPageError, retryAlways(() => { void this.retryFilesAutoPage(id) }))
-            } else tasks.abandon(taskId)
-            return
+            break
           }
           tasks.report(taskId, detail?.files.items.length ?? 0, total)
         }
+        if (!this.current(id, record, generation)) return
+        const loadedCount = record.detail?.files.items.length ?? 0
+        if (total === null || loadedCount === total) {
+          tasks.report(taskId, loadedCount, total)
+          tasks.settle(taskId)
+          return
+        }
+        const recovered = await this.loadFilesFromLinkedRepository(id, record, generation)
+        if (!this.current(id, record, generation)) return
+        if (recovered) {
+          tasks.report(taskId, record.detail?.files.items.length ?? 0, total)
+          tasks.settle(taskId)
+          return
+        }
+        const missing = Math.max(0, total - (record.detail?.files.items.length ?? 0))
+        const github = useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
+        const warning = REVIEW_TAB_COPY.filesTruncated(missing, github)
+        record.filesTruncated = missing
+        tasks.fail(taskId, warning, record.filesPageError === null
+          ? null : retryAlways(() => { void this.retryFilesAutoPage(id) }))
+        useToastStore().show({ key: `provider-review-files:${record.identityKey ?? taskIdentity(record.context)}`,
+          kind: 'warning', message: warning })
       } finally {
         if (record.filesTaskId === taskId) {
           record.filesTaskId = null

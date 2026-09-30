@@ -365,6 +365,26 @@ function changedFile(path: string) {
   return { path, previousPath: null, kind: 'modified' as const, additions: 1, deletions: 1, binary: false, patch: null }
 }
 describe('auto-paging the files section', () => {
+  it('recovers or warns when the first page has no cursor but metadata reports more files', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    const detail = review()
+    detail.request.baseOid = 'b'.repeat(40)
+    detail.request.changedFiles = 37
+    detail.files.items = Array.from({ length: 20 }, (_, index) => changedFile(`provider-${index}.ts`))
+    detail.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: { code: 'not_found', message: 'Local diff unavailable' } })
+
+    await reviews.load(id)
+    await reviews.autoPageFiles(id)
+
+    expect(commands.loadProviderReviewPage).not.toHaveBeenCalled()
+    expect(commands.resolveReviewTabRepository).toHaveBeenCalledOnce()
+    expect(reviews.records[id]?.filesTruncated).toBe(17)
+    expect(tasks.failures.some(task => task.kind === 'pr-files')).toBe(true)
+  })
+
   it('pages a 3,145-file GitHub PR to its 3,000-file ceiling and recovers the remainder locally', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
     const id = open()

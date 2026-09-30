@@ -120,6 +120,13 @@ interface ReviewAnalysisState {
   diffQueryKey: string
   diffError: string | null
   diffGeneration: number
+  analysisTasks: Record<string, ReviewAnalysisTask>
+}
+
+export interface ReviewAnalysisTask {
+  taskId: BackgroundTaskId
+  headOid: string | null
+  promise: Promise<void>
 }
 
 function captureRefusal(reason: unknown): ReviewCaptureRefusal | null {
@@ -341,6 +348,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     diffQueryKey: `${REVIEW_DIFF_QUERY_PREFIX}${crypto.randomUUID()}`,
     diffError: null,
     diffGeneration: 0,
+    analysisTasks: {},
   }),
   getters: {
     active(state): ReviewAnalysisRecord {
@@ -348,6 +356,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
   },
   actions: {
+    analysisTask(ownerKey: string): ReviewAnalysisTask | undefined {
+      return this.analysisTasks[ownerKey]
+    },
+    registerAnalysisTask(ownerKey: string, task: ReviewAnalysisTask): void {
+      this.analysisTasks[ownerKey] = task
+    },
+    removeAnalysisTask(ownerKey: string, taskId: BackgroundTaskId): void {
+      if (this.analysisTasks[ownerKey]?.taskId === taskId) delete this.analysisTasks[ownerKey]
+    },
     invalidatePageRequests(record: ReviewAnalysisRecord): void {
       const tasks = useBackgroundTasksStore()
       for (const ownerKey of record.pageTaskOwnerKeys) tasks.abandonOwner(ownerKey, ['review-analysis-page'])

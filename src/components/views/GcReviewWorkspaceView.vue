@@ -32,7 +32,6 @@ import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { REVIEW_REPOSITORY_PHASE_COPY, REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
-const analysisTasks = new Map<string, { taskId: number; promise: Promise<void> }>()
 const workspace = useWorkspaceStore()
 const providers = useProvidersStore()
 const reviews = useReviewTabsStore()
@@ -68,14 +67,11 @@ const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.ac
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
 const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)
 const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
-function analysisTaskKey(id: string, headOid: string | null): string {
-  return JSON.stringify([id, headOid])
-}
-const activeAnalysisTaskKey = computed(() => providerTab.value === null ? null
-  : analysisTaskKey(providerTab.value.id, record.value?.detail?.request.headOid ?? null))
-watch(() => [activeAnalysisTaskKey.value, analysis.active.phase] as const, ([key, phase]) => {
-  if (key === null || phase === null) return
-  const task = analysisTasks.get(key)
+const activeAnalysisOwnerKey = computed(() => providerTab.value === null ? null
+  : providerReviewTaskKey(providerTab.value.review, accountFor(providerTab.value.review.connectionId)))
+watch(() => [activeAnalysisOwnerKey.value, analysis.active.phase] as const, ([ownerKey, phase]) => {
+  if (ownerKey === null || phase === null) return
+  const task = analysis.analysisTask(ownerKey)
   if (task !== undefined) backgroundTasks.describe(task.taskId, REVIEW_REPOSITORY_PHASE_COPY[phase])
 })
 const localReview = computed(() => localTab.value === null ? null : localPullRequests.reviews[localTab.value.id] ?? null)
@@ -115,31 +111,31 @@ function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
 }
-async function trackAnalysis(id: string, review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void): Promise<void> {
-  const key = analysisTaskKey(id, headOid)
-  const existing = analysisTasks.get(key)
-  if (existing !== undefined) {
+async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void): Promise<void> {
+  const taskAccount = accountFor(review.connectionId)
+  const ownerKey = providerReviewTaskKey(review, taskAccount)
+  const existing = analysis.analysisTask(ownerKey)
+  if (existing?.headOid === headOid) {
     await existing.promise
     return
   }
-  const taskAccount = accountFor(review.connectionId)
   const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
-    identityKey: providerReviewTaskKey(review, taskAccount) })
+    identityKey: ownerKey })
   const promise = (async () => {
     try {
       await run()
       const message = analysis.active.error
       if (message !== null) backgroundTasks.fail(taskId, message, {
-        available: () => activeAnalysisTaskKey.value === key,
+        available: () => activeAnalysisOwnerKey.value === ownerKey,
         run: retry,
       })
       else backgroundTasks.settle(taskId)
     } finally {
-      if (analysisTasks.get(key)?.taskId === taskId) analysisTasks.delete(key)
+      analysis.removeAnalysisTask(ownerKey, taskId)
       if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.abandon(taskId)
     }
   })()
-  analysisTasks.set(key, { taskId, promise })
+  analysis.registerAnalysisTask(ownerKey, { taskId, headOid, promise })
   await promise
 }
 function loadAnalysis(): void {
@@ -147,7 +143,7 @@ function loadAnalysis(): void {
   if (current === null) return
   const headOid = record.value?.detail?.request.headOid ?? null
   void trackAnalysis(
-    current.id, current.review, headOid,
+    current.review, headOid,
     () => analysis.load(current.review, headOid),
     loadAnalysis,
   )
@@ -156,7 +152,7 @@ function analyze(): void {
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid
   if (current === null || headOid === undefined || account.value === null) return
-  void trackAnalysis(current.id, current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
+  void trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
 }
 async function recover(): Promise<void> {
   const current = providerTab.value
@@ -167,7 +163,7 @@ async function recover(): Promise<void> {
     await reviews.load(current.id)
     const headOid = reviews.records[current.id]?.detail?.request.headOid
     if (headOid !== undefined) await trackAnalysis(
-      current.id, current.review, headOid, () => analysis.analyze(current.review, headOid),
+      current.review, headOid, () => analysis.analyze(current.review, headOid),
       analyze,
     )
   } finally { recovering.value = false }
@@ -326,8 +322,13 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 watch(() => localTab.value?.id, () => {
   if (localTab.value && localReview.value?.record === null && !localReview.value.loading) load()
 }, { immediate: true })
-watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor, record.value?.busy] as const, ([id, section, cursor, busy]) => {
-  if (id !== undefined && section === 'files' && cursor !== null && cursor !== undefined && !busy) void reviews.autoPageFiles(id)
+watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor,
+  record.value?.detail?.files.items.length, record.value?.detail?.request.changedFiles, record.value?.busy] as const,
+([id, section, cursor, loaded, total, busy]) => {
+  if (id !== undefined && section === 'files' && !busy
+    && (cursor !== null && cursor !== undefined || total !== null && total !== undefined && loaded !== undefined && loaded < total)) {
+    void reviews.autoPageFiles(id)
+  }
 }, { immediate: true })
 watch(() => [providerTab.value?.id, record.value?.detail, record.value?.detail?.files.nextCursor] as const, ([id, detail]) => {
   if (id === undefined || detail === null || detail === undefined

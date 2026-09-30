@@ -8,7 +8,7 @@ import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
-import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { useProvidersStore } from '@/stores/providers'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
@@ -241,11 +241,19 @@ describe('GcReviewWorkspaceView', () => {
     const tasks = useBackgroundTasksStore()
     const taskId = tasks.tasks.find(task => task.kind === 'review-analysis')?.id
     expect(taskId).toBeDefined()
+    const progress = commands.analyzePullRequest.mock.calls[0]?.[1] as {
+      onmessage: (value: { phase: 'preparingRepository' }) => void
+    } | undefined
+    if (progress === undefined) throw new Error('Analysis progress channel missing')
     firstView.unmount()
 
     const returnedView = mountWorkspace()
     await flushPromises()
     expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
+    progress.onmessage({ phase: 'preparingRepository' })
+    await flushPromises()
+    expect(tasks.tasks.find(task => task.id === taskId)?.detail)
+      .toBe(REVIEW_REPOSITORY_PHASE_COPY.preparingRepository)
 
     finish({ status: 'error', error: { code: 'transport', message: 'Analysis unavailable' } })
     await flushPromises()

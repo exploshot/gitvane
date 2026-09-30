@@ -59,7 +59,7 @@ export const FIRST_SESSION_COUNT_SEQUENCE = 0
 
 export const SETTINGS_COPY = {
   title: 'Settings',
-  retrySession: 'Retry session recovery',
+  retrySession: 'Retry workspace session',
   back: 'Close settings',
   open: 'Open settings',
   loading: 'Loading settings…',
@@ -73,7 +73,7 @@ export const SETTINGS_COPY = {
   densityLabel: 'Interface density',
   densityHint: 'Adjusts the shell, tab strip, navigation rail and settings row spacing.',
   keyboardHint: 'Every shortcut GitVane currently binds. Custom shortcuts are coming soon.',
-  sessionPersistenceFailed: 'Could not restore/save the workspace session',
+  sessionPersistenceFailed: 'The workspace session is not being kept up to date',
   sessionReadFailed: 'Could not read the saved session for Settings',
   retrySessionRead: 'Retry reading saved session',
   unavailableTitle: 'Not available yet',

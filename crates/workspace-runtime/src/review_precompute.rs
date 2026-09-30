@@ -40,6 +40,11 @@ struct ActiveJob {
     status: watch::Sender<ReviewPrecomputeStatus>,
 }
 
+struct CurrentReviewJobKey {
+    head_oid: String,
+    order_rule_digest: String,
+}
+
 #[derive(Clone)]
 pub enum ReviewPrecomputeStatus {
     Progress(ReviewRepositoryProgress),
@@ -140,16 +145,22 @@ impl ReviewPrecomputeQueue {
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
         let _admission = self.admission.lock().await;
-        let row = store.find_pull_request(RecordId::parse(&key)?).await?.ok_or_else(|| {
-            Error::Validation { reason: "review precompute pull request is absent".to_owned() }
-        })?;
-        if row.head_oid.as_str() != head_oid || row.state != PullRequestState::Open {
+        let current = current_review_job_key(store, &key).await?;
+        if current.as_ref().is_none_or(|current| {
+            current.head_oid != head_oid || current.order_rule_digest != order_rule_digest
+        }) {
             let state = self.state.lock().map_err(|_| queue_lock_error())?;
-            return Ok(state
-                .jobs
-                .get(&key)
-                .filter(|job| job.head_oid == row.head_oid.as_str())
-                .map(|job| job.status.subscribe()));
+            return Ok(current.and_then(|current| {
+                state
+                    .jobs
+                    .get(&key)
+                    .filter(|job| {
+                        job.head_oid == current.head_oid
+                            && job.order_rule_digest.as_deref()
+                                == Some(current.order_rule_digest.as_str())
+                    })
+                    .map(|job| job.status.subscribe())
+            }));
         }
         self.enqueue_with_subscription(account_id, key, head_oid, order_rule_digest, work_for)
             .map(Some)
@@ -448,6 +459,29 @@ impl ReviewPrecomputeQueue {
             notified.await;
         }
     }
+}
+
+async fn current_review_job_key(
+    store: &SqlStore,
+    key: &str,
+) -> Result<Option<CurrentReviewJobKey>> {
+    let row = store.find_pull_request(RecordId::parse(key)?).await?.ok_or_else(|| {
+        Error::Validation { reason: "review precompute pull request is absent".to_owned() }
+    })?;
+    if row.state != PullRequestState::Open {
+        return Ok(None);
+    }
+    let repository =
+        store.find_provider_repository(row.provider_repository_id).await?.ok_or_else(|| {
+            Error::Validation { reason: "review precompute repository is absent".to_owned() }
+        })?;
+    let rules = store::get_app_settings(store)?
+        .map_or_else(ReviewOrderRules::default, |settings| settings.review_order);
+    let (table, _) = rules.resolve(&repository.remote_repository_id);
+    Ok(Some(CurrentReviewJobKey {
+        head_oid: row.head_oid.as_str().to_owned(),
+        order_rule_digest: table.digest(),
+    }))
 }
 
 fn queue_lock_error() -> Error {

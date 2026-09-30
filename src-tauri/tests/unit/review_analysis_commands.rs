@@ -2175,6 +2175,7 @@ async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
     let new_head = TARGET_TIP_OID.to_owned();
     let key = target.pull_request.id.as_str().to_owned();
     let account_id = target.account.id.as_str().to_owned();
+    let digest = ReviewOrderRuleTable::default().digest();
     let queue = ReviewPrecomputeQueue::default();
     let (started, mut received) = tokio::sync::mpsc::unbounded_channel();
     let release = Arc::new(tokio::sync::Notify::new());
@@ -2188,7 +2189,7 @@ async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
                     account_id.clone(),
                     key.clone(),
                     new_head.clone(),
-                    "current-rules".to_owned(),
+                    digest.clone(),
                     move |_, _| async move {
                         started.send(()).expect("new job starts");
                         wait.notified().await;
@@ -2207,7 +2208,7 @@ async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
             account_id,
             key.clone(),
             stale_head.clone(),
-            "current-rules".to_owned(),
+            digest.clone(),
             move |_, _| async move {
                 observed.store(true, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
@@ -2218,8 +2219,72 @@ async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
         .expect("joins new job");
     assert!(!stale_started.load(std::sync::atomic::Ordering::SeqCst));
     assert!(matches!(&*joined.borrow(), ReviewPrecomputeStatus::Progress(_)));
-    assert!(queue.has_job(&key, &new_head, "current-rules").expect("new job retained"));
-    assert!(!queue.has_job(&key, &stale_head, "current-rules").expect("old job absent"));
+    assert!(queue.has_job(&key, &new_head, &digest).expect("new job retained"));
+    assert!(!queue.has_job(&key, &stale_head, &digest).expect("old job absent"));
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn stale_manifest_digest_joins_new_rules_job_without_replacing_it() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+    let directory = tempfile::tempdir().expect("temporary store");
+    let store = store::open_app_sql_store(&directory.path().join("app")).expect("open store");
+    let target = target();
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let head = target.pull_request.head_oid.as_str().to_owned();
+    let key = target.pull_request.id.as_str().to_owned();
+    let account_id = target.account.id.as_str().to_owned();
+    let old_digest = ReviewOrderRuleTable::default().digest();
+    let changed = settings_with_global_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 1);
+    let new_digest = changed.review_order.global.digest();
+    assert_ne!(old_digest, new_digest);
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait = Arc::clone(&release);
+    queue
+        .with_sync_admission(async {
+            store::put_app_settings(&store, &changed).expect("change order rules");
+            queue
+                .enqueue_with_progress(
+                    account_id.clone(),
+                    key.clone(),
+                    head.clone(),
+                    new_digest.clone(),
+                    move |_, _| async move {
+                        started.send(()).expect("new job starts");
+                        wait.notified().await;
+                        Ok(())
+                    },
+                )
+                .expect("schedule new rules");
+        })
+        .await;
+    tokio::time::timeout(DEADLINE, received.recv()).await.expect("new job starts");
+    let stale_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = Arc::clone(&stale_started);
+    let joined = queue
+        .enqueue_current_with_subscription(
+            &store,
+            account_id,
+            key.clone(),
+            head.clone(),
+            old_digest.clone(),
+            move |_, _| async move {
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect("stale digest is ignored")
+        .expect("joins new rules job");
+    assert!(!stale_started.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(matches!(&*joined.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    assert!(queue.has_job(&key, &head, &new_digest).expect("new job retained"));
+    assert!(!queue.has_job(&key, &head, &old_digest).expect("old job absent"));
     release.notify_one();
     queue.shutdown_and_drain().await.expect("drain");
 }

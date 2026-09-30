@@ -110,7 +110,7 @@ fn take_broken_stdout_pipe_exits_quietly_in_text_and_json_modes() {
         let fixture = common::repository();
         let (reader, writer) = UnixStream::pair().unwrap();
         drop(reader);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        let child = Command::new(env!("CARGO_BIN_EXE_gv"))
             .arg("--repo")
             .arg(&fixture.path)
             .args(mode)

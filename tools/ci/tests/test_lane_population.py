@@ -1,5 +1,6 @@
 import importlib.util
 import hashlib
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,8 +17,8 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1855))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1854)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1853))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1852)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 15))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 15)
@@ -59,8 +60,10 @@ class LanePopulationTests(unittest.TestCase):
     def test_removed_graph_test_changes_the_git_engine_inventory_digest(self):
         graph_name = 'graph_pages::filtered_graph_without_matching_direct_parents_draws_no_edges'
         restored = [f'commit_row_actions::{name}' for name in module.RESTORED_COMMIT_ROW_TESTS]
-        names = [*restored, graph_name]
-        digest = hashlib.sha256(graph_name.rsplit('::', 1)[-1].encode()).hexdigest()
+        required = list(module.REQUIRED_TEST_NAMES['git-engine'])
+        names = [*restored, *required, graph_name]
+        approved = sorted(name.rsplit('::', 1)[-1] for name in [*required, graph_name])
+        digest = hashlib.sha256('\n'.join(approved).encode()).hexdigest()
         listing = '\n'.join(f'{name}: test' for name in names)
         listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
         with mock.patch.object(module, 'cargo', return_value=listing):
@@ -73,3 +76,36 @@ class LanePopulationTests(unittest.TestCase):
             with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
                 with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
                     module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+
+    def test_workspace_runtime_digest_covers_renamed_cleanup_and_new_specs(self):
+        root = Path(__file__).resolve().parents[3]
+        main = root / 'crates/workspace-runtime/tests/workspace-runtime/main.rs'
+        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
+        declarations = re.compile(
+            r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)'
+        )
+        names = []
+        feature_names = []
+        for relative in modules:
+            source = (main.parent / relative).read_text()
+            for match in declarations.finditer(source):
+                attributes, name = match.groups()
+                if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
+                    continue
+                if 'target_os = "macos"' in attributes:
+                    continue
+                feature_names.append(name)
+                if 'feature = "lease-test-support"' not in attributes:
+                    names.append(name)
+        self.assertIn('merge_cleanup_verifies_recovery_contents_after_rename_before_deletion', names)
+        self.assertIn('merge_cleanup_removes_recovery_before_branch_and_registration', names)
+        self.assertEqual(len(names), module.CONSOLIDATED_TESTS['workspace-runtime'][1])
+        self.assertEqual(len(feature_names), module.FEATURE_TESTS[3])
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['workspace-runtime'],
+        )
+        self.assertEqual(
+            hashlib.sha256('\n'.join(sorted(feature_names)).encode()).hexdigest(),
+            module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
+        )

@@ -245,6 +245,57 @@ fn unknown_gitlab_conflict_is_requeued_only_after_the_head_changes() {
 }
 
 #[test]
+fn failed_gitlab_conflict_refresh_keeps_the_unattempted_head_queued() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    record.facts.change_size_head_oid = Some(head.clone());
+    record.facts.presence.additions = true;
+    record.facts.presence.deletions = true;
+    store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
+    let scope = primary_sync_scope();
+    let started = store::begin_pull_request_full_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("full refresh started");
+    let failed = store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        started.generation,
+        started.revision,
+        provider_failure(),
+        BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    )
+    .expect("failed refresh stored");
+    assert_eq!(failed.status, PullRequestSyncStatus::Failed);
+    let still_pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending cache targets");
+    assert_eq!(still_pending.targets.len(), 1);
+    assert!(still_pending.targets[0].needs_fact_refresh);
+    let unchanged = store::find_pull_request(&mut connection, &id)
+        .expect("failed pull request lookup")
+        .expect("pull request exists");
+    assert_eq!(unchanged.facts.conflict_attempt_head_oid, None);
+
+    record.facts.conflict_attempt_head_oid = Some(head.clone());
+    store::upsert_pull_request(&mut connection, &record).expect("successful attempt stored");
+    let settled = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("settled cache targets");
+    assert_eq!(settled.targets.len(), still_pending.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+}
+
+#[test]
 fn unknown_github_conflict_is_requeued_only_after_the_head_changes() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

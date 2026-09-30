@@ -896,26 +896,15 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             .map(store::CommitOid::as_str)
                             != Some(item.head_oid.as_str())
                     {
-                        match adapter
+                        let conflict = adapter
                             .pull_request_conflict(
                                 &self.identity,
                                 item.number,
                                 item.full_database_id,
                             )
-                            .await
-                        {
-                            Ok(conflict) => {
-                                item.facts.has_conflict = conflict;
-                                item.facts.presence.has_conflict = true;
-                            }
-                            Err(error) => {
-                                eprintln!(
-                                    "GitLab merge request {} conflict fact failed: {error}",
-                                    item.number
-                                );
-                                item.facts.presence.has_conflict = true;
-                            }
-                        }
+                            .await?;
+                        item.facts.has_conflict = conflict;
+                        item.facts.presence.has_conflict = true;
                         item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
                     }
                     let cached_head = cached
@@ -937,9 +926,9 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             cached.as_ref().and_then(|record| record.facts.additions),
                             cached.as_ref().and_then(|record| record.facts.deletions),
                         )
-                        .await
+                        .await?
                     {
-                        Ok(GitlabChangeSize::Counted { additions, deletions }) => {
+                        GitlabChangeSize::Counted { additions, deletions } => {
                             item.facts.additions = Some(additions);
                             item.facts.deletions = Some(deletions);
                             item.facts.presence.additions = true;
@@ -947,19 +936,13 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             item.facts.change_size_head_oid = Some(item.head_oid.clone());
                             item.facts.change_size_base_oid = item.base_oid.clone();
                         }
-                        Ok(GitlabChangeSize::Absent) => {
+                        GitlabChangeSize::Absent => {
                             item.facts.presence.additions = true;
                             item.facts.presence.deletions = true;
                             item.facts.change_size_head_oid = Some(item.head_oid.clone());
                             item.facts.change_size_base_oid = item.base_oid.clone();
                         }
-                        Ok(GitlabChangeSize::Unchanged) => {}
-                        Err(error) => {
-                            eprintln!(
-                                "GitLab merge request {} change size fact failed: {error}",
-                                item.number
-                            );
-                        }
+                        GitlabChangeSize::Unchanged => {}
                     }
                 }
             }

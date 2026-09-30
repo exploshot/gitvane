@@ -200,6 +200,8 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
         if (retainedInteraction?.restore === false) adapter.restoreExplorerSections(mergedSections)
         else {
           const restoredNotice = await adapter.restore({ ...normalized, explorerSections: mergedSections }, current)
+          retainedInteraction = pendingInteraction?.key === key && pendingInteraction.path === path
+            ? pendingInteraction : null
           if (current()) notice.value = restoredNotice
         }
       } else {

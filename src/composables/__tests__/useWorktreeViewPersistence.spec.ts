@@ -134,6 +134,28 @@ describe('worktree view persistence', () => {
       explorerSections: { 'section:tags': false, 'section:stashes': false }, search: 'release',
     }))
   })
+  it('persists a sidebar collapse made while an asynchronous view restore is running', async () => {
+    let finishRestore!: (notice: string | null) => void
+    getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: fixture(), recovery: null } })
+    const { state, restore, persistence } = setup()
+    restore.mockImplementation(() => new Promise(resolve => { finishRestore = resolve }))
+    await settle()
+    expect(restore).toHaveBeenCalledOnce()
+
+    const toggle = document.createElement('button')
+    toggle.dataset.ui = 'explorer-tags.toggle'
+    toggle.addEventListener('click', persistence.interact)
+    toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    state.value.explorerSections = { 'section:tags': false }
+    await settle()
+    finishRestore(null)
+    await settle()
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+
+    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
+      explorerSections: { 'section:tags': false },
+    }))
+  })
   it('debounces rapid layout/query changes into the latest complete snapshot', async () => {
     const { state } = setup(); await settle()
     state.value.search = 'f'

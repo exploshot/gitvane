@@ -23,6 +23,7 @@ vi.mock('@/types/generated/bindings', () => ({
     getReviewDensity: vi.fn(),
     getReviewNodeExpansions: vi.fn(),
     resolveReviewTabRepository: vi.fn(),
+    resolveReviewPullRequestId: vi.fn(),
     listStacksForRepository: vi.fn(),
   },
 }))
@@ -54,6 +55,7 @@ function progressChannel(index: number): Channel<ReviewRepositoryProgress> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(commands.resolveReviewPullRequestId).mockResolvedValue({ status: 'ok', data: 'request-id' })
   setActivePinia(createPinia())
   mockTabs.records = {}
 })

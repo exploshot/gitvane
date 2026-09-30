@@ -24,7 +24,7 @@ import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
-import { REVIEW_REPOSITORY_LINK_COPY } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -80,8 +80,13 @@ const account = computed(() => providers.accounts.find(account => account.connec
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
 const sessionCommentsPending = computed(() => (drafts.records[tab.value?.id ?? '']?.sessionDraft?.comments.length ?? 0) > 0)
-const draftNotice = computed(() => !drafts.isDurable(tab.value?.id ?? '') ? REVIEW_DRAFT_COPY.unavailable
-  : sessionCommentsPending.value ? REVIEW_DRAFT_COPY.sessionComments : REVIEW_DRAFT_COPY.persisted)
+const draftNotice = computed(() => {
+  const state = drafts.records[tab.value?.id ?? '']
+  if (state === undefined || state.syncState === 'resolving') return null
+  if (state.localRepositoryId === null) return REVIEW_DRAFT_COPY.unavailable
+  if (state.pullRequestId === null) return REVIEW_DRAFT_COPY.pullRequestUnavailable
+  return sessionCommentsPending.value ? REVIEW_DRAFT_COPY.sessionComments : REVIEW_DRAFT_COPY.persisted
+})
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
 const canAnalyze = computed(() => analysis.active.analysis === null && analysis.active.recovery !== 'linkLocalRepository'
   && !analysis.active.loading && !analysis.active.analyzing)
@@ -125,16 +130,12 @@ async function linkRepository(): Promise<void> {
       toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
       return
     }
-    const linked = await commands.resolveRepositoryProviderLink(selected.data.path)
-    if (linked.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed }); return }
-    if (linked.data.resolution.kind !== 'resolved'
-      && linked.data.resolution.kind !== 'providerRepositoryAlreadyLinked') {
-      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'warning', message: REVIEW_REPOSITORY_LINK_COPY.noMatch })
-      return
-    }
-    const resolved = await commands.resolveReviewTabRepository(current.review.connectionId, current.review.remoteId)
-    if (resolved.status === 'error') {
-      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'warning', message: REVIEW_REPOSITORY_LINK_COPY.noMatch })
+    const linked = await commands.linkReviewTabRepository(
+      selected.data.path, current.review.connectionId, current.review.remoteId
+    )
+    if (linked.status === 'error') {
+      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
+        message: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed })
       return
     }
     if (providerTab.value?.id !== current.id) return

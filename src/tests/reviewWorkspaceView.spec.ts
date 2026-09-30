@@ -11,10 +11,8 @@ import { REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewD
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { useProvidersStore } from '@/stores/providers'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
-import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useToastStore } from '@/stores/toasts'
-import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import { useStackReviewStore } from '@/stores/stackReview'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
@@ -28,8 +26,10 @@ import type {
 
 const commands = vi.hoisted(() => ({
   resolveReviewTabRepository: vi.fn(),
+  resolveReviewPullRequestId: vi.fn(),
   openRepository: vi.fn(),
   resolveRepositoryProviderLink: vi.fn(),
+  linkReviewTabRepository: vi.fn(),
   listStacksForRepository: vi.fn(),
   getProviderReview: vi.fn(),
   loadProviderReviewPage: vi.fn(),
@@ -148,6 +148,7 @@ beforeEach(() => {
   useProvidersStore().accounts = [account]
   fixtureAnalysis.mockReset()
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
+  commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pull-request-7' })
   commands.getProviderReview.mockResolvedValue({ status: 'ok', data: review() })
   fixtureAnalysis.mockResolvedValue({ status: 'ok', data: null })
   reviewPages = []
@@ -348,12 +349,8 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
-  it('clears the draft warning when an inbox-open review is auto-linked', async () => {
+  it('clears the draft warning when a review without a loaded list is auto-linked', async () => {
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
-    usePullRequestInboxStore().pages.authored = inboxPage('authored', [inboxRow(7, {
-      connectionId: account.connectionId, repositoryRemoteId: repository.remoteId,
-      repositoryFullPath: repository.fullPath,
-    })])
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()
@@ -379,7 +376,7 @@ describe('GcReviewWorkspaceView', () => {
     commands.openRepository.mockResolvedValue(failure === 'picker'
       ? { status: 'error', error: { code: 'internal', message: rawMessage } }
       : { status: 'ok', data: { kind: 'local', path: '/selected' } })
-    commands.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: { code: 'internal', message: rawMessage } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'internal', message: rawMessage } })
     openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()
@@ -390,6 +387,23 @@ describe('GcReviewWorkspaceView', () => {
     expect(useToastStore().items[0]?.message).toBe(expected)
     expect(wrapper.text()).not.toContain(rawMessage)
     expect(useToastStore().items[0]?.message).not.toContain(rawMessage)
+    wrapper.unmount()
+  })
+
+  it('uses a PR-specific link command and maps a mismatched selection to a toast', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Unlinked' } })
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/other' } })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'Mismatched' } })
+    openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    await wrapper.get('.review-draft-warning button').trigger('click')
+    await flushPromises()
+
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/other', account.connectionId, repository.remoteId)
+    expect(commands.resolveRepositoryProviderLink).not.toHaveBeenCalled()
+    expect(useToastStore().items[0]?.message).toBe(REVIEW_REPOSITORY_LINK_COPY.noMatch)
     wrapper.unmount()
   })
 

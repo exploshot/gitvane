@@ -97,22 +97,15 @@ async function resolveLocalRepositoryId(context: WorkspaceReview): Promise<{ id:
   }
 }
 
-function resolvePullRequestId(context: WorkspaceReview): string | null {
-  const dashboard = usePullRequestDashboardStore()
-  const repository = dashboard.repository
-  if (repository === null || repository.connectionId !== context.connectionId || repository.remoteId !== context.remoteId) return null
-  return dashboard.items.find((item) => item.number === context.number)?.id ?? null
-}
-
-async function resolveInboxPullRequestId(context: WorkspaceReview): Promise<string | null> {
-  const { usePullRequestInboxStore } = await import('@/stores/pullRequestInbox')
-  const inbox = usePullRequestInboxStore()
-  for (const page of Object.values(inbox.pages)) {
-    const row = page?.items.find((item) => item.connectionId === context.connectionId
-      && item.repositoryRemoteId === context.remoteId && item.pullRequest.number === context.number)
-    if (row !== undefined) return row.pullRequest.id
+async function resolvePullRequestId(context: WorkspaceReview): Promise<{ id: string | null, error: string | null }> {
+  try {
+    const resolution = await commands.resolveReviewPullRequestId(context)
+    return resolution.status === 'ok'
+      ? { id: resolution.data, error: null }
+      : { id: null, error: resolution.error.message }
+  } catch (err) {
+    return { id: null, error: errorMessage(err, REVIEW_DRAFT_COPY.saveFailed) }
   }
-  return null
 }
 
 // see NGG-232 m7: use the real fetched ProviderRepository instead of
@@ -207,7 +200,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         context: { ...context },
         localRepositoryId: null,
         repoPath: null,
-        pullRequestId: resolvePullRequestId(context),
+        pullRequestId: null,
         draft: null,
         syncState: 'resolving',
         error: null,
@@ -220,37 +213,37 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       }
 
       const pendingRecord = this.records[id]
-      const { id: localRepositoryId, error: repoError, repoPath } = await resolveLocalRepositoryId(context)
-      const pullRequestId = pendingRecord.pullRequestId ?? await resolveInboxPullRequestId(context)
+      const [{ id: localRepositoryId, error: repoError, repoPath }, { id: pullRequestId, error: pullRequestError }] = await Promise.all([
+        resolveLocalRepositoryId(context), resolvePullRequestId(context),
+      ])
       const record = this.records[id]
       if (record === pendingRecord && record.syncState === 'resolving') {
         record.localRepositoryId = localRepositoryId
         record.repoPath = repoPath
         record.pullRequestId = pullRequestId
-        if (localRepositoryId !== null) {
+        if (localRepositoryId !== null && pullRequestId !== null) {
           record.syncState = 'unsynced'
           record.error = null
         } else {
           record.syncState = 'unavailable'
-          record.error = repoError ?? REVIEW_DRAFT_COPY.unavailable
+          record.error = repoError ?? pullRequestError ?? REVIEW_DRAFT_COPY.unavailable
         }
       }
     },
     async refreshRepository(id: string): Promise<void> {
       const record = this.records[id]
       if (record === undefined) return
-      const { id: localRepositoryId, error, repoPath } = await resolveLocalRepositoryId(record.context)
-      if (this.records[id] !== record) return
-      const pullRequestId = record.pullRequestId ?? resolvePullRequestId(record.context)
-        ?? await resolveInboxPullRequestId(record.context)
+      const [{ id: localRepositoryId, error: repoError, repoPath }, { id: pullRequestId, error: pullRequestError }] = await Promise.all([
+        resolveLocalRepositoryId(record.context), resolvePullRequestId(record.context),
+      ])
       if (this.records[id] !== record) return
       if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath
         && record.pullRequestId === pullRequestId) return
       record.localRepositoryId = localRepositoryId
       record.repoPath = repoPath
       record.pullRequestId = pullRequestId
-      record.syncState = localRepositoryId === null ? 'unavailable' : 'unsynced'
-      record.error = error
+      record.syncState = localRepositoryId === null || pullRequestId === null ? 'unavailable' : 'unsynced'
+      record.error = repoError ?? pullRequestError
     },
     async close(id: string): Promise<void> {
       const timer = this.timers[id]

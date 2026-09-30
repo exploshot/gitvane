@@ -31,11 +31,8 @@ pub const REVIEW_TAB_AMBIGUOUS_LOCAL_LINK: &str =
     "multiple local clones have a matching repository remote";
 pub const REVIEW_TAB_DANGLING_LINK: &str =
     "repository provider link references a repository that is absent";
-
-enum KnownRepositoryCandidate {
-    Worktree(String),
-    WorktreeLess,
-}
+pub const REVIEW_TAB_SELECTED_REMOTE_MISMATCH: &str =
+    "selected local repository does not match the pull request repository";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RemoteRepositoryIdentitySnapshot {
@@ -474,6 +471,7 @@ pub async fn resolve_review_tab_repository_impl(
     identity: &crate::review_drafts::ConnectedAccountIdentity,
     connection_id: &str,
     remote_id: &str,
+    admitted_worktree: impl Fn(&Path) -> Result<Option<String>, Error>,
 ) -> Result<(store::RecordId, String), Error> {
     let account = store
         .find_provider_account_by_natural_key(
@@ -505,52 +503,15 @@ pub async fn resolve_review_tab_repository_impl(
     {
         Some(link) => link,
         None => {
-            let repositories = store.list_repositories().await?;
             let grants = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?;
             if let Some(error) = grants.recoveries.into_iter().next() {
                 return Err(error);
             }
             let mut candidates = BTreeMap::new();
-            for repository in repositories {
-                let git_dir = repository.canonical_git_dir.as_str().to_string();
-                let worktree =
-                    store.list_worktrees(repository.id).await?.into_iter().find(|worktree| {
-                        worktree.presence == store::WorktreePresence::Present
-                            && worktree.last_known_path.as_str() != git_dir.as_str()
-                            && Path::new(worktree.last_known_path.as_str()).is_dir()
-                    });
-                let candidate = match worktree {
-                    Some(worktree) => KnownRepositoryCandidate::Worktree(
-                        worktree.last_known_path.as_str().to_string(),
-                    ),
-                    None if Path::new(&git_dir).exists() => {
-                        let root =
-                            git_engine::discover_repository_root(Path::new(&git_dir), false)?;
-                        if root == Path::new(&git_dir) {
-                            KnownRepositoryCandidate::WorktreeLess
-                        } else {
-                            let path = root.to_str().ok_or_else(|| Error::Validation {
-                                reason: NON_UTF8_REPOSITORY_PATH.to_string(),
-                            })?;
-                            KnownRepositoryCandidate::Worktree(path.to_string())
-                        }
-                    }
-                    None => KnownRepositoryCandidate::WorktreeLess,
-                };
-                if let KnownRepositoryCandidate::Worktree(path) = candidate {
-                    candidates.insert(git_dir, path);
-                }
-            }
             for grant in grants.grants {
-                let path = Path::new(&grant.canonical_path);
-                if !path.exists() {
-                    continue;
+                if let Some(path) = admitted_worktree(Path::new(&grant.identity))? {
+                    candidates.insert(grant.identity, path);
                 }
-                let git_dir = git_engine::repository_identity(&grant.canonical_path)?;
-                let git_dir = git_dir.to_str().ok_or_else(|| Error::Validation {
-                    reason: NON_UTF8_REPOSITORY_PATH.to_string(),
-                })?;
-                candidates.insert(git_dir.to_string(), grant.canonical_path);
             }
             let candidate_count = candidates.len();
             let mut matching = Vec::new();
@@ -639,4 +600,53 @@ pub async fn resolve_review_tab_repository_impl(
             detail: format!("{REVIEW_TAB_DANGLING_LINK}: {local_repository_id}"),
         })?;
     Ok((local_repository_id, repository.canonical_git_dir.as_str().to_string()))
+}
+
+pub async fn link_review_tab_repository_impl(
+    store: &store::SqlStore,
+    identity: &crate::review_drafts::ConnectedAccountIdentity,
+    connection_id: &str,
+    remote_id: &str,
+    discovery: RepositoryLinkDiscovery,
+) -> Result<(), Error> {
+    let account = store
+        .find_provider_account_by_natural_key(
+            identity.provider_kind,
+            identity.host.clone(),
+            identity.remote_account_id.clone(),
+        )
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PROVIDER_ACCOUNT_TABLE,
+            detail: format!("{REVIEW_TAB_ACCOUNT_NOT_IN_STORE}: connection {connection_id}"),
+        })?;
+    let repository = store
+        .find_provider_repository_by_remote_id(account.id.clone(), remote_id.to_string())
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PROVIDER_REPOSITORY_TABLE,
+            detail: format!("{REVIEW_TAB_REPO_NOT_CACHED}: remote_id {remote_id}"),
+        })?;
+    if !discovery.identities.iter().any(|remote| {
+        remote.host == account.host.as_str() && remote.full_path == repository.full_path
+    }) {
+        return Err(Error::RecordNotFound {
+            table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+            detail: REVIEW_TAB_SELECTED_REMOTE_MISMATCH.to_string(),
+        });
+    }
+    let linked = LinkedProviderRepository {
+        provider_account_id: account.id.as_str().to_string(),
+        host: account.host.as_str().to_string(),
+        full_path: repository.full_path.clone(),
+    };
+    let resolution =
+        persist_forward_link(store, discovery.canonical_git_dir, repository, linked).await?;
+    match resolution {
+        ForwardRepositoryLinkResolution::Resolved { .. } => Ok(()),
+        _ => Err(Error::RecordNotFound {
+            table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+            detail: REVIEW_TAB_AMBIGUOUS_LOCAL_LINK.to_string(),
+        }),
+    }
 }

@@ -146,6 +146,20 @@ async fn resolve_review_target(
     store: &store::SqlStore,
     provider: &ProviderService,
 ) -> Result<ResolvedReviewTarget, IpcError> {
+    let (account, repository, pull_request) =
+        resolve_review_record(review, store, provider).await?;
+    let repository_access = linked_repository(store, &repository.id).await?.map(Arc::new);
+    Ok(ResolvedReviewTarget { account, repository, pull_request, repository_access })
+}
+
+async fn resolve_review_record(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<
+    (store::ProviderAccountRecord, store::ProviderRepositoryRecord, store::PullRequestRecord),
+    IpcError,
+> {
     let number = i32::try_from(review.number)
         .map_err(|_| IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)))?;
     if number <= 0 {
@@ -176,8 +190,18 @@ async fn resolve_review_target(
         .await
         .map_err(IpcError::from)?
         .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
-    let repository_access = linked_repository(store, &repository.id).await?.map(Arc::new);
-    Ok(ResolvedReviewTarget { account, repository, pull_request, repository_access })
+    Ok((account, repository, pull_request))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_review_pull_request_id(
+    review: WorkspaceReview,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<String, IpcError> {
+    let (_, _, pull_request) = resolve_review_record(&review, store.inner(), &provider).await?;
+    Ok(pull_request.id.as_str().to_string())
 }
 
 pub(crate) async fn validate_review_mark_scope(

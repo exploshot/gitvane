@@ -22,9 +22,9 @@ use crate::ipc::dispatch::{
 use crate::local_command_support::repository_path_str;
 use crate::provider_commands::ProviderService;
 use gitvane_core::repository_provider_links::{
-    resolve_forward_link, resolve_reverse_link,
-    resolve_review_tab_repository_impl as resolve_review_tab_store, PullRequestStartSource,
-    RemoteBranchReviewProviderTarget, RemoteBranchReviewSnapshot,
+    link_review_tab_repository_impl as link_review_tab_store, resolve_forward_link,
+    resolve_reverse_link, resolve_review_tab_repository_impl as resolve_review_tab_store,
+    PullRequestStartSource, RemoteBranchReviewProviderTarget, RemoteBranchReviewSnapshot,
     RemoteBranchReviewSnapshotOutcome, RemoteBranchReviewSource,
 };
 
@@ -369,12 +369,18 @@ pub async fn resolve_review_tab_repository_impl(
         .await
         .map_err(IpcError::from)?;
     let (local_repository_id, canonical_git_dir) =
-        resolve_review_tab_store(store, &identity, &connection_id, &remote_id).await.map_err(
-            |error| match error {
-                Error::RecordNotFound { detail, .. } => IpcError::not_found(detail),
-                other => IpcError::from(other),
-            },
-        )?;
+        resolve_review_tab_store(store, &identity, &connection_id, &remote_id, |git_dir| {
+            match admitted_worktree_for_common_directory(git_dir) {
+                Ok(path) => repository_path_str(&path).map(|path| Some(path.to_string())),
+                Err(Error::RepositoryNotInSession { .. } | Error::Repo { .. }) => Ok(None),
+                Err(error) => Err(error),
+            }
+        })
+        .await
+        .map_err(|error| match error {
+            Error::RecordNotFound { detail, .. } => IpcError::not_found(detail),
+            other => IpcError::from(other),
+        })?;
     let repo_path = admitted_worktree_for_common_directory(Path::new(&canonical_git_dir))
         .map_err(IpcError::from)?;
     let repo_path = repository_path_str(&repo_path).map_err(IpcError::from)?;
@@ -382,6 +388,39 @@ pub async fn resolve_review_tab_repository_impl(
         local_repository_id: local_repository_id.as_str().to_string(),
         repo_path: repo_path.to_string(),
     })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_review_tab_repository(
+    repo_path: String,
+    connection_id: String,
+    remote_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<(), IpcError> {
+    let identity = provider
+        .connected_account_identity_from_connection(&connection_id)
+        .await
+        .map_err(IpcError::from)?;
+    let target = repo_path.clone();
+    let discovery = run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |repository_identity| {
+            gitvane_core::repository_provider_links::repository_link_discovery(
+                Path::new(&target),
+                &repository_identity,
+            )
+        },
+    )
+    .await?;
+    link_review_tab_store(store.inner(), &identity, &connection_id, &remote_id, discovery)
+        .await
+        .map_err(|error| match error {
+            Error::RecordNotFound { detail, .. } => IpcError::not_found(detail),
+            other => IpcError::from(other),
+        })
 }
 
 #[tauri::command]

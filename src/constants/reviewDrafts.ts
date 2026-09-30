@@ -36,6 +36,8 @@ export const REVIEW_DRAFT_COPY = {
   keepEditing: 'Keep editing',
   unavailable: 'Draft persistence is not available for this review tab yet because it is not linked '
     + 'to a local repository. Comments stay in this session only and are lost when the tab is closed.',
+  pullRequestUnavailable: 'This pull request is not available in the local cache yet. '
+    + 'Comments stay in this session only and are lost when the tab is closed.',
   sessionComments: 'Comments written before linking remain in this session only. Save their text in a new draft before closing this tab.',
   persisted: 'The review verdict, summary and inline comment drafts on this tab are saved automatically '
     + 'and restored after restarting GitVane. Nothing is sent to the provider until you submit.',

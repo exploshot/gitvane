@@ -1,9 +1,10 @@
 use gitvane_core::repository_provider_links::{
-    repository_link_discovery, resolve_forward_link, resolve_review_tab_repository_impl,
-    REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_MATCHING_REMOTE,
+    link_review_tab_repository_impl, repository_link_discovery, resolve_review_tab_repository_impl,
+    REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK, REVIEW_TAB_NO_MATCHING_REMOTE,
+    REVIEW_TAB_SELECTED_REMOTE_MISMATCH,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
-use shared_types::ForwardRepositoryLinkResolution;
+use std::path::Path;
 use store::{
     open_app_sql_store, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
     ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
@@ -18,6 +19,14 @@ const REMOTE_ID: &str = "42";
 const ACCOUNT_ID: &str = "1001";
 const CREDENTIAL: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn granted_worktree(git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
+    let root = git_engine::discover_repository_root(git_dir, false)?;
+    if root == git_dir {
+        return Ok(None);
+    }
+    Ok(Some(root.to_str().expect("worktree path").to_string()))
+}
 
 async fn fixture() -> (TempDir, SqlStore, ConnectedAccountIdentity, RecordId) {
     let root = TempDir::new().expect("fixture directory");
@@ -79,6 +88,13 @@ async fn known_clone(
         })
         .await
         .expect("known repository stored");
+    store::record_authorized_repository(
+        store,
+        store::DurableGrantee::Gui,
+        canonical.to_str().expect("git dir"),
+        worktree.to_str().expect("worktree path"),
+    )
+    .expect("known repository granted");
     if record_worktree {
         store
             .upsert_worktree(WorktreeRecord {
@@ -122,10 +138,15 @@ async fn silently_links_an_open_clone_recorded_only_as_a_repository_grant() {
         1
     );
 
-    let (resolved, path) =
-        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
-            .await
-            .expect("open clone resolved");
+    let (resolved, path) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("open clone resolved");
     assert_eq!(path, git_dir_path);
     assert_eq!(store.list_repositories().await.expect("linked clones").len(), 1);
     let link = store
@@ -143,10 +164,15 @@ async fn silently_links_the_only_known_clone_with_a_matching_remote() {
     let local_id = known_clone(&store, &root, "matching", FULL_PATH, true).await;
     assert_eq!(store.list_repositories().await.expect("known clones").len(), 2);
 
-    let (resolved, _) =
-        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
-            .await
-            .expect("review repository resolved");
+    let (resolved, _) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("review repository resolved");
     assert_eq!(resolved, local_id);
     let link = store
         .find_repository_provider_link_by_provider_repository(provider_id)
@@ -163,10 +189,15 @@ async fn links_a_known_clone_without_a_stored_worktree_record() {
     assert_eq!(store.list_repositories().await.expect("known repositories").len(), 1);
     assert_eq!(store.list_worktrees(local_id.clone()).await.expect("known worktrees").len(), 0);
 
-    let (resolved, _) =
-        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
-            .await
-            .expect("known clone resolved");
+    let (resolved, _) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("known clone resolved");
     assert_eq!(resolved, local_id);
 }
 
@@ -189,10 +220,15 @@ async fn skips_a_worktree_less_known_repository_and_links_the_matching_known_clo
     let local_id = known_clone(&store, &root, "matching", FULL_PATH, true).await;
     assert_eq!(store.list_repositories().await.expect("known repositories").len(), 2);
 
-    let (resolved, _) =
-        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
-            .await
-            .expect("matching clone resolved");
+    let (resolved, _) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("matching clone resolved");
     assert_eq!(resolved, local_id);
 }
 
@@ -202,14 +238,110 @@ async fn leaves_an_unmatched_known_clone_unlinked() {
     known_clone(&store, &root, "other", OTHER_PATH, true).await;
     assert_eq!(store.list_repositories().await.expect("known clones").len(), 1);
 
-    let error = resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
-        .await
-        .expect_err("no matching remote");
+    let error = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect_err("no matching remote");
     assert!(error.to_string().contains(REVIEW_TAB_NO_MATCHING_REMOTE));
     assert!(store
         .find_repository_provider_link_by_provider_repository(provider_id)
         .await
         .expect("link lookup")
+        .is_none());
+}
+
+#[tokio::test]
+async fn revoked_gui_grant_is_not_scanned_or_linked() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let local_id = known_clone(&store, &root, "revoked", FULL_PATH, true).await;
+    let repository =
+        store.find_repository(local_id).await.expect("repository lookup").expect("repository");
+    assert!(store::remove_authorized_repository(
+        &store,
+        store::DurableGrantee::Gui,
+        repository.canonical_git_dir.as_str(),
+    )
+    .expect("grant revoked"));
+    assert_eq!(store.list_repositories().await.expect("known repositories").len(), 1);
+    assert_eq!(
+        store::load_authorized_repositories(&store, store::DurableGrantee::Gui)
+            .expect("grants loaded")
+            .grants
+            .len(),
+        0
+    );
+
+    let error = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect_err("revoked clone refused");
+    assert!(error.to_string().contains(REVIEW_TAB_NO_LOCAL_LINK));
+    assert!(store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .is_none());
+}
+
+#[tokio::test]
+async fn durable_grant_without_a_live_session_grant_is_not_scanned() {
+    let (root, store, identity, provider_id) = fixture().await;
+    known_clone(&store, &root, "outside-session", FULL_PATH, true).await;
+    assert_eq!(
+        store::load_authorized_repositories(&store, store::DurableGrantee::Gui)
+            .expect("grants loaded")
+            .grants
+            .len(),
+        1
+    );
+
+    let error =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |_| {
+            Ok(None)
+        })
+        .await
+        .expect_err("clone outside the live session refused");
+    assert!(error.to_string().contains(REVIEW_TAB_NO_LOCAL_LINK));
+    assert!(store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .is_none());
+}
+
+#[tokio::test]
+async fn manual_selection_of_a_different_repository_writes_no_link() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let local_id = known_clone(&store, &root, "other", OTHER_PATH, true).await;
+    let selected = root.path().join("other");
+    let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
+        .expect("selected identity");
+    let discovery = repository_link_discovery(&selected, &git_dir).expect("selected remotes");
+
+    let error =
+        link_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, discovery)
+            .await
+            .expect_err("mismatched selection refused");
+    assert!(error.to_string().contains(REVIEW_TAB_SELECTED_REMOTE_MISMATCH));
+    assert!(store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("provider link lookup")
+        .is_none());
+    assert!(store
+        .find_repository_provider_link_by_local_repository(local_id)
+        .await
+        .expect("local link lookup")
         .is_none());
 }
 
@@ -220,9 +352,15 @@ async fn leaves_multiple_matching_clones_for_manual_selection() {
     known_clone(&store, &root, "second", FULL_PATH, true).await;
     assert_eq!(store.list_repositories().await.expect("known clones").len(), 2);
 
-    let error = resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
-        .await
-        .expect_err("ambiguous matching remotes");
+    let error = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect_err("ambiguous matching remotes");
     assert!(error.to_string().contains(REVIEW_TAB_AMBIGUOUS_LOCAL_LINK));
     assert!(store
         .find_repository_provider_link_by_provider_repository(provider_id)
@@ -234,11 +372,17 @@ async fn leaves_multiple_matching_clones_for_manual_selection() {
     let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
         .expect("selected identity");
     let discovery = repository_link_discovery(&selected, &git_dir).expect("selected remotes");
-    let outcome = resolve_forward_link(&store, discovery).await.expect("manual resolution");
-    assert!(matches!(outcome.resolution, ForwardRepositoryLinkResolution::Resolved { .. }));
-    let (resolved, _) =
-        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
-            .await
-            .expect("manually selected clone resolved");
+    link_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, discovery)
+        .await
+        .expect("manual resolution");
+    let (resolved, _) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("manually selected clone resolved");
     assert_eq!(resolved, first_id);
 }

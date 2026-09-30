@@ -12,7 +12,7 @@ import { linearStackFixture, providerBinding, stackEdge, stackNode } from '@/tes
 import type { ProviderReviewDetail, StackNavigationView } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  resolveReviewTabRepository: vi.fn(), listStacksForRepository: vi.fn(), getStackNavigationView: vi.fn(),
+  resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), listStacksForRepository: vi.fn(), getStackNavigationView: vi.fn(),
   getProviderReview: vi.fn(), submitProviderReview: vi.fn(), applyStackRestack: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
@@ -47,6 +47,7 @@ beforeEach(() => {
   useProvidersStore().accounts = [{ connectionId: 'connection', kind: 'gitHub', deployment: 'cloud', accountId: '1',
     providerAccountId: 'account:1', login: 'user', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null }]
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { repoPath: '/repo', localRepositoryId: 'local' } })
+  commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
   commands.listStacksForRepository.mockResolvedValue({ status: 'ok', data: [stack()] })
   commands.getProviderReview.mockImplementation((_repository, number: number) => Promise.resolve({ status: 'ok', data: detail(number) }))
   commands.getStackNavigationView.mockImplementation((_path, _stack, branch: string) => Promise.resolve({ status: 'ok', data: navigation(branch) }))

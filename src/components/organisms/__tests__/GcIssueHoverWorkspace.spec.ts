@@ -28,6 +28,7 @@ beforeEach(() => {
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: { bindings: [{ repositoryPath: repoPath, connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } }))
   ipc.getIssueTrackerPreview.mockImplementation((_repo: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'notFound', connectionId, issueId } }))
+  ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: { resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [] } })
   const workspace = useWorkspaceStore()
   workspace.tabs = [{ id: 'one', kind: 'repository', repoPath: '/one', label: 'One', available: true }, { id: 'two', kind: 'repository', repoPath: '/two', label: 'Two', available: true }]
   workspace.activeTabId = 'one'
@@ -124,7 +125,7 @@ describe('workspace issue integration', () => {
     expect(useToastStore().items).toEqual([expect.objectContaining({ message: REPOSITORY_ISSUES_COPY.trackerFailed, details: REPOSITORY_ISSUES_COPY.connectionUnavailable })])
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: { kind: 'found', issue: {
       connectionId: 'work', issueId: 'NGG-2', summary: 'Issue', project: { key: 'NGG', name: 'GitVane', icon: null },
-      issueType: null, state: null, priority: null, assignees: [], dueDateMillis: null, resolvedAtMillis: null,
+      issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
     } } })
     ipc.openIssueTrackerIssue.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Issue URL was rejected' } })
     await wrapper.findAll('.issue-pill')[1]!.trigger('focus')

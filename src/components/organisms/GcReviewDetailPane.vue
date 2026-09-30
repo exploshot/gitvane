@@ -319,6 +319,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             <p class="review-detail-pane-error-title">
               {{ REVIEW_DETAIL_PANE_COPY.errorTitle }}
             </p>
+            <p>{{ error }}</p>
             <div class="review-detail-pane-error-actions">
               <GcButton
                 v-if="recovery === 'syncAndRetry'"

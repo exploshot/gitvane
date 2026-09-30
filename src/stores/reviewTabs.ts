@@ -168,21 +168,21 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!record || head === undefined) return
       record.drafts[head] = { ...this.draft(id), ...value, revision: ++this.sequence }
     },
-    async load(id: string, retryKind?: BackgroundTaskKind): Promise<void> {
+    async load(id: string, retryKind?: typeof PR_LOAD_TASK_KINDS[number]): Promise<boolean> {
       const record = this.records[id]
-      if (!record || record.submitting) return
+      if (!record || record.submitting) return false
       const generation = ++this.sequence
       record.generation = generation
       this.invalidateTasks(record, false, PR_LOAD_TASK_KINDS)
       if (!this.available(record)) {
         const providers = useProvidersStore()
         if (!providers.accountsLoading) { providers.error = null; await providers.loadAccounts() }
-        if (!this.current(id, record, generation)) return
+        if (!this.current(id, record, generation)) return false
         if (!this.available(record)) {
           const message = providers.error ?? REVIEW_TAB_COPY.unavailable
           reportCachedLoadFailure(record, message, () => this.load(id))
           record.busy = false
-          return
+          return false
         }
       }
       record.identityKey = taskIdentity(record.context)
@@ -195,17 +195,17 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       record.loadTaskId = taskId
       try {
         const result = await commands.getProviderReview(repository(record.context), record.context.number)
-        if (!this.current(id, record, generation)) return
+        if (!this.current(id, record, generation)) return false
         if (!this.available(record)) {
           const message = REVIEW_TAB_COPY.unavailable
           reportCachedLoadFailure(record, message, () => this.load(id))
           tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
-          return
+          return false
         }
         if (result.status === 'error') {
           reportCachedLoadFailure(record, result.error.message, () => this.load(id))
           tasks.fail(taskId, result.error.message, retryAlways(() => { void this.load(id) }))
-          return
+          return false
         }
         if (record.detail !== null && mergeBaseKey(record.detail) !== mergeBaseKey(result.data)) {
           record.receipt = null
@@ -248,12 +248,14 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
         record.detail.diagnostics = []
         await useReviewDraftsStore().retryPullRequestIdAfterLoad(id)
+        return true
       } catch (error) {
         if (this.current(id, record, generation)) {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
           reportCachedLoadFailure(record, message, () => this.load(id))
           tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
         }
+        return false
       }
       finally {
         if (this.current(id, record, generation)) record.busy = false
@@ -325,7 +327,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     },
     async autoPageFiles(id: string): Promise<void> {
       const record = this.records[id]
-      if (!record || record.busy || record.detail === null) return
+      if (!record || record.busy || record.detail === null || record.filesTruncated > 0 && record.filesPageError === null) return
       const generation = record.generation
       if (record.filesPagingGeneration === generation) return
       record.filesAutoPaging = true

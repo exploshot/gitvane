@@ -127,12 +127,12 @@ export const useStackReviewStore = defineStore('stackReview', {
       const targetReview = reviews.records[target]
       const loading = reviews.load(target)
       const loadGeneration = targetReview.generation
-      await loading
+      const loaded = await loading
       if (this.records[id] !== state || state.generation !== sourceGeneration
         || this.records[target] !== targetAssociation
         || this.records[target]?.generation !== targetAssociationGeneration
         || reviews.records[target] !== targetReview || targetReview.generation !== loadGeneration
-        || targetReview.busy || targetReview.submitting || targetReview.error !== null || !targetReview.detail
+        || !loaded || targetReview.busy || targetReview.submitting || targetReview.error !== null || !targetReview.detail
         || !reviews.available(targetReview)) return
       this.records[target] = { ...initial(++this.sequence), busy: false, repoPath: state.repoPath, choices: [state.stack] }
       await this.associate(target, state.stack.id)

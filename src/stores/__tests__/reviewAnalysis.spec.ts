@@ -29,7 +29,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
+import { reviewAnalysis, reviewFile, reviewSection, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
@@ -213,7 +213,7 @@ describe('review analysis store', () => {
   })
 
   it('uses the stored expansion list after false removes an override', async () => {
-    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
     mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([{ kind: 'file', fileId: 'request' }]))
     mockCommands.setReviewNodeExpanded.mockResolvedValue(ok({ nodeId: { kind: 'file', fileId: 'request' }, expanded: false }))
     const store = useReviewAnalysisStore()
@@ -643,7 +643,7 @@ describe('review analysis store', () => {
     const file = plan.files[0]
     if (file === undefined) throw new Error('review file fixture is missing')
     file.sectionTree = {
-      sections: Array.from({ length: expandedSectionCount }, (_, ordinal) => ({
+      sections: Array.from({ length: expandedSectionCount }, (_, ordinal) => reviewSection({
         id: `section-${ordinal}`, title: `Section ${ordinal}`, reviewPriority: 'primary' as const,
         changeKind: 'runtime' as const, explanation: '', changedLineRanges: [],
       })),

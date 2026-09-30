@@ -13,6 +13,7 @@ import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensi
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
+  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_TREE_INDENT_PX,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
@@ -40,6 +41,7 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageLoading?: Readonly<Record<number, boolean>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   density: ReviewDensity
   densityBusy?: boolean
@@ -65,6 +67,7 @@ const props = withDefaults(defineProps<{
   progress: null,
   manifest: null,
   pageErrors: () => ({}),
+  pageLoading: () => ({}),
   pageRecoveries: () => ({}),
 })
 
@@ -265,6 +268,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
 
 <template>
   <aside class="review-analysis-panel" :aria-label="copy.title">
+    <span v-if="busy && phase" class="sr-only" role="status">{{ REVIEW_REPOSITORY_PHASE_COPY[phase] }}</span>
     <header class="review-analysis-header">
       <div class="review-analysis-identity">
         <p class="review-analysis-kicker">{{ copy.title }}</p>
@@ -315,6 +319,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           :analysis="analysis"
           :manifest="manifest"
           :page-errors="pageErrors"
+          :page-loading="pageLoading"
           :page-recoveries="pageRecoveries"
           :selected-stack-id="selectedStackId"
           @select="emit('selectStack', $event)"

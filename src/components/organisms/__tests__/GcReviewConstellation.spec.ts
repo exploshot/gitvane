@@ -1338,7 +1338,7 @@ describe('constellation QA regressions', () => {
       },
       attrs: { 'page-loading': { 0: true } },
     })
-    expect(wrapper.get('.review-constellation-empty').exists()).toBe(true)
+    expect(wrapper.find('.review-constellation-empty').exists()).toBe(true)
     expect(wrapper.find('[data-ui="review-constellation.page-progress"]').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/Loading/i)
     expect(wrapper.find('.review-stack-counts[role="status"]').exists()).toBe(false)

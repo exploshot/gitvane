@@ -27,11 +27,12 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageLoading?: Readonly<Record<number, boolean>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   selectedStackId: string | null
   selectedFileId?: string | null
   foldedSectionIds?: readonly string[]
-}>(), { selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageRecoveries: () => ({}) })
+}>(), { selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageLoading: () => ({}), pageRecoveries: () => ({}) })
 
 const marks = useReviewMarksStore()
 
@@ -179,8 +180,8 @@ watch(() => props.selectedStackId, (id) => {
           <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.summary?.title ?? row.id }}
         </span>
         <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation" :title="row.stack.explanation">{{ row.stack.explanation }}</span>
-        <progress v-if="row.stack === null && pageLoading[row.index]" :aria-label="routeCopy.pageLoading" />
-        <span v-else-if="row.stack === null" class="review-stack-counts" role="status" :title="pageErrors[row.index] ? routeCopy.pageUnavailable : routeCopy.pageLoad">{{ pageErrors[row.index] ? routeCopy.pageUnavailable : routeCopy.pageLoad }}</span>
+        <progress v-if="row.stack === null && !row.pending && pageLoading[row.index]" :aria-label="routeCopy.pageLoading" />
+        <span v-else-if="row.stack === null" class="review-stack-counts" role="status" :title="row.pending ? copy.pendingStack(row.fileCount) : pageErrors[row.index] ? routeCopy.pageUnavailable : routeCopy.pageLoad">{{ row.pending ? copy.pendingStack(row.fileCount) : pageErrors[row.index] ? routeCopy.pageUnavailable : routeCopy.pageLoad }}</span>
         <span v-if="row.stack" class="review-stack-meta">
           <GcReviewPriorityBadge :priority="row.priority" />
           <span class="review-stack-counts" :title="copy.stackCounts(row.fileCount, row.changedLineCount)">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>

@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia, getActivePinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
+import { toRaw } from 'vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
@@ -207,6 +208,7 @@ describe('independent provider review tabs', () => {
     expect(tasks.failures[0]?.identityKey).not.toBeNull()
   })
   it('renders each tab with its retained section and selected file after remount and excludes draft text from durable state', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'No local repository' } })
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
     const first = open(), second = open(8)
     await reviews.load(first); await reviews.load(second)
@@ -756,7 +758,7 @@ describe('auto-paging the files section', () => {
 
     await reviews.load(id)
 
-    expect(reviews.records[id]?.detail).toBe(cached)
+    expect(toRaw(reviews.records[id]?.detail)).toBe(cached)
     expect(reviews.records[id]?.error).toBeNull()
     const toast = useToastStore().items.find(item => item.message === 'Could not refresh this pull request.')
     expect(toast?.action?.label).toBe(REVIEW_TAB_COPY.retry)

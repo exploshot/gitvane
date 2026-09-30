@@ -390,6 +390,96 @@ fn merge_cleanup_keeps_linked_checkout_registered_when_directory_removal_fails()
     assert_eq!(linked_repo.head().unwrap().name().unwrap(), "refs/heads/finished");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn merge_cleanup_preserves_checkout_when_a_tracked_file_is_immutable() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (_root, path, _, _) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let path_text = path.to_str().unwrap();
+    let linked = git_engine::add_worktree(
+        path_text,
+        "finished-worktree",
+        "finished-worktree",
+        "finished",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    git_engine::start_merge(
+        path_text,
+        "refs/heads/finished",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let checkout = std::path::Path::new(&linked.worktree.path);
+    let protected = checkout.join("finished.txt");
+    let protected_path = CString::new(protected.as_os_str().as_bytes()).unwrap();
+    let status = unsafe { libc::chflags(protected_path.as_ptr(), libc::UF_IMMUTABLE) };
+    assert_eq!(status, 0);
+
+    let result = git_engine::cleanup_merged_branch(
+        path_text,
+        &candidate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    let reset = unsafe { libc::chflags(protected_path.as_ptr(), 0) };
+    assert_eq!(reset, 0);
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(checkout.join("file.txt")).unwrap(), "original\n");
+    assert_eq!(std::fs::read_to_string(&protected).unwrap(), "finished\n");
+    assert!(repo.find_reference("refs/heads/finished").is_ok());
+    assert_eq!(
+        git2::Repository::open(checkout).unwrap().head().unwrap().name().unwrap(),
+        "refs/heads/finished"
+    );
+    assert!(repo.worktrees().unwrap().len() >= 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_cleanup_accepts_disabled_reference_transaction_hook() {
+    let (_root, path, _, _) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let path_text = path.to_str().unwrap();
+    let linked = git_engine::add_worktree(
+        path_text,
+        "finished-worktree",
+        "finished-worktree",
+        "finished",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    git_engine::start_merge(
+        path_text,
+        "refs/heads/finished",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let hook = repo.path().join("hooks/reference-transaction");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    let result = git_engine::cleanup_merged_branch(
+        path_text,
+        &candidate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(result.branch_deleted);
+    assert!(!std::path::Path::new(&linked.worktree.path).exists());
+    assert!(repo.find_reference("refs/heads/finished").is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_refuses_hook_before_detaching_linked_checkout() {

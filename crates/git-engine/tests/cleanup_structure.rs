@@ -148,3 +148,24 @@ fn branch_prefixes_have_one_owner_and_mode_aliases_are_removed_from_the_cited_fi
         ]
     );
 }
+
+#[test]
+fn merge_cleanup_constructs_git_command_before_staging_checkout() {
+    let source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/merge_cleanup.rs"))
+            .expect("merge cleanup source");
+    let syntax = syn::parse_file(&source).expect("parse merge cleanup source");
+    let cleanup = syntax
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == "cleanup_branch" => Some(function),
+            _ => None,
+        })
+        .expect("cleanup_branch function");
+    assert!(!cleanup.block.stmts.is_empty());
+    let body = source.split_once("pub fn cleanup_branch(").expect("cleanup_branch source").1;
+    let command = body.find("command(&repo, environment)?").expect("Git command construction");
+    let staging = body.find("stage_linked_worktree(").expect("checkout staging");
+    assert!(command < staging);
+}

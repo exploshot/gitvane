@@ -39,7 +39,12 @@ const HOOKS_DIRECTORY: &str = "hooks";
 const HOOK_ACTIVE: &str = "linked worktree cleanup cannot run with a reference-transaction hook";
 const STAGING_PREFIX: &str = "gitvane-merge-cleanup-";
 const STAGED_CHECKOUT: &str = "checkout";
+const RECOVERY_CHECKOUT: &str = "recovery";
 const READ_ONLY_CHECKOUT: &str = "linked worktree contains a read-only directory";
+const IMMUTABLE_CHECKOUT: &str = "linked worktree contains an immutable path";
+const UNSUPPORTED_CHECKOUT_ENTRY: &str = "linked worktree contains an unsupported file type";
+#[cfg(unix)]
+const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,8 +134,19 @@ fn reference_transaction_hook_exists(
         }
         None => repo.commondir().join(HOOKS_DIRECTORY),
     };
-    match std::fs::symlink_metadata(directory.join(HOOK_NAME)) {
-        Ok(_) => Ok(true),
+    match std::fs::metadata(directory.join(HOOK_NAME)) {
+        Ok(metadata) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                Ok(metadata.is_file()
+                    && metadata.permissions().mode() & EXECUTABLE_PERMISSION_BITS != 0)
+            }
+            #[cfg(not(unix))]
+            {
+                Ok(metadata.is_file())
+            }
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
     }
@@ -140,23 +156,25 @@ fn stage_linked_worktree(path: &str, branch_name: &str) -> Result<std::path::Pat
     let checkout = std::path::Path::new(path);
     let mut directories = vec![checkout.to_path_buf()];
     while let Some(directory) = directories.pop() {
-        if std::fs::metadata(&directory)
-            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
-            .permissions()
-            .readonly()
-        {
+        let metadata = std::fs::symlink_metadata(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        if metadata.permissions().readonly() {
             return Err(refused(branch_name, READ_ONLY_CHECKOUT));
+        }
+        if path_is_immutable(&metadata) {
+            return Err(refused(branch_name, IMMUTABLE_CHECKOUT));
         }
         for entry in std::fs::read_dir(&directory)
             .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
         {
             let entry = entry
                 .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-            if entry
-                .file_type()
-                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
-                .is_dir()
-            {
+            let metadata = std::fs::symlink_metadata(entry.path())
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            if path_is_immutable(&metadata) {
+                return Err(refused(branch_name, IMMUTABLE_CHECKOUT));
+            }
+            if metadata.is_dir() {
                 directories.push(entry.path());
             }
         }
@@ -177,6 +195,132 @@ fn stage_linked_worktree(path: &str, branch_name: &str) -> Result<std::path::Pat
     Ok(staged)
 }
 
+#[cfg(target_os = "macos")]
+fn path_is_immutable(metadata: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    metadata.st_flags() & (libc::UF_IMMUTABLE | libc::SF_IMMUTABLE) as u32 != 0
+}
+
+#[cfg(not(target_os = "macos"))]
+fn path_is_immutable(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
+#[derive(Clone, Copy)]
+enum SnapshotKind {
+    Directory,
+    File,
+}
+
+struct SnapshotEntry {
+    relative: std::path::PathBuf,
+    kind: SnapshotKind,
+}
+
+fn copy_checkout(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<Vec<SnapshotEntry>, Error> {
+    std::fs::create_dir(target)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    let root = source.to_path_buf();
+    let mut directories = vec![(source.to_path_buf(), target.to_path_buf())];
+    let mut permissions = Vec::new();
+    let mut entries = Vec::new();
+    while let Some((source, target)) = directories.pop() {
+        let metadata = std::fs::metadata(&source)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        permissions.push((target.clone(), metadata.permissions()));
+        for entry in std::fs::read_dir(&source)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+        {
+            let entry = entry
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            let input = entry.path();
+            let output = target.join(entry.file_name());
+            let relative = input
+                .strip_prefix(&root)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            let metadata = std::fs::symlink_metadata(&input)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            if metadata.is_dir() {
+                entries.push(SnapshotEntry {
+                    relative: relative.to_path_buf(),
+                    kind: SnapshotKind::Directory,
+                });
+                std::fs::create_dir(&output).map_err(|error| Error::Git {
+                    operation: OPERATION,
+                    detail: error.to_string(),
+                })?;
+                directories.push((input, output));
+            } else if metadata.is_file() {
+                entries.push(SnapshotEntry {
+                    relative: relative.to_path_buf(),
+                    kind: SnapshotKind::File,
+                });
+                std::fs::copy(&input, &output).map_err(|error| Error::Git {
+                    operation: OPERATION,
+                    detail: error.to_string(),
+                })?;
+            } else if metadata.file_type().is_symlink() {
+                entries.push(SnapshotEntry {
+                    relative: relative.to_path_buf(),
+                    kind: SnapshotKind::File,
+                });
+                copy_checkout_symlink(&input, &output)?;
+            } else {
+                return Err(Error::Git {
+                    operation: OPERATION,
+                    detail: UNSUPPORTED_CHECKOUT_ENTRY.to_owned(),
+                });
+            }
+        }
+    }
+    for (directory, permissions) in permissions.into_iter().rev() {
+        std::fs::set_permissions(directory, permissions)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    }
+    Ok(entries)
+}
+
+fn remove_snapshot_checkout(
+    root: &std::path::Path,
+    entries: &[SnapshotEntry],
+) -> Result<(), Error> {
+    for entry in entries.iter().rev() {
+        let path = root.join(&entry.relative);
+        let result = match entry.kind {
+            SnapshotKind::Directory => std::fs::remove_dir(path),
+            SnapshotKind::File => std::fs::remove_file(path),
+        };
+        result.map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    }
+    std::fs::remove_dir(root)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+}
+
+#[cfg(unix)]
+fn copy_checkout_symlink(source: &std::path::Path, target: &std::path::Path) -> Result<(), Error> {
+    use std::os::unix::fs::symlink;
+    let destination = std::fs::read_link(source)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    symlink(destination, target)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+}
+
+#[cfg(windows)]
+fn copy_checkout_symlink(source: &std::path::Path, target: &std::path::Path) -> Result<(), Error> {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    let destination = std::fs::read_link(source)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    let result = if source.is_dir() {
+        symlink_dir(destination, target)
+    } else {
+        symlink_file(destination, target)
+    };
+    result.map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+}
+
 fn restore_staged_worktree(
     linked: &Repository,
     path: &str,
@@ -193,27 +337,69 @@ fn restore_staged_worktree(
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
-fn remove_staged_worktree(
+fn recovery_checkout(
+    staged: &std::path::Path,
+) -> Result<(std::path::PathBuf, Vec<SnapshotEntry>), Error> {
+    let parent = staged
+        .parent()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| Error::Git { operation: OPERATION, detail: OPERATION_ACTIVE.to_owned() })?;
+    let directory = tempfile::Builder::new()
+        .prefix(STAGING_PREFIX)
+        .tempdir_in(parent)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+        .keep();
+    let recovery = directory.join(RECOVERY_CHECKOUT);
+    match copy_checkout(staged, &recovery) {
+        Ok(entries) => Ok((recovery, entries)),
+        Err(error) => {
+            std::fs::remove_dir_all(&directory).map_err(|cleanup_error| Error::Git {
+                operation: OPERATION,
+                detail: format!("{error}; recovery cleanup failed: {cleanup_error}"),
+            })?;
+            Err(error)
+        }
+    }
+}
+
+fn restore_recovery_checkout(
+    linked: &Repository,
+    path: &str,
+    recovery: &std::path::Path,
+    branch_ref: &str,
+) -> Result<(), Error> {
+    std::fs::rename(recovery, path)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    linked.set_head(branch_ref).map_err(|error| git_err(OPERATION, error))?;
+    let directory = recovery
+        .parent()
+        .ok_or_else(|| Error::Git { operation: OPERATION, detail: OPERATION_ACTIVE.to_owned() })?;
+    std::fs::remove_dir(directory)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+}
+
+fn finish_staged_worktree(
     registration: &git2::Worktree,
     path: &str,
-    staged: &std::path::Path,
+    recovery: &std::path::Path,
+    entries: &[SnapshotEntry],
     branch_name: &str,
 ) -> Result<(), Error> {
     registration.prune(None).map_err(|error| {
         partial_failure(
             path,
             branch_name,
-            format!("{error}; checkout retained at {}", staged.display()),
+            format!("{error}; checkout retained at {}", recovery.display()),
         )
     })?;
-    std::fs::remove_dir_all(staged).map_err(|error| {
+    remove_snapshot_checkout(recovery, entries).map_err(|error| {
         partial_failure(
             path,
             branch_name,
-            format!("{error}; checkout retained at {}", staged.display()),
+            format!("{error}; recovery checkout retained at {}", recovery.display()),
         )
     })?;
-    let staging = staged
+    let staging = recovery
         .parent()
         .ok_or_else(|| partial_failure(path, branch_name, OPERATION_ACTIVE.to_owned()))?;
     std::fs::remove_dir(staging).map_err(|error| {
@@ -469,6 +655,7 @@ pub fn cleanup_branch(
         }
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
+    let mut delete = command(&repo, environment)?;
     let staged = if let Some((path, false)) = &bound {
         if reference_transaction_hook_exists(&repo, environment)? {
             return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
@@ -504,11 +691,63 @@ pub fn cleanup_branch(
             )?;
             return Err(error);
         }
-        Some((linked, registration, staging))
+        let (recovery, entries) = match recovery_checkout(&staging) {
+            Ok(recovery) => recovery,
+            Err(error) => {
+                restore_staged_worktree(&linked, path, &staging, &branch_ref).map_err(
+                    |restore_error| {
+                        partial_failure(
+                            path,
+                            &candidate.branch_name,
+                            format!("{error}; checkout restoration failed: {restore_error}"),
+                        )
+                    },
+                )?;
+                return Err(error);
+            }
+        };
+        let removal = (|| -> Result<(), Error> {
+            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
+                return Err(refuse_worktree_cleanup_blocker(path, blocker));
+            }
+            match std::fs::symlink_metadata(path) {
+                Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
+                }
+            }
+            remove_snapshot_checkout(&staging, &entries)?;
+            let directory = staging.parent().ok_or_else(|| Error::Git {
+                operation: OPERATION,
+                detail: OPERATION_ACTIVE.to_owned(),
+            })?;
+            std::fs::remove_dir(directory)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+        })();
+        if let Err(error) = removal {
+            restore_recovery_checkout(&linked, path, &recovery, &branch_ref).map_err(
+                |restore_error| {
+                    partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{error}; checkout restoration failed: {restore_error}"),
+                    )
+                },
+            )?;
+            return Err(partial_failure(
+                path,
+                &candidate.branch_name,
+                format!(
+                    "{error}; checkout restored; staged files may remain at {}",
+                    staging.display()
+                ),
+            ));
+        }
+        Some((linked, registration, recovery, entries))
     } else {
         None
     };
-    let mut delete = command(&repo, environment)?;
     let deletion = delete
         .arg(UPDATE_REF)
         .arg(NO_DEREF)
@@ -538,8 +777,8 @@ pub fn cleanup_branch(
             }
         });
     if let Err(error) = deletion {
-        if let (Some((path, false)), Some((linked, _, staging))) = (&bound, &staged) {
-            restore_staged_worktree(linked, path, staging, &branch_ref).map_err(
+        if let (Some((path, false)), Some((linked, _, recovery, _))) = (&bound, &staged) {
+            restore_recovery_checkout(linked, path, recovery, &branch_ref).map_err(
                 |restore_error| {
                     partial_failure(
                         path,
@@ -556,7 +795,7 @@ pub fn cleanup_branch(
             prune_missing_worktree(&repo, path, &candidate.branch_name).map_err(|error| {
                 partial_failure(path, &candidate.branch_name, error.to_string())
             })?;
-        } else if let Some((_, registration, staging)) = &staged {
+        } else if let Some((_, registration, recovery, entries)) = &staged {
             let appeared = match std::fs::symlink_metadata(path) {
                 Ok(_) => true,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -564,7 +803,7 @@ pub fn cleanup_branch(
                     return Err(partial_failure(
                         path,
                         &candidate.branch_name,
-                        format!("{error}; checkout retained at {}", staging.display()),
+                        format!("{error}; checkout retained at {}", recovery.display()),
                     ));
                 }
             };
@@ -574,11 +813,11 @@ pub fn cleanup_branch(
                     &candidate.branch_name,
                     format!(
                         "new files appeared at the original path; checkout retained at {}",
-                        staging.display()
+                        recovery.display()
                     ),
                 ));
             }
-            remove_staged_worktree(registration, path, staging, &candidate.branch_name)?;
+            finish_staged_worktree(registration, path, recovery, entries, &candidate.branch_name)?;
         }
     }
     Ok(MergeCleanup {

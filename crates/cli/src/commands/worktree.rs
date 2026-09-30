@@ -226,10 +226,8 @@ async fn remove(
     }
 
     let branch_name = branch_name_at(target, &worktree_path).await?;
-    let request = WorktreeRemoveWithBranchRequest {
-        worktree_path,
-        branch_name: branch_name.clone(),
-    };
+    let request =
+        WorktreeRemoveWithBranchRequest { worktree_path, branch_name: branch_name.clone() };
     let result = target
         .mutate(MutationOperation::RemoveWorktreeWithBranch { request, force })
         .await

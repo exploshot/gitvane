@@ -16,6 +16,28 @@ use workspace_runtime::repository_scope::{
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
+#[test]
+fn merge_cleanup_verifies_recovery_contents_after_rename_before_deletion() {
+    let source = include_str!("../../git-engine/src/merge_cleanup.rs");
+    let body = source.split_once("pub fn cleanup_branch(").unwrap().1;
+    let rename = body.find("std::fs::rename(&staging, &recovery)").unwrap();
+    let verify = body.find("verify_snapshot_checkout(&recovery, &backup").unwrap();
+    let delete = body.find("remove_snapshot_checkout(&recovery, &entries)").unwrap();
+    assert!(source.contains("files_equal(&path, &snapshot_path)?"));
+    assert!(rename < verify && verify < delete);
+}
+
+#[test]
+fn merge_cleanup_removes_recovery_before_branch_and_registration() {
+    let source = include_str!("../../git-engine/src/merge_cleanup.rs");
+    let body = source.split_once("pub fn cleanup_branch(").unwrap().1;
+    let checkout = body.find("remove_snapshot_checkout(&recovery, &entries)").unwrap();
+    let branch = body.find(".arg(UPDATE_REF)").unwrap();
+    let registration = body.find("registration.prune(None)").unwrap();
+    assert!(checkout < branch && branch < registration);
+    assert!(body.contains("restore_recovery_checkout(&linked, path, &backup"));
+}
+
 fn branch_with_new_commit(repo: &git2::Repository, branch_name: &str) {
     let base = repo.head().unwrap().peel_to_commit().unwrap();
     repo.branch(branch_name, &base, false).unwrap();

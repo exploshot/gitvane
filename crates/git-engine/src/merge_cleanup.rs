@@ -40,6 +40,8 @@ const HOOK_ACTIVE: &str = "linked worktree cleanup cannot run with a reference-t
 const STAGING_PREFIX: &str = "gitvane-merge-cleanup-";
 const STAGED_CHECKOUT: &str = "checkout";
 const RECOVERY_CHECKOUT: &str = "recovery";
+const SNAPSHOT_CHANGED: &str = "linked worktree changed after its clean snapshot";
+const COMPARE_BUFFER_BYTES: usize = 8192;
 const READ_ONLY_CHECKOUT: &str = "linked worktree contains a read-only directory";
 const IMMUTABLE_CHECKOUT: &str = "linked worktree contains an immutable path";
 const UNSUPPORTED_CHECKOUT_ENTRY: &str = "linked worktree contains an unsupported file type";
@@ -210,6 +212,7 @@ fn path_is_immutable(_metadata: &std::fs::Metadata) -> bool {
 enum SnapshotKind {
     Directory,
     File,
+    Symlink,
 }
 
 struct SnapshotEntry {
@@ -265,7 +268,7 @@ fn copy_checkout(
             } else if metadata.file_type().is_symlink() {
                 entries.push(SnapshotEntry {
                     relative: relative.to_path_buf(),
-                    kind: SnapshotKind::File,
+                    kind: SnapshotKind::Symlink,
                 });
                 copy_checkout_symlink(&input, &output)?;
             } else {
@@ -291,12 +294,95 @@ fn remove_snapshot_checkout(
         let path = root.join(&entry.relative);
         let result = match entry.kind {
             SnapshotKind::Directory => std::fs::remove_dir(path),
-            SnapshotKind::File => std::fs::remove_file(path),
+            SnapshotKind::File | SnapshotKind::Symlink => std::fs::remove_file(path),
         };
         result.map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     }
     std::fs::remove_dir(root)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+}
+
+fn files_equal(left: &std::path::Path, right: &std::path::Path) -> Result<bool, Error> {
+    use std::io::Read;
+    let mut left = std::fs::File::open(left)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    let mut right = std::fs::File::open(right)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    let mut left_bytes = [0; COMPARE_BUFFER_BYTES];
+    let mut right_bytes = [0; COMPARE_BUFFER_BYTES];
+    loop {
+        let left_count = left
+            .read(&mut left_bytes)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        let right_count = right
+            .read(&mut right_bytes)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        if left_count != right_count || left_bytes[..left_count] != right_bytes[..right_count] {
+            return Ok(false);
+        }
+        if left_count == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+fn verify_snapshot_checkout(
+    recovery: &std::path::Path,
+    snapshot: &std::path::Path,
+    entries: &[SnapshotEntry],
+    branch_name: &str,
+) -> Result<(), Error> {
+    let expected: std::collections::BTreeMap<_, _> =
+        entries.iter().map(|entry| (entry.relative.as_path(), entry.kind)).collect();
+    if expected.len() != entries.len() {
+        return Err(refused(branch_name, SNAPSHOT_CHANGED));
+    }
+    let mut directories = vec![recovery.to_path_buf()];
+    let mut actual = std::collections::BTreeSet::new();
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+        {
+            let entry = entry
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(recovery)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+                .to_path_buf();
+            let recorded = expected
+                .get(relative.as_path())
+                .ok_or_else(|| refused(branch_name, SNAPSHOT_CHANGED))?;
+            let metadata = std::fs::symlink_metadata(&path)
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            let snapshot_path = snapshot.join(&relative);
+            let equal = match *recorded {
+                SnapshotKind::Directory if metadata.is_dir() => {
+                    directories.push(path);
+                    true
+                }
+                SnapshotKind::File if metadata.is_file() => files_equal(&path, &snapshot_path)?,
+                SnapshotKind::Symlink if metadata.file_type().is_symlink() => {
+                    std::fs::read_link(&path).map_err(|error| Error::Git {
+                        operation: OPERATION,
+                        detail: error.to_string(),
+                    })? == std::fs::read_link(&snapshot_path).map_err(|error| Error::Git {
+                        operation: OPERATION,
+                        detail: error.to_string(),
+                    })?
+                }
+                _ => false,
+            };
+            if !equal {
+                return Err(refused(branch_name, SNAPSHOT_CHANGED));
+            }
+            actual.insert(relative);
+        }
+    }
+    if actual.len() != expected.len() {
+        return Err(refused(branch_name, SNAPSHOT_CHANGED));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -362,6 +448,14 @@ fn recovery_checkout(
     }
 }
 
+fn remove_backup_checkout(backup: &std::path::Path) -> Result<(), Error> {
+    let directory = backup
+        .parent()
+        .ok_or_else(|| Error::Git { operation: OPERATION, detail: OPERATION_ACTIVE.to_owned() })?;
+    std::fs::remove_dir_all(directory)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+}
+
 fn restore_recovery_checkout(
     linked: &Repository,
     path: &str,
@@ -376,39 +470,6 @@ fn restore_recovery_checkout(
         .ok_or_else(|| Error::Git { operation: OPERATION, detail: OPERATION_ACTIVE.to_owned() })?;
     std::fs::remove_dir(directory)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
-}
-
-fn finish_staged_worktree(
-    registration: &git2::Worktree,
-    path: &str,
-    recovery: &std::path::Path,
-    entries: &[SnapshotEntry],
-    branch_name: &str,
-) -> Result<(), Error> {
-    registration.prune(None).map_err(|error| {
-        partial_failure(
-            path,
-            branch_name,
-            format!("{error}; checkout retained at {}", recovery.display()),
-        )
-    })?;
-    remove_snapshot_checkout(recovery, entries).map_err(|error| {
-        partial_failure(
-            path,
-            branch_name,
-            format!("{error}; recovery checkout retained at {}", recovery.display()),
-        )
-    })?;
-    let staging = recovery
-        .parent()
-        .ok_or_else(|| partial_failure(path, branch_name, OPERATION_ACTIVE.to_owned()))?;
-    std::fs::remove_dir(staging).map_err(|error| {
-        partial_failure(
-            path,
-            branch_name,
-            format!("{error}; staging directory retained at {}", staging.display()),
-        )
-    })
 }
 
 fn prune_missing_worktree(repo: &Repository, path: &str, branch_name: &str) -> Result<(), Error> {
@@ -691,7 +752,7 @@ pub fn cleanup_branch(
             )?;
             return Err(error);
         }
-        let (recovery, entries) = match recovery_checkout(&staging) {
+        let (backup, entries) = match recovery_checkout(&staging) {
             Ok(recovery) => recovery,
             Err(error) => {
                 restore_staged_worktree(&linked, path, &staging, &branch_ref).map_err(
@@ -706,7 +767,31 @@ pub fn cleanup_branch(
                 return Err(error);
             }
         };
+        let recovery = staging
+            .parent()
+            .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?
+            .join(RECOVERY_CHECKOUT);
+        if let Err(error) = std::fs::rename(&staging, &recovery) {
+            restore_staged_worktree(&linked, path, &staging, &branch_ref).map_err(
+                |restore_error| {
+                    partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{error}; checkout restoration failed: {restore_error}"),
+                    )
+                },
+            )?;
+            remove_backup_checkout(&backup).map_err(|cleanup_error| {
+                partial_failure(
+                    path,
+                    &candidate.branch_name,
+                    format!("{error}; backup cleanup failed: {cleanup_error}"),
+                )
+            })?;
+            return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
+        }
         let removal = (|| -> Result<(), Error> {
+            linked.set_workdir(&recovery, false).map_err(|error| git_err(OPERATION, error))?;
             if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
                 return Err(refuse_worktree_cleanup_blocker(path, blocker));
             }
@@ -717,8 +802,31 @@ pub fn cleanup_branch(
                     return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
                 }
             }
-            remove_snapshot_checkout(&staging, &entries)?;
-            let directory = staging.parent().ok_or_else(|| Error::Git {
+            verify_snapshot_checkout(&recovery, &backup, &entries, &candidate.branch_name)?;
+            Ok(())
+        })();
+        if let Err(error) = removal {
+            restore_recovery_checkout(&linked, path, &recovery, &branch_ref).map_err(
+                |restore_error| {
+                    partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{error}; checkout restoration failed: {restore_error}"),
+                    )
+                },
+            )?;
+            remove_backup_checkout(&backup).map_err(|cleanup_error| {
+                partial_failure(
+                    path,
+                    &candidate.branch_name,
+                    format!("{error}; backup cleanup failed: {cleanup_error}"),
+                )
+            })?;
+            return Err(error);
+        }
+        let removal = (|| -> Result<(), Error> {
+            remove_snapshot_checkout(&recovery, &entries)?;
+            let directory = recovery.parent().ok_or_else(|| Error::Git {
                 operation: OPERATION,
                 detail: OPERATION_ACTIVE.to_owned(),
             })?;
@@ -726,7 +834,7 @@ pub fn cleanup_branch(
                 .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
         })();
         if let Err(error) = removal {
-            restore_recovery_checkout(&linked, path, &recovery, &branch_ref).map_err(
+            restore_recovery_checkout(&linked, path, &backup, &branch_ref).map_err(
                 |restore_error| {
                     partial_failure(
                         path,
@@ -739,12 +847,12 @@ pub fn cleanup_branch(
                 path,
                 &candidate.branch_name,
                 format!(
-                    "{error}; checkout restored; staged files may remain at {}",
-                    staging.display()
+                    "{error}; checkout restored; partial recovery may remain at {}",
+                    recovery.display()
                 ),
             ));
         }
-        Some((linked, registration, recovery, entries))
+        Some((linked, registration, backup))
     } else {
         None
     };
@@ -777,8 +885,8 @@ pub fn cleanup_branch(
             }
         });
     if let Err(error) = deletion {
-        if let (Some((path, false)), Some((linked, _, recovery, _))) = (&bound, &staged) {
-            restore_recovery_checkout(linked, path, recovery, &branch_ref).map_err(
+        if let (Some((path, false)), Some((linked, _, backup))) = (&bound, &staged) {
+            restore_recovery_checkout(linked, path, backup, &branch_ref).map_err(
                 |restore_error| {
                     partial_failure(
                         path,
@@ -795,7 +903,7 @@ pub fn cleanup_branch(
             prune_missing_worktree(&repo, path, &candidate.branch_name).map_err(|error| {
                 partial_failure(path, &candidate.branch_name, error.to_string())
             })?;
-        } else if let Some((_, registration, recovery, entries)) = &staged {
+        } else if let Some((_, registration, backup)) = &staged {
             let appeared = match std::fs::symlink_metadata(path) {
                 Ok(_) => true,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -803,7 +911,7 @@ pub fn cleanup_branch(
                     return Err(partial_failure(
                         path,
                         &candidate.branch_name,
-                        format!("{error}; checkout retained at {}", recovery.display()),
+                        format!("{error}; checkout retained at {}", backup.display()),
                     ));
                 }
             };
@@ -813,11 +921,20 @@ pub fn cleanup_branch(
                     &candidate.branch_name,
                     format!(
                         "new files appeared at the original path; checkout retained at {}",
-                        recovery.display()
+                        backup.display()
                     ),
                 ));
             }
-            finish_staged_worktree(registration, path, recovery, entries, &candidate.branch_name)?;
+            registration.prune(None).map_err(|error| {
+                partial_failure(path, &candidate.branch_name, error.to_string())
+            })?;
+            remove_backup_checkout(backup).map_err(|error| {
+                partial_failure(
+                    path,
+                    &candidate.branch_name,
+                    format!("{error}; backup retained at {}", backup.display()),
+                )
+            })?;
         }
     }
     Ok(MergeCleanup {

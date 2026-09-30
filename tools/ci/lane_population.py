@@ -25,7 +25,7 @@ CONSOLIDATED_TESTS = {
     'ngg': ('ngg_integration', 393),
     'providers': ('providers_integration', 611),
     'shared-types': ('shared_types_integration', 287),
-    'workspace-runtime': ('workspace_runtime_integration', 295),
+    'workspace-runtime': ('workspace_runtime_integration', 297),
     'gitvane-cli': ('gitvane_cli_integration', 545),
 }
 RESTORED_COMMIT_ROW_TESTS = (
@@ -44,25 +44,21 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 308)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 310)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': '2c30ae10d4b4a9d764db920ff785f2c24fffae89b37858c715676c1011bbef0b',
+    'git-engine': 'fbd410582a422be5c88e59964458a5ca1bafa02307993d86294b435081fdd82b',
     'gitvane-core': 'b6f139b04f9f44e09b10ba01423bbe810c9934217b8be047e7ac47de9e0cfb80',
     'store': '910c2331e48a3216e2fa32157f4c5b4b81214dd1a23fea74f82866103e8c7a0d',
     'ngg': 'af4582ebf29c8617dbbea553f82cc6ca7e0cafdb8f889cdb7541a1bf6bf6e139',
     'providers': '3842fde2000f2ed1e03d061cc02632ad56504dd65679889353089b6c78d7417c',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',
-    'workspace-runtime': '8591965f5130cea179140250434f4710188bf18c4ab749b40e167eff630c8c58',
-    'workspace-runtime+lease-test-support': '67c58fa6ea658bf9a68d8e4a302e2fe97f991369d8348caf7a919a4ab651b46c',
+    'workspace-runtime': 'c004ed0880fe2e02327234dfda2ad66628da6f07a7a20e4abd8460eeaff166bb',
+    'workspace-runtime+lease-test-support': '57b4de3fd811b5b7c3e94a6efd0d52c478d466b3b37a6a202ecb7e9ceece7e0a',
     'gitvane-cli': '0d76de8fc95c5072d74ec8b4447e950016eabac73510c55c37dcd3efbfad54b2',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1899),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 603),
-}
-ADDED_TEST_NAMES = {
-    'git-engine': ('cleanup_structure::merge_cleanup_constructs_git_command_before_staging_checkout',),
-    'workspace-runtime': ('mutations::merge_cleanup_accepts_disabled_reference_transaction_hook',),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -70,7 +66,6 @@ REQUIRED_TEST_NAMES = {
         'branches_batch::independent_pairs_stop_at_their_own_shared_history',
         'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
     ),
-    'workspace-runtime': ADDED_TEST_NAMES['workspace-runtime'],
 }
 
 
@@ -210,14 +205,7 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
-        additions = set(ADDED_TEST_NAMES.get(package, ()))
-        if not additions.issubset(names):
-            raise ValueError(f'{package}: approved additions absent: {sorted(additions - set(names))}')
-        baseline_names = (
-            name for name in names
-            if name not in additions
-            and (package != 'git-engine' or not name.startswith('commit_row_actions::'))
-        )
+        baseline_names = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
         if actual_digest != expected_digest:

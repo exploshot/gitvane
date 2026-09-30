@@ -4,6 +4,8 @@ use common::{
     assert_failure, assert_success, close_and_wait, close_broken_and_wait, json_in, spawn_take,
 };
 use serde_json::Value;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -96,6 +98,66 @@ fn break_an_unknown_lease_id_is_refused_as_not_found() {
     let (exit, reply) = json_in(&fixture.path, ["lease", "break", "not-a-real-lease-id"]);
     assert_eq!(exit, 3, "{reply}");
     assert_failure(&reply, "agent_lease_not_found", "not_found");
+}
+
+#[cfg(unix)]
+#[test]
+fn take_broken_stdout_pipe_exits_quietly_in_text_and_json_modes() {
+    let modes: [&[&str]; 2] = [&[], &["--json"]];
+    assert_eq!(modes.len(), 2);
+
+    for mode in modes {
+        let fixture = common::repository();
+        let (reader, writer) = UnixStream::pair().unwrap();
+        drop(reader);
+        let child = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.path)
+            .args(mode)
+            .args(["lease", "take", "--owner", "marc", "--task", "ngg-975"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+
+        assert_eq!(output.status.code(), Some(141));
+        assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn take_broken_stdout_pipe_releases_lease_in_text_and_json_modes() {
+    let modes: [&[&str]; 2] = [&[], &["--json"]];
+    assert_eq!(modes.len(), 2);
+
+    for mode in modes {
+        let fixture = common::repository();
+        let (reader, writer) = UnixStream::pair().unwrap();
+        drop(reader);
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(&fixture.path)
+            .args(mode)
+            .args(["lease", "take", "--owner", "marc", "--task", "ngg-975"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(writer))
+            .output()
+            .unwrap();
+
+        assert_eq!(output.status.code(), Some(141));
+        assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+
+        let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+        assert_eq!(list_exit, 0, "{listed}");
+        assert_success(&listed, "lease.list", "leases");
+        let leases = listed["result"]["data"].as_array().unwrap();
+        assert!(!leases.is_empty(), "expected a released lease record");
+        assert_eq!(leases.len(), 1);
+        assert_eq!(leases[0]["state"], "released");
+    }
 }
 
 #[test]

@@ -7,6 +7,32 @@ use gitvane_cli::{Cli, Command, GlobalArgs};
 use std::ffi::OsString;
 
 #[test]
+fn non_pipe_stdout_and_closed_stderr_write_errors_remain_typed() {
+    struct FailingWriter(std::io::ErrorKind);
+
+    impl std::io::Write for FailingWriter {
+        fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let stdout = gitvane_cli::output::write_output(
+        FailingWriter(std::io::ErrorKind::PermissionDenied),
+        "payload",
+    )
+    .unwrap_err();
+    let stderr =
+        gitvane_cli::output::write_error(FailingWriter(std::io::ErrorKind::BrokenPipe), "payload")
+            .unwrap_err();
+    assert!(matches!(stdout, shared_errors::Error::Repo { operation: "cli_output_write", .. }));
+    assert!(matches!(stderr, shared_errors::Error::Repo { operation: "cli_output_write", .. }));
+}
+
+#[test]
 fn global_options_parse_before_or_after_the_subcommand() {
     let expected = Cli {
         global: GlobalArgs {

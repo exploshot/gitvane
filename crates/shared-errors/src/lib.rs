@@ -173,6 +173,9 @@ pub enum Error {
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 
+    #[error("CLI stdout pipe is closed")]
+    CliOutputClosed,
+
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 

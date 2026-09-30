@@ -9,6 +9,8 @@ use gitvane_cli::{
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 struct Server {
@@ -65,6 +67,42 @@ fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<S
         }
         path.pop();
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_broken_stdout_pipe_exits_quietly() {
+    let (reader, writer) = UnixStream::pair().unwrap();
+    drop(reader);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::from(writer))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n").unwrap();
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(141));
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_stdin_read_error_is_typed() {
+    let fixture = common::repository();
+    let directory = std::fs::File::open(&fixture.path).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("mcp")
+        .stdin(Stdio::from(directory))
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cli_mcp_io"));
 }
 
 fn schema_accepts(schema: &Value, input: &Value) -> bool {

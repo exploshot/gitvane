@@ -1859,6 +1859,8 @@ fn settled_tip(
             StackStepState::Pending if live == new_tip => return Ok(Some(new_tip)),
             StackStepState::Pending => continue,
             StackStepState::Failed
+            | StackStepState::NotApplied
+            | StackStepState::Diverged
             | StackStepState::RolledBack
             | StackStepState::Dispatching
             | StackStepState::Uncertain => return Ok(None),
@@ -1893,6 +1895,8 @@ fn require_backups(
             }
             StackStepState::Skipped
             | StackStepState::Failed
+            | StackStepState::NotApplied
+            | StackStepState::Diverged
             | StackStepState::RolledBack
             | StackStepState::Dispatching
             | StackStepState::Uncertain => false,

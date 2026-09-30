@@ -212,6 +212,7 @@ async abortStackRestack(repoPath: string, operationId: string, job: JobId) : Pro
 async restoreStackBackup(repoPath: string, operationId: string, job: JobId) : Promise<Result<StackBackupRestore, IpcError>> {
 async refreshStackRestoreCheckouts(repoPath: string, operationId: string, job: JobId) : Promise<Result<StackCheckoutRefresh, IpcError>> {
 async getStackOperation(repoPath: string, operationId: string) : Promise<Result<StackOperation, IpcError>> {
+async recoverUncertainStackSubmission(repoPath: string, operationId: string) : Promise<Result<StackOperation, IpcError>> {
 async listIncompleteStackOperations(repoPath: string) : Promise<Result<StackOperation[], IpcError>> {
 async listRecoverableStackOperations(repoPath: string) : Promise<Result<StackOperation[], IpcError>> {
 async listStackRestorePoints(repoPath: string) : Promise<Result<StackRestorePoint[], IpcError>> {

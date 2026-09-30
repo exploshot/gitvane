@@ -341,6 +341,81 @@ impl StackOperationRepository {
         Ok(())
     }
 
+    pub(crate) fn resolve_uncertain_submission_step(
+        conn: &mut SqliteConnection,
+        operation_id: &RecordId,
+        repository_identity: &str,
+        ordinal: i32,
+        state: crate::sql::types::StoredStackStepState,
+        updated_at: i64,
+    ) -> Result<StackOperationRecord> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+        use crate::sql::schema::stack_operation_step::dsl as step_dsl;
+
+        validate_step_timestamp(updated_at)?;
+        if !matches!(
+            state,
+            crate::sql::types::StoredStackStepState::Applied
+                | crate::sql::types::StoredStackStepState::NotApplied
+                | crate::sql::types::StoredStackStepState::Diverged
+        ) {
+            return Err(Error::Validation { reason: DISALLOWED_TRANSITION.to_string() });
+        }
+        let current = Self::find_scoped(conn, operation_id, repository_identity)?
+            .ok_or_else(|| Error::Validation { reason: OPERATION_NOT_FOUND.to_string() })?;
+        if current.kind != crate::sql::types::StoredStackOperationKind::Submit
+            || current.state.tag() != StoredStackOperationStateTag::Failed
+        {
+            return Err(Error::Validation { reason: OPERATION_ALREADY_TERMINAL.to_string() });
+        }
+        let step = current
+            .steps
+            .iter()
+            .find(|step| step.ordinal == ordinal)
+            .ok_or_else(|| Error::Validation { reason: STEP_NOT_FOUND.to_string() })?;
+        if !matches!(
+            &step.action,
+            crate::sql::stack_records::StoredStackStepAction::LeasePush { .. }
+        ) {
+            return Err(Error::Validation { reason: DISALLOWED_TRANSITION.to_string() });
+        }
+        if step.state == state {
+            return Ok(current);
+        }
+        if step.state != crate::sql::types::StoredStackStepState::Uncertain {
+            return Err(Error::Validation { reason: DISALLOWED_TRANSITION.to_string() });
+        }
+        let changed = diesel::update(
+            step_dsl::stack_operation_step
+                .filter(step_dsl::operation_id.eq(operation_id))
+                .filter(step_dsl::ordinal.eq(ordinal))
+                .filter(step_dsl::state.eq(crate::sql::types::StoredStackStepState::Uncertain)),
+        )
+        .set(step_dsl::state.eq(state))
+        .execute(conn)
+        .map_err(|error| {
+            map_backend_error(STEP_STATE_OPERATION, STACK_OPERATION_STEP_TABLE, error)
+        })?;
+        if changed != 1 {
+            return Err(Error::Validation { reason: DISALLOWED_TRANSITION.to_string() });
+        }
+        diesel::update(operation_dsl::stack_operation.find(operation_id))
+            .set((
+                operation_dsl::updated_at.eq(updated_at),
+                operation_dsl::failure_detail.eq(format!(
+                    "{}{}",
+                    crate::sql::stack_operation::STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX,
+                    state.as_str()
+                )),
+            ))
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(STEP_STATE_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        Self::find_scoped(conn, operation_id, repository_identity)?
+            .ok_or_else(|| Error::Validation { reason: OPERATION_NOT_FOUND.to_string() })
+    }
+
     pub(crate) fn append_steps(
         conn: &mut SqliteConnection,
         operation_id: &RecordId,

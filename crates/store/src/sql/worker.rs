@@ -1817,6 +1817,27 @@ impl SqlStore {
         .await
     }
 
+    pub async fn resolve_uncertain_submission_step(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+        ordinal: i32,
+        state: StoredStackStepState,
+        updated_at_unix_ms: i64,
+    ) -> Result<StackOperationRecord> {
+        self.call(move |connection| {
+            stack_operation::resolve_uncertain_submission_step(
+                connection,
+                &operation_id,
+                &repository_identity,
+                ordinal,
+                state,
+                updated_at_unix_ms,
+            )
+        })
+        .await
+    }
+
     pub async fn append_stack_operation_steps(
         &self,
         operation_id: RecordId,

@@ -16,6 +16,8 @@ use crate::sql::types::{RecordId, StoredStackOperationKind, StoredStackStepState
 pub const BEGIN_STACK_OPERATION: &str = "begin_stack_operation";
 pub const TRANSITION_STACK_OPERATION: &str = "transition_stack_operation_state";
 pub const SET_STACK_OPERATION_STEP_STATE: &str = "set_stack_operation_step_state";
+pub const RESOLVE_UNCERTAIN_SUBMISSION_STEP: &str = "resolve_uncertain_submission_step";
+pub const STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX: &str = "stack submission recovery observed ";
 pub const APPEND_STACK_OPERATION_STEPS: &str = "append_stack_operation_steps";
 pub const PRUNE_STACK_OPERATION_RETENTION: &str = "prune_stack_operation_retention";
 pub const COMPLETE_STACK_RESTACK: &str = "complete_stack_restack";
@@ -168,6 +170,31 @@ pub fn set_stack_operation_step_state(
             )?;
             Ok(())
         }),
+    )
+}
+
+pub fn resolve_uncertain_submission_step(
+    connection: &mut SqliteConnection,
+    operation_id: &RecordId,
+    repository_identity: &str,
+    ordinal: i32,
+    state: StoredStackStepState,
+    updated_at_unix_ms: i64,
+) -> Result<StackOperationRecord> {
+    crate::sql::error::transaction(
+        connection,
+        RESOLVE_UNCERTAIN_SUBMISSION_STEP,
+        STACK_OPERATION_STEP_TABLE,
+        |conn| {
+            StackOperationRepository::resolve_uncertain_submission_step(
+                conn,
+                operation_id,
+                repository_identity,
+                ordinal,
+                state,
+                updated_at_unix_ms,
+            )
+        },
     )
 }
 

@@ -39,6 +39,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   restoreStackBackup: notFixtured('restoreStackBackup'),
   refreshStackRestoreCheckouts: notFixtured('refreshStackRestoreCheckouts'),
   getStackOperation: notFixtured('getStackOperation'),
+  recoverUncertainStackSubmission: notFixtured('recoverUncertainStackSubmission'),
   listIncompleteStackOperations: notFixtured('listIncompleteStackOperations'),
   listRecoverableStackOperations: notFixtured('listRecoverableStackOperations'),
   listStackRestorePoints: notFixtured('listStackRestorePoints'),

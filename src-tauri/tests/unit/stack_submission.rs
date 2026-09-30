@@ -1767,6 +1767,180 @@ async fn confirm_refuses_while_another_process_holds_the_repository_lease() {
     assert!(child.0.wait().unwrap().success());
 }
 
+async fn uncertain_push_fixture(
+) -> (BareRemoteFixture, Arc<store::SqlStore>, Arc<dyn RepositoryCredentials>, StackOperationId) {
+    let (fixture, store, _provider, credentials, stack) = prepared_fixture().await;
+    assert!(fixture.layers.len() >= 2);
+    git(&fixture.local, &["push", "origin", &fixture.layers[0].branch_name]);
+    let id = StackOperationId::new(store::RecordId::generate().unwrap().as_str().to_string());
+    let operation = StackOperation {
+        id: id.clone(),
+        stack_id: stack.id,
+        kind: StackOperationKind::Submit,
+        state: StackOperationState::Running,
+        steps: vec![
+            StackOperationStep {
+                ordinal: 0,
+                branch_name: fixture.layers[0].branch_name.clone(),
+                action: StackStepAction::LeasePush {
+                    remote_name: "origin".to_string(),
+                    layer: fixture.layers[0].clone(),
+                    lease_fence: StackSubmissionRemoteTip::Absent,
+                },
+                state: StackStepState::Applied,
+                resolution: None,
+                resolution_detail: None,
+            },
+            StackOperationStep {
+                ordinal: 1,
+                branch_name: fixture.layers[1].branch_name.clone(),
+                action: StackStepAction::LeasePush {
+                    remote_name: "origin".to_string(),
+                    layer: fixture.layers[1].clone(),
+                    lease_fence: StackSubmissionRemoteTip::Absent,
+                },
+                state: StackStepState::Uncertain,
+                resolution: None,
+                resolution_detail: None,
+            },
+        ],
+        merge_base_collapses: Vec::new(),
+        created_at_unix_ms: 1,
+        updated_at_unix_ms: 1,
+    };
+    let record = gitvane_core::stack_convert::stack_operation_to_stored(
+        &operation,
+        stack.repository_identity.clone(),
+    )
+    .unwrap();
+    store.begin_stack_operation(record).await.unwrap();
+    store
+        .transition_stack_operation_state(
+            store::RecordId::parse(id.as_str()).unwrap(),
+            stack.repository_identity,
+            gitvane_core::stack_convert::stack_operation_state_to_stored(
+                &StackOperationState::Failed { detail: "uncertain delivery".to_string() },
+            ),
+            2,
+        )
+        .await
+        .unwrap();
+    (fixture, store, credentials, id)
+}
+
+async fn recovered_push_state(
+    fixture: &BareRemoteFixture,
+    store: Arc<store::SqlStore>,
+    credentials: Arc<dyn RepositoryCredentials>,
+    id: &StackOperationId,
+) -> StackOperation {
+    crate::stack_commands::recover_uncertain_stack_submission_impl(
+        None,
+        store,
+        credentials,
+        fixture.local.to_str().unwrap().to_string(),
+        id.as_str().to_string(),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn uncertain_push_recovery_records_applied_and_is_idempotent() {
+    let (fixture, store, credentials, id) = uncertain_push_fixture().await;
+    git(&fixture.local, &["push", "origin", &fixture.layers[1].branch_name]);
+    let recovered =
+        recovered_push_state(&fixture, Arc::clone(&store), Arc::clone(&credentials), &id).await;
+    assert_eq!(recovered.steps.len(), 2);
+    assert_eq!(recovered.steps[0].state, StackStepState::Applied);
+    assert_eq!(recovered.steps[1].state, StackStepState::Applied);
+    let repeated = recovered_push_state(&fixture, store, credentials, &id).await;
+    assert_eq!(repeated.steps.len(), 2);
+    assert_eq!(repeated.steps[0].state, StackStepState::Applied);
+    assert_eq!(repeated.steps[1].state, StackStepState::Applied);
+}
+
+#[tokio::test]
+async fn uncertain_push_recovery_records_not_applied() {
+    let (fixture, store, credentials, id) = uncertain_push_fixture().await;
+    let recovered = recovered_push_state(&fixture, store, credentials, &id).await;
+    assert_eq!(recovered.steps.len(), 2);
+    assert_eq!(recovered.steps[0].state, StackStepState::Applied);
+    assert_eq!(recovered.steps[1].state, StackStepState::NotApplied);
+    assert_eq!(fixture.remote_tip(&fixture.layers[1].branch_name), None);
+}
+
+#[tokio::test]
+async fn uncertain_push_recovery_records_diverged() {
+    let (fixture, store, credentials, id) = uncertain_push_fixture().await;
+    assert!(fixture.layers.len() >= 3);
+    git(&fixture.remote, &["update-ref", "refs/heads/stack/b", &fixture.layers[2].tip_oid]);
+    let recovered = recovered_push_state(&fixture, store, credentials, &id).await;
+    assert_eq!(recovered.steps.len(), 2);
+    assert_eq!(recovered.steps[0].state, StackStepState::Applied);
+    assert_eq!(recovered.steps[1].state, StackStepState::Diverged);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn uncertain_push_recovery_refuses_a_concurrent_repository_lease_holder() {
+    use std::io::{BufRead, Write};
+    use std::process::{Command, Stdio};
+
+    if let Some(path) = std::env::var_os(LEASE_CHILD_PATH) {
+        hold_child_lease(std::path::Path::new(&path));
+        return;
+    }
+    let (fixture, store, credentials, id) = uncertain_push_fixture().await;
+    let path = fixture.local.canonicalize().unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .arg("uncertain_push_recovery_refuses_a_concurrent_repository_lease_holder")
+        .arg("--nocapture")
+        .env(LEASE_CHILD_PATH, &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut child = LeaseChild(child);
+    let stdout = child.0.stdout.take().unwrap();
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut ready = String::new();
+    while reader.read_line(&mut ready).unwrap() > 0 {
+        if ready.contains("ready") {
+            break;
+        }
+        ready.clear();
+    }
+    assert!(ready.contains("ready"));
+    let error = crate::stack_commands::recover_uncertain_stack_submission_impl(
+        None,
+        Arc::clone(&store),
+        credentials,
+        fixture.local.to_str().unwrap().to_string(),
+        id.as_str().to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::WorktreeOccupiedByAgent);
+    let stored = store
+        .find_stack_operation(
+            store::RecordId::parse(id.as_str()).unwrap(),
+            git_engine::repository_identity(fixture.local.to_str().unwrap())
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.steps.len(), 2);
+    assert_eq!(stored.steps[0].state, store::StoredStackStepState::Applied);
+    assert_eq!(stored.steps[1].state, store::StoredStackStepState::Uncertain);
+    child.0.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
+    assert!(child.0.wait().unwrap().success());
+}
+
 #[test]
 fn continue_restack_refuses_a_submit_operation() {
     let fixture = BareRemoteFixture::new();

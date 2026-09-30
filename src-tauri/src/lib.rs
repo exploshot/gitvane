@@ -324,6 +324,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             stack_commands::restore_stack_backup,
             stack_commands::refresh_stack_restore_checkouts,
             stack_commands::get_stack_operation,
+            stack_commands::recover_uncertain_stack_submission,
             stack_commands::list_incomplete_stack_operations,
             stack_commands::list_recoverable_stack_operations,
             stack_commands::list_stack_restore_points,

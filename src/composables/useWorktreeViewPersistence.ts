@@ -5,8 +5,7 @@ import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/compo
 import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES, WORKTREE_VIEW_STATE_FRAMING_BYTES, WORKTREE_VIEW_STATE_IDENTITY_HEADROOM_BYTES, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES } from '@/constants/explorer'
-import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY as copy, VIEW_STATE_EXPANSION_NAVIGATION_KEYS, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/types/generated/bindings'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 
@@ -53,18 +52,6 @@ export function normalizeWorktreeViewState(value: unknown): NormalizedWorktreeVi
   return { ...normalized, graphScrollTop: normalized.graphScrollTop ?? 0, diffScrollTop: normalized.diffScrollTop ?? 0, diffScrollLeft: normalized.diffScrollLeft ?? 0 }
 }
 function clone(state: WorktreeViewState): WorktreeViewState { return JSON.parse(JSON.stringify(state)) as WorktreeViewState }
-const viewStateEncoder = new TextEncoder()
-function fitExplorerSections(state: WorktreeViewState): WorktreeViewState {
-  const emptySections = {}
-  const sizeState = { ...state, worktreePath: '', explorerSections: emptySections }
-  const bodyWithoutSections = viewStateEncoder.encode(JSON.stringify(['', sizeState])).length
-    + WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES + WORKTREE_VIEW_STATE_IDENTITY_HEADROOM_BYTES
-  const emptySectionsBytes = viewStateEncoder.encode(JSON.stringify(emptySections)).length
-  const availableBytes = WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES - WORKTREE_VIEW_STATE_FRAMING_BYTES - bodyWithoutSections + emptySectionsBytes
-  return { ...state, explorerSections: normalizeExplorerExpansions(state.explorerSections, undefined,
-    Math.min(EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, Math.max(emptySectionsBytes, availableBytes))) }
-}
-
 function mergeExplorerExpansionChanges(
   saved: Record<string, boolean>,
   initial: Record<string, boolean>,
@@ -119,7 +106,10 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   let pendingInteraction: { key: string | null; path: string | null; state: WorktreeViewState; latest?: WorktreeViewState } | null = null
   let dirty = false
   let disposed = false
-  const snapshot = computed(() => fitExplorerSections(withGraphSeedFilter(withGraphPin(adapter.capture()))))
+  const snapshot = computed(() => {
+    const state = withGraphSeedFilter(withGraphPin(adapter.capture()))
+    return { ...state, explorerSections: normalizeExplorerExpansions(state.explorerSections) }
+  })
   function clearTimer(): void { if (timer !== null) clearTimeout(timer); timer = null }
   function enqueue(state: WorktreeViewState): Promise<void> {
     if (isRemoteRepository(state.worktreePath)) {
@@ -164,7 +154,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     if (key === activeKey && path === activePath) return
     const previousWrites = flush()
     const request = ++generation
-    const retainedInteraction = pendingInteraction?.key === key && pendingInteraction.path === path
+    let retainedInteraction = pendingInteraction?.key === key && pendingInteraction.path === path
       ? pendingInteraction : null
     pendingInteraction = retainedInteraction
     activeKey = key; activePath = path; latest = null; loaded = false; dirty = false; notice.value = null
@@ -190,6 +180,8 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
           state = result.data.state
         }
       }
+      retainedInteraction = pendingInteraction?.key === key && pendingInteraction.path === path
+        ? pendingInteraction : null
       let loadedExplorerSections: Record<string, boolean> | null = null
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)
@@ -236,6 +228,17 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   function interact(event?: Event): void {
     if (event?.target instanceof Element && event.target.closest(VIEW_STATE_SELECTORS.retry) !== null) return
     if (loaded) return
+    const expansionToggle = event?.target instanceof Element && (
+      event.target.closest(VIEW_STATE_SELECTORS.expansionToggle) !== null
+      || event instanceof KeyboardEvent && (VIEW_STATE_EXPANSION_NAVIGATION_KEYS as readonly string[]).includes(event.key)
+        && event.target.closest(VIEW_STATE_SELECTORS.explorerTree) !== null
+    )
+    if (expansionToggle) {
+      if (pendingInteraction === null || pendingInteraction.key !== adapter.key.value || pendingInteraction.path !== adapter.path.value) {
+        pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value) }
+      }
+      return
+    }
     if (!adapter.ready.value) {
       pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value) }
       return

@@ -199,12 +199,13 @@ fn encode_view_state(
     key: &str,
     state: &WorktreeViewState,
 ) -> Result<Vec<u8>, Error> {
-    let body = serde_json::to_vec(&(key, state))
-        .map_err(store_err(ENCODE_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
-    let mut encoded = Vec::with_capacity(VIEW_STATE_FRAMING_BYTES + body.len());
-    encoded.push(VIEW_STATE_ENCODING_VERSION);
-    encoded.extend_from_slice(&last_persisted_nanos.to_be_bytes());
-    encoded.extend_from_slice(&body);
+    let mut encoded = encode_view_state_bytes(last_persisted_nanos, key, state)?;
+    if encoded.len() > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES && !state.explorer_sections.is_empty()
+    {
+        let mut without_sections = state.clone();
+        without_sections.explorer_sections.clear();
+        encoded = encode_view_state_bytes(last_persisted_nanos, key, &without_sections)?;
+    }
     if encoded.len() > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {
         return Err(Error::Store {
             operation: OVERSIZED_OPERATION,
@@ -215,6 +216,20 @@ fn encode_view_state(
             ),
         });
     }
+    Ok(encoded)
+}
+
+fn encode_view_state_bytes(
+    last_persisted_nanos: u64,
+    key: &str,
+    state: &WorktreeViewState,
+) -> Result<Vec<u8>, Error> {
+    let body = serde_json::to_vec(&(key, state))
+        .map_err(store_err(ENCODE_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
+    let mut encoded = Vec::with_capacity(VIEW_STATE_FRAMING_BYTES + body.len());
+    encoded.push(VIEW_STATE_ENCODING_VERSION);
+    encoded.extend_from_slice(&last_persisted_nanos.to_be_bytes());
+    encoded.extend_from_slice(&body);
     Ok(encoded)
 }
 

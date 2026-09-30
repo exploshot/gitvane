@@ -17,6 +17,9 @@ class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 15))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 575))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'fb010a2c452460926c910cb6369e1c883df89d42965055ba40ef44c9a23fcf98')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 574))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 15)
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 593))

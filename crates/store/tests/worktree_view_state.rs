@@ -224,6 +224,52 @@ fn copied_or_oversized_state_recovers_without_replacing_saved_state() {
 }
 
 #[test]
+fn oversized_explorer_sections_are_discarded_without_losing_other_view_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let sql = sql_store(root.path());
+    let mut state = view_state(&worktree);
+    state.search = "s".repeat(60 * 1024);
+    state.explorer_sections = (0..10)
+        .map(|index| (format!("remote:origin:{index}:{}", "x".repeat(900)), false))
+        .collect();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    assert!(framed(&key, &state).len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    let mut without_sections = state.clone();
+    without_sections.explorer_sections.clear();
+    assert!(framed(&key, &without_sections).len() <= store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+
+    store::put_worktree_view_state(&sql, &state).unwrap();
+    let restored = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(restored.search, state.search);
+    assert!(restored.explorer_sections.is_empty());
+    assert_eq!(restored.layout.explorer_width, state.layout.explorer_width);
+}
+
+#[test]
+fn oversized_view_without_explorer_sections_keeps_the_previous_row() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let sql = sql_store(root.path());
+    let saved = view_state(&worktree);
+    store::put_worktree_view_state(&sql, &saved).unwrap();
+    let mut oversized = saved.clone();
+    oversized.search = "s".repeat(store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut without_sections = oversized.clone();
+    without_sections.explorer_sections.clear();
+    assert!(framed(&key, &without_sections).len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+
+    let error = store::put_worktree_view_state(&sql, &oversized).unwrap_err();
+    assert!(matches!(error, shared_errors::Error::Store { operation: "view_state_oversized", .. }));
+    let restored = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(restored.search, saved.search);
+    assert_eq!(restored.explorer_sections, saved.explorer_sections);
+}
+
+#[test]
 fn missing_and_replaced_worktrees_have_distinct_recovery_behavior() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("checkout");

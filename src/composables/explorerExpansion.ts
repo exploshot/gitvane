@@ -14,7 +14,7 @@ export function isExplorerExpansionKey(value: string): boolean {
   return value.length > 0 && new TextEncoder().encode(value).length <= EXPLORER_EXPANSION_MAX_KEY_BYTES
 }
 
-export function normalizeExplorerExpansions(value: unknown, protectedKey?: string, maxBytes = EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES): Record<string, boolean> {
+export function normalizeExplorerExpansions(value: unknown, protectedKey?: string): Record<string, boolean> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
   const result = Object.create(null) as Record<string, boolean>
   for (const [key, expanded] of Object.entries(value)) {
@@ -22,7 +22,7 @@ export function normalizeExplorerExpansions(value: unknown, protectedKey?: strin
     result[key] = expanded
   }
   while (Object.keys(result).length > EXPLORER_EXPANSION_MAX_KEYS
-    || serializedBytes(result) > maxBytes) {
+    || serializedBytes(result) > EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES) {
     const oldest = Object.entries(result).find(([key]) => key !== protectedKey)
     if (oldest === undefined) break
     delete result[oldest[0]]

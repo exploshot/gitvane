@@ -941,6 +941,32 @@ async function scrollView(wrapper: Awaited<ReturnType<typeof tabbedView>>['wrapp
 }
 
 describe('repository view tab round trips', () => {
+  it('merges a real stash collapse with saved tags while the view read is pending', async () => {
+    let resolve!: (value: unknown) => void
+    commands.getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    const { wrapper, workspace, first } = await tabbedView()
+    workspace.setExplorerExpansion(first, 'section:stashes', true)
+    await nextTick()
+    await wrapper.get('[data-ui="explorer-stashes.toggle"]').trigger('click')
+    expect(workspace.explorerExpansionFor(first)['section:stashes']).toBe(false)
+    const saved: WorktreeViewState = {
+      worktreePath: '/repo-a', surface: 'history', search: '', explorerQuery: '',
+      graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
+      workingComparison: 'workdirToIndex', inspection: null,
+      graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: { 'section:tags': false, 'section:stashes': true },
+      layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+    }
+    resolve({ status: 'ok', data: { state: saved, recovery: null } })
+    await flushPromises()
+    expect(workspace.explorerExpansionFor(first)).toEqual({ 'section:tags': false, 'section:stashes': false })
+    wrapper.unmount()
+    await flushPromises()
+    expect(commands.saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
+      explorerSections: { 'section:tags': false, 'section:stashes': false },
+    }))
+  })
+
   it.each([[0, 'history-scroll'], [448, 'history-scroll'], [0, 'indexed-history-scroll'], [448, 'indexed-history-scroll']] as const)('restores history scroll %s from %s without a competing commit reveal', async (scrollTop, graphHook) => {
     const { wrapper, store } = await tabbedView()
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retainedFile] })

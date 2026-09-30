@@ -1,7 +1,14 @@
+import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
+import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useRepositoryStore } from '@/stores/repository'
+import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { DiffFile, LocalPullRequestRecord } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -64,7 +71,103 @@ describe('local pull requests', () => {
     })
     expect(await store.load(REPO_PATH)).toBe(false)
     expect(store.loaded).toBe(false)
-    expect(store.error).toContain('invalid manifest')
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed)
+    expect(useToastStore().items[0]?.details).toContain('invalid manifest')
+  })
+
+  it('maps a validation error to a toast and records a retryable footer failure', async () => {
+    const raw = 'validation rejected input: repository path must identify its working directory'
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'error',
+      error: { code: 'validation', message: raw },
+    })
+    const store = useLocalPullRequestsStore()
+
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(commands.listLocalPullRequests).toHaveBeenCalledWith({ repository_path: REPO_PATH })
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.invalidRepository)
+    expect(store.error).not.toContain(raw)
+    expect(useToastStore().items).toEqual([expect.objectContaining({
+      key: `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${REPO_PATH}`,
+      kind: 'error',
+      message: LOCAL_PULL_REQUEST_COPY.invalidRepository,
+      details: raw,
+    })])
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.failures.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(tasks.failures[0]?.message).toBe(LOCAL_PULL_REQUEST_COPY.invalidRepository)
+    expect(tasks.failures[0]?.retry).not.toBeNull()
+
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Listed', data: { records: [record] } },
+    })
+    const toast = useToastStore().items[0]
+    if (toast === undefined) throw new Error('local pull request toast is missing')
+    await useToastStore().act(toast.id)
+    expect(store.records.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(store.loaded).toBe(true)
+    expect(useToastStore().items).toEqual([])
+    expect(tasks.failures).toEqual([])
+  })
+
+  it('keeps a validation failure out of the card and includes backend details in the toast', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const raw = 'validation rejected input: repository path must identify its working directory'
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    commands.listLocalPullRequests.mockResolvedValueOnce({
+      status: 'error',
+      error: { code: 'validation', message: raw },
+    })
+    const card = shallowMount(GcLocalPullRequests, { global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(card.text()).not.toContain(raw)
+    expect(useToastStore().items).toEqual([expect.objectContaining({
+      kind: 'error',
+      message: LOCAL_PULL_REQUEST_COPY.invalidRepository,
+      details: raw,
+    })])
+    card.unmount()
+  })
+
+  it('clears local pull request failures when a repository closes after leaving PRs', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab(REPO_PATH)
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    const store = useLocalPullRequestsStore()
+    const raw = 'validation rejected input: repository path must identify its working directory'
+    const failure = { status: 'error', error: { code: 'validation', message: raw } }
+    commands.listLocalPullRequests.mockResolvedValueOnce(failure)
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(useToastStore().items).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(useBackgroundTasksStore().failures).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+
+    workspace.closeTab(tabId)
+    expect(store.repoPath).toBeNull()
+    expect(store.loading).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toEqual([])
+    expect(useBackgroundTasksStore().failures).toEqual([])
+    expect(useToastStore().items).toEqual([])
+
+    const reopenedTab = workspace.openRepositoryTab(REPO_PATH)
+    repository.repoPath = REPO_PATH
+    let resolveLoad!: (value: unknown) => void
+    commands.listLocalPullRequests.mockReturnValueOnce(new Promise<unknown>(done => { resolveLoad = done }))
+    void store.load(REPO_PATH)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+
+    workspace.closeTab(reopenedTab)
+    resolveLoad(failure)
+    await flushPromises()
+    expect(store.error).toBeNull()
+    expect(useBackgroundTasksStore().failures).toEqual([])
+    expect(useToastStore().items).toEqual([])
   })
 
   it('creates a branch-backed local pull request and exposes a refusal', async () => {

@@ -21,9 +21,10 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
-const CHOKEPOINTS: [&str; 11] = [
+const CHOKEPOINTS: [&str; 12] = [
     "run_repository_operation",
     "run_repository_identity_operation",
+    "run_repository_workdir_operation",
     "run_repository_job",
     "run_repository_read",
     "run_repository_mutation",
@@ -2097,7 +2098,7 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
             .get(name)
             .unwrap_or_else(|| panic!("{name} must remain registered for Local PR read admission"));
         let calls = EngineScan::of_block(block);
-        assert!(calls.calls.contains("run_repository_identity_operation"));
+        assert!(calls.calls.contains("run_repository_workdir_operation"));
         assert!(calls.dispatches, "{name} must retain the grant chokepoint");
     }
 }

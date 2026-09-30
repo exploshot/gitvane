@@ -69,6 +69,50 @@ fn conflicted_rebase(path: &Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn local_pull_request_reads_use_the_admitted_workdir_for_main_and_linked_checkouts() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("main");
+    let linked = root.path().join("linked");
+    let repository = git2::Repository::init(&main).unwrap();
+    let base = rebase_commit(&repository, "base\n");
+    let head = rebase_commit(&repository, "head\n");
+    repository.worktree("linked", &linked, None).unwrap();
+    let created = git_engine::create_local_pull_request(
+        main.to_str().unwrap(),
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse("review-1").unwrap(),
+            title: "Review one".to_owned(),
+            base: base.to_string(),
+            head: head.to_string(),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(matches!(created, git_engine::CreateLocalPullRequestOutcome::Created(_)));
+
+    let scope = RepositoryScope::default();
+    enroll(&scope, &main);
+    let paths = [main, linked];
+    let mut population = 0;
+    for path in paths {
+        let admission = scope.admit(&path).unwrap();
+        scope.validate_repository_admission(&admission).unwrap();
+        assert_ne!(admission.common(), admission.canonical());
+        let listed = admission
+            .with_workdir_binding(|workdir| {
+                git_engine::list_local_pull_requests(workdir.to_str().unwrap())
+            })
+            .unwrap();
+        assert!(matches!(
+            listed,
+            git_engine::ListLocalPullRequestsOutcome::Listed(ref records) if records.len() >= 1
+        ));
+        population += 1;
+    }
+    assert!(population >= 2);
+}
+
+#[test]
 fn admitted_repository_conflict_sequencer_is_admitted() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");

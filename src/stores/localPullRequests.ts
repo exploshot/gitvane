@@ -5,7 +5,9 @@ import { errorMessage } from '@/utils/ipcError'
 import {
   LOCAL_PULL_REQUEST_COPY,
   LOCAL_PULL_REQUEST_ID_PREFIX,
+  LOCAL_PULL_REQUEST_LOAD_TOAST_KEY,
   LOCAL_REVIEW_REPLY_ID_PREFIX,
+  localPullRequestLoadError,
   localMergeRefusal,
   localMergeTargetBranch,
   localPullRequestCreateRefusal,
@@ -13,6 +15,9 @@ import {
   localPullRequestReadRefusal,
   localReviewThreadRefusal,
 } from '@/constants/localPullRequests'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type {
   DiffFile,
@@ -67,6 +72,7 @@ interface LocalPullRequestsState {
   error: string | null
   createError: string | null
   generation: number
+  activeTaskId: BackgroundTaskId | null
   reviews: Record<string, LocalReviewState>
 }
 
@@ -88,34 +94,83 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     error: null,
     createError: null,
     generation: 0,
+    activeTaskId: null,
     reviews: {},
   }),
   actions: {
+    clearRepository(): void {
+      const path = this.repoPath
+      ++this.generation
+      const tasks = useBackgroundTasksStore()
+      if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
+      this.activeTaskId = null
+      if (path !== null) {
+        useToastStore().remove(`${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${path}`)
+        for (const failure of tasks.failures) {
+          if (failure.kind === 'localPullRequests' && failure.repoPath === path) tasks.dismiss(failure.id)
+        }
+      }
+      this.repoPath = null
+      this.records = []
+      this.loading = false
+      this.loaded = false
+      this.error = null
+      this.createError = null
+    },
     async load(repoPath: string): Promise<boolean> {
+      if (this.repoPath !== null && this.repoPath !== repoPath) this.clearRepository()
       const generation = ++this.generation
+      const tasks = useBackgroundTasksStore()
+      const toasts = useToastStore()
+      if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
+      const taskId = tasks.begin({ kind: 'localPullRequests', repoPath })
+      this.activeTaskId = taskId
+      const toastKey = `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${repoPath}`
+      const fail = (message: string, details: string): void => {
+        this.error = message
+        tasks.fail(taskId, message, {
+          available: () => this.repoPath === repoPath,
+          run: () => { void this.load(repoPath) },
+        })
+        toasts.show({ key: toastKey, kind: 'error', message, details, action: {
+          label: LOCAL_PULL_REQUEST_COPY.refresh,
+          run: async () => { await this.load(repoPath) },
+        } })
+      }
       this.repoPath = repoPath
       this.loading = true
       this.loaded = false
       this.error = null
+      toasts.remove(toastKey)
       try {
         const result = await commands.listLocalPullRequests({ repository_path: repoPath })
-        if (generation !== this.generation || repoPath !== this.repoPath) return false
+        if (generation !== this.generation || repoPath !== this.repoPath) {
+          tasks.abandon(taskId)
+          return false
+        }
         if (result.status === 'error') {
-          this.error = result.error.message
+          fail(localPullRequestLoadError(result.error), result.error.message)
           return false
         }
         if (result.data.kind === 'Refused') {
-          this.error = localPullRequestReadRefusal(result.data.data.reason)
+          const details = localPullRequestReadRefusal(result.data.data.reason)
+          fail(LOCAL_PULL_REQUEST_COPY.loadFailed, details)
           return false
         }
         this.records = markRaw(result.data.data.records)
         this.loaded = true
+        tasks.settle(taskId)
         return true
       } catch (reason: unknown) {
-        if (generation === this.generation && repoPath === this.repoPath) this.error = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        if (generation === this.generation && repoPath === this.repoPath) {
+          fail(LOCAL_PULL_REQUEST_COPY.loadFailed, errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed))
+        } else tasks.abandon(taskId)
         return false
       } finally {
-        if (generation === this.generation && repoPath === this.repoPath) this.loading = false
+        if (generation === this.generation && repoPath === this.repoPath) {
+          this.loading = false
+          this.activeTaskId = null
+        }
       }
     },
     async create(repoPath: string, input: LocalPullRequestCreateInput): Promise<LocalPullRequestRecord | null> {

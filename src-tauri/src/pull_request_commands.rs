@@ -92,10 +92,11 @@ pub async fn sync_pull_requests(
             &queue,
             &scope,
             &repository,
-            |review, progress_sink| {
+            |review, progress_sink, cancellation| {
                 crate::review_analysis_commands::review_precompute_work(
                     review,
                     progress_sink,
+                    cancellation,
                     Arc::clone(&store),
                     Arc::clone(&provider),
                     Arc::clone(&credentials),

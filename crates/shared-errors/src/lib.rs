@@ -375,6 +375,9 @@ pub enum Error {
     #[error("job '{query_key}' sequence {sequence} was cancelled: {reason}")]
     JobCancelled { query_key: String, sequence: u32, reason: String },
 
+    #[error("review analysis was cancelled")]
+    ReviewAnalysisCancelled,
+
     #[error("job '{query_key}' sequence {sequence} is unknown to the scheduler")]
     JobNotFound { query_key: String, sequence: u32 },
 

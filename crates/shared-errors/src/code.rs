@@ -168,6 +168,7 @@ define_error_codes! {
     Error::WorkdirFileReplaced { .. } => "workdir_file_replaced", Refused,
     Error::GraphCursorRejected { .. } => "graph_cursor_rejected", InvalidInput,
     Error::JobCancelled { .. } => "job_cancelled", Refused,
+    Error::ReviewAnalysisCancelled => "review_analysis_cancelled", Refused,
     Error::JobNotFound { .. } => "job_not_found", NotFound,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
     Error::ReviewPrecomputeFailed { .. } => "review_precompute_failed", Internal,

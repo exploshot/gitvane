@@ -54,7 +54,7 @@ use workspace_runtime::review_inventory::{
     ReviewInventorySnapshot,
 };
 use workspace_runtime::review_precompute::{
-    enqueue_missing_review_precompute, ReviewPrecomputeProgressSink, ReviewPrecomputeQueue,
+    ReviewPrecomputeCancellation, ReviewPrecomputeProgressSink, ReviewPrecomputeQueue,
 };
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
@@ -672,6 +672,7 @@ async fn publish_captured_review(
     table_source: &ReviewOrderRuleSource,
     publication: ReviewPublicationContext<'_>,
     progress: &Channel<ReviewRepositoryProgress>,
+    cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<ReviewAnalysisScope, IpcError> {
     let (capture, comparison) =
         captured_review(target, &connection, captured, publication.prefer_local)
@@ -684,10 +685,17 @@ async fn publish_captured_review(
     let publication_store = Arc::clone(publication.store);
     let handle = tokio::runtime::Handle::current();
     let saved_at = current_time().map_err(IpcError::from)?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     revalidate_repository(publication.review, target, publication.store, publication.provider)
         .await?;
+    let worker_cancellation = cancellation.cloned();
     let (scope, generation) = access
         .run(move |_| -> shared_errors::Result<_> {
+            if let Some(cancellation) = &worker_cancellation {
+                cancellation.checkpoint()?;
+            }
             let reconciled = reconcile_review_capture(&workdir, capture)?;
             let inventory = reconciled.inventory;
             let mut comparison = comparison;
@@ -697,6 +705,9 @@ async fn publish_captured_review(
                               files_total: usize,
                               stacks_done: Option<usize>,
                               stacks_total: Option<usize>| {
+                if let Some(cancellation) = &worker_cancellation {
+                    cancellation.checkpoint()?;
+                }
                 let files_done = u32::try_from(files_done)
                     .map_err(|_| invalid("review file count exceeds progress range"))?;
                 let files_total = u32::try_from(files_total)
@@ -725,6 +736,9 @@ async fn publish_captured_review(
             let begin_handle = handle.clone();
             let mut begin =
                 |partition: &ReviewAnalysis| {
+                    if let Some(cancellation) = &worker_cancellation {
+                        cancellation.checkpoint()?;
+                    }
                     let manifest =
                         begin_handle.block_on(begin_store.begin_review_analysis_publication(
                             baseline.clone(),
@@ -756,6 +770,9 @@ async fn publish_captured_review(
             let publish_handle = handle.clone();
             let publish_progress = analysis_progress.clone();
             let mut publish = |page: shared_types::ReviewAnalysisPage| {
+                if let Some(cancellation) = &worker_cancellation {
+                    cancellation.checkpoint()?;
+                }
                 let scope = inventory.scope.clone();
                 let file_count = u32::try_from(inventory.files.len())
                     .map_err(|_| invalid("review file count exceeds progress range"))?;
@@ -789,19 +806,31 @@ async fn publish_captured_review(
                 &mut begin,
                 &mut publish,
             )?;
+            if let Some(cancellation) = &worker_cancellation {
+                cancellation.checkpoint()?;
+            }
             log_review_analysis_phase_durations(&durations);
             let generation = generation
                 .ok_or_else(|| invalid("review analysis publication generation is missing"))?;
             Ok((analysis.scope, generation))
         })
         .await?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     revalidate_repository(publication.review, target, publication.store, publication.provider)
         .await?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     publication
         .store
         .complete_review_analysis_publication(scope.clone(), generation)
         .await
         .map_err(IpcError::from)?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     Ok(scope)
 }
 
@@ -994,7 +1023,11 @@ async fn run_review_analysis(
     credentials: &Arc<dyn RepositoryCredentials>,
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
+    cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<ReviewAnalysisScope, IpcError> {
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
     let mut target = resolve_review_target(&review, store, provider).await?;
     let connection =
@@ -1014,6 +1047,9 @@ async fn run_review_analysis(
             .capture_review_inventory(&repository, review.number)
             .await
             .map_err(IpcError::from)?;
+        if let Some(cancellation) = cancellation {
+            cancellation.checkpoint().map_err(IpcError::from)?;
+        }
         let captured = accepted_capture(outcome).map_err(IpcError::from)?;
         require_captured_identity(&target, &connection, &captured).map_err(IpcError::from)?;
         let (head, base) = captured_fence_oids(&captured).map_err(IpcError::from)?;
@@ -1109,6 +1145,9 @@ async fn run_review_analysis(
             {
                 revalidate_repository(&review, &target, store, provider).await?;
                 repository_access(&target)?.analyzed().await?;
+                if let Some(cancellation) = cancellation {
+                    cancellation.checkpoint().map_err(IpcError::from)?;
+                }
                 send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
                 return Ok(scope);
             }
@@ -1125,9 +1164,13 @@ async fn run_review_analysis(
         &table_source,
         ReviewPublicationContext { review: &review, store, provider, prefer_local },
         progress,
+        cancellation,
     )
     .await?;
     repository_access(&target)?.analyzed().await?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
     Ok(scope)
 }
@@ -1141,7 +1184,7 @@ pub(crate) async fn analyze_pull_request_manifest_impl(
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysisManifest, IpcError> {
     let scope =
-        run_review_analysis(review, store, provider, credentials, service, progress).await?;
+        run_review_analysis(review, store, provider, credentials, service, progress, None).await?;
     store
         .get_review_analysis_manifest(scope)
         .await
@@ -1152,6 +1195,7 @@ pub(crate) async fn analyze_pull_request_manifest_impl(
 pub(crate) async fn review_precompute_work(
     review: WorkspaceReview,
     progress_sink: ReviewPrecomputeProgressSink,
+    cancellation: ReviewPrecomputeCancellation,
     store: Arc<store::SqlStore>,
     provider: Arc<ProviderService>,
     credentials: Arc<dyn RepositoryCredentials>,
@@ -1166,10 +1210,18 @@ pub(crate) async fn review_precompute_work(
             .update(update)
             .map_err(|error| tauri::Error::Io(std::io::Error::other(error.to_string())))
     });
-    analyze_pull_request_manifest_impl(review, &store, &provider, &credentials, &service, &progress)
-        .await
-        .map(|_| ())
-        .map_err(IpcError::into_shared_error)
+    run_review_analysis(
+        review,
+        &store,
+        &provider,
+        &credentials,
+        &service,
+        &progress,
+        Some(&cancellation),
+    )
+    .await
+    .map(|_| ())
+    .map_err(IpcError::into_shared_error)
 }
 
 pub(crate) fn published_scope_matches_capture(
@@ -1306,10 +1358,15 @@ pub async fn get_review_analysis_manifest(
     queue: State<'_, Arc<ReviewPrecomputeQueue>>,
 ) -> Result<ReviewAnalysisManifest, IpcError> {
     let target = resolve_review_target(&review, &store, &provider).await?;
+    let (table, _) = review_order_table_for(&target, &store).await?;
+    let order_rule_digest = table.digest();
     let running = queue
-        .progress(target.pull_request.id.as_str(), target.pull_request.head_oid.as_str())
-        .map_err(IpcError::from)?
-        .is_some();
+        .has_job(
+            target.pull_request.id.as_str(),
+            target.pull_request.head_oid.as_str(),
+            &order_rule_digest,
+        )
+        .map_err(IpcError::from)?;
     let result = get_review_analysis_manifest_with_progress(
         review.clone(),
         store.inner(),
@@ -1325,15 +1382,16 @@ pub async fn get_review_analysis_manifest(
         let key = target.pull_request.id.as_str().to_owned();
         let head_oid = target.pull_request.head_oid.as_str().to_owned();
         let account_id = target.account.id.as_str().to_owned();
-        let queued = enqueue_missing_review_precompute(
-            &queue,
+        let queued = queue.enqueue_with_progress(
             account_id,
             key.clone(),
             head_oid.clone(),
-            |sink| {
+            order_rule_digest,
+            |sink, cancellation| {
                 review_precompute_work(
                     review,
                     sink,
+                    cancellation,
                     Arc::clone(&store),
                     Arc::clone(&provider),
                     Arc::clone(&credentials),

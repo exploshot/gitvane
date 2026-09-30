@@ -25,12 +25,14 @@ struct ReviewJob {
     head_oid: String,
     sequence: u64,
     cancelled: watch::Receiver<bool>,
+    cooperative: bool,
     work: ReviewJobFuture,
 }
 
 struct ActiveJob {
     account_id: String,
     head_oid: String,
+    order_rule_digest: Option<String>,
     sequence: u64,
     cancel: watch::Sender<bool>,
 }
@@ -53,24 +55,34 @@ pub struct ReviewPrecomputeQueue {
     changed: Arc<Notify>,
 }
 
+#[derive(Clone)]
+pub struct ReviewPrecomputeCancellation {
+    cancelled: watch::Receiver<bool>,
+}
+
+impl ReviewPrecomputeCancellation {
+    pub fn checkpoint(&self) -> Result<()> {
+        if *self.cancelled.borrow() {
+            return Err(Error::ReviewAnalysisCancelled);
+        }
+        Ok(())
+    }
+}
+
 impl ReviewPrecomputeQueue {
     pub fn enqueue_with_progress<F, Fut>(
         &self,
         account_id: String,
         key: String,
         head_oid: String,
+        order_rule_digest: String,
         work_for: F,
     ) -> Result<()>
     where
-        F: FnOnce(ReviewPrecomputeProgressSink) -> Fut,
+        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        let sink = ReviewPrecomputeProgressSink {
-            queue: self.clone(),
-            key: key.clone(),
-            head_oid: head_oid.clone(),
-        };
-        self.enqueue(account_id, key, head_oid, work_for(sink))
+        self.enqueue_inner(account_id, key, head_oid, Some(order_rule_digest), true, work_for)
     }
 
     pub fn enqueue<F>(
@@ -83,11 +95,29 @@ impl ReviewPrecomputeQueue {
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
+        self.enqueue_inner(account_id, key, head_oid, None, false, |_, _| work)
+    }
+
+    fn enqueue_inner<F, Fut>(
+        &self,
+        account_id: String,
+        key: String,
+        head_oid: String,
+        order_rule_digest: Option<String>,
+        cooperative: bool,
+        work_for: F,
+    ) -> Result<()>
+    where
+        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         if state.shutdown {
             return Err(Error::Ipc { detail: QUEUE_CLOSED.to_owned() });
         }
-        if state.jobs.get(&key).is_some_and(|active| active.head_oid == head_oid) {
+        if state.jobs.get(&key).is_some_and(|active| {
+            active.head_oid == head_oid && active.order_rule_digest == order_rule_digest
+        }) {
             return Ok(());
         }
         state.next_sequence = state.next_sequence.checked_add(1).ok_or_else(|| Error::Ipc {
@@ -102,15 +132,21 @@ impl ReviewPrecomputeQueue {
         state.progress.remove(&key);
         state.failures.retain(|(job_key, _), _| job_key != &key);
         let (cancel, cancelled) = watch::channel(false);
+        let sink = ReviewPrecomputeProgressSink { queue: self.clone(), key: key.clone(), sequence };
+        let cancellation = ReviewPrecomputeCancellation { cancelled: cancelled.clone() };
         state.backlog.push_back(ReviewJob {
             account_id: account_id.clone(),
             key: key.clone(),
             head_oid: head_oid.clone(),
             sequence,
             cancelled,
-            work: Box::pin(work),
+            cooperative,
+            work: Box::pin(work_for(sink, cancellation)),
         });
-        state.jobs.insert(key.clone(), ActiveJob { account_id, head_oid, sequence, cancel });
+        state.jobs.insert(
+            key.clone(),
+            ActiveJob { account_id, head_oid, order_rule_digest, sequence, cancel },
+        );
         state.progress.insert(
             key,
             ReviewRepositoryProgress {
@@ -140,13 +176,17 @@ impl ReviewPrecomputeQueue {
             let queue = self.clone();
             tokio::spawn(async move {
                 let mut cancelled = job.cancelled;
-                let result = tokio::select! {
-                    biased;
-                    changed = cancelled.changed() => match changed {
-                        Ok(()) => None,
-                        Err(error) => Some(Err(Error::Ipc { detail: error.to_string() })),
-                    },
-                    result = job.work => Some(result),
+                let result = if job.cooperative {
+                    Some(job.work.await)
+                } else {
+                    tokio::select! {
+                        biased;
+                        changed = cancelled.changed() => match changed {
+                            Ok(()) => None,
+                            Err(error) => Some(Err(Error::Ipc { detail: error.to_string() })),
+                        },
+                        result = job.work => Some(result),
+                    }
                 };
                 if let Err(error) =
                     queue.finish(&job.account_id, &job.key, &job.head_oid, job.sequence, result)
@@ -196,11 +236,11 @@ impl ReviewPrecomputeQueue {
     pub fn update_progress(
         &self,
         key: &str,
-        head_oid: &str,
+        sequence: u64,
         progress: ReviewRepositoryProgress,
     ) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        if state.jobs.get(key).is_some_and(|active| active.head_oid == head_oid) {
+        if state.jobs.get(key).is_some_and(|active| active.sequence == sequence) {
             state.progress.insert(key.to_owned(), progress);
         }
         Ok(())
@@ -215,6 +255,14 @@ impl ReviewPrecomputeQueue {
             return Ok(None);
         }
         Ok(state.progress.get(key).copied())
+    }
+
+    pub fn has_job(&self, key: &str, head_oid: &str, order_rule_digest: &str) -> Result<bool> {
+        let state = self.state.lock().map_err(|_| queue_lock_error())?;
+        Ok(state.jobs.get(key).is_some_and(|active| {
+            active.head_oid == head_oid
+                && active.order_rule_digest.as_deref() == Some(order_rule_digest)
+        }))
     }
 
     pub fn failure(&self, key: &str, head_oid: &str) -> Result<Option<Error>> {
@@ -318,12 +366,12 @@ fn cancel_key(state: &mut QueueState, key: &str) {
 pub struct ReviewPrecomputeProgressSink {
     queue: ReviewPrecomputeQueue,
     key: String,
-    head_oid: String,
+    sequence: u64,
 }
 
 impl ReviewPrecomputeProgressSink {
     pub fn update(&self, progress: ReviewRepositoryProgress) -> Result<()> {
-        self.queue.update_progress(&self.key, &self.head_oid, progress)
+        self.queue.update_progress(&self.key, self.sequence, progress)
     }
 }
 
@@ -332,13 +380,14 @@ pub fn enqueue_missing_review_precompute<F, Fut>(
     account_id: String,
     key: String,
     head_oid: String,
+    order_rule_digest: String,
     work_for: F,
 ) -> Result<()>
 where
-    F: FnOnce(ReviewPrecomputeProgressSink) -> Fut,
+    F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
     Fut: Future<Output = Result<()>> + Send + 'static,
 {
-    queue.enqueue_with_progress(account_id, key, head_oid, work_for)
+    queue.enqueue_with_progress(account_id, key, head_oid, order_rule_digest, work_for)
 }
 
 pub async fn complete_pr_sync_with_precompute<F>(
@@ -364,7 +413,7 @@ pub async fn reconcile_review_precomputes<F, Fut>(
     mut work_for: F,
 ) -> Result<()>
 where
-    F: FnMut(WorkspaceReview, ReviewPrecomputeProgressSink) -> Fut,
+    F: FnMut(WorkspaceReview, ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
     Fut: Future<Output = Result<()>> + Send + 'static,
 {
     let rules = store::get_app_settings(store)?
@@ -396,6 +445,7 @@ where
                         )
                     },
                 ) {
+                    queue.cancel(&key)?;
                     return Ok(None);
                 }
             }
@@ -423,7 +473,8 @@ where
             scope.provider_account_id.as_str().to_owned(),
             key.clone(),
             head_oid.clone(),
-            |sink| work_for(review, sink),
+            order_rule_digest.clone(),
+            |sink, cancellation| work_for(review, sink, cancellation),
         ) {
             queue.record_failure(&key, &head_oid, error)?;
         }

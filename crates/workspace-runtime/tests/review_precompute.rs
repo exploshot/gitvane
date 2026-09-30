@@ -15,6 +15,8 @@ use workspace_runtime::review_precompute::{
 };
 
 const TEST_DEADLINE: Duration = Duration::from_secs(2);
+const ORIGINAL_DIGEST: &str = "original-order-rules";
+const REPLACEMENT_DIGEST: &str = "replacement-order-rules";
 
 #[test]
 fn complete_manifest_with_changed_order_rules_requires_precompute() {
@@ -77,7 +79,8 @@ async fn opening_during_running_precompute_attaches_without_starting_another_job
         "account".into(),
         "review".into(),
         "head".into(),
-        move |_| async move {
+        ORIGINAL_DIGEST.into(),
+        move |_, _| async move {
             observed.fetch_add(1, Ordering::SeqCst);
             Ok(())
         },
@@ -108,7 +111,8 @@ async fn opening_after_cancellation_enqueues_exactly_one_replacement() {
             "account".into(),
             "review".into(),
             "head".into(),
-            move |_| async move {
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
                 observed.fetch_add(1, Ordering::SeqCst);
                 wait.notified().await;
                 Ok(())
@@ -222,7 +226,7 @@ async fn replacing_head_cancels_running_work_and_skips_obsolete_queue_entries() 
     queue
         .update_progress(
             "review",
-            "old",
+            0,
             ReviewRepositoryProgress {
                 phase: ReviewRepositoryPhase::Analyzing,
                 files_done: Some(1),
@@ -242,6 +246,121 @@ async fn replacing_head_cancels_running_work_and_skips_obsolete_queue_entries() 
         Some("new")
     );
     final_gate.notify_one();
+}
+
+#[tokio::test]
+async fn cancelled_blocking_worker_exits_before_replacement_takes_account_slot() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let stopped = Arc::new(AtomicUsize::new(0));
+    let worker_stopped = Arc::clone(&stopped);
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "old-head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, cancellation| async move {
+                tokio::task::spawn_blocking(move || {
+                    started.send(()).expect("worker starts");
+                    loop {
+                        if let Err(error) = cancellation.checkpoint() {
+                            worker_stopped.store(1, Ordering::SeqCst);
+                            return Err(error);
+                        }
+                        std::thread::yield_now();
+                    }
+                })
+                .await
+                .expect("worker joins")
+            },
+        )
+        .expect("admit old work");
+    tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("worker starts");
+    let (replacement, mut replacement_started) = mpsc::unbounded_channel();
+    let observed = Arc::clone(&stopped);
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "new-head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                replacement.send(observed.load(Ordering::SeqCst)).expect("replacement starts");
+                Ok(())
+            },
+        )
+        .expect("replace old work");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, replacement_started.recv())
+            .await
+            .expect("replacement starts"),
+        Some(1)
+    );
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn changed_order_rules_replace_running_same_head_job() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let old_started = started.clone();
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, cancellation| async move {
+                old_started.send("original").expect("original starts");
+                loop {
+                    if let Err(error) = cancellation.checkpoint() {
+                        return Err(error);
+                    }
+                    tokio::task::yield_now().await;
+                }
+            },
+        )
+        .expect("admit original");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("original starts"),
+        Some("original")
+    );
+    assert!(queue.has_job("review", "head", ORIGINAL_DIGEST).expect("original key"));
+    assert!(!queue.has_job("review", "head", REPLACEMENT_DIGEST).expect("replacement key"));
+    let duplicate = started.clone();
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                duplicate.send("duplicate").expect("duplicate receiver");
+                Ok(())
+            },
+        )
+        .expect("identical key is a no-op");
+    tokio::task::yield_now().await;
+    assert!(received.try_recv().is_err());
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            REPLACEMENT_DIGEST.into(),
+            move |_, _| async move {
+                started.send("replacement").expect("replacement receiver");
+                Ok(())
+            },
+        )
+        .expect("replace digest");
+    assert!(queue.has_job("review", "head", REPLACEMENT_DIGEST).expect("replacement key"));
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("replacement starts"),
+        Some("replacement")
+    );
+    queue.shutdown_and_drain().await.expect("drain");
 }
 
 #[tokio::test]

@@ -2107,10 +2107,12 @@ async fn precompute_failure_retains_link_local_repository_refusal() {
             fixture.target.account.id.as_str().to_owned(),
             key.clone(),
             head.clone(),
-            |sink| {
+            "fixture-order-rules".to_owned(),
+            |sink, cancellation| {
                 review_precompute_work(
                     workspace_review(),
                     sink,
+                    cancellation,
                     Arc::clone(&fixture.store),
                     Arc::new(fixture.provider),
                     credentials(),

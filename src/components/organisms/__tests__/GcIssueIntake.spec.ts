@@ -143,3 +143,50 @@ it('pages provider issues and records a failed refresh in the existing task and 
   expect(wrapper.get('[role="alert"]').text()).toContain('Denied')
   expect(wrapper.findAll('li')).toHaveLength(1)
 })
+
+it('offers Next when a pull-request-only scan has more provider pages', async () => {
+  const following = 'https://api.github.com/repos/exploshot/next-git-gui/issues?per_page=100&state=open&page=11'
+  ipc.listProviderIssues.mockResolvedValueOnce({ status: 'ok', data: { items: [], nextCursor: following } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+
+  expect(wrapper.text()).toContain(copy.continue)
+  expect(wrapper.text()).not.toContain(copy.empty)
+  expect(wrapper.get('.pages button:last-child').attributes('disabled')).toBeUndefined()
+
+  await wrapper.get('.pages button:last-child').trigger('click')
+  await flushPromises()
+
+  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, following)
+  expect(wrapper.findAll('li')).toHaveLength(1)
+  expect(wrapper.text()).not.toContain(copy.continue)
+})
+
+it('retains Previous after a failed request and restores the prior page on retry', async () => {
+  const following = 'https://api.github.com/repos/exploshot/next-git-gui/issues?per_page=100&state=open&page=2'
+  const laterIssue = { ...issue, number: 974, title: 'Later issue' }
+  ipc.listProviderIssues.mockResolvedValueOnce({ status: 'ok', data: { items: [issue], nextCursor: following } })
+  ipc.listProviderIssues.mockResolvedValueOnce({ status: 'ok', data: { items: [laterIssue], nextCursor: null } })
+  ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Previous denied' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('.pages button:last-child').trigger('click')
+  await flushPromises()
+  await wrapper.get('.pages button:first-child').trigger('click')
+  await flushPromises()
+
+  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, null)
+  expect(wrapper.text()).toContain('Later issue')
+  expect(wrapper.get('.pages button:first-child').attributes('disabled')).toBeUndefined()
+  expect(wrapper.get('[role="alert"]').text()).toContain('Previous denied')
+  expect(useToastStore().items).toEqual([expect.objectContaining({
+    kind: 'error', message: copy.loadFailed, details: 'Previous denied',
+  })])
+
+  await wrapper.get('.pages button:first-child').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.text()).toContain(issue.title)
+  expect(wrapper.text()).not.toContain('Later issue')
+  expect(wrapper.get('.pages button:first-child').attributes('disabled')).toBeDefined()
+})

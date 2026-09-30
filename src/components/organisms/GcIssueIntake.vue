@@ -12,6 +12,7 @@ import { errorMessage } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null }>()
 type State = { kind: 'loading' } | Exclude<RepositoryProviderLink, { kind: 'connected' }> | { kind: 'ready' }
+type Navigation = 'initial' | 'refresh' | 'next' | 'previous'
 const state = ref<State>({ kind: 'loading' })
 const issues = ref<ProviderIssue[]>([])
 const nextCursor = ref<string | null>(null)
@@ -30,10 +31,11 @@ function failure(path: string, message: string): void {
   toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: message })
 }
 
-async function loadPage(pageCursor: string | null, owner = generation): Promise<void> {
+async function loadPage(pageCursor: string | null, owner = generation, navigation: Navigation = 'initial'): Promise<void> {
   const target = repository
   const path = props.repoPath
   if (target === null || path === null || loading.value) return
+  const sourceCursor = cursor.value
   loading.value = true
   loadError.value = null
   try {
@@ -43,7 +45,8 @@ async function loadPage(pageCursor: string | null, owner = generation): Promise<
       {
         outcome: response => owner !== generation || path !== props.repoPath ? TASK_ABANDONED
           : response.status === 'error' ? taskFailed(response.error.message) : TASK_SETTLED,
-        retry: { available: () => path === props.repoPath && repository === target, run: () => { void loadPage(pageCursor) } },
+        retry: { available: () => path === props.repoPath && repository === target && cursor.value === sourceCursor,
+          run: () => { void loadPage(pageCursor, generation, navigation) } },
       },
     )
     if (owner !== generation || path !== props.repoPath) return
@@ -55,6 +58,9 @@ async function loadPage(pageCursor: string | null, owner = generation): Promise<
     issues.value = result.data.items
     nextCursor.value = result.data.nextCursor
     cursor.value = pageCursor
+    if (navigation === 'refresh') history.value = []
+    if (navigation === 'next') history.value.push(sourceCursor)
+    if (navigation === 'previous') history.value.pop()
     toasts.remove(`repository-issues:${path}`)
   } catch (reason: unknown) {
     if (owner === generation && path === props.repoPath) {
@@ -106,19 +112,18 @@ async function resolve(path: string | null): Promise<void> {
 
 function refresh(): void {
   if (loading.value) return
-  history.value = []
-  void loadPage(null)
+  void loadPage(null, generation, 'refresh')
 }
 
 function next(): void {
   if (nextCursor.value === null || loading.value) return
-  history.value.push(cursor.value)
-  void loadPage(nextCursor.value)
+  void loadPage(nextCursor.value, generation, 'next')
 }
 
 function previous(): void {
-  if (history.value.length === 0 || loading.value) return
-  void loadPage(history.value.pop() ?? null)
+  const previousCursor = history.value.at(-1)
+  if (previousCursor === undefined || loading.value) return
+  void loadPage(previousCursor, generation, 'previous')
 }
 
 async function open(issue: ProviderIssue): Promise<void> {
@@ -150,7 +155,8 @@ watch(() => props.repoPath, path => { void resolve(path) }, { immediate: true })
       <button type="button" :disabled="loading" @click="refresh">{{ copy.refresh }}</button>
       <p v-if="loading" role="status">{{ copy.loading }}</p>
       <p v-if="loadError" role="alert">{{ copy.loadFailed }} {{ loadError }}</p>
-      <p v-if="!loading && loadError === null && issues.length === 0">{{ copy.empty }}</p>
+      <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status">{{ copy.continue }}</p>
+      <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor === null">{{ copy.empty }}</p>
       <ul v-if="issues.length">
         <li v-for="issue in issues" :key="issue.number">
           <strong>#{{ issue.number }} {{ issue.title }}</strong>

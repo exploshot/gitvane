@@ -18,7 +18,7 @@ withDefaults(defineProps<{ edgeToEdge?: boolean }>(), { edgeToEdge: false })
 </template>
 
 <style scoped>
-.app-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+.app-shell { position: fixed; inset: 0; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
 .shell-titlebar { height: var(--gc-shell-topbar-height); flex: none; border-bottom: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-topbar); }
 .shell-titlebar.shell-macos { padding-left: var(--gc-shell-native-controls-inset); }
 .shell-layout { display: flex; flex: 1; min-height: 0; }

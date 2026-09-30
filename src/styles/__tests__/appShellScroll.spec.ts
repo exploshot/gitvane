@@ -44,6 +44,8 @@ describe('app shell scroll containment', () => {
     }
 
     const shell = declarations(componentStyles(SHELL_PATH), '.app-shell')
+    expect(required(shell, 'position')).toBe('fixed')
+    expect(required(shell, 'inset')).toBe('0')
     expect(required(shell, 'height')).toBe('100%')
     expect(required(shell, 'min-height')).toBe('0')
     expect(required(shell, 'overflow')).toBe('hidden')

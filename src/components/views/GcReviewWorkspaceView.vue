@@ -406,9 +406,6 @@ watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.n
     void reviews.autoPageFiles(id)
   }
 }, { immediate: true })
-watch(() => [record.value?.section, analysis.active.analysis] as const, ([section, plan]) => {
-  if (section === 'constellation' && plan === null && record.value !== null) record.value.section = 'files'
-}, { immediate: true })
 watch(() => [providerTab.value?.id, record.value?.detail, record.value?.detail?.files.nextCursor] as const, ([id, detail]) => {
   if (id === undefined || detail === null || detail === undefined
     || detail.request.baseOid === null || detail.files.nextCursor !== null) return

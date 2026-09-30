@@ -259,7 +259,6 @@ describe('GcReviewWorkspaceView', () => {
     const detail = reviewWithFiles(analysis())
     detail.files.items[0]!.patch = '@@ -1,1 +1,1 @@\n-old\n+ready now\n'
     useReviewTabsStore().records[id]!.detail = detail
-    useReviewTabsStore().records[id]!.section = 'constellation'
     const wrapper = mountWorkspace()
     await flushPromises()
     const state = useReviewAnalysisStore().active
@@ -274,6 +273,35 @@ describe('GcReviewWorkspaceView', () => {
     expect(wrapper.get('[data-ui="pr-diff-pane"]').text()).toContain('ready now')
     expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
     expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps Constellation open with determinate progress before a manifest exists', async () => {
+    const id = openReviewWorkspace()
+    useReviewTabsStore().records[id]!.detail = review()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const state = useReviewAnalysisStore().active
+    state.analysis = null
+    state.manifest = null
+    state.analyzing = true
+    state.phase = 'analyzing'
+    state.progress = { phase: 'analyzing', stage: 'buildingStacks', filesDone: 1200, filesTotal: 3145,
+      stacksDone: 2, stacksTotal: 8, stacksPersisted: 1 }
+
+    await wrapper.get('[data-review-mode="constellation"]').trigger('click')
+    await flushPromises()
+
+    expect(useReviewTabsStore().records[id]!.section).toBe('constellation')
+    expect(wrapper.get('[data-review-mode="constellation"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('.review-constellation-host').exists()).toBe(true)
+    const progress = wrapper.get('[data-ui="review-constellation.progress"]')
+    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressDetail)
+    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressFiles(1200, 3145))
+    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressStacks(2, 8))
+    expect(progress.text()).toContain(REVIEW_ANALYSIS_COPY.progressPersisted(1))
+    expect(Number(progress.get('progress').attributes('value'))).toBeGreaterThan(0)
+    expect(commands.analyzePullRequest).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

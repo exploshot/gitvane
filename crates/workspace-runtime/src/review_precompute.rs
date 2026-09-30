@@ -89,13 +89,15 @@ impl ReviewPrecomputeCancellation {
         if *cancelled.borrow_and_update() {
             return Err(Error::ReviewAnalysisCancelled);
         }
+        tokio::pin!(work);
         tokio::select! {
             biased;
             changed = cancelled.changed() => {
-                changed.map_err(|error| Error::Ipc { detail: error.to_string() })?;
+                let _ = changed;
+                let _ = work.await;
                 Err(Error::ReviewAnalysisCancelled)
             }
-            result = work => Ok(result),
+            result = &mut work => Ok(result),
         }
     }
 }

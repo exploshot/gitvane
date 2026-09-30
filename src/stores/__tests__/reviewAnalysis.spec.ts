@@ -456,6 +456,37 @@ describe('review analysis store', () => {
     }
   })
 
+  it('keeps waiting beyond the progress timeout while precompute remains active', async () => {
+    vi.useFakeTimers()
+    try {
+      let manifestReady = false
+      mockCommands.getReviewAnalysisManifest.mockImplementation(async () => manifestReady
+        ? ok(paged(analysis()))
+        : { status: 'error', error: { code: 'not_found', message: 'review analysis manifest is pending' } })
+      mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
+        phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
+        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
+      }))
+      const store = useReviewAnalysisStore()
+      const loading = store.load(review, headOid)
+      await Promise.resolve()
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(
+        REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS + REVIEW_PRECOMPUTE_POLL_MS * 2,
+      )
+      expect(store.active.loading).toBe(true)
+      expect(store.active.error).toBeNull()
+      expect(store.active.progress?.filesDone).toBe(1200)
+      manifestReady = true
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await loading
+      expect(store.active.manifest?.scope.headOid).toBe(headOid)
+      expect(store.active.error).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('subscribes retry to a sync job while the automatic manifest load is in flight', async () => {
     let releaseLoad!: (value: unknown) => void
     mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(resolve => { releaseLoad = resolve }))

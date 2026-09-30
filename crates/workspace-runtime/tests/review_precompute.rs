@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc as std_mpsc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -363,6 +364,8 @@ async fn head_change_drops_blocked_capture_before_replacement_starts() {
 async fn cancelled_blocking_worker_exits_before_replacement_takes_account_slot() {
     let queue = ReviewPrecomputeQueue::default();
     let (started, mut received) = mpsc::unbounded_channel();
+    let (worker_cancelled, mut worker_cancelled_received) = mpsc::unbounded_channel();
+    let (release_worker, wait_for_release) = std_mpsc::channel();
     let stopped = Arc::new(AtomicUsize::new(0));
     let worker_stopped = Arc::clone(&stopped);
     queue
@@ -376,6 +379,8 @@ async fn cancelled_blocking_worker_exits_before_replacement_takes_account_slot()
                     started.send(()).expect("worker starts");
                     loop {
                         if let Err(error) = cancellation.checkpoint() {
+                            worker_cancelled.send(()).expect("cancellation observed");
+                            wait_for_release.recv().expect("worker release");
                             worker_stopped.store(1, Ordering::SeqCst);
                             return Err(error);
                         }
@@ -402,6 +407,12 @@ async fn cancelled_blocking_worker_exits_before_replacement_takes_account_slot()
             },
         )
         .expect("replace old work");
+    tokio::time::timeout(TEST_DEADLINE, worker_cancelled_received.recv())
+        .await
+        .expect("worker observes cancellation");
+    let replacement_waited = replacement_started.try_recv().is_err();
+    release_worker.send(()).expect("release blocking worker");
+    assert!(replacement_waited, "replacement waits for blocking worker");
     assert_eq!(
         tokio::time::timeout(TEST_DEADLINE, replacement_started.recv())
             .await

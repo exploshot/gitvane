@@ -1,9 +1,12 @@
+import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import type { DiffFile, LocalPullRequestRecord } from '@/types/generated/bindings'
 
@@ -105,6 +108,38 @@ describe('local pull requests', () => {
     expect(store.loaded).toBe(true)
     expect(useToastStore().items).toEqual([])
     expect(tasks.failures).toEqual([])
+  })
+
+  it('discards a closed repository load before a failed response can raise a toast', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const raw = 'validation rejected input: repository path must identify its working directory'
+    const failure = { status: 'error', error: { code: 'validation', message: raw } }
+    commands.listLocalPullRequests.mockResolvedValueOnce(failure)
+    const store = useLocalPullRequestsStore()
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(useToastStore().items).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+
+    let resolveLoad!: (value: unknown) => void
+    commands.listLocalPullRequests.mockReturnValueOnce(new Promise<unknown>(done => { resolveLoad = done }))
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    const card = shallowMount(GcLocalPullRequests, { global: { plugins: [pinia] } })
+    expect(useBackgroundTasksStore().tasks).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+
+    repository.repoPath = null
+    expect(store.repoPath).toBeNull()
+    expect(store.loading).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toEqual([])
+    expect(useBackgroundTasksStore().failures).toEqual([])
+    expect(useToastStore().items).toEqual([])
+
+    resolveLoad(failure)
+    await flushPromises()
+    expect(store.error).toBeNull()
+    expect(useBackgroundTasksStore().failures).toEqual([])
+    expect(useToastStore().items).toEqual([])
+    card.unmount()
   })
 
   it('creates a branch-backed local pull request and exposes a refusal', async () => {

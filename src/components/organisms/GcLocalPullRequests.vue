@@ -68,7 +68,8 @@ async function create(): Promise<void> {
 
 watch(repoPath, (path) => {
   if (path !== null) void localPullRequests.load(path)
-}, { immediate: true })
+  else localPullRequests.clearRepository()
+}, { immediate: true, flush: 'sync' })
 </script>
 
 <template>

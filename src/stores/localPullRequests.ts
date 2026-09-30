@@ -16,6 +16,7 @@ import {
   localReviewThreadRefusal,
 } from '@/constants/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type {
@@ -71,6 +72,7 @@ interface LocalPullRequestsState {
   error: string | null
   createError: string | null
   generation: number
+  activeTaskId: BackgroundTaskId | null
   reviews: Record<string, LocalReviewState>
 }
 
@@ -92,14 +94,37 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     error: null,
     createError: null,
     generation: 0,
+    activeTaskId: null,
     reviews: {},
   }),
   actions: {
+    clearRepository(): void {
+      const path = this.repoPath
+      ++this.generation
+      const tasks = useBackgroundTasksStore()
+      if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
+      this.activeTaskId = null
+      if (path !== null) {
+        useToastStore().remove(`${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${path}`)
+        for (const failure of tasks.failures) {
+          if (failure.kind === 'localPullRequests' && failure.repoPath === path) tasks.dismiss(failure.id)
+        }
+      }
+      this.repoPath = null
+      this.records = []
+      this.loading = false
+      this.loaded = false
+      this.error = null
+      this.createError = null
+    },
     async load(repoPath: string): Promise<boolean> {
+      if (this.repoPath !== null && this.repoPath !== repoPath) this.clearRepository()
       const generation = ++this.generation
       const tasks = useBackgroundTasksStore()
       const toasts = useToastStore()
+      if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
       const taskId = tasks.begin({ kind: 'localPullRequests', repoPath })
+      this.activeTaskId = taskId
       const toastKey = `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${repoPath}`
       const fail = (message: string, details: string): void => {
         this.error = message
@@ -111,9 +136,6 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           label: LOCAL_PULL_REQUEST_COPY.refresh,
           run: async () => { await this.load(repoPath) },
         } })
-      }
-      if (this.repoPath !== null && this.repoPath !== repoPath) {
-        toasts.remove(`${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${this.repoPath}`)
       }
       this.repoPath = repoPath
       this.loading = true
@@ -145,7 +167,10 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         } else tasks.abandon(taskId)
         return false
       } finally {
-        if (generation === this.generation && repoPath === this.repoPath) this.loading = false
+        if (generation === this.generation && repoPath === this.repoPath) {
+          this.loading = false
+          this.activeTaskId = null
+        }
       }
     },
     async create(repoPath: string, input: LocalPullRequestCreateInput): Promise<LocalPullRequestRecord | null> {

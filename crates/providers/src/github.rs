@@ -236,9 +236,11 @@ impl GithubAdapter {
             scanned += 1;
             let mut items = Vec::new();
             for value in &page.items {
-                if let Some(issue) =
-                    crate::provider_issues::github_issue(value, self.scope().instance())?
-                {
+                if let Some(issue) = crate::provider_issues::github_issue(
+                    value,
+                    self.scope().instance(),
+                    repository.locator(),
+                )? {
                     items.push(issue);
                 }
             }

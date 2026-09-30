@@ -157,7 +157,11 @@ impl GitlabAdapter {
             ("state", GITLAB_QUERY_STATE_OPENED.to_owned()),
         ];
         map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
-            crate::provider_issues::gitlab_issue(value, self.scope().instance())
+            crate::provider_issues::gitlab_issue(
+                value,
+                self.scope().instance(),
+                repository.locator(),
+            )
         })
     }
     pub async fn change_request(

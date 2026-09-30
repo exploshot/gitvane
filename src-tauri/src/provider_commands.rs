@@ -1264,15 +1264,12 @@ pub async fn list_provider_issues(
 #[specta::specta]
 pub async fn open_provider_issue_in_browser(
     state: State<'_, Arc<ProviderService>>,
-    connection_id: String,
-    web_url: String,
+    repository: ProviderRepository,
+    number: u64,
 ) -> Result<(), IpcError> {
-    let connection = state.connection(&connection_id).await.map_err(IpcError::from)?;
-    let url = core::validate_change_request_browser_url(
-        connection.adapter.scope().instance().web_origin(),
-        &web_url,
-    )
-    .map_err(IpcError::from)?;
+    let url = core::provider_issue_browser_url_impl(&**state, repository, number)
+        .await
+        .map_err(IpcError::from)?;
     tauri_plugin_opener::open_url(url, None::<&str>)
         .map_err(|_| Error::Ipc { detail: BROWSER_ISSUE_OPEN_FAILED.to_owned() })?;
     Ok(())

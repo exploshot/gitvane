@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderLink'
+import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -78,17 +78,29 @@ async function resolve(path: string | null): Promise<void> {
   if (path === null) { state.value = { kind: 'notLinked', reason: 'noRepository' }; return }
   state.value = { kind: 'loading' }
   try {
-    const link = await resolveRepositoryProviderLink(path)
+    const link = await resolveRepositoryIssueProviderLink(path)
     if (owner !== generation) return
-    if (link.kind !== 'connected') { state.value = link; return }
+    if (link.kind !== 'connected') {
+      state.value = link
+      if (link.kind === 'error') failure(path, link.message)
+      return
+    }
     const mapped = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
     if (owner !== generation) return
-    if (mapped.status === 'error') { state.value = { kind: 'error', message: mapped.error.message }; return }
+    if (mapped.status === 'error') {
+      state.value = { kind: 'error', message: mapped.error.message }
+      failure(path, mapped.error.message)
+      return
+    }
     repository = mapped.data
     state.value = { kind: 'ready' }
     await loadPage(null, owner)
   } catch (reason: unknown) {
-    if (owner === generation) state.value = { kind: 'error', message: errorMessage(reason, copy.loadFailed) }
+    if (owner === generation) {
+      const message = errorMessage(reason, copy.loadFailed)
+      state.value = { kind: 'error', message }
+      failure(path, message)
+    }
   }
 }
 
@@ -114,7 +126,7 @@ async function open(issue: ProviderIssue): Promise<void> {
   if (target === null || opening.value) return
   opening.value = true
   try {
-    const result = await commands.openProviderIssueInBrowser(target.connectionId, issue.webUrl)
+    const result = await commands.openProviderIssueInBrowser(target, issue.number)
     if (result.status === 'error') toasts.show({ key: 'repository-issue-open', kind: 'error', message: copy.openFailed, details: result.error.message })
   } catch (reason: unknown) {
     toasts.show({ key: 'repository-issue-open', kind: 'error', message: copy.openFailed, details: errorMessage(reason, copy.openFailed) })

@@ -112,6 +112,9 @@ pub const BROWSER_REVIEW_TARGET_NOT_CACHED: &str = "Pull request repository is n
 const MIN_BROWSER_REVIEW_NUMBER: u64 = 1;
 const BROWSER_REVIEW_NUMBER_INVALID: &str = "Pull request number must be positive";
 const BROWSER_REVIEW_URL_INVALID: &str = "Pull request browser URL is invalid";
+const GITHUB_PULL_REQUEST_PATH: &str = "pull";
+const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
+const GITLAB_BROWSER_SEPARATOR: &str = "-";
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
@@ -213,6 +216,24 @@ pub async fn list_provider_issues_impl(
     Ok(ProviderIssuePage { items: page.items, next_cursor: page.next.map(|url| url.to_string()) })
 }
 
+pub async fn provider_issue_browser_url_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<String, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    let mapped = connection.repository(identity.locator()).await?;
+    if mapped.remote_id != *identity.remote_id() || mapped.full_path != repository.full_path {
+        return Err(invalid("Issue repository identity changed"));
+    }
+    providers::provider_issues::issue_browser_url(
+        connection.scope().instance(),
+        identity.locator(),
+        number,
+    )
+}
+
 pub fn validate_change_request_browser_url(
     origin: &InstanceOrigin,
     raw: &str,
@@ -225,6 +246,27 @@ pub fn validate_change_request_browser_url(
     }
     let url = url::Url::parse(raw).map_err(|_| invalid(BROWSER_REVIEW_URL_INVALID))?;
     Ok(origin.accept(&url)?.to_string())
+}
+
+pub fn change_request_browser_url(
+    instance: &identity::ProviderInstance,
+    locator: &identity::RepositoryLocator,
+    number: u64,
+) -> Result<String, Error> {
+    if number < MIN_BROWSER_REVIEW_NUMBER {
+        return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
+    }
+    let mut segments: Vec<&str> = locator.namespace().iter().map(String::as_str).collect();
+    segments.push(locator.name());
+    if instance.kind() == ProviderKind::GitLab {
+        segments.extend([GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH]);
+    } else {
+        locator.require_flat()?;
+        segments.push(GITHUB_PULL_REQUEST_PATH);
+    }
+    let number = number.to_string();
+    segments.push(&number);
+    Ok(instance.web_origin().resolve(&segments, &[])?.to_string())
 }
 
 pub async fn change_request_browser_url_impl(
@@ -247,10 +289,11 @@ pub async fn change_request_browser_url_impl(
         identity::RepositoryLocator::parse(&full_path)?,
     );
     let request = connection.request(&repository, number).await?;
-    let url = validate_change_request_browser_url(
-        connection.scope().instance().web_origin(),
-        &request.web_url,
-    )?;
+    if request.number != number {
+        return Err(invalid(BROWSER_REVIEW_URL_INVALID));
+    }
+    let url =
+        change_request_browser_url(connection.scope().instance(), repository.locator(), number)?;
     source.require_registered_account(&connection_id, &account_id).await?;
     Ok(url)
 }

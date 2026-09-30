@@ -50,7 +50,7 @@ it('loads the OAuth-connected remote provider issues without a tracker project k
   expect(wrapper.find('script').exists()).toBe(false)
   expect(wrapper.text()).toContain(issue.title)
   await wrapper.get('li button').trigger('click')
-  expect(ipc.openProviderIssueInBrowser).toHaveBeenCalledWith(account.connectionId, issue.webUrl)
+  expect(ipc.openProviderIssueInBrowser).toHaveBeenCalledWith(repository, issue.number)
 })
 
 it('uses the linked GitLab account for a GitLab remote', async () => {
@@ -73,6 +73,19 @@ it('uses the linked GitLab account for a GitLab remote', async () => {
   expect(ipc.listProviderIssues).toHaveBeenCalledWith(gitlabRepository, null)
 })
 
+it('loads issues for a connected remote without a cached provider repository', async () => {
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unverified', repository: linked }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/uncached' } })
+  await flushPromises()
+
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.fullPath)
+  expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null)
+  expect(wrapper.findAll('li')).toHaveLength(1)
+})
+
 it('offers an action to connect the matching account when no account is connected', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
     resolution: { kind: 'unconnectedHost' }, unrecognizedRemotes: [], unconnectedHosts: ['github.com'],
@@ -86,6 +99,32 @@ it('offers an action to connect the matching account when no account is connecte
   const shell = useShellStore()
   expect(shell.activeView).toBe('settings')
   expect(shell.settingsSection).toBe('accounts')
+})
+
+it('toasts repository mapping failures after resolving a connected account', async () => {
+  ipc.mapProviderRepository.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Access expired' } })
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toContain('Access expired')
+  expect(useToastStore().items).toEqual([expect.objectContaining({
+    key: 'repository-issues:/repos/next-git-gui', kind: 'error',
+    message: copy.loadFailed, details: 'Access expired',
+  })])
+  expect(ipc.listProviderIssues).not.toHaveBeenCalled()
+})
+
+it('toasts thrown repository resolution failures', async () => {
+  ipc.resolveRepositoryProviderLink.mockRejectedValueOnce(new Error('Connection unavailable'))
+
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toContain('Connection unavailable')
+  expect(useToastStore().items).toEqual([expect.objectContaining({
+    kind: 'error', message: copy.loadFailed, details: 'Connection unavailable',
+  })])
 })
 
 it('pages provider issues and records a failed refresh in the existing task and toast stores', async () => {

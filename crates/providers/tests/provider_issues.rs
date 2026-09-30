@@ -1,5 +1,7 @@
-use providers::contract::identity::{Deployment, ProviderInstance, ProviderKind};
-use providers::provider_issues::{github_issue, gitlab_issue};
+use providers::contract::identity::{
+    Deployment, ProviderInstance, ProviderKind, RepositoryLocator,
+};
+use providers::provider_issues::{github_issue, gitlab_issue, issue_browser_url};
 use providers::transport::origin::InstanceOrigin;
 use serde_json::json;
 
@@ -19,28 +21,57 @@ fn instance(kind: ProviderKind) -> ProviderInstance {
 #[test]
 fn github_issue_filters_pull_requests_and_rejects_foreign_urls() {
     let provider = instance(ProviderKind::GitHub);
+    let locator = RepositoryLocator::parse("acme/repo").unwrap();
     let rows = [
         json!({"number": 7, "title": "Fix bug", "user": {"login": "alice"}, "html_url": "https://github.com/acme/repo/issues/7"}),
         json!({"number": 8, "title": "PR", "pull_request": {}, "user": {"login": "alice"}, "html_url": "https://github.com/acme/repo/pull/8"}),
     ];
-    let parsed =
-        rows.iter().map(|row| github_issue(row, &provider)).collect::<Result<Vec<_>, _>>().unwrap();
+    let parsed = rows
+        .iter()
+        .map(|row| github_issue(row, &provider, &locator))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
     assert!(parsed.iter().flatten().count() >= 1);
     assert_eq!(parsed.iter().flatten().count(), 1);
     assert_eq!(parsed[0].as_ref().unwrap().number, 7);
     let foreign = json!({"number": 9, "title": "Bad", "user": {"login": "alice"}, "html_url": "https://attacker.example/issues/9"});
-    assert!(github_issue(&foreign, &provider).is_err());
+    assert!(github_issue(&foreign, &provider, &locator).is_err());
 }
 
 #[test]
 fn gitlab_issue_uses_project_iid_and_validates_required_fields() {
     let provider = instance(ProviderKind::GitLab);
+    let locator = RepositoryLocator::parse("acme/repo").unwrap();
     let rows = [
         json!({"iid": 12, "title": "Fix bug", "author": {"username": "alice"}, "web_url": "https://gitlab.com/acme/repo/-/issues/12"}),
         json!({"iid": 0, "title": "Bad", "author": {"username": "alice"}, "web_url": "https://gitlab.com/acme/repo/-/issues/0"}),
     ];
-    let parsed = rows.iter().map(|row| gitlab_issue(row, &provider)).collect::<Vec<_>>();
+    let parsed = rows.iter().map(|row| gitlab_issue(row, &provider, &locator)).collect::<Vec<_>>();
     assert!(parsed.iter().filter(|outcome| outcome.is_ok()).count() >= 1);
     assert_eq!(parsed[0].as_ref().unwrap().number, 12);
     assert!(parsed[1].is_err());
+}
+
+#[test]
+fn issue_links_bind_to_repository_and_number_for_both_providers() {
+    let github = instance(ProviderKind::GitHub);
+    let github_locator = RepositoryLocator::parse("acme/repo").unwrap();
+    let github_url = issue_browser_url(&github, &github_locator, 973).unwrap();
+    assert_eq!(github_url, "https://github.com/acme/repo/issues/973");
+    for wrong_url in [
+        "https://github.com/other/repo/issues/973",
+        "https://github.com/acme/repo/issues/974",
+        "https://github.com/acme/repo/settings",
+    ] {
+        let row = json!({"number": 973, "title": "Fix bug", "user": {"login": "alice"}, "html_url": wrong_url});
+        assert!(github_issue(&row, &github, &github_locator).is_err());
+    }
+
+    let gitlab = instance(ProviderKind::GitLab);
+    let gitlab_locator = RepositoryLocator::parse("group/subgroup/repo").unwrap();
+    let gitlab_url = issue_browser_url(&gitlab, &gitlab_locator, 973).unwrap();
+    assert_eq!(gitlab_url, "https://gitlab.com/group/subgroup/repo/-/issues/973");
+    let wrong = json!({"iid": 973, "title": "Fix bug", "author": {"username": "alice"},
+        "web_url": "https://gitlab.com/group/other/repo/-/issues/973"});
+    assert!(gitlab_issue(&wrong, &gitlab, &gitlab_locator).is_err());
 }

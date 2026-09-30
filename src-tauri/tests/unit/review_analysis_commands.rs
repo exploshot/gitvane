@@ -348,6 +348,7 @@ fn target() -> ResolvedReviewTarget {
             labels: None,
             review_decision: None,
             provider_updated_at: None,
+            facts: Default::default(),
         },
         repository_access: None,
     }
@@ -460,6 +461,13 @@ async fn live_review_without_cached_pull_request_persists_durable_draft_id() {
     assert_eq!(stored.remote_pull_request_id, REMOTE_PULL_REQUEST_ID);
     assert_eq!(stored.head_oid.as_str(), HEAD_OID);
     assert_eq!(stored.base_oid.as_ref().map(CommitOid::as_str), Some(TARGET_TIP_OID));
+    assert_eq!(stored.facts.changes_count, Some(1));
+    assert_eq!(stored.facts.head_ref_name.as_deref(), Some("topic"));
+    assert_eq!(stored.facts.base_ref_name.as_deref(), Some("main"));
+    assert!(stored.facts.presence.changes_count);
+    assert!(stored.facts.presence.head_ref_name);
+    assert!(stored.facts.presence.base_ref_name);
+    assert_eq!(stored.facts.is_stacked, None);
     let second_id =
         resolve_review_pull_request_id_impl(&workspace_review(), &store, &provider).await.unwrap();
     assert_eq!(second_id, first_id);

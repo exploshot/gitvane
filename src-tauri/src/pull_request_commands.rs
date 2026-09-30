@@ -207,7 +207,9 @@ pub async fn sync_pull_requests(
                 )
                 .await
             };
-            Ok(complete_pr_sync_with_precompute(summary, scheduling).await)
+            Ok::<PrSyncSummary, IpcError>(
+                complete_pr_sync_with_precompute(summary, scheduling).await,
+            )
         })
         .await?;
     if let PrSyncSummary::Synced { provider_account_id, .. } = &summary {

@@ -64,6 +64,8 @@ const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
     "Review repository path does not match the cached provider repository";
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
 const REVIEW_NUMBER_MISMATCH: &str = "Fetched pull request number does not match the review";
+const REVIEW_CHANGED_FILE_COUNT_OUT_OF_RANGE: &str =
+    "Review changed file count exceeds storage range";
 const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
     "Review analysis scope does not match the stored pull request";
 const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the current analysis";
@@ -258,6 +260,25 @@ pub(crate) async fn resolve_review_pull_request_id_impl(
     if request.number != review.number {
         return Err(IpcError::from(invalid(REVIEW_NUMBER_MISMATCH)));
     }
+    let changes_count = request
+        .changed_files
+        .map(i64::try_from)
+        .transpose()
+        .map_err(|_| IpcError::from(invalid(REVIEW_CHANGED_FILE_COUNT_OUT_OF_RANGE)))?;
+    let facts = store::PullRequestFacts {
+        presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
+            is_stacked: request.native_stack.is_some(),
+            changes_count: changes_count.is_some(),
+            head_ref_name: true,
+            base_ref_name: true,
+            ..Default::default()
+        },
+        is_stacked: request.native_stack.as_ref().map(|_| true),
+        changes_count,
+        head_ref_name: Some(request.source.ref_name),
+        base_ref_name: Some(request.target.ref_name),
+        ..Default::default()
+    };
     let record = store::PullRequestRecord {
         id: store::RecordId::generate().map_err(IpcError::from)?,
         provider_repository_id: repository.id,
@@ -282,6 +303,7 @@ pub(crate) async fn resolve_review_pull_request_id_impl(
         labels: None,
         review_decision: None,
         provider_updated_at: Some(request.updated_at.epoch_seconds()),
+        facts,
     };
     let id = store.insert_review_pull_request_if_missing(record).await.map_err(IpcError::from)?;
     Ok(id.as_str().to_string())

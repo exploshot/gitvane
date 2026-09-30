@@ -806,6 +806,7 @@ async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft()
             labels: None,
             review_decision: None,
             provider_updated_at: None,
+            facts: Default::default(),
         })
         .await
         .expect("pull request stored");
@@ -928,6 +929,7 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
             labels: None,
             review_decision: None,
             provider_updated_at: None,
+            facts: Default::default(),
         })
         .await
         .expect("pull request stored");

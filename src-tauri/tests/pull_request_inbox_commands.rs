@@ -295,6 +295,7 @@ fn sync_item(id: i64, number: u32, title: &str) -> PullRequestSyncItem {
         review_decision: None,
         labels: Vec::new(),
         reviewers: None,
+        facts: Default::default(),
         updated_at: Timestamp::from_epoch_seconds(BASE_TIMESTAMP).unwrap(),
     }
 }

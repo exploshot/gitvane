@@ -8,7 +8,7 @@ use gitvane_core::pr_fact_refresh::{
 };
 use gitvane_core::provider_adapter::{
     sync_pull_requests_for_adapter, sync_pull_requests_for_adapter_full, Adapter,
-    GITLAB_CONFLICT_DETAIL_RETRY_SECONDS,
+    CONFLICT_DETAIL_RETRY_SECONDS,
 };
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{
@@ -615,7 +615,7 @@ async fn pending_gitlab_conflict_detail_waits_for_retry_interval() {
         Some(TEST_HEAD)
     );
     assert!(cached.facts.conflict_retry_after.is_some_and(|retry_after| {
-        retry_after >= attempted_at + GITLAB_CONFLICT_DETAIL_RETRY_SECONDS
+        retry_after >= attempted_at + CONFLICT_DETAIL_RETRY_SECONDS
     }));
     let settled = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(settled.targets.len(), pending.targets.len());
@@ -1012,6 +1012,109 @@ async fn failed_github_unknown_refresh_retries_before_recording_the_head() {
     assert_eq!(requests.len(), 7);
     assert_eq!(requests[4].url().path(), "/graphql");
     assert_eq!(requests[6].url().path(), requests[4].url().path());
+    assert!(transport.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([])),
+                github_repository_response(),
+                github_page("UNKNOWN"),
+                github_repository_response(),
+                github_page("UNKNOWN"),
+                github_repository_response(),
+                github_page("MERGEABLE"),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = github_connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://github.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let pending = sql.list_pull_request_cache_targets(None).await.unwrap();
+    let population = pending.targets.len();
+    assert_eq!(population, 1);
+    assert!(pending.targets[0].needs_fact_refresh);
+
+    let attempted_at = SystemClock.unix_seconds().unwrap();
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let attempted = sql
+        .find_pull_request_by_provider_repository_and_number(
+            pending.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("pending pull request");
+    assert_eq!(attempted.facts.has_conflict, None);
+    assert_eq!(
+        attempted.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_HEAD)
+    );
+    assert!(attempted.facts.conflict_retry_after.is_some_and(|retry_after| {
+        retry_after >= attempted_at + CONFLICT_DETAIL_RETRY_SECONDS
+    }));
+    let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(waiting.targets.len(), population);
+    assert!(!waiting.targets[0].needs_fact_refresh);
+
+    expire_conflict_retry(directory.path());
+    let due = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(due.targets.len(), population);
+    assert!(due.targets[0].needs_fact_refresh);
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let resolved = sql
+        .find_pull_request_by_provider_repository_and_number(
+            due.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("resolved pull request");
+    assert_eq!(resolved.facts.has_conflict, Some(false));
+    assert_eq!(resolved.facts.conflict_retry_after, None);
+    let settled = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(settled.targets.len(), population);
+    assert!(!settled.targets[0].needs_fact_refresh);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 7);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 

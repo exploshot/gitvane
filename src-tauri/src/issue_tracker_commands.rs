@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use gitvane_core::issue_trackers::{self, TrackerPersistence};
 use shared_errors::Error;
 use shared_types::{
     RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
@@ -11,7 +10,7 @@ use tauri::State;
 use crate::error::IpcError;
 use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
 
-pub use gitvane_core::issue_trackers::TrackerService;
+pub type TrackerService = gitvane_core::issue_trackers::TrackerService;
 
 const ISSUE_BROWSER_FAILED: &str = "could not open the issue in your browser";
 
@@ -38,11 +37,13 @@ pub enum TrackerCredentialState {
     CleanupUncertain,
 }
 
-impl From<TrackerPersistence> for TrackerConnectOutcome {
-    fn from(outcome: TrackerPersistence) -> Self {
+impl From<gitvane_core::issue_trackers::TrackerPersistence> for TrackerConnectOutcome {
+    fn from(outcome: gitvane_core::issue_trackers::TrackerPersistence) -> Self {
         match outcome {
-            TrackerPersistence::Connected(connection) => Self::Connected { connection },
-            TrackerPersistence::Partial {
+            gitvane_core::issue_trackers::TrackerPersistence::Connected(connection) => {
+                Self::Connected { connection }
+            }
+            gitvane_core::issue_trackers::TrackerPersistence::Partial {
                 connection,
                 previously_configured,
                 metadata_error,
@@ -67,9 +68,14 @@ pub fn persist_connected_tracker(
     persist: impl FnOnce() -> Result<(), Error>,
     cleanup: impl FnOnce() -> Result<(), Error>,
 ) -> Result<TrackerConnectOutcome, IpcError> {
-    issue_trackers::persist_connected_tracker(connection, previously_configured, persist, cleanup)
-        .map(TrackerConnectOutcome::from)
-        .map_err(IpcError::from)
+    gitvane_core::issue_trackers::persist_connected_tracker(
+        connection,
+        previously_configured,
+        persist,
+        cleanup,
+    )
+    .map(TrackerConnectOutcome::from)
+    .map_err(IpcError::from)
 }
 
 async fn admitted_bindings(
@@ -77,7 +83,7 @@ async fn admitted_bindings(
     repo_path: String,
 ) -> Result<Vec<RepositoryTrackerBinding>, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        issue_trackers::get_bindings_impl(&store, &repo_path)
+        gitvane_core::issue_trackers::get_bindings_impl(&store, &repo_path)
     })
     .await
 }
@@ -87,7 +93,7 @@ async fn admitted_bindings(
 pub async fn list_issue_tracker_connections(
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<Vec<TrackerConnection>, IpcError> {
-    issue_trackers::list_connections_impl(&service).await.map_err(IpcError::from)
+    gitvane_core::issue_trackers::list_connections_impl(&service).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -97,7 +103,7 @@ pub async fn connect_issue_tracker(
     access_token: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<TrackerConnectOutcome, IpcError> {
-    issue_trackers::connect_impl(&service, connection, access_token)
+    gitvane_core::issue_trackers::connect_impl(&service, connection, access_token)
         .await
         .map(TrackerConnectOutcome::from)
         .map_err(IpcError::from)
@@ -109,7 +115,9 @@ pub async fn disconnect_issue_tracker(
     connection: TrackerConnection,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<(), IpcError> {
-    issue_trackers::disconnect_impl(&service, connection).await.map_err(IpcError::from)
+    gitvane_core::issue_trackers::disconnect_impl(&service, connection)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -136,13 +144,17 @@ pub async fn put_issue_tracker_binding(
     binding: RepositoryTrackerBinding,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<(), IpcError> {
-    issue_trackers::put_binding_admitted(&service, binding, |store, binding| async move {
-        let repo_path = binding.repository_path.clone();
-        run_repository_operation(repo_path, GitOperationKind::Read, move || {
-            issue_trackers::put_binding_impl(&store, &binding)
-        })
-        .await
-    })
+    gitvane_core::issue_trackers::put_binding_admitted(
+        &service,
+        binding,
+        |store, binding| async move {
+            let repo_path = binding.repository_path.clone();
+            run_repository_operation(repo_path, GitOperationKind::Read, move || {
+                gitvane_core::issue_trackers::put_binding_impl(&store, &binding)
+            })
+            .await
+        },
+    )
     .await
 }
 
@@ -153,13 +165,17 @@ pub async fn remove_issue_tracker_binding(
     connection_id: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<(), IpcError> {
-    issue_trackers::remove_binding_admitted(
+    gitvane_core::issue_trackers::remove_binding_admitted(
         &service,
         repo_path,
         connection_id,
         |store, repo_path, connection_id| async move {
             run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-                issue_trackers::remove_binding_impl(&store, &repo_path, &connection_id)
+                gitvane_core::issue_trackers::remove_binding_impl(
+                    &store,
+                    &repo_path,
+                    &connection_id,
+                )
             })
             .await
         },
@@ -175,7 +191,7 @@ pub async fn get_issue_tracker_preview(
     issue_id: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<TrackerIssueOutcome, IpcError> {
-    issue_trackers::preview_admitted(
+    gitvane_core::issue_trackers::preview_admitted(
         &service,
         repo_path,
         connection_id,
@@ -194,7 +210,7 @@ pub async fn list_assigned_issue_tracker_issues(
     offset: u32,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<TrackerIssueListOutcome, IpcError> {
-    issue_trackers::list_assigned_admitted(
+    gitvane_core::issue_trackers::list_assigned_admitted(
         &service,
         repo_path,
         connection_id,
@@ -214,7 +230,7 @@ pub async fn list_open_issue_tracker_issues(
     offset: u32,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<TrackerIssueListOutcome, IpcError> {
-    issue_trackers::list_open_admitted(
+    gitvane_core::issue_trackers::list_open_admitted(
         &service,
         repo_path,
         connection_id,
@@ -233,7 +249,7 @@ pub async fn open_issue_tracker_issue(
     issue_id: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<(), IpcError> {
-    issue_trackers::open_issue_admitted(
+    gitvane_core::issue_trackers::open_issue_admitted(
         &service,
         repo_path,
         connection_id,
@@ -257,7 +273,7 @@ pub async fn get_issue_tracker_asset(
     asset_id: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<Vec<u8>, IpcError> {
-    issue_trackers::asset_admitted(
+    gitvane_core::issue_trackers::asset_admitted(
         &service,
         repo_path,
         connection_id,

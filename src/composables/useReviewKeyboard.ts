@@ -27,7 +27,7 @@ export interface ReviewKeyboardHandlers {
   setDensity?: (density: ReviewDensity) => void
   markRead?: () => void
   enabled?: () => boolean
-  composerOpen?: () => boolean
+  composerOpen?: (target: EventTarget | null) => boolean
 }
 
 const REVIEW_SHORTCUT_ACTIONS: Record<ReviewShortcutId, (handlers: ReviewKeyboardHandlers) => void> = {
@@ -81,7 +81,7 @@ export function handleReviewKeyboardEvent(event: KeyboardEvent, handlers: Review
   if (event.defaultPrevented || isReviewKeyboardTargetEditable(event.target)) return false
   const id = reviewShortcutIdForEvent(event)
   if (id === null) return false
-  const composerOpen = handlers.composerOpen !== undefined && handlers.composerOpen()
+  const composerOpen = handlers.composerOpen !== undefined && handlers.composerOpen(event.target)
   if (composerOpen && id !== REVIEW_COMPOSER_ESCAPE_ID) return false
   if (handlers.constellationActive?.()) {
     const density = REVIEW_CONSTELLATION_DENSITY_SHORTCUTS[id]

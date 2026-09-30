@@ -1,6 +1,6 @@
 --- a/dist/driver/plugin-client.js
 +++ b/dist/driver/plugin-client.js
-@@ -68,7 +68,12 @@
+@@ -68,7 +68,13 @@
                  resolve();
                  return;
              }
@@ -15,3 +15,14 @@
              this._ws.on('open', () => {
                  // Connected to MCP Bridge plugin
                  this._reconnectAttempts = 0;
+--- a/dist/server.js
++++ b/dist/server.js
+@@ -70,7 +70,7 @@
+                 throw new Error(`Unknown tool: ${request.params.name}`);
+             }
+             const output = await tool.handler(request.params.arguments);
+-            return { content: toolResultToContent(output) };
++            return { content: toolResultToContent(output), isError: false };
+         }
+         catch (error) {
+             const message = error instanceof Error ? error.message : String(error);

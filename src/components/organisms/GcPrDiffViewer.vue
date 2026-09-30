@@ -3,7 +3,6 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
@@ -469,7 +468,8 @@ function downloadPatch(): void {
     <div class="diff-layout">
       <GcIsland class="diff-file-list">
         <p v-if="filesTruncated" class="diff-file-scope" role="status">
-          {{ REVIEW_TAB_COPY.filesTruncatedMarker(filesTruncated) }}
+          {{ REVIEW_TAB_COPY.filesTruncatedMarker(expectedFileCount === null || expectedFileCount === undefined
+            ? filesTruncated : Math.max(filesTruncated, expectedFileCount - files.length)) }}
         </p>
         <p
           v-if="stackScope"

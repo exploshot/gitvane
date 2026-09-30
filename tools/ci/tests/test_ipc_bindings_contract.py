@@ -37,7 +37,7 @@ class IpcBindingsContractTests(unittest.TestCase):
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
-        self.assertEqual(contract["commandCount"], 241)
+        self.assertEqual(contract["commandCount"], COMMAND_COUNT)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
@@ -59,9 +59,7 @@ class IpcBindingsContractTests(unittest.TestCase):
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        self.assertEqual(
-            [name for name in names if name != "listOpenIssueTrackerIssues"], expected
-        )
+        self.assertEqual(names, expected)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

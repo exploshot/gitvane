@@ -2,6 +2,7 @@
 import { computed, inject } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'

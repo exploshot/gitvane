@@ -13,6 +13,7 @@ export const PROVIDER_COPY = {
   retryAccounts: 'Retry saved accounts',
   restoringAccounts: 'Restoring saved accounts…',
   title: 'Pull requests', connectTitle: 'Connect an account', connect: 'Connect account',
+  loading: 'Connecting…',
   github: 'GitHub', gitlab: 'GitLab', cloud: 'Cloud', selfHosted: 'Self-hosted',
   provider: 'Provider', hosting: 'Hosting', apiOrigin: 'API URL', webOrigin: 'Web URL',
   token: 'Access token', tokenKind: 'Token type', personal: 'Personal access token', oauth: 'OAuth access token',

@@ -9,6 +9,15 @@ pub enum IssueSource {
     YouTrack,
 }
 
+impl From<crate::provider::ProviderKind> for IssueSource {
+    fn from(kind: crate::provider::ProviderKind) -> Self {
+        match kind {
+            crate::provider::ProviderKind::GitHub => Self::GitHub,
+            crate::provider::ProviderKind::GitLab => Self::GitLab,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectedIssue {

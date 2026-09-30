@@ -547,12 +547,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
         && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
         && !Object.values(this.active.pageLoading).some(Boolean)
+        && Object.keys(this.active.pageTaskIds).length === 0
         && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
         && toasts.items.some(item => item.id === toastId)
       toastId = toasts.show({
         key: activeToastKey,
         kind: 'error',
         message,
+        ...(record.repositoryRefusal === null ? {} : { details: record.errorDetails ?? undefined }),
         action: {
           label: REVIEW_ANALYSIS_COPY.retry,
           disabled: () => !canRetry(),
@@ -827,7 +829,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (oldest === undefined) throw new Error('Review record limit has no eviction candidate')
         this.evictRecord(oldest)
       }
-      return record
+      return this.records[key]!
     },
     async requestPage(ordinal: number, retry = false): Promise<void> {
       const record = this.active
@@ -849,10 +851,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const ownerKey = providerReviewTaskKey(review, account)
       record.pageTaskOwnerKeys.add(ownerKey)
-      const taskId = tasks.begin({ kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
+      const startedTaskId = tasks.begin({ kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
         identityKey: ownerKey,
         detail: REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY.resolving) })
-      record.pageTaskIds[ordinal] = taskId
+      record.pageTaskIds[ordinal] = startedTaskId
+      const taskId = record.pageTaskIds[ordinal]
       const current = (): boolean => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
         && record.manifest?.generation === manifest.generation
         && record.pageGeneration === generation && record.pageTaskIds[ordinal] === taskId
@@ -896,8 +899,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         tasks.settle(taskId)
       } catch (reason: unknown) {
         if (current()) {
-          const message = reviewAnalysisMessage(reason).message
-          record.pageErrors[ordinal] = message
+          const reportedMessage = reviewAnalysisMessage(reason).message
+          record.pageErrors[ordinal] = reportedMessage
+          const message = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           record.pageErrorDetails[ordinal] = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           const recovery = pageRecovery(reason)
           record.pageRecoveries[ordinal] = recovery
@@ -1110,7 +1114,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async analyze(review: WorkspaceReview, headOid: string | null): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
+      if (this.activeKey === key && (this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       if (this.activeReview !== null && !sameReview(this.activeReview, review)) useToastStore().remove(failureToastKey(this.activeReview))
       useToastStore().remove(failureToastKey(review))

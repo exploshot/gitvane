@@ -36,7 +36,7 @@ fn open_in(directory: &std::path::Path) -> SqliteConnection {
             .expect("reopen legacy review analysis migration");
     connection.batch_execute("PRAGMA foreign_keys = ON").expect("enable foreign keys");
     let versions = connection.applied_migrations().expect("applied migrations");
-    let latest = versions.last().expect("migration history").to_string();
+    let latest = versions.iter().map(ToString::to_string).max().expect("migration history");
     if latest == GENERATION_MIGRATION_VERSION {
         let applied =
             connection.run_next_migration(MIGRATIONS).expect("apply file index migration");

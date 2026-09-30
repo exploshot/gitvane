@@ -53,7 +53,7 @@ describe('constellation card density', () => {
     const allocatedBox = wrapper.attributes()
     await wrapper.setProps({ diffLoading: false })
     expect(wrapper.attributes()).toEqual(allocatedBox)
-    expect(wrapper.get('.review-canvas-preview-pending').exists()).toBe(true)
+    expect(wrapper.find('.review-canvas-preview-pending').exists()).toBe(true)
     await wrapper.setProps({ diffLoading: false, diff })
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('.diff-line-body')).toHaveLength(REVIEW_CANVAS_CARD_PREVIEW_LINES)

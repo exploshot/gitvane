@@ -1316,7 +1316,7 @@ pub fn delete_remote_branch_with_checkpoint(
     let branch_name = validated_branch_name(&request.branch_name)?;
     let expected_oid = match &request.expected_remote_oid {
         Some(value)
-            if value.len() == REMOTE_BRANCH_OID_LENGTH
+            if value.len() == OBJECT_ID_LENGTH
                 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
         {
             Some(

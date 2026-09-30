@@ -131,11 +131,11 @@ describe('GcBackgroundTasks', () => {
     await wrapper.get(TRIGGER).trigger('click')
     await nextTick()
 
-    expect(wrapper.get('[data-ui="background-tasks.task-label"]').text()).toBe(BACKGROUND_TASK_COPY.label('pr-files', 'group/project#14'))
-    expect(wrapper.get('[data-ui="background-tasks.repository"]').text()).toBe('group/project#14')
+    expect(panel()?.querySelector('[data-ui="background-tasks.task-label"]')?.textContent).toBe(BACKGROUND_TASK_COPY.label('pr-files', 'group/project#14'))
+    expect(panel()?.querySelector('[data-ui="background-tasks.repository"]')?.textContent).toBe('group/project#14')
     expect(wrapper.get('[data-ui="background-tasks.status-progress"] span').attributes('style')).toContain('width: 38%')
-    expect(wrapper.get('[data-ui="background-tasks.progress"]').attributes('aria-valuenow')).toBe('38')
-    expect(wrapper.get('[data-ui="background-tasks.count"]').text()).toBe('1,200 / 3,145')
+    expect(panel()?.querySelector('[data-ui="background-tasks.progress"]')?.getAttribute('aria-valuenow')).toBe('38')
+    expect(panel()?.querySelector('[data-ui="background-tasks.count"]')?.textContent).toBe('1,200 / 3,145')
 
     tasks.settle(id)
     await nextTick()

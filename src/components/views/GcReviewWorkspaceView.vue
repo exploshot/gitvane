@@ -12,7 +12,7 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
-import { useReviewKeyboard } from '@/composables/useReviewKeyboard'
+import { isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import { reviewComposerOpen } from '@/composables/useReviewLineComments'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -181,6 +181,10 @@ function loadAnalysis(): void {
   const current = providerTab.value
   if (current === null) { analysis.deactivate(); return }
   const headOid = record.value?.detail?.request.headOid ?? null
+  if (analysis.activeReview?.connectionId === current.review.connectionId
+    && analysis.activeReview.remoteId === current.review.remoteId
+    && analysis.activeReview.number === current.review.number
+    && analysis.activeHeadOid === headOid && analysis.active.analyzing) return
   void trackAnalysis(
     current.review, headOid,
     () => analysis.load(current.review, headOid),
@@ -380,7 +384,7 @@ useReviewKeyboard({
     closeDetailPane()
   },
   enabled: () => record.value !== null || localReview.value !== null,
-  composerOpen: () => reviewComposerOpen.value,
+  composerOpen: (target) => reviewComposerOpen.value && isReviewKeyboardTargetEditable(target),
 })
 onMounted(() => {
   analysis.updateFailureToast({ kind: 'mount' })
@@ -417,10 +421,9 @@ watch([
   () => providerTab.value?.review.number,
   () => record.value?.detail?.request.headOid,
 ], loadAnalysis, { immediate: true })
-watch(() => [providerTab.value?.id, drafts.records[providerTab.value?.id ?? '']?.localRepositoryId,
-  analysis.active.recovery] as const, ([id, localRepositoryId, recovery]) => {
+watch(() => [providerTab.value?.id, drafts.records[providerTab.value?.id ?? '']?.localRepositoryId] as const, ([id, localRepositoryId]) => {
   if (id === undefined || localRepositoryId === null || localRepositoryId === undefined
-    || recovery !== 'linkLocalRepository' || providerTab.value === null) return
+    || analysis.active.recovery !== 'linkLocalRepository' || providerTab.value === null) return
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid ?? null
   void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
@@ -645,6 +648,7 @@ watch(mode, (next) => {
             :density-busy="analysis.active.preferencesLoading"
             :expanded-node-keys-by-stack-id="expansionKeysByStackId"
             :error="analysis.active.error"
+            :show-failure-detail="false"
             :recovery="analysis.active.recovery"
             :loading="analysis.active.loading"
             :analyzing="analysis.active.analyzing"

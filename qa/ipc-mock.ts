@@ -59,6 +59,7 @@ import type {
   PatchApplyOutcome,
   ProviderAccountListing,
   ProviderAccountView,
+  ProviderIssue,
   ProviderChangedFile,
   ProviderChangeRequest,
   ProviderCheck,
@@ -366,9 +367,9 @@ const graphLayout: GraphLayoutRow[] = commits.map((node, row) => ({
 }))
 const branches: BranchRef[] = [
   { name: MAIN_BRANCH, fullName: 'refs/heads/main', kind: 'localBranch',
-    targetSha: HEAD_SHA, isHead: true, upstream: 'origin/main', ahead: 1, behind: 0 },
+    remoteName: null, targetSha: HEAD_SHA, isHead: true, upstream: 'origin/main', ahead: 1, behind: 0 },
   { name: 'origin/main', fullName: 'refs/remotes/origin/main', kind: 'remoteBranch',
-    targetSha: ROOT_SHA, isHead: false, upstream: null, ahead: 0, behind: 0 },
+    remoteName: 'origin', targetSha: ROOT_SHA, isHead: false, upstream: null, ahead: 0, behind: 0 },
 ]
 const status: RepositoryStatus = {
   head: MAIN_BRANCH,
@@ -416,7 +417,7 @@ function providerChangeRequest(): ProviderChangeRequest {
   return {
     id: '', number: 0, title: '', body: '', state: 'open', draft: false, author: '',
     sourceBranch: '', targetBranch: '', headOid: HEAD_SHA, baseOid: null, fromFork: false,
-    webUrl: '', updatedAt: '',
+    webUrl: '', updatedAt: '', changedFiles: null,
   }
 }
 const DEPENDENCY_SCOPE_INVALID = 'Invalid QA dependency scope'
@@ -696,7 +697,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_issue_tracker_bindings: (): RepositoryTrackerBinding[] => [],
   put_issue_tracker_binding: (): null => null,
   remove_issue_tracker_binding: (): null => null,
-  list_assigned_issue_tracker_issues: (): TrackerIssueListOutcome => ({ kind: 'fresh', issues: [], nextOffset: null, fetchedAtMillis: 0 }),
+  list_assigned_issue_tracker_issues: (): TrackerIssueListOutcome => ({ kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 0 }),
+  list_open_issue_tracker_issues: (): TrackerIssueListOutcome => ({ kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 0 }),
   get_issue_tracker_preview: (): TrackerIssueOutcome => ({ kind: 'notFound', connectionId: TRACKER_CONNECTION.connectionId, issueId: 'NGG-303' }),
   get_issue_tracker_asset: (): number[] => Array.from(atob(TRACKER_PNG), character => character.charCodeAt(0)),
   open_issue_tracker_issue: (): null => null,
@@ -706,6 +708,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   list_provider_accounts: (): ProviderAccountListing => ({ accounts: [], unavailable: [] }),
   list_provider_issues: () => ({ items: [], nextCursor: null }),
+  get_provider_issue: (): ProviderIssue => ({ number: 0, id: '', title: '', author: '', state: 'open', assignee: null, assignees: [], labels: [], source: 'gitHub', webUrl: '' }),
   open_provider_issue_in_browser: (): null => null,
   disconnect_provider: (): null => null,
   map_provider_repository: (): ProviderRepository => ({
@@ -958,7 +961,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     unrecognizedRemotes: [],
     unconnectedHosts: [],
   }),
-  resolve_review_tab_repository: (): ReviewTabRepositoryResolution => ({ localRepositoryId: 'qa-repo-id', repoPath: DEFAULT_PATH }),
+  resolve_review_tab_repository: (): ReviewTabRepositoryResolution => ({ localRepositoryId: 'qa-repo-id', repoPath: DEFAULT_PATH, grantRecoveryCount: 0 }),
+  link_review_tab_repository: (): null => null,
+  resolve_review_pull_request_id: (): string => '',
+  resolve_merge_base: (): string => HEAD_SHA,
   resolve_remote_branch_review: (): ResolveRemoteBranchReviewResolution => ({
     kind: 'resolved',
     review: WORKSPACE_REVIEW,

@@ -10,7 +10,7 @@ const detail: ProviderReviewDetail = {
   request: {
     id: '7', number: 7, title: 'Review', body: '', state: 'open', draft: false,
     author: 'author', sourceBranch: 'topic', targetBranch: 'main', headOid: 'a'.repeat(40),
-    baseOid: null, fromFork: false, webUrl: 'https://github.com/owner/repo/pull/7', updatedAt: '',
+    baseOid: null, changedFiles: null, fromFork: false, webUrl: 'https://github.com/owner/repo/pull/7', updatedAt: '',
   },
   files: { items: [], nextCursor: null },
   comments: { items: [], nextCursor: null },

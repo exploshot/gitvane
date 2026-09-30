@@ -18,6 +18,7 @@ interface ProviderState {
   accountMutationGeneration: number
   unavailable: ProviderAccountUnavailable[]
   error: string | null
+  accountLoadDetails: string | null
   busy: boolean
   connecting: boolean
   availability: ProviderOAuthAvailability | null
@@ -48,7 +49,7 @@ function pause(milliseconds: number): Promise<void> {
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
     accounts: [], accountsLoading: false, accountLoadGeneration: 0, accountMutationGeneration: 0,
-    unavailable: [], error: null,
+    unavailable: [], error: null, accountLoadDetails: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
     verificationOpenError: null,
@@ -66,23 +67,27 @@ export const useProvidersStore = defineStore('providers', {
     async loadAccounts(): Promise<void> {
       const request = ++this.accountLoadGeneration
       this.accountsLoading = true
+      this.accountLoadDetails = null
       const toasts = useToastStore()
       try {
         const result = await commands.listProviderAccounts()
         if (request !== this.accountLoadGeneration) return
         if (result.status === 'error') {
           const message = PROVIDER_COPY.operationFailed
+          this.accountLoadDetails = result.error.message
           this.error = message
           toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
           return
         }
         this.accounts = result.data.accounts
         this.unavailable = result.data.unavailable
+        this.accountLoadDetails = null
         this.error = null
         toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
-      } catch {
+      } catch (reason: unknown) {
         if (request === this.accountLoadGeneration) {
           const message = PROVIDER_COPY.operationFailed
+          this.accountLoadDetails = errorMessage(reason, message)
           this.error = message
           toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
         }

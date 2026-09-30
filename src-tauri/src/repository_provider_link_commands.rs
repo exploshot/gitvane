@@ -21,15 +21,60 @@ use crate::ipc::dispatch::{
 };
 use crate::local_command_support::repository_path_str;
 use crate::provider_commands::ProviderService;
-use gitvane_core::repository_provider_links::{
-    link_review_tab_repository_impl as link_review_tab_store, resolve_forward_link,
-    resolve_reverse_link, resolve_review_tab_repository_impl as resolve_review_tab_store,
-    PullRequestStartSource, RemoteBranchReviewProviderTarget, RemoteBranchReviewSnapshot,
-    RemoteBranchReviewSnapshotOutcome, RemoteBranchReviewSource,
-};
+type RemoteBranchReviewProviderTarget =
+    gitvane_core::repository_provider_links::RemoteBranchReviewProviderTarget;
+type RemoteBranchReviewSnapshot =
+    gitvane_core::repository_provider_links::RemoteBranchReviewSnapshot;
+type RemoteBranchReviewSnapshotOutcome =
+    gitvane_core::repository_provider_links::RemoteBranchReviewSnapshotOutcome;
 
 const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
 const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
+const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
+    "review tab repository identity changed during inspection";
+
+struct ReviewTabAdmission;
+
+impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for ReviewTabAdmission {
+    fn worktree(&self, git_dir: &Path) -> Result<Option<String>, Error> {
+        match admitted_worktree_for_common_directory(git_dir) {
+            Ok(path) => repository_path_str(&path).map(|path| Some(path.to_string())),
+            Err(Error::RepositoryNotInSession { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> gitvane_core::repository_provider_links::ReviewFuture<
+        '_,
+        gitvane_core::repository_provider_links::RepositoryLinkDiscovery,
+        Error,
+    > {
+        Box::pin(async move {
+            let target = repo_path.clone();
+            run_repository_identity_operation(
+                repo_path,
+                GitOperationKind::Read,
+                move |canonical_git_dir| {
+                    if canonical_git_dir != Path::new(&git_dir) {
+                        return Err(Error::Validation {
+                            reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_string(),
+                        });
+                    }
+                    gitvane_core::repository_provider_links::repository_link_discovery(
+                        Path::new(&target),
+                        &canonical_git_dir,
+                    )
+                },
+            )
+            .await
+            .map_err(IpcError::into_shared_error)
+        })
+    }
+}
 
 #[tauri::command]
 #[specta::specta]
@@ -49,7 +94,11 @@ pub async fn resolve_repository_provider_link(
         },
     )
     .await?;
-    run_persistence_write(resolve_forward_link(store.inner(), discovery)).await
+    run_persistence_write(gitvane_core::repository_provider_links::resolve_forward_link(
+        store.inner(),
+        discovery,
+    ))
+    .await
 }
 
 #[tauri::command]
@@ -61,7 +110,13 @@ pub async fn resolve_local_repository_for_provider_remote(
     let identity =
         providers::parse_remote_repository_identity(&remote_url).map_err(IpcError::from)?;
     let host = store::ProviderHost::parse(identity.host()).map_err(IpcError::from)?;
-    resolve_reverse_link(store.inner(), host, identity.full_path()).await.map_err(IpcError::from)
+    gitvane_core::repository_provider_links::resolve_reverse_link(
+        store.inner(),
+        host,
+        identity.full_path(),
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 pub async fn resolve_local_repository_id_impl(
@@ -210,7 +265,9 @@ struct RemoteBranchReviewServices<'a> {
     provider: &'a ProviderService,
 }
 
-impl RemoteBranchReviewSource<IpcError> for RemoteBranchReviewServices<'_> {
+impl gitvane_core::repository_provider_links::RemoteBranchReviewSource<IpcError>
+    for RemoteBranchReviewServices<'_>
+{
     fn snapshot(
         &self,
         repo_path: String,
@@ -273,7 +330,9 @@ impl RemoteBranchReviewSource<IpcError> for RemoteBranchReviewServices<'_> {
     }
 }
 
-impl PullRequestStartSource<IpcError> for RemoteBranchReviewServices<'_> {
+impl gitvane_core::repository_provider_links::PullRequestStartSource<IpcError>
+    for RemoteBranchReviewServices<'_>
+{
     fn start_url<'a>(
         &'a self,
         target: &'a RemoteBranchReviewProviderTarget,
@@ -369,13 +428,13 @@ pub async fn resolve_review_tab_repository_impl(
         .await
         .map_err(IpcError::from)?;
     let (local_repository_id, canonical_git_dir, recoveries) =
-        resolve_review_tab_store(store, &identity, &connection_id, &remote_id, |git_dir| {
-            match admitted_worktree_for_common_directory(git_dir) {
-                Ok(path) => repository_path_str(&path).map(|path| Some(path.to_string())),
-                Err(Error::RepositoryNotInSession { .. }) => Ok(None),
-                Err(error) => Err(error),
-            }
-        })
+        gitvane_core::repository_provider_links::resolve_review_tab_repository_impl(
+            store,
+            &identity,
+            &connection_id,
+            &remote_id,
+            ReviewTabAdmission,
+        )
         .await
         .map_err(|error| match error {
             Error::RecordNotFound { detail, .. } => IpcError::not_found(detail),
@@ -416,12 +475,18 @@ pub async fn link_review_tab_repository(
         },
     )
     .await?;
-    link_review_tab_store(store.inner(), &identity, &connection_id, &remote_id, discovery)
-        .await
-        .map_err(|error| match error {
-            Error::RecordNotFound { detail, .. } => IpcError::not_found(detail),
-            other => IpcError::from(other),
-        })
+    gitvane_core::repository_provider_links::link_review_tab_repository_impl(
+        store.inner(),
+        &identity,
+        &connection_id,
+        &remote_id,
+        discovery,
+    )
+    .await
+    .map_err(|error| match error {
+        Error::RecordNotFound { detail, .. } => IpcError::not_found(detail),
+        other => IpcError::from(other),
+    })
 }
 
 #[tauri::command]

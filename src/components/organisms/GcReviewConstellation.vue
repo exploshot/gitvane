@@ -28,6 +28,7 @@ import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
+  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_RECOVERY_COPY,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_ICONS,
@@ -816,6 +817,7 @@ defineExpose({
     class="review-constellation"
     :aria-label="copy.canvas"
   >
+    <span v-if="busy && phase" class="sr-only" role="status">{{ REVIEW_REPOSITORY_PHASE_COPY[phase] }}</span>
     <aside
       class="review-rail"
       role="group"
@@ -1012,12 +1014,7 @@ defineExpose({
                     data-review-canvas-diff
                   >
                     <p v-if="props.fileDiffs[placed.card.fileId]?.error" role="status">{{ nodeCopy.diffUnavailable }}</p>
-                    <p
-                      v-else-if="diffFor(placed.card.fileId) === null"
-                      role="status"
-                    >
-                      {{ nodeCopy.diffLoading }}
-                    </p>
+                    <div v-else-if="diffFor(placed.card.fileId) === null" class="review-canvas-preview-pending" :aria-label="nodeCopy.diffLoading" />
                     <div
                       v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
                       class="review-canvas-node-diff-content"

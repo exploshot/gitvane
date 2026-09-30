@@ -13,15 +13,16 @@ import { useToastStore } from '@/stores/toasts'
 const providers = useProvidersStore()
 const toasts = useToastStore()
 
-watch(() => providers.error, (details) => {
-  if (details === null) return
+watch(() => providers.error, (error) => {
+  if (error === null) return
   toasts.show({
     key: PULL_REQUEST_ERROR_TOAST_KEYS.providerAccounts,
     kind: 'error',
     message: PULL_REQUEST_ERROR_COPY.providerAccounts,
-    details,
+    details: providers.accountLoadDetails ?? error,
   })
   providers.error = null
+  providers.accountLoadDetails = null
 }, { immediate: true })
 
 watch(() => providers.unavailable, (accounts) => {

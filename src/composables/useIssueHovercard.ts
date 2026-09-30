@@ -52,7 +52,8 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     if (target.value?.anchor === anchor && target.value.reference.connectionId === reference.connectionId && target.value.reference.issueId === reference.issueId) return
     dismiss()
     if (!isAnchorAvailable(anchor)) return
-    const request = { reference: { ...reference }, anchor }
+    const request = { reference: { connectionId: reference.connectionId, issueId: reference.issueId,
+      connectionIds: reference.connectionIds }, anchor }
     target.value = request
     const token = generation
     const owner = context.value

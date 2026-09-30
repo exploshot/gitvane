@@ -1,5 +1,7 @@
 use gitvane_core::repository_provider_links::{
-    link_review_tab_repository_impl, repository_link_discovery, resolve_review_tab_repository_impl,
+    link_review_tab_repository_impl, repository_link_discovery,
+    resolve_review_tab_repository_impl as resolve_review_tab_repository_core,
+    RepositoryLinkDiscovery, ReviewFuture, ReviewTabRepositoryAdmission,
     REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK, REVIEW_TAB_NO_MATCHING_REMOTE,
     REVIEW_TAB_SELECTED_REMOTE_MISMATCH,
 };
@@ -25,6 +27,48 @@ const CREDENTIAL: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+struct TestReviewTabAdmission<F>(F);
+
+impl<F> ReviewTabRepositoryAdmission for TestReviewTabAdmission<F>
+where
+    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error>,
+{
+    fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
+        self.0(git_dir)
+    }
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        Box::pin(async move {
+            git_engine::discover_repository_root(Path::new(&git_dir), false)?;
+            repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir))
+        })
+    }
+}
+
+async fn resolve_review_tab_repository_impl<F>(
+    store: &SqlStore,
+    identity: &ConnectedAccountIdentity,
+    connection_id: &str,
+    remote_id: &str,
+    admitted_worktree: F,
+) -> Result<(RecordId, String, Vec<shared_errors::Error>), shared_errors::Error>
+where
+    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error>,
+{
+    resolve_review_tab_repository_core(
+        store,
+        identity,
+        connection_id,
+        remote_id,
+        TestReviewTabAdmission(admitted_worktree),
+    )
+    .await
+}
 
 fn granted_worktree(git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
     if !git_dir.exists() {

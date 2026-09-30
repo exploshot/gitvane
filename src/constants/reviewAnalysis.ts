@@ -14,6 +14,8 @@ export type ReviewKindGroup = 'code' | 'support' | 'noise'
 
 export const REVIEW_UNKNOWN_COUNT = '—'
 export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
+export const REVIEW_FIRST_PAGE_ORDINAL = 0
+export const REVIEW_SECOND_PAGE_ORDINAL = 1
 
 export function reviewCountLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`

@@ -11,6 +11,8 @@ import {
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
+  REVIEW_FIRST_PAGE_ORDINAL,
+  REVIEW_SECOND_PAGE_ORDINAL,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
@@ -1017,12 +1019,72 @@ it('enables a page failure Retry only after the other saved plan page settles', 
   if (secondPage === undefined) throw new Error('Second page fixture is missing')
   finishPage(ok(secondPage))
   await loading
+  expect(useToastStore().items).toHaveLength(1)
   expect(toast.action?.disabled?.()).toBe(false)
 
   mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
-  mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
   await useToastStore().act(toast.id)
-  expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+  expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(3)
+  expect(mockCommands.analyzePullRequest).not.toHaveBeenCalled()
+  expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBeUndefined()
+  expect(useToastStore().items).toHaveLength(0)
+})
+
+it('keeps a failed first page toast when the second page succeeds', async () => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) =>
+    ordinal === REVIEW_FIRST_PAGE_ORDINAL
+      ? { status: 'error', error: { code: 'transport', message: 'First page unavailable' } }
+      : ok(pages[ordinal]))
+
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
+  expect(store.active.pages[REVIEW_SECOND_PAGE_ORDINAL]).toBeDefined()
+  expect(useToastStore().items).toHaveLength(1)
+  expect(useToastStore().items[0]?.action?.disabled?.()).toBe(false)
+})
+
+it('keeps the toast when the first of two failed pages is retried successfully', async () => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
+
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  expect(Object.keys(store.active.pageErrors)).toHaveLength(plan.stacks.length)
+  mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
+  await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+
+  expect(store.active.pageErrors[REVIEW_FIRST_PAGE_ORDINAL]).toBeUndefined()
+  expect(store.active.pageErrors[REVIEW_SECOND_PAGE_ORDINAL]).toBeDefined()
+  expect(useToastStore().items).toHaveLength(1)
+  expect(useToastStore().items[0]?.action?.disabled?.()).toBe(false)
+})
+
+it('dismisses the toast after the last failed page is retried successfully', async () => {
+  const plan = analysis()
+  plan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  mockCommands.getReviewAnalysisPage.mockResolvedValue({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
+
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  expect(Object.keys(store.active.pageErrors)).toHaveLength(plan.stacks.length)
+  mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
+  await store.requestPage(REVIEW_FIRST_PAGE_ORDINAL, true)
+  expect(useToastStore().items).toHaveLength(1)
+  const toast = useToastStore().items[0]
+  if (toast === undefined) throw new Error('Failure toast is missing')
+  await useToastStore().act(toast.id)
+
+  expect(store.active.pageErrors[REVIEW_SECOND_PAGE_ORDINAL]).toBeUndefined()
+  expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(plan.stacks.length + plan.stacks.length)
+  expect(mockCommands.analyzePullRequest).not.toHaveBeenCalled()
+  expect(useToastStore().items).toHaveLength(0)
 })
 
 it('serializes visible diffs, drops superseded pending files and shares selection requests', async () => {

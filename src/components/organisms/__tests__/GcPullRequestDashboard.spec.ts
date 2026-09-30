@@ -198,7 +198,8 @@ describe('GcPullRequestDashboard', () => {
     await store.refresh()
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.text()).toContain('No network connection.')
+    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncError)
+    expect(wrapper.text()).not.toContain('No network connection.')
     expect(wrapper.find('[data-pr-id]').exists()).toBe(true)
   })
 })

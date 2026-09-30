@@ -47,6 +47,8 @@ const ABORTED_PHASE = 'aborted'
 const SEQUENCER_ROOT = 'ngg-rebase-sequencers'
 const NATIVE_REBASE_DIRECTORIES = ['rebase-merge', 'rebase-apply']
 const CLOSE_RECOVERY = 'button=Prepare another rebase'
+const SHELL_OVERSCROLL_DELTA_PX = 1200
+const SHELL_OVERSCROLL_DURATION_MS = 100
 
 async function gitAt(path, ...args) {
   const { stdout } = await exec('git', ['-C', path, ...args])
@@ -62,6 +64,22 @@ async function refreshUntilHead(expected) {
   await refresh()
   await browser.$('[data-ui="repo.history"]').click()
   await browser.$(`[data-commit-row][data-commit-sha="${expected}"]`).waitForExist()
+}
+async function scrollToEndAndWheel(selector) {
+  const target = await browser.execute((scrollSelector) => {
+    const element = document.querySelector(scrollSelector)
+    if (!(element instanceof HTMLElement)) return null
+    element.scrollTop = element.scrollHeight
+    const bounds = element.getBoundingClientRect()
+    return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }
+  }, selector)
+  assert.notEqual(target, null, `missing scroll region: ${selector}`)
+  await browser.performActions([{
+    type: 'wheel',
+    id: 'repository-shell-regression',
+    actions: [{ type: 'scroll', x: target.x, y: target.y, deltaX: 0, deltaY: SHELL_OVERSCROLL_DELTA_PX, duration: SHELL_OVERSCROLL_DURATION_MS }],
+  }])
+  await browser.releaseActions()
 }
 function workingTreeRow(group, path) {
   return `[data-ui="working-tree-scroll"] [data-status-group="${group}"][data-working-tree-row="${path}"] > button`
@@ -472,6 +490,31 @@ describe('real binary repository workflow', () => {
     assert.equal(peer, await realpath(peer))
   })
 
+  it('keeps the document fixed after commit list and details reach their ends', async () => {
+    await browser.$('[data-ui="repo-source.open"]').click()
+    await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
+    await browser.$('[data-ui="repo.history"]').click()
+    const commitRow = await browser.$('[data-commit-row-select]')
+    await commitRow.waitForDisplayed()
+    await commitRow.click()
+    await browser.$('.repo-inspector [data-commit-sha]').waitForDisplayed()
+    await browser.waitUntil(async () => await browser.execute(() => {
+      const content = document.querySelector('.repo-inspector .inspector-content')
+      return content?.getAttribute('aria-busy') === 'false' && content.querySelector('[data-diff-stats-list]') !== null
+    }))
+
+    await scrollToEndAndWheel('[data-ui="indexed-history-scroll"], [data-ui="history-scroll"]')
+    await scrollToEndAndWheel('.repo-inspector .inspector-content')
+
+    const documentScroll = await browser.execute(() => {
+      const root = document.scrollingElement
+      return root === null ? null : { scrollTop: root.scrollTop, clientHeight: root.clientHeight, scrollHeight: root.scrollHeight }
+    })
+    assert.notEqual(documentScroll, null)
+    assert.equal(documentScroll.scrollTop, 0)
+    assert.ok(documentScroll.scrollHeight <= documentScroll.clientHeight)
+  })
+
   it('opens a repository, stages and unstages one hunk through real IPC', async () => {
     const commits = Number((await git('rev-list', '--count', 'HEAD')).trim())
     assert.ok(commits >= MIN_INITIAL_COMMITS, 'fixture repository must contain a commit')
@@ -487,12 +530,6 @@ describe('real binary repository workflow', () => {
     await commitRow.waitForDisplayed()
     await commitRow.click()
     await browser.$('.repo-inspector [data-commit-sha]').waitForDisplayed()
-    const documentScroll = await browser.execute(() => {
-      const root = document.scrollingElement
-      return root === null ? null : { clientHeight: root.clientHeight, scrollHeight: root.scrollHeight }
-    })
-    assert.notEqual(documentScroll, null)
-    assert.equal(documentScroll.scrollHeight, documentScroll.clientHeight)
     await browser.$('[data-ui="repo.changes"]').click()
     const file = await browser.$(workingTreeRow('unstaged', 'story.txt'))
     await file.waitForDisplayed()

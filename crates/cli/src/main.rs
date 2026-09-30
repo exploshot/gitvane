@@ -1,6 +1,10 @@
 use clap::{error::ErrorKind, Parser};
 use gitvane_cli::reply::{Failure, Reply, EXIT_INVALID_INPUT};
-use gitvane_cli::{commands, output::write_output, views, Cli};
+use gitvane_cli::{
+    commands,
+    output::{write_error, write_output, CLOSED_OUTPUT_EXIT_CODE},
+    views, Cli,
+};
 use shared_errors::Error;
 use std::{io::IsTerminal, process::ExitCode};
 
@@ -9,6 +13,13 @@ const WARNING_PREFIX: &str = "warning: ";
 
 #[tokio::main]
 async fn main() -> Result<ExitCode, Error> {
+    match run().await {
+        Err(Error::CliOutputClosed) => Ok(ExitCode::from(CLOSED_OUTPUT_EXIT_CODE)),
+        result => result,
+    }
+}
+
+async fn run() -> Result<ExitCode, Error> {
     let arguments: Vec<_> = std::env::args_os().collect();
     let mut cli = match Cli::try_parse_from(&arguments) {
         Ok(cli) => cli,
@@ -37,11 +48,12 @@ async fn main() -> Result<ExitCode, Error> {
         };
         return match result {
             Ok(()) => Ok(ExitCode::SUCCESS),
+            Err(Failure::Local(Error::CliOutputClosed)) => Err(Error::CliOutputClosed),
             Err(failure) => {
                 if json {
                     write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
                 } else {
-                    write_output(std::io::stderr().lock(), &views::error(&failure.message()))?;
+                    write_error(std::io::stderr().lock(), &views::error(&failure.message()))?;
                 }
                 Ok(ExitCode::from(failure.exit_code()))
             }
@@ -55,28 +67,26 @@ async fn main() -> Result<ExitCode, Error> {
         Ok(output) => {
             write_output(std::io::stdout().lock(), &output.text)?;
             if let Some(stderr) = output.stderr() {
-                write_output(std::io::stderr().lock(), stderr)?;
+                write_error(std::io::stderr().lock(), stderr)?;
             }
             if let Some(warning) = output.warning() {
-                write_output(std::io::stderr().lock(), &format!("{WARNING_PREFIX}{warning}\n"))?;
+                write_error(std::io::stderr().lock(), &format!("{WARNING_PREFIX}{warning}\n"))?;
             }
             Ok(ExitCode::from(output.exit_code()))
         }
+        Err(Failure::Local(Error::CliOutputClosed)) => Err(Error::CliOutputClosed),
         Err(failure) => {
             if json {
                 write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
             } else {
                 if let Some((stdout, stderr)) = failure.git_output() {
                     write_output(std::io::stdout().lock(), stdout)?;
-                    write_output(std::io::stderr().lock(), stderr)?;
+                    write_error(std::io::stderr().lock(), stderr)?;
                 } else {
-                    write_output(std::io::stderr().lock(), &views::error(&failure.message()))?;
+                    write_error(std::io::stderr().lock(), &views::error(&failure.message()))?;
                 }
                 if let Some(warning) = failure.warning() {
-                    write_output(
-                        std::io::stderr().lock(),
-                        &format!("{WARNING_PREFIX}{warning}\n"),
-                    )?;
+                    write_error(std::io::stderr().lock(), &format!("{WARNING_PREFIX}{warning}\n"))?;
                 }
             }
             Ok(ExitCode::from(failure.exit_code()))
@@ -93,7 +103,7 @@ fn usage(arguments: &[std::ffi::OsString], error: &clap::Error) -> Result<ExitCo
         let failure = Failure::from_clap(error)?;
         write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
     } else {
-        write_output(std::io::stderr().lock(), &error.to_string())?;
+        write_error(std::io::stderr().lock(), &error.to_string())?;
     }
     Ok(ExitCode::from(EXIT_INVALID_INPUT))
 }

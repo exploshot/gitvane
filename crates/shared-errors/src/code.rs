@@ -123,6 +123,7 @@ define_error_codes! {
     Error::AccountRegistry { .. } => "account_registry", Refused,
     Error::RemoteDaemonArtifactUnavailable => "remote_daemon_artifact_unavailable", Transport,
     Error::Repo { .. } => "repo", Internal,
+    Error::CliOutputClosed => "cli_output_closed", Internal,
     Error::RepositoryNotFound { .. } => "repository_not_found", NotFound,
     Error::Git { .. } => "git", Internal,
     Error::BranchRemovalBackupRefMalformed { .. } => "branch_removal_backup_ref_malformed", InvalidInput,

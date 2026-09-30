@@ -20,6 +20,7 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 const SERVER_NAME: &str = "gv";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const JSON_OPERATION: &str = "cli_mcp_json";
+const IO_OPERATION: &str = "cli_mcp_io";
 const INVALID_REQUEST: i32 = -32600;
 const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_PARAMS: i32 = -32602;
@@ -672,4 +673,8 @@ fn write_frame(writer: &mut impl Write, value: &Value) -> Result<(), Error> {
 
 fn json_error(error: serde_json::Error) -> Error {
     Error::Repo { operation: JSON_OPERATION, path: None, detail: error.to_string() }
+}
+
+fn io_error(error: std::io::Error) -> Error {
+    Error::Repo { operation: IO_OPERATION, path: None, detail: error.to_string() }
 }

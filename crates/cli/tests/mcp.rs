@@ -90,6 +90,21 @@ fn mcp_broken_stdout_pipe_exits_quietly() {
     assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
+#[cfg(unix)]
+#[test]
+fn mcp_stdin_read_error_is_typed() {
+    let fixture = common::repository();
+    let directory = std::fs::File::open(&fixture.path).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("mcp")
+        .stdin(Stdio::from(directory))
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cli_mcp_io"));
+}
+
 fn schema_accepts(schema: &Value, input: &Value) -> bool {
     let Some(object) = input.as_object() else {
         return false;

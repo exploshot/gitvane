@@ -88,6 +88,22 @@ describe('settings store', () => {
     expect(settings.savedWorkspaceTabCount).toBe(1)
   })
 
+  it('clears a session read failure after a successful session save', async () => {
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+    const settings = useSettingsStore()
+    const toasts = useToastStore()
+    await settings.loadIdentities()
+
+    expect(settings.sessionReadError).toBe(SETTINGS_COPY.sessionLoadFailed)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(true)
+
+    settings.setSavedWorkspaceTabCount(1)
+
+    expect(settings.savedWorkspaceTabCount).toBe(1)
+    expect(settings.sessionReadError).toBeNull()
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
+  })
+
   it.each(['error result', 'rejected promise'])('ignores a stale failed session read after a saved tab update (%s)', async failure => {
     let resolveSession: (result: unknown) => void = () => undefined
     let rejectSession: (reason?: unknown) => void = () => undefined

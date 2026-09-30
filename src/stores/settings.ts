@@ -186,6 +186,8 @@ export const useSettingsStore = defineStore('settings', {
     setSavedWorkspaceTabCount(count: number): void {
       this.savedWorkspaceTabSequence += 1
       this.savedWorkspaceTabCount = count
+      this.sessionReadError = null
+      useToastStore().remove(SETTINGS_TOAST_KEYS.sessionRead)
     },
     setBranchIntegrationDefault(defaultOperation: BranchIntegrationDefault): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, defaultOperation } }))

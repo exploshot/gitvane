@@ -4,7 +4,7 @@ use shared_errors::Error;
 use shared_types::{BranchHygieneVerdict, MergeCleanup};
 
 use crate::command_failure::bounded_failure_detail;
-use crate::git_environment::GitEnvironmentPolicy;
+use crate::git_environment::{configured_hooks_path, GitEnvironmentPolicy};
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
@@ -34,7 +34,12 @@ const UNTRACKED_ALL: &str = "--untracked-files=all";
 const INCLUDE_SUBMODULES: &str = "--ignore-submodules=none";
 const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const CONFIG: &str = "-c";
-const GITLINK: &str = ".git";
+const HOOK_NAME: &str = "reference-transaction";
+const HOOKS_DIRECTORY: &str = "hooks";
+const HOOK_ACTIVE: &str = "linked worktree cleanup cannot run with a reference-transaction hook";
+const STAGING_PREFIX: &str = "gitvane-merge-cleanup-";
+const STAGED_CHECKOUT: &str = "checkout";
+const READ_ONLY_CHECKOUT: &str = "linked worktree contains a read-only directory";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,30 +118,111 @@ fn partial_failure(path: &str, branch_name: &str, detail: String) -> Error {
     }
 }
 
-fn remove_linked_worktree(linked: &Repository, path: &str, branch_name: &str) -> Result<(), Error> {
-    let registration =
-        git2::Worktree::open_from_repository(linked).map_err(|error| git_err(OPERATION, error))?;
-    if registration.is_locked().map_err(|error| git_err(OPERATION, error))?
-        != WorktreeLockStatus::Unlocked
-    {
-        return Err(Error::WorktreeRemoveLocked { worktree_path: path.to_owned() });
-    }
-    let gitlink = std::path::Path::new(path).join(GITLINK);
-    let gitlink_contents = std::fs::read(&gitlink)
-        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
-    if let Err(error) = std::fs::remove_dir_all(path) {
-        if std::path::Path::new(path).exists() && !gitlink.exists() {
-            std::fs::write(&gitlink, gitlink_contents).map_err(|restore_error| {
-                partial_failure(
-                    path,
-                    branch_name,
-                    format!("{error}; linked checkout registration failed: {restore_error}"),
-                )
-            })?;
+fn reference_transaction_hook_exists(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    let directory = match configured_hooks_path(repo, environment)? {
+        Some(path) if path.is_absolute() => path,
+        Some(path) => {
+            repo.workdir().ok_or_else(|| refused(HOOK_NAME, OPERATION_ACTIVE))?.join(path)
         }
+        None => repo.commondir().join(HOOKS_DIRECTORY),
+    };
+    match std::fs::symlink_metadata(directory.join(HOOK_NAME)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
+    }
+}
+
+fn stage_linked_worktree(path: &str, branch_name: &str) -> Result<std::path::PathBuf, Error> {
+    let checkout = std::path::Path::new(path);
+    let mut directories = vec![checkout.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        if std::fs::metadata(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+            .permissions()
+            .readonly()
+        {
+            return Err(refused(branch_name, READ_ONLY_CHECKOUT));
+        }
+        for entry in std::fs::read_dir(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+        {
+            let entry = entry
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            if entry
+                .file_type()
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+                .is_dir()
+            {
+                directories.push(entry.path());
+            }
+        }
+    }
+    let parent = checkout.parent().ok_or_else(|| refused(branch_name, OPERATION_ACTIVE))?;
+    let staging = tempfile::Builder::new()
+        .prefix(STAGING_PREFIX)
+        .tempdir_in(parent)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+        .keep();
+    let staged = staging.join(STAGED_CHECKOUT);
+    if let Err(error) = std::fs::rename(checkout, &staged) {
+        std::fs::remove_dir(&staging).map_err(|cleanup_error| {
+            partial_failure(path, branch_name, format!("{error}; {cleanup_error}"))
+        })?;
         return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
     }
-    registration.prune(None).map_err(|error| partial_failure(path, branch_name, error.to_string()))
+    Ok(staged)
+}
+
+fn restore_staged_worktree(
+    linked: &Repository,
+    path: &str,
+    staged: &std::path::Path,
+    branch_ref: &str,
+) -> Result<(), Error> {
+    std::fs::rename(staged, path)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    linked.set_head(branch_ref).map_err(|error| git_err(OPERATION, error))?;
+    let staging = staged
+        .parent()
+        .ok_or_else(|| Error::Git { operation: OPERATION, detail: OPERATION_ACTIVE.to_owned() })?;
+    std::fs::remove_dir(staging)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+}
+
+fn remove_staged_worktree(
+    registration: &git2::Worktree,
+    path: &str,
+    staged: &std::path::Path,
+    branch_name: &str,
+) -> Result<(), Error> {
+    registration.prune(None).map_err(|error| {
+        partial_failure(
+            path,
+            branch_name,
+            format!("{error}; checkout retained at {}", staged.display()),
+        )
+    })?;
+    std::fs::remove_dir_all(staged).map_err(|error| {
+        partial_failure(
+            path,
+            branch_name,
+            format!("{error}; checkout retained at {}", staged.display()),
+        )
+    })?;
+    let staging = staged
+        .parent()
+        .ok_or_else(|| partial_failure(path, branch_name, OPERATION_ACTIVE.to_owned()))?;
+    std::fs::remove_dir(staging).map_err(|error| {
+        partial_failure(
+            path,
+            branch_name,
+            format!("{error}; staging directory retained at {}", staging.display()),
+        )
+    })
 }
 
 fn prune_missing_worktree(repo: &Repository, path: &str, branch_name: &str) -> Result<(), Error> {
@@ -383,11 +469,46 @@ pub fn cleanup_branch(
         }
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
-    let mut delete = command(&repo, environment)?;
-    if let Some((path, false)) = &bound {
+    let staged = if let Some((path, false)) = &bound {
+        if reference_transaction_hook_exists(&repo, environment)? {
+            return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
+        }
         let linked = open_repository(path)?;
-        linked.set_head_detached(tip).map_err(|error| git_err(OPERATION, error))?;
-    }
+        let registration = git2::Worktree::open_from_repository(&linked)
+            .map_err(|error| git_err(OPERATION, error))?;
+        if registration.is_locked().map_err(|error| git_err(OPERATION, error))?
+            != WorktreeLockStatus::Unlocked
+        {
+            return Err(Error::WorktreeRemoveLocked { worktree_path: path.to_owned() });
+        }
+        let staging = stage_linked_worktree(path, &candidate.branch_name)?;
+        let preparation = (|| -> Result<(), Error> {
+            linked.set_workdir(&staging, false).map_err(|error| git_err(OPERATION, error))?;
+            if linked.state() != RepositoryState::Clean {
+                return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
+            }
+            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
+                return Err(refuse_worktree_cleanup_blocker(path, blocker));
+            }
+            linked.set_head_detached(tip).map_err(|error| git_err(OPERATION, error))
+        })();
+        if let Err(error) = preparation {
+            restore_staged_worktree(&linked, path, &staging, &branch_ref).map_err(
+                |restore_error| {
+                    partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{error}; checkout restoration failed: {restore_error}"),
+                    )
+                },
+            )?;
+            return Err(error);
+        }
+        Some((linked, registration, staging))
+    } else {
+        None
+    };
+    let mut delete = command(&repo, environment)?;
     let deletion = delete
         .arg(UPDATE_REF)
         .arg(NO_DEREF)
@@ -417,66 +538,47 @@ pub fn cleanup_branch(
             }
         });
     if let Err(error) = deletion {
-        if let Some((path, false)) = &bound {
-            let linked = open_repository(path)?;
-            linked.set_head(&branch_ref).map_err(|error| git_err(OPERATION, error))?;
+        if let (Some((path, false)), Some((linked, _, staging))) = (&bound, &staged) {
+            restore_staged_worktree(linked, path, staging, &branch_ref).map_err(
+                |restore_error| {
+                    partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{error}; checkout restoration failed: {restore_error}"),
+                    )
+                },
+            )?;
         }
         return Err(error);
     }
     if let Some((path, missing)) = &bound {
-        let removal = (|| -> Result<(), Error> {
-            if *missing {
-                return prune_missing_worktree(&repo, path, &candidate.branch_name);
-            }
-            let linked = open_repository(path)?;
-            if linked.state() != RepositoryState::Clean {
-                return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
-            }
-            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
-                return Err(refuse_worktree_cleanup_blocker(path, blocker));
-            }
-            remove_linked_worktree(&linked, path, &candidate.branch_name)
-        })();
-        if let Err(removal_error) = removal {
-            let restoration = command(&repo, environment).and_then(|mut restore| {
-                restore
-                    .arg(UPDATE_REF)
-                    .arg(NO_DEREF)
-                    .arg(&branch_ref)
-                    .arg(&candidate.tip_oid)
-                    .arg(Oid::ZERO_SHA1.to_string())
-                    .output()
-                    .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
-            });
-            let restoration_error = match restoration {
-                Ok(output) if output.status.success() => None,
-                Ok(output) => Some(bounded_failure_detail(&output.stdout, &output.stderr)),
-                Err(error) => Some(error.to_string()),
+        if *missing {
+            prune_missing_worktree(&repo, path, &candidate.branch_name).map_err(|error| {
+                partial_failure(path, &candidate.branch_name, error.to_string())
+            })?;
+        } else if let Some((_, registration, staging)) = &staged {
+            let appeared = match std::fs::symlink_metadata(path) {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => {
+                    return Err(partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{error}; checkout retained at {}", staging.display()),
+                    ));
+                }
             };
-            if let Some(restoration_error) = restoration_error {
+            if appeared {
                 return Err(partial_failure(
                     path,
                     &candidate.branch_name,
-                    format!("{removal_error}; branch restoration failed: {restoration_error}"),
+                    format!(
+                        "new files appeared at the original path; checkout retained at {}",
+                        staging.display()
+                    ),
                 ));
             }
-            if !*missing {
-                let linked = open_repository(path).map_err(|error| {
-                    partial_failure(
-                        path,
-                        &candidate.branch_name,
-                        format!("{removal_error}; linked checkout restoration failed: {error}"),
-                    )
-                })?;
-                linked.set_head(&branch_ref).map_err(|error| {
-                    partial_failure(
-                        path,
-                        &candidate.branch_name,
-                        format!("{removal_error}; linked checkout restoration failed: {error}"),
-                    )
-                })?;
-            }
-            return Err(removal_error);
+            remove_staged_worktree(registration, path, staging, &candidate.branch_name)?;
         }
     }
     Ok(MergeCleanup {

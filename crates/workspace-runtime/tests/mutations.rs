@@ -195,7 +195,7 @@ fn merge_cleanup_hook_rejection_preserves_branch_and_linked_worktree() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
-    assert!(matches!(error, Error::Git { operation: "merge_cleanup", .. }));
+    assert!(matches!(error, Error::BranchMutationRefused { .. }));
     assert!(repo.find_reference("refs/heads/finished").is_ok());
     assert!(std::path::Path::new(&linked.worktree.path).is_dir());
     let linked_repo = git2::Repository::open(&linked.worktree.path).unwrap();
@@ -345,8 +345,8 @@ fn merge_cleanup_preserves_untracked_file_created_by_reference_hook() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
-    assert!(matches!(error, Error::WorktreeRemoveDirty { .. }));
-    assert!(created.is_file());
+    assert!(matches!(error, Error::BranchMutationRefused { .. }));
+    assert!(!created.exists());
     assert!(repo.find_reference("refs/heads/finished").is_ok());
     assert!(git2::Repository::open(&linked.worktree.path).is_ok());
 }
@@ -392,7 +392,7 @@ fn merge_cleanup_keeps_linked_checkout_registered_when_directory_removal_fails()
 
 #[cfg(unix)]
 #[test]
-fn merge_cleanup_does_not_bypass_hook_that_rejects_branch_restoration() {
+fn merge_cleanup_refuses_hook_before_detaching_linked_checkout() {
     let (_root, path, _, _) = fixture();
     let repo = git2::Repository::open(&path).unwrap();
     branch_with_new_commit(&repo, "finished");
@@ -428,12 +428,12 @@ fn merge_cleanup_does_not_bypass_hook_that_rejects_branch_restoration() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
-    assert!(matches!(error, Error::WorktreeRemovalPartiallySucceeded { .. }));
-    assert!(repo.find_reference("refs/heads/finished").is_err());
+    assert!(matches!(error, Error::BranchMutationRefused { .. }));
+    assert!(repo.find_reference("refs/heads/finished").is_ok());
     assert!(std::path::Path::new(&linked.worktree.path).is_dir());
-    assert!(std::path::Path::new(&linked.worktree.path).join("created-by-hook").is_file());
+    assert!(!std::path::Path::new(&linked.worktree.path).join("created-by-hook").exists());
     let linked_repo = git2::Repository::open(&linked.worktree.path).unwrap();
-    assert!(linked_repo.head_detached().unwrap());
+    assert_eq!(linked_repo.head().unwrap().name().unwrap(), "refs/heads/finished");
 }
 
 #[cfg(unix)]

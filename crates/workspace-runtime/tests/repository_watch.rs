@@ -11,6 +11,7 @@ use shared_types::{PullPolicy, PullRequest};
 use workspace_runtime::repository_watch::{RepositoryWatchService, MAX_SUBSCRIPTIONS};
 
 const WATCH_EVENT_DEADLINE: Duration = Duration::from_secs(10);
+const TOPOLOGY_RESYNC_MESSAGE: &str = "Native watch topology changed; resynchronization required";
 
 fn git(path: &Path, args: &[&str]) {
     let result = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
@@ -512,7 +513,7 @@ fn recover_topology_event(
         let remaining = deadline.checked_duration_since(Instant::now()).unwrap();
         let event = receiver.recv_timeout(remaining).unwrap();
         observed_events += 1;
-        if event.error.is_some() {
+        if event.error.as_deref() == Some(TOPOLOGY_RESYNC_MESSAGE) {
             return (event, observed_events);
         }
     }
@@ -568,8 +569,12 @@ fn remote_profile_flags_a_recovery_prefix_sibling_as_topology_change() {
     let sibling = recovery_root.with_file_name(sibling_name);
     std::fs::create_dir_all(&sibling).unwrap();
 
-    let event = recover_event(&receiver);
-    assert!(event.error.is_some(), "a same-prefix sibling directory must not be exempted");
+    let (event, _) = recover_topology_event(&receiver);
+    assert_eq!(
+        event.error.as_deref(),
+        Some(TOPOLOGY_RESYNC_MESSAGE),
+        "a same-prefix sibling directory must not be exempted"
+    );
     service.shutdown().unwrap();
 }
 
@@ -590,8 +595,12 @@ fn remote_profile_flags_an_unknown_metadata_directory_as_topology_change() {
     let common = git_engine::repository_identity(repo_path).unwrap();
     std::fs::create_dir_all(common.join("ngg-unknown-metadata")).unwrap();
 
-    let event = recover_event(&receiver);
-    assert!(event.error.is_some(), "an unrecognized gitdir child must force a topology resync");
+    let (event, _) = recover_topology_event(&receiver);
+    assert_eq!(
+        event.error.as_deref(),
+        Some(TOPOLOGY_RESYNC_MESSAGE),
+        "an unrecognized gitdir child must force a topology resync"
+    );
     service.shutdown().unwrap();
 }
 
@@ -625,8 +634,12 @@ fn remote_profile_flags_a_new_refs_heads_namespace_folder_as_topology_change() {
     let common = git_engine::repository_identity(repo_path).unwrap();
     std::fs::create_dir_all(common.join("refs").join("heads").join("nested-namespace")).unwrap();
 
-    let event = recover_event(&receiver);
-    assert!(event.error.is_some(), "a new refs/heads namespace folder is real topology");
+    let (event, _) = recover_topology_event(&receiver);
+    assert_eq!(
+        event.error.as_deref(),
+        Some(TOPOLOGY_RESYNC_MESSAGE),
+        "a new refs/heads namespace folder is real topology"
+    );
     service.shutdown().unwrap();
 }
 
@@ -662,7 +675,11 @@ fn remote_profile_flags_a_new_linked_worktree_as_topology_change() {
 
     let (event, observed_events) = recover_topology_event(&receiver);
     assert!(observed_events > 0, "the watch must deliver an event");
-    assert!(event.error.is_some(), "a genuinely new linked worktree is real topology");
+    assert_eq!(
+        event.error.as_deref(),
+        Some(TOPOLOGY_RESYNC_MESSAGE),
+        "a genuinely new linked worktree is real topology"
+    );
     service.shutdown().unwrap();
 }
 
@@ -695,8 +712,12 @@ fn remote_profile_flags_a_new_worktree_directory_as_topology_change() {
 
     std::fs::create_dir_all(directory.path().join("ordinary-folder")).unwrap();
 
-    let event = recover_event(&receiver);
-    assert!(event.error.is_some(), "a new worktree directory must force a topology resync");
+    let (event, _) = recover_topology_event(&receiver);
+    assert_eq!(
+        event.error.as_deref(),
+        Some(TOPOLOGY_RESYNC_MESSAGE),
+        "a new worktree directory must force a topology resync"
+    );
     service.shutdown().unwrap();
 }
 
@@ -864,12 +885,11 @@ fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pu
     std::fs::create_dir_all(&sibling).unwrap();
 
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let topology_message = "Native watch topology changed; resynchronization required";
     let terminal = loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         assert!(!remaining.is_zero(), "no topology-resync event arrived before the deadline");
         let event = receiver.recv_timeout(remaining).unwrap();
-        if event.error.as_deref() == Some(topology_message) {
+        if event.error.as_deref() == Some(TOPOLOGY_RESYNC_MESSAGE) {
             break event;
         }
     };
@@ -915,9 +935,9 @@ fn native_watcher_flags_a_symlinked_recovery_ref_ancestor_as_topology_change() {
     );
     std::os::unix::fs::symlink(external.path(), &ancestor).unwrap();
 
-    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (event, _) = recover_topology_event(&receiver);
     assert!(
-        event.error.is_some(),
+        event.error.as_deref() == Some(TOPOLOGY_RESYNC_MESSAGE),
         "a symlinked recovery-ref ancestor must force a topology resync"
     );
 

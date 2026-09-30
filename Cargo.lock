@@ -2034,10 +2034,13 @@ name = "gitvane-core"
 version = "0.1.0"
 dependencies = [
  "git-engine",
+ "git2",
+ "keyring",
  "openssl",
  "providers",
  "providers-remote",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "shared-errors",

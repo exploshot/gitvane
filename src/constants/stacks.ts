@@ -17,6 +17,7 @@ export type StackTone = StatusTone
 
 export const STACK_LIST_LABEL = 'Stacks'
 export const STACK_NODE_INDENT_PX = 16
+export const STACK_SUBMISSION_RECOVERY_TOAST_PREFIX = 'stack-submission-recovery:'
 
 export const STACK_IMPORT_VERIFICATION_REASON_LABELS = {
   noRemote: 'No usable Git remote was found.',

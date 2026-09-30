@@ -1770,25 +1770,40 @@ async fn confirm_refuses_while_another_process_holds_the_repository_lease() {
 async fn uncertain_push_fixture(
 ) -> (BareRemoteFixture, Arc<store::SqlStore>, Arc<dyn RepositoryCredentials>, StackOperationId) {
     let (fixture, store, _provider, credentials, stack) = prepared_fixture().await;
-    assert!(!fixture.layers.is_empty());
+    assert!(fixture.layers.len() >= 2);
+    git(&fixture.local, &["push", "origin", &fixture.layers[0].branch_name]);
     let id = StackOperationId::new(store::RecordId::generate().unwrap().as_str().to_string());
     let operation = StackOperation {
         id: id.clone(),
         stack_id: stack.id,
         kind: StackOperationKind::Submit,
         state: StackOperationState::Running,
-        steps: vec![StackOperationStep {
-            ordinal: 0,
-            branch_name: fixture.layers[0].branch_name.clone(),
-            action: StackStepAction::LeasePush {
-                remote_name: "origin".to_string(),
-                layer: fixture.layers[0].clone(),
-                lease_fence: StackSubmissionRemoteTip::Absent,
+        steps: vec![
+            StackOperationStep {
+                ordinal: 0,
+                branch_name: fixture.layers[0].branch_name.clone(),
+                action: StackStepAction::LeasePush {
+                    remote_name: "origin".to_string(),
+                    layer: fixture.layers[0].clone(),
+                    lease_fence: StackSubmissionRemoteTip::Absent,
+                },
+                state: StackStepState::Applied,
+                resolution: None,
+                resolution_detail: None,
             },
-            state: StackStepState::Uncertain,
-            resolution: None,
-            resolution_detail: None,
-        }],
+            StackOperationStep {
+                ordinal: 1,
+                branch_name: fixture.layers[1].branch_name.clone(),
+                action: StackStepAction::LeasePush {
+                    remote_name: "origin".to_string(),
+                    layer: fixture.layers[1].clone(),
+                    lease_fence: StackSubmissionRemoteTip::Absent,
+                },
+                state: StackStepState::Uncertain,
+                resolution: None,
+                resolution_detail: None,
+            },
+        ],
         merge_base_collapses: Vec::new(),
         created_at_unix_ms: 1,
         updated_at_unix_ms: 1,
@@ -1833,33 +1848,37 @@ async fn recovered_push_state(
 #[tokio::test]
 async fn uncertain_push_recovery_records_applied_and_is_idempotent() {
     let (fixture, store, credentials, id) = uncertain_push_fixture().await;
-    git(&fixture.local, &["push", "origin", &fixture.layers[0].branch_name]);
+    git(&fixture.local, &["push", "origin", &fixture.layers[1].branch_name]);
     let recovered =
         recovered_push_state(&fixture, Arc::clone(&store), Arc::clone(&credentials), &id).await;
-    assert_eq!(recovered.steps.len(), 1);
+    assert_eq!(recovered.steps.len(), 2);
     assert_eq!(recovered.steps[0].state, StackStepState::Applied);
+    assert_eq!(recovered.steps[1].state, StackStepState::Applied);
     let repeated = recovered_push_state(&fixture, store, credentials, &id).await;
-    assert_eq!(repeated.steps.len(), 1);
+    assert_eq!(repeated.steps.len(), 2);
     assert_eq!(repeated.steps[0].state, StackStepState::Applied);
+    assert_eq!(repeated.steps[1].state, StackStepState::Applied);
 }
 
 #[tokio::test]
 async fn uncertain_push_recovery_records_not_applied() {
     let (fixture, store, credentials, id) = uncertain_push_fixture().await;
     let recovered = recovered_push_state(&fixture, store, credentials, &id).await;
-    assert_eq!(recovered.steps.len(), 1);
-    assert_eq!(recovered.steps[0].state, StackStepState::NotApplied);
-    assert_eq!(fixture.remote_tip(&fixture.layers[0].branch_name), None);
+    assert_eq!(recovered.steps.len(), 2);
+    assert_eq!(recovered.steps[0].state, StackStepState::Applied);
+    assert_eq!(recovered.steps[1].state, StackStepState::NotApplied);
+    assert_eq!(fixture.remote_tip(&fixture.layers[1].branch_name), None);
 }
 
 #[tokio::test]
 async fn uncertain_push_recovery_records_diverged() {
     let (fixture, store, credentials, id) = uncertain_push_fixture().await;
-    assert!(fixture.layers.len() >= 2);
-    git(&fixture.remote, &["update-ref", "refs/heads/stack/a", &fixture.layers[1].tip_oid]);
+    assert!(fixture.layers.len() >= 3);
+    git(&fixture.remote, &["update-ref", "refs/heads/stack/b", &fixture.layers[2].tip_oid]);
     let recovered = recovered_push_state(&fixture, store, credentials, &id).await;
-    assert_eq!(recovered.steps.len(), 1);
-    assert_eq!(recovered.steps[0].state, StackStepState::Diverged);
+    assert_eq!(recovered.steps.len(), 2);
+    assert_eq!(recovered.steps[0].state, StackStepState::Applied);
+    assert_eq!(recovered.steps[1].state, StackStepState::Diverged);
 }
 
 #[cfg(unix)]
@@ -1915,8 +1934,9 @@ async fn uncertain_push_recovery_refuses_a_concurrent_repository_lease_holder() 
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(stored.steps.len(), 1);
-    assert_eq!(stored.steps[0].state, store::StoredStackStepState::Uncertain);
+    assert_eq!(stored.steps.len(), 2);
+    assert_eq!(stored.steps[0].state, store::StoredStackStepState::Applied);
+    assert_eq!(stored.steps[1].state, store::StoredStackStepState::Uncertain);
     child.0.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
     assert!(child.0.wait().unwrap().success());
 }

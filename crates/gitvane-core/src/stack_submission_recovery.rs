@@ -77,14 +77,13 @@ pub fn recover_uncertain_submission(
                 ) && matches!(&step.action, StackStepAction::LeasePush { .. })
             })
             .collect();
-        if let [resolved] = resolved.as_slice() {
-            if *detail
-                == format!(
-                    "{}{}",
-                    store::STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX,
-                    crate::stack_convert::stack_step_state_to_stored(resolved.state).as_str()
-                )
-            {
+        if let Some(recovered_state) =
+            detail.strip_prefix(store::STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX)
+        {
+            if resolved.iter().any(|step| {
+                crate::stack_convert::stack_step_state_to_stored(step.state).as_str()
+                    == recovered_state
+            }) {
                 return Ok(operation);
             }
         }

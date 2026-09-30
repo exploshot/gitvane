@@ -38,9 +38,12 @@ import {
   STACK_REFUSAL_COPY,
   STACK_REFRESH_FAILURE_COPY,
   STACK_STALE_CHECKOUT_REFUSAL,
+  STACK_SUBMISSION_RECOVERY_TOAST_PREFIX,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
+import { STACK_VIEW_COPY } from '@/constants/stackView'
 import { useRepositoryStore } from '@/stores/repository'
+import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type {
   ForeignStackTool,
@@ -281,6 +284,12 @@ export function stackRefusalMessage(error: IpcError): string {
   }
   if (error.refusal?.kind !== 'stack') return error.message
   return STACK_REFUSAL_COPY[error.refusal.reason]
+}
+
+function submissionRecoveryErrorMessage(error: IpcError): string {
+  if (error.code === 'worktree_occupied_by_agent') return STACK_VIEW_COPY.recoverSubmissionLeaseHeld
+  if (error.refusal?.kind === 'stack') return stackRefusalMessage(error)
+  return STACK_VIEW_COPY.recoverSubmissionFailed
 }
 
 function isRestackPreviewStaleRefusal(error: IpcError): boolean {
@@ -608,14 +617,23 @@ export const useStacksStore = defineStore('stacks', {
       if (state.operationBusy) return false
       state.operationBusy = true
       state.operationError = null
+      const toastKey = `${STACK_SUBMISSION_RECOVERY_TOAST_PREFIX}${repoPath}:${operationId}`
+      const toasts = useToastStore()
+      toasts.remove(toastKey)
       try {
         const result = await commands.recoverUncertainStackSubmission(repoPath, operationId)
         if (result.status === 'error') {
           state.operationError = result.error
+          toasts.show({
+            key: toastKey,
+            kind: 'error',
+            message: submissionRecoveryErrorMessage(result.error),
+          })
           return false
         }
         if (!isStackOperation(result.data) || result.data.id !== operationId) {
           state.operationError = malformedPayloadError()
+          toasts.show({ key: toastKey, kind: 'error', message: STACK_VIEW_COPY.recoverSubmissionFailed })
           return false
         }
         this.recordOperation(repoPath, result.data)
@@ -623,6 +641,7 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         state.operationError = toIpcError(reason, STACK_COPY.ipcFailed)
+        toasts.show({ key: toastKey, kind: 'error', message: STACK_VIEW_COPY.recoverSubmissionFailed })
         return false
       } finally {
         state.operationBusy = false

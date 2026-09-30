@@ -36,6 +36,7 @@ import { STACK_OUTCOME_LABELS, STACK_VIEW_COPY } from '@/constants/stackView'
 import { UI_LOCALE } from '@/constants/locale'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
+import { useToastStore } from '@/stores/toasts'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -282,6 +283,33 @@ it('recovers an uncertain submission by operation ID and displays the recorded o
   expect(wrapper.text()).toContain('Not applied')
 })
 
+it('shows a mapped error toast when a repository lease holder blocks recovery', async () => {
+  const stack = diamondStackFixture()
+  const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: null }
+  const uncertain = stackOperationFixture({
+    id: 'submission-recovery-lease-held', stackId: stack.id, kind: 'submit',
+    state: { kind: 'failed', detail: 'uncertain' },
+    steps: [{ ordinal: 0, branchName: layer.branchName,
+      action: { kind: 'leasePush', remoteName: 'origin', layer, leaseFence: { kind: 'absent' } },
+      state: 'uncertain', resolution: null }],
+  })
+  mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+  mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([uncertain]))
+  mockCommands.recoverUncertainStackSubmission.mockResolvedValue({
+    status: 'error', error: { code: 'worktree_occupied_by_agent', message: 'private lease detail' },
+  })
+
+  const { wrapper, toasts } = panel(liveTips([stack]))
+  await flushPromises()
+  await wrapper.get(`[data-stack-recover="${uncertain.id}"]`).trigger('click')
+  await flushPromises()
+
+  expect(toasts.items).toMatchObject([{
+    kind: 'error', message: STACK_VIEW_COPY.recoverSubmissionLeaseHeld,
+  }])
+  expect(toasts.items[0]?.message).not.toContain('private lease detail')
+})
+
 beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
   mockCommands.getStackProviderProjection.mockImplementation(async (_repoPath: string, stack: Stack) => ok({
@@ -332,7 +360,7 @@ function panel(tips: ReadonlyMap<string, string> = liveTips()) {
     props: { repoPath },
     global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true, Teleport: true } },
   })
-  return { wrapper, store: useStacksStore(pinia) }
+  return { wrapper, store: useStacksStore(pinia), toasts: useToastStore(pinia) }
 }
 
 function stackRows(wrapper: ReturnType<typeof panel>['wrapper']) {

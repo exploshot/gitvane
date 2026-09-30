@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PR_INBOX_COPY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT } from '@/constants/pullRequestInbox'
+import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
@@ -78,12 +79,7 @@ describe('pull request inbox store', () => {
     const store = usePullRequestInboxStore()
     await store.load()
     expect(store.rows.map((row) => row.pullRequest.number)).toEqual([2, 1, 3])
-    const firstRow = store.rows[0]
-    if (firstRow === undefined) throw new Error('expected a first filtered row')
-    const firstRanking = store.rankingForRow(firstRow)
-    if (firstRanking === null) throw new Error('expected the ranked row to remain represented')
-    expect(firstRanking.scoreBreakdown).toHaveLength(7)
-    expect(store.rankingForRow(store.rows[2]!)).toBeNull()
+    expect(store.rows).toHaveLength(3)
   })
 
   it('loads every connected account into the authored bucket without forcing a sweep', async () => {
@@ -133,14 +129,37 @@ describe('pull request inbox store', () => {
     expect(store.syncing).toBe(false)
   })
 
-  it('counts the active bucket by the rows it shows', async () => {
+  it('uses backend deduplicated counts for the inbox and hidden filter message', async () => {
     const duplicate = inboxRow(1, { connectionId: 'gitlab|account-2', providerAccountId: 'provider_account:2' })
-    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1), duplicate])))
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested'; filter: { query: unknown } }) =>
+      ok(request.bucket === 'reviewRequested' && request.filter.query === null
+        ? { ...inboxPage('reviewRequested', [inboxRow(1), duplicate]), reviewRequestedCount: 1 }
+        : inboxPage(request.bucket, [])))
     const store = usePullRequestInboxStore()
+    store.bucket = 'reviewRequested'
     await store.load()
-    expect(store.page?.authoredCount).toBe(2)
+    expect(store.page?.reviewRequestedCount).toBe(1)
     expect(store.rows).toHaveLength(1)
-    expect(store.counts.authored).toBe(1)
+    expect(store.counts.reviewRequested).toBe(1)
+    const dashboard = useDashboardPullRequestsStore()
+    await dashboard.load()
+    expect(dashboard.pages.reviewRequested?.reviewRequestedCount).toBe(1)
+    expect(dashboard.pages.reviewRequested?.items).toHaveLength(1)
+    await store.applyFilter(prInboxFilterFromFields({ title: 'different', repository: '' }, true))
+    expect(store.counts.reviewRequested).toBe(0)
+    expect(store.hiddenCount).toBe(1)
+  })
+
+  it('toasts a mapped load failure when applying a filter', async () => {
+    mockCommands.listPullRequestInbox.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Provider details' },
+    })
+    const store = usePullRequestInboxStore()
+    await store.applyFilter(prInboxFilterFromFields({ title: 'widget', repository: '' }, true))
+    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
+      .toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items.some((toast) => toast.message.includes('Provider details'))).toBe(false)
   })
 
   it('keeps a selection made while the last-used filter is still restoring', async () => {

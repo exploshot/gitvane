@@ -87,10 +87,6 @@ export function prInboxFieldsFromFilter(filter: PrInboxFilter): PrInboxFilterFie
   return { title: title.at(0)?.value ?? '', repository: repository.at(0)?.value ?? '' }
 }
 
-function rowKey(row: PrInboxRow): string {
-  return JSON.stringify([row.repositoryRemoteId, row.repositoryFullPath, row.pullRequest.number])
-}
-
 function rankedRowKey(row: PrInboxRow): string {
   return JSON.stringify([
     row.providerAccountId,
@@ -130,13 +126,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       return state.pages[state.bucket]
     },
     rows(): PrInboxRow[] {
-      const seen = new Set<string>()
-      const rows = (this.page?.items ?? []).filter((row) => {
-        const key = rowKey(row)
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
+      const rows = this.page?.items ?? []
       const ranked = new Map(this.rankedRows.map((entry) => [rankedRowKey(entry.row), entry]))
       const rankedPositions = rows.map((row, index) => ({ row, index, entry: ranked.get(rankedRowKey(row)) }))
         .filter((candidate): candidate is { row: PrInboxRow; index: number; entry: RankedInboxRow } => candidate.entry !== undefined)
@@ -176,16 +166,10 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     accountTruncated(): boolean {
       return this.accountStatuses.some((status) => status.bucket === this.bucket && status.state.kind === 'truncated')
     },
-    rankingForRow(): (row: PrInboxRow) => RankedInboxRow | null {
-      const rankings = new Map(this.rankedRows.map((entry) => [rankedRowKey(entry.row), entry]))
-      return (row: PrInboxRow) => rankings.get(rankedRowKey(row)) ?? null
-    },
     counts(): Record<PrInboxBucket, number | null> {
       const latest = this.page ?? this.pages.authored ?? this.pages.reviewRequested
       if (latest === null) return { authored: null, reviewRequested: null }
-      const counts = { authored: latest.authoredCount, reviewRequested: latest.reviewRequestedCount }
-      if (this.page !== null && !this.page.truncated) counts[this.bucket] = this.rows.length
-      return counts
+      return { authored: latest.authoredCount, reviewRequested: latest.reviewRequestedCount }
     },
     filterFields(state): PrInboxFilterFields | null {
       return prInboxFieldsFromFilter(state.filter)
@@ -266,9 +250,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       } catch {
         if (generation === this.generation) {
           this.error = PR_INBOX_COPY.operationFailed
-          if (filter.query === null && filter.includeDrafts) {
-            useToastStore().show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
-          }
+          useToastStore().show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
         }
       } finally {
         if (generation === this.generation) this.loading = false

@@ -62,7 +62,6 @@ export const PR_INBOX_COPY = {
   unsupportedFilterChip: 'Other filter conditions',
   removeFilter: (label: string) => `Remove ${label} filter`,
   hiddenByFilter: (count: number) => `${count} hidden by filter`,
-  noReviewDecision: 'No review decision',
   readyForReview: 'Ready for review',
   empty: 'No open pull requests in this bucket.',
   emptyDetail: 'Pull requests from every connected account appear here.',

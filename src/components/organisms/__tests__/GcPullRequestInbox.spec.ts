@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -67,6 +68,11 @@ async function mountInbox(attachTo?: Element) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('contains no unused ranking helper after removing the score chip', () => {
+    const source = readFileSync(new URL('../GcPullRequestInbox.vue', import.meta.url), 'utf8')
+    expect(source).not.toMatch(/function ranking\s*\(/)
+  })
+
   it.each([
     [{ kind: 'current', teams: 2, refreshedAt: 1_700_000_000 }, PR_INBOX_COPY.teamCurrent(2)],
     [{ kind: 'refreshFailed', detail: 'offline' }, PR_INBOX_COPY.teamRefreshFailed],
@@ -126,8 +132,19 @@ describe('GcPullRequestInbox', () => {
     const wrapper = await mountInbox()
 
     expect(wrapper.findAll('[data-ui="pr-inbox.score"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-ui="pr-inbox.review-state"]')).toHaveLength(rows.length)
+    expect(wrapper.findAll('[data-ui="pr-inbox.review-state"]')).toHaveLength(0)
     expect(wrapper.findAll('[data-ui="pr-inbox.draft-state"]')).toHaveLength(rows.length)
+  })
+
+  it('shows a review pill only when the provider supplies a verdict', async () => {
+    const approved = inboxRow(14, { repositoryRemoteId: 'remote-repository-4' }, 'Approved change')
+    approved.pullRequest.reviewDecision = 'approved'
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [rows[2]!, approved], statuses)))
+    const wrapper = await mountInbox()
+    const renderedRows = wrapper.findAll('[data-ui="pr-inbox.row"]')
+    expect(renderedRows).toHaveLength(2)
+    expect(renderedRows[0]!.find('[data-ui="pr-inbox.review-state"]').exists()).toBe(false)
+    expect(renderedRows[1]!.find('[data-ui="pr-inbox.review-state"]').exists()).toBe(true)
   })
 
   it('keeps row status visible when ranking cannot be computed', async () => {

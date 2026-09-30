@@ -192,7 +192,15 @@ export async function pollPullRequestInbox(): Promise<PrInboxPollOutcome> {
 }
 
 export async function listPullRequestInbox(request: PrInboxListRequest): Promise<PrInboxPage> {
-  return validated(unwrapIpc(await commands.listPullRequestInbox(request), PullRequestInboxApiError), isPrInboxPage)
+  const page = validated(unwrapIpc(await commands.listPullRequestInbox(request), PullRequestInboxApiError), isPrInboxPage)
+  const seen = new Set<string>()
+  const items = page.items.filter((row) => {
+    const key = JSON.stringify([row.repositoryRemoteId, row.repositoryFullPath, row.pullRequest.number])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return { ...page, items }
 }
 
 export async function listSavedPrInboxFilters(): Promise<SavedPrInboxFilterPage> {

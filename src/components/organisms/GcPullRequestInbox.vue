@@ -24,7 +24,7 @@ import {
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
-import type { PrInboxAccountStatus, PrInboxRow } from '@/types/generated/bindings'
+import type { PrInboxAccountStatus } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
 const {
@@ -98,10 +98,6 @@ function teamLine(status: PrInboxAccountStatus): string {
 
 function updatedLabel(updatedAt: number): string {
   return relativeShort(updatedAt, Date.now())
-}
-
-function ranking(row: PrInboxRow) {
-  return store.rankingForRow(row)
 }
 
 function removeFilter(id: 'title' | 'repository' | 'drafts' | 'unsupported'): void {
@@ -263,9 +259,10 @@ async function saveFilter(): Promise<void> {
             </span>
             <span class="pr-inbox-row-statuses">
               <GcStatusPill
+                v-if="row.pullRequest.reviewDecision !== null"
                 class="shrink-0"
-                :tone="row.pullRequest.reviewDecision === null ? 'neutral' : PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]"
-                :label="row.pullRequest.reviewDecision === null ? copy.noReviewDecision : PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]"
+                :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]"
+                :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]"
                 data-ui="pr-inbox.review-state"
               />
               <GcStatusPill

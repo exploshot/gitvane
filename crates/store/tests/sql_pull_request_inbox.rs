@@ -493,6 +493,49 @@ fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
 }
 
 #[test]
+fn duplicate_requests_across_accounts_count_once_before_and_after_filtering() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let first = first_account_id();
+    let second = second_account_id();
+    let duplicate = open_item("same-request", 1, BASE_TIMESTAMP);
+    for account in [&first, &second] {
+        sweep(
+            &mut connection,
+            account,
+            PullRequestInboxBucket::ReviewRequested,
+            std::slice::from_ref(&duplicate),
+            PullRequestInboxSweepOutcome::Complete,
+            BASE_TIMESTAMP,
+        );
+    }
+
+    let accounts = [first, second];
+    let unfiltered = list(
+        &mut connection,
+        &accounts,
+        PullRequestInboxBucket::ReviewRequested,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(unfiltered.rows.len(), 2);
+    assert_eq!(unfiltered.review_requested_count, 1);
+
+    let filtered = list(
+        &mut connection,
+        &accounts,
+        PullRequestInboxBucket::ReviewRequested,
+        &PrInboxFilter {
+            query: Some(PrQuery::TitleContains("different".to_string())),
+            include_drafts: false,
+        },
+        LIST_LIMIT,
+    );
+    assert_eq!(filtered.review_requested_count, 0);
+    assert_eq!(unfiltered.review_requested_count - filtered.review_requested_count, 1);
+}
+
+#[test]
 fn an_older_provider_update_never_overwrites_a_newer_row() {
     let directory = scratch();
     let mut connection = open_with_accounts(directory.path());

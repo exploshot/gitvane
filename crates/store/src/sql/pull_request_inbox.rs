@@ -1,7 +1,7 @@
 // see NGG-329
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use diesel::dsl::{count_star, sql};
+use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{Bool, Text};
 use shared_errors::{Error, Result};
@@ -693,13 +693,18 @@ fn count_bucket(
     filter: &PrInboxFilter,
 ) -> Result<u32> {
     let predicate = inbox_predicate(accounts, bucket, filter)?;
-    let total: i64 = pull_request_dsl::pull_request
+    let identities: Vec<(String, String, i32)> = pull_request_dsl::pull_request
         .inner_join(repository_dsl::provider_repository)
         .filter(predicate)
-        .select(count_star())
-        .get_result(conn)
+        .select((
+            repository_dsl::remote_repository_id,
+            repository_dsl::full_path,
+            pull_request_dsl::number,
+        ))
+        .distinct()
+        .load(conn)
         .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_TABLE, error))?;
-    u32::try_from(total)
+    u32::try_from(identities.len())
         .map_err(|_| Error::Validation { reason: COUNT_UNREPRESENTABLE.to_string() })
 }
 

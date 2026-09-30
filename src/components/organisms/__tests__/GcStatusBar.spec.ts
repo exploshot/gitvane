@@ -18,7 +18,6 @@ import { useShellStore } from '@/stores/shell'
 const SESSION_NOTICE_SELECTOR = '[data-ui="session-degraded-notice"]'
 const SESSION_ACTION_SELECTOR = '[data-ui="session-degraded-action"]'
 const SESSION_DISMISS_SELECTOR = '[data-ui="session-degraded-dismiss"]'
-const DEGRADED_MESSAGE = 'Could not read the saved workspace session. bridge closed'
 
 enableAutoUnmount(afterEach)
 
@@ -66,7 +65,7 @@ describe('GcStatusBar', () => {
 
     expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(false)
 
-    settings.reportSessionError(DEGRADED_MESSAGE)
+    settings.reportSessionError()
     await nextTick()
 
     const notice = wrapper.get(SESSION_NOTICE_SELECTOR)
@@ -86,7 +85,7 @@ describe('GcStatusBar', () => {
     const settings = useSettingsStore(pinia)
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
 
-    settings.reportSessionError(DEGRADED_MESSAGE)
+    settings.reportSessionError()
     await nextTick()
     expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(true)
 
@@ -94,7 +93,8 @@ describe('GcStatusBar', () => {
     await nextTick()
 
     expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(false)
-    expect(settings.sessionError).toBeNull()
+    expect(settings.sessionError).not.toBeNull()
+    expect(settings.sessionNoticeDismissed).toBe(true)
   })
 })
 

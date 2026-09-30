@@ -7,7 +7,6 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vue'
 import GcSettingsSectionContent from '@/components/organisms/GcSettingsSectionContent.vue'
 import GcSettingsLiveEffect from '@/components/organisms/GcSettingsLiveEffect.vue'
-import { retrySessionPersistence } from '@/composables/useSessionPersistence'
 import { SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
 import type { SettingsSection, SettingsSectionId } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
@@ -16,17 +15,11 @@ import '@/styles/settings.css'
 
 const settings = useSettingsStore()
 const shell = useShellStore()
-const { store, error, sessionError, busy, loading } = storeToRefs(settings)
-const retryingSession = ref(false)
+const { busy, loading } = storeToRefs(settings)
 const section = ref<SettingsSectionId>(shell.settingsSection)
 const current = computed<SettingsSection>(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value) ?? SETTINGS_SECTIONS[0])
 watch(section, value => { shell.settingsSection = value })
 watch(() => shell.settingsSection, value => { section.value = value })
-
-async function retrySession(): Promise<void> {
-  retryingSession.value = true
-  try { await retrySessionPersistence() } finally { retryingSession.value = false }
-}
 
 onMounted(() => {
   void settings.load()
@@ -59,37 +52,9 @@ onMounted(() => {
         />
       </button>
     </header>
-    <div
-      v-if="error !== null || sessionError !== null"
-      class="gc-settings-alerts"
-    >
-      <p
-        v-if="error !== null"
-        role="alert"
-      >
-        {{ error }}
-      </p>
-      <div
-        v-if="sessionError !== null"
-        class="gc-settings-session-error"
-      >
-        <p role="alert">
-          {{ sessionError }}
-        </p>
-        <button
-          type="button"
-          :disabled="retryingSession"
-          class="gc-settings-button"
-          @click="retrySession"
-        >
-          {{ SETTINGS_COPY.retrySession }}
-        </button>
-      </div>
-    </div>
     <div class="gc-settings-body">
       <GcSettingsNavigation
         :selected="section"
-        :store="store"
         @select="section = $event"
       />
       <div class="gc-settings-detail">

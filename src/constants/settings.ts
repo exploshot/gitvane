@@ -55,27 +55,27 @@ export const SETTINGS_ICON: IconName = 'settings'
 export const SETTINGS_SHORTCUT_KEY = ','
 
 export const FIRST_PERSIST_GENERATION = 0
+export const FIRST_SESSION_COUNT_SEQUENCE = 0
 
 export const SETTINGS_COPY = {
   title: 'Settings',
-  retrySession: 'Retry session recovery',
+  retrySession: 'Retry workspace session',
   back: 'Close settings',
   open: 'Open settings',
   loading: 'Loading settings…',
   saving: 'Saving…',
   saveFailed: 'Could not save the setting.',
   loadFailed: 'Could not load settings.',
-  storeFailed: 'Could not read the durable store.',
-  identityFailed: 'Could not read the application identity.',
+  storeFailed: 'Could not load storage details.',
+  identityFailed: 'Could not load application details.',
   restoreSessionLabel: 'Restore the previous session on launch',
   restoreSessionHint: 'Reopens the tabs that were open when GitVane last closed.',
   densityLabel: 'Interface density',
   densityHint: 'Adjusts the shell, tab strip, navigation rail and settings row spacing.',
   keyboardHint: 'Every shortcut GitVane currently binds. Custom shortcuts are coming soon.',
-  sessionSaveFailed: 'Could not save the workspace session.',
-  sessionLoadFailed: 'Could not read the saved workspace session.',
-  sessionTabUnavailable: 'Restored tab is unavailable —',
-  sessionUnavailable: 'unavailable',
+  sessionPersistenceFailed: 'The workspace session is not being kept up to date',
+  sessionReadFailed: 'Could not read the saved session for Settings',
+  retrySessionRead: 'Retry reading saved session',
   unavailableTitle: 'Not available yet',
   comingSoonTitle: 'Coming soon',
   unavailableReason: 'This feature is coming soon.',
@@ -85,10 +85,18 @@ export const SETTINGS_COPY = {
   storeGraphRows: 'Commit graph cache rows',
   storeViewRows: 'Worktree view state rows',
   storeSettingsRows: 'Settings rows',
-  storeSessionRows: 'Session rows',
+  storeSessionRows: 'Saved session records',
   aboutName: 'Application',
   aboutVersion: 'Version',
   persistedNote: 'Changes persist immediately.',
+} as const
+
+export const SETTINGS_TOAST_KEYS = {
+  load: 'settings-load',
+  save: 'settings-save',
+  identityRead: 'settings-identity-read',
+  session: 'settings-session',
+  sessionRead: 'settings-session-read',
 } as const
 
 export const DENSITY_OPTIONS = [
@@ -100,7 +108,7 @@ export const DENSITY_DOCUMENT_ATTRIBUTE = 'gcDensity'
 
 export const SETTINGS_DESCRIPTIONS = {
   general: 'Choose how GitVane opens and restores your workspace.',
-  appearance: 'Adjust the spacing of the interface. Changes are visible immediately.',
+  appearance: 'Adjust the spacing of the interface.',
   keyboard: 'Keyboard shortcuts available throughout GitVane.',
   engine: 'Inspect the configured remotes of the active repository, run fetch or push, and manage remote deployment approvals.',
   signing: 'Configure the identity used to sign commits.',
@@ -120,15 +128,20 @@ export const SETTINGS_SECTION_ICONS = {
   sandboxing: 'warning', storage: 'stash', performance: 'clock', about: 'home',
 } as const satisfies Record<SettingsSectionId, IconName>
 
+const SESSION_TAB_COUNT_NONE = 0
+const SESSION_TAB_COUNT_SINGULAR = 1
+
 export const SETTINGS_DETAIL_COPY = {
   search: 'Search settings', noResults: 'No matching sections.',
-  storedIn: 'Stored in', schema: 'Schema', identityUnavailable: 'Store identity unavailable.',
+  identityUnavailable: 'Store identity unavailable.',
   identityReason: 'The durable store has not returned its identity.',
-  migrationUnavailable: 'Migration date is not reported by the store.',
-  liveEffect: 'Live effect', immediate: 'Changes take effect immediately and persist automatically.',
+  liveEffect: 'Live effect',
   storeSnapshot: 'Store counts reflect the latest identity read.', refresh: 'Refresh store identity',
   session: 'Session restore', enabled: 'Enabled', disabled: 'Disabled',
-  sessionEffect: 'The next launch will restore the saved workspace tabs.',
+  sessionEffectUnavailable: 'Saved session details are unavailable.',
+  sessionTabsEffect: (count: number) => count === SESSION_TAB_COUNT_SINGULAR
+    ? '1 tab will be restored on the next launch.'
+    : count === SESSION_TAB_COUNT_NONE ? 'No tabs will be restored on the next launch.' : `${count} tabs will be restored on the next launch.`,
   sessionOffEffect: 'The next launch will start without reopening the saved workspace.',
   density: 'Current density', densityEffect: 'Applied to the shell, tabs, navigation and settings.',
   shortcuts: 'Available shortcuts', keyboardEffect: 'Coming soon: custom shortcuts.',

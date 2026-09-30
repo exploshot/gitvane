@@ -289,7 +289,7 @@ describe('dependency integration', () => {
     settings.loaded = true
     const panel = mount(GcDependencySettings)
     expect(settings.settings.dependencyInsights.onlineScanEnabled).toBe(false)
-    expect(panel.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
+    expect(panel.get('.gc-settings-description').text()).toBe(COPY.onlineDisabled)
     await panel.get('input').setValue(true)
     await flushPromises()
     expect(settings.settings.dependencyInsights.onlineScanEnabled).toBe(true)
@@ -298,7 +298,7 @@ describe('dependency integration', () => {
     await flushPromises()
     expect(settings.settings.dependencyInsights.onlineScanEnabled).toBe(false)
     expect(settings.settings.dependencyInsights.offlineOnly).toBe(true)
-    expect(panel.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
+    expect(panel.get('.gc-settings-description').text()).toBe(COPY.onlineDisabled)
     const diff = history()
     await flushPromises()
     expect(diff.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)

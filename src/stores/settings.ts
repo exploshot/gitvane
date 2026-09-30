@@ -1,11 +1,11 @@
 import { defineStore } from 'pinia'
 
-import { errorMessage } from '@/utils/ipcError'
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
-import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, SETTINGS_COPY } from '@/constants/settings'
+import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import type { AppSettings, ApplicationIdentity, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/types/generated/bindings'
+import { useToastStore } from '@/stores/toasts'
 
 interface SettingsStoreState {
   settings: AppSettings
@@ -16,7 +16,12 @@ interface SettingsStoreState {
   saving: boolean
   persistGeneration: number
   error: string | null
+  identityError: string | null
   sessionError: string | null
+  sessionReadError: string | null
+  sessionNoticeDismissed: boolean
+  savedWorkspaceTabCount: number | null
+  savedWorkspaceTabSequence: number
 }
 
 let persistChain: Promise<unknown> = Promise.resolve()
@@ -46,7 +51,12 @@ export const useSettingsStore = defineStore('settings', {
     saving: false,
     persistGeneration: FIRST_PERSIST_GENERATION,
     error: null,
+    identityError: null,
     sessionError: null,
+    sessionReadError: null,
+    sessionNoticeDismissed: false,
+    savedWorkspaceTabCount: null,
+    savedWorkspaceTabSequence: FIRST_SESSION_COUNT_SEQUENCE,
   }),
   getters: {
     density(state): SurfaceDensity {
@@ -63,33 +73,66 @@ export const useSettingsStore = defineStore('settings', {
     async load(): Promise<boolean> {
       if (this.loading) return this.loaded
       this.loading = true
+      const toasts = useToastStore()
       try {
         const result = await commands.getAppSettings()
         if (result.status === 'error') {
-          this.error = `${SETTINGS_COPY.loadFailed} ${result.error.message}`
+          this.error = SETTINGS_COPY.loadFailed
+          toasts.show({ key: SETTINGS_TOAST_KEYS.load, kind: 'error', message: SETTINGS_COPY.loadFailed })
           return false
         }
         this.settings = result.data
         this.loaded = true
         this.error = null
+        toasts.remove(SETTINGS_TOAST_KEYS.load)
         applyDensity(this.density)
         return true
-      } catch (reason: unknown) {
-        this.error = `${SETTINGS_COPY.loadFailed} ${errorMessage(reason, String(reason))}`
+      } catch {
+        this.error = SETTINGS_COPY.loadFailed
+        toasts.show({ key: SETTINGS_TOAST_KEYS.load, kind: 'error', message: SETTINGS_COPY.loadFailed })
         return false
       } finally {
         this.loading = false
       }
     },
     async loadIdentities(): Promise<void> {
+      this.identityError = null
+      const toasts = useToastStore()
+      const [store, application] = await Promise.allSettled([
+        commands.getStoreIdentity(),
+        commands.getApplicationIdentity(),
+      ])
+      const identityErrors: string[] = []
+      if (store.status === 'rejected' || store.value.status === 'error') {
+        this.store = null
+        identityErrors.push(SETTINGS_COPY.storeFailed)
+      } else this.store = store.value.data
+      if (application.status === 'rejected' || application.value.status === 'error') {
+        this.application = null
+        identityErrors.push(SETTINGS_COPY.identityFailed)
+      } else this.application = application.value.data
+      if (identityErrors.length > 0) this.identityError = identityErrors.join(' ')
+      if (this.identityError === null) toasts.remove(SETTINGS_TOAST_KEYS.identityRead)
+      else toasts.show({ key: SETTINGS_TOAST_KEYS.identityRead, kind: 'error', message: this.identityError })
+      await this.loadSavedSession()
+    },
+    async loadSavedSession(): Promise<void> {
+      const sessionSequence = ++this.savedWorkspaceTabSequence
       try {
-        const [store, application] = await Promise.all([commands.getStoreIdentity(), commands.getApplicationIdentity()])
-        if (store.status === 'error') this.error = `${SETTINGS_COPY.storeFailed} ${store.error.message}`
-        else this.store = store.data
-        if (application.status === 'error') this.error = `${SETTINGS_COPY.identityFailed} ${application.error.message}`
-        else this.application = application.data
-      } catch (reason: unknown) {
-        this.error = `${SETTINGS_COPY.identityFailed} ${errorMessage(reason, String(reason))}`
+        const session = await commands.getWorkspaceSession()
+        if (sessionSequence !== this.savedWorkspaceTabSequence) return
+        if (session.status === 'error') {
+          this.savedWorkspaceTabCount = null
+          this.reportSessionReadError()
+        } else {
+          this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
+          this.clearSessionReadError()
+        }
+      } catch {
+        if (sessionSequence === this.savedWorkspaceTabSequence) {
+          this.savedWorkspaceTabCount = null
+          this.reportSessionReadError()
+        }
       }
     },
     async writeSettings(next: AppSettings): Promise<boolean> {
@@ -98,16 +141,20 @@ export const useSettingsStore = defineStore('settings', {
       this.settings = next
       applyDensity(next.appearance.density)
       this.saving = true
+      const toasts = useToastStore()
       try {
         const result = await commands.saveAppSettings(next)
         if (result.status === 'error') {
-          this.rollback(generation, previous, `${SETTINGS_COPY.saveFailed} ${result.error.message}`)
+          this.rollback(generation, previous, SETTINGS_COPY.saveFailed)
+          toasts.show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: SETTINGS_COPY.saveFailed })
           return false
         }
         this.error = null
+        toasts.remove(SETTINGS_TOAST_KEYS.save)
         return true
-      } catch (reason: unknown) {
-        this.rollback(generation, previous, `${SETTINGS_COPY.saveFailed} ${errorMessage(reason, String(reason))}`)
+      } catch {
+        this.rollback(generation, previous, SETTINGS_COPY.saveFailed)
+        toasts.show({ key: SETTINGS_TOAST_KEYS.save, kind: 'error', message: SETTINGS_COPY.saveFailed })
         return false
       } finally {
         this.saving = false
@@ -139,20 +186,62 @@ export const useSettingsStore = defineStore('settings', {
     setRestoreSessionOnLaunch(restoreSessionOnLaunch: boolean): Promise<boolean> {
       return this.persist((current) => ({ ...current, general: { ...current.general, restoreSessionOnLaunch } }))
     },
+    setSavedWorkspaceTabCount(count: number): void {
+      this.savedWorkspaceTabSequence += 1
+      this.savedWorkspaceTabCount = count
+      this.clearSessionError()
+      this.clearSessionReadError()
+    },
     setBranchIntegrationDefault(defaultOperation: BranchIntegrationDefault): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, defaultOperation } }))
     },
     setBranchIntegrationChoiceMenu(showChoiceMenu: boolean): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, showChoiceMenu } }))
     },
-    reportSessionError(message: string): void {
-      this.sessionError = message
+    reportSessionError(): void {
+      this.sessionError = SETTINGS_COPY.sessionPersistenceFailed
+      this.sessionNoticeDismissed = false
+      useToastStore().show({
+        key: SETTINGS_TOAST_KEYS.session,
+        kind: 'error',
+        message: SETTINGS_COPY.sessionPersistenceFailed,
+        action: {
+          label: SETTINGS_COPY.retrySession,
+          run: async () => {
+            const persistence = await import('@/composables/useSessionPersistence')
+            await persistence.retrySessionPersistence()
+          },
+        },
+      })
     },
     clearSessionError(): void {
       this.sessionError = null
+      this.sessionNoticeDismissed = false
+      useToastStore().remove(SETTINGS_TOAST_KEYS.session)
+    },
+    dismissSessionNotice(): void {
+      this.sessionNoticeDismissed = true
+    },
+    reportSessionReadError(): void {
+      this.sessionReadError = SETTINGS_COPY.sessionReadFailed
+      useToastStore().show({
+        key: SETTINGS_TOAST_KEYS.sessionRead,
+        kind: 'error',
+        message: SETTINGS_COPY.sessionReadFailed,
+        action: {
+          label: SETTINGS_COPY.retrySessionRead,
+          run: async () => { await this.loadSavedSession() },
+        },
+      })
+    },
+    clearSessionReadError(): void {
+      this.sessionReadError = null
+      useToastStore().remove(SETTINGS_TOAST_KEYS.sessionRead)
     },
     dismissError(): void {
       this.error = null
+      useToastStore().remove(SETTINGS_TOAST_KEYS.load)
+      useToastStore().remove(SETTINGS_TOAST_KEYS.save)
     },
   },
 })

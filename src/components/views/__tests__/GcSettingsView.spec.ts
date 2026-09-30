@@ -6,14 +6,16 @@ import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
-import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
+import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const { commands, retrySessionPersistence } = vi.hoisted(() => ({
   commands: {
-    getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(),
+    getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(),
     listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(),
   },
   retrySessionPersistence: vi.fn(),
@@ -34,6 +36,7 @@ beforeEach(() => {
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
   commands.getStoreIdentity.mockResolvedValue({ status: 'ok', data: structuredClone(identity) })
   commands.getApplicationIdentity.mockResolvedValue({ status: 'ok', data: { name: 'GitVane Test', version: '2.3.4' } })
+  commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [{ id: 'tab-1' }], activeTabId: 'tab-1' } })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [remote] })
   retrySessionPersistence.mockResolvedValue(undefined)
 })
@@ -137,13 +140,119 @@ describe('GcSettingsView', () => {
     expect(wrapper.get('[aria-current="page"]').attributes('data-settings-section')).toBe('accounts')
   })
 
-  it('uses the returned store identity in the navigation footer and reports absent migration metadata', async () => {
+  it('keeps store diagnostics on Storage and out of the navigation footer', async () => {
     const { wrapper } = await panel()
-    const footer = wrapper.get('[data-settings-store-identity]')
-    expect(footer.text()).toContain(identity.fileName)
-    expect(footer.text()).toContain(`${SETTINGS_DETAIL_COPY.schema} ${identity.schemaVersion}`)
-    expect(footer.text()).toContain(SETTINGS_DETAIL_COPY.migrationUnavailable)
-    expect(footer.text()).not.toContain('2026')
+    expect(wrapper.find('[data-settings-store-identity]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(identity.fileName)
+    await wrapper.get('[data-settings-section="storage"]').trigger('click')
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(identity.fileName)
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(String(identity.schemaVersion))
+  })
+
+  it('renders dependency insights inside a preference card', async () => {
+    const { wrapper } = await panel()
+    expect(wrapper.get('[data-dependency-online-toggle]').element.closest('.gc-settings-group')).not.toBeNull()
+  })
+
+  it('uses the shared switch control for dependency insights', async () => {
+    const { wrapper } = await panel()
+    expect(wrapper.get('[data-dependency-online-toggle]').attributes('role')).toBe('switch')
+  })
+
+  it('omits the stray icon from the dependency insights card', async () => {
+    const { wrapper } = await panel()
+    expect(wrapper.get('.gc-settings-group[aria-label="Dependency insights"]').find('svg').exists()).toBe(false)
+  })
+
+  it('shows one persistence notice and keeps it out of the live effect', async () => {
+    const { wrapper } = await panel()
+    expect(wrapper.text().split(SETTINGS_COPY.persistedNote)).toHaveLength(2)
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.persistedNote)
+  })
+
+  it('describes saved workspace tabs in user terms', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({
+      status: 'ok',
+      data: { ...structuredClone(defaults), general: { restoreSessionOnLaunch: true } },
+    })
+    const { wrapper } = await panel()
+    useWorkspaceStore().openRepositoryTab('/repo')
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.storeSessionRows)
+  })
+
+  it('shows unavailable restore details after a saved-session read fails', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({
+      status: 'ok',
+      data: { ...structuredClone(defaults), general: { restoreSessionOnLaunch: true } },
+    })
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+
+    const { wrapper } = await panel()
+
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionEffectUnavailable)
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
+  })
+
+  it('counts the saved session when restore is enabled without opening a tab', async () => {
+    const { wrapper } = await panel()
+
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionOffEffect)
+    await wrapper.get('#restore-session').setValue(true)
+    await flushPromises()
+
+    expect(useWorkspaceStore().tabs).toHaveLength(0)
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
+  })
+
+  it('updates the restore count when the saved session changes while Settings stays open', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({
+      status: 'ok',
+      data: { ...structuredClone(defaults), general: { restoreSessionOnLaunch: true } },
+    })
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'ok', data: { tabs: [], activeTabId: null } })
+    const { wrapper } = await panel()
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(0))
+    useSettingsStore().setSavedWorkspaceTabCount(1)
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
+    useSettingsStore().setSavedWorkspaceTabCount(0)
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(0))
+  })
+
+  it('maps identity and saved-session read failures to toasts without exposing store diagnostics', async () => {
+    let resolveSettings: (result: unknown) => void = () => undefined
+    commands.getAppSettings.mockReturnValueOnce(new Promise(resolve => { resolveSettings = resolve }))
+    commands.getStoreIdentity.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Identity database is unreadable' } })
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Session database is unreadable' } })
+    const { wrapper } = await panel()
+    await flushPromises()
+    expect(useToastStore().items.map(toast => toast.message)).toEqual([
+      SETTINGS_COPY.storeFailed,
+      SETTINGS_COPY.sessionReadFailed,
+    ])
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Identity database is unreadable')
+    expect(wrapper.text()).not.toContain('Session database is unreadable')
+    resolveSettings({ status: 'ok', data: structuredClone(defaults) })
+    await flushPromises()
+    expect(useToastStore().items.map(toast => toast.message)).toEqual([
+      SETTINGS_COPY.storeFailed,
+      SETTINGS_COPY.sessionReadFailed,
+    ])
+  })
+
+  it('removes storage and session read toasts after a successful refresh', async () => {
+    commands.getStoreIdentity.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+    const { settings } = await panel()
+    const toasts = useToastStore()
+    expect(toasts.items.map(toast => toast.key)).toEqual([
+      SETTINGS_TOAST_KEYS.identityRead,
+      SETTINGS_TOAST_KEYS.sessionRead,
+    ])
+    await settings.loadIdentities()
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.identityRead)).toBe(false)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
   })
 
   it('persists a toggle immediately and updates the live effect without a save button', async () => {
@@ -152,8 +261,16 @@ describe('GcSettingsView', () => {
     await flushPromises()
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
     expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration })
-    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionEffect)
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
     expect(wrapper.findAll('button').some(button => /^save$/i.test(button.text()))).toBe(false)
+  })
+
+  it('maps settings load failures to a toast without showing store diagnostics inline', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'SQLite file is locked' } })
+    const { wrapper } = await panel()
+    expect(useToastStore().items.map(toast => toast.message)).toContain(SETTINGS_COPY.loadFailed)
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('SQLite file is locked')
   })
 
   it('applies density globally and restores both controls and live effect when persistence fails', async () => {
@@ -168,7 +285,30 @@ describe('GcSettingsView', () => {
     expect(document.documentElement.dataset.gcDensity).toBe('comfortable')
     expect(options[0].attributes('aria-pressed')).toBe('true')
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain('Comfortable')
-    expect(wrapper.get('[role="alert"]').text()).toContain('Disk is full')
+    expect(useToastStore().items.map(toast => toast.message)).toContain(SETTINGS_COPY.saveFailed)
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Disk is full')
+  })
+
+  it('shows repeated save and session failures after their toasts are dismissed', async () => {
+    const { wrapper, settings } = await panel()
+    const toasts = useToastStore()
+    commands.saveAppSettings.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'locked' } })
+    await wrapper.get('#restore-session').setValue(true)
+    await flushPromises()
+    const firstSaveToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)
+    expect(firstSaveToast?.message).toBe(SETTINGS_COPY.saveFailed)
+    if (firstSaveToast === undefined) throw new Error('Missing settings save toast')
+    toasts.dismiss(firstSaveToast.id)
+    await wrapper.get('#restore-session').setValue(true)
+    await flushPromises()
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(SETTINGS_COPY.saveFailed)
+    settings.reportSessionError()
+    const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
+    if (firstSessionToast === undefined) throw new Error('Missing session toast')
+    toasts.dismiss(firstSessionToast.id)
+    settings.reportSessionError()
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
   })
 
   it('keeps every blocked section inspectable without exposing tracker IDs or implementation copy', async () => {
@@ -223,7 +363,7 @@ describe('GcSettingsView', () => {
   it('shows an unavailable identity after a failed read instead of an endless loading message', async () => {
     commands.getStoreIdentity.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Unavailable store' } })
     const { wrapper } = await panel()
-    expect(wrapper.get('[data-settings-store-identity]').text()).toContain(SETTINGS_DETAIL_COPY.identityUnavailable)
+    expect(wrapper.find('[data-settings-store-identity]').exists()).toBe(false)
     await wrapper.get('[data-settings-section="storage"]').trigger('click')
     expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_DETAIL_COPY.identityUnavailable)
     expect(wrapper.get('.gc-settings-detail').text()).not.toContain(SETTINGS_COPY.loading)
@@ -252,8 +392,9 @@ describe('GcSettingsView', () => {
     expect(rail.get('.font-mono').text()).toBe('main')
     expect(rail.text()).toContain(SETTINGS_ENGINE_COPY.liveScope)
     expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.telemetry)
-    expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.immediate)
-    expect(wrapper.get('.gc-settings-toolbar').text()).toContain(SETTINGS_ENGINE_COPY.optionsNote)
+    expect(rail.text()).not.toContain(SETTINGS_COPY.persistedNote)
+    expect(wrapper.get('.gc-settings-toolbar').text().split(SETTINGS_ENGINE_COPY.optionsNote)).toHaveLength(2)
+    expect(rail.text()).not.toContain(SETTINGS_ENGINE_COPY.optionsNote)
     expect(wrapper.get('.gc-settings-toolbar').text()).not.toContain(SETTINGS_COPY.persistedNote)
   })
 
@@ -281,9 +422,13 @@ describe('GcSettingsView', () => {
 
   it('preserves session recovery retry and closes to the previous shell view', async () => {
     const { wrapper, settings, shell } = await panel()
-    settings.reportSessionError('Session store is unavailable')
+    settings.reportSessionError()
     await flushPromises()
-    await wrapper.get('.gc-settings-session-error button').trigger('click')
+    const sessionToast = useToastStore().items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
+    expect(sessionToast?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
+    if (sessionToast === undefined) throw new Error('Missing session recovery toast')
+    await useToastStore().act(sessionToast.id)
     await flushPromises()
     expect(retrySessionPersistence).toHaveBeenCalledTimes(1)
     await wrapper.get(`[aria-label="${SETTINGS_COPY.back}"]`).trigger('click')

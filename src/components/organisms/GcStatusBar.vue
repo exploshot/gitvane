@@ -17,7 +17,7 @@ import { useShellStore } from '@/stores/shell'
 const { displayRepositoryPath, loadState, status, currentBranch } = storeToRefs(useRepositoryStore())
 const settings = useSettingsStore()
 const shell = useShellStore()
-const { sessionError } = storeToRefs(settings)
+const { sessionError, sessionNoticeDismissed } = storeToRefs(settings)
 const { shortcutsModalOpen } = storeToRefs(shell)
 const shortcutsButtonLabel = `${keyboardShortcutChord(OPEN_SHORTCUTS_MODAL_SHORTCUT, reservesMacOsChromeInset()).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`
 
@@ -52,11 +52,11 @@ function openSessionSettings(): void {
     </template>
     <span v-else class="truncate font-mono">{{ displayRepositoryPath ?? SHELL_COPY.noRepository }}</span>
     <GcBackgroundTasks />
-    <span v-if="sessionError !== null" role="status" data-ui="session-degraded-notice" class="flex shrink-0 items-center gap-gc-7 text-amber">
+    <span v-if="sessionError !== null && !sessionNoticeDismissed" role="status" data-ui="session-degraded-notice" class="flex shrink-0 items-center gap-gc-7 text-amber">
       <GcIcon name="warning" size="status" />
       <span class="truncate" :title="sessionError">{{ SHELL_COPY.sessionDegraded }}</span>
       <button type="button" data-ui="session-degraded-action" class="underline hover:text-tx" @click="openSessionSettings">{{ SHELL_COPY.sessionDegradedAction }}</button>
-      <button type="button" data-ui="session-degraded-dismiss" :aria-label="SHELL_COPY.dismiss" class="text-tx3 hover:text-tx" @click="settings.clearSessionError()">
+      <button type="button" data-ui="session-degraded-dismiss" :aria-label="SHELL_COPY.dismiss" class="text-tx3 hover:text-tx" @click="settings.dismissSessionNotice()">
         <GcIcon name="close" size="tiny" />
       </button>
     </span>

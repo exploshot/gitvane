@@ -17,6 +17,8 @@ url = { workspace = true }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
+git2 = { workspace = true }
+keyring = { workspace = true }
 openssl = { workspace = true }
 reqwest = { workspace = true }
 rusqlite = { workspace = true }

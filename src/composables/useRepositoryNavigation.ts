@@ -57,7 +57,7 @@ export function useRepositoryNavigation() {
     return null
   }
 
-  async function openPath(path: string, parent: TabId | null = null): Promise<void> {
+  async function openPath(path: string, parent: TabId | null = null, options: { deferNavigation?: boolean } = {}): Promise<void> {
     const repoPath = canonicalRepositoryPath(path)
     const origin = parent !== null && workspace.activeTabId === parent ? parent : null
     const tabId = workspace.openRepositoryTab(repoPath)
@@ -67,7 +67,7 @@ export function useRepositoryNavigation() {
     const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready'
     const busy = target.state.loadState === 'loading' || target.state.branchCheckoutPending
     const resuming = opened || busy
-    shell.navigate({
+    if (!options.deferNavigation) shell.navigate({
       view: 'repository',
       surface: resuming ? shell.repositorySurface : DEFAULT_REPOSITORY_SURFACE,
     })

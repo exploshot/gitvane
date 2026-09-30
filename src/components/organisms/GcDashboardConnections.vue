@@ -44,7 +44,9 @@ function pageNotice(page: PrInboxPage | null, bucket: PrInboxBucket): string | n
   return null
 }
 
-function openReviews(): void {
+async function openReviews(): Promise<void> {
+  if (!inbox.restored) await inbox.restoreLastUsed()
+  await inbox.selectDashboardBucket(props.bucket)
   shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface })
 }
 
@@ -64,7 +66,7 @@ watch(() => props.bucket, async bucket => {
   if (props.bucket !== bucket) return
   const heading = groupsElement.value?.querySelector<HTMLElement>('h3')
   heading?.focus({ preventScroll: true })
-  heading?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  if (typeof heading?.scrollIntoView === 'function') heading.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 })
 onMounted(() => {
   if (!isTauri()) return

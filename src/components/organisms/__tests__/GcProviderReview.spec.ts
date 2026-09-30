@@ -1,11 +1,13 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { h } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
+import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
@@ -25,7 +27,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const baseDetail: ProviderReviewDetail = {
   request: { id: '1', number: 7, title: 'Fixture review', body: '', state: 'open', draft: false,
     author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40),
-    fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '' },
+    fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '', changedFiles: 0 },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
   checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
 }
@@ -130,6 +132,17 @@ describe('GcProviderReview finish review wiring', () => {
 })
 
 describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
+  it('places local stack navigation in the compact overflow group beside review submission', async () => {
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+      slots: { 'stack-navigation': () => h('button', { type: 'button' }, 'Choose local stack') },
+    })
+    expect(wrapper.findAll('button').some(button => button.text() === 'Choose local stack')).toBe(false)
+    await wrapper.get(`[aria-label="${REVIEW_DIFF_COPY.stackActions}"]`).trigger('click')
+    expect(document.body.textContent).toContain('Choose local stack')
+    wrapper.unmount()
+  })
+
   it('opens and closes the legacy form without losing the tab draft', async () => {
     const wrapper = mount(GcProviderReview, {
       props: { id: 'tab-1', detail: baseDetail, draft: 'Preserved draft', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },

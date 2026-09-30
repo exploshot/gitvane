@@ -90,10 +90,11 @@ describe('GcReviewDetailPane', () => {
     trigger.remove()
   })
 
-  it('shows the loading state instead of a diff while the diff is in flight', () => {
+  it('keeps the diff pane quiet while its request is in flight', () => {
     const wrapper = mountPane({ loading: true })
-    const busy = wrapper.get('[role="status"]')
-    expect(busy.attributes('aria-label')).toBe(REVIEW_DETAIL_PANE_COPY.loading)
+    expect(wrapper.get('.review-detail-pane-placeholder').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/Loading/i)
     expect(wrapper.findComponent(GcReviewCommentableDiff).exists()).toBe(false)
     wrapper.unmount()
   })

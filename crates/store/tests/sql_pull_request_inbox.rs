@@ -17,6 +17,10 @@ use crate::sql_support::{
 const SECOND_ACCOUNT_ID_SEED: &str = "c4";
 const SECOND_ACCOUNT_REMOTE_ID: &str = "4712";
 const SECOND_ACCOUNT_CREDENTIAL: &str = "keychain:github.com/ngg-second";
+const GITLAB_ACCOUNT_ID_SEED: &str = "c5";
+const OTHER_HOST_ACCOUNT_ID_SEED: &str = "c6";
+const GITLAB_HOST: &str = "gitlab.com";
+const OTHER_GITHUB_HOST: &str = "github.example.com";
 const HEAD_SEED: &str = "aa";
 const FIRST_REPOSITORY_REMOTE_ID: &str = "repo-1";
 const FIRST_REPOSITORY_FULL_PATH: &str = "exploshot/ngg";
@@ -582,6 +586,92 @@ fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
         PR_INBOX_LIST_LIMIT + 1
     )
     .is_err());
+}
+
+#[test]
+fn duplicate_requests_across_accounts_count_once_before_and_after_filtering() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let first = first_account_id();
+    let second = second_account_id();
+    let duplicate = open_item("same-request", 1, BASE_TIMESTAMP);
+    for account in [&first, &second] {
+        sweep(
+            &mut connection,
+            account,
+            PullRequestInboxBucket::ReviewRequested,
+            std::slice::from_ref(&duplicate),
+            PullRequestInboxSweepOutcome::Complete,
+            BASE_TIMESTAMP,
+        );
+    }
+
+    let accounts = [first, second];
+    let unfiltered = list(
+        &mut connection,
+        &accounts,
+        PullRequestInboxBucket::ReviewRequested,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(unfiltered.rows.len(), 2);
+    assert_eq!(unfiltered.review_requested_count, 1);
+
+    let filtered = list(
+        &mut connection,
+        &accounts,
+        PullRequestInboxBucket::ReviewRequested,
+        &PrInboxFilter {
+            query: Some(PrQuery::TitleContains("different".to_string())),
+            include_drafts: false,
+        },
+        LIST_LIMIT,
+    );
+    assert_eq!(filtered.review_requested_count, 0);
+    assert_eq!(unfiltered.review_requested_count - filtered.review_requested_count, 1);
+}
+
+#[test]
+fn requests_with_matching_repository_ids_paths_and_numbers_remain_distinct_across_provider_instances(
+) {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let gitlab = ProviderAccountRecord {
+        id: seeded_id(GITLAB_ACCOUNT_ID_SEED),
+        provider_kind: StoredProviderKind::GitLab,
+        host: store::ProviderHost::parse(GITLAB_HOST).expect("gitlab host"),
+        ..second_account()
+    };
+    let other_host = ProviderAccountRecord {
+        id: seeded_id(OTHER_HOST_ACCOUNT_ID_SEED),
+        host: store::ProviderHost::parse(OTHER_GITHUB_HOST).expect("other github host"),
+        ..second_account()
+    };
+    for account in [&gitlab, &other_host] {
+        store::upsert_provider_account(&mut connection, account).expect("provider account");
+    }
+    let request = open_item("shared-request", 1, BASE_TIMESTAMP);
+    let accounts = [first_account_id(), second_account_id(), gitlab.id, other_host.id];
+    for account in &accounts {
+        sweep(
+            &mut connection,
+            account,
+            PullRequestInboxBucket::ReviewRequested,
+            std::slice::from_ref(&request),
+            PullRequestInboxSweepOutcome::Complete,
+            BASE_TIMESTAMP,
+        );
+    }
+
+    let listed = list(
+        &mut connection,
+        &accounts,
+        PullRequestInboxBucket::ReviewRequested,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(listed.rows.len(), accounts.len());
+    assert_eq!(listed.review_requested_count, accounts.len() as u32 - 1);
 }
 
 #[test]

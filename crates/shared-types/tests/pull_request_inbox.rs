@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::{
     PrInboxChangedEvent, PrInboxProviderFailure, PrInboxStaleReason, PR_INBOX_CHANGED_EVENT,
 };
@@ -41,6 +42,8 @@ fn sample_row(number: i32) -> PrInboxRow {
         is_draft: number % 2 == 0,
         connection_id: CONNECTION_ID.to_string(),
         provider_account_id: PROVIDER_ACCOUNT_ID.to_string(),
+        provider_kind: ProviderKind::GitHub,
+        provider_host: "github.com".to_string(),
         repository_remote_id: "1296269".to_string(),
         repository_full_path: "octocat/hello-world".to_string(),
     }
@@ -119,6 +122,7 @@ fn an_inbox_page_round_trips_through_json() {
         items: (1..=EXPECTED_ROW_COUNT as i32).map(sample_row).collect(),
         authored_count: 4,
         review_requested_count: EXPECTED_ROW_COUNT as u32,
+        all_count: 5,
         truncated: false,
         accounts: vec![
             status(PrInboxBucket::Authored, PrInboxAccountState::Complete),
@@ -134,6 +138,7 @@ fn an_inbox_page_round_trips_through_json() {
     let serialized = serde_json::to_string(&page).expect("serialize page");
     assert!(serialized.contains("\"isDraft\":true"));
     assert!(serialized.contains("\"repositoryFullPath\":\"octocat/hello-world\""));
+    assert!(serialized.contains("\"allCount\":5"));
     assert!(serialized.contains("\"reviewRequestedCount\":3"));
     let deserialized: PrInboxPage = serde_json::from_str(&serialized).expect("deserialize page");
     assert_eq!(deserialized, page);

@@ -1014,7 +1014,7 @@ fn each_default_preset_count_equals_its_list_length() {
 
 #[test]
 fn migrating_an_existing_pr_marks_its_facts_for_refresh() {
-    const BEFORE_FACT_REFRESH: &str = "00000000000046";
+    const BEFORE_FACT_REFRESH: &str = "00000000000047";
     let directory = scratch();
     let mut connection = open_in(directory.path());
     seed_provider(&mut connection);
@@ -1080,7 +1080,7 @@ fn migrating_an_existing_pr_marks_its_facts_for_refresh() {
         PrQuery::from_validated_json(&migrated_filter).expect("migrated query"),
         PrQuery::And(vec![
             PrQuery::State(PrQueryState::Open),
-            PrQuery::StackedOnMyBranches("octocat".to_string()),
+            PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
         ])
     );
     let scope = store::PullRequestSyncScope {
@@ -1166,7 +1166,7 @@ fn current_account_presets_follow_a_renamed_login_after_reconnect() {
 fn migration_rewrites_legacy_account_identifiers_to_the_current_account_symbol() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    revert_after(&mut connection, "00000000000047");
+    revert_after(&mut connection, "00000000000048");
     seed_provider(&mut connection);
     let account = provider_account();
     let old = [
@@ -1207,12 +1207,85 @@ fn migration_rewrites_legacy_account_identifiers_to_the_current_account_symbol()
 }
 
 #[test]
+fn migrated_login_presets_follow_a_changed_login_after_upgrade() {
+    const RENAMED_LOGIN: &str = "renamed-user";
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, "00000000000048");
+    seed_provider(&mut connection);
+    let mut account = provider_account();
+    let old_login = account.login.clone().expect("seeded login");
+    let defaults = [
+        (
+            PRESET_ASSIGNED_TO_ME_SLOT,
+            PRESET_ASSIGNED_TO_ME_NAME,
+            PrQuery::Assignee(old_login.clone()),
+        ),
+        (
+            PRESET_REVIEW_REQUESTED_SLOT,
+            store::PRESET_REVIEW_REQUESTED_NAME,
+            PrQuery::ReviewRequested(old_login.clone()),
+        ),
+        (
+            PRESET_STACKED_ON_MY_BRANCHES_SLOT,
+            store::PRESET_STACKED_ON_MY_BRANCHES_NAME,
+            PrQuery::StackedOnMyBranches(old_login),
+        ),
+    ];
+    for (slot, name, identity) in defaults {
+        let mut view = saved_pr_view(Some(&account.id));
+        view.id = preset_id(&account.id, slot).expect("preset id");
+        view.name = name.to_string();
+        view.updated_at = 0;
+        view.filter = PrQuery::And(vec![PrQuery::State(PrQueryState::Open), identity]);
+        store::upsert_saved_pr_view(&mut connection, &view).expect("historical login preset");
+    }
+    let applied = connection.run_next_migration(store::MIGRATIONS).expect("identity migration");
+    assert_eq!(applied.to_string(), "00000000000049");
+    drop(connection);
+    let mut connection = open_in(directory.path());
+    account.login = Some(RENAMED_LOGIN.to_string());
+    store::upsert_provider_account(&mut connection, &account).expect("renamed account");
+    let repo = provider_repository();
+    let mut child =
+        pull_request_for("b9", 1, Some(RENAMED_LOGIN), None, PullRequestState::Open, &repo.id);
+    child.facts.assignees = Some(vec![RENAMED_LOGIN.to_string()]);
+    child.facts.head_ref_name = Some("child".to_string());
+    child.facts.base_ref_name = Some("parent".to_string());
+    write(&mut connection, &child);
+    let mut parent =
+        pull_request_for("ba", 2, Some(RENAMED_LOGIN), None, PullRequestState::Open, &repo.id);
+    parent.facts.head_ref_name = Some("parent".to_string());
+    write(&mut connection, &parent);
+    use store::sql_schema::pull_request_reviewer::dsl as reviewer_dsl;
+    diesel::insert_into(reviewer_dsl::pull_request_reviewer)
+        .values((
+            reviewer_dsl::pull_request_id.eq(&child.id),
+            reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::User),
+            reviewer_dsl::reviewer_login.eq(RENAMED_LOGIN),
+            reviewer_dsl::review_state.eq(PullRequestReviewerState::Requested),
+        ))
+        .execute(&mut connection)
+        .expect("reviewer");
+    let loaded = store::load_saved_pr_views_for_account(&mut connection, &account.id)
+        .expect("migrated views");
+    assert_eq!(loaded.views.len(), 3);
+    assert!(loaded.rejected.is_empty());
+    for view in loaded.views {
+        let filter = view.filter.to_validated_json().expect("validated filter");
+        assert!(filter.contains(CURRENT_ACCOUNT_IDENTITY));
+        let matches = matching(&mut connection, &view.filter);
+        assert!(matches.iter().any(|record| record.id == child.id), "{}", view.name);
+    }
+}
+
+#[test]
 fn reordered_default_views_migrate_legacy_identities_without_rewriting_user_filters() {
     const USER_VIEW_SEED: &str = "f5";
     const USER_CHOSEN_LOGIN: &str = "chosen-reviewer";
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    revert_after(&mut connection, "00000000000047");
+    revert_after(&mut connection, "00000000000048");
     seed_provider(&mut connection);
     let account = provider_account();
     let defaults = [
@@ -1273,7 +1346,7 @@ fn migration_preserves_a_user_edited_seeded_identity_value() {
     const USER_CHOSEN_LOGIN: &str = "chosen-assignee";
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    revert_after(&mut connection, "00000000000047");
+    revert_after(&mut connection, "00000000000048");
     seed_provider(&mut connection);
     let account = provider_account();
     let mut view = saved_pr_view(Some(&account.id));
@@ -1852,7 +1925,7 @@ fn github_branch_child_matches_both_stack_views_without_provider_entry() {
 
 #[test]
 fn provider_stack_migration_backfills_membership_without_losing_branch_children() {
-    const PREVIOUS_MIGRATION: &str = "00000000000049";
+    const PREVIOUS_MIGRATION: &str = "00000000000050";
     const LEGACY_INSERT: &str = "INSERT INTO pull_request (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, fetched_at, is_stacked, head_ref_name, base_ref_name) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)";
     let directory = scratch();
     let mut connection = open_in(directory.path());

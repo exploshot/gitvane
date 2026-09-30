@@ -120,6 +120,59 @@ fn fixture() -> (tempfile::TempDir, Arc<store::SqlStore>, String, String) {
     (repository_dir, store, base.to_string(), head.to_string())
 }
 
+#[tokio::test]
+async fn list_dispatch_uses_the_workdir_for_main_and_linked_checkouts() {
+    const EXPECTED_CHECKOUTS: usize = 2;
+    const EXPECTED_LOCAL_PULL_REQUESTS: usize = 1;
+
+    let (main, store, base, head) = fixture();
+    let linked_root = tempfile::tempdir().unwrap();
+    let linked = linked_root.path().join("linked");
+    let repository = git2::Repository::open(main.path()).unwrap();
+    repository.worktree("linked", &linked, None).unwrap();
+    let created = git_engine::create_local_pull_request(
+        main.path().to_str().unwrap(),
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse(ID).unwrap(),
+            title: TITLE.to_owned(),
+            base,
+            head,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(matches!(created, git_engine::CreateLocalPullRequestOutcome::Created(_)));
+
+    let identity = crate::ipc::dispatch::repository_identity_from_directory(main.path()).unwrap();
+    crate::ipc::dispatch::grant_repository_to_scope(
+        identity,
+        main.path(),
+        crate::ipc::dispatch::GrantSource::UserDialog,
+    )
+    .unwrap();
+
+    let paths = [main.path().to_path_buf(), linked];
+    assert_eq!(paths.len(), EXPECTED_CHECKOUTS);
+    for path in paths {
+        let writer = Arc::clone(&store);
+        let outcome = run_repository_workdir_operation(
+            path.to_str().unwrap().to_owned(),
+            GitOperationKind::Read,
+            move |workdir| list_local_pull_requests_impl(workdir, writer.as_ref()),
+        )
+        .await
+        .unwrap();
+        let LocalPullRequestListOutcome::Listed { records } = outcome else {
+            panic!("list must succeed")
+        };
+        assert_eq!(records.len(), EXPECTED_LOCAL_PULL_REQUESTS);
+        assert_eq!(
+            records[0].repository_identity.as_str(),
+            path.canonicalize().unwrap().to_str().unwrap()
+        );
+    }
+}
+
 fn create_request(path: String, base: String, head: String) -> CreateLocalPullRequestRequest {
     CreateLocalPullRequestRequest {
         repository_path: path,

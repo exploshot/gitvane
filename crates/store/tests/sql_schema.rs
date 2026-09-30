@@ -12,11 +12,11 @@ use store::sql_schema::{
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     repository, repository_provider_link, review_analysis, review_analysis_chunk,
     review_analysis_configured_teammate, review_analysis_file_index,
-    review_analysis_node_expansion, review_analysis_settings, review_draft, review_mark,
-    review_mark_head, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
-    stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
-    stack_operation, stack_operation_restore_edge, stack_operation_step, stack_provider_binding,
-    stack_recorded_resolution, worktree,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
+    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
+    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
+    stack_operation_step, stack_provider_binding, stack_recorded_resolution, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -434,6 +434,19 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, i32)>(&mut connection)
         .expect("review analysis file index projection");
     assert!(analysis_file_index.is_empty());
+    covered += 1;
+
+    let analysis_sections = review_analysis_sections::table
+        .select((
+            review_analysis_sections::review_analysis_id,
+            review_analysis_sections::section_node_id,
+            review_analysis_sections::file_id,
+            review_analysis_sections::ordinal,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, i32)>(&mut connection)
+        .expect("review analysis sections projection");
+    assert!(analysis_sections.is_empty());
     covered += 1;
 
     let configured_teammates = review_analysis_configured_teammate::table

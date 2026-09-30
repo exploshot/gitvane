@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
 import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX, REVIEW_FILE_PATH_TRUNCATE_LENGTH, REVIEW_OPEN_HUNK_LIMIT } from '@/constants/reviewDiff'
 import { REVIEW_FILE_TREE_COPY } from '@/constants/reviewFileTree'
@@ -22,8 +23,9 @@ const commands = vi.hoisted(() => ({
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
+  getDiffFile: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 
 const NGG_341_344_PENDING_CONTEXT_HASH = 'ngg-341-344-pending-context-hash'
@@ -169,6 +171,54 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('keeps file and hunk shortcuts distinct in the focused files pane and toolbar', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
+    await wrapper.get('[data-ui="pr-diff-pane"]').trigger('keydown', { key: ']' })
+    expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/b.ts'])
+    await wrapper.setProps({ selectedPath: 'src/b.ts' })
+    await wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.previousFile}"]`).trigger('keydown', { key: '[' })
+    expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/a.ts'])
+    const emittedBeforeHunkKey = wrapper.emitted('selectedPath')?.length
+    await wrapper.get('[data-ui="pr-diff-pane"]').trigger('keydown', { key: ']', altKey: true })
+    expect(wrapper.emitted('selectedPath')?.length).toBe(emittedBeforeHunkKey)
+    wrapper.unmount()
+  })
+
+  it('keeps file shortcut characters editable in the inline comment composer', async () => {
+    for (const key of ['[', ']']) {
+      const tabId = `shortcut-${key}`
+      seedDraftRecord(tabId)
+      const selectedPath = key === '[' ? 'src/b.ts' : 'src/a.ts'
+      const wrapper = mount(GcPrDiffViewer, {
+        props: { files, selectedPath, reviewTabId: tabId, baseOid: anchorBaseOid, headOid: anchorHeadOid },
+      })
+      await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`).trigger('click')
+      const textarea = wrapper.get('textarea')
+      await textarea.trigger('keydown', { key })
+      await textarea.setValue(key)
+      expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(key)
+      expect(wrapper.find('[data-ui="pr-comment-composer"]').exists()).toBe(true)
+      expect(wrapper.emitted('selectedPath')).toBeUndefined()
+      wrapper.unmount()
+    }
+  })
+
+  it('matches macOS Option bracket hunk shortcuts by physical key code', async () => {
+    const wrapper = mount(GcPrDiffViewer, {
+      attachTo: document.body,
+      props: { files, selectedPath: 'src/b.ts' },
+    })
+    const previous = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.previousHunk}"]`)
+    const next = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.nextHunk}"]`)
+    const summaries = wrapper.findAll('.diff-hunk-summary')
+
+    await next.trigger('keydown', { key: '‘', code: 'BracketRight', altKey: true })
+    expect(document.activeElement).toBe(summaries[1]?.element)
+    await previous.trigger('keydown', { key: '“', code: 'BracketLeft', altKey: true })
+    expect(document.activeElement).toBe(summaries[0]?.element)
+    wrapper.unmount()
+  })
+
   it('expands a collapsed directory on ArrowRight and descends to its first child on a second press', async () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: nestedPaths[0] } })
     const listbox = wrapper.get('[role="tree"]')
@@ -232,14 +282,41 @@ describe('GcPrDiffViewer', () => {
 
   it('navigates files via the previous/next toolbar buttons, wrapping at the ends', async () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
-    const previous = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.previousFile)!
-    const next = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.nextFile)!
+    const previous = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.previousFile}"]`)
+    const next = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.nextFile}"]`)
+    expect(previous.classes()).toContain('diff-navigation-button')
+    expect(next.classes()).toContain('diff-navigation-button')
+    const tooltipText = wrapper.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text'))
+    expect(tooltipText).toContain(REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousFile, REVIEW_DIFF_COPY.previousFileShortcut))
+    expect(tooltipText).toContain(REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.nextHunk, REVIEW_DIFF_COPY.nextHunkShortcut))
     await next.trigger('click')
     expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/b.ts'])
     await wrapper.setProps({ selectedPath: 'src/a.ts' })
     await previous.trigger('click')
     expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/b.ts'])
     wrapper.unmount()
+  })
+
+  it('renders added and deleted files as unified while split mode remains active', () => {
+    const preferences = useReviewDiffPreferencesStore()
+    preferences.setMode('split')
+    const changed: ProviderChangedFile[] = [
+      ...files,
+      { path: 'src/removed.ts', previousPath: null, kind: 'deleted', additions: 0, deletions: 1, binary: false, patch: '@@ -1,1 +0,0 @@\n-old\n' },
+      { path: 'src/removed-alias.ts', previousPath: null, kind: 'removed', additions: 0, deletions: 1, binary: false, patch: '@@ -1,1 +0,0 @@\n-old\n' },
+    ]
+    const wrapper = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/b.ts' } })
+    expect(wrapper.findComponent(GcDiffHunk).props('mode')).toBe('unified')
+    wrapper.unmount()
+    const deleted = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/removed.ts' } })
+    expect(deleted.findComponent(GcDiffHunk).props('mode')).toBe('unified')
+    deleted.unmount()
+    const removed = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/removed-alias.ts' } })
+    expect(removed.findComponent(GcDiffHunk).props('mode')).toBe('unified')
+    removed.unmount()
+    const modified = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/a.ts' } })
+    expect(modified.findComponent(GcDiffHunk).props('mode')).toBe('split')
+    modified.unmount()
   })
 
   it('expands hunks by default and collapses a hunk via its details disclosure', async () => {
@@ -254,6 +331,37 @@ describe('GcPrDiffViewer', () => {
     firstDetails.element.open = true
     await firstDetails.trigger('toggle')
     expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('loads a missing provider patch from the linked repository diff', async () => {
+    const localFile = {
+      context: null,
+      contextUnavailableReason: null,
+      oldPath: 'src/local.ts',
+      newPath: 'src/local.ts',
+      status: 'modified',
+      binary: false,
+      hunks: [{ selection: null, header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1, newStart: 1, newLines: 1,
+        lines: [
+          { origin: 'deletion', oldLineno: 1, newLineno: null, content: 'old', rawContent: [] },
+          { origin: 'addition', oldLineno: null, newLineno: 1, content: 'new', rawContent: [] },
+        ] }],
+    }
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: localFile })
+    const wrapper = mount(GcPrDiffViewer, { props: {
+      files: [{ path: 'src/local.ts', previousPath: null, kind: 'modified', additions: null, deletions: null, binary: null, patch: null }],
+      selectedPath: 'src/local.ts', linkedRepositoryPath: '/linked', linkedMergeBaseOid: 'c'.repeat(40),
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40),
+    } })
+
+    await flushPromises()
+
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/linked', {
+      kind: 'treeToTree', oldSha: 'c'.repeat(40), newSha: 'b'.repeat(40),
+    }, 'src/local.ts')
+    expect(wrapper.findComponent(GcDiffHunk).exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(REVIEW_DIFF_COPY.patchUnavailable)
     wrapper.unmount()
   })
 
@@ -345,27 +453,33 @@ describe('GcPrDiffViewer', () => {
   })
 
   it('shows the empty-files message when there are no changed files', () => {
-    const wrapper = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null } })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null, expectedFileCount: 0 } })
     expect(wrapper.text()).toContain(REVIEW_DIFF_COPY.noFiles)
     expect(wrapper.text()).toContain(REVIEW_DIFF_COPY.selectFile)
   })
 
-  it('shows a retry affordance for a files page error instead of a load-more control', async () => {
-    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesPageError: 'The page limit was reached.' } })
+  it('does not report no changed files for an unknown total or a failed empty page', () => {
+    const unknown = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null, expectedFileCount: null } })
+    const failed = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null, expectedFileCount: 0, filesPageError: 'Provider failed.' } })
 
-    expect(wrapper.findAll('button').some(button => button.text() === 'Load more')).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain('The page limit was reached.')
-    const retry = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.retryFiles)!
-    await retry.trigger('click')
+    expect(unknown.text()).not.toContain(REVIEW_DIFF_COPY.noFiles)
+    expect(failed.text()).not.toContain(REVIEW_DIFF_COPY.noFiles)
+    unknown.unmount()
+    failed.unmount()
+  })
 
-    expect(wrapper.emitted('retryFiles')).toHaveLength(1)
+  it('keeps truncated file state visible in the tree header without inline loading text', () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesTruncated: 145 } })
+
+    expect(wrapper.text()).toContain('145 files not shown')
+    expect(wrapper.text()).not.toContain('Loading…')
     wrapper.unmount()
   })
 
-  it('shows a subtle loading indicator while auto-paging without a load-more control', () => {
+  it('keeps file auto-paging out of the inline PR view', () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesAutoPaging: true } })
 
-    expect(wrapper.get('[role="status"]').text()).toBe(REVIEW_DIFF_COPY.loadingFiles)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('button').some(button => button.text() === 'Load more')).toBe(false)
     wrapper.unmount()
   })

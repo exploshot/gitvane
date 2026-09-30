@@ -13,8 +13,8 @@ use shared_errors::{Error, Result};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope,
+    ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{mpsc, oneshot};
@@ -620,6 +620,42 @@ impl SqlStore {
         .await
     }
 
+    pub async fn begin_review_analysis_publication(
+        &self,
+        baseline: ReviewPublicationBaseline,
+        analysis: ReviewAnalysis,
+        inventory: ReviewAnalysisInventory,
+        capture: ReviewComparisonCapture,
+        saved_at: i64,
+    ) -> Result<shared_types::ReviewAnalysisManifest> {
+        self.call(move |connection| {
+            store::begin_review_analysis_publication(
+                connection, &baseline, &analysis, &inventory, &capture, saved_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn publish_review_analysis_stack(
+        &self,
+        scope: ReviewAnalysisScope,
+        page: ReviewAnalysisPage,
+    ) -> Result<shared_types::ReviewAnalysisManifest> {
+        self.call(move |connection| store::publish_review_analysis_stack(connection, &scope, &page))
+            .await
+    }
+
+    pub async fn complete_review_analysis_publication(
+        &self,
+        scope: ReviewAnalysisScope,
+        generation: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::complete_review_analysis_publication(connection, &scope, &generation)
+        })
+        .await
+    }
+
     #[cfg(feature = "test-support")]
     pub fn review_analysis_load_count(&self) -> u64 {
         self.review_analysis_loads.load(Ordering::SeqCst)
@@ -714,8 +750,10 @@ impl SqlStore {
     pub async fn load_review_node_expansions(
         &self,
         scope: ReviewAnalysisScope,
+        ordinal: u32,
     ) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
-        self.call(move |connection| store::load_review_node_expansions(connection, &scope)).await
+        self.call(move |connection| store::load_review_node_expansions(connection, &scope, ordinal))
+            .await
     }
 
     pub async fn set_review_density(&self, request: SetReviewDensityRequest) -> Result<()> {
@@ -754,18 +792,7 @@ impl SqlStore {
         &self,
         request: SetReviewNodeExpandedRequest,
     ) -> Result<()> {
-        let cache = Arc::clone(&self.review_page_cache);
-        self.call(move |connection| {
-            let mut cache = cache.lock().map_err(|_| {
-                sql_failure(
-                    REVIEW_ANALYSIS_DECODE_OPERATION,
-                    SQL_DATABASE_SUBJECT,
-                    "review analysis page cache lock is poisoned".to_owned(),
-                )
-            })?;
-            store::set_review_node_expanded_cached(connection, &request, &mut cache)
-        })
-        .await
+        self.call(move |connection| store::set_review_node_expanded(connection, &request)).await
     }
 
     #[cfg(feature = "test-fixtures")]
@@ -969,6 +996,59 @@ impl SqlStore {
         .await
     }
 
+    pub async fn relink_repository_provider_link(
+        &self,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        updated_at: i64,
+    ) -> Result<RepositoryProviderLinkOutcome> {
+        self.call(move |connection| {
+            store::relink_repository_provider_link(
+                connection,
+                &repository,
+                &provider_repository,
+                updated_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn relink_repository_provider_link_if_current(
+        &self,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        updated_at: i64,
+        expected_link: RepositoryProviderLinkRecord,
+    ) -> Result<RepositoryProviderLinkOutcome> {
+        self.call(move |connection| {
+            store::relink_repository_provider_link_if_current(
+                connection,
+                &repository,
+                &provider_repository,
+                updated_at,
+                &expected_link,
+            )
+        })
+        .await
+    }
+
+    pub async fn remove_repository_provider_link(
+        &self,
+        provider_repository_id: RecordId,
+        link_id: RecordId,
+        local_repository_id: RecordId,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            store::remove_repository_provider_link(
+                connection,
+                &provider_repository_id,
+                &link_id,
+                &local_repository_id,
+            )
+        })
+        .await
+    }
+
     #[cfg(feature = "test-support")]
     pub async fn test_delete_repository_provider_link(
         &self,
@@ -985,6 +1065,16 @@ impl SqlStore {
         record: PullRequestRecord,
     ) -> Result<HeadReconciliation> {
         self.call(move |connection| store::upsert_pull_request(connection, &record)).await
+    }
+
+    pub async fn insert_review_pull_request_if_missing(
+        &self,
+        record: PullRequestRecord,
+    ) -> Result<RecordId> {
+        self.call(move |connection| {
+            store::insert_review_pull_request_if_missing(connection, &record)
+        })
+        .await
     }
 
     pub async fn advance_pull_request_head(

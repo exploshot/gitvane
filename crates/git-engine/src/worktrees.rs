@@ -22,7 +22,7 @@ use crate::{
     git_environment::{select_repository_location_without_selection, GitEnvironmentPolicy},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
-    status::get_repository_status,
+    status::{get_repository_status, worktree_ignored_path_count},
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
@@ -974,6 +974,16 @@ pub fn remove_worktree(
     if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
         return Err(Error::WorktreeRemoveDirty { worktree_path: worktree_path.to_string() });
     }
+    if force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_repository(&state.worktree.path)?;
+        let count = worktree_ignored_path_count(&linked)?;
+        if count > 0 {
+            return Err(Error::WorktreeRemoveIgnored {
+                worktree_path: state.worktree.path.clone(),
+                count,
+            });
+        }
+    }
 
     let mut options = WorktreePruneOptions::new();
     options.valid(true).working_tree(true).locked(force >= FORCE_OVERRIDE_LOCKED);
@@ -1315,28 +1325,17 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
             WorktreeLockStatus::Locked(reason) => (true, reason),
         };
     let prunable = worktree.is_prunable(None).map_err(|err| git_err(STATE_OPERATION, err))?;
-    // see NGG-501: a locked worktree whose directory is gone is not prunable,
-    // yet it still binds its branch and cannot be opened.
-    if prunable || directory_missing(worktree.path(), STATE_OPERATION)? {
-        let (branch_name, head_oid) = admin_head_details(repo, worktree)?;
-        return Ok(Worktree {
-            path: path_as_string(worktree.path(), STATE_OPERATION)?,
-            branch_name,
-            head_oid,
-            locked,
-            lock_reason,
-            prunable,
-        });
-    }
-
-    let repo = crate::repository::open_repository_worktree(worktree.path(), STATE_OPERATION)?;
-    let (branch_name, head_oid) = head_details(&repo)?;
+    // see NGG-501
+    let missing = directory_missing(worktree.path(), STATE_OPERATION)?;
+    let (branch_name, head_oid) = admin_head_details(repo, worktree)?;
+    let path = if prunable || missing {
+        worktree.path().to_path_buf()
+    } else {
+        canonicalize_path(worktree.path(), STATE_OPERATION)?
+    };
 
     Ok(Worktree {
-        path: path_as_string(
-            &canonicalize_path(worktree.path(), STATE_OPERATION)?,
-            STATE_OPERATION,
-        )?,
+        path: path_as_string(&path, STATE_OPERATION)?,
         branch_name,
         head_oid,
         locked,
@@ -1759,8 +1758,11 @@ fn worktree_removal_blockers(
     if state.worktree.locked && force < FORCE_OVERRIDE_LOCKED {
         blockers.push(ConsequenceBlocker::WorktreeLocked);
     }
-    if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
-        blockers.push(ConsequenceBlocker::DirtyWorktree);
+    if force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_repository(&state.worktree.path)?;
+        if !state.status.entries.is_empty() || worktree_ignored_path_count(&linked)? > 0 {
+            blockers.push(ConsequenceBlocker::DirtyWorktree);
+        }
     }
     for record in worktree_records(repo)? {
         if record.branch_name.as_deref() == Some(branch_name) && record.path != state.worktree.path

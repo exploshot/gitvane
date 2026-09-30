@@ -1,5 +1,6 @@
 use serde_json::{json, Value};
 use shared_errors::{DispatchPhase, Result};
+use shared_types::provider::ProviderIssue;
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome, CapabilitySet},
@@ -145,6 +146,37 @@ impl GitlabAdapter {
         });
         Ok(page)
     }
+
+    pub async fn list_issues(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<ProviderIssue>> {
+        let mut path = self.repository_path(repository)?;
+        path.push("issues".into());
+        let query = [
+            ("per_page", crate::transport::pagination::DEFAULT_PAGE_SIZE.to_string()),
+            ("state", GITLAB_QUERY_STATE_OPENED.to_owned()),
+        ];
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
+            crate::provider_issues::gitlab_issue(
+                value,
+                self.scope().instance(),
+                repository.locator(),
+            )
+        })
+    }
+    pub async fn issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ProviderIssue> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["issues".into(), positive_number(number)?]);
+        let value = self.client.get(&borrow_path(&path)).await?;
+        crate::provider_issues::gitlab_issue(&value, self.scope().instance(), repository.locator())
+    }
+
     pub async fn change_request(
         &self,
         repository: &RepositoryIdentity,
@@ -581,11 +613,23 @@ pub fn parse_change_request(
         },
         head_oid,
         base_oid,
+        changed_files: parse_changes_count(value)?,
         web_url: web_url_within(&wire::text(value, "web_url")?, instance.web_origin(), "web_url")?,
         created_at: Timestamp::from_field(value, "created_at")?,
         updated_at: Timestamp::from_field(value, "updated_at")?,
         native_stack: None,
     })
+}
+
+pub(crate) fn parse_changes_count(value: &Value) -> Result<Option<u64>> {
+    let Some(raw) = wire::optional_text(value, "changes_count")? else {
+        return Ok(None);
+    };
+    match raw.parse::<u64>() {
+        Ok(count) => Ok(Some(count)),
+        Err(_) if raw.ends_with('+') => Ok(None),
+        Err(_) => Err(wire::rejected("changes_count")),
+    }
 }
 
 pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {

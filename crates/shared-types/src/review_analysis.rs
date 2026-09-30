@@ -181,8 +181,26 @@ pub struct ReviewAnalysisManifest {
     pub order_rule_digest: String,
     pub relations_truncated: bool,
     pub stack_ids: Vec<String>,
+    #[serde(default)]
+    pub stack_summaries: Vec<ReviewStackSummary>,
     pub file_ids: Vec<String>,
     pub file_tree_stack_ids: Vec<String>,
+    #[serde(default)]
+    pub pending_stack_ids: Vec<String>,
+    #[serde(default = "review_publication_complete")]
+    pub complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewStackSummary {
+    pub id: String,
+    pub title: String,
+    pub file_count: u32,
+}
+
+fn review_publication_complete() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Type)]
@@ -295,6 +313,13 @@ pub struct SetReviewDensityRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetReviewNodeExpandedRequest {
     pub scope: ReviewAnalysisScope,
+    pub node_id: ReviewNodeId,
+    pub expanded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewNodeExpansion {
     pub node_id: ReviewNodeId,
     pub expanded: bool,
 }
@@ -669,6 +694,27 @@ impl<'a> ReviewAnalysisPageValidator<'a> {
         {
             return Err(invalid("review analysis manifest inventory is invalid"));
         }
+        if !manifest.stack_summaries.is_empty() {
+            let summary_files =
+                manifest.stack_summaries.iter().try_fold(0_u64, |total, summary| {
+                    total
+                        .checked_add(u64::from(summary.file_count))
+                        .ok_or_else(|| invalid("review analysis stack file count overflowed"))
+                })?;
+            if manifest.stack_summaries.len() != manifest.stack_ids.len()
+                || summary_files
+                    != u64::try_from(manifest.file_ids.len())
+                        .map_err(|_| invalid("review analysis file count is unrepresentable"))?
+            {
+                return Err(invalid("review analysis stack summaries are invalid"));
+            }
+            for (summary, id) in manifest.stack_summaries.iter().zip(&manifest.stack_ids) {
+                validate_text(&summary.title, MAX_REVIEW_TITLE_BYTES, "stack title")?;
+                if &summary.id != id || summary.file_count == 0 {
+                    return Err(invalid("review analysis stack summaries are invalid"));
+                }
+            }
+        }
         let mut stacks = BTreeSet::new();
         for stack_id in &manifest.stack_ids {
             validate_id(stack_id, "stack id")?;
@@ -740,6 +786,15 @@ impl<'a> ReviewAnalysisPageValidator<'a> {
             || page.file_tree.stack_id != page.stack.id
         {
             return Err(invalid("review analysis page order or stack identity is invalid"));
+        }
+        if let Some(summary) = self.manifest.stack_summaries.get(self.next_ordinal) {
+            if summary.title != page.stack.title
+                || usize::try_from(summary.file_count)
+                    .map_err(|_| invalid("review stack file count is unrepresentable"))?
+                    != page.files.len()
+            {
+                return Err(invalid("review stack page does not match its manifest summary"));
+            }
         }
         validate_text(&page.stack.title, MAX_REVIEW_TITLE_BYTES, "stack title")?;
         validate_text(&page.stack.explanation, MAX_REVIEW_EXPLANATION_BYTES, "stack explanation")?;
@@ -944,8 +999,22 @@ impl ReviewAnalysis {
             order_rule_digest: self.order_rule_digest.clone(),
             relations_truncated: self.relations_truncated,
             stack_ids: self.stacks.iter().map(|stack| stack.id.clone()).collect(),
+            stack_summaries: self
+                .stacks
+                .iter()
+                .map(|stack| {
+                    Ok(ReviewStackSummary {
+                        id: stack.id.clone(),
+                        title: stack.title.clone(),
+                        file_count: u32::try_from(stack.file_ids.len())
+                            .map_err(|_| invalid("review stack file count is unrepresentable"))?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?,
             file_ids: self.files.iter().map(|file| file.id.clone()).collect(),
             file_tree_stack_ids: self.file_tree.iter().map(|tree| tree.stack_id.clone()).collect(),
+            pending_stack_ids: Vec::new(),
+            complete: true,
         })
     }
 

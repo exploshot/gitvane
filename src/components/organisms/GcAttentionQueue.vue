@@ -13,12 +13,14 @@ import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { useRepositoryStore } from '@/stores/repository'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import { errorMessage } from '@/utils/ipcError'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 const repository = useRepositoryStore()
 const dashboard = useDashboardRepositoriesStore()
 const shell = useShellStore()
+const toasts = useToastStore()
 const { repoPath, loadState } = storeToRefs(repository)
 const { groups, valid, hasStatus, empty, checking, incomplete } = useDashboardAttention()
 const { openPath } = useRepositoryNavigation()
@@ -27,21 +29,40 @@ const pendingAction = ref<DashboardAction | null>(null)
 const actionError = ref<string | null>(null)
 const caughtUp = computed(() => !checking.value && valid.value && incomplete.value === 0 && groups.value.length === 0 && actionError.value === null)
 
-async function act(path: string, action: DashboardAction): Promise<void> {
+async function act(path: string, action: DashboardAction, stale: boolean): Promise<void> {
   if (pendingPath.value !== null) return
   pendingPath.value = path
   pendingAction.value = action
   actionError.value = null
   try {
-    await openPath(path)
+    await openPath(path, null, { deferNavigation: true })
     if (repoPath.value !== path || loadState.value !== 'ready') {
-      actionError.value = DASHBOARD_ATTENTION_COPY.openFailed
+      const message = errorMessage(repository.error ?? repository.graphLoadError ?? repository.stagingError,
+        DASHBOARD_ATTENTION_COPY.openFailed)
+      actionError.value = message
+      toasts.show({ key: `dashboard-attention-open:${path}`, kind: 'error', message })
+      return
+    }
+    const refreshed = await repository.refreshRepository()
+    if (!refreshed || repoPath.value !== path || loadState.value !== 'ready' || repository.status === null
+      || repository.error !== null || repository.stagingError !== null || repository.graphLoadError !== null
+      || repository.branchLoadError !== null || !repository.branchesLoaded) {
+      const message = errorMessage(repository.refreshError ?? repository.branchLoadError ?? repository.graphLoadError
+        ?? repository.stagingError ?? repository.error, DASHBOARD_ATTENTION_COPY.refreshFailed)
+      actionError.value = message
+      toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
+      return
+    }
+    if (stale) {
+      shell.navigate({ view: 'repository', surface: 'graph' })
       return
     }
     shell.navigate({ view: 'repository', surface: action === 'conflicts' ? 'conflicts' : 'graph' })
     if (action === 'changes') repository.selectUncommitted()
   } catch (reason: unknown) {
-    actionError.value = errorMessage(reason, DASHBOARD_ATTENTION_COPY.openFailed)
+    const message = errorMessage(reason, DASHBOARD_ATTENTION_COPY.openFailed)
+    actionError.value = message
+    toasts.show({ key: `dashboard-attention-open:${path}`, kind: 'error', message })
   } finally {
     pendingPath.value = null
     pendingAction.value = null
@@ -65,9 +86,9 @@ async function act(path: string, action: DashboardAction): Promise<void> {
               <div class="min-w-0 flex-1">
                 <p class="truncate text-gc-13 font-semibold" :title="visibleRepositoryText(item.repoPath)">{{ item.repositoryName }}</p>
                 <p class="mt-gc-2 text-gc-12" :class="item.actionId === 'conflicts' ? 'text-red' : 'text-tx2'">{{ item.title }}</p>
-                <p v-if="item.lastKnown" class="mt-gc-4 text-gc-11 text-tx2">{{ WORKSPACE_COPY.snapshot }}</p>
+                <p v-if="item.stale" class="mt-gc-2 text-gc-11 text-amber">{{ WORKSPACE_COPY.stale }}</p>
               </div>
-              <GcButton variant="ghost" size="row" class="attention-action !h-auto !min-h-gc-28 !whitespace-normal !py-gc-4 !text-gc-12" :disabled="pendingPath !== null" :aria-label="DASHBOARD_ATTENTION_COPY.actionLabel(item.action, item.repositoryName)" @click="act(item.repoPath, item.actionId)">
+              <GcButton variant="ghost" size="row" class="attention-action !h-auto !min-h-gc-28 !whitespace-normal !py-gc-4 !text-gc-12" :disabled="pendingPath !== null || item.checking" :aria-label="DASHBOARD_ATTENTION_COPY.actionLabel(item.action, item.repositoryName)" @click="act(item.repoPath, item.actionId, item.stale)">
                 {{ pendingPath === item.repoPath && pendingAction === item.actionId ? DASHBOARD_ATTENTION_COPY.pending : item.action }}
               </GcButton>
             </li>

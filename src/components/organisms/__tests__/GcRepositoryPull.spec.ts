@@ -16,7 +16,7 @@ it('requires an explicit policy and presents a completed rebase pull', async () 
   const store = useRepositoryStore(pinia)
   const sha = 'a'.repeat(40)
   store.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false, entries: [] },
-    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 1, behind: 1 }] })
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 1, behind: 1 }] })
   vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
   mocks.pullBranch.mockResolvedValue({ status: 'ok', data: {
     branchName: 'main', remoteName: 'origin', upstreamRef: 'refs/remotes/origin/main', previousOid: sha,
@@ -45,7 +45,7 @@ it('shows a rebase conflict error after the GUI pull aborts', async () => {
   const store = useRepositoryStore(pinia)
   const sha = 'a'.repeat(40)
   store.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false, entries: [] },
-    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 1, behind: 1 }] })
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 1, behind: 1 }] })
   const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
   const message = 'Rebase stopped at conflicts; original branch restored.'
   mocks.pullBranch.mockResolvedValue({ status: 'error', error: { code: 'rebaseConflict', message } })
@@ -68,7 +68,7 @@ it('opens a different command without the previous pull status', async () => {
   const store = useRepositoryStore(pinia)
   const sha = 'a'.repeat(40)
   store.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false, entries: [] },
-    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 1, behind: 1 }] })
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 1, behind: 1 }] })
   vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
   mocks.pullBranch.mockResolvedValue({ status: 'ok', data: {
     branchName: 'main', remoteName: 'origin', upstreamRef: 'refs/remotes/origin/main', previousOid: sha,
@@ -90,7 +90,7 @@ it('clears the previous pull notice when inline commit receives focus', async ()
   const store = useRepositoryStore(pinia)
   const sha = 'a'.repeat(40)
   store.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false, entries: [] },
-    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 0, behind: 0 }] })
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: sha, isHead: true, upstream: 'origin/main', ahead: 0, behind: 0 }] })
   vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
   mocks.pullBranch.mockResolvedValue({ status: 'ok', data: {
     branchName: 'main', remoteName: 'origin', upstreamRef: 'refs/remotes/origin/main', previousOid: sha,

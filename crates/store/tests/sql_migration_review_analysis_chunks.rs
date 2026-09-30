@@ -5,20 +5,47 @@ use diesel_migrations::MigrationHarness;
 use serde_json::{json, Value};
 use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
 use store::{
-    get_review_analysis_file, get_review_analysis_manifest, get_review_analysis_page,
-    open_migrated, replace_current_review_comparison, sql_database_path, RecordId, MIGRATIONS,
+    backfill_review_analysis_file_index, get_review_analysis_file, get_review_analysis_manifest,
+    get_review_analysis_page, open_migrated, replace_current_review_comparison, sql_database_path,
+    RecordId, MIGRATIONS,
 };
 
 use crate::sql_review_analysis::{
     analysis, capture, inventory, large_analysis_and_inventory_for, scope,
 };
-use crate::sql_support::{open_in, revert_after, scratch, seed_chain, seeded_id, seeded_oid};
+use crate::sql_support::{
+    open_in as open_current, revert_after, scratch, seed_chain, seeded_id, seeded_oid,
+};
 
 const CHUNK_MIGRATION_VERSION: &str = "00000000000043";
 const GENERATION_MIGRATION_VERSION: &str = "00000000000044";
 const FILE_INDEX_MIGRATION_VERSION: &str = "00000000000045";
 const LARGE_MIGRATION_FILE_COUNT: usize = 5_001;
 const LARGE_MIGRATION_STACK_COUNT: usize = 300;
+
+fn open_in(directory: &std::path::Path) -> SqliteConnection {
+    let database = sql_database_path(directory);
+    if !database.exists() {
+        let mut connection = open_current(directory);
+        revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
+        return connection;
+    }
+    let mut connection =
+        SqliteConnection::establish(database.to_str().expect("utf-8 database path"))
+            .expect("reopen legacy review analysis migration");
+    connection.batch_execute("PRAGMA foreign_keys = ON").expect("enable foreign keys");
+    let versions = connection.applied_migrations().expect("applied migrations");
+    let latest = versions.last().expect("migration history").to_string();
+    if latest == GENERATION_MIGRATION_VERSION {
+        let applied =
+            connection.run_next_migration(MIGRATIONS).expect("apply file index migration");
+        assert_eq!(applied.to_string(), FILE_INDEX_MIGRATION_VERSION);
+        backfill_review_analysis_file_index(&mut connection).expect("backfill file index");
+    } else {
+        assert_eq!(latest, FILE_INDEX_MIGRATION_VERSION);
+    }
+    connection
+}
 
 #[derive(diesel::QueryableByName)]
 struct Count {

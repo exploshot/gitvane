@@ -45,6 +45,12 @@ function nodeKey(nodeId: ReviewNodeId): string {
   return nodeId.kind === 'file' ? `file:${nodeId.fileId}` : `section:${nodeId.fileId}:${nodeId.sectionId}`
 }
 
+export function expansionNodeKey(nodeId: ReviewNodeId): string {
+  return JSON.stringify(nodeId.kind === 'file'
+    ? [nodeId.kind, nodeId.fileId]
+    : [nodeId.kind, nodeId.fileId, nodeId.sectionId])
+}
+
 function changedLines(section: ReviewSection): number {
   return section.changedLineRanges.reduce((total, range) => total + Math.max(0, range.lineEnd - range.lineStart) + 1, 0)
 }
@@ -186,7 +192,7 @@ function sectionFolds(
   for (const section of tree.sections) {
     const sectionNodeId: ReviewNodeId = { kind: 'section', fileId: file.id, sectionId: section.id }
     const hides = folds(sectionNodeId, section.reviewPriority, density, context)
-      && !unfolded.has(nodeKey(sectionNodeId))
+      && !unfolded.has(expansionNodeKey(sectionNodeId))
     if (!hides) {
       visible.push(section)
       continue
@@ -275,12 +281,20 @@ function fileFolds(
 export function computeReviewDensity(
   analysis: ReviewAnalysis | null,
   density: ReviewDensity,
-  expandedNodes: readonly ReviewNodeId[] = [],
+  expandedNodeKeysByStackId: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
 ): DensityState {
   const current = analysis
   if (current === null) return emptyState()
   const chosen = density
-  const unfolded = new Set(expandedNodes.map(nodeKey))
+  const stackIdByFileId = new Map<string, string>()
+  for (const stack of current.stacks) {
+    for (const fileId of stack.fileIds) stackIdByFileId.set(fileId, stack.id)
+  }
+  const isExpanded = (nodeId: ReviewNodeId): boolean => {
+    const stackId = stackIdByFileId.get(nodeId.fileId)
+    return stackId !== undefined
+      && (expandedNodeKeysByStackId.get(stackId)?.has(expansionNodeKey(nodeId)) ?? false)
+  }
   const priorities = priorityByNodeKey(current)
   const context: FoldContext = {
     primaryNeighborKeys: computePrimaryNeighborKeys(current, priorities),
@@ -292,10 +306,10 @@ export function computeReviewDensity(
     const fileNodeId: ReviewNodeId = { kind: 'file', fileId: file.id }
     const hasVisibleSection = (file.sectionTree?.sections ?? []).some((section) => {
       const sectionNodeId: ReviewNodeId = { kind: 'section', fileId: file.id, sectionId: section.id }
-      return !folds(sectionNodeId, section.reviewPriority, chosen, context) || unfolded.has(nodeKey(sectionNodeId))
+      return !folds(sectionNodeId, section.reviewPriority, chosen, context) || isExpanded(sectionNodeId)
     })
     const hides = folds(fileNodeId, file.reviewPriority, chosen, context)
-      && !unfolded.has(nodeKey(fileNodeId)) && !hasVisibleSection
+      && !isExpanded(fileNodeId) && !hasVisibleSection
     if (hides) hiddenFileIds.add(file.id)
     else visibleFiles.push(file)
   }
@@ -305,6 +319,8 @@ export function computeReviewDensity(
     .reduce((total, file) => total + Math.max(1, fileSectionCount(file)), 0)
   let visibleCount = 0
   for (const file of visibleFiles) {
+    const stackId = stackIdByFileId.get(file.id)
+    const unfolded = stackId === undefined ? new Set<string>() : expandedNodeKeysByStackId.get(stackId) ?? new Set<string>()
     const outcome = sectionFolds(file, chosen, unfolded, context)
     visibleSections.set(file.id, outcome.visible)
     foldGroups.push(...outcome.groups)
@@ -324,9 +340,9 @@ export function computeReviewDensity(
 export function useReviewDensity(
   analysis: () => ReviewAnalysis | null,
   density: () => ReviewDensity,
-  expandedNodes: () => readonly ReviewNodeId[],
+  expandedNodeKeysByStackId: () => ReadonlyMap<string, ReadonlySet<string>>,
 ): ReviewDensityView {
-  const state = computed(() => computeReviewDensity(analysis(), density(), expandedNodes()))
+  const state = computed(() => computeReviewDensity(analysis(), density(), expandedNodeKeysByStackId()))
 
   return {
     visibleFileIds: computed(() => state.value.visibleFileIds),

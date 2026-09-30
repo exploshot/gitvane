@@ -12,9 +12,9 @@ EXPECTED_MODULES = {
     'crates/git-engine': ('git-engine', 136),
     'crates/store': ('store', 86),
     'src-tauri': ('ngg', 65),
-    'crates/providers': ('providers', 39),
+    'crates/providers': ('providers', 40),
     'crates/shared-types': ('shared-types', 45),
-    'crates/workspace-runtime': ('workspace-runtime', 33),
+    'crates/workspace-runtime': ('workspace-runtime', 36),
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)

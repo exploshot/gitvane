@@ -663,6 +663,13 @@ impl RepositoryAdmission {
     ) -> shared_errors::Result<T> {
         git_engine::with_repository_binding(&self.canonical, &self.metadata, operation)
     }
+
+    pub fn with_workdir_binding<T>(
+        &self,
+        operation: impl FnOnce(PathBuf) -> shared_errors::Result<T>,
+    ) -> shared_errors::Result<T> {
+        self.with_binding(|| operation(self.canonical.clone()))
+    }
 }
 
 impl RepositoryScope {

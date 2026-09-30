@@ -21,7 +21,7 @@ use providers::transport::diagnostics::{
 };
 use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::pagination::{next_page, PageCursor, RateLimit};
+use providers::transport::pagination::{next_page, PageCursor, RateLimit, DEFAULT_PAGE_SIZE};
 use providers::transport::rate_limit::{
     RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, MIN_RATE_LIMIT_COOLOFF_SECONDS,
 };
@@ -30,7 +30,7 @@ use providers::transport::{
     TransportFault, TransportResult, MAX_RESPONSE_BYTES,
 };
 use providers::{
-    github::{self, GithubAdapter},
+    github::{self, GithubAdapter, MAX_GITHUB_ISSUE_SCAN_PAGES},
     gitlab::{self, GitlabAdapter},
 };
 use reqwest::{
@@ -203,6 +203,86 @@ fn identity(scope: &AccountScope) -> RepositoryIdentity {
 fn github_repository(instance: &ProviderInstance) -> Value {
     json!({"id":42,"full_name":"group/project","fork":false,"default_branch":"main",
         "permissions":{"pull":true,"push":false,"admin":false},"html_url":format!("{}/group/project",instance.web_origin().canonical())})
+}
+
+#[tokio::test]
+async fn single_issue_endpoints_read_closed_issues_without_page_scans() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let github_transport = ScriptedTransport::new(vec![
+        response(github_repository(github_scope.instance())),
+        response(json!({"number": 973, "state": "closed", "title": "Closed GitHub issue",
+            "user": {"login": "author"}, "assignee": {"login": "reviewer"},
+            "html_url": "https://github.com/group/project/issues/973"})),
+    ]);
+    let github =
+        GithubAdapter::new(client(github_scope.clone(), github_transport.clone())).unwrap();
+    let github_issue = github.issue(&identity(&github_scope), 973).await.unwrap();
+    assert_eq!(github_issue.state, shared_types::provider::ProviderRequestState::Closed);
+    assert_eq!(github_issue.assignee.as_deref(), Some("reviewer"));
+    github_transport.assert_exhausted(2);
+    assert_eq!(
+        github_transport.requests.lock().unwrap()[1].url().path(),
+        "/repos/group/project/issues/973"
+    );
+
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let gitlab_transport = ScriptedTransport::new(vec![response(json!({
+        "iid": 973, "state": "closed", "title": "Closed GitLab issue",
+        "author": {"username": "author"}, "assignee": {"username": "reviewer"},
+        "web_url": "https://gitlab.com/group/project/-/issues/973"
+    }))]);
+    let gitlab =
+        GitlabAdapter::new(client(gitlab_scope.clone(), gitlab_transport.clone())).unwrap();
+    let gitlab_issue = gitlab.issue(&identity(&gitlab_scope), 973).await.unwrap();
+    assert_eq!(gitlab_issue.state, shared_types::provider::ProviderRequestState::Closed);
+    assert_eq!(gitlab_issue.assignee.as_deref(), Some("reviewer"));
+    gitlab_transport.assert_exhausted(1);
+    assert_eq!(
+        gitlab_transport.requests.lock().unwrap()[0].url().path(),
+        "/api/v4/projects/42/issues/973"
+    );
+}
+
+#[tokio::test]
+async fn github_issue_scan_preserves_the_next_page_after_a_pull_request_only_budget() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let mut replies = vec![response(github_repository(scope.instance()))];
+    let pull_requests = vec![json!({"pull_request": {}}); DEFAULT_PAGE_SIZE as usize];
+    for page_number in 1..=MAX_GITHUB_ISSUE_SCAN_PAGES {
+        let next = format!(
+            "https://api.github.com/repos/group/project/issues?per_page={DEFAULT_PAGE_SIZE}&state=open&page={}",
+            page_number + 1
+        );
+        let mut reply = response(json!(pull_requests)).unwrap();
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        replies.push(Ok(reply));
+    }
+    replies.push(response(github_repository(scope.instance())));
+    replies.push(response(json!([{
+        "number": 973,
+        "title": "Issue after pull requests",
+        "state": "open",
+        "user": {"login": "author"},
+        "html_url": "https://github.com/group/project/issues/973"
+    }])));
+    let transport = ScriptedTransport::new(replies);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+
+    let first = adapter.list_issues(&identity(&scope), PageCursor::First).await.unwrap();
+    assert!(first.items.is_empty());
+    let next = first.next.as_ref().expect("scan budget must retain the next cursor");
+    assert!(next.as_str().ends_with(&format!("page={}", MAX_GITHUB_ISSUE_SCAN_PAGES + 1)));
+
+    let following = adapter
+        .list_issues(&identity(&scope), PageCursor::from_next(next.as_str()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(following.items.len(), 1);
+    assert_eq!(following.items[0].number, 973);
+    assert!(following.next.is_none());
+    transport.assert_exhausted(MAX_GITHUB_ISSUE_SCAN_PAGES + 3);
 }
 fn github_pull(instance: &ProviderInstance) -> Value {
     json!({"id":900,"number":7,"title":"Review","body":"body","state":"open","draft":true,

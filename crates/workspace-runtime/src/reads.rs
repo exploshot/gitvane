@@ -114,6 +114,10 @@ pub enum ReadOperation {
     ResolveRevision {
         revision: String,
     },
+    ResolveMergeBase {
+        base_sha: String,
+        head_sha: String,
+    },
     Status {},
     StatusSnapshot {
         paths: Vec<String>,
@@ -200,6 +204,7 @@ pub enum ReadResult {
     Branches(Vec<BranchRef>),
     Tags(Vec<String>),
     ResolveRevision(String),
+    ResolveMergeBase(String),
     Status(RepositoryStatus),
     StatusSnapshot(git_engine::StatusSnapshot),
     ChangeToken(String),
@@ -254,6 +259,7 @@ impl ReadOperation {
             Self::Branches { .. } => "list_branches",
             Self::Tags { .. } => "list_tags",
             Self::ResolveRevision { .. } => "resolve_revision",
+            Self::ResolveMergeBase { .. } => "resolve_merge_base",
             Self::Status { .. } => "get_repository_status",
             Self::StatusSnapshot { .. } => "get_status_snapshot",
             Self::ChangeToken { .. } => "get_repository_change_token",
@@ -304,6 +310,7 @@ impl ReadOperation {
             Self::Branches { .. } => GitOperationKind::Read,
             Self::Tags { .. } => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
+            Self::ResolveMergeBase { .. } => GitOperationKind::Read,
             Self::Status { .. } => GitOperationKind::Read,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
@@ -398,6 +405,7 @@ impl ReadResult {
                 | (Self::Branches(_), ReadOperation::Branches { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
+                | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
                 | (Self::Status(_), ReadOperation::Status { .. })
                 | (Self::StatusSnapshot(_), ReadOperation::StatusSnapshot { .. })
                 | (Self::ChangeToken(_), ReadOperation::ChangeToken { .. })
@@ -718,6 +726,10 @@ fn dispatch_read(
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
         ReadOperation::ResolveRevision { revision } => {
             git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
+        }
+        ReadOperation::ResolveMergeBase { base_sha, head_sha } => {
+            git_engine::resolve_merge_base(path, &base_sha, &head_sha)
+                .map(ReadResult::ResolveMergeBase)
         }
         ReadOperation::Status {} => {
             Ok(ReadResult::Status(git_engine::get_repository_status(path)?))

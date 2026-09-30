@@ -33,7 +33,7 @@ function makeCommit(sha: string): CommitNode {
 }
 
 function makeBranch(name: string, targetSha: string): BranchRef {
-  return { name, fullName: `refs/heads/${name}`, kind: 'localBranch', targetSha, isHead: false, upstream: null, ahead: 0, behind: 0 }
+  return { name, fullName: `refs/heads/${name}`, kind: 'localBranch', remoteName: null, targetSha, isHead: false, upstream: null, ahead: 0, behind: 0 }
 }
 
 const emptyStatus: RepositoryStatus = { head: 'main', headSha: null, detached: false, entries: [] }

@@ -5,7 +5,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
-  'repo', 'repository_not_found', 'git', 'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase',
+  'repo', 'cli_output_closed', 'repository_not_found', 'git', 'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stage_pathspec_unmatched', 'rebase',
   'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_conflict', 'conflict', 'worktree', 'worktree_rollback_failed',
   'repository_path_unavailable', 'repository_not_in_session', 'repository_scope_busy',
   'repository_lease_state_unavailable', 'repository_lease_closed', 'repository_lease_pending',
@@ -23,7 +23,7 @@ export const IPC_ERROR_CODES = [
   'review_repository_rejected', 'review_capture_rejected', 'local_review_refused', 'saved_pr_view', 'stack', 'branch_hygiene', 'branch_removal', 'lease_settlement', 'history_purge_refused', 'history_purge_ref_moved', 'history_purge_malformed_remote_ref',
   'submodule_url_unusable', 'submodule_removal_refused', 'subtree_trailer_malformed', 'subtree_mutation_refused', 'subtree_rollback_failed', 'git_ref_not_found', 'stash_mutation_refused',
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
-  'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'remote_request_capacity_busy', 'view_state_recovery',
+  'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'review_precompute_failed', 'remote_request_capacity_busy', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
   'reset_refused', 'branch_rename_refused', 'branch_mutation_refused', 'branch_upstream_refused', 'remote_branch_delete_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
@@ -31,7 +31,7 @@ export const IPC_ERROR_CODES = [
   'worktree_removal_partially_succeeded', 'review_order_rules_rejected',
   'dependency_insights_rejected', 'pull_request_start_refused', 'branch_integration', 'review_partially_submitted',
   'credential_file_refused',
-  'worktree_remove_dirty', 'worktree_not_a_working_tree', 'worktree_remove_locked',
+  'worktree_remove_dirty', 'worktree_remove_ignored', 'worktree_not_a_working_tree', 'worktree_remove_locked',
 ] as const satisfies readonly IpcErrorCode[]
 
 // NGG-221: fails typecheck the moment a Rust IpcErrorCode variant

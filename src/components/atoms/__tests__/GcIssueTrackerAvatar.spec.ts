@@ -15,7 +15,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 function render(loadAsset: NonNullable<IssueHoverContext['loadAsset']>) {
-  const context: IssueHoverContext = { id: 'hover', bindings: ref([]), active: () => false, enter: () => {}, leave: () => {}, dismiss: () => {}, focusCard: () => {}, loadAsset }
+  const context: IssueHoverContext = { id: 'hover', bindings: ref([]), provider: ref(null), active: () => false, enter: () => {}, leave: () => {}, dismiss: () => {}, focusCard: () => {}, loadAsset }
   return mount(GcIssueTrackerAvatar, { props: { reference: { connectionId: 'work', issueId: 'NGG-1' }, asset: { assetId: 'avatar' }, label: 'Ada' }, global: { provide: { [ISSUE_HOVER_CONTEXT as symbol]: context } } })
 }
 it('revokes object URLs on asset replacement, decode failure and unmount', async () => {

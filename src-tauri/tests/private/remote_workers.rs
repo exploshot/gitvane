@@ -331,6 +331,7 @@ fn unknown_outcome() -> IpcError {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     }
 }
 async fn launch_with(

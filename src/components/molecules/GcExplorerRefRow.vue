@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, toRef } from 'vue'
+import { computed, inject, toRef } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { branchIssueReferences } from '@/composables/issueReferences'
 import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
@@ -16,6 +18,7 @@ import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import type { ExplorerTreeItemAttrs } from '@/composables/explorerTree'
 import type { ExplorerDivergence, ExplorerWorktree } from '@/composables/useExplorer'
@@ -36,6 +39,10 @@ const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string
 const props = withDefaults(defineProps<{ branch: BranchRef; label?: string | null; worktrees?: ExplorerWorktree[]; divergence?: ExplorerDivergence | null; treeItem?: ExplorerTreeItemAttrs | null }>(), { label: null, worktrees: () => [], divergence: null, treeItem: null })
 
 const repository = useRepositoryStore()
+const hover = inject(ISSUE_HOVER_CONTEXT, null)
+const linkedIssues = computed(() => hover !== null && (props.branch.kind === 'localBranch' || props.branch.kind === 'remoteBranch')
+  ? branchIssueReferences(props.branch, hover.bindings.value, hover.provider.value)
+  : [])
 const integration = useBranchIntegrationStore()
 const trackingDescription = computed(() => props.branch.kind !== 'localBranch'
   ? props.divergence === null ? props.branch.fullName
@@ -249,6 +256,7 @@ async function chooseContextAction(action: string): Promise<void> {
         <GcAheadBehind v-if="shownDivergence !== null" :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" />
       </GcExplorerAction>
       </GcTooltip>
+      <GcIssueText v-for="reference in linkedIssues" :key="`${reference.start}:${reference.end}`" :text="branch.name.slice(reference.start, reference.end)" :reference="reference" class="shrink-0" />
       <div v-if="worktrees.length > 0" class="flex shrink-0 gap-gc-2">
         <GcExplorerWorktreeBadge
           v-for="tree in worktrees"

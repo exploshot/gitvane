@@ -12,10 +12,10 @@ import { linearStackFixture, providerBinding, stackEdge, stackNode } from '@/tes
 import type { ProviderReviewDetail, StackNavigationView } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  resolveReviewTabRepository: vi.fn(), listStacksForRepository: vi.fn(), getStackNavigationView: vi.fn(),
+  resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), listStacksForRepository: vi.fn(), getStackNavigationView: vi.fn(),
   getProviderReview: vi.fn(), submitProviderReview: vi.fn(), applyStackRestack: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const branches = ['one', 'two', 'three']
 function stack() {
   return linearStackFixture({ nodes: branches.map((branch, index) => stackNode(branch, 'a'.repeat(40), {
@@ -25,7 +25,7 @@ function stack() {
 function detail(number: number): ProviderReviewDetail {
   return { request: { id: String(number), number, title: `Review ${number}`, body: '', state: 'open', draft: false,
     author: 'author', sourceBranch: branches[number - 1], targetBranch: 'main', headOid: String(number).repeat(40),
-    baseOid: null, fromFork: false, webUrl: `https://github.com/group/repo/pull/${number}`, updatedAt: '' },
+    baseOid: null, fromFork: false, webUrl: `https://github.com/group/repo/pull/${number}`, updatedAt: '', changedFiles: null },
   files: { items: [{ path: `${number}.ts`, previousPath: null, kind: 'modified', additions: 1, deletions: 0,
     binary: false, patch: `+layer${number}` }], nextCursor: null }, comments: { items: [], nextCursor: null },
   checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: ['comment'], diagnostics: [] }
@@ -47,6 +47,7 @@ beforeEach(() => {
   useProvidersStore().accounts = [{ connectionId: 'connection', kind: 'gitHub', deployment: 'cloud', accountId: '1',
     providerAccountId: 'account:1', login: 'user', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null }]
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { repoPath: '/repo', localRepositoryId: 'local' } })
+  commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
   commands.listStacksForRepository.mockResolvedValue({ status: 'ok', data: [stack()] })
   commands.getProviderReview.mockImplementation((_repository, number: number) => Promise.resolve({ status: 'ok', data: detail(number) }))
   commands.getStackNavigationView.mockImplementation((_path, _stack, branch: string) => Promise.resolve({ status: 'ok', data: navigation(branch) }))

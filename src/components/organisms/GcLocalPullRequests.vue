@@ -10,9 +10,11 @@ import {
   LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH,
   shortLocalOid,
 } from '@/constants/localPullRequests'
+import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { LocalPullRequestRecord } from '@/types/generated/bindings'
 
@@ -20,6 +22,7 @@ const localPullRequests = useLocalPullRequestsStore()
 const repository = useRepositoryStore()
 const workspace = useWorkspaceStore()
 const shell = useShellStore()
+const toasts = useToastStore()
 const dialogOpen = ref(false)
 const title = ref('')
 const baseRef = ref('')
@@ -61,14 +64,26 @@ async function create(): Promise<void> {
     baseRef: baseRef.value,
     headRef: headRef.value,
   })
-  if (record === null) return
+  if (record === null) {
+    const details = localPullRequests.createError
+    if (details !== null) {
+      toasts.show({
+        key: PULL_REQUEST_ERROR_TOAST_KEYS.localCreate,
+        kind: 'error',
+        message: PULL_REQUEST_ERROR_COPY.localCreate,
+        details,
+      })
+      localPullRequests.createError = null
+    }
+    return
+  }
   dialogOpen.value = false
   openReview(record)
 }
 
 watch(repoPath, (path) => {
   if (path !== null) void localPullRequests.load(path)
-}, { immediate: true })
+}, { immediate: true, flush: 'sync' })
 </script>
 
 <template>
@@ -85,11 +100,6 @@ watch(repoPath, (path) => {
     <p v-if="repoPath === null" class="local-pr-state">{{ copy.noRepository }}</p>
     <p v-else-if="branches.length < 2" class="local-pr-state">{{ copy.noBranches }}</p>
     <template v-if="repoPath !== null">
-      <p v-if="localPullRequests.loading" class="local-pr-state" role="status">{{ copy.loading }}</p>
-      <div v-else-if="localPullRequests.error" class="local-pr-error" role="alert">
-        <p>{{ localPullRequests.error }}</p>
-        <GcButton @click="localPullRequests.load(repoPath)">{{ copy.refresh }}</GcButton>
-      </div>
       <p v-else-if="localPullRequests.loaded && localPullRequests.records.length === 0" class="local-pr-state">
         {{ copy.empty }}
       </p>
@@ -124,7 +134,6 @@ watch(repoPath, (path) => {
         </select>
       </label>
       <p v-if="baseRef === headRef && baseRef.length > 0" role="alert">{{ copy.sameBranch }}</p>
-      <p v-if="localPullRequests.createError" role="alert">{{ localPullRequests.createError }}</p>
       <div class="local-pr-form-actions">
         <GcButton @click="closeDialog">{{ copy.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!canCreate" @click="create">{{ copy.create }}</GcButton>
@@ -145,7 +154,6 @@ watch(repoPath, (path) => {
 .local-pr-row-main strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .local-pr-row-main p { color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11); }
 .local-pr-state-badge { border-radius: var(--gc-size-10); background: var(--gc-elev2); padding: var(--gc-size-3) var(--gc-size-8); font-size: var(--gc-size-10_5); }
-.local-pr-error { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); margin-top: var(--gc-size-12); color: var(--gc-red); }
 .local-pr-form { display: grid; min-width: min(26rem, 80vw); gap: var(--gc-size-12); }
 .local-pr-form label { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); }
 .local-pr-form input, .local-pr-form select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-bg); padding: var(--gc-size-8); color: var(--gc-tx); }

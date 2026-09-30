@@ -48,6 +48,7 @@ pub enum Failure {
     Remote { code: &'static str, class: ErrorClass, message: String },
     Settlement { primary: Box<Failure>, cleanup: Error },
     PushUpstream { source: Box<Failure> },
+    PartialActions { source: Box<Failure>, actions: String },
 }
 
 impl From<Error> for Failure {
@@ -104,6 +105,7 @@ impl Failure {
             Self::Remote { code, .. } => code,
             Self::Settlement { primary, .. } => primary.code(),
             Self::PushUpstream { source } => source.code(),
+            Self::PartialActions { source, .. } => source.code(),
         }
     }
 
@@ -115,6 +117,7 @@ impl Failure {
             Self::Remote { class, .. } => *class,
             Self::Settlement { primary, .. } => primary.class(),
             Self::PushUpstream { source } => source.class(),
+            Self::PartialActions { source, .. } => source.class(),
         }
     }
 
@@ -130,6 +133,9 @@ impl Failure {
             Self::PushUpstream { source } => {
                 format!("push completed; upstream setup failed: {}", source.message())
             }
+            Self::PartialActions { source, actions } => {
+                format!("{}; applied actions:\n{actions}", source.message())
+            }
         }
     }
 
@@ -144,6 +150,7 @@ impl Failure {
             Self::GitProcess { exit_code, .. } => *exit_code,
             Self::Settlement { primary, .. } => primary.exit_code(),
             Self::PushUpstream { source } => source.exit_code(),
+            Self::PartialActions { source, .. } => source.exit_code(),
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
             )
@@ -161,6 +168,7 @@ impl Failure {
             Self::Local(_) | Self::Remote { .. } => None,
             Self::Settlement { primary, .. } => primary.warning(),
             Self::PushUpstream { source } => source.warning(),
+            Self::PartialActions { source, .. } => source.warning(),
         }
     }
 
@@ -168,6 +176,7 @@ impl Failure {
         match self {
             Self::GitProcess { stdout, stderr, .. } => Some((stdout, stderr)),
             Self::PushUpstream { source } => source.git_output(),
+            Self::PartialActions { source, .. } => source.git_output(),
             _ => None,
         }
     }

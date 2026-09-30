@@ -139,11 +139,10 @@ pub use sql::review_marks::{
     MAX_REVIEW_MARKS_PER_PR, MAX_REVIEW_MARK_NODE_ID_BYTES, RETAINED_REVIEW_MARK_HEADS,
 };
 pub use sql::schema as sql_schema;
-#[cfg(feature = "test-fixtures")]
-pub use sql::take_review_analysis_page_decode_count;
 pub use sql::{
     advance_pull_request_head, append_draft_comment, apply_pull_request_inbox_page,
     begin_pull_request_full_refresh, begin_pull_request_inbox_sweep, begin_pull_request_refresh,
+    begin_review_analysis_publication, complete_review_analysis_publication,
     confirm_review_draft_submission, contain_job_panic, count_draft_comments,
     count_pull_requests_matching_filter_for_accounts, current_review_analysis_scope,
     default_presets, delete_conditional_validator, delete_conditional_validators_for_scope,
@@ -173,9 +172,10 @@ pub use sql::{
     load_saved_pr_inbox_filters, load_saved_pr_views, load_saved_pr_views_for_account,
     load_saved_pr_views_owned_by_account, open_app_sql_store, open_migrated, open_peer_sql_store,
     parse_persisted_filter, persist_repository_provider_link, preset_id, publish_review_analysis,
-    put_local_check_definition, read_pull_request_cache, rebind_pull_request_cache_account,
-    record_local_check_run, register_provider_account, register_pull_request_cache,
-    relocate_draft_comment, remove_local_check_definition, reopen_unconfirmed_review_draft,
+    publish_review_analysis_stack, put_local_check_definition, read_pull_request_cache,
+    rebind_pull_request_cache_account, record_local_check_run, register_provider_account,
+    relink_repository_provider_link, relocate_draft_comment, remove_local_check_definition,
+    remove_repository_provider_link, reopen_unconfirmed_review_draft,
     reorder_saved_pr_inbox_filters, reorder_saved_pr_views, replace_configured_review_teammates,
     replace_current_review_comparison, replace_provider_account_teams, review_density,
     save_review_analysis, save_review_draft, seed_default_presets, seed_default_presets_once,
@@ -273,6 +273,11 @@ pub use sql::{
     SUBMISSION_STACK_STEP_ACTION_VERSION, TRANSITION_STACK_OPERATION, WRITE_STACK_OPERATION,
 };
 #[cfg(feature = "test-fixtures")]
+pub use sql::{
+    backfill_review_analysis_file_index, backfill_review_analysis_sections,
+    take_review_analysis_page_decode_count,
+};
+#[cfg(feature = "test-fixtures")]
 pub use sql::{upsert_provider_repository, upsert_repository};
 
 mod issue_tracker;
@@ -280,7 +285,6 @@ pub use issue_tracker::{
     get_repository_tracker_bindings, get_tracker_connection, list_tracker_connections,
     put_repository_tracker_binding, put_tracker_connection, remove_repository_tracker_binding,
     remove_tracker_connection, validate_tracker_connection, TRACKER_BINDING_LIMIT,
-    TRACKER_CONNECTION_LIMIT, TRACKER_ENCODING_VERSION, TRACKER_PREFIX_LIMIT,
-    TRACKER_RECORD_BUDGET_BYTES,
+    TRACKER_CONNECTION_LIMIT, TRACKER_ENCODING_VERSION, TRACKER_RECORD_BUDGET_BYTES,
 };
 pub use schema::{TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE};

@@ -39,6 +39,7 @@ const INTENT: &[u8] = br#"{"schemaVersion":1,"host":"fixture.example.test","port
 
 const COMMIT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const SNAPSHOT: &str = "ngg-243-snapshot";
+const MERGE_BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const INDEXED_COUNT: u64 = 1;
 const CHANGE_TOKEN: &str = "ngg-243-change-token";
 const BRANCH: &str = "main";
@@ -62,7 +63,7 @@ const STASHES_COMMAND: &str = "list_stashes";
 const BRANCHES_COMMAND: &str = "list_branches";
 const STAGE_COMMAND: &str = "stage_file";
 const GRAPH_COMMAND: &str = "get_commit_graph";
-const OPEN_PATH: [&str; 11] = [
+const OPEN_PATH: [&str; 12] = [
     "get_commit_index_status",
     "get_repository_change_token",
     GRAPH_COMMAND,
@@ -72,6 +73,7 @@ const OPEN_PATH: [&str; 11] = [
     "list_worktrees",
     "get_worktree_state",
     "list_diff_files",
+    "resolve_merge_base",
     "get_diff",
     LEASE_COMMAND,
 ];
@@ -264,6 +266,9 @@ impl Script {
             ReadOperation::Branches {} | ReadOperation::MergeConflicts {} => {
                 ReadResult::Branches(vec![branch()])
             }
+            ReadOperation::ResolveMergeBase { .. } => {
+                ReadResult::ResolveMergeBase(MERGE_BASE_OID.to_owned())
+            }
             ReadOperation::Status {} => ReadResult::Status(status()),
             ReadOperation::Remotes {} => ReadResult::Remotes(vec![RemoteEntry {
                 name: REMOTE_NAME.to_owned(),
@@ -378,6 +383,7 @@ fn branch() -> BranchRef {
         name: BRANCH.to_owned(),
         full_name: BRANCH_REF.to_owned(),
         kind: RefKind::LocalBranch,
+        remote_name: None,
         target_sha: COMMIT_SHA.to_owned(),
         is_head: true,
         upstream: None,
@@ -512,6 +518,7 @@ fn unknown_outcome() -> IpcError {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     }
 }
 fn unknown_phase() -> JobPhase {
@@ -561,6 +568,7 @@ fn assert_capacity<T: std::fmt::Debug>(result: Result<T, IpcError>) {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     };
     let expected = [transport_error(SLOTS_EXHAUSTED), transport_error(BYTES_EXHAUSTED), busy];
     assert!(expected.contains(&error), "expected a capacity refusal, got {error:?}");
@@ -725,6 +733,7 @@ async fn remote_mutations_preserve_typed_refusals_and_unknown_outcomes() {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     };
     assert_eq!(error, unknown);
     let job = Some(job_id(MUTATION_KEY, 1));
@@ -1322,6 +1331,7 @@ fn host_credential_refusals_become_a_static_credential_error() {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     };
     assert_eq!(error, expected);
     assert!(!error.message.contains(HOST_SECRET));
@@ -1401,6 +1411,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("workdir_file_replaced", IpcErrorCode::WorkdirFileReplaced),
         ("graph_cursor_rejected", IpcErrorCode::GraphCursor),
         ("job_cancelled", IpcErrorCode::JobCancelled),
+        ("review_analysis_cancelled", IpcErrorCode::JobCancelled),
         ("job_not_found", IpcErrorCode::JobNotFound),
         ("scheduler_saturated", IpcErrorCode::SchedulerSaturated),
         ("remote_request_capacity_busy", IpcErrorCode::RemoteRequestCapacityBusy),
@@ -1422,6 +1433,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("stage_pathspec_unmatched", IpcErrorCode::StagePathspecUnmatched),
         ("worktree_lock_refused", IpcErrorCode::WorktreeLockRefused),
         ("worktree_remove_dirty", IpcErrorCode::WorktreeRemoveDirty),
+        ("worktree_remove_ignored", IpcErrorCode::WorktreeRemoveIgnored),
         ("worktree_not_a_working_tree", IpcErrorCode::WorktreeNotAWorkingTree),
         ("worktree_remove_locked", IpcErrorCode::WorktreeRemoveLocked),
         ("worktree_branch_checked_out", IpcErrorCode::Worktree),
@@ -1478,6 +1490,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("repository_lease_generation_exhausted", IpcErrorCode::RepositoryLeaseGenerationExhausted),
         ("repository_lease_random_unavailable", IpcErrorCode::RepositoryLeaseRandomUnavailable),
         ("git_exit", IpcErrorCode::Git),
+        ("cli_output_closed", IpcErrorCode::CliOutputClosed),
+        ("review_precompute_failed", IpcErrorCode::ReviewPrecomputeFailed),
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];
     assert!(cases.len() >= shared_errors::ERROR_CODES.len());

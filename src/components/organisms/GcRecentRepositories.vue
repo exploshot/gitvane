@@ -16,14 +16,17 @@ import { UI_LOCALE } from '@/constants/locale'
 import { OPENED_DATE_FORMAT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { useToastStore } from '@/stores/toasts'
 
 const props = withDefaults(defineProps<{ attentionOnly?: boolean; attentionPaths?: readonly string[] }>(), { attentionOnly: false, attentionPaths: () => [] })
 const emit = defineEmits<{ clearAttentionFilter: [] }>()
 const repository = useRepositoryStore()
+const recentStore = useRecentRepositories()
 const { openPath } = useRepositoryNavigation()
 const { repoPath, loadState } = storeToRefs(repository)
-const { storageUnavailable } = storeToRefs(useRecentRepositories())
+const { storageUnavailable } = storeToRefs(recentStore)
 const dashboard = useDashboardRepositoriesStore()
+const toasts = useToastStore()
 const { valid, hasStatus, checking } = useDashboardAttention()
 const attentionEmptyMessage = computed(() => checking.value ? DASHBOARD_ATTENTION_COPY.checking
   : valid.value ? DASHBOARD_ATTENTION_COPY.clear
@@ -72,6 +75,30 @@ function showAllRepositories(): void {
   query.value = ''
 }
 
+function removeRepository(path: string): void {
+  const removed = recentStore.removeRepository(path)
+  if (removed === null) {
+    if (recentStore.storageUnavailable) toasts.show({
+      key: `recent-repository-remove:${path}`,
+      kind: 'error',
+      message: WORKSPACE_COPY.recentRemoveFailed,
+    })
+    return
+  }
+  toasts.show({
+    key: `recent-repository:${path}`,
+    kind: 'success',
+    message: WORKSPACE_COPY.recentRemoved,
+    action: { label: DASHBOARD_ROW_COPY.undo, run: async () => {
+      if (!recentStore.restoreRepository(removed)) toasts.show({
+        key: `recent-repository:${path}`,
+        kind: 'error',
+        message: WORKSPACE_COPY.recentRestoreFailed,
+      })
+    } },
+  })
+}
+
 defineExpose({ showAllRepositories })
 </script>
 
@@ -112,8 +139,10 @@ defineExpose({ showAllRepositories })
         :opened-at-iso="new Date(recent.openedAt).toISOString()"
         :active="recent.path === repoPath && loadState === 'ready'"
         :disabled="loadState === 'loading'"
+        removable
         :status-tone="recent.phase !== 'ready' || recent.summary === null ? 'unknown' : recent.summary.conflicts > 0 ? 'conflicted' : recent.summary.dirty > 0 ? 'changed' : 'clean'"
         @open="openPath(recent.path)"
+        @remove="removeRepository(recent.path)"
       >
         <template #branch>
           <template v-if="recent.summary">

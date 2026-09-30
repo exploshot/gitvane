@@ -4,14 +4,16 @@ import { computed, ref } from 'vue'
 import { errorMessage } from '@/utils/ipcError'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_FAILURE_LIMIT, BACKGROUND_TASK_REVEAL_MS } from '@/constants/backgroundTasks'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
+import type { ProviderAccountView, WorkspaceReview } from '@/types/generated/bindings'
 
 export type BackgroundTaskId = number
 export type BackgroundFailureId = number
 
 export interface BackgroundTaskStart {
   kind: BackgroundTaskKind
-  repoPath: string
+  repoPath?: string | null
   subject?: string | null
+  identityKey?: string | null
   detail?: string | null
   cancel?: (() => void) | null
 }
@@ -24,8 +26,9 @@ export interface BackgroundTaskProgress {
 export interface BackgroundTask {
   id: BackgroundTaskId
   kind: BackgroundTaskKind
-  repoPath: string
+  repoPath: string | null
   subject: string | null
+  identityKey: string | null
   detail: string | null
   startedAt: number
   revealed: boolean
@@ -37,8 +40,9 @@ export interface BackgroundTask {
 export interface BackgroundTaskFailure {
   id: BackgroundFailureId
   kind: BackgroundTaskKind
-  repoPath: string
+  repoPath: string | null
   subject: string | null
+  identityKey: string | null
   detail: string | null
   message: string
   failedAt: number
@@ -68,8 +72,20 @@ export function taskFailed(message: string): BackgroundTaskOutcome {
   return { kind: 'failed', message }
 }
 
-function sameSource(left: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }, right: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }): boolean {
+export function providerReviewTaskKey(review: WorkspaceReview, account: ProviderAccountView | null): string {
+  return JSON.stringify([
+    account?.kind ?? null,
+    account?.webOrigin ?? null,
+    [review.connectionId, account?.accountId ?? null],
+    review.remoteId,
+    review.fullPath,
+    review.number,
+  ])
+}
+
+function sameSource(left: { kind: BackgroundTaskKind; repoPath: string | null; subject: string | null; identityKey: string | null }, right: { kind: BackgroundTaskKind; repoPath: string | null; subject: string | null; identityKey: string | null }): boolean {
   return left.kind === right.kind && left.repoPath === right.repoPath && left.subject === right.subject
+    && left.identityKey === right.identityKey
 }
 
 export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
@@ -96,7 +112,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
     const id = ++nextId
     tasks.value = [...tasks.value, {
-      id, kind: start.kind, repoPath: start.repoPath, subject: start.subject ?? null, detail: start.detail ?? null,
+      id, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
+      identityKey: start.identityKey ?? null, detail: start.detail ?? null,
       startedAt: Date.now(), revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
     }]
     revealTimers.set(id, setTimeout(() => {
@@ -112,7 +129,12 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined) task.progress = { completed, total }
   }
 
-  function clearFailures(source: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }): void {
+  function describe(id: BackgroundTaskId, detail: string): void {
+    const task = find(id)
+    if (task !== undefined) task.detail = detail
+  }
+
+  function clearFailures(source: { kind: BackgroundTaskKind; repoPath: string | null; subject: string | null; identityKey: string | null }): void {
     if (failures.value.some(failure => sameSource(failure, source))) {
       failures.value = failures.value.filter(failure => !sameSource(failure, source))
     }
@@ -127,9 +149,18 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     remove(id)
   }
 
+  function abandonOwner(identityKey: string, kinds?: readonly BackgroundTaskKind[], clearFailures = true): void {
+    const owns = (entry: { identityKey: string | null; kind: BackgroundTaskKind }): boolean =>
+      entry.identityKey === identityKey && (kinds === undefined || kinds.includes(entry.kind))
+    const owned = tasks.value.filter(owns)
+    for (const task of owned) remove(task.id)
+    if (clearFailures) failures.value = failures.value.filter(failure => !owns(failure))
+  }
+
   function recordFailure(start: BackgroundTaskStart, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId {
     const failure: BackgroundTaskFailure = {
-      id: ++nextId, kind: start.kind, repoPath: start.repoPath, subject: start.subject ?? null, detail: start.detail ?? null,
+      id: ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
+      identityKey: start.identityKey ?? null, detail: start.detail ?? null,
       message, failedAt: Date.now(), retry,
     }
     failures.value = [failure, ...failures.value.filter(existing => !sameSource(existing, failure))]
@@ -175,5 +206,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, begin, report, settle, abandon, fail, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, begin, report, describe, settle, abandon, abandonOwner, fail, recordFailure, cancel, dismiss, retry, track }
 })

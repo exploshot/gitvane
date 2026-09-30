@@ -1,7 +1,7 @@
 // see NGG-329
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use diesel::dsl::{count_star, sql};
+use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{Bool, Text};
 use shared_errors::{Error, Result};
@@ -22,17 +22,18 @@ use crate::sql::repositories::pr_query::{translate, FilterPredicate};
 use crate::sql::repositories::pull_request::PullRequestRepository;
 use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
 use crate::sql::repositories::review_analysis;
+use crate::sql::schema::provider_account::dsl as account_dsl;
 use crate::sql::schema::provider_repository::dsl as repository_dsl;
 use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 use crate::sql::schema::pull_request_inbox_entry::dsl as entry_dsl;
 use crate::sql::schema::pull_request_inbox_state::dsl as state_dsl;
 use crate::sql::tables::{
-    PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_INBOX_ENTRY_TABLE, PULL_REQUEST_INBOX_STATE_TABLE,
-    PULL_REQUEST_TABLE,
+    PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_INBOX_ENTRY_TABLE,
+    PULL_REQUEST_INBOX_STATE_TABLE, PULL_REQUEST_TABLE,
 };
 use crate::sql::types::{
-    PullRequestInboxBucket, PullRequestInboxStatus, PullRequestState, PullRequestSyncFailure,
-    RecordId,
+    ProviderHost, PullRequestInboxBucket, PullRequestInboxStatus, PullRequestState,
+    PullRequestSyncFailure, RecordId, StoredProviderKind,
 };
 
 pub const BEGIN_INBOX_SWEEP_OPERATION: &str = "pull_request_inbox_begin_sweep";
@@ -52,6 +53,7 @@ const SWEEP_NOT_PARTIAL: &str = "inbox sweep is no longer accepting pages";
 const LIMIT_OUT_OF_RANGE: &str = "inbox list limit is out of range";
 const TOO_MANY_ACCOUNTS: &str = "inbox account scope exceeds limit";
 const ENTRY_MISSING: &str = "inbox row has no membership entry for its account";
+const ACCOUNT_MISSING: &str = "inbox row has no provider account";
 const COUNT_UNREPRESENTABLE: &str = "inbox count is unrepresentable as u32";
 const LIMIT_UNREPRESENTABLE: &str = "inbox list limit is unrepresentable as usize";
 
@@ -128,6 +130,8 @@ pub struct PullRequestInboxSweepFinish {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestInboxRow {
     pub provider_account_id: RecordId,
+    pub provider_kind: StoredProviderKind,
+    pub provider_host: ProviderHost,
     pub bucket: PullRequestInboxBucket,
     pub is_draft: bool,
     pub repository_remote_id: String,
@@ -140,6 +144,7 @@ pub struct PullRequestInboxListing {
     pub rows: Vec<PullRequestInboxRow>,
     pub authored_count: u32,
     pub review_requested_count: u32,
+    pub all_count: u32,
     pub truncated: bool,
     pub states: Vec<PullRequestInboxState>,
 }
@@ -293,6 +298,7 @@ pub fn list_pull_request_inbox(
             rows: Vec::new(),
             authored_count: 0,
             review_requested_count: 0,
+            all_count: 0,
             truncated: false,
             states: Vec::new(),
         });
@@ -694,20 +700,52 @@ fn inbox_predicate(
     }
 }
 
-fn count_bucket(
+type AccountIdentities = BTreeMap<RecordId, (StoredProviderKind, ProviderHost)>;
+type PullRequestIdentity = (String, String, String, String, i32);
+
+fn load_account_identities(
+    conn: &mut SqliteConnection,
+    accounts: &[String],
+) -> Result<AccountIdentities> {
+    let rows: Vec<(RecordId, StoredProviderKind, ProviderHost)> = account_dsl::provider_account
+        .filter(account_dsl::id.eq_any(accounts.to_vec()))
+        .select((account_dsl::id, account_dsl::provider_kind, account_dsl::host))
+        .load(conn)
+        .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
+    Ok(rows.into_iter().map(|(id, kind, host)| (id, (kind, host))).collect())
+}
+
+fn bucket_identities(
     conn: &mut SqliteConnection,
     accounts: &[String],
     bucket: PullRequestInboxBucket,
     filter: &PrInboxFilter,
-) -> Result<u32> {
+    account_identities: &AccountIdentities,
+) -> Result<BTreeSet<PullRequestIdentity>> {
     let predicate = inbox_predicate(accounts, bucket, filter)?;
-    let total: i64 = pull_request_dsl::pull_request
+    let rows: Vec<(RecordId, String, String, i32)> = pull_request_dsl::pull_request
         .inner_join(repository_dsl::provider_repository)
         .filter(predicate)
-        .select(count_star())
-        .get_result(conn)
+        .select((
+            repository_dsl::provider_account_id,
+            repository_dsl::remote_repository_id,
+            repository_dsl::full_path,
+            pull_request_dsl::number,
+        ))
+        .load(conn)
         .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_TABLE, error))?;
-    u32::try_from(total)
+    rows.into_iter()
+        .map(|(account_id, remote_id, full_path, number)| {
+            let (kind, host) = account_identities.get(&account_id).ok_or_else(|| {
+                Error::Validation { reason: format!("{ACCOUNT_MISSING}: {account_id}") }
+            })?;
+            Ok((kind.as_str().to_string(), host.as_str().to_string(), remote_id, full_path, number))
+        })
+        .collect()
+}
+
+fn count_identities(identities: &BTreeSet<PullRequestIdentity>) -> Result<u32> {
+    u32::try_from(identities.len())
         .map_err(|_| Error::Validation { reason: COUNT_UNREPRESENTABLE.to_string() })
 }
 
@@ -720,6 +758,7 @@ fn list_inbox(
 ) -> Result<PullRequestInboxListing> {
     let page = usize::try_from(limit)
         .map_err(|_| Error::Validation { reason: LIMIT_UNREPRESENTABLE.to_string() })?;
+    let account_identities = load_account_identities(conn, accounts)?;
     let predicate = inbox_predicate(accounts, bucket, filter)?;
     let mut matched: Vec<(DbPullRequest, RecordId, String, String)> =
         pull_request_dsl::pull_request
@@ -760,12 +799,18 @@ fn list_inbox(
 
     let mut rows = Vec::with_capacity(matched.len());
     for (row, provider_account_id, repository_remote_id, repository_full_path) in matched {
+        let (provider_kind, provider_host) =
+            account_identities.get(&provider_account_id).ok_or_else(|| Error::Validation {
+                reason: format!("{ACCOUNT_MISSING}: {provider_account_id}"),
+            })?;
         let key = (row.id.clone(), provider_account_id.clone());
         let is_draft = *drafts
             .get(&key)
             .ok_or_else(|| Error::Validation { reason: format!("{ENTRY_MISSING}: {}", row.id) })?;
         rows.push(PullRequestInboxRow {
             provider_account_id,
+            provider_kind: *provider_kind,
+            provider_host: provider_host.clone(),
             bucket,
             is_draft,
             repository_remote_id,
@@ -774,9 +819,24 @@ fn list_inbox(
         });
     }
 
-    let authored_count = count_bucket(conn, accounts, PullRequestInboxBucket::Authored, filter)?;
-    let review_requested_count =
-        count_bucket(conn, accounts, PullRequestInboxBucket::ReviewRequested, filter)?;
+    let mut authored_identities = bucket_identities(
+        conn,
+        accounts,
+        PullRequestInboxBucket::Authored,
+        filter,
+        &account_identities,
+    )?;
+    let review_identities = bucket_identities(
+        conn,
+        accounts,
+        PullRequestInboxBucket::ReviewRequested,
+        filter,
+        &account_identities,
+    )?;
+    let authored_count = count_identities(&authored_identities)?;
+    let review_requested_count = count_identities(&review_identities)?;
+    authored_identities.extend(review_identities);
+    let all_count = count_identities(&authored_identities)?;
 
     let states: Vec<DbPullRequestInboxState> = state_dsl::pull_request_inbox_state
         .filter(state_dsl::provider_account_id.eq_any(accounts.to_vec()))
@@ -792,6 +852,7 @@ fn list_inbox(
         rows,
         authored_count,
         review_requested_count,
+        all_count,
         truncated,
         states: states
             .into_iter()

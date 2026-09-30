@@ -2,6 +2,8 @@
 mod admitted_reads;
 #[path = "../agent_leases.rs"]
 mod agent_leases;
+#[path = "../branch_hygiene.rs"]
+mod branch_hygiene;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
 #[path = "../credential_settlement.rs"]
@@ -30,6 +32,8 @@ mod local_checks;
 mod mutations;
 #[path = "../native_mutation_protocol.rs"]
 mod native_mutation_protocol;
+#[path = "../path_probe.rs"]
+mod path_probe;
 #[path = "../read_lane_isolation.rs"]
 mod read_lane_isolation;
 #[path = "../reads.rs"]
@@ -58,6 +62,8 @@ mod repository_watch_topology;
 mod result_accessors;
 #[path = "../review_inventory.rs"]
 mod review_inventory;
+#[path = "../review_precompute.rs"]
+mod review_precompute;
 #[path = "../source_registry.rs"]
 mod source_registry;
 #[path = "../stack_mutation.rs"]

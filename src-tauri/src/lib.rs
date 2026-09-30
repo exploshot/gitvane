@@ -37,6 +37,12 @@ struct PrInboxBindingConstants {
     list_limit: u32,
 }
 
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+struct IssueTrackerBindingConstants {
+    max_prefixes: usize,
+}
+
 pub fn specta_typescript_config() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
 }
@@ -52,16 +58,21 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             issue_tracker_commands::remove_issue_tracker_binding,
             issue_tracker_commands::get_issue_tracker_preview,
             issue_tracker_commands::list_assigned_issue_tracker_issues,
+            issue_tracker_commands::list_open_issue_tracker_issues,
             issue_tracker_commands::get_issue_tracker_asset,
             issue_tracker_commands::open_issue_tracker_issue,
             provider_commands::connect_provider,
             provider_commands::list_provider_accounts,
             provider_commands::disconnect_provider,
             provider_commands::map_provider_repository,
+            provider_commands::list_provider_issues,
+            provider_commands::get_provider_issue,
+            provider_commands::open_provider_issue_in_browser,
             provider_commands::get_provider_review,
             provider_commands::load_provider_review_page,
             provider_commands::submit_provider_review,
             pull_request_commands::sync_pull_requests,
+            pull_request_commands::get_review_precompute_progress,
             pull_request_commands::list_cached_pull_requests,
             pull_request_inbox_commands::sweep_pull_request_inbox,
             pull_request_inbox_commands::poll_pull_request_inbox,
@@ -85,6 +96,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             review_draft_commands::submit_review_draft,
             review_draft_commands::compute_anchor_context_hash,
             review_analysis_commands::analyze_pull_request,
+            review_analysis_commands::resolve_review_pull_request_id,
             review_analysis_commands::get_review_analysis_manifest,
             review_analysis_commands::get_review_analysis_page,
             review_analysis_commands::set_review_density,
@@ -165,6 +177,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::drop_stash,
             ipc::get_worktree_wip_diff,
             ipc::list_diff_files,
+            ipc::resolve_merge_base,
             ipc::get_diff_file,
             ipc::get_diff_file_stats,
             ipc::get_diff_context,
@@ -211,9 +224,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::get_application_identity,
             ipc::open_repository,
             ipc::canonicalize_repository_path,
+            ipc::probe_repository_path,
             ipc::list_repository_grants,
             ipc::revoke_repository_grant,
             repository_provider_link_commands::resolve_repository_provider_link,
+            repository_provider_link_commands::link_review_tab_repository,
             repository_provider_link_commands::resolve_local_repository_for_provider_remote,
             repository_provider_link_commands::resolve_local_repository_id,
             repository_provider_link_commands::resolve_remote_branch_review,
@@ -288,6 +303,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
                 list_limit: shared_types::pull_request_inbox::PR_INBOX_LIST_LIMIT,
             },
         )
+        .constant(
+            "ISSUE_TRACKER_CONSTANTS",
+            IssueTrackerBindingConstants {
+                max_prefixes: shared_types::MAX_REPOSITORY_ISSUE_PREFIXES,
+            },
+        )
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
         .typ::<shared_types::remote_connect::RemoteConnectIntent>()
@@ -322,5 +343,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::ReviewAnalysis>()
         .typ::<shared_types::SetReviewDensityRequest>()
         .typ::<shared_types::SetReviewNodeExpandedRequest>()
+        .typ::<shared_types::ReviewNodeExpansion>()
         .typ::<shared_types::InboxRanking>()
 }

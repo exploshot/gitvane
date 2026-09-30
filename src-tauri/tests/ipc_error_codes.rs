@@ -9,7 +9,16 @@ use shared_errors::{
 #[test]
 fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
     let cases = [
+        (
+            Error::ReviewPrecomputeFailed {
+                pull_request_id: "pr".into(),
+                head_oid: "head".into(),
+                source: Box::new(Error::Validation { reason: "analysis failed".into() }),
+            },
+            IpcErrorCode::ReviewPrecomputeFailed,
+        ),
         (Error::RepositoryLeaseHandoffRefused, IpcErrorCode::RepositoryLeaseHandoffRefused),
+        (Error::CliOutputClosed, IpcErrorCode::CliOutputClosed),
         (Error::RebasePlanEmpty, IpcErrorCode::RebasePlanEmpty),
         (
             Error::RebasePlanCommitOutsideRange { oid: "outside".into() },
@@ -38,6 +47,10 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
         (
             Error::BranchRemoval { reason: Box::new(BranchRemovalRejection::BaseRefMalformed) },
             IpcErrorCode::BranchRemoval,
+        ),
+        (
+            Error::WorktreeRemoveIgnored { worktree_path: "private/path".into(), count: 2 },
+            IpcErrorCode::WorktreeRemoveIgnored,
         ),
         (
             Error::SubmoduleUrlUnusable {

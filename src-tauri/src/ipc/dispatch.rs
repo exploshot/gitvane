@@ -179,6 +179,29 @@ where
     repository_operation_on(scheduler(), repo_path, kind, operation).await
 }
 
+pub async fn run_repository_workdir_operation<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
+{
+    require_read_kind(kind)?;
+    let AdmissionIdentity { common, admission, .. } =
+        identity_on(scheduler(), repo_path, GitOperationKind::Read).await?;
+    scheduler()
+        .run(kind, Some(common), None, move |_| {
+            log_scope_result(
+                admission.local(),
+                repository_scope().validate_repository_admission(&admission),
+            )?;
+            admission.with_workdir_binding(operation)
+        })
+        .await
+}
+
 async fn repository_operation_on<T, F>(
     scheduler: &GitScheduler,
     repo_path: String,

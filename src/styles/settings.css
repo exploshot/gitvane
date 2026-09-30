@@ -40,9 +40,6 @@
 .gc-settings button:hover:not(:disabled) { background-color: var(--gc-elev2); }
 .gc-settings button:disabled, .gc-settings input:disabled { opacity: var(--gc-dimmed); cursor: not-allowed; }
 .gc-settings button:focus-visible, .gc-settings input:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }
-.gc-settings-alerts { padding: var(--gc-size-12) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.gc-settings-alerts [role='alert'] { color: var(--gc-red); font-size: var(--gc-size-12); overflow-wrap: anywhere; }
-.gc-settings-session-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-12); }
 .gc-settings-body { display: grid; grid-template-columns: var(--gc-settings-nav-width) minmax(0, 1fr) var(--gc-settings-effect-width); flex: 1; min-height: 0; }
 .gc-settings-nav { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-topbar); }
 .gc-settings-nav-heading { padding: var(--gc-size-16) var(--gc-size-14) var(--gc-size-12); }
@@ -55,7 +52,6 @@
 .gc-settings-nav-group:first-child h2 { padding-top: var(--gc-size-8); }
 .gc-settings-nav-group button { display: flex; align-items: center; gap: var(--gc-size-9); width: 100%; min-height: var(--gc-settings-nav-height); padding: 0 var(--gc-size-10); border-radius: var(--gc-size-8); font-size: var(--gc-size-12_5); text-align: left; color: var(--gc-tx2); }
 .gc-settings-nav-group button[aria-current='page'] { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }
-.gc-settings-nav-footer { flex-shrink: 0; padding: var(--gc-size-12) var(--gc-size-16); border-top: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx3); font-size: var(--gc-size-10_5); line-height: var(--gc-line-description); overflow-wrap: anywhere; }
 .gc-settings-detail { min-width: 0; min-height: 0; overflow-y: auto; padding: var(--gc-size-22) var(--gc-size-26) var(--gc-size-30); }
 .gc-settings-section-heading { margin-bottom: var(--gc-size-18); }
 .gc-settings-section-heading h2 { font-size: var(--gc-size-19); font-weight: 600; letter-spacing: var(--gc-heading-tracking); }

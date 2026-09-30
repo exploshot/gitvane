@@ -173,6 +173,9 @@ pub enum Error {
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 
+    #[error("CLI stdout pipe is closed")]
+    CliOutputClosed,
+
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 
@@ -375,11 +378,22 @@ pub enum Error {
     #[error("job '{query_key}' sequence {sequence} was cancelled: {reason}")]
     JobCancelled { query_key: String, sequence: u32, reason: String },
 
+    #[error("review analysis was cancelled")]
+    ReviewAnalysisCancelled,
+
     #[error("job '{query_key}' sequence {sequence} is unknown to the scheduler")]
     JobNotFound { query_key: String, sequence: u32 },
 
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
+
+    #[error("review precompute failed for pull request {pull_request_id} at {head_oid}: {source}")]
+    ReviewPrecomputeFailed {
+        pull_request_id: String,
+        head_oid: String,
+        #[source]
+        source: Box<Error>,
+    },
 
     #[error("Remote request capacity is busy; request was not started")]
     RemoteRequestCapacityBusy,
@@ -444,6 +458,9 @@ pub enum Error {
 
     #[error("'{worktree_path}' contains modified or untracked files, use --force to delete it")]
     WorktreeRemoveDirty { worktree_path: String },
+
+    #[error("'{worktree_path}' contains {count} ignored paths")]
+    WorktreeRemoveIgnored { worktree_path: String, count: usize },
 
     #[error("'{worktree_path}' is not a working tree")]
     WorktreeNotAWorkingTree { worktree_path: String },

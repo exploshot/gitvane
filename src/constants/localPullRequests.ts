@@ -1,6 +1,7 @@
 import type {
   LocalCheckStatus,
   LocalCheckVerdict,
+  IpcError,
   LocalMergeRefusal,
   LocalPullRequestCreateRefusal,
   LocalPullRequestDiffRefusal,
@@ -17,6 +18,7 @@ export const LOCAL_PULL_REQUEST_SHORT_OID_LENGTH = 8
 export const LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH = 1024
 export const LOCAL_PULL_REQUEST_BRANCH_PREFIX = 'refs/heads/'
 export const LOCAL_REVIEW_REPLY_ID_PREFIX = 'reply-'
+export const LOCAL_PULL_REQUEST_LOAD_TOAST_KEY = 'local-pull-requests-load'
 
 export const LOCAL_PULL_REQUEST_COPY = {
   title: 'Local pull requests',
@@ -32,8 +34,11 @@ export const LOCAL_PULL_REQUEST_COPY = {
   noRepository: 'Open a repository to view local pull requests.',
   noBranches: 'Load at least two local branches before creating a local pull request.',
   sameBranch: 'Choose different base and head branches.',
-  loading: 'Loading local pull requests…',
   operationFailed: 'The local pull request operation failed.',
+  loadFailed: 'Could not load local pull requests. Please try again.',
+  invalidRepository: 'Could not read local pull requests for this repository. Reopen it and try again.',
+  refreshFailed: 'Could not refresh this pull request.',
+  retryReview: 'Retry review',
   missing: 'The local pull request no longer exists.',
   files: 'Files',
   comments: 'Comments',
@@ -64,6 +69,12 @@ export const LOCAL_PULL_REQUEST_COPY = {
     closed: 'Closed',
   } satisfies Record<LocalPullRequestState, string>,
 } as const
+
+export function localPullRequestLoadError(error: IpcError): string {
+  return error.code === 'validation'
+    ? LOCAL_PULL_REQUEST_COPY.invalidRepository
+    : LOCAL_PULL_REQUEST_COPY.loadFailed
+}
 
 export function localPullRequestReadRefusal(reason: LocalPullRequestReadRefusal): string {
   if (reason.kind === 'NamespaceLimit') {

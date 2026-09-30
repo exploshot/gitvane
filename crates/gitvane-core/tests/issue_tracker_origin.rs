@@ -1,13 +1,75 @@
+use std::any::Any;
+use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::thread;
 use std::time::Duration;
 
-use gitvane_core::issue_trackers::{connect_impl, TrackerService};
+use gitvane_core::issue_trackers::{
+    branch_issue_short_name, connect_impl, detected_prefixes, get_bindings_impl,
+    limit_verified_bindings, matched_projects, resolve_bindings, ProjectListCache, TrackerService,
+};
+use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
+use keyring::mock::MockCredential;
+use providers::issue_tracker::{TrackerClient, ValidatedTrackerConnection};
 use shared_errors::Error;
-use shared_types::TrackerConnection;
+use shared_types::{
+    BranchRef, RefKind, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
+};
+
+static TRACKER_CREDENTIALS: Once = Once::new();
+const LOCKED_CONNECTION_ID: &str = "locked-tracker";
+const LOCKED_BASE_URL: &str = "https://locked.example/";
+const HEALTHY_CONNECTION_ID: &str = "healthy-tracker";
+const HEALTHY_BASE_URL: &str = "https://healthy.example/";
+const HEALTHY_TOKEN: &[u8] = b"healthy-token";
+
+struct TrackerCredentialFixture;
+
+impl CredentialBuilderApi for TrackerCredentialFixture {
+    fn build(
+        &self,
+        _target: Option<&str>,
+        _service: &str,
+        user: &str,
+    ) -> keyring::Result<Box<Credential>> {
+        let locked = TrackerConnection {
+            connection_id: LOCKED_CONNECTION_ID.to_owned(),
+            base_url: LOCKED_BASE_URL.to_owned(),
+            label: "Locked".to_owned(),
+        };
+        let healthy = TrackerConnection {
+            connection_id: HEALTHY_CONNECTION_ID.to_owned(),
+            base_url: HEALTHY_BASE_URL.to_owned(),
+            label: "Healthy".to_owned(),
+        };
+        let locked_account = ValidatedTrackerConnection::new(&locked).unwrap().credential_account();
+        let healthy_account =
+            ValidatedTrackerConnection::new(&healthy).unwrap().credential_account();
+        let credential = MockCredential::default();
+        if user == locked_account {
+            credential.set_error(keyring::Error::Invalid(
+                "credential locked".to_owned(),
+                "credential locked".to_owned(),
+            ));
+        } else if user == healthy_account {
+            credential.set_secret(HEALTHY_TOKEN)?;
+        }
+        Ok(Box::new(credential))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn install_tracker_credentials() {
+    TRACKER_CREDENTIALS.call_once(|| {
+        keyring::set_default_credential_builder(Box::new(TrackerCredentialFixture));
+    });
+}
 
 #[tokio::test]
 async fn origin_change_rejects_without_verifying_the_new_origin() {
@@ -49,4 +111,380 @@ async fn origin_change_rejects_without_verifying_the_new_origin() {
             if reason == "remove the connection before changing its base URL"
     ));
     assert_eq!(accepted, 0);
+}
+
+#[test]
+fn detects_project_keys_in_branches_and_commit_subjects() {
+    let subjects = ["feature/ngg-978-issues", "fix NGG-973 and ABC_2-42", "not A-0suffix"];
+    let found = detected_prefixes(subjects);
+    assert!(subjects.len() >= 2);
+    assert_eq!(found, vec!["NGG".to_owned(), "ABC_2".to_owned()]);
+}
+
+#[test]
+fn detects_project_keys_in_branch_refs_without_tag_refs() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let commit_id = repo
+        .commit(Some("refs/heads/main"), &signature, &signature, "Routine change", &tree, &[])
+        .unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    repo.reference("refs/heads/feature/NGG-978", commit_id, false, "fixture").unwrap();
+    repo.tag_lightweight("release/OTHER-123", &repo.find_commit(commit_id).unwrap(), false)
+        .unwrap();
+    let store = store::open_app_sql_store(root.path()).unwrap();
+    store::put_tracker_connection(
+        &store,
+        &TrackerConnection {
+            connection_id: "work".to_owned(),
+            base_url: "https://tracker.example/".to_owned(),
+            label: "Work".to_owned(),
+        },
+    )
+    .unwrap();
+    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned()]);
+}
+
+#[test]
+fn connected_tracker_resolves_detected_keys_without_persisted_mapping() {
+    let connections = vec![TrackerConnection {
+        connection_id: "work".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    }];
+    let detected = vec!["NGG".to_owned()];
+    assert!(!connections.is_empty());
+    let bindings = resolve_bindings("/repo", Vec::new(), &connections, &detected);
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, detected);
+}
+
+#[test]
+fn explicit_owner_keeps_its_prefix_and_adds_unclaimed_detection() {
+    let connections = vec![TrackerConnection {
+        connection_id: "work".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    }];
+    let override_binding = RepositoryTrackerBinding {
+        repository_path: "/repo".to_owned(),
+        connection_id: "work".to_owned(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    assert!(!connections.is_empty());
+    let bindings = resolve_bindings(
+        "/repo",
+        vec![override_binding.clone()],
+        &connections,
+        &["NGG".to_owned(), "OTHER".to_owned()],
+    );
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned(), "OTHER".to_owned()]);
+    assert_eq!(bindings[0].connection_id, override_binding.connection_id);
+}
+
+#[test]
+fn manual_old_binding_keeps_new_detected_project_on_the_same_connection() {
+    let connections = vec![TrackerConnection {
+        connection_id: "work".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    }];
+    let manual = RepositoryTrackerBinding {
+        repository_path: "/repo".to_owned(),
+        connection_id: "work".to_owned(),
+        prefixes: vec!["OLD".to_owned()],
+    };
+    let detected = detected_prefixes(["feature/NGG-978"]);
+    let bindings = resolve_bindings("/repo", vec![manual], &connections, &detected);
+    assert_eq!(detected, vec!["NGG".to_owned()]);
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, vec!["OLD".to_owned(), "NGG".to_owned()]);
+    let branch = BranchRef {
+        name: "team/fork/issue/NGG-978-fix".to_owned(),
+        full_name: "refs/remotes/team/fork/issue/NGG-978-fix".to_owned(),
+        kind: RefKind::RemoteBranch,
+        remote_name: Some("team/fork".to_owned()),
+        target_sha: "sha".to_owned(),
+        is_head: false,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+    };
+    assert_eq!(branch_issue_short_name(&branch), Some("issue/NGG-978-fix"));
+    assert_eq!(detected_prefixes(branch_issue_short_name(&branch)), vec!["NGG".to_owned()]);
+    let mismatched = BranchRef { remote_name: Some("other".to_owned()), ..branch };
+    assert_eq!(branch_issue_short_name(&mismatched), None);
+}
+
+#[test]
+fn detected_project_is_considered_on_each_connected_tracker() {
+    let connections = ["first", "second"].map(|id| TrackerConnection {
+        connection_id: id.to_owned(),
+        base_url: format!("https://{id}.example/"),
+        label: id.to_owned(),
+    });
+    let bindings = resolve_bindings("/repo", Vec::new(), &connections, &["NGG".to_owned()]);
+    assert_eq!(connections.len(), 2);
+    assert_eq!(bindings.len(), 2);
+    assert!(bindings
+        .iter()
+        .all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG"));
+}
+
+#[test]
+fn detects_project_only_in_the_four_thousandth_commit() {
+    const HISTORY_LENGTH: usize = 4_100;
+    const ISSUE_COMMIT_AGE: usize = 4_000;
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let mut parent = None;
+    for index in 0..HISTORY_LENGTH {
+        let parents: Vec<_> = parent.iter().map(|id| repo.find_commit(*id).unwrap()).collect();
+        let references: Vec<_> = parents.iter().collect();
+        let subject = if index == HISTORY_LENGTH - ISSUE_COMMIT_AGE {
+            "Fix NGG-978"
+        } else {
+            "Routine change"
+        };
+        parent = Some(
+            repo.commit(
+                Some("refs/heads/main"),
+                &signature,
+                &signature,
+                subject,
+                &tree,
+                &references,
+            )
+            .unwrap(),
+        );
+    }
+    repo.set_head("refs/heads/main").unwrap();
+    let store = store::open_app_sql_store(root.path()).unwrap();
+    let connection = TrackerConnection {
+        connection_id: "work".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    };
+    store::put_tracker_connection(&store, &connection).unwrap();
+    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    assert_eq!(HISTORY_LENGTH, 4_100);
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned()]);
+}
+
+#[test]
+fn intersects_before_limiting_and_ranks_matched_projects_by_occurrence() {
+    let mut subjects: Vec<String> = (0..16).map(|index| format!("A{index}-1")).collect();
+    subjects.extend(["NGG-1", "NGG-2", "NGG-3"].map(str::to_owned));
+    let ranked = detected_prefixes(subjects.iter().map(String::as_str));
+    assert_eq!(ranked.len(), 17);
+    let projects = HashSet::from(["NGG".to_owned()]);
+    assert_eq!(matched_projects(ranked, &projects), vec!["NGG".to_owned()]);
+}
+
+#[test]
+fn verified_prefixes_keep_frequent_issue_chips_with_sixteen_unrelated_keys() {
+    let mut subjects: Vec<String> = (0..16).map(|index| format!("A{index}-1")).collect();
+    subjects.extend(["NGG-978", "NGG-973", "NGG-123"].map(str::to_owned));
+    let ranked = detected_prefixes(subjects.iter().map(String::as_str));
+    let projects: HashSet<_> = ranked.iter().cloned().collect();
+    let matched = matched_projects(ranked.clone(), &projects);
+    assert_eq!(matched.len(), shared_types::MAX_REPOSITORY_ISSUE_PREFIXES);
+    assert!(matched.contains(&"NGG".to_owned()));
+    let unrelated = RepositoryTrackerBinding {
+        repository_path: "/repo".to_owned(),
+        connection_id: "first".to_owned(),
+        prefixes: (0..16).map(|index| format!("A{index}")).collect(),
+    };
+    let relevant = RepositoryTrackerBinding {
+        repository_path: "/repo".to_owned(),
+        connection_id: "second".to_owned(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let limited = limit_verified_bindings(vec![unrelated, relevant], &ranked);
+    assert_eq!(subjects.len(), 19);
+    assert_eq!(projects.len(), 17);
+    assert_eq!(limited.len(), 2);
+    assert_eq!(
+        limited.iter().map(|binding| binding.prefixes.len()).sum::<usize>(),
+        shared_types::MAX_REPOSITORY_ISSUE_PREFIXES
+    );
+    assert!(limited[1].prefixes.contains(&"NGG".to_owned()));
+    assert!(!limited[0].prefixes.contains(&"A15".to_owned()));
+}
+
+#[tokio::test]
+async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
+    let cache = ProjectListCache::new();
+    let keys: Vec<_> = (0..16).map(|index| format!("A{index}")).collect();
+    let projects = HashSet::from(["A15".to_owned()]);
+    let mut calls = 0;
+    for connection_id in ["work", "personal"] {
+        for key in &keys {
+            let available = cache
+                .get_or_fetch(connection_id, &keys, false, || {
+                    calls += 1;
+                    std::future::ready(Ok(Ok(projects.clone())))
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                matched_projects([key.clone()], &available).len(),
+                usize::from(key == "A15")
+            );
+        }
+    }
+    assert_eq!(keys.len(), 16);
+    assert_eq!(calls, 2);
+    cache.invalidate("work").await;
+    let _ = cache
+        .get_or_fetch("work", &keys, false, || {
+            calls += 1;
+            std::future::ready(Ok(Err(TrackerIssueListFailure::Network)))
+        })
+        .await
+        .unwrap();
+    assert_eq!(calls, 3);
+}
+
+#[tokio::test]
+async fn newly_created_project_refreshes_cached_connection_once_for_all_missing_keys() {
+    let cache = ProjectListCache::new();
+    let mut calls = 0;
+    let old = HashSet::from(["OLD".to_owned()]);
+    let initial = cache
+        .get_or_fetch("work", &["OLD".to_owned()], true, || {
+            calls += 1;
+            std::future::ready(Ok(Ok(old)))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(initial.contains("OLD"));
+    let created = HashSet::from(["OLD".to_owned(), "NGG".to_owned(), "NEW".to_owned()]);
+    let detected = ["NGG".to_owned(), "NEW".to_owned()];
+    let refreshed = cache
+        .get_or_fetch("work", &detected, true, || {
+            calls += 1;
+            std::future::ready(Ok(Ok(created)))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(matched_projects(detected.clone(), &refreshed), detected.to_vec());
+    let retained = cache
+        .get_or_fetch("work", &["NGG".to_owned()], false, || {
+            calls += 1;
+            std::future::ready(Ok(Err(TrackerIssueListFailure::Network)))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(retained.contains("NGG"));
+    assert_eq!(calls, 2);
+}
+
+#[tokio::test]
+async fn explicit_issues_refresh_discovers_project_created_after_initial_lookup() {
+    let cache = ProjectListCache::new();
+    let old = HashSet::from(["OLD".to_owned()]);
+    let first = cache
+        .get_or_fetch("work", &["NGG".to_owned()], false, || std::future::ready(Ok(Ok(old))))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!first.contains("NGG"));
+    cache.invalidate_all(["work"]).await;
+    let refreshed = cache
+        .get_or_fetch("work", &["NGG".to_owned()], false, || {
+            std::future::ready(Ok(Ok(HashSet::from(["OLD".to_owned(), "NGG".to_owned()]))))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(refreshed.contains("NGG"));
+}
+
+#[tokio::test]
+async fn failed_detected_project_lookup_reports_connection_without_a_manual_binding() {
+    install_tracker_credentials();
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let connection = TrackerConnection {
+        connection_id: "lookup-failure-test".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    };
+    store::put_tracker_connection(&store, &connection).unwrap();
+    let candidate = RepositoryTrackerBinding {
+        repository_path: root.path().to_str().unwrap().to_owned(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let repo_path = candidate.repository_path.clone();
+    let verified = TrackerService::new(store)
+        .verify_detected_bindings(&repo_path, vec![candidate], false)
+        .await
+        .unwrap();
+    assert_eq!(verified.bindings.len(), 0);
+    assert_eq!(verified.lookup_failures.len(), 1);
+    assert_eq!(verified.lookup_failures[0].connection_id, connection.connection_id);
+    assert_eq!(verified.lookup_failures[0].project_key, "NGG");
+    assert_eq!(verified.lookup_failures[0].reason, TrackerIssueListFailure::SignInRequired);
+}
+
+#[tokio::test]
+async fn locked_tracker_credential_keeps_healthy_tracker_binding() {
+    install_tracker_credentials();
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let repo_path = root.path().to_str().unwrap().to_owned();
+    let locked = TrackerConnection {
+        connection_id: LOCKED_CONNECTION_ID.to_owned(),
+        base_url: LOCKED_BASE_URL.to_owned(),
+        label: "Locked".to_owned(),
+    };
+    let healthy = TrackerConnection {
+        connection_id: HEALTHY_CONNECTION_ID.to_owned(),
+        base_url: HEALTHY_BASE_URL.to_owned(),
+        label: "Healthy".to_owned(),
+    };
+    assert!(TrackerClient::from_keychain(&healthy).unwrap().is_some());
+    store::put_tracker_connection(&store, &locked).unwrap();
+    store::put_tracker_connection(&store, &healthy).unwrap();
+    let healthy_binding = RepositoryTrackerBinding {
+        repository_path: repo_path.clone(),
+        connection_id: healthy.connection_id.clone(),
+        prefixes: vec!["HEALTHY".to_owned()],
+    };
+    store::put_repository_tracker_binding(&store, &healthy_binding).unwrap();
+    let candidates = [locked, healthy].map(|connection| RepositoryTrackerBinding {
+        repository_path: repo_path.clone(),
+        prefixes: vec![if connection.connection_id == LOCKED_CONNECTION_ID {
+            "NGG".to_owned()
+        } else {
+            "HEALTHY".to_owned()
+        }],
+        connection_id: connection.connection_id,
+    });
+    assert_eq!(candidates.len(), 2);
+    let outcome = TrackerService::new(store)
+        .verify_detected_bindings(&repo_path, candidates.to_vec(), false)
+        .await
+        .unwrap();
+    assert_eq!(outcome.bindings, vec![healthy_binding]);
+    assert_eq!(outcome.lookup_failures.len(), 1);
+    assert_eq!(outcome.lookup_failures[0].connection_id, LOCKED_CONNECTION_ID);
+    assert_eq!(outcome.lookup_failures[0].project_key, "NGG");
+    assert_eq!(outcome.lookup_failures[0].reason, TrackerIssueListFailure::ConnectionUnavailable);
 }

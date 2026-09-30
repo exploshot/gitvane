@@ -504,15 +504,9 @@ fn gitlab_expected_inventory(value: &Value) -> Result<ExpectedInventory> {
     if wire::optional_flag(value, "overflow")? == Some(true) {
         return Ok(ExpectedInventory::Truncated);
     }
-    let Some(raw) = wire::optional_text(value, "changes_count")? else {
-        return Ok(ExpectedInventory::Truncated);
-    };
-    match raw.parse::<u64>() {
-        Ok(count) => checked_expected_count(count).map(ExpectedInventory::Exact),
-        Err(_) if raw.ends_with('+') => Ok(ExpectedInventory::Truncated),
-        Err(_) => {
-            Err(Error::Validation { reason: "provider review changes_count is invalid".to_owned() })
-        }
+    match gitlab::parse_changes_count(value)? {
+        Some(count) => checked_expected_count(count).map(ExpectedInventory::Exact),
+        None => Ok(ExpectedInventory::Truncated),
     }
 }
 

@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
 import GcReviewCanvasMinimap from '@/components/molecules/GcReviewCanvasMinimap.vue'
@@ -14,7 +13,7 @@ import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { reviewCanvasRectIntersects, useReviewCanvasViewport } from '@/composables/useReviewCanvasViewport'
 import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout, reviewSelectionFallback } from '@/composables/useReviewConstellationLayout'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
+import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { REVIEW_CONSTELLATION_DESIGN_COPY as designCopy } from '@/constants/reviewConstellation'
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import type {
@@ -29,12 +28,11 @@ import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_REPOSITORY_PHASE_COPY,
+  REVIEW_RECOVERY_COPY,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_ICONS,
   REVIEW_CANVAS_NODE_COPY as nodeCopy,
   REVIEW_CONSTELLATION_COPY as copy,
-  REVIEW_RECOVERY_COPY,
 } from '@/constants/reviewAnalysis'
 import {
   REVIEW_CANVAS_CULL_MARGIN_PX,
@@ -63,6 +61,7 @@ import type {
   DiffFile,
   ProviderReviewComment,
   ReviewRepositoryPhase,
+  ReviewRepositoryProgress,
   ReviewAnalysis,
   ReviewAnalysisManifest,
   ReviewAnchor,
@@ -94,15 +93,16 @@ const props = withDefaults(defineProps<{
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
-  pageLoading?: Readonly<Record<number, boolean>>
   density: ReviewDensity
   densityBusy?: boolean
-  expandedNodes?: readonly ReviewNodeId[]
+  expandedNodeKeysByStackId?: ReadonlyMap<string, ReadonlySet<string>>
   selectedStackId?: string | null
   loading?: boolean
   phase?: ReviewRepositoryPhase | null
+  progress?: ReviewRepositoryProgress | null
   analyzing?: boolean
   error?: string | null
+  recovery?: ReviewAnalysisRecovery | null
   canRecover?: boolean
   recovering?: boolean
   fileDiffs?: Readonly<Record<string, ReviewFileDiffState>>
@@ -113,13 +113,15 @@ const props = withDefaults(defineProps<{
   prAuthor?: string
   localAnalysisMode?: boolean
 }>(), {
-  expandedNodes: () => [],
+  expandedNodeKeysByStackId: () => new Map(),
   selectedStackId: null,
   densityBusy: false,
   loading: false,
   analyzing: false,
   phase: null,
+  progress: null,
   error: null,
+  recovery: null,
   canRecover: false,
   recovering: false,
   fileDiffs: () => ({}),
@@ -132,7 +134,6 @@ const props = withDefaults(defineProps<{
   manifest: null,
   pageErrors: () => ({}),
   pageRecoveries: () => ({}),
-  pageLoading: () => ({}),
 })
 
 const emit = defineEmits<{
@@ -146,6 +147,7 @@ const emit = defineEmits<{
   selectStack: [stack: ReviewStack | null]
   analyze: []
   recover: []
+  linkRepository: []
   requestOrdinal: [ordinal: number]
 }>()
 
@@ -161,7 +163,7 @@ const canvasRef = ref<HTMLElement | null>(null)
 const hoveredNodeId = ref<string | null>(null)
 const pendingStackFocus = ref(false)
 
-const view = useReviewDensity(() => props.analysis, () => props.density, () => props.expandedNodes)
+const view = useReviewDensity(() => props.analysis, () => props.density, () => props.expandedNodeKeysByStackId)
 const nodeSizes = computed<ReadonlyMap<string, ReviewCanvasNodeSize>>(() => {
   const sizes = new Map<string, ReviewCanvasNodeSize>()
   for (const file of props.analysis?.files ?? []) {
@@ -202,9 +204,6 @@ const stepTotal = computed(() => steps.value.length)
 const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepIndex.value + 1, stepTotal.value)))
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
 const busy = computed(() => props.loading || props.analyzing)
-const busyLabel = computed(() => props.phase === null
-  ? (props.analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading)
-  : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
 const currentStepId = computed(() => selectedId.value)
 const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])
 const stackNumber = computed(() => {
@@ -223,16 +222,22 @@ const simplified = computed(() => viewport.zoom.value < REVIEW_CANVAS_SIMPLIFY_Z
 const detailedEdges = computed(() => viewport.zoom.value >= REVIEW_CANVAS_EDGE_DETAIL_ZOOM)
 
 const actionLabel = computed(() => {
+  if (props.recovery === 'linkLocalRepository') return REVIEW_ANALYSIS_COPY.linkLocalRepository
   if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
-  if (props.error !== null) return REVIEW_ANALYSIS_COPY.retry
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
-const emptyLine = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
-const emptyDetail = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
+const emptyLine = computed(() => props.analysis === null
+  ? (props.error === null || props.recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.noPlanTitle : REVIEW_ANALYSIS_COPY.unavailableTitle)
+  : copy.noSteps)
+const emptyDetail = computed(() => props.recovery === 'linkLocalRepository' ? props.error ?? undefined
+  : props.analysis === null
+  ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanBody : REVIEW_ANALYSIS_COPY.unavailableBody)
+  : undefined)
 
 function primaryAction(): void {
-  if (props.canRecover) emit('recover')
+  if (props.recovery === 'linkLocalRepository') emit('linkRepository')
+  else if (props.canRecover) emit('recover')
   else emit('analyze')
 }
 
@@ -823,7 +828,6 @@ defineExpose({
         :manifest="manifest"
         :page-errors="pageErrors"
         :page-recoveries="pageRecoveries"
-        :page-loading="pageLoading"
         :selected-stack-id="selectedStackId ?? (currentStepId === null ? null : stackForStep(currentStepId)?.id ?? null)"
         :selected-file-id="selectedFileId"
         :folded-section-ids="foldedSectionIds"
@@ -836,43 +840,14 @@ defineExpose({
       ref="canvasRef"
       class="review-canvas"
     >
-      <p v-if="manifest && manifest.stackIds.length > stacks.length && selectedStackId === null" role="status" class="review-constellation-page-status">
-        {{ copy.partialStacks(stacks.length, manifest.stackIds.length) }}
-      </p>
-      <div
-        v-if="error"
-        class="review-constellation-error"
-        role="alert"
-      >
-        <p class="review-constellation-error-message">
-          {{ error }}
-        </p>
-        <GcButton
-          variant="primary"
-          :disabled="actionDisabled"
-          @click="primaryAction"
-        >
-          {{ actionLabel }}
-        </GcButton>
-      </div>
-      <div
-        v-if="busy"
-        class="review-constellation-busy"
-        role="status"
-      >
-        <p>
-          {{ busyLabel }}
-        </p>
-        <GcSkeleton :lines="4" />
-      </div>
-      <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
-        class="review-constellation-empty" role="status">
-        <p>{{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] ?? copy.pageLoading }}</p>
+      <div v-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
+        class="review-constellation-empty">
+        <p v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">{{ copy.pageUnavailable }}</p>
         <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
         <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
       </div>
       <div
-        v-else-if="layout.nodes.length === 0"
+        v-else-if="layout.nodes.length === 0 && !busy"
         class="review-constellation-empty"
       >
         <GcEmptyState
@@ -881,7 +856,7 @@ defineExpose({
           :detail="emptyDetail"
         />
         <GcButton
-          v-if="!error"
+          v-if="error === null || recovery === 'linkLocalRepository' || canRecover"
           variant="ghost"
           :disabled="actionDisabled"
           @click="primaryAction"
@@ -1020,13 +995,7 @@ defineExpose({
                     class="review-canvas-node-diff"
                     data-review-canvas-diff
                   >
-                    <p
-                      v-if="props.fileDiffs[placed.card.fileId]?.error"
-                      role="alert"
-                      class="review-canvas-node-diff-error"
-                    >
-                      {{ props.fileDiffs[placed.card.fileId]?.error }}
-                    </p>
+                    <p v-if="props.fileDiffs[placed.card.fileId]?.error" role="status">{{ nodeCopy.diffUnavailable }}</p>
                     <p
                       v-else-if="diffFor(placed.card.fileId) === null"
                       role="status"
@@ -1057,9 +1026,6 @@ defineExpose({
                     </div>
                     <p v-else-if="diffFor(placed.card.fileId) !== null">
                       {{ nodeCopy.diffEmpty }}
-                    </p>
-                    <p v-else>
-                      {{ nodeCopy.diffUnavailable }}
                     </p>
                   </div>
                 </template>
@@ -1194,7 +1160,6 @@ defineExpose({
   background-size: var(--gc-review-canvas-grid-size) var(--gc-review-canvas-grid-size);
   touch-action: none;
 }
-.review-constellation-page-status { position: absolute; top: var(--gc-size-8); left: var(--gc-size-8); padding: var(--gc-size-6) var(--gc-size-8); background: var(--gc-panel); color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .review-canvas-pan {
   position: absolute;
   inset: 0 auto auto 0;
@@ -1241,21 +1206,6 @@ defineExpose({
   pointer-events: auto;
   background: var(--gc-panel);
 }
-.review-constellation-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gc-size-12);
-  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
-  border-left: var(--gc-size-2) solid var(--gc-red);
-  background: var(--gc-elev);
-  padding: var(--gc-size-10) var(--gc-size-12);
-  color: var(--gc-red);
-  font-size: var(--gc-size-11);
-  line-height: var(--gc-line-body);
-}
-.review-constellation-error-message { flex: 1; min-width: 0; }
-.review-constellation-busy { padding: var(--gc-size-24); }
 .review-constellation-empty {
   display: flex;
   height: 100%;
@@ -1347,7 +1297,6 @@ defineExpose({
   font-size: var(--gc-size-11);
   user-select: text;
 }
-.review-canvas-node-diff-error { color: var(--gc-red); padding: var(--gc-size-8); }
 .review-canvas-tile {
   display: flex;
   align-items: center;

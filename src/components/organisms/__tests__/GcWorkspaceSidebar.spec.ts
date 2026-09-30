@@ -816,9 +816,9 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(remoteRow().attributes('aria-label')).toBe(remote.fullName)
   })
 
-  it('groups remote refs under the longest configured remote name and enables its fetch', async () => {
+  it('groups remote refs under the typed remote name and enables its fetch', async () => {
     const { store, wrapper } = mountSidebar(true)
-    const fork = makeBranch('upstream/fork/main', FEATURE_SHA, 'remoteBranch')
+    const fork = { ...makeBranch('upstream/fork/main', FEATURE_SHA, 'remoteBranch'), remoteName: 'upstream/fork' }
     store.branches.push(fork)
     store.remoteEntries = [{ name: 'origin', sanitizedUrl: 'https://example.test/origin.git' }, { name: 'upstream/fork', sanitizedUrl: 'https://example.test/fork.git' }]
     await flushPromises()

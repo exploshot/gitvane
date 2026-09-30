@@ -1,12 +1,15 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { nextTick, reactive } from 'vue'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
+  REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
 } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
@@ -61,8 +64,22 @@ function disconnectedAnalysis(): ReviewAnalysis {
   return { ...analysis(), fileTree: [] }
 }
 
+function expandedNodeKeysByStackId(expandedNodes: readonly ReviewNodeId[], plan = analysis()): Map<string, Set<string>> {
+  const expandedNodeKeysByStackId = new Map<string, Set<string>>()
+  for (const node of expandedNodes) {
+    const stackId = plan.stacks.find(stack => stack.fileIds.includes(node.fileId))?.id
+    if (stackId === undefined) throw new Error(`no stack for ${node.fileId}`)
+    const keys = expandedNodeKeysByStackId.get(stackId) ?? new Set<string>()
+    keys.add(expansionNodeKey(node))
+    expandedNodeKeysByStackId.set(stackId, keys)
+  }
+  return expandedNodeKeysByStackId
+}
+
 function panel(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNodeId[] = [], plan = analysis()) {
-  return mount(GcReviewAnalysisPanel, { props: { analysis: plan, density, expandedNodes } })
+  return mount(GcReviewAnalysisPanel, { props: {
+    analysis: plan, density, expandedNodeKeysByStackId: expandedNodeKeysByStackId(expandedNodes, plan),
+  } })
 }
 
 function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity) {
@@ -92,8 +109,10 @@ describe('GcReviewAnalysisPanel', () => {
       summary: plan.summary, confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
       orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
       stackIds: [plan.stacks[0]!.id, ...Array.from({ length: stackCount - 1 }, (_, index) => `stack-${index + 1}`)],
+      stackSummaries: [],
       fileIds: plan.files.map(file => file.id),
       fileTreeStackIds: [plan.stacks[0]!.id, ...Array.from({ length: stackCount - 1 }, (_, index) => `stack-${index + 1}`)],
+      pendingStackIds: [], complete: true,
     }
     expect(plan.files.length).toBeGreaterThan(3_000)
     expect(manifest.stackIds.length).toBeGreaterThan(256)
@@ -153,7 +172,8 @@ describe('GcReviewAnalysisPanel', () => {
     expect(plan.files).toHaveLength(rowCount)
     expect(first.sectionTree?.sections).toHaveLength(2)
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
-      analysis: plan, density: '10x', expandedNodes: [{ kind: 'file', fileId: first.id }],
+      analysis: plan, density: '10x',
+      expandedNodeKeysByStackId: expandedNodeKeysByStackId([{ kind: 'file', fileId: first.id }], plan),
     } })
     expect(wrapper.find('[data-route-ordinal="0"] .review-analysis-sections').exists()).toBe(false)
     expect(wrapper.get('.review-analysis-expanded-file').findAll('.review-analysis-section')).toHaveLength(2)
@@ -166,6 +186,42 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.get('[data-route-ordinal="110"]').attributes('style')).toContain(`height: ${rowHeight}px`)
   })
 
+  it('keeps another expanded file in the large-route detail when the active file collapses', async () => {
+    const fileCount = REVIEW_ROUTE_FILE_WINDOW_THRESHOLD + 1
+    const plan = analysis()
+    plan.files = Array.from({ length: fileCount }, (_, index) => reviewFile({
+      id: `file-${index}`, path: `src/file-${index}.ts`, previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null,
+    }))
+    plan.stacks = [reviewStack({ id: 'request-path', title: 'Request path', explanation: '', fileIds: plan.files.map(file => file.id) })]
+    plan.fileTree = [{ stackId: 'request-path', tree: { branches: [] } }]
+    const first = plan.files[0]
+    const last = plan.files[fileCount - 1]
+    if (first === undefined || last === undefined) throw new Error('large-route fixture is missing files')
+    const keys = reactive(expandedNodeKeysByStackId([
+      { kind: 'file', fileId: first.id }, { kind: 'file', fileId: last.id },
+    ], plan))
+    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: plan, density: '10x', expandedNodeKeysByStackId: keys } })
+    const detail = () => wrapper.get('.review-analysis-expanded-file-header').text()
+    expect(plan.files.length).toBeGreaterThan(REVIEW_ROUTE_FILE_WINDOW_THRESHOLD)
+    expect(keys.get('request-path')?.size).toBe(2)
+    expect(detail()).toContain(first.path)
+
+    keys.get('request-path')?.delete(expansionNodeKey({ kind: 'file', fileId: first.id }))
+    await nextTick()
+    expect(detail()).toContain(last.path)
+
+    keys.get('request-path')?.add(expansionNodeKey({ kind: 'file', fileId: first.id }))
+    await nextTick()
+    expect(keys.get('request-path')?.size).toBe(2)
+    await wrapper.get('.review-analysis-expanded-file-header button').trigger('click')
+    expect(wrapper.emitted('setNodeExpanded')?.at(-1)?.[0]).toEqual({
+      scope: plan.scope, nodeId: { kind: 'file', fileId: last.id }, expanded: false,
+    })
+    expect(detail()).toContain(first.path)
+  })
+
   it('offers re-analysis for an invalid stored page and retry for a transient failure', async () => {
     const plan = analysis()
     const manifest: ReviewAnalysisManifest = {
@@ -173,7 +229,9 @@ describe('GcReviewAnalysisPanel', () => {
       summary: plan.summary, confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
       orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
       stackIds: ['request-path', 'missing-stack'], fileIds: plan.files.map(file => file.id),
+      stackSummaries: [],
       fileTreeStackIds: ['request-path', 'missing-stack'],
+      pendingStackIds: [], complete: true,
     }
     expect(manifest.stackIds).toHaveLength(2)
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
@@ -181,7 +239,7 @@ describe('GcReviewAnalysisPanel', () => {
       pageErrors: { 1: 'The saved page is missing.' }, pageRecoveries: { 1: 'reanalyze' },
     } })
     const status = wrapper.get('.review-analysis-files [role="status"]')
-    expect(status.text()).toContain('The saved page is missing.')
+    expect(status.text()).not.toContain('The saved page is missing.')
     expect(status.text()).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
     expect(status.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
     await status.get('button').trigger('click')
@@ -256,7 +314,10 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.emitted('setNodeExpanded')).toEqual(foldable.map((file) => [
       { scope: analysis().scope, nodeId: { kind: 'file', fileId: file.id }, expanded: true },
     ]))
-    await wrapper.setProps({ expandedNodes: foldable.map((file) => ({ kind: 'file' as const, fileId: file.id })) })
+    await wrapper.setProps({ expandedNodeKeysByStackId: expandedNodeKeysByStackId(
+      foldable.map((file) => ({ kind: 'file' as const, fileId: file.id })),
+      plan,
+    ) })
     expect(wrapper.find('[data-review-analysis-file="assets/logo.png"]').exists()).toBe(true)
     expect(wrapper.find('[data-review-fold]').exists()).toBe(false)
   })
@@ -295,8 +356,11 @@ describe('GcReviewAnalysisPanel', () => {
     const empty = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x' } })
     expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.noPlanTitle)
     expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.analyze)
-    const unavailable = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.', recovery: 'syncAndRetry' } })
-    expect(unavailable.get('[role="alert"]').text()).toBe('The saved analysis is stale.')
+    const unavailable = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: "store operation 'review_analysis_save' has no column", recovery: 'syncAndRetry' } })
+    expect(unavailable.find('.review-analysis-error').exists()).toBe(false)
+    expect(unavailable.find('[role="alert"]').exists()).toBe(false)
+    expect(unavailable.text()).not.toContain('review_analysis_save')
+    expect(unavailable.text()).toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
     const retry = unavailable.findAll('button').find((button) => button.text() === REVIEW_ANALYSIS_COPY.retry)
     expect(retry).toBeDefined()
     await retry?.trigger('click')
@@ -308,7 +372,9 @@ describe('GcReviewAnalysisPanel', () => {
       analysis: null, density: '1x', error: 'Link a local repository.', recovery: 'linkLocalRepository',
     } })
     expect(linked.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
-    await linked.get('.review-analysis-actions button').trigger('click')
+    expect(linked.find('[role="alert"]').exists()).toBe(false)
+    expect(linked.get('.review-analysis-panel').text()).toContain('Link a local repository.')
+    await linked.get('.review-analysis-empty button').trigger('click')
     expect(linked.emitted('linkRepository')).toHaveLength(1)
     expect(linked.emitted('analyze')).toBeUndefined()
     const refused = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: 'Invalid review data.' } })
@@ -320,10 +386,20 @@ describe('GcReviewAnalysisPanel', () => {
     expect(labels).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
   })
 
-  it('shows progress while a plan is being prepared', () => {
-    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', analyzing: true } })
-    expect(wrapper.get('[role="status"]').text()).toContain(REVIEW_ANALYSIS_COPY.analyzing)
-    expect(wrapper.find('progress').exists()).toBe(true)
-    expect(wrapper.find('.gc-skeleton').exists()).toBe(true)
+  it('keeps analysis progress in the footer while preserving available stacks', () => {
+    const preparing = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', analyzing: true } })
+    expect(preparing.find('.review-analysis-busy').exists()).toBe(false)
+    expect(preparing.text()).not.toContain(REVIEW_ANALYSIS_COPY.analyzing)
+    const available = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '1x', analyzing: true, phase: 'analyzing',
+      progress: {
+        phase: 'analyzing', stage: 'buildingStacks', filesDone: 1200, filesTotal: 3145,
+        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
+      },
+    } })
+    expect(available.find('.review-analysis-stack-name').exists()).toBe(true)
+    expect(available.find('.review-analysis-busy').exists()).toBe(false)
+    expect(available.text()).not.toContain('1200 / 3145 files')
   })
+
 })

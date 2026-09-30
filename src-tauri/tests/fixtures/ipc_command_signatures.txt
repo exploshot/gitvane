@@ -1,21 +1,26 @@
 async listIssueTrackerConnections() : Promise<Result<TrackerConnection[], IpcError>> {
 async connectIssueTracker(connection: TrackerConnection, accessToken: string) : Promise<Result<TrackerConnectOutcome, IpcError>> {
 async disconnectIssueTracker(connection: TrackerConnection) : Promise<Result<null, IpcError>> {
-async getIssueTrackerBindings(repoPath: string) : Promise<Result<RepositoryTrackerBinding[], IpcError>> {
+async getIssueTrackerBindings(repoPath: string, refresh: boolean) : Promise<Result<RepositoryTrackerBindingsOutcome, IpcError>> {
 async putIssueTrackerBinding(binding: RepositoryTrackerBinding) : Promise<Result<null, IpcError>> {
 async removeIssueTrackerBinding(repoPath: string, connectionId: string) : Promise<Result<null, IpcError>> {
 async getIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {
 async listAssignedIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
+async listOpenIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
 async getIssueTrackerAsset(repoPath: string, connectionId: string, issueId: string, assetId: string) : Promise<Result<number[], IpcError>> {
 async openIssueTrackerIssue(repoPath: string, connectionId: string, issueId: string) : Promise<Result<null, IpcError>> {
 async connectProvider(request: ProviderConnectRequest) : Promise<Result<ProviderAccountView, IpcError>> {
 async listProviderAccounts() : Promise<Result<ProviderAccountListing, IpcError>> {
 async disconnectProvider(connectionId: string) : Promise<Result<null, IpcError>> {
 async mapProviderRepository(connectionId: string, fullPath: string) : Promise<Result<ProviderRepository, IpcError>> {
+async listProviderIssues(repository: ProviderRepository, cursor: string | null) : Promise<Result<ProviderIssuePage, IpcError>> {
+async getProviderIssue(repository: ProviderRepository, number: number) : Promise<Result<ProviderIssue, IpcError>> {
+async openProviderIssueInBrowser(repository: ProviderRepository, number: number) : Promise<Result<null, IpcError>> {
 async getProviderReview(repository: ProviderRepository, number: number) : Promise<Result<ProviderReviewDetail, IpcError>> {
 async loadProviderReviewPage(repository: ProviderRepository, number: number, expectedHead: string, section: ProviderReviewSection, cursor: string) : Promise<Result<ProviderReviewPage, IpcError>> {
 async submitProviderReview(request: ProviderReviewSubmit) : Promise<Result<ProviderReviewReceipt, IpcError>> {
 async syncPullRequests(repository: ProviderRepository) : Promise<Result<PrSyncSummary, IpcError>> {
+async getReviewPrecomputeProgress(review: WorkspaceReview, headOid: string) : Promise<Result<ReviewRepositoryProgress | null, IpcError>> {
 async listCachedPullRequests(repository: ProviderRepository, stateFilter: PrQueryState | null, page: number, limit: number) : Promise<Result<PrPageResponse, IpcError>> {
 async sweepPullRequestInbox() : Promise<Result<PrInboxSyncSummary, IpcError>> {
 async pollPullRequestInbox() : Promise<Result<PrInboxPollOutcome, IpcError>> {
@@ -39,12 +44,13 @@ async reopenUnconfirmedReviewDraft(reviewDraftId: string) : Promise<Result<null,
 async submitReviewDraft(request: SubmitReviewDraftRequest) : Promise<Result<SubmitReviewDraftReceipt, IpcError>> {
 async computeAnchorContextHash(request: AnchorContextHashRequest) : Promise<Result<string, IpcError>> {
 async analyzePullRequest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
+async resolveReviewPullRequestId(review: WorkspaceReview) : Promise<Result<string, IpcError>> {
 async getReviewAnalysisManifest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
 async getReviewAnalysisPage(review: WorkspaceReview, ordinal: number, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisPage, IpcError>> {
 async setReviewDensity(request: SetReviewDensityRequest) : Promise<Result<ReviewDensity, IpcError>> {
 async getReviewDensity(providerAccountId: string) : Promise<Result<ReviewDensity | null, IpcError>> {
-async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeId[], IpcError>> {
-async getReviewNodeExpansions(scope: ReviewAnalysisScope) : Promise<Result<ReviewNodeId[] | null, IpcError>> {
+async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeExpansion, IpcError>> {
+async getReviewNodeExpansions(scope: ReviewAnalysisScope, ordinal: number) : Promise<Result<ReviewNodeId[] | null, IpcError>> {
 async rankPullRequestInbox() : Promise<Result<InboxRanking, IpcError>> {
 async getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId) : Promise<Result<DiffFile | null, IpcError>> {
 async setReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
@@ -119,6 +125,7 @@ async popStash(repoPath: string, request: StashPopRequest) : Promise<Result<Stas
 async dropStash(repoPath: string, request: StashDropRequest) : Promise<Result<StashListing, IpcError>> {
 async getWorktreeWipDiff(repoPath: string, targetRef: string) : Promise<Result<DiffFile[], IpcError>> {
 async listDiffFiles(repoPath: string, target: DiffTarget) : Promise<Result<DiffFileSummary[], IpcError>> {
+async resolveMergeBase(repoPath: string, baseSha: string, headSha: string) : Promise<Result<string, IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string) : Promise<Result<DiffFile, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {
 async getDiffContext(repoPath: string, request: DiffContextRequest) : Promise<Result<DiffLine[], IpcError>> {
@@ -165,9 +172,11 @@ async getStoreIdentity() : Promise<Result<StoreIdentity, IpcError>> {
 async getApplicationIdentity() : Promise<Result<ApplicationIdentity, IpcError>> {
 async openRepository() : Promise<Result<RepositoryEndpoint | null, IpcError>> {
 async canonicalizeRepositoryPath(path: string) : Promise<Result<string, IpcError>> {
+async probeRepositoryPath(path: string) : Promise<Result<boolean, IpcError>> {
 async listRepositoryGrants() : Promise<Result<RepositoryGrantList, IpcError>> {
 async revokeRepositoryGrant(identity: string) : Promise<Result<boolean, IpcError>> {
 async resolveRepositoryProviderLink(repoPath: string) : Promise<Result<ForwardRepositoryLinkOutcome, IpcError>> {
+async linkReviewTabRepository(repoPath: string, connectionId: string, remoteId: string) : Promise<Result<null, IpcError>> {
 async resolveLocalRepositoryForProviderRemote(remoteUrl: string) : Promise<Result<ReverseRepositoryLinkResolution, IpcError>> {
 async resolveLocalRepositoryId(localRepositoryId: string) : Promise<Result<string, IpcError>> {
 async resolveRemoteBranchReview(request: ResolveRemoteBranchReviewRequest) : Promise<Result<ResolveRemoteBranchReviewResolution, IpcError>> {

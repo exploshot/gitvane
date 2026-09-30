@@ -10,7 +10,11 @@ use shared_errors::Error;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
+use shared_types::{ReviewRepositoryProgress, WorkspaceReview};
 use tauri::{AppHandle, Emitter, State};
+use workspace_runtime::review_precompute::{
+    complete_pr_sync_with_precompute, reconcile_review_precomputes, ReviewPrecomputeQueue,
+};
 
 use crate::error::IpcError;
 use crate::provider_commands::{
@@ -72,11 +76,48 @@ pub async fn sync_pull_requests(
     provider: State<'_, Arc<ProviderService>>,
     store: State<'_, Arc<store::SqlStore>>,
     app: AppHandle,
+    credentials: State<'_, Arc<dyn crate::ipc::dispatch::RepositoryCredentials>>,
+    service: State<'_, Arc<crate::review_repository::ReviewRepositoryService>>,
+    queue: State<'_, Arc<ReviewPrecomputeQueue>>,
     repository: ProviderRepository,
 ) -> Result<PrSyncSummary, IpcError> {
-    let summary = sync_pull_requests_with_clock(&provider, &store, repository, &SystemClock)
-        .await
-        .map_err(IpcError::from)?;
+    let summary = queue
+        .with_sync_admission(async {
+            let summary =
+                sync_pull_requests_with_clock(&provider, &store, repository.clone(), &SystemClock)
+                    .await
+                    .map_err(IpcError::from)?;
+            let scheduling = async {
+                let connection = provider.connection(&repository.connection_id).await?;
+                let scope = resolve_sync_scope(
+                    &store,
+                    &connection.adapter,
+                    &connection.account,
+                    &repository,
+                )
+                .await?;
+                reconcile_review_precomputes(
+                    &store,
+                    &queue,
+                    &scope,
+                    &repository,
+                    |review, progress_sink, cancellation| {
+                        crate::review_analysis_commands::review_precompute_work(
+                            review,
+                            progress_sink,
+                            cancellation,
+                            Arc::clone(&store),
+                            Arc::clone(&provider),
+                            Arc::clone(&credentials),
+                            Arc::clone(&service),
+                        )
+                    },
+                )
+                .await
+            };
+            Ok(complete_pr_sync_with_precompute(summary, scheduling).await)
+        })
+        .await?;
     if let PrSyncSummary::Synced { provider_account_id, .. } = &summary {
         let outcome = PrFactRefreshOutcome::from_sync_summary(&summary);
         app.emit(
@@ -90,6 +131,43 @@ pub async fn sync_pull_requests(
         })?;
     }
     Ok(summary)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_review_precompute_progress(
+    review: WorkspaceReview,
+    head_oid: String,
+    provider: State<'_, Arc<ProviderService>>,
+    store: State<'_, Arc<store::SqlStore>>,
+    queue: State<'_, Arc<ReviewPrecomputeQueue>>,
+) -> Result<Option<ReviewRepositoryProgress>, IpcError> {
+    let number = i32::try_from(review.number).map_err(|_| {
+        IpcError::from(Error::Validation {
+            reason: "review precompute pull request number is invalid".to_owned(),
+        })
+    })?;
+    let (_, account_id) = provider
+        .registered_connected_account_identity(&review.connection_id)
+        .await
+        .map_err(IpcError::from)?;
+    let repository = store
+        .find_provider_repository_by_remote_id(account_id, review.remote_id)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found("Review target is not present in the local cache"))?;
+    if !repository.full_path.eq_ignore_ascii_case(&review.full_path) {
+        return Err(IpcError::from(Error::Validation {
+            reason: "Review repository path does not match the cached provider repository"
+                .to_owned(),
+        }));
+    }
+    let row = store
+        .find_pull_request_by_provider_repository_and_number(repository.id, number)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found("Review target is not present in the local cache"))?;
+    queue.progress(row.id.as_str(), &head_oid).map_err(IpcError::from)
 }
 
 #[tauri::command]

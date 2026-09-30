@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue'
 
-import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcReviewModeTabs from '@/components/molecules/GcReviewModeTabs.vue'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
@@ -10,6 +12,7 @@ import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
+import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
 import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -23,6 +26,8 @@ const props = withDefaults(defineProps<{
   canAnalyze?: boolean
   analyzing?: boolean
   draftNotice?: string | null
+  draftWarning?: boolean
+  draftCanLink?: boolean
   recovering?: boolean
   canRecover?: boolean
 }>(), {
@@ -35,10 +40,12 @@ const props = withDefaults(defineProps<{
   canAnalyze: false,
   analyzing: false,
   draftNotice: null,
+  draftWarning: false,
+  draftCanLink: false,
   recovering: false,
   canRecover: false,
 })
-const emit = defineEmits<{ back: []; refresh: []; analyze: []; recover: []; 'update:mode': [mode: ReviewMode] }>()
+const emit = defineEmits<{ refresh: []; analyze: []; recover: []; linkRepository: []; 'update:mode': [mode: ReviewMode] }>()
 
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
 const title = computed(() => props.localRecord?.title ?? props.detail?.request.title ?? '')
@@ -56,32 +63,36 @@ const selectedIssueRepository = computed({
     <div class="review-identity">
       <h2 class="review-title">
         <span class="review-number">{{ identity }}</span>
-        <span class="review-title-text">{{ title }}</span>
+        <span class="review-title-text"><GcIssueText :text="title" /></span>
       </h2>
       <div class="review-header-actions">
         <GcReviewModeTabs v-if="detail" :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
-        <GcButton :disabled="submitting" @click="emit('back')">{{ copy.back }}</GcButton>
-        <GcButton :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcButton>
-        <GcButton v-if="detail && canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcButton>
-        <GcButton v-if="canRecover" :disabled="recovering" data-review-recover @click="emit('recover')">
-          {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
-        </GcButton>
-        <slot name="actions" />
-        <a v-if="detail" :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
+        <GcMenuButton :label="REVIEW_DIFF_COPY.actions" :disabled="busy || submitting" trigger-class="rounded-gc-4 border border-bd p-gc-6 text-tx3 hover:bg-elev hover:text-tx">
+          <GcIcon name="moreHorizontal" />
+          <template #panel>
+            <button type="button" role="menuitem" class="review-menu-item" :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</button>
+            <button v-if="detail && canAnalyze" type="button" role="menuitem" class="review-menu-item" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</button>
+            <button v-if="canRecover" type="button" role="menuitem" class="review-menu-item" :disabled="recovering" data-review-recover @click="emit('recover')">
+              {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
+            </button>
+            <a v-if="detail" role="menuitem" class="review-menu-item" :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
+            <slot name="actions" />
+          </template>
+        </GcMenuButton>
       </div>
     </div>
     <p v-if="detail" class="review-meta">
-      {{ detail.request.author }} · {{ detail.request.sourceBranch }} → {{ detail.request.targetBranch }}
+      {{ detail.request.author }} · <GcIssueText :text="detail.request.sourceBranch" /> → {{ detail.request.targetBranch }}
       <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
     </p>
     <p v-else-if="localRecord" class="review-meta">
       {{ localComparison }} · <span class="review-state-badge">{{ LOCAL_PULL_REQUEST_COPY.state[localRecord.state] }}</span>
     </p>
     <div class="review-supporting-meta">
-      <span v-if="detail">{{ copy.head }} <code>{{ detail.request.headOid }}</code></span>
+      <span v-if="detail" class="review-head-oid">{{ copy.head }} <GcOidToken :oid="detail.request.headOid" /></span>
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <code>{{ shortLocalOid(localRecord.base_oid) }}</code></span>
       <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <code>{{ shortLocalOid(localRecord.head_oid) }}</code></span>
-      <span v-if="draftNotice" role="note">{{ draftNotice }}</span>
+      <span v-if="draftNotice && !draftWarning" role="note">{{ draftNotice }}</span>
       <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
         {{ issueCopy.reviewRepository }}
         <select v-model="selectedIssueRepository">
@@ -89,6 +100,10 @@ const selectedIssueRepository = computed({
           <option v-for="tab in issueRepository.repositoryTabs.value" :key="tab.id" :value="tab.repoPath">{{ tab.label }}</option>
         </select>
       </label>
+    </div>
+    <div v-if="detail && draftWarning && draftNotice" class="review-draft-warning" role="status">
+      <span>{{ draftNotice }}</span>
+      <GcButton v-if="draftCanLink" @click="emit('linkRepository')">{{ REVIEW_ANALYSIS_COPY.linkLocalRepository }}</GcButton>
     </div>
     <details v-if="detail?.request.body" class="review-description">
       <summary>{{ copy.description }}</summary>
@@ -126,6 +141,10 @@ const selectedIssueRepository = computed({
 }
 .review-header-actions :deep(.stack-review) { padding: 0; }
 a { color: var(--gc-ac); font-size: var(--gc-size-12); }
+.review-menu-item { display: block; width: 100%; padding: var(--gc-size-6) var(--gc-size-8); border-radius: var(--gc-size-4); color: var(--gc-tx2); text-align: left; white-space: nowrap; }
+.review-menu-item:hover:not(:disabled) { background: var(--gc-elev); color: var(--gc-tx); }
+.review-menu-item:disabled { opacity: var(--gc-opacity-disabled); }
+.review-head-oid { display: inline-flex; align-items: center; gap: var(--gc-size-4); }
 .review-number, .review-meta, .review-supporting-meta { color: var(--gc-tx3); }
 .review-state-badge { color: var(--gc-tx2); font-weight: 600; }
 .review-number { font-family: var(--gc-font-mono); font-variant-numeric: tabular-nums; }
@@ -138,6 +157,7 @@ a { color: var(--gc-ac); font-size: var(--gc-size-12); }
   font-size: var(--gc-size-10_5);
 }
 .review-supporting-meta code { font-family: var(--gc-font-mono); }
+.review-draft-warning { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gc-size-12); margin-top: var(--gc-size-10); padding: var(--gc-size-10) var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-amber); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); font-size: var(--gc-size-12); }
 .review-issue-repository { display: flex; align-items: center; gap: var(--gc-size-4); color: var(--gc-tx3); }
 .review-issue-repository select {
   max-width: var(--gc-size-180);

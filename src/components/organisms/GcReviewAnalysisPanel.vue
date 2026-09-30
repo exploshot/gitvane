@@ -7,16 +7,13 @@ import GcReviewAnalysisFileTree from '@/components/molecules/GcReviewAnalysisFil
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
-import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
-import { useReviewDensity } from '@/composables/useReviewDensity'
+import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_DENSITY_OPTIONS,
-  REVIEW_SKELETON_LINES,
   REVIEW_TREE_INDENT_PX,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_OVERSCAN,
@@ -24,6 +21,7 @@ import {
 } from '@/constants/reviewAnalysis'
 import type {
   ReviewRepositoryPhase,
+  ReviewRepositoryProgress,
   ReviewAnalysis,
   ReviewAnalysisManifest,
   ReviewAnchor,
@@ -43,19 +41,19 @@ const props = withDefaults(defineProps<{
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
-  pageLoading?: Readonly<Record<number, boolean>>
   density: ReviewDensity
   densityBusy?: boolean
-  expandedNodes?: readonly ReviewNodeId[]
+  expandedNodeKeysByStackId?: ReadonlyMap<string, ReadonlySet<string>>
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
   error?: string | null
   recovery?: ReviewAnalysisRecovery | null
   loading?: boolean
   phase?: ReviewRepositoryPhase | null
+  progress?: ReviewRepositoryProgress | null
   analyzing?: boolean
 }>(), {
-  expandedNodes: () => [],
+  expandedNodeKeysByStackId: () => new Map(),
   densityBusy: false,
   selectedStackId: null,
   selectedAnchor: null,
@@ -64,10 +62,10 @@ const props = withDefaults(defineProps<{
   loading: false,
   analyzing: false,
   phase: null,
+  progress: null,
   manifest: null,
   pageErrors: () => ({}),
   pageRecoveries: () => ({}),
-  pageLoading: () => ({}),
 })
 
 const emit = defineEmits<{
@@ -102,19 +100,18 @@ interface RouteFileRow {
 const view = useReviewDensity(
   () => props.analysis,
   () => props.density,
-  () => props.expandedNodes,
+  () => props.expandedNodeKeysByStackId,
 )
+const expandedNodeKeysByStackId = computed(() => props.expandedNodeKeysByStackId)
 
 const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
   ? null
   : `${Math.round(props.analysis.confidence * 100)}%`)
-const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
+const needsRepository = computed(() => props.recovery === 'linkLocalRepository')
+const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null || needsRepository.value ? copy.noPlanTitle : copy.unavailableTitle))
 const busy = computed(() => props.loading || props.analyzing)
-const busyLabel = computed(() => props.phase === null
-  ? (props.analyzing ? copy.analyzing : copy.loading)
-  : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
 const actionLabel = computed(() => {
-  if (props.error !== null) return props.recovery === 'linkLocalRepository' ? copy.linkLocalRepository : copy.retry
+  if (props.error !== null) return copy.retry
   return props.analysis === null ? copy.analyze : copy.reanalyze
 })
 const densityLabel = computed(() => REVIEW_DENSITY_OPTIONS.find((option) => option.value === props.density)?.label ?? props.density)
@@ -209,11 +206,16 @@ const routeRows = computed<readonly RouteFileRow[]>(() => {
 })
 const routeFileCount = computed(() => routeRows.value.length)
 const activeRouteFileId = ref<string | null>(null)
-watch([() => props.expandedNodes, routeRows], ([nodes]) => {
-  const expandedFileIds = new Set(nodes.filter(node => node.kind === 'file').map(node => node.fileId))
-  if (activeRouteFileId.value !== null && expandedFileIds.has(activeRouteFileId.value)
-    && routeRows.value.some(row => row.entry.file.id === activeRouteFileId.value)) return
-  activeRouteFileId.value = routeRows.value.find(row => expandedFileIds.has(row.entry.file.id))?.entry.file.id ?? null
+const expandedRouteRows = computed(() => routeRows.value.filter(row =>
+  props.expandedNodeKeysByStackId.get(row.stack.id)?.has(expansionNodeKey({ kind: 'file', fileId: row.entry.file.id }))))
+function nextExpandedRouteFileId(afterFileId: string | null, excludedFileId: string | null = null): string | null {
+  const afterRow = routeRows.value.find(row => row.entry.file.id === afterFileId)
+  const available = expandedRouteRows.value.filter(row => row.entry.file.id !== excludedFileId)
+  return (available.find(row => afterRow === undefined || row.ordinal > afterRow.ordinal) ?? available[0])?.entry.file.id ?? null
+}
+watch(expandedRouteRows, (rows) => {
+  if (activeRouteFileId.value !== null && rows.some(row => row.entry.file.id === activeRouteFileId.value)) return
+  activeRouteFileId.value = nextExpandedRouteFileId(activeRouteFileId.value)
 }, { immediate: true })
 const activeRouteFile = computed(() => routeRows.value.find(row => row.entry.file.id === activeRouteFileId.value) ?? null)
 const routeWindowStart = computed(() => routeFileCount.value <= REVIEW_ROUTE_FILE_WINDOW_THRESHOLD ? 0
@@ -248,7 +250,12 @@ function unfold(group: ReviewFoldGroup): void {
 }
 
 function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
-  if (request.nodeId.kind === 'file') activeRouteFileId.value = request.expanded ? request.nodeId.fileId : null
+  if (request.nodeId.kind === 'file') {
+    if (request.expanded) activeRouteFileId.value = request.nodeId.fileId
+    else if (activeRouteFileId.value === request.nodeId.fileId) {
+      activeRouteFileId.value = nextExpandedRouteFileId(request.nodeId.fileId, request.nodeId.fileId)
+    }
+  }
   emit('setNodeExpanded', request)
 }
 
@@ -273,26 +280,22 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </header>
     <div class="review-analysis-actions">
       <GcButton
-        v-if="error === null || recovery !== null"
+        v-if="!needsRepository && (error === null || recovery !== null)"
         :variant="error === null ? 'ghost' : 'primary'"
         :disabled="busy"
-        @click="recovery === 'linkLocalRepository' ? emit('linkRepository') : emit('analyze')"
+        @click="emit('analyze')"
       >{{ actionLabel }}</GcButton>
       <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null ? '' : announcement }}</p>
     </div>
-    <p v-if="error" class="review-analysis-error" role="alert">{{ error }}</p>
-    <div v-if="busy" class="review-analysis-busy" role="status" :aria-label="busyLabel">
-      <p class="review-analysis-busy-line">{{ busyLabel }}</p>
-      <progress class="review-analysis-progress" />
-      <GcSkeleton :lines="REVIEW_SKELETON_LINES.panel" />
+    <div v-if="analysis === null && !busy" class="review-analysis-empty">
+      <GcEmptyState
+        :icon="REVIEW_ANALYSIS_ICONS.noPlan"
+        :line="needsRepository || error === null ? copy.noPlanTitle : copy.unavailableTitle"
+        :detail="needsRepository ? error ?? undefined : error === null ? copy.noPlanBody : copy.unavailableBody"
+      />
+      <GcButton v-if="needsRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
     </div>
-    <GcEmptyState
-      v-else-if="analysis === null && error === null"
-      :icon="REVIEW_ANALYSIS_ICONS.noPlan"
-      :line="copy.noPlanTitle"
-      :detail="copy.noPlanBody"
-    />
-    <template v-if="!busy && analysis !== null">
+    <template v-if="analysis !== null">
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>
@@ -313,7 +316,6 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           :manifest="manifest"
           :page-errors="pageErrors"
           :page-recoveries="pageRecoveries"
-          :page-loading="pageLoading"
           :selected-stack-id="selectedStackId"
           @select="emit('selectStack', $event)"
           @request-ordinal="emit('requestOrdinal', $event)"
@@ -329,7 +331,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           :scope="analysis.scope"
           :sections="sectionsOf(activeRouteFile.entry.file)"
           :fold-groups="fileFoldGroups.get(activeRouteFile.entry.file.id) ?? []"
-          :expanded-nodes="expandedNodes"
+          :expanded-node-keys="expandedNodeKeysByStackId.get(activeRouteFile.stack.id)"
           :selected-anchor="selectedAnchor"
           sections-only
           @select-anchor="emit('selectAnchor', $event)"
@@ -365,7 +367,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
                 :scope="analysis.scope"
                 :sections="sectionsOf(row.entry.file)"
                 :fold-groups="fileFoldGroups.get(row.entry.file.id) ?? []"
-                :expanded-nodes="expandedNodes"
+                :expanded-node-keys="expandedNodeKeysByStackId.get(row.stack.id)"
                 :selected-anchor="selectedAnchor"
                 :show-sections="false"
                 :style="{ marginLeft: `${row.entry.level * REVIEW_TREE_INDENT_PX}px` }"
@@ -395,7 +397,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
                 :scope="analysis.scope"
                 :sections="sectionsOf(entry.file)"
                 :fold-groups="fileFoldGroups.get(entry.file.id) ?? []"
-                :expanded-nodes="expandedNodes"
+                :expanded-node-keys="expandedNodeKeysByStackId.get(group.stack.id)"
                 :selected-anchor="selectedAnchor"
                 :style="{ marginLeft: `${entry.level * REVIEW_TREE_INDENT_PX}px` }"
                 @select-anchor="emit('selectAnchor', $event)"
@@ -414,8 +416,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           </div>
         </div>
         </template>
-        <p v-if="selectedStackId !== null && selectedStack === null" role="status">
-          {{ pageErrors[selectedPageOrdinal] ?? copy.loading }}
+        <p v-if="selectedStackId !== null && selectedStack === null && pageErrors[selectedPageOrdinal]" role="status">
           <GcButton v-if="selectedPageOrdinal >= 0 && pageRecoveries[selectedPageOrdinal] === 'retry'" @click="emit('requestOrdinal', selectedPageOrdinal)">{{ copy.retry }}</GcButton>
           <GcButton v-else-if="pageRecoveries[selectedPageOrdinal] === 'reanalyze'" @click="emit('analyze')">{{ copy.reanalyze }}</GcButton>
         </p>
@@ -464,28 +465,7 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
   padding: var(--gc-size-8) var(--gc-size-12);
 }
 .review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); text-align: right; }
-.review-analysis-error {
-  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
-  border-left: var(--gc-size-2) solid var(--gc-red);
-  background: var(--gc-elev);
-  padding: var(--gc-size-10) var(--gc-size-12);
-  color: var(--gc-red);
-  font-size: var(--gc-size-11);
-  line-height: var(--gc-line-body);
-}
-.review-analysis-busy { display: grid; gap: var(--gc-size-8); padding: var(--gc-size-12); }
-.review-analysis-busy-line { color: var(--gc-tx2); font-size: var(--gc-size-11); }
-.review-analysis-progress {
-  overflow: hidden;
-  width: 100%;
-  height: var(--gc-size-3);
-  border: 0;
-  border-radius: var(--gc-size-2);
-  background: var(--gc-elev2);
-  appearance: none;
-}
-.review-analysis-progress::-webkit-progress-bar { background: var(--gc-elev2); }
-.review-analysis-progress::-webkit-progress-value { background: var(--gc-ac); }
+.review-analysis-empty { display: grid; justify-items: start; gap: var(--gc-size-8); padding: var(--gc-size-12); }
 .review-analysis-intent { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) var(--gc-size-12); }
 .review-analysis-intent > p:not(.review-analysis-label) {
   margin-top: var(--gc-size-5);

@@ -8,7 +8,7 @@ export interface ToastInput {
   kind: ToastKind
   message: string
   details?: string
-  action?: { label: string; run: () => Promise<void> }
+  action?: { label: string; run: () => Promise<void>; disabled?: () => boolean }
 }
 export interface Toast extends ToastInput { id: number; busy: boolean }
 
@@ -26,7 +26,7 @@ export const useToastStore = defineStore('toasts', {
     remove(key: string): void { this.items = this.items.filter(item => item.key !== key) },
     async act(id: number): Promise<void> {
       const toast = this.items.find(item => item.id === id)
-      if (toast === undefined || toast.busy || toast.action === undefined) return
+      if (toast === undefined || toast.busy || toast.action === undefined || toast.action.disabled?.()) return
       toast.busy = true
       try { await toast.action.run() }
       catch { if (this.items.some(item => item.id === id)) this.show({ key: toast.key, kind: 'error', message: TOAST_COPY.actionFailed, action: toast.action }) }

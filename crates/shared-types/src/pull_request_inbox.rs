@@ -41,6 +41,8 @@ pub struct PrInboxRow {
     pub is_draft: bool,
     pub connection_id: String,
     pub provider_account_id: String,
+    pub provider_kind: crate::provider::ProviderKind,
+    pub provider_host: String,
     pub repository_remote_id: String,
     pub repository_full_path: String,
 }
@@ -102,6 +104,7 @@ pub struct PrInboxPage {
     pub items: Vec<PrInboxRow>,
     pub authored_count: u32,
     pub review_requested_count: u32,
+    pub all_count: u32,
     pub truncated: bool,
     pub accounts: Vec<PrInboxAccountStatus>,
 }

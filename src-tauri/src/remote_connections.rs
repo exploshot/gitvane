@@ -946,6 +946,7 @@ pub(crate) fn ipc_error(error: ConnectError) -> IpcError {
             remote_connect,
             remote_clone: None,
             refusal: None,
+            source: None,
         },
     }
 }
@@ -1076,6 +1077,7 @@ fn ssh_config_ipc_error(error: SshConfigError) -> IpcError {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     }
 }
 
@@ -1089,6 +1091,7 @@ pub async fn list_ssh_config_hosts() -> Result<SshConfigHosts, IpcError> {
             remote_connect: None,
             remote_clone: None,
             refusal: None,
+            source: None,
         },
         SshConfigListingFailure::Config(error) => ssh_config_ipc_error(error),
     })
@@ -1146,6 +1149,7 @@ fn ssh_directory_ipc_error(request: &RemoteDirectoryRequest, error: SshDirectory
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     }
 }
 
@@ -1213,6 +1217,7 @@ fn host_specs_ipc_error(request: &RemoteHostSpecsRequest, error: SshHostSpecsErr
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     }
 }
 
@@ -1239,6 +1244,7 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
                 remote_connect: None,
                 remote_clone: None,
                 refusal: typed.refusal().cloned(),
+                source: None,
             },
             Err(error) => error,
         };
@@ -1266,7 +1272,14 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
         }
         _ => (IpcErrorCode::RemoteProtocol, failure.error.message.as_str().to_owned()),
     };
-    IpcError { code, message, remote_connect: None, remote_clone: None, refusal: None }
+    IpcError {
+        code,
+        message,
+        remote_connect: None,
+        remote_clone: None,
+        refusal: None,
+        source: None,
+    }
 }
 
 fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
@@ -1301,6 +1314,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "account_registry" => Ok(IpcErrorCode::AccountRegistry),
         "remote_daemon_artifact_unavailable" => Ok(IpcErrorCode::RemoteDaemonArtifactUnavailable),
         "repo" => Ok(IpcErrorCode::Repo),
+        "cli_output_closed" => Ok(IpcErrorCode::CliOutputClosed),
         "repository_not_found" => Ok(IpcErrorCode::RepositoryNotFound),
         "git" => Ok(IpcErrorCode::Git),
         "structural_helper_unavailable" => Ok(IpcErrorCode::StructuralHelperUnavailable),
@@ -1342,8 +1356,10 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "workdir_file_replaced" => Ok(IpcErrorCode::WorkdirFileReplaced),
         "graph_cursor_rejected" => Ok(IpcErrorCode::GraphCursor),
         "job_cancelled" => Ok(IpcErrorCode::JobCancelled),
+        "review_analysis_cancelled" => Ok(IpcErrorCode::JobCancelled),
         "job_not_found" => Ok(IpcErrorCode::JobNotFound),
         "scheduler_saturated" => Ok(IpcErrorCode::SchedulerSaturated),
+        "review_precompute_failed" => Ok(IpcErrorCode::ReviewPrecomputeFailed),
         "remote_request_capacity_busy" => Ok(IpcErrorCode::RemoteRequestCapacityBusy),
         "view_state_recovery" => Ok(IpcErrorCode::ViewStateRecovery),
         "working_file_stale" => Ok(IpcErrorCode::WorkingFileStale),
@@ -1363,6 +1379,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "stage_pathspec_unmatched" => Ok(IpcErrorCode::StagePathspecUnmatched),
         "worktree_lock_refused" => Ok(IpcErrorCode::WorktreeLockRefused),
         "worktree_remove_dirty" => Ok(IpcErrorCode::WorktreeRemoveDirty),
+        "worktree_remove_ignored" => Ok(IpcErrorCode::WorktreeRemoveIgnored),
         "worktree_not_a_working_tree" => Ok(IpcErrorCode::WorktreeNotAWorkingTree),
         "worktree_remove_locked" => Ok(IpcErrorCode::WorktreeRemoveLocked),
         "worktree_branch_checked_out" => Ok(IpcErrorCode::Worktree),
@@ -1436,6 +1453,7 @@ pub(crate) fn outcome_unknown_ipc_error() -> IpcError {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     }
 }
 

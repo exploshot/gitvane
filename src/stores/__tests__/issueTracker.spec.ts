@@ -3,20 +3,43 @@ import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
-import type { RepositoryTrackerBinding } from '@/types/generated/bindings'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), disconnectIssueTracker: vi.fn(), putIssueTrackerBinding: vi.fn(), removeIssueTrackerBinding: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
+vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/' }
 const success = <T>(data: T) => ({ status: 'ok' as const, data })
+const bindingResult = (bindings: unknown[]) => success({ bindings, lookupFailures: [] })
 beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()
   ipc.listIssueTrackerConnections.mockResolvedValue(success([connection]))
-  ipc.getIssueTrackerBindings.mockResolvedValue(success([]))
+  ipc.getIssueTrackerBindings.mockResolvedValue(bindingResult([]))
   ipc.putIssueTrackerBinding.mockResolvedValue(success(null))
   ipc.removeIssueTrackerBinding.mockResolvedValue(success(null))
   ipc.disconnectIssueTracker.mockResolvedValue(success(null))
 })
 describe('issue tracker configuration', () => {
+  it('keeps verified issue chips and reports an oversized binding response', async () => {
+    ipc.getIssueTrackerBindings.mockResolvedValue(bindingResult([{ repositoryPath: '/repo', connectionId: 'work', prefixes: [
+      'NGG', ...Array.from({ length: 16 }, (_, index) => `A${index}`),
+    ] }]))
+    const store = useIssueTrackerStore()
+    store.setRepository('/repo')
+    await flushPromises()
+    expect(store.bindingFailure).toBe('tooManyPrefixes')
+    expect(store.bindings[0]?.prefixes).toHaveLength(16)
+    expect(store.bindings[0]?.prefixes).toContain('NGG')
+    expect(store.bindings[0]?.prefixes).not.toContain('A15')
+  })
+  it('keeps valid bindings when another backend binding is malformed', async () => {
+    ipc.getIssueTrackerBindings.mockResolvedValue(bindingResult([
+      { repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] },
+      { repositoryPath: '/repo', connectionId: 'broken', prefixes: null },
+    ]))
+    const store = useIssueTrackerStore()
+    store.setRepository('/repo')
+    await flushPromises()
+    expect(store.bindingFailure).toBe('invalidConfiguration')
+    expect(store.bindings).toEqual([{ repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] }])
+  })
   it('shows the rejected IPC message when loading connections fails', async () => {
     ipc.listIssueTrackerConnections.mockRejectedValue({ code: 'provider', message: 'Tracker credentials are locked' })
     const store = useIssueTrackerStore()
@@ -31,14 +54,14 @@ describe('issue tracker configuration', () => {
     expect(store.error).toBe('Tracker refused to disconnect')
   })
   it('discards an old repository response instead of activating its prefixes', async () => {
-    let finish!: (value: ReturnType<typeof success<RepositoryTrackerBinding[]>>) => void
+    let finish!: (value: ReturnType<typeof bindingResult>) => void
     ipc.getIssueTrackerBindings.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const store = useIssueTrackerStore()
     store.setRepository('/old'); store.setRepository('/new'); await flushPromises()
-    finish(success([{ repositoryPath: '/old', connectionId: 'work', prefixes: ['OLD'] }]))
+    finish(bindingResult([{ repositoryPath: '/old', connectionId: 'work', prefixes: ['OLD'] }]))
     await flushPromises()
     expect(store.repoPath).toBe('/new'); expect(store.bindings).toEqual([])
-    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old'], ['/new']])
+    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old', false], ['/new', false]])
   })
   it('releases the mutation guard on repository switch without letting the old request finish the new mutation', async () => {
     type BindingOutcome = ReturnType<typeof success<null>> | { status: 'error'; error: { code: string; message: string } }
@@ -62,13 +85,13 @@ describe('issue tracker configuration', () => {
     await oldMutation
     expect(store.pending).toBe(true)
     expect(store.error).toBeNull()
-    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old'], ['/new']])
+    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old', false], ['/new', false]])
 
     finishNew(success(null))
     await newMutation
     expect(store.pending).toBe(false)
     expect(store.notice).toBe(ISSUE_TRACKER_COPY.bound)
-    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old'], ['/new'], ['/new']])
+    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old', false], ['/new', false], ['/new', false]])
   })
   it('keeps partial setup recoverable without claiming success or storing tokens', async () => {
     const partial = { kind: 'partial', connection, credentials: 'cleanupUncertain', metadataError: { code: 'store', message: 'Disk full' }, cleanupError: { code: 'provider', message: 'Keychain unavailable' } }

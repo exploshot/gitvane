@@ -2,6 +2,8 @@ import type { IconName } from '@/constants/shell'
 import type {
   IpcReviewRepositoryRefusal,
   ReviewRepositoryPhase,
+  ReviewRepositoryProgress,
+  ReviewAnalysisStage,
   ReviewChangeKind,
   ReviewDensity,
   ReviewFileLineCoverage,
@@ -13,6 +15,10 @@ import type {
 export type ReviewKindGroup = 'code' | 'support' | 'noise'
 
 export const REVIEW_UNKNOWN_COUNT = '—'
+export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
+export const REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS = 180_000
+export const REVIEW_FIRST_PAGE_ORDINAL = 0
+export const REVIEW_SECOND_PAGE_ORDINAL = 1
 
 export function reviewCountLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`
@@ -32,9 +38,21 @@ export const REVIEW_ANALYSIS_COPY = {
   retry: 'Retry analysis',
   linkLocalRepository: 'Link a local repository',
   analyzing: 'Preparing review plan…',
+  progressFiles: (done: number, total: number) => `${done} / ${total} files`,
+  progressStacks: (done: number, total: number) => `${done} / ${total} stacks`,
+  progressPersisted: (done: number) => `${reviewCountLabel(done, 'stack', 'stacks')} saved`,
+  progressPartition: 'Grouping changed files…',
+  progressDetail: 'Building review stacks…',
+  progressPublishing: 'Saving review stacks…',
+  pendingStack: (count: number) => `${reviewCountLabel(count, 'file', 'files')} · preparing`,
   loading: 'Loading review plan…',
   invalidPayload: 'Review data could not be read.',
   loadFailed: 'Review plan could not be loaded.',
+  storageFailed: 'The review plan could not be saved. Retry the analysis.',
+  connectionFailed: 'The review plan could not reach the service. Retry the analysis.',
+  busyFailed: 'The review plan is busy. Retry in a moment.',
+  providerFailed: 'The pull request provider could not prepare the review plan.',
+  progressLost: 'The review request stopped responding. Retry the review plan.',
   stale: 'The pull request changed before the review plan was ready.',
   rankingUnavailable: 'Ranking details are unavailable.',
   exactDiffLabel: 'Exact review diff',
@@ -44,6 +62,7 @@ export const REVIEW_ANALYSIS_COPY = {
   anchorDiffMissing: 'The provider returned no diff for this file.',
   anchorTargetMismatch: 'The returned diff does not match the analyzed revision.',
   unavailableTitle: 'Review plan unavailable',
+  unavailableBody: 'Retry the analysis when you are ready.',
   filesUnavailable: 'Line evidence is unavailable for this file.',
   noTextualChanges: 'This file has no textual changes to inspect.',
   stackRail: 'Review stacks',
@@ -104,11 +123,11 @@ export const REVIEW_CONSTELLATION_COPY = {
   atLastFile: 'This is the last file.',
   atFirstFile: 'This is the first file.',
   noSteps: 'This plan has no reviewable step yet.',
-  pageLoading: 'Loading review stack…',
   pageLoad: 'Load this stack',
+  pageLoading: 'Loading stack…',
   pageRetry: 'Retry this stack',
   pageUnavailable: 'This stack could not be loaded.',
-  partialStacks: (loaded: number, total: number) => `Showing ${loaded} of ${total} stacks. Choose another stack to load it.`,
+  pageTaskDetail: (ordinal: number, total: number, phase: string) => `Stack ${ordinal + 1} of ${total} · ${phase}`,
   movedTo: (title: string, step: number, total: number) => `Moved to ${title}, step ${step} of ${total}`,
   foldPreview: (title: string) => `First: ${title}`,
   relationOverflow: (count: number) => `${reviewCountLabel(count, 'relation edge', 'relation edges')} hidden past the display limit`,
@@ -137,32 +156,6 @@ export const REVIEW_WORKSPACE_GRID = {
   withPlan: 'minmax(var(--gc-review-diff-min-width), 1fr) var(--gc-review-plan-width)',
   withoutPlan: 'minmax(var(--gc-review-diff-min-width), 1fr)',
 } as const
-
-export const REVIEW_SCORE_FRACTION_DIGITS = 1
-export const REVIEW_SCORE_BAR_MAXIMUM_PERCENT = 100
-
-export const REVIEW_SCORE_POPOVER_WIDTH_PX = 238
-export const REVIEW_SCORE_POPOVER_GAP_PX = 4
-export const REVIEW_SCORE_POPOVER_MARGIN_PX = 8
-
-export const REVIEW_SCORE_COPY = {
-  label: 'Rank score',
-  breakdown: 'Why this rank',
-  unranked: 'Unranked',
-  unrankedDetail: 'Rows keep their provider order because the ranking could not be computed.',
-  unavailableValue: '—',
-  signalRow: (signal: string, raw: string, weight: string, contribution: string): string =>
-    `${signal} · ${raw} · ${weight} → ${contribution}`,
-} as const
-
-export function reviewScoreText(value: number): string {
-  return value.toFixed(REVIEW_SCORE_FRACTION_DIGITS)
-}
-
-export function reviewScoreBarPercent(contribution: number, largest: number): number {
-  if (largest <= 0) return 0
-  return Math.min(REVIEW_SCORE_BAR_MAXIMUM_PERCENT, Math.abs(contribution) / largest * REVIEW_SCORE_BAR_MAXIMUM_PERCENT)
-}
 
 export const REVIEW_CAPTURE_REFUSAL_KIND = 'reviewCapture'
 
@@ -208,22 +201,47 @@ export const REVIEW_RECOVERY_COPY = {
   syncing: 'Syncing pull request…',
 } as const
 
-export const REVIEW_INBOX_SIGNAL_COPY = {
-  reviewRequestedFromMe: 'Review requested',
-  mentionedMe: 'Mentioned',
-  ciUrgency: 'Checks',
-  draft: 'Draft',
-  ageDays: 'Age',
-  diffSizeBucket: 'Change size',
-  configuredTeammateAuthor: 'Teammate author',
-} as const
-
 export const REVIEW_DISCLOSURE_ICONS = { expanded: 'chevronDown', collapsed: 'chevronRight' } as const satisfies Record<string, IconName>
 
 export const REVIEW_ANALYSIS_ICONS = { noPlan: 'search', allFolded: 'file', diffPlaceholder: 'file' } as const satisfies Record<string, IconName>
 
-export const REVIEW_SKELETON_LINES = { panel: 5, diff: 12 } as const
 export const REVIEW_PAGE_WINDOW_RADIUS = 1
+export const REVIEW_PAGE_PROGRESS_TOTAL = 1
+export const REVIEW_PRECOMPUTE_POLL_MS = 500
+export const REVIEW_PROGRESS_PHASES: readonly ReviewRepositoryPhase[] = [
+  'resolving', 'preparingRepository', 'analyzing', 'complete',
+]
+export const REVIEW_PROGRESS_MAX = 1
+export const REVIEW_PROGRESS_STAGE_WEIGHTS = {
+  resolving: 0.1,
+  preparingRepository: 0.2,
+  files: 0.3,
+  stacks: 0.2,
+  persistedStacks: 0.15,
+  complete: 0.05,
+} as const
+export const REVIEW_PROGRESS_STAGE_FRACTION: Record<ReviewRepositoryPhase, number> = {
+  resolving: 0,
+  preparingRepository: REVIEW_PROGRESS_STAGE_WEIGHTS.resolving,
+  analyzing: REVIEW_PROGRESS_STAGE_WEIGHTS.resolving + REVIEW_PROGRESS_STAGE_WEIGHTS.preparingRepository,
+  complete: 1,
+}
+
+function reviewProgressPart(done: number | null | undefined, total: number | null | undefined): number {
+  return total !== null && total !== undefined && total > 0 && done !== null && done !== undefined
+    ? Math.min(REVIEW_PROGRESS_MAX, done / total)
+    : 0
+}
+
+export function reviewProgressFraction(progress: ReviewRepositoryProgress | null, phase: ReviewRepositoryPhase | null): number {
+  if (phase === null) return 0
+  const stage = REVIEW_PROGRESS_STAGE_FRACTION[phase]
+  if (phase !== 'analyzing' || progress === null) return stage
+  return stage
+    + REVIEW_PROGRESS_STAGE_WEIGHTS.files * reviewProgressPart(progress.filesDone, progress.filesTotal)
+    + REVIEW_PROGRESS_STAGE_WEIGHTS.stacks * reviewProgressPart(progress.stacksDone, progress.stacksTotal)
+    + REVIEW_PROGRESS_STAGE_WEIGHTS.persistedStacks * reviewProgressPart(progress.stacksPersisted, progress.stacksTotal)
+}
 export const REVIEW_STACK_ROW_HEIGHT_PX = 88
 export const REVIEW_STACK_WINDOW_OVERSCAN = 4
 export const REVIEW_STACK_WINDOW_THRESHOLD = 40
@@ -315,9 +333,8 @@ export function reviewLineCoverageLabel(coverage: ReviewFileLineCoverage): strin
 }
 
 export const REVIEW_CANVAS_NODE_COPY = {
-  diffLoading: 'Loading this diff',
   diffEmpty: 'This section has no diff lines to show.',
-  diffUnavailable: 'Select this node to load its diff.',
+  diffUnavailable: 'Select this node to retry its diff.',
   crossToStack: (title: string) => `Continue into ${title}`,
   anchorPosition: (index: number, total: number) => `Anchor ${index} of ${total}`,
 } as const
@@ -335,6 +352,35 @@ export const REVIEW_REPOSITORY_PHASE_COPY: Record<ReviewRepositoryPhase, string>
   preparingRepository: 'Preparing repository',
   analyzing: REVIEW_ANALYSIS_COPY.analyzing,
   complete: REVIEW_ANALYSIS_COPY.loading,
+}
+
+export const REVIEW_ANALYSIS_STAGE_COPY: Record<ReviewAnalysisStage, string> = {
+  processingFiles: 'Processing changed files…',
+  grouping: REVIEW_ANALYSIS_COPY.progressPartition,
+  buildingStacks: REVIEW_ANALYSIS_COPY.progressDetail,
+  saving: REVIEW_ANALYSIS_COPY.progressPublishing,
+}
+
+export function reviewProgressLabel(
+  phase: ReviewRepositoryPhase | null,
+  progress: ReviewRepositoryProgress | null,
+  analyzing: boolean,
+): string {
+  if (phase === null) return analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading
+  if (phase === 'analyzing' && progress?.stage != null) return REVIEW_ANALYSIS_STAGE_COPY[progress.stage]
+  return REVIEW_REPOSITORY_PHASE_COPY[phase]
+}
+
+export function reviewProgressTaskDetail(
+  phase: ReviewRepositoryPhase | null,
+  progress: ReviewRepositoryProgress | null,
+  analyzing: boolean,
+): string {
+  const parts = [reviewProgressLabel(phase, progress, analyzing)]
+  if (progress?.filesTotal != null) parts.push(REVIEW_ANALYSIS_COPY.progressFiles(progress.filesDone ?? 0, progress.filesTotal))
+  if (progress?.stacksTotal != null) parts.push(REVIEW_ANALYSIS_COPY.progressStacks(progress.stacksDone ?? 0, progress.stacksTotal))
+  if (progress?.stacksPersisted != null) parts.push(REVIEW_ANALYSIS_COPY.progressPersisted(progress.stacksPersisted))
+  return parts.join(' · ')
 }
 
 export const REVIEW_REPOSITORY_REFUSAL_COPY: Record<IpcReviewRepositoryRefusal['kind'], string> = {
@@ -356,7 +402,7 @@ export const REVIEW_REPOSITORY_REFUSAL_COPY: Record<IpcReviewRepositoryRefusal['
   overBudget: 'Repository preparation exceeded its resource budget.',
 }
 
-export const REVIEW_REPOSITORY_RECOVERY_COPY = 'Link a local repository, then retry.'
+export const REVIEW_REPOSITORY_RECOVERY_COPY = 'Link a local repository to continue.'
 
 export const REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY =
   'Close other active reviews and retry so unused sandboxes can be removed, or link a local repository.'

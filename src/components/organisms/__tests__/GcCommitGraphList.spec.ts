@@ -70,6 +70,7 @@ function makeBranch(name: string, targetSha: string): BranchRef {
     name,
     fullName: `refs/heads/${name}`,
     kind: 'localBranch',
+    remoteName: null,
     targetSha,
     isHead: false,
     upstream: null,

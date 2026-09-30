@@ -133,7 +133,7 @@ pub mod review_analysis;
 pub mod review_anchor;
 pub mod review_order;
 pub mod review_repository;
-pub use review_repository::{ReviewRepositoryPhase, ReviewRepositoryProgress};
+pub use review_repository::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRepositoryProgress};
 
 pub use dependency_insights::{
     default_enabled_ecosystems, AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding,
@@ -164,12 +164,12 @@ pub use review_analysis::{
     ReviewAnalysisPageValidator, ReviewAnalysisScope, ReviewBranch, ReviewChangeKind,
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
     ReviewInventoryFile, ReviewInventoryTruncationReason, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, ReviewNodeId, ReviewPriority, ReviewSection, ReviewSectionTree,
-    ReviewStack, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, INBOX_RANKING_POLICY_VERSION, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
-    MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_ANCHOR_SPAN_LINES, MAX_REVIEW_EXPLANATION_BYTES,
-    MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES, MAX_REVIEW_TITLE_BYTES,
-    REVIEW_ANALYSIS_SCHEMA_VERSION,
+    ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId, ReviewPriority, ReviewSection,
+    ReviewSectionTree, ReviewStack, ReviewStackSummary, ReviewStackTree, ReviewTree,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, INBOX_RANKING_POLICY_VERSION,
+    MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_ANCHOR_SPAN_LINES,
+    MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES,
+    MAX_REVIEW_TITLE_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 pub use review_anchor::{
     AnchorConfidence, AnchorOrphanReason, AnchorPathMapping, AnchorResolution, AnchorSnippet,
@@ -325,6 +325,7 @@ pub struct BranchRef {
     pub name: String,
     pub full_name: String,
     pub kind: RefKind,
+    pub remote_name: Option<String>,
     pub target_sha: String,
     pub is_head: bool,
     pub upstream: Option<String>,
@@ -1212,11 +1213,14 @@ pub use feedback::{FeedbackDraft, FeedbackKind, FeedbackReceipt, FeedbackReporte
 mod youtrack;
 pub use youtrack::IssuePreviewDto;
 
+mod issue_source;
 mod issue_tracker;
+pub use issue_source::{ConnectedIssue, IssueSource};
 pub use issue_tracker::{
-    RepositoryTrackerBinding, TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection,
-    TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
-    TrackerIssuePreview, TrackerProject, TrackerUnavailableReason,
+    RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerAsset, TrackerAssignee,
+    TrackerColor, TrackerConnection, TrackerField, TrackerIssueListFailure,
+    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProject,
+    TrackerProjectLookupFailure, TrackerUnavailableReason, MAX_REPOSITORY_ISSUE_PREFIXES,
 };
 
 mod repository_provider_link;

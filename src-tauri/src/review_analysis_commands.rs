@@ -11,7 +11,7 @@ use providers::review_capture::{
     ReviewComparisonBaseSource, ReviewInventoryTruncation, ReviewPatchCoverage,
 };
 use review_analysis::{
-    analyze_pull_request_with_rules_and_phase_durations,
+    analyze_pull_request_with_rules_and_publication,
     rank_pull_request_inbox as rank_cached_pull_request_inbox, reconcile_review_capture,
     InboxRankingContext, InboxRankingInput, InboxRankingWeights, ProviderPatchCoverage,
     ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
@@ -22,14 +22,15 @@ use shared_errors::{
 };
 use shared_types::{
     DiffFile, InboxRanking, JobId, PrInboxBucket, PrInboxRow, ReviewAnalysis,
-    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewDensity, ReviewFile,
-    ReviewFileLineCoverage, ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeId,
-    ReviewOrderRuleTable, ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
+    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnalysisStage,
+    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason,
+    ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleTable,
+    ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
 };
 use tauri::{ipc::Channel, State};
 
-use crate::error::IpcError;
+use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::blocking_ipc;
 use crate::ipc::dispatch::managed_review::{
     checked_review_file_diff, fetch_missing_review_commits, list_remotes, managed_request,
@@ -53,11 +54,16 @@ use workspace_runtime::review_inventory::{
     select_review_inventory, ReviewInventoryFence, ReviewInventorySelection,
     ReviewInventorySnapshot,
 };
+use workspace_runtime::review_precompute::{
+    ReviewPrecomputeCancellation, ReviewPrecomputeProgressSink, ReviewPrecomputeQueue,
+    ReviewPrecomputeStatus,
+};
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
     "Review repository path does not match the cached provider repository";
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
+const REVIEW_NUMBER_MISMATCH: &str = "Fetched pull request number does not match the review";
 const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
     "Review analysis scope does not match the stored pull request";
 const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the current analysis";
@@ -84,6 +90,27 @@ fn log_review_analysis_phase_durations(durations: &ReviewAnalysisPhaseDurations)
         durations.node_ordering.as_millis(),
         durations.validation.as_millis(),
     );
+}
+
+fn send_analysis_progress(
+    channel: &Channel<ReviewRepositoryProgress>,
+    files_done: u32,
+    files_total: u32,
+    stacks_done: Option<u32>,
+    stacks_total: Option<u32>,
+    stacks_persisted: Option<u32>,
+) -> Result<(), IpcError> {
+    channel
+        .send(ReviewRepositoryProgress {
+            phase: ReviewRepositoryPhase::Analyzing,
+            stage: Some(ReviewAnalysisStage::ProcessingFiles),
+            files_done: Some(files_done),
+            files_total: Some(files_total),
+            stacks_done,
+            stacks_total,
+            stacks_persisted,
+        })
+        .map_err(|_| IpcError::from(repository_refused(ReviewRepositoryRejection::Interrupted)))
 }
 
 struct ResolvedReviewTarget {
@@ -146,6 +173,35 @@ async fn resolve_review_target(
     store: &store::SqlStore,
     provider: &ProviderService,
 ) -> Result<ResolvedReviewTarget, IpcError> {
+    let (account, repository, pull_request) =
+        resolve_review_record(review, store, provider).await?;
+    let repository_access = linked_repository(store, &repository.id).await?.map(Arc::new);
+    Ok(ResolvedReviewTarget { account, repository, pull_request, repository_access })
+}
+
+async fn resolve_review_record(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<
+    (store::ProviderAccountRecord, store::ProviderRepositoryRecord, store::PullRequestRecord),
+    IpcError,
+> {
+    let (account, repository, number) =
+        resolve_review_repository_record(review, store, provider).await?;
+    let pull_request = store
+        .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
+    Ok((account, repository, pull_request))
+}
+
+async fn resolve_review_repository_record(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<(store::ProviderAccountRecord, store::ProviderRepositoryRecord, i32), IpcError> {
     let number = i32::try_from(review.number)
         .map_err(|_| IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)))?;
     if number <= 0 {
@@ -171,13 +227,74 @@ async fn resolve_review_target(
     if !repository.full_path.eq_ignore_ascii_case(&review.full_path) {
         return Err(IpcError::from(invalid(REVIEW_REPOSITORY_PATH_MISMATCH)));
     }
-    let pull_request = store
+    Ok((account, repository, number))
+}
+
+pub(crate) async fn resolve_review_pull_request_id_impl(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<String, IpcError> {
+    let (_, repository, number) = resolve_review_repository_record(review, store, provider).await?;
+    if let Some(pull_request) = store
         .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
         .await
         .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
-    let repository_access = linked_repository(store, &repository.id).await?.map(Arc::new);
-    Ok(ResolvedReviewTarget { account, repository, pull_request, repository_access })
+    {
+        return Ok(pull_request.id.as_str().to_string());
+    }
+
+    let connection = provider.connection(&review.connection_id).await.map_err(IpcError::from)?;
+    let repository_identity = identity::RepositoryIdentity::new(
+        connection.adapter.scope().clone(),
+        identity::RemoteRepositoryId::new(&review.remote_id).map_err(IpcError::from)?,
+        identity::RepositoryLocator::parse(&repository.full_path).map_err(IpcError::from)?,
+    );
+    let request = connection
+        .adapter
+        .request(&repository_identity, review.number)
+        .await
+        .map_err(IpcError::from)?;
+    if request.number != review.number {
+        return Err(IpcError::from(invalid(REVIEW_NUMBER_MISMATCH)));
+    }
+    let record = store::PullRequestRecord {
+        id: store::RecordId::generate().map_err(IpcError::from)?,
+        provider_repository_id: repository.id,
+        remote_pull_request_id: request.id,
+        number,
+        title: request.title,
+        state: match request.state {
+            providers::contract::dto::ChangeRequestState::Open => store::PullRequestState::Open,
+            providers::contract::dto::ChangeRequestState::Merged => store::PullRequestState::Merged,
+            providers::contract::dto::ChangeRequestState::Closed => store::PullRequestState::Closed,
+            providers::contract::dto::ChangeRequestState::Locked => store::PullRequestState::Locked,
+        },
+        head_oid: store::CommitOid::parse(&request.head_oid).map_err(IpcError::from)?,
+        fetched_at: current_time().map_err(IpcError::from)?,
+        base_oid: request
+            .base_oid
+            .as_deref()
+            .map(store::CommitOid::parse)
+            .transpose()
+            .map_err(IpcError::from)?,
+        author: Some(request.author),
+        labels: None,
+        review_decision: None,
+        provider_updated_at: Some(request.updated_at.epoch_seconds()),
+    };
+    let id = store.insert_review_pull_request_if_missing(record).await.map_err(IpcError::from)?;
+    Ok(id.as_str().to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_review_pull_request_id(
+    review: WorkspaceReview,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<String, IpcError> {
+    resolve_review_pull_request_id_impl(&review, store.inner(), &provider).await
 }
 
 pub(crate) async fn validate_review_mark_scope(
@@ -635,55 +752,204 @@ fn accepted_capture(outcome: ReviewCaptureOutcome) -> Result<CapturedReview, Err
 
 struct ReviewPublicationContext<'a> {
     review: &'a WorkspaceReview,
-    store: &'a store::SqlStore,
+    store: &'a Arc<store::SqlStore>,
     provider: &'a ProviderService,
     prefer_local: bool,
 }
 
-async fn publish_captured_review(
-    target: &ResolvedReviewTarget,
+struct CapturedReviewPublication<'a> {
+    target: &'a ResolvedReviewTarget,
     baseline: store::ReviewPublicationBaseline,
     connection: Arc<crate::provider_commands::Connection>,
     captured: CapturedReview,
-    table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
-    publication: ReviewPublicationContext<'_>,
-) -> Result<ReviewAnalysis, IpcError> {
-    let (capture, mut comparison) =
+    table: &'a ReviewOrderRuleTable,
+    table_source: &'a ReviewOrderRuleSource,
+    publication: ReviewPublicationContext<'a>,
+    progress: &'a Channel<ReviewRepositoryProgress>,
+    cancellation: Option<&'a ReviewPrecomputeCancellation>,
+}
+
+async fn publish_captured_review(
+    request: CapturedReviewPublication<'_>,
+) -> Result<ReviewAnalysisScope, IpcError> {
+    let CapturedReviewPublication {
+        target,
+        baseline,
+        connection,
+        captured,
+        table,
+        table_source,
+        publication,
+        progress,
+        cancellation,
+    } = request;
+    let (capture, comparison) =
         captured_review(target, &connection, captured, publication.prefer_local)
             .map_err(IpcError::from)?;
     let access = repository_access(target)?;
     let workdir = access.path_string().map_err(IpcError::from)?;
     let table = table.clone();
     let table_source = table_source.clone();
-    let (analysis, inventory, reconciliation_digest) = access
-        .run(move |_| -> shared_errors::Result<_> {
-            let reconciled = reconcile_review_capture(&workdir, capture)?;
-            let (analysis, durations) = analyze_pull_request_with_rules_and_phase_durations(
-                &workdir,
-                &reconciled.inventory,
-                &table,
-                &table_source,
-            )?;
-            log_review_analysis_phase_durations(&durations);
-            Ok((analysis, reconciled.inventory, reconciled.proof.digest))
-        })
-        .await?;
-    comparison.reconciliation_digest = reconciliation_digest;
+    let analysis_progress = progress.clone();
+    let publication_store = Arc::clone(publication.store);
+    let handle = tokio::runtime::Handle::current();
+    let saved_at = current_time().map_err(IpcError::from)?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     revalidate_repository(publication.review, target, publication.store, publication.provider)
         .await?;
+    let worker_cancellation = cancellation.cloned();
+    let (scope, generation) = access
+        .run(move |_| -> shared_errors::Result<_> {
+            if let Some(cancellation) = &worker_cancellation {
+                cancellation.checkpoint()?;
+            }
+            let reconciled = reconcile_review_capture(&workdir, capture)?;
+            let inventory = reconciled.inventory;
+            let mut comparison = comparison;
+            comparison.reconciliation_digest = reconciled.proof.digest;
+            let persisted = std::cell::Cell::new(0_u32);
+            let mut report = |files_done: usize,
+                              files_total: usize,
+                              stacks_done: Option<usize>,
+                              stacks_total: Option<usize>| {
+                if let Some(cancellation) = &worker_cancellation {
+                    cancellation.checkpoint()?;
+                }
+                let files_done = u32::try_from(files_done)
+                    .map_err(|_| invalid("review file count exceeds progress range"))?;
+                let files_total = u32::try_from(files_total)
+                    .map_err(|_| invalid("review file count exceeds progress range"))?;
+                let stacks_done = stacks_done
+                    .map(u32::try_from)
+                    .transpose()
+                    .map_err(|_| invalid("review stack count exceeds progress range"))?;
+                let stacks_total = stacks_total
+                    .map(u32::try_from)
+                    .transpose()
+                    .map_err(|_| invalid("review stack count exceeds progress range"))?;
+                analysis_progress
+                    .send(ReviewRepositoryProgress {
+                        phase: ReviewRepositoryPhase::Analyzing,
+                        stage: Some(if stacks_done.is_some() {
+                            ReviewAnalysisStage::BuildingStacks
+                        } else if files_done == files_total {
+                            ReviewAnalysisStage::Grouping
+                        } else {
+                            ReviewAnalysisStage::ProcessingFiles
+                        }),
+                        files_done: Some(files_done),
+                        files_total: Some(files_total),
+                        stacks_done,
+                        stacks_total,
+                        stacks_persisted: Some(persisted.get()),
+                    })
+                    .map_err(|error| Error::Ipc { detail: error.to_string() })
+            };
+            let mut generation = None;
+            let begin_store = Arc::clone(&publication_store);
+            let begin_handle = handle.clone();
+            let mut begin =
+                |partition: &ReviewAnalysis| {
+                    if let Some(cancellation) = &worker_cancellation {
+                        cancellation.checkpoint()?;
+                    }
+                    let manifest =
+                        begin_handle.block_on(begin_store.begin_review_analysis_publication(
+                            baseline.clone(),
+                            partition.clone(),
+                            inventory.clone(),
+                            comparison.clone(),
+                            saved_at,
+                        ))?;
+                    generation = Some(manifest.generation.clone());
+                    analysis_progress
+                        .send(ReviewRepositoryProgress {
+                            phase: ReviewRepositoryPhase::Analyzing,
+                            stage: Some(ReviewAnalysisStage::BuildingStacks),
+                            files_done: Some(u32::try_from(inventory.files.len()).map_err(
+                                |_| invalid("review file count exceeds progress range"),
+                            )?),
+                            files_total: Some(u32::try_from(inventory.files.len()).map_err(
+                                |_| invalid("review file count exceeds progress range"),
+                            )?),
+                            stacks_done: Some(0),
+                            stacks_total: Some(u32::try_from(manifest.stack_ids.len()).map_err(
+                                |_| invalid("review stack count exceeds progress range"),
+                            )?),
+                            stacks_persisted: Some(0),
+                        })
+                        .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+                    Ok(manifest.generation)
+                };
+            let publish_store = Arc::clone(&publication_store);
+            let publish_handle = handle.clone();
+            let publish_progress = analysis_progress.clone();
+            let mut publish = |page: shared_types::ReviewAnalysisPage| {
+                if let Some(cancellation) = &worker_cancellation {
+                    cancellation.checkpoint()?;
+                }
+                let scope = inventory.scope.clone();
+                let file_count = u32::try_from(inventory.files.len())
+                    .map_err(|_| invalid("review file count exceeds progress range"))?;
+                let published = publish_handle
+                    .block_on(publish_store.publish_review_analysis_stack(scope, page))?;
+                let stack_count = u32::try_from(published.stack_ids.len())
+                    .map_err(|_| invalid("review stack count exceeds progress range"))?;
+                let pending = u32::try_from(published.pending_stack_ids.len())
+                    .map_err(|_| invalid("review pending stack count exceeds progress range"))?;
+                let completed = stack_count
+                    .checked_sub(pending)
+                    .ok_or_else(|| invalid("review pending stack count is invalid"))?;
+                persisted.set(completed);
+                publish_progress
+                    .send(ReviewRepositoryProgress {
+                        phase: ReviewRepositoryPhase::Analyzing,
+                        stage: Some(ReviewAnalysisStage::Saving),
+                        files_done: Some(file_count),
+                        files_total: Some(file_count),
+                        stacks_done: Some(completed),
+                        stacks_total: Some(stack_count),
+                        stacks_persisted: Some(completed),
+                    })
+                    .map_err(|error| Error::Ipc { detail: error.to_string() })
+            };
+            let (analysis, durations) = analyze_pull_request_with_rules_and_publication(
+                &workdir,
+                &inventory,
+                &table,
+                &table_source,
+                &mut report,
+                &mut begin,
+                &mut publish,
+            )?;
+            if let Some(cancellation) = &worker_cancellation {
+                cancellation.checkpoint()?;
+            }
+            log_review_analysis_phase_durations(&durations);
+            let generation = generation
+                .ok_or_else(|| invalid("review analysis publication generation is missing"))?;
+            Ok((analysis.scope, generation))
+        })
+        .await?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
+    revalidate_repository(publication.review, target, publication.store, publication.provider)
+        .await?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     publication
         .store
-        .publish_review_analysis(
-            baseline,
-            analysis.clone(),
-            inventory,
-            comparison,
-            current_time().map_err(IpcError::from)?,
-        )
+        .complete_review_analysis_publication(scope.clone(), generation)
         .await
         .map_err(IpcError::from)?;
-    Ok(analysis)
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
+    Ok(scope)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -875,7 +1141,11 @@ async fn run_review_analysis(
     credentials: &Arc<dyn RepositoryCredentials>,
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
+    cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<ReviewAnalysisScope, IpcError> {
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
     let mut target = resolve_review_target(&review, store, provider).await?;
     let connection =
@@ -895,6 +1165,9 @@ async fn run_review_analysis(
             .capture_review_inventory(&repository, review.number)
             .await
             .map_err(IpcError::from)?;
+        if let Some(cancellation) = cancellation {
+            cancellation.checkpoint().map_err(IpcError::from)?;
+        }
         let captured = accepted_capture(outcome).map_err(IpcError::from)?;
         require_captured_identity(&target, &connection, &captured).map_err(IpcError::from)?;
         let (head, base) = captured_fence_oids(&captured).map_err(IpcError::from)?;
@@ -975,17 +1248,24 @@ async fn run_review_analysis(
             .await?;
     }
     send_review_progress(progress, ReviewRepositoryPhase::Analyzing)?;
+    let expected_file_count = u32::try_from(captured.inventory_provenance.expected_file_count)
+        .map_err(|_| IpcError::from(invalid("review file count exceeds progress range")))?;
+    send_analysis_progress(progress, 0, expected_file_count, None, None, Some(0))?;
     if let Some(scope) =
         store.current_review_analysis_scope(selector(&target)).await.map_err(IpcError::from)?
     {
         if let Some(manifest) =
             store.get_review_analysis_manifest(scope.clone()).await.map_err(IpcError::from)?
         {
-            if manifest.order_rule_digest == table.digest()
+            if manifest.complete
+                && manifest.order_rule_digest == table.digest()
                 && published_scope_matches_capture(&scope, &captured).map_err(IpcError::from)?
             {
                 revalidate_repository(&review, &target, store, provider).await?;
                 repository_access(&target)?.analyzed().await?;
+                if let Some(cancellation) = cancellation {
+                    cancellation.checkpoint().map_err(IpcError::from)?;
+                }
                 send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
                 return Ok(scope);
             }
@@ -993,36 +1273,57 @@ async fn run_review_analysis(
     }
     let baseline =
         store.snapshot_review_publication(selector(&target)).await.map_err(IpcError::from)?;
-    let analysis = publish_captured_review(
-        &target,
+    let scope = publish_captured_review(CapturedReviewPublication {
+        target: &target,
         baseline,
         connection,
         captured,
-        &table,
-        &table_source,
-        ReviewPublicationContext { review: &review, store, provider, prefer_local },
-    )
+        table: &table,
+        table_source: &table_source,
+        publication: ReviewPublicationContext { review: &review, store, provider, prefer_local },
+        progress,
+        cancellation,
+    })
     .await?;
     repository_access(&target)?.analyzed().await?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
-    Ok(analysis.scope)
+    Ok(scope)
 }
 
-pub(crate) async fn analyze_pull_request_manifest_impl(
+pub(crate) async fn review_precompute_work(
     review: WorkspaceReview,
-    store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-    credentials: &Arc<dyn RepositoryCredentials>,
-    service: &ReviewRepositoryService,
-    progress: &Channel<ReviewRepositoryProgress>,
-) -> Result<ReviewAnalysisManifest, IpcError> {
-    let scope =
-        run_review_analysis(review, store, provider, credentials, service, progress).await?;
-    store
-        .get_review_analysis_manifest(scope)
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
+    progress_sink: ReviewPrecomputeProgressSink,
+    cancellation: ReviewPrecomputeCancellation,
+    store: Arc<store::SqlStore>,
+    provider: Arc<ProviderService>,
+    credentials: Arc<dyn RepositoryCredentials>,
+    service: Arc<ReviewRepositoryService>,
+) -> Result<(), Error> {
+    let progress = Channel::new(move |body| {
+        let update: ReviewRepositoryProgress = match body {
+            tauri::ipc::InvokeResponseBody::Json(json) => serde_json::from_str(&json)?,
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => serde_json::from_slice(&bytes)?,
+        };
+        progress_sink
+            .update(update)
+            .map_err(|error| tauri::Error::Io(std::io::Error::other(error.to_string())))
+    });
+    cancellation
+        .race(run_review_analysis(
+            review,
+            &store,
+            &provider,
+            &credentials,
+            &service,
+            &progress,
+            Some(&cancellation),
+        ))
+        .await?
+        .map(|_| ())
+        .map_err(IpcError::into_shared_error)
 }
 
 pub(crate) fn published_scope_matches_capture(
@@ -1043,36 +1344,98 @@ pub async fn analyze_pull_request(
     provider: State<'_, Arc<ProviderService>>,
     credentials: State<'_, Arc<dyn RepositoryCredentials>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
+    queue: State<'_, Arc<ReviewPrecomputeQueue>>,
 ) -> Result<ReviewAnalysisManifest, IpcError> {
-    analyze_pull_request_manifest_impl(
-        review,
-        store.inner(),
-        &provider,
-        &credentials,
-        &service,
-        &progress,
-    )
-    .await
+    let target = resolve_review_target(&review, &store, &provider).await?;
+    let (table, _) = review_order_table_for(&target, &store).await?;
+    let head_oid = target.pull_request.head_oid.as_str().to_owned();
+    let queued_review = review.clone();
+    let work_store = Arc::clone(&store);
+    let work_provider = Arc::clone(&provider);
+    let work_credentials = Arc::clone(&credentials);
+    let work_service = Arc::clone(&service);
+    let status = queue
+        .enqueue_current_with_subscription(
+            &store,
+            target.account.id.as_str().to_owned(),
+            target.pull_request.id.as_str().to_owned(),
+            head_oid.clone(),
+            table.digest(),
+            move |sink, cancellation| {
+                review_precompute_work(
+                    queued_review,
+                    sink,
+                    cancellation,
+                    work_store,
+                    work_provider,
+                    work_credentials,
+                    work_service,
+                )
+            },
+        )
+        .await
+        .map_err(IpcError::from)?;
+    let mut status = status.ok_or_else(|| IpcError::from(Error::ReviewAnalysisCancelled))?;
+    loop {
+        let update = status.borrow_and_update().clone();
+        match update {
+            ReviewPrecomputeStatus::Progress(update) => {
+                progress.send(update).map_err(|_| {
+                    IpcError::from(repository_refused(ReviewRepositoryRejection::Interrupted))
+                })?;
+            }
+            ReviewPrecomputeStatus::Finished(result) => {
+                result.map_err(IpcError::from)?;
+                let manifest = get_review_analysis_manifest_with_progress(
+                    review,
+                    store.inner(),
+                    &provider,
+                    &service,
+                    &progress,
+                    false,
+                )
+                .await?;
+                if manifest.scope.head_oid != head_oid {
+                    return Err(IpcError::from(invalid("review head changed during precompute")));
+                }
+                return Ok(manifest);
+            }
+            ReviewPrecomputeStatus::Cancelled => {
+                return Err(IpcError::from(Error::ReviewAnalysisCancelled));
+            }
+        }
+        status
+            .changed()
+            .await
+            .map_err(|_| IpcError::from(invalid("review precompute status closed")))?;
+    }
 }
 
 async fn load_review_analysis_scope(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
-    service: &ReviewRepositoryService,
+    _service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
+    emit_resolving: bool,
 ) -> Result<(ReviewAnalysisScope, ResolvedReviewTarget), IpcError> {
-    send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
-    let mut target = resolve_review_target(&review, store, provider).await?;
+    if emit_resolving {
+        send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
+    }
+    let target = resolve_review_target(&review, store, provider).await?;
     let scope = store
         .current_review_analysis_scope(selector(&target))
         .await
         .map_err(IpcError::from)?
         .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
-    let connection =
-        provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
-    prepare_repository(&mut target, &connection, scope.clone(), service, Some(progress)).await?;
-    revalidate_repository(&review, &target, store, provider).await?;
+    let current = resolve_review_target(&review, store, provider).await?;
+    require_stable_review_identity(&target, &current).map_err(IpcError::from)?;
+    if target.pull_request.head_oid != current.pull_request.head_oid
+        || target.pull_request.base_oid != current.pull_request.base_oid
+        || scope.head_oid != current.pull_request.head_oid.as_str()
+    {
+        return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
+    }
     require_current_order_rule_digest(&target, &scope, store).await?;
     Ok((scope, target))
 }
@@ -1100,8 +1463,11 @@ async fn load_review_analysis_manifest(
     provider: &ProviderService,
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
+    emit_resolving: bool,
 ) -> Result<ReviewAnalysisManifest, IpcError> {
-    let (scope, _) = load_review_analysis_scope(review, store, provider, service, progress).await?;
+    let (scope, _) =
+        load_review_analysis_scope(review, store, provider, service, progress, emit_resolving)
+            .await?;
     store
         .get_review_analysis_manifest(scope)
         .await
@@ -1109,16 +1475,20 @@ async fn load_review_analysis_manifest(
         .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
 }
 
-pub(crate) async fn get_review_analysis_manifest_impl(
+async fn get_review_analysis_manifest_with_progress(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
+    emit_resolving: bool,
 ) -> Result<ReviewAnalysisManifest, IpcError> {
     let manifest =
-        load_review_analysis_manifest(review, store, provider, service, progress).await?;
-    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+        load_review_analysis_manifest(review, store, provider, service, progress, emit_resolving)
+            .await?;
+    if manifest.complete {
+        send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+    }
     Ok(manifest)
 }
 
@@ -1130,8 +1500,64 @@ pub async fn get_review_analysis_manifest(
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
+    credentials: State<'_, Arc<dyn RepositoryCredentials>>,
+    queue: State<'_, Arc<ReviewPrecomputeQueue>>,
 ) -> Result<ReviewAnalysisManifest, IpcError> {
-    get_review_analysis_manifest_impl(review, store.inner(), &provider, &service, &progress).await
+    let target = resolve_review_target(&review, &store, &provider).await?;
+    let (table, _) = review_order_table_for(&target, &store).await?;
+    let order_rule_digest = table.digest();
+    let running = queue
+        .has_job(
+            target.pull_request.id.as_str(),
+            target.pull_request.head_oid.as_str(),
+            &order_rule_digest,
+        )
+        .map_err(IpcError::from)?;
+    let result = get_review_analysis_manifest_with_progress(
+        review.clone(),
+        store.inner(),
+        &provider,
+        &service,
+        &progress,
+        !running,
+    )
+    .await;
+    if matches!(&result, Err(error) if error.code == IpcErrorCode::NotFound)
+        || matches!(&result, Ok(manifest) if !manifest.complete && !running)
+    {
+        let key = target.pull_request.id.as_str().to_owned();
+        let head_oid = target.pull_request.head_oid.as_str().to_owned();
+        let account_id = target.account.id.as_str().to_owned();
+        let queued = queue
+            .enqueue_current_with_progress(
+                &store,
+                account_id,
+                key.clone(),
+                head_oid.clone(),
+                order_rule_digest,
+                |sink, cancellation| {
+                    review_precompute_work(
+                        review,
+                        sink,
+                        cancellation,
+                        Arc::clone(&store),
+                        Arc::clone(&provider),
+                        Arc::clone(&credentials),
+                        Arc::clone(&service),
+                    )
+                },
+            )
+            .await;
+        if let Err(error) = queued {
+            queue.record_failure(&key, &head_oid, error).map_err(IpcError::from)?;
+            let failure =
+                queue.failure(&key, &head_oid).map_err(IpcError::from)?.ok_or_else(|| {
+                    IpcError::from(invalid("review precompute failure was not retained"))
+                })?;
+            return Err(IpcError::from(failure));
+        }
+    }
+    result
 }
 
 pub(crate) async fn get_review_analysis_page_impl(
@@ -1142,7 +1568,8 @@ pub(crate) async fn get_review_analysis_page_impl(
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysisPage, IpcError> {
-    let (scope, _) = load_review_analysis_scope(review, store, provider, service, progress).await?;
+    let (scope, _) =
+        load_review_analysis_scope(review, store, provider, service, progress, true).await?;
     let page = store
         .get_review_analysis_page(scope, ordinal)
         .await
@@ -1435,15 +1862,12 @@ pub(crate) async fn set_review_node_expanded_impl(
     request: SetReviewNodeExpandedRequest,
     store: &store::SqlStore,
     provider: &ProviderService,
-) -> Result<Vec<ReviewNodeId>, IpcError> {
+) -> Result<ReviewNodeExpansion, IpcError> {
     require_scope_account(provider, &request.scope).await?;
-    let scope = request.scope.clone();
+    let delta =
+        ReviewNodeExpansion { node_id: request.node_id.clone(), expanded: request.expanded };
     store.set_review_node_expanded(request).await.map_err(IpcError::from)?;
-    store
-        .load_review_node_expansions(scope)
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found("Review analysis is missing after expansion storage"))
+    Ok(delta)
 }
 
 #[tauri::command]
@@ -1452,27 +1876,29 @@ pub async fn set_review_node_expanded(
     request: SetReviewNodeExpandedRequest,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
-) -> Result<Vec<ReviewNodeId>, IpcError> {
+) -> Result<ReviewNodeExpansion, IpcError> {
     set_review_node_expanded_impl(request, &store, &provider).await
 }
 
 pub(crate) async fn get_review_node_expansions_impl(
     scope: ReviewAnalysisScope,
+    ordinal: u32,
     store: &store::SqlStore,
     provider: &ProviderService,
 ) -> Result<Option<Vec<ReviewNodeId>>, IpcError> {
     require_scope_account(provider, &scope).await?;
-    store.load_review_node_expansions(scope).await.map_err(IpcError::from)
+    store.load_review_node_expansions(scope, ordinal).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_review_node_expansions(
     scope: ReviewAnalysisScope,
+    ordinal: u32,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
 ) -> Result<Option<Vec<ReviewNodeId>>, IpcError> {
-    get_review_node_expansions_impl(scope, &store, &provider).await
+    get_review_node_expansions_impl(scope, ordinal, &store, &provider).await
 }
 
 fn inbox_identity(row: &PrInboxRow) -> (String, String, String) {
@@ -1502,6 +1928,11 @@ fn inbox_rows(
             is_draft: row.is_draft,
             connection_id: connection_id.clone(),
             provider_account_id: row.provider_account_id.as_str().to_string(),
+            provider_kind: match row.provider_kind {
+                store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
+                store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+            },
+            provider_host: row.provider_host.as_str().to_string(),
             repository_remote_id: row.repository_remote_id,
             repository_full_path: row.repository_full_path,
         };

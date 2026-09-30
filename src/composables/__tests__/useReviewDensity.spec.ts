@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ref } from 'vue'
 
-import { useReviewDensity } from '@/composables/useReviewDensity'
+import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_CHANGE_KIND_GROUPS,
   REVIEW_FOLDED_CHANGE_KINDS,
@@ -67,7 +67,15 @@ function analysis(): ReviewAnalysis {
 
 function view(density: ReviewDensity, expandedNodes: readonly ReviewNodeId[] = []) {
   const plan = ref<ReviewAnalysis | null>(analysis())
-  return useReviewDensity(() => plan.value, () => density, () => expandedNodes)
+  const expandedNodeKeysByStackId = new Map<string, Set<string>>()
+  for (const node of expandedNodes) {
+    const stackId = plan.value?.stacks.find(stack => stack.fileIds.includes(node.fileId))?.id
+    if (stackId === undefined) throw new Error(`no stack for ${node.fileId}`)
+    const keys = expandedNodeKeysByStackId.get(stackId) ?? new Set<string>()
+    keys.add(expansionNodeKey(node))
+    expandedNodeKeysByStackId.set(stackId, keys)
+  }
+  return useReviewDensity(() => plan.value, () => density, () => expandedNodeKeysByStackId)
 }
 
 describe('useReviewDensity', () => {
@@ -136,7 +144,7 @@ describe('useReviewDensity', () => {
   })
 
   it('yields an empty plan when there is no analysis', () => {
-    const empty = useReviewDensity(() => null, () => '1x', () => [])
+    const empty = useReviewDensity(() => null, () => '1x', () => new Map())
     expect(empty.visibleFiles.value).toHaveLength(0)
     expect(empty.foldGroups.value).toHaveLength(0)
     expect(empty.foldedCount.value).toBe(0)
@@ -164,7 +172,7 @@ describe('useReviewDensity', () => {
         evidence: { kind: 'importSpecifier', specifier: './runtime' },
       }],
     })
-    const balanced = useReviewDensity(() => plan, () => '1x', () => [])
+    const balanced = useReviewDensity(() => plan, () => '1x', () => new Map())
     expect([...balanced.visibleFileIds.value]).toEqual(['runtime', 'linked-skim'])
     expect(balanced.foldGroups.value.flatMap((group) => group.nodeIds)).toEqual([{ kind: 'file', fileId: 'isolated-skim' }])
   })
@@ -182,7 +190,7 @@ describe('useReviewDensity', () => {
       ],
       fileTree: [{ stackId: 'stack', tree: { branches: [] } }],
     })
-    const essentials = useReviewDensity(() => plan, () => '0.1x', () => [])
+    const essentials = useReviewDensity(() => plan, () => '0.1x', () => new Map())
     expect([...essentials.visibleFileIds.value]).toEqual(['contract-file'])
   })
 })

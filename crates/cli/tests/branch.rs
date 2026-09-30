@@ -257,6 +257,7 @@ fn branch_hygiene_plain_lists_each_json_entry_with_its_verdict_and_newline() {
     create_unmerged_branch(&fixture, "diverged-topic");
     let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let local_count = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(local_count >= 3);
     assert_eq!(local_count, 3);
 
     let (json_exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--base", &base]);
@@ -272,16 +273,142 @@ fn branch_hygiene_plain_lists_each_json_entry_with_its_verdict_and_newline() {
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), entries.len() + 2);
     assert_eq!(lines[0], "Branch hygiene");
-    assert_eq!(lines[1], "BRANCH          VERDICT");
+    assert!(lines[1].contains("BRANCH"));
+    assert!(lines[1].contains("VERDICT"));
+    assert!(lines[1].contains("SINCE FORK"));
+    assert!(lines[1].contains("WORKTREE"));
+    assert!(lines[1].contains("DIRTY"));
     for (line, entry) in lines[2..].iter().zip(entries) {
         let branch = entry["branchName"].as_str().unwrap();
         let verdict = entry["verdict"]["kind"].as_str().unwrap();
-        assert_eq!(line.split_whitespace().collect::<Vec<_>>(), [branch, verdict]);
+        let columns = line.split_whitespace().collect::<Vec<_>>();
+        assert_eq!(columns[0], branch);
+        assert_eq!(columns[1], verdict);
+        assert!(entry.get("worktreePath").is_some());
+        assert!(entry.get("worktreeDirty").is_some());
     }
     assert_eq!(entries[0]["branchName"], "diverged-topic");
     assert_eq!(entries[0]["verdict"]["kind"], "diverged");
     assert_eq!(entries[1]["branchName"], "landed-topic");
     assert_eq!(entries[1]["verdict"]["kind"], "landed");
+    assert!(entries[1]["commitsSinceFork"].is_null());
+    assert!(lines[3].contains('—'));
+}
+
+#[test]
+fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-clean", &head_commit, false).unwrap();
+    let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(branch_population >= 2);
+
+    let (dry_exit, dry_reply) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    assert_eq!(dry_exit, 0, "{dry_reply}");
+    assert!(git2::Repository::open(&fixture.path)
+        .unwrap()
+        .find_branch("landed-clean", BranchType::Local)
+        .is_ok());
+
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8(output.stdout).unwrap().contains("Removed branch landed-clean"));
+    assert!(git2::Repository::open(&fixture.path)
+        .unwrap()
+        .find_branch("landed-clean", BranchType::Local)
+        .is_err());
+}
+
+#[test]
+fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-clean", &head_commit, false).unwrap();
+    fixture.repo.branch("landed-dirty", &head_commit, false).unwrap();
+    let dirty_path = fixture.temp.path().join("dirty-worktree");
+    let dirty_path_text = dirty_path.to_str().unwrap();
+    let (add_exit, add_reply) =
+        json_in(&fixture.path, ["worktree", "add", dirty_path_text, "--branch", "landed-dirty"]);
+    assert_eq!(add_exit, 0, "{add_reply}");
+    std::fs::write(dirty_path.join("untracked.txt"), "dirty\n").unwrap();
+    let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(branch_population >= 3);
+
+    let (dry_exit, dry_reply) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    assert_eq!(dry_exit, 0, "{dry_reply}");
+    let dry = &dry_reply["result"];
+    let planned = dry["planned"].as_array().unwrap();
+    assert!(!planned.is_empty());
+    assert!(planned
+        .iter()
+        .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean"));
+    assert!(dry["removed"].as_array().unwrap().is_empty());
+    assert!(dry["report"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["branchName"] == "landed-clean"));
+
+    let (exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(exit, 0, "{reply}");
+    let result = &reply["result"];
+    let removed = result["removed"].as_array().unwrap();
+    let skipped = result["skipped"].as_array().unwrap();
+    let report = result["report"]["entries"].as_array().unwrap();
+    assert!(!removed.is_empty());
+    assert!(!skipped.is_empty());
+    assert!(!report.is_empty());
+    assert!(removed
+        .iter()
+        .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean"));
+    assert!(skipped
+        .iter()
+        .any(|skip| skip["branchName"] == "landed-dirty" && skip["reason"] == "dirty"));
+    assert!(result["planned"].as_array().unwrap().is_empty());
+    assert!(!report.iter().any(|entry| entry["branchName"] == "landed-clean"));
+    assert!(report.iter().any(|entry| entry["branchName"] == "landed-dirty"));
+}
+
+#[test]
+fn branch_hygiene_cleanup_reports_dirty_and_locked_worktrees_as_skipped() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("dirty-topic", &head_commit, false).unwrap();
+    fixture.repo.branch("locked-topic", &head_commit, false).unwrap();
+    let dirty_path = fixture.temp.path().join("dirty-topic-worktree");
+    let locked_path = fixture.temp.path().join("locked-topic-worktree");
+    let dirty_path_text = dirty_path.to_str().unwrap();
+    let locked_path_text = locked_path.to_str().unwrap();
+    let (dirty_add_exit, dirty_add) =
+        json_in(&fixture.path, ["worktree", "add", dirty_path_text, "--branch", "dirty-topic"]);
+    assert_eq!(dirty_add_exit, 0, "{dirty_add}");
+    let (locked_add_exit, locked_add) =
+        json_in(&fixture.path, ["worktree", "add", locked_path_text, "--branch", "locked-topic"]);
+    assert_eq!(locked_add_exit, 0, "{locked_add}");
+    std::fs::write(dirty_path.join("untracked.txt"), "dirty\n").unwrap();
+    let (lock_exit, locked) = json_in(&fixture.path, ["worktree", "lock", locked_path_text]);
+    assert_eq!(lock_exit, 0, "{locked}");
+
+    let worktree_population =
+        git2::Repository::open(&fixture.path).unwrap().worktrees().unwrap().len();
+    assert!(worktree_population >= 2);
+    let (dry_exit, dry_reply) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    assert_eq!(dry_exit, 0, "{dry_reply}");
+    let dry_text = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    let dry_text = String::from_utf8(dry_text.stdout).unwrap();
+    assert!(dry_text.contains("Skipped branch dirty-topic: dirty"));
+    assert!(dry_text.contains("Skipped branch locked-topic: locked"));
+
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Skipped branch dirty-topic: dirty"));
+    assert!(text.contains("Skipped branch locked-topic: locked"));
+    assert!(dirty_path.exists());
+    assert!(locked_path.exists());
 }
 
 // NGG-597

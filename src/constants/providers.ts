@@ -1,5 +1,15 @@
 export const PROVIDER_COPY = {
+  accountMenu: 'Connected Git host account',
+  accountMenuFor: (login: string) => `Connected Git host account: ${login}`,
+  manageAccounts: 'Manage Git host accounts',
+  accountInitials: (login: string) => login.slice(0, 2).toUpperCase(),
+  accountWebOrigin: (origin: string) => {
+    const url = new URL(origin)
+    const path = url.pathname.replace(/\/$/, '')
+    return `${url.origin}${path}`
+  },
   unavailableAccount: 'Saved account unavailable',
+  accountRestoreFailed: 'Could not restore this saved account.',
   retryAccounts: 'Retry saved accounts',
   restoringAccounts: 'Restoring saved accounts…',
   title: 'Pull requests', connectTitle: 'Connect an account', connect: 'Connect account',
@@ -9,9 +19,9 @@ export const PROVIDER_COPY = {
   tokenHelp: 'Use a token with repository read access and permission to submit reviews. Tokens are saved in the OS keychain.',
   transport: 'Connection options', proxy: 'Proxy URL', ca: 'Trusted CA certificate (PEM)',
   account: 'Account', addAccount: 'Add account', disconnect: 'Disconnect',
-  noAccounts: 'Connect a GitHub or GitLab account to load pull requests and merge requests.',
+  noAccounts: 'Connect a GitHub or GitLab account to load repository issues and pull requests.',
   noAccountsSettings: 'Connect a GitHub or GitLab account in Settings → Git host accounts to load pull requests and merge requests.',
-  refresh: 'Refresh', back: 'Back to requests', loading: 'Loading…', more: 'Load more',
+  refresh: 'Refresh', back: 'Back to requests', more: 'Load more',
   files: 'Files changed', comments: 'Review comments', checks: 'Checks',
   description: 'Description',
   noComments: 'No review comments.', noChecks: 'No checks reported for this head.',
@@ -24,7 +34,7 @@ export const PROVIDER_COPY = {
   connectFailed: 'Could not connect the account.', operationFailed: 'Provider operation failed.',
   pageLimit: 'The page limit was reached. Narrow the selection or open the provider.',
   reviewUnavailable: 'This account does not have permission for that review action.',
-  emptyReview: 'Enter a review comment.', head: 'Head', partial: 'Some provider data could not be loaded:',
+  emptyReview: 'Enter a review comment.', head: 'Head',
   closed: 'closed', merged: 'merged', locked: 'locked', open: 'open',
   signInGithub: 'Sign in with GitHub', signInGitlab: 'Sign in with GitLab',
   signInMismatch: 'The sign-in response belongs to another attempt. Retry or cancel this sign-in.',
@@ -46,6 +56,13 @@ export const PROVIDER_COPY = {
   signInCopyFailed: 'Could not copy the code automatically. Copy it manually.',
   signInExpired: 'This code expired.', signInRetry: 'Get a new code',
   advanced: 'Advanced: connect with a token',
+} as const
+
+export const PROVIDER_ACCOUNT_LOAD_TOAST_KEY = 'provider-accounts-load'
+
+export const PROVIDER_BRAND_COLORS = {
+  gitHub: 'currentColor',
+  gitLab: '#fc6d26',
 } as const
 
 export const PROVIDER_ENDPOINTS = {

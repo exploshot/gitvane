@@ -283,6 +283,28 @@ pub async fn list_diff_files(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn resolve_merge_base(
+    repo_path: String,
+    base_sha: String,
+    head_sha: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<String, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::ResolveMergeBase { base_sha, head_sha },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_resolve_merge_base()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_diff_file_stats(
     repo_path: String,
     target: DiffTarget,
@@ -2086,6 +2108,12 @@ pub async fn canonicalize_repository_path(path: String) -> Result<String, IpcErr
         })
     })
     .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn probe_repository_path(path: String) -> Result<bool, IpcError> {
+    blocking_ipc(move || workspace_runtime::path_probe::repository_path_exists(&path)).await
 }
 
 #[tauri::command]

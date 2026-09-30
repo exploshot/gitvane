@@ -5,7 +5,6 @@ import { matchesExplorerQuery } from '@/composables/explorerTree'
 import { useRepositoryStatusGroups } from '@/composables/useRepositoryStatusGroups'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { EXPLORER_UNCHANGED_STATUSES } from '@/constants/explorer'
-import { REMOTE_NAME_SEPARATOR } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { BranchRef, RepositoryStatus } from '@/types/generated/bindings'
@@ -53,16 +52,10 @@ export function useExplorer() {
     }))
   })
   const filteredTags = computed(() => tags.value.filter(matches))
-  const configuredRemotes = computed(() => remoteEntries.value.map((entry) => entry.name)
-    .sort((left, right) => right.length - left.length))
-  function remoteGroupOf(branch: BranchRef): string | null {
-    const name = branch.name
-    return configuredRemotes.value.find((remote) => name.startsWith(`${remote}${REMOTE_NAME_SEPARATOR}`)) ?? remoteNameOf(branch)
-  }
   const remotes = computed<ExplorerRemote[]>(() => {
     const groups = new Map<string, ExplorerRemote>()
     for (const branch of remoteBranches.value) {
-      const name = remoteGroupOf(branch)
+      const name = remoteNameOf(branch)
       if (name === null) continue
       let group = groups.get(name)
       if (group === undefined) {

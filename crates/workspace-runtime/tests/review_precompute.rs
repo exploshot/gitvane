@@ -1,0 +1,630 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
+use shared_types::team_membership::PrTeamMembershipStatus;
+use shared_types::{
+    provider::ProviderKind, ReviewAnalysisManifest, ReviewAnalysisScope, ReviewRepositoryPhase,
+    ReviewRepositoryProgress,
+};
+use tokio::sync::{mpsc, Notify, Semaphore};
+use workspace_runtime::review_precompute::{
+    complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
+    precompute_manifest_current, ReviewPrecomputeQueue, ReviewPrecomputeStatus,
+    REVIEW_PRECOMPUTE_CAPACITY,
+};
+
+const TEST_DEADLINE: Duration = Duration::from_secs(2);
+const ORIGINAL_DIGEST: &str = "original-order-rules";
+const REPLACEMENT_DIGEST: &str = "replacement-order-rules";
+
+#[tokio::test]
+async fn sync_then_retry_subscribes_to_one_analysis_and_its_outcome() {
+    let queue = ReviewPrecomputeQueue::default();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(Notify::new());
+    let first_starts = Arc::clone(&starts);
+    let first_gate = Arc::clone(&gate);
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                first_starts.fetch_add(1, Ordering::SeqCst);
+                first_gate.notified().await;
+                Ok(())
+            },
+        )
+        .expect("sync enqueues analysis");
+    let retry_starts = Arc::clone(&starts);
+    let mut subscription = queue
+        .enqueue_with_subscription(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                retry_starts.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .expect("retry subscribes to sync job");
+    tokio::time::timeout(TEST_DEADLINE, async {
+        while starts.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("analysis starts");
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert!(matches!(&*subscription.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    gate.notify_one();
+    tokio::time::timeout(TEST_DEADLINE, subscription.changed())
+        .await
+        .expect("job settles")
+        .expect("status remains open");
+    assert!(matches!(&*subscription.borrow(), ReviewPrecomputeStatus::Finished(Ok(()))));
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[test]
+fn complete_manifest_with_changed_order_rules_requires_precompute() {
+    let matching_digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let changed_digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let head = "cccccccccccccccccccccccccccccccccccccccc";
+    let manifest = ReviewAnalysisManifest {
+        schema_version: shared_types::REVIEW_ANALYSIS_SCHEMA_VERSION.to_owned(),
+        generation: "generation".to_owned(),
+        scope: ReviewAnalysisScope {
+            provider_kind: ProviderKind::GitHub,
+            provider_account_id: "account".to_owned(),
+            provider_repository_id: "repository".to_owned(),
+            pull_request_id: "review".to_owned(),
+            base_oid: "dddddddddddddddddddddddddddddddddddddddd".to_owned(),
+            head_oid: head.to_owned(),
+        },
+        intent: "Review".to_owned(),
+        summary: "Review files".to_owned(),
+        confidence: None,
+        order_rule_version: shared_types::REVIEW_ORDER_RULE_TABLE_VERSION,
+        order_rule_digest: matching_digest.to_owned(),
+        relations_truncated: false,
+        stack_ids: vec!["stack-0001".to_owned()],
+        stack_summaries: Vec::new(),
+        file_ids: vec!["file".to_owned()],
+        file_tree_stack_ids: vec!["stack-0001".to_owned()],
+        pending_stack_ids: Vec::new(),
+        complete: true,
+    };
+    assert!(precompute_manifest_current(&manifest, head, matching_digest));
+    assert!(!precompute_manifest_current(&manifest, head, changed_digest));
+    assert!(!precompute_manifest_current(
+        &manifest,
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        matching_digest
+    ));
+    assert!(!precompute_manifest_current(
+        &ReviewAnalysisManifest { complete: false, ..manifest },
+        head,
+        matching_digest,
+    ));
+}
+
+#[tokio::test]
+async fn opening_during_running_precompute_attaches_without_starting_another_job() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let release = Arc::new(Notify::new());
+    let wait = Arc::clone(&release);
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, cancellation| async move {
+                started.send(()).expect("running job starts");
+                wait.notified().await;
+                cancellation.checkpoint()
+            },
+        )
+        .expect("admit precompute");
+    tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("precompute starts");
+    let second_starts = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&second_starts);
+    enqueue_missing_review_precompute(
+        &queue,
+        "account".into(),
+        "review".into(),
+        "head".into(),
+        ORIGINAL_DIGEST.into(),
+        move |_, _| async move {
+            observed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+    )
+    .expect("attach to active job");
+    tokio::task::yield_now().await;
+    assert_eq!(second_starts.load(Ordering::SeqCst), 0);
+    assert!(queue.progress("review", "head").expect("active progress").is_some());
+    queue.cancel("review").expect("cancel running job");
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn opening_after_cancellation_enqueues_exactly_one_replacement() {
+    let queue = ReviewPrecomputeQueue::default();
+    queue
+        .enqueue("account".into(), "review".into(), "head".into(), std::future::pending())
+        .expect("admit original job");
+    assert!(queue.progress("review", "head").expect("opening observes running job").is_some());
+    queue.cancel("review").expect("cancel original job");
+    let starts = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(Notify::new());
+    for _ in 0..2 {
+        let observed = Arc::clone(&starts);
+        let wait = Arc::clone(&release);
+        enqueue_missing_review_precompute(
+            &queue,
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                wait.notified().await;
+                Ok(())
+            },
+        )
+        .expect("enqueue missing manifest");
+    }
+    tokio::time::timeout(TEST_DEADLINE, async {
+        while starts.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("replacement starts");
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn precompute_scheduling_failure_does_not_change_the_completed_sync_result() {
+    let summary = PrSyncSummary::Synced {
+        pages_walked: 1,
+        status: PrSyncStatus::Complete,
+        provider_account_id: "account".into(),
+        team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
+    };
+    let queue = ReviewPrecomputeQueue::default();
+    let failure = shared_errors::Error::SchedulerSaturated { queued: 128, capacity: 128 };
+    queue.record_failure("pr", "head", failure.clone()).expect("record per-PR failure");
+    let completed = complete_pr_sync_with_precompute(summary.clone(), async { Err(failure) }).await;
+    assert_eq!(completed, summary);
+    let reported = queue.progress("pr", "head").expect_err("typed per-PR failure");
+    assert_eq!(reported.code(), "review_precompute_failed");
+}
+
+#[tokio::test]
+async fn account_queue_serializes_work_and_keeps_other_accounts_independent() {
+    let queue = ReviewPrecomputeQueue::default();
+    let gate = Arc::new(Notify::new());
+    let (started, mut received) = mpsc::unbounded_channel();
+    let first_gate = Arc::clone(&gate);
+    let first_started = started.clone();
+    queue
+        .enqueue("one".into(), "first".into(), "head-one".into(), async move {
+            first_started.send("first").expect("start receiver");
+            first_gate.notified().await;
+            Ok(())
+        })
+        .expect("enqueue first");
+    let second_started = started.clone();
+    queue
+        .enqueue("one".into(), "second".into(), "head-two".into(), async move {
+            second_started.send("second").expect("start receiver");
+            Ok(())
+        })
+        .expect("enqueue second");
+    queue
+        .enqueue("two".into(), "third".into(), "head-three".into(), async move {
+            started.send("third").expect("start receiver");
+            Ok(())
+        })
+        .expect("enqueue third");
+    let mut early = vec![
+        tokio::time::timeout(TEST_DEADLINE, received.recv())
+            .await
+            .expect("first start")
+            .expect("first item"),
+        tokio::time::timeout(TEST_DEADLINE, received.recv())
+            .await
+            .expect("second start")
+            .expect("second item"),
+    ];
+    early.sort();
+    assert_eq!(early, ["first", "third"]);
+    assert!(received.try_recv().is_err());
+    gate.notify_one();
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("next start"),
+        Some("second")
+    );
+}
+
+#[tokio::test]
+async fn replacing_head_cancels_running_work_and_skips_obsolete_queue_entries() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let blocked = Arc::new(Notify::new());
+    let wait = Arc::clone(&blocked);
+    let first_started = started.clone();
+    queue
+        .enqueue("account".into(), "review".into(), "old".into(), async move {
+            first_started.send("old").expect("start receiver");
+            wait.notified().await;
+            Ok(())
+        })
+        .expect("enqueue old");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("old start"),
+        Some("old")
+    );
+    let final_gate = Arc::new(Notify::new());
+    let final_wait = Arc::clone(&final_gate);
+    queue
+        .enqueue("account".into(), "review".into(), "new".into(), async move {
+            started.send("new").expect("start receiver");
+            final_wait.notified().await;
+            Ok(())
+        })
+        .expect("enqueue new");
+    queue
+        .update_progress(
+            "review",
+            0,
+            ReviewRepositoryProgress {
+                phase: ReviewRepositoryPhase::Analyzing,
+                stage: None,
+                files_done: Some(1),
+                files_total: Some(2),
+                stacks_done: None,
+                stacks_total: None,
+                stacks_persisted: None,
+            },
+        )
+        .expect("stale progress ignored");
+    assert_eq!(
+        queue.progress("review", "new").expect("new progress").expect("queued progress").phase,
+        ReviewRepositoryPhase::Resolving,
+    );
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("new start"),
+        Some("new")
+    );
+    final_gate.notify_one();
+}
+
+#[tokio::test]
+async fn head_change_drops_blocked_capture_before_replacement_starts() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let (capture_release, capture_wait) = tokio::sync::oneshot::channel::<()>();
+    let old_started = started.clone();
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "old-head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, cancellation| async move {
+                cancellation
+                    .race(async {
+                        old_started.send("capture").expect("capture starts");
+                        capture_wait.await.expect("capture released");
+                    })
+                    .await?;
+                Ok(())
+            },
+        )
+        .expect("enqueue old head");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("capture starts"),
+        Some("capture")
+    );
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "new-head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                started.send("new-head").expect("replacement starts");
+                Ok(())
+            },
+        )
+        .expect("enqueue new head");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("new head starts"),
+        Some("new-head")
+    );
+    assert!(capture_release.send(()).is_err(), "blocked capture future was dropped");
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn cancelled_blocking_worker_exits_before_replacement_takes_account_slot() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let stopped = Arc::new(AtomicUsize::new(0));
+    let worker_stopped = Arc::clone(&stopped);
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "old-head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, cancellation| async move {
+                tokio::task::spawn_blocking(move || {
+                    started.send(()).expect("worker starts");
+                    loop {
+                        if let Err(error) = cancellation.checkpoint() {
+                            worker_stopped.store(1, Ordering::SeqCst);
+                            return Err(error);
+                        }
+                        std::thread::yield_now();
+                    }
+                })
+                .await
+                .expect("worker joins")
+            },
+        )
+        .expect("admit old work");
+    tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("worker starts");
+    let (replacement, mut replacement_started) = mpsc::unbounded_channel();
+    let observed = Arc::clone(&stopped);
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "new-head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                replacement.send(observed.load(Ordering::SeqCst)).expect("replacement starts");
+                Ok(())
+            },
+        )
+        .expect("replace old work");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, replacement_started.recv())
+            .await
+            .expect("replacement starts"),
+        Some(1)
+    );
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn changed_order_rules_replace_running_same_head_job() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let old_started = started.clone();
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, cancellation| async move {
+                old_started.send("original").expect("original starts");
+                loop {
+                    cancellation.checkpoint()?;
+                    tokio::task::yield_now().await;
+                }
+            },
+        )
+        .expect("admit original");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("original starts"),
+        Some("original")
+    );
+    assert!(queue.has_job("review", "head", ORIGINAL_DIGEST).expect("original key"));
+    assert!(!queue.has_job("review", "head", REPLACEMENT_DIGEST).expect("replacement key"));
+    let duplicate = started.clone();
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                duplicate.send("duplicate").expect("duplicate receiver");
+                Ok(())
+            },
+        )
+        .expect("identical key is a no-op");
+    tokio::task::yield_now().await;
+    assert!(received.try_recv().is_err());
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            REPLACEMENT_DIGEST.into(),
+            move |_, _| async move {
+                started.send("replacement").expect("replacement receiver");
+                Ok(())
+            },
+        )
+        .expect("replace digest");
+    assert!(queue.has_job("review", "head", REPLACEMENT_DIGEST).expect("replacement key"));
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("replacement starts"),
+        Some("replacement")
+    );
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn capacity_overflow_waits_for_admitted_work_and_drains_without_failure() {
+    let queue = ReviewPrecomputeQueue::default();
+    let overflow = 3;
+    let count = REVIEW_PRECOMPUTE_CAPACITY + overflow;
+    let gate = Arc::new(Semaphore::new(0));
+    let (started, mut received) = mpsc::unbounded_channel();
+    for number in 0..count {
+        let permit = Arc::clone(&gate);
+        let sender = started.clone();
+        queue
+            .enqueue("account".into(), format!("review-{number}"), "head".into(), async move {
+                sender.send(number).expect("start receiver");
+                permit.acquire().await.expect("release permit").forget();
+                Ok(())
+            })
+            .expect("enqueue work and backlog");
+    }
+    for number in 0..count {
+        assert!(queue
+            .progress(&format!("review-{number}"), "head")
+            .expect("queued progress")
+            .is_some());
+        assert!(queue
+            .failure(&format!("review-{number}"), "head")
+            .expect("failure lookup")
+            .is_none());
+    }
+    for number in 0..count {
+        assert_eq!(
+            tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("job starts"),
+            Some(number)
+        );
+        gate.add_permits(1);
+    }
+    queue.shutdown_and_drain().await.expect("drain");
+    for number in 0..count {
+        assert!(queue
+            .failure(&format!("review-{number}"), "head")
+            .expect("settled failure lookup")
+            .is_none());
+    }
+}
+
+#[tokio::test]
+async fn cancelling_an_admitted_job_promotes_the_oldest_backlog_job() {
+    let queue = ReviewPrecomputeQueue::default();
+    for number in 0..REVIEW_PRECOMPUTE_CAPACITY {
+        queue
+            .enqueue(
+                "account".into(),
+                format!("review-{number}"),
+                "head".into(),
+                std::future::pending(),
+            )
+            .expect("fill admitted capacity");
+    }
+    let (started, mut received) = mpsc::unbounded_channel();
+    queue
+        .enqueue("other".into(), "overflow".into(), "head".into(), async move {
+            started.send(()).expect("overflow receiver");
+            Ok(())
+        })
+        .expect("backlog overflow");
+    assert!(received.try_recv().is_err());
+    queue.cancel("review-1").expect("release admitted slot");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("promoted start"),
+        Some(())
+    );
+    assert!(queue.failure("overflow", "head").expect("overflow failure lookup").is_none());
+    queue.cancel_account("account").expect("cancel remaining work");
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn failed_job_keeps_the_original_error_for_the_same_head() {
+    let queue = ReviewPrecomputeQueue::default();
+    let reason = "authoritative diff was unavailable";
+    queue
+        .enqueue("account".into(), "review".into(), "head".into(), async move {
+            Err(shared_errors::Error::Validation { reason: reason.into() })
+        })
+        .expect("enqueue");
+    let error = tokio::time::timeout(TEST_DEADLINE, async {
+        loop {
+            if let Some(error) = queue.failure("review", "head").expect("failure state") {
+                break error;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("job should settle");
+    assert!(matches!(&error, shared_errors::Error::ReviewPrecomputeFailed { .. }));
+    assert!(error.to_string().contains(reason));
+    assert!(queue.progress("review", "head").is_err());
+    queue.cancel_if_head_differs("review", "next").expect("move head");
+    assert!(queue.failure("review", "head").expect("old failure cleared").is_none());
+}
+
+#[tokio::test]
+async fn disconnect_cancels_queued_and_running_work_only_for_that_account() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let first = started.clone();
+    queue
+        .enqueue("one".into(), "running".into(), "head".into(), async move {
+            first.send("running").expect("receiver");
+            std::future::pending().await
+        })
+        .expect("running admission");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("start"),
+        Some("running")
+    );
+    queue
+        .enqueue("one".into(), "queued".into(), "head".into(), async move {
+            started.send("queued").expect("receiver");
+            Ok(())
+        })
+        .expect("queued admission");
+    queue
+        .enqueue("two".into(), "other".into(), "head".into(), std::future::pending())
+        .expect("other account admission");
+    queue.cancel_account("one").expect("cancel account");
+    assert!(queue.progress("running", "head").expect("running cancelled").is_none());
+    assert!(queue.progress("queued", "head").expect("queued cancelled").is_none());
+    assert!(queue.progress("other", "head").expect("other account remains").is_some());
+    queue.cancel_account("two").expect("cancel other account");
+    queue.shutdown_and_drain().await.expect("running worker drains");
+    assert!(received.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn shutdown_rejects_new_work_after_running_jobs_drain() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (release, wait) = tokio::sync::oneshot::channel::<()>();
+    queue
+        .enqueue("one".into(), "review".into(), "head".into(), async move {
+            wait.await.expect("release running review");
+            Ok(())
+        })
+        .expect("admit");
+    let drain_queue = queue.clone();
+    let drain = tokio::spawn(async move { drain_queue.shutdown_and_drain().await });
+    tokio::task::yield_now().await;
+    assert!(!drain.is_finished());
+    release.send(()).expect("release review");
+    tokio::time::timeout(TEST_DEADLINE, drain)
+        .await
+        .expect("bounded drain")
+        .expect("join drain")
+        .expect("drain");
+    assert!(queue.enqueue("one".into(), "next".into(), "head".into(), async { Ok(()) },).is_err());
+}

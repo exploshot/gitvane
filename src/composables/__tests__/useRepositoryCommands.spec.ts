@@ -18,7 +18,7 @@ function setup() {
   const repository = useRepositoryStore()
   repository.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false,
     entries: [{ path: 'a', origPath: null, indexStatus: 'modified', worktreeStatus: 'unmodified' }] },
-    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: sha, isHead: true, upstream: null, ahead: 0, behind: 0 }] })
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: sha, isHead: true, upstream: null, ahead: 0, behind: 0 }] })
   const refresh = vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
   const scope = effectScope(); scopes.push(scope)
   const actions = scope.run(useRepositoryCommands)!
@@ -92,7 +92,7 @@ describe('repository commands', () => {
     expect(mocks.createBranch).toHaveBeenCalledWith('/repo', { branchName: 'topic', startPoint: sha })
     expect(actions.error.value).toBe(createError.message)
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
-    repository.branches.push({ name: 'topic', fullName: 'refs/heads/topic', kind: 'localBranch', targetSha: sha, isHead: false, upstream: null, ahead: 0, behind: 0 })
+    repository.branches.push({ name: 'topic', fullName: 'refs/heads/topic', kind: 'localBranch', remoteName: null, targetSha: sha, isHead: false, upstream: null, ahead: 0, behind: 0 })
     const deleteError = { code: 'git', message: 'branch is not fully merged' }
     mocks.deleteBranch.mockResolvedValueOnce({ status: 'error', error: deleteError })
     expect(await actions.deleteBranch('topic')).toBe(false)

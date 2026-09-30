@@ -115,20 +115,20 @@ pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error>
     get_repository_status_with_retry(repo_path, &mut SystemIndexLockWait, || Ok(()))
 }
 
-pub fn worktree_has_local_changes(repo_path: &str) -> Result<bool, Error> {
-    worktree_has_changes(repo_path, true)
+pub(crate) fn worktree_ignored_path_count(repo: &Repository) -> Result<usize, Error> {
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).include_ignored(true).recurse_ignored_dirs(true);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|error| git_err(STATUSES_OPERATION, error))?;
+    Ok(statuses.iter().filter(|entry| entry.status().contains(Status::IGNORED)).count())
 }
 
 pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
-    worktree_has_changes(repo_path, false)
-}
-
-fn worktree_has_changes(repo_path: &str, include_untracked: bool) -> Result<bool, Error> {
     let repo = open_repository(repo_path)?;
     let checkpoint = || Ok(());
     retry_index_lock(repo_path, &mut SystemIndexLockWait, &checkpoint, || {
         let mut options = StatusOptions::new();
-        options.include_untracked(include_untracked).recurse_untracked_dirs(false);
+        options.include_untracked(false).recurse_untracked_dirs(false);
         let statuses = match repo.statuses(Some(&mut options)) {
             Ok(statuses) => statuses,
             Err(error)
@@ -142,6 +142,7 @@ fn worktree_has_changes(repo_path: &str, include_untracked: bool) -> Result<bool
         Ok(IndexAttempt::Complete(statuses.iter().any(|entry| entry.status() != Status::CURRENT)))
     })
 }
+
 pub fn get_repository_status_with_retry(
     repo_path: &str,
     policy: &mut impl IndexLockWait,

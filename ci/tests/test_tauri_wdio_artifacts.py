@@ -29,6 +29,17 @@ class TauriWdioArtifactTests(unittest.TestCase):
         self.assertEqual(len(commands), 1)
         self.assertEqual(commands[0], '$(git rev-parse --show-toplevel)/target/debug/ngg')
 
+    def test_automated_tauri_launchers_select_the_e2e_recents_profile(self):
+        launcher = (ROOT / 'tools/tauri-wdio/run.mjs').read_text()
+        self.assertIn("const E2E_PROFILE_ENV = 'GITVANE_E2E_PROFILE'", launcher)
+        self.assertIn('[E2E_PROFILE_ENV]: E2E_PROFILE_ENABLED', launcher)
+        ci = (ROOT / 'ci/src/index.ts').read_text()
+        wdio = ci.split('async tauriWdio(', 1)[1].split('\n  @func()', 1)[0]
+        self.assertIn('.withEnvVariable(TAURI_E2E_PROFILE_ENV, TAURI_E2E_PROFILE_ENABLED)', wdio)
+        self.assertIn("const TAURI_E2E_PROFILE_ENV = 'GITVANE_E2E_PROFILE'", ci)
+        main = (ROOT / 'src-tauri/src/main.rs').read_text()
+        self.assertIn('const E2E_MCP_QA_PROFILE: bool = cfg!(feature = "mcp-bridge")', main)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -91,6 +91,7 @@ pub use commit_graph::{
     capture_commit_graph_refs_for_log, get_commit_graph, get_commit_graph_from_snapshot,
     get_commit_graph_from_snapshot_with_cache, get_initial_commit_graph_from_snapshot_with_cache,
     CommitGraphBuild, CommitGraphRefSnapshot, CommitGraphSeedTip, INITIAL_COMMIT_GRAPH_NODES,
+    MAX_COMMIT_GRAPH_NODES,
 };
 pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
 pub use consequences::preview_destructive_operation;
@@ -152,9 +153,9 @@ pub use merge::{
     MergeStatus,
 };
 pub use merge_cleanup::{
-    cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
+    cleanup_branch, cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
     read_merge_cleanup_record, record_merge_cleanup, validate_merge_cleanup_branch,
-    MergeCleanupCandidate,
+    BranchCleanupCondition, MergeCleanupCandidate,
 };
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
@@ -199,7 +200,7 @@ pub use review_diff::{
     MAX_REVIEW_DIFF_PATCH_BYTES, REVIEW_COPY_SIMILARITY_THRESHOLD, REVIEW_DIFF_SIMILARITY_POLICY,
     REVIEW_RENAME_SIMILARITY_THRESHOLD, REVIEW_SIMILARITY_SOURCE_LIMIT,
 };
-pub use revision::resolve_revision;
+pub use revision::{resolve_merge_base, resolve_revision};
 pub use stack_push::{
     decide_submission_lease, lease_push_submission_layer, observe_remote_branch_tips,
     SubmissionLeasePushOutcome,

@@ -10,7 +10,7 @@ const REMOTE: &str = "remote";
 const TAG: &str = "tag";
 const HEAD_MARKER: &str = "*";
 const HYGIENE_TITLE: &str = "Branch hygiene";
-const HYGIENE_HEADERS: [&str; 2] = ["BRANCH", "VERDICT"];
+const HYGIENE_HEADERS: [&str; 5] = ["BRANCH", "VERDICT", "SINCE FORK", "WORKTREE", "DIRTY"];
 
 pub fn hygiene(report: &BranchHygieneReport) -> String {
     let rows = report
@@ -24,7 +24,32 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
                 BranchHygieneVerdict::Gone { .. } => "gone",
                 BranchHygieneVerdict::Unclassified { .. } => "unclassified",
             };
-            [sanitize(&entry.branch_name), verdict.to_owned()]
+            let since_fork = match entry.commits_since_fork {
+                Some(count) => count.to_string(),
+                None => "—".to_owned(),
+            };
+            let worktree = if entry.worktree_paths.is_empty() {
+                "-".to_owned()
+            } else {
+                entry
+                    .worktree_paths
+                    .iter()
+                    .map(|path| sanitize(path))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let dirty = match entry.worktree_dirty {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "-",
+            };
+            [
+                sanitize(&entry.branch_name),
+                verdict.to_owned(),
+                since_fork,
+                worktree,
+                dirty.to_owned(),
+            ]
         })
         .collect();
     render_table(HYGIENE_TITLE, HYGIENE_HEADERS, rows)

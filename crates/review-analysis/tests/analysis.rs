@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 #[cfg(unix)]
@@ -5,12 +6,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use git2::{IndexAddOption, Repository, Signature};
-use review_analysis::{analyze_pull_request, project_review_density, validate_review_analysis};
+use review_analysis::{
+    analyze_pull_request, analyze_pull_request_with_rules_and_publication, project_review_density,
+    validate_review_analysis,
+};
 use shared_errors::Error;
 use shared_types::{
     provider::ProviderKind, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind,
     ReviewDensity, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
-    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeId,
+    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeId, ReviewOrderRuleTable,
 };
 use tempfile::TempDir;
 
@@ -291,6 +295,45 @@ fn small_text_pr_builds_real_old_and_new_anchors() {
     assert_eq!(sides, vec![shared_types::DiffSide::Old, shared_types::DiffSide::New]);
     assert!(anchors.iter().all(|anchor| anchor.context_hash.len() == 64));
     assert!(anchors.iter().all(|anchor| anchor.target_hash.len() == 64));
+}
+
+#[test]
+fn partition_precedes_detail_and_first_stack_publishes_while_others_remain_pending() {
+    let fixture = fixture();
+    let pending = RefCell::new(Vec::new());
+    let mut published = 0;
+    let rules = ReviewOrderRuleTable { maximum_stack_files: 2, ..Default::default() };
+    let (analysis, _) = analyze_pull_request_with_rules_and_publication(
+        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+        &fixture.inventory,
+        &rules,
+        &shared_errors::ReviewOrderRuleSource::Global,
+        &mut |_, _, _, _| Ok(()),
+        &mut |partition| {
+            assert!(partition.files.is_empty(), "file detail must follow the manifest");
+            assert!(partition.stacks.len() > 1);
+            assert_eq!(
+                partition.stacks.iter().map(|stack| stack.file_ids.len()).sum::<usize>(),
+                fixture.inventory.files.len(),
+            );
+            *pending.borrow_mut() = partition.stacks.iter().map(|stack| stack.id.clone()).collect();
+            Ok("generation".to_owned())
+        },
+        &mut |page| {
+            let mut remaining = pending.borrow_mut();
+            assert_eq!(page.stack.id, remaining.remove(0));
+            assert!(!page.files.is_empty());
+            if published == 0 {
+                assert!(!remaining.is_empty(), "other stacks remain pending after the first page");
+            }
+            published += 1;
+            Ok(())
+        },
+    )
+    .expect("publish review stacks");
+    assert!(analysis.stacks.len() > 1);
+    assert_eq!(published, analysis.stacks.len());
+    assert!(pending.borrow().is_empty());
 }
 
 #[test]

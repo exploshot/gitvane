@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,12 +7,14 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
-    self, PreviewCache, TrackerAssets, TrackerClient, TrackerIssueFetch, ValidatedTrackerConnection,
+    self, PreviewCache, TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerIssueQuery,
+    ValidatedTrackerConnection,
 };
 use shared_errors::Error;
 use shared_types::{
-    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome,
-    TrackerIssueOutcome, TrackerIssuePreview,
+    BranchRef, RefKind, RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome,
+    TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
+    TrackerIssuePreview, TrackerProjectLookupFailure, MAX_REPOSITORY_ISSUE_PREFIXES,
 };
 use tokio::sync::Mutex;
 
@@ -27,8 +29,24 @@ const ISSUE_IMAGES_SIGN_IN: &str = "sign in to view issue images";
 const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
 const ISSUE_LIST_CACHE_AGE_SECONDS: u64 = 86_400;
 const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
+const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
+const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
+const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
+const MAX_PREFIX_BYTES: usize = 16;
+const MAX_ISSUE_DIGITS: usize = 10;
 
-type IssueListKey = (String, String, String, String, u32);
+type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
+
+pub fn matched_projects(
+    prefixes: impl IntoIterator<Item = String>,
+    projects: &HashSet<String>,
+) -> Vec<String> {
+    prefixes
+        .into_iter()
+        .filter(|prefix| projects.contains(prefix))
+        .take(MAX_REPOSITORY_ISSUE_PREFIXES)
+        .collect()
+}
 
 #[derive(Clone)]
 struct CachedIssueList {
@@ -74,11 +92,78 @@ pub fn persist_connected_tracker(
     }
 }
 
+struct CachedProjectList {
+    result: Result<HashSet<String>, TrackerIssueListFailure>,
+    fetched_at: Instant,
+}
+
+pub struct ProjectListCache {
+    lists: Mutex<HashMap<String, CachedProjectList>>,
+}
+
+impl ProjectListCache {
+    pub fn new() -> Self {
+        Self { lists: Mutex::new(HashMap::new()) }
+    }
+
+    pub async fn get_or_fetch<F, Fut>(
+        &self,
+        connection_id: &str,
+        pending: &[String],
+        refresh_on_miss: bool,
+        fetch: F,
+    ) -> Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>>,
+    {
+        let mut lists = self.lists.lock().await;
+        if let Some(cached) = lists.get(connection_id) {
+            let age = cached.fetched_at.elapsed().as_secs();
+            let reusable = match &cached.result {
+                Ok(projects) => {
+                    age < PROJECT_LIST_CACHE_AGE_SECONDS
+                        && (!refresh_on_miss
+                            || pending.iter().all(|prefix| projects.contains(prefix)))
+                }
+                Err(_) => age < PROJECT_FAILURE_RETRY_SECONDS,
+            };
+            if reusable {
+                return Ok(cached.result.clone());
+            }
+        }
+        let fetched = fetch().await?;
+        lists.insert(
+            connection_id.to_owned(),
+            CachedProjectList { result: fetched.clone(), fetched_at: Instant::now() },
+        );
+        Ok(fetched)
+    }
+
+    pub async fn invalidate(&self, connection_id: &str) {
+        self.lists.lock().await.remove(connection_id);
+    }
+
+    pub async fn invalidate_all<'a>(&self, connection_ids: impl IntoIterator<Item = &'a str>) {
+        let mut lists = self.lists.lock().await;
+        for connection_id in connection_ids {
+            lists.remove(connection_id);
+        }
+    }
+}
+
+impl Default for ProjectListCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct TrackerService {
     store: Arc<store::SqlStore>,
     edits: Mutex<()>,
     cache: PreviewCache,
     issue_lists: Mutex<HashMap<IssueListKey, CachedIssueList>>,
+    project_lists: ProjectListCache,
     issue_list_generation: AtomicU64,
     assets: Arc<TrackerAssets>,
 }
@@ -90,6 +175,7 @@ impl TrackerService {
             edits: Mutex::new(()),
             cache: PreviewCache::default(),
             issue_lists: Mutex::new(HashMap::new()),
+            project_lists: ProjectListCache::new(),
             issue_list_generation: AtomicU64::new(0),
             assets: Arc::new(TrackerAssets::default()),
         }
@@ -104,6 +190,7 @@ impl TrackerService {
         self.assets.invalidate_connection(connection_id)?;
         self.issue_list_generation.fetch_add(1, Ordering::SeqCst);
         self.issue_lists.lock().await.clear();
+        self.project_lists.invalidate(connection_id).await;
         Ok(())
     }
 
@@ -111,6 +198,123 @@ impl TrackerService {
         TrackerClient::from_keychain(connection)?
             .map(|client| client.with_assets(Arc::clone(&self.assets)))
             .transpose()
+    }
+
+    pub async fn verify_detected_bindings(
+        &self,
+        repo_path: &str,
+        candidates: Vec<RepositoryTrackerBinding>,
+        refresh_on_miss: bool,
+    ) -> Result<RepositoryTrackerBindingsOutcome, Error> {
+        let store = Arc::clone(&self.store);
+        let path = repo_path.to_owned();
+        let configured = blocking_store(move || {
+            store::get_repository_tracker_bindings(&store, Path::new(&path))
+        })
+        .await?;
+        let mut verified = configured.clone();
+        let mut priority: Vec<String> =
+            configured.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
+        let mut prioritized: HashSet<String> = priority.iter().cloned().collect();
+        for candidate in &candidates {
+            for prefix in &candidate.prefixes {
+                if prioritized.insert(prefix.clone()) {
+                    priority.push(prefix.clone());
+                }
+            }
+        }
+        let mut pending_by_connection = Vec::<(String, Vec<String>)>::new();
+        for candidate in candidates {
+            let pending = candidate.prefixes.into_iter().filter(|prefix| {
+                !configured.iter().any(|binding| binding.prefixes.contains(prefix))
+            });
+            if let Some((_, prefixes)) = pending_by_connection
+                .iter_mut()
+                .find(|(connection_id, _)| connection_id == &candidate.connection_id)
+            {
+                prefixes.extend(pending);
+            } else {
+                pending_by_connection.push((candidate.connection_id, pending.collect()));
+            }
+        }
+        let mut lookup_failures = Vec::new();
+        for (connection_id, pending) in pending_by_connection {
+            if pending.is_empty() {
+                continue;
+            }
+            let projects = match self.connection_for_id(&connection_id).await? {
+                Some(connection) => {
+                    self.project_lists
+                        .get_or_fetch(
+                            &connection.connection_id,
+                            &pending,
+                            refresh_on_miss,
+                            || async {
+                                let result = match self.client(&connection) {
+                                    Ok(Some(client)) => client.list_project_short_names().await,
+                                    Ok(None) => Ok(Err(TrackerIssueListFailure::SignInRequired)),
+                                    Err(_) => {
+                                        Ok(Err(TrackerIssueListFailure::ConnectionUnavailable))
+                                    }
+                                };
+                                match result {
+                                    Ok(projects) => Ok(projects),
+                                    Err(_) => {
+                                        Ok(Err(TrackerIssueListFailure::ConnectionUnavailable))
+                                    }
+                                }
+                            },
+                        )
+                        .await?
+                }
+                None => Err(TrackerIssueListFailure::ConnectionUnavailable),
+            };
+            let matched = match projects {
+                Ok(projects) => matched_projects(pending, &projects),
+                Err(reason) => {
+                    lookup_failures.extend(pending.into_iter().map(|project_key| {
+                        TrackerProjectLookupFailure {
+                            connection_id: connection_id.clone(),
+                            project_key,
+                            reason,
+                        }
+                    }));
+                    continue;
+                }
+            };
+            for prefix in matched {
+                if let Some(binding) =
+                    verified.iter_mut().find(|binding| binding.connection_id == connection_id)
+                {
+                    binding.prefixes.push(prefix);
+                } else {
+                    verified.push(RepositoryTrackerBinding {
+                        repository_path: repo_path.to_owned(),
+                        connection_id: connection_id.clone(),
+                        prefixes: vec![prefix],
+                    });
+                }
+            }
+        }
+        Ok(RepositoryTrackerBindingsOutcome {
+            bindings: limit_verified_bindings(verified, &priority),
+            lookup_failures,
+        })
+    }
+
+    pub async fn refresh_project_lists(&self, candidates: &[RepositoryTrackerBinding]) {
+        self.project_lists
+            .invalidate_all(candidates.iter().map(|binding| binding.connection_id.as_str()))
+            .await;
+    }
+
+    async fn connection_for_id(
+        &self,
+        connection_id: &str,
+    ) -> Result<Option<TrackerConnection>, Error> {
+        let store = Arc::clone(&self.store);
+        let id = connection_id.to_owned();
+        blocking_store(move || store::get_tracker_connection(&store, &id)).await
     }
 
     async fn connection_for_prefix(
@@ -225,7 +429,123 @@ pub fn get_bindings_impl(
     store: &store::SqlStore,
     repo_path: &str,
 ) -> Result<Vec<RepositoryTrackerBinding>, Error> {
-    store::get_repository_tracker_bindings(store, Path::new(repo_path))
+    let configured = store::get_repository_tracker_bindings(store, Path::new(repo_path))?;
+    let connections = store::list_tracker_connections(store)?;
+    let branches = git_engine::list_branches(repo_path)?;
+    let snapshot = git_engine::capture_commit_graph_refs(repo_path)?;
+    let commits = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
+    let texts = branches
+        .iter()
+        .filter_map(branch_issue_short_name)
+        .chain(commits.nodes.iter().map(|commit| commit.summary.as_str()));
+    if commits.nodes.len() > ISSUE_PREFIX_COMMIT_WINDOW {
+        return Err(invalid("issue prefix history window exceeded"));
+    }
+    let prefixes = detected_prefixes(texts);
+    Ok(resolve_bindings(repo_path, configured, &connections, &prefixes))
+}
+
+pub fn branch_issue_short_name(branch: &BranchRef) -> Option<&str> {
+    match branch.kind {
+        RefKind::LocalBranch => Some(branch.name.as_str()),
+        RefKind::RemoteBranch => branch
+            .remote_name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .and_then(|name| branch.name.strip_prefix(name))
+            .and_then(|name| name.strip_prefix('/'))
+            .filter(|name| !name.is_empty()),
+        RefKind::Tag => None,
+    }
+}
+
+pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut prefixes = HashMap::<String, usize>::new();
+    for text in texts {
+        for (start, _) in text.match_indices('-') {
+            let left = &text[..start];
+            let prefix = left
+                .rsplit(|character: char| {
+                    !character.is_ascii_alphabetic()
+                        && !character.is_ascii_digit()
+                        && character != '_'
+                })
+                .next();
+            let Some(prefix) = prefix else { continue };
+            let digits = text[start + 1..].chars().take_while(char::is_ascii_digit).count();
+            let end = start + 1 + digits;
+            let bounded = start >= prefix.len() && end <= text.len();
+            let valid =
+                bounded
+                    && !prefix.is_empty()
+                    && prefix.len() <= MAX_PREFIX_BYTES
+                    && prefix.starts_with(|character: char| character.is_ascii_alphabetic())
+                    && digits > 0
+                    && digits <= MAX_ISSUE_DIGITS
+                    && text[..start - prefix.len()].chars().next_back().is_none_or(|character| {
+                        !character.is_ascii_alphanumeric() && character != '_'
+                    })
+                    && text[end..].chars().next().is_none_or(|character| {
+                        !character.is_ascii_alphanumeric() && character != '_'
+                    });
+            if valid {
+                *prefixes.entry(prefix.to_ascii_uppercase()).or_default() += 1;
+            }
+        }
+    }
+    let mut prefixes: Vec<_> = prefixes.into_iter().collect();
+    prefixes.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    prefixes.into_iter().map(|(prefix, _)| prefix).collect()
+}
+
+pub fn resolve_bindings(
+    repo_path: &str,
+    mut configured: Vec<RepositoryTrackerBinding>,
+    connections: &[TrackerConnection],
+    detected: &[String],
+) -> Vec<RepositoryTrackerBinding> {
+    let claimed: HashSet<_> =
+        configured.iter().flat_map(|binding| binding.prefixes.iter()).collect();
+    let automatic: Vec<_> =
+        detected.iter().filter(|prefix| !claimed.contains(prefix)).cloned().collect();
+    if !automatic.is_empty() {
+        for connection in connections {
+            if let Some(binding) = configured
+                .iter_mut()
+                .find(|binding| binding.connection_id == connection.connection_id)
+            {
+                binding.prefixes.extend(automatic.iter().cloned());
+            } else {
+                configured.push(RepositoryTrackerBinding {
+                    repository_path: repo_path.to_owned(),
+                    connection_id: connection.connection_id.clone(),
+                    prefixes: automatic.clone(),
+                });
+            }
+        }
+    }
+    configured
+}
+
+pub fn limit_verified_bindings(
+    bindings: Vec<RepositoryTrackerBinding>,
+    priority: &[String],
+) -> Vec<RepositoryTrackerBinding> {
+    let available: HashSet<String> =
+        bindings.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
+    let admitted: HashSet<String> = priority
+        .iter()
+        .filter(|prefix| available.contains(*prefix))
+        .take(MAX_REPOSITORY_ISSUE_PREFIXES)
+        .cloned()
+        .collect();
+    bindings
+        .into_iter()
+        .filter_map(|mut binding| {
+            binding.prefixes.retain(|prefix| admitted.contains(prefix));
+            (!binding.prefixes.is_empty()).then_some(binding)
+        })
+        .collect()
 }
 
 pub fn put_binding_impl(
@@ -289,8 +609,14 @@ where
     let prefix = issue_prefix(&issue_id)?;
     let (client, generation) = {
         let _edit = service.edits.lock().await;
-        let bindings = admitted(Arc::clone(&service.store), repo_path).await?;
-        let connection = service.connection_for_prefix(&bindings, &connection_id, prefix).await?;
+        let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
+        let relevant = candidates
+            .into_iter()
+            .filter(|binding| binding.connection_id == connection_id)
+            .collect();
+        let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
+        let connection =
+            service.connection_for_prefix(&verified.bindings, &connection_id, prefix).await?;
         (service.client(&connection)?, service.cache.snapshot(&connection_id)?)
     };
     match client {
@@ -316,32 +642,108 @@ where
     Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
     E: From<Error>,
 {
+    list_issues_admitted(
+        service,
+        repo_path,
+        connection_id,
+        project_key,
+        offset,
+        TrackerIssueQuery::Assigned,
+        admitted,
+    )
+    .await
+}
+
+pub async fn list_open_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    project_key: String,
+    offset: u32,
+    admitted: F,
+) -> Result<TrackerIssueListOutcome, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    list_issues_admitted(
+        service,
+        repo_path,
+        connection_id,
+        project_key,
+        offset,
+        TrackerIssueQuery::Open,
+        admitted,
+    )
+    .await
+}
+
+async fn list_issues_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    project_key: String,
+    offset: u32,
+    scope: TrackerIssueQuery,
+    admitted: F,
+) -> Result<TrackerIssueListOutcome, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
     issue_tracker::validate_prefix(&project_key)?;
     if offset > issue_tracker::ISSUE_MAX_OFFSET
         || !offset.is_multiple_of(issue_tracker::ISSUE_PAGE_SIZE as u32)
     {
         return Err(invalid("invalid issue tracker page offset").into());
     }
-    let (key, client, generation) = {
+    let (key, client, generation, connection, lookup_failures) = {
         let _edit = service.edits.lock().await;
-        let bindings = admitted(Arc::clone(&service.store), repo_path).await?;
-        let Some(binding) = bindings.iter().find(|binding| {
+        let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
+        let relevant = candidates
+            .into_iter()
+            .filter(|binding| binding.connection_id == connection_id)
+            .collect();
+        let verified = service.verify_detected_bindings(&repo_path, relevant, false).await?;
+        let Some(binding) = verified.bindings.iter().find(|binding| {
             binding.connection_id == connection_id
                 && binding.prefixes.iter().any(|prefix| prefix == &project_key)
         }) else {
-            return Ok(TrackerIssueListOutcome::MissingMapping);
+            let failure = verified
+                .lookup_failures
+                .iter()
+                .find(|failure| failure.project_key == project_key)
+                .map(|failure| failure.reason);
+            return Ok(match failure {
+                Some(reason) => TrackerIssueListOutcome::Unavailable {
+                    reason,
+                    lookup_failures: verified.lookup_failures,
+                },
+                None => TrackerIssueListOutcome::MissingMapping {
+                    lookup_failures: verified.lookup_failures,
+                },
+            });
         };
         let connection =
-            service.connection_for_prefix(&bindings, &connection_id, &project_key).await?;
+            service.connection_for_prefix(&verified.bindings, &connection_id, &project_key).await?;
         let key = (
             binding.repository_path.clone(),
             connection.connection_id.clone(),
             connection.base_url.clone(),
             project_key.clone(),
+            scope,
             offset,
         );
         let client = service.client(&connection)?;
-        (key, client, service.issue_list_generation.load(Ordering::SeqCst))
+        (
+            key,
+            client,
+            service.issue_list_generation.load(Ordering::SeqCst),
+            connection,
+            verified.lookup_failures,
+        )
     };
     let Some(client) = client else {
         let mut lists = service.issue_lists.lock().await;
@@ -350,11 +752,19 @@ where
         }
         return Ok(TrackerIssueListOutcome::Unavailable {
             reason: TrackerIssueListFailure::SignInRequired,
+            lookup_failures,
         });
     };
-    let fetched = client.assigned_open_issues(&project_key, offset).await?;
+    let fetched = match scope {
+        TrackerIssueQuery::Assigned => client.assigned_open_issues(&project_key, offset).await?,
+        TrackerIssueQuery::Open => client.open_issues(&project_key, offset).await?,
+    };
     match fetched {
         TrackerIssueFetch::Page { issues, has_more } => {
+            let records = issues
+                .iter()
+                .map(|issue| providers::issue_sources::youtrack(&connection, issue))
+                .collect::<Result<Vec<_>, Error>>()?;
             let next_offset = if has_more {
                 offset
                     .checked_add(issue_tracker::ISSUE_PAGE_SIZE as u32)
@@ -378,6 +788,7 @@ where
             if service.issue_list_generation.load(Ordering::SeqCst) != generation {
                 return Ok(TrackerIssueListOutcome::Unavailable {
                     reason: TrackerIssueListFailure::ConnectionUnavailable,
+                    lookup_failures,
                 });
             }
             if lists.len() >= ISSUE_LIST_CACHE_CAPACITY && !lists.contains_key(&key) {
@@ -390,13 +801,20 @@ where
                 }
             }
             lists.insert(key, cached);
-            Ok(TrackerIssueListOutcome::Fresh { issues, next_offset, fetched_at_millis })
+            Ok(TrackerIssueListOutcome::Fresh {
+                issues,
+                records,
+                lookup_failures,
+                next_offset,
+                fetched_at_millis,
+            })
         }
         TrackerIssueFetch::Failed(reason) => {
             let mut lists = service.issue_lists.lock().await;
             if service.issue_list_generation.load(Ordering::SeqCst) != generation {
                 return Ok(TrackerIssueListOutcome::Unavailable {
                     reason: TrackerIssueListFailure::ConnectionUnavailable,
+                    lookup_failures,
                 });
             }
             if matches!(
@@ -404,18 +822,27 @@ where
                 TrackerIssueListFailure::PermissionDenied | TrackerIssueListFailure::SignInRequired
             ) {
                 lists.remove(&key);
-                return Ok(TrackerIssueListOutcome::Unavailable { reason });
+                return Ok(TrackerIssueListOutcome::Unavailable { reason, lookup_failures });
             }
             match lists.get(&key).filter(|entry| {
                 entry.fetched_at.elapsed().as_secs() <= ISSUE_LIST_CACHE_AGE_SECONDS
             }) {
-                Some(entry) => Ok(TrackerIssueListOutcome::Stale {
-                    issues: entry.issues.clone(),
-                    next_offset: entry.next_offset,
-                    fetched_at_millis: entry.fetched_at_millis,
-                    reason,
-                }),
-                None => Ok(TrackerIssueListOutcome::Unavailable { reason }),
+                Some(entry) => {
+                    let records = entry
+                        .issues
+                        .iter()
+                        .map(|issue| providers::issue_sources::youtrack(&connection, issue))
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    Ok(TrackerIssueListOutcome::Stale {
+                        issues: entry.issues.clone(),
+                        records,
+                        lookup_failures,
+                        next_offset: entry.next_offset,
+                        fetched_at_millis: entry.fetched_at_millis,
+                        reason,
+                    })
+                }
+                None => Ok(TrackerIssueListOutcome::Unavailable { reason, lookup_failures }),
             }
         }
     }

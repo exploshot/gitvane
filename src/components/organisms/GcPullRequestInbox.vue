@@ -5,7 +5,6 @@ import { computed, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcInboxScoreChip from '@/components/molecules/GcInboxScoreChip.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { onTablistKeydown } from '@/composables/useTablistKeyboard'
@@ -22,16 +21,16 @@ import {
   PR_INBOX_STALE_REASON_COPY,
   providerFailureCopy,
 } from '@/constants/pullRequestInbox'
-import { REVIEW_ANALYSIS_COPY, REVIEW_SCORE_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
-import type { PrInboxAccountStatus, PrInboxRow } from '@/types/generated/bindings'
+import type { PrInboxAccountStatus } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
 const {
   bucket, rows, counts, loading, syncing, error, syncError, accountStatuses, reconnectAccounts, neverSyncedAccounts, failedAccounts,
   accountTruncated, page, filter, filterFields, savedFilterId, savedFilters, rejectedFilterCount, pendingSaveCount,
-  rankingError,
+  rankingError, hiddenCount,
 } = storeToRefs(store)
 const { accounts } = storeToRefs(useProvidersStore())
 
@@ -58,15 +57,23 @@ const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedR
 )
 
 const editable = computed(() => filterFields.value !== null)
-const activeFilterCount = computed(() => [
-  filterFields.value?.title,
-  filterFields.value?.repository,
-  filter.value.includeDrafts ? '' : copy.draft,
-].filter(value => value !== undefined && value.length > 0).length)
+const activeFilterChips = computed(() => {
+  const fields = filterFields.value
+  if (fields === null) return [{ id: 'unsupported' as const, label: copy.unsupportedFilterChip }]
+  const chips: { id: 'title' | 'repository' | 'drafts'; label: string }[] = []
+  if (fields.title.length > 0) chips.push({ id: 'title', label: copy.titleFilterChip(fields.title) })
+  if (fields.repository.length > 0) chips.push({ id: 'repository', label: copy.repositoryFilterChip(fields.repository) })
+  if (!filter.value.includeDrafts) chips.push({ id: 'drafts', label: copy.draftsExcludedFilterChip })
+  return chips
+})
+const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
-  status.bucket === bucket.value && status.teamMembership !== null && status.teamMembership !== undefined))
+  (bucket.value === null || status.bucket === bucket.value) && status.teamMembership !== null && status.teamMembership !== undefined))
+const pageTruncated = computed(() => bucket.value === null
+  ? store.pages.authored?.truncated || store.pages.reviewRequested?.truncated
+  : page.value?.truncated)
 const gitLabAccounts = computed(() => accounts.value.filter((account) => account.kind === 'gitLab'))
 
 function accountLabel(connectionId: string): string | undefined {
@@ -96,8 +103,22 @@ function updatedLabel(updatedAt: number): string {
   return relativeShort(updatedAt, Date.now())
 }
 
-function ranking(row: PrInboxRow) {
-  return store.rankingForRow(row)
+function removeFilter(id: 'title' | 'repository' | 'drafts' | 'unsupported'): void {
+  const fields = filterFields.value
+  if (id === 'unsupported' || fields === null) {
+    titleText.value = ''
+    repositoryText.value = ''
+    includeDrafts.value = true
+    clearFilter()
+    return
+  }
+  if (id === 'title') titleText.value = ''
+  if (id === 'repository') repositoryText.value = ''
+  if (id === 'drafts') includeDrafts.value = true
+  void store.applyFilter(prInboxFilterFromFields({
+    title: id === 'title' ? '' : fields.title,
+    repository: id === 'repository' ? '' : fields.repository,
+  }, id === 'drafts' ? true : filter.value.includeDrafts))
 }
 
 function applyFilter(): void {
@@ -134,6 +155,17 @@ async function saveFilter(): Promise<void> {
     <div class="pr-inbox-toolbar">
       <span class="pr-inbox-title" aria-hidden="true">{{ copy.tabs }}</span>
       <div role="tablist" :aria-label="copy.tabs" class="pr-inbox-tabs" @keydown="onTablistKeydown">
+        <button
+          type="button"
+          role="tab"
+          data-ui="pr-inbox.bucket"
+          data-bucket="all"
+          :aria-selected="bucket === null"
+          :tabindex="bucket === null ? 0 : -1"
+          class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
+          :class="bucket === null ? 'bg-acbg' : ''"
+          @click="store.selectBucket(null)"
+        >{{ copy.allBuckets }}</button>
         <button
           v-for="entry in PR_INBOX_BUCKETS"
           :key="entry"
@@ -179,7 +211,7 @@ async function saveFilter(): Promise<void> {
 
     <p v-if="!editable" role="status" class="pr-inbox-note">{{ copy.unsupportedFilter }}</p>
     <p v-if="rejectedFilterCount > 0" role="status" class="pr-inbox-note">{{ copy.rejectedFilters(rejectedFilterCount) }}</p>
-    <p v-if="error !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ error }}</p>
+    <p v-if="error !== null && rows.length > 0" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ error }}</p>
     <p v-if="syncError !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.sync-error">{{ copy.syncFailed(syncError) }}</p>
     <p v-if="rankingError !== null" role="status" class="pr-inbox-note" data-ui="pr-inbox.ranking-error">{{ REVIEW_ANALYSIS_COPY.rankingUnavailable }}</p>
     <ul v-if="reconnectAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.reconnect">
@@ -192,9 +224,28 @@ async function saveFilter(): Promise<void> {
     <p v-for="status in teamStatuses" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
     <p v-for="account in gitLabAccounts" :key="account.connectionId" role="status" class="pr-inbox-note" data-ui="pr-inbox.gitlab-verdict">{{ account.login }}: {{ copy.gitLabVerdictUnavailable }}</p>
     <p v-if="accountTruncated" role="status" class="pr-inbox-note">{{ copy.accountTruncated }}</p>
-    <p v-if="page?.truncated" role="status" class="pr-inbox-note" data-ui="pr-inbox.truncated">{{ copy.truncated }}</p>
+    <p v-if="pageTruncated" role="status" class="pr-inbox-note" data-ui="pr-inbox.truncated">{{ copy.truncated }}</p>
+
+    <div v-if="activeFilterChips.length > 0" class="pr-inbox-active-filters" data-ui="pr-inbox.active-filters" :aria-label="copy.filters">
+      <button
+        v-for="chip in activeFilterChips"
+        :key="chip.id"
+        type="button"
+        class="pr-inbox-filter-chip"
+        data-ui="pr-inbox.filter-chip"
+        :aria-label="copy.removeFilter(chip.label)"
+        @click="removeFilter(chip.id)"
+      >
+        <span>{{ chip.label }}</span><span aria-hidden="true">×</span>
+      </button>
+      <span v-if="hiddenCount !== null && hiddenCount > 0" role="status" data-ui="pr-inbox.hidden-count" class="pr-inbox-hidden-count">{{ copy.hiddenByFilter(hiddenCount) }}</span>
+    </div>
 
     <GcEmptyState v-if="rows.length === 0 && loading" icon="spinner" :line="copy.loading" />
+    <div v-else-if="rows.length === 0 && error !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
+      <GcEmptyState icon="failed" :line="error" :detail="copy.unavailableDetail" />
+      <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.load()">{{ copy.refresh }}</GcButton>
+    </div>
     <GcEmptyState v-else-if="rows.length === 0 && hasUnavailableResults" icon="failed" :line="copy.unavailable" :detail="copy.unavailableDetail" data-ui="pr-inbox.unavailable" />
     <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />
     <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">
@@ -223,27 +274,21 @@ async function saveFilter(): Promise<void> {
                 <span v-else-if="row.changesCount !== null" data-ui="pr-inbox.file-count">{{ copy.fileCount(row.changesCount) }}</span>
               </span>
             </span>
-            <GcInboxScoreChip
-              v-if="ranking(row) !== null"
-              class="shrink-0"
-              :score="ranking(row)!.rankScore"
-              :components="ranking(row)!.scoreBreakdown"
-            />
-            <GcStatusPill
-              v-else-if="rankingError !== null"
-              class="shrink-0"
-              tone="neutral"
-              :label="REVIEW_SCORE_COPY.unranked"
-              :title="REVIEW_SCORE_COPY.unrankedDetail"
-              data-ui="pr-inbox.unranked"
-            />
-            <GcStatusPill v-if="row.isDraft" class="shrink-0" tone="draft" :label="copy.draft" data-ui="pr-inbox.draft" />
-            <GcStatusPill
-              v-if="row.pullRequest.reviewDecision !== null"
-              class="shrink-0"
-              :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]"
-              :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]"
-            />
+            <span class="pr-inbox-row-statuses">
+              <GcStatusPill
+                v-if="row.pullRequest.reviewDecision !== null"
+                class="shrink-0"
+                :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]"
+                :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]"
+                data-ui="pr-inbox.review-state"
+              />
+              <GcStatusPill
+                class="shrink-0"
+                :tone="row.isDraft ? 'draft' : 'neutral'"
+                :label="row.isDraft ? copy.draft : copy.readyForReview"
+                data-ui="pr-inbox.draft-state"
+              />
+            </span>
           </button>
         </li>
       </ul>
@@ -267,6 +312,11 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-field input, .pr-inbox-field select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); min-width: 0; }
 .pr-inbox-drafts, .pr-inbox-filter-actions { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
 .pr-inbox-filter-actions { justify-content: flex-end; }
+.pr-inbox-active-filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-6); }
+.pr-inbox-filter-chip { display: inline-flex; align-items: center; gap: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-14); padding: 0 var(--gc-size-8); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10_5); }
+.pr-inbox-filter-chip:hover { background: var(--gc-panel); color: var(--gc-tx); }
+.pr-inbox-hidden-count { color: var(--gc-tx2); font-size: var(--gc-size-11_5); }
+.pr-inbox-load-error { display: flex; align-items: center; gap: var(--gc-size-8); }
 .pr-inbox-row { display: flex; align-items: center; gap: var(--gc-size-10); width: 100%; height: 100%; border-bottom: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-7) var(--gc-size-14); text-align: left; }
 .pr-inbox-row:hover { background: var(--gc-elev); }
 .pr-inbox-number { width: var(--gc-size-44); flex: none; color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11_5); }
@@ -274,7 +324,7 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); font-weight: 550; }
 .pr-inbox-row-meta { display: flex; min-width: 0; gap: var(--gc-size-10); overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .pr-inbox-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-inbox-row:focus-visible :deep(.score-popover) { display: grid; }
+.pr-inbox-row-statuses { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-5); min-width: 0; }
 .pr-inbox-note { color: var(--gc-tx2); font-size: var(--gc-size-12); overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .pr-inbox-toolbar { flex-wrap: wrap; }

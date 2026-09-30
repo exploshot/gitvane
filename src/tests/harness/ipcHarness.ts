@@ -3,11 +3,7 @@ import { vi } from 'vitest'
 import type { commands } from '@/types/generated/bindings'
 import type { IpcError } from '@/types/generated/bindings'
 
-// NGG-62: `Commands` is a TYPE QUERY on the real generated bindings module,
-// erased at compile time (the `import type` above never touches the runtime
-// module, so this file never calls real `invoke`). Every command name below
-// is therefore checked against whatever `src/types/generated/bindings.ts`
-// actually exports right now, not a copy of it.
+// NGG-62
 type Commands = typeof commands
 export type CommandName = keyof Commands
 export type CommandFixture<K extends CommandName> =
@@ -20,12 +16,6 @@ export function noFixtureMessage(name: string): string {
     'failure, not a silent pass'
 }
 
-// A `{status:'error', error}` value is a member of `Result<T, IpcError>`
-// for every T, so this satisfies ANY command's specific return type without
-// an `any`/`as` escape hatch - the mapped type below still forces every key
-// of `Commands` to be present, so a command removed or renamed upstream
-// breaks this file at compile time, and a newly added command is missing a
-// required property until it is listed here.
 function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
   return vi.fn(async (): Promise<{ status: 'error'; error: IpcError }> => ({
     status: 'error',
@@ -67,6 +57,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   removeIssueTrackerBinding: notFixtured('removeIssueTrackerBinding'),
   getIssueTrackerPreview: notFixtured('getIssueTrackerPreview'),
   listAssignedIssueTrackerIssues: notFixtured('listAssignedIssueTrackerIssues'),
+  listOpenIssueTrackerIssues: notFixtured('listOpenIssueTrackerIssues'),
   getIssueTrackerAsset: notFixtured('getIssueTrackerAsset'),
   openIssueTrackerIssue: notFixtured('openIssueTrackerIssue'),
 
@@ -74,6 +65,9 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   listProviderAccounts: notFixtured('listProviderAccounts'),
   disconnectProvider: notFixtured('disconnectProvider'),
   mapProviderRepository: notFixtured('mapProviderRepository'),
+  listProviderIssues: notFixtured('listProviderIssues'),
+  getProviderIssue: notFixtured('getProviderIssue'),
+  openProviderIssueInBrowser: notFixtured('openProviderIssueInBrowser'),
   resolveRemoteBranchReview: notFixtured('resolveRemoteBranchReview'),
   createLocalPullRequest: notFixtured('createLocalPullRequest'),
   mergeLocalPullRequest: notFixtured('mergeLocalPullRequest'),
@@ -89,6 +83,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   loadProviderReviewPage: notFixtured('loadProviderReviewPage'),
   submitProviderReview: notFixtured('submitProviderReview'),
   syncPullRequests: notFixtured('syncPullRequests'),
+  getReviewPrecomputeProgress: notFixtured('getReviewPrecomputeProgress'),
+  resolveReviewPullRequestId: notFixtured('resolveReviewPullRequestId'),
   listCachedPullRequests: notFixtured('listCachedPullRequests'),
   saveReviewDraft: notFixtured('saveReviewDraft'),
   deleteDraftComment: notFixtured('deleteDraftComment'),
@@ -200,6 +196,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   pullSubtree: notFixtured('pullSubtree'),
   getWorktreeWipDiff: notFixtured('getWorktreeWipDiff'),
   listDiffFiles: notFixtured('listDiffFiles'),
+  resolveMergeBase: notFixtured('resolveMergeBase'),
   getDiffFile: notFixtured('getDiffFile'),
   getDiffFileStats: notFixtured('getDiffFileStats'),
   getDiffContext: notFixtured('getDiffContext'),
@@ -244,9 +241,11 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getApplicationIdentity: notFixtured('getApplicationIdentity'),
   openRepository: notFixtured('openRepository'),
   canonicalizeRepositoryPath: notFixtured('canonicalizeRepositoryPath'),
+  probeRepositoryPath: notFixtured('probeRepositoryPath'),
   listRepositoryGrants: notFixtured('listRepositoryGrants'),
   revokeRepositoryGrant: notFixtured('revokeRepositoryGrant'),
   resolveRepositoryProviderLink: notFixtured('resolveRepositoryProviderLink'),
+  linkReviewTabRepository: notFixtured('linkReviewTabRepository'),
   resolveReviewTabRepository: notFixtured('resolveReviewTabRepository'),
   resolveLocalRepositoryForProviderRemote: notFixtured('resolveLocalRepositoryForProviderRemote'),
   resolveLocalRepositoryId: notFixtured('resolveLocalRepositoryId'),

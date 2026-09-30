@@ -11,6 +11,5 @@ export const STACK_REVIEW_COPY = {
   unbound: 'No matching pull request',
   gateOpen: 'Join secondary parents are merged',
   gateClosed: 'Join secondary parents are not all merged',
-  loading: 'Loading stack navigation…',
   layer: (index: number, count: number) => `Layer ${index} of ${count}`,
 }

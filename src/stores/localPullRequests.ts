@@ -2,10 +2,14 @@ import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
+import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 import {
   LOCAL_PULL_REQUEST_COPY,
   LOCAL_PULL_REQUEST_ID_PREFIX,
+  LOCAL_PULL_REQUEST_LOAD_TOAST_KEY,
   LOCAL_REVIEW_REPLY_ID_PREFIX,
+  localPullRequestLoadError,
   localMergeRefusal,
   localMergeTargetBranch,
   localPullRequestCreateRefusal,
@@ -13,6 +17,7 @@ import {
   localPullRequestReadRefusal,
   localReviewThreadRefusal,
 } from '@/constants/localPullRequests'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/types/generated/bindings'
 import type {
   DiffFile,
@@ -28,6 +33,25 @@ import type {
 export interface LocalPullRequestIdentity {
   repoPath: string
   localPullRequestId: string
+}
+
+function reviewTaskKey(tabId: string, identity: LocalPullRequestIdentity): string {
+  return JSON.stringify(['local', tabId, identity.repoPath, identity.localPullRequestId])
+}
+
+function reportCachedLoadFailure(tabId: string, review: LocalReviewState, message: string, retry: () => Promise<unknown>): void {
+  if (review.record === null) {
+    review.error = message
+    return
+  }
+  review.error = null
+  useToastStore().show({
+    key: `local-review-refresh:${reviewTaskKey(tabId, review.identity)}`,
+    kind: 'error',
+    message: LOCAL_PULL_REQUEST_COPY.refreshFailed,
+    details: message,
+    action: { label: LOCAL_PULL_REQUEST_COPY.retryReview, run: async () => { await retry() } },
+  })
 }
 
 export interface LocalPullRequestCreateInput {
@@ -67,6 +91,7 @@ interface LocalPullRequestsState {
   error: string | null
   createError: string | null
   generation: number
+  activeTaskId: BackgroundTaskId | null
   reviews: Record<string, LocalReviewState>
 }
 
@@ -88,34 +113,83 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     error: null,
     createError: null,
     generation: 0,
+    activeTaskId: null,
     reviews: {},
   }),
   actions: {
+    clearRepository(): void {
+      const path = this.repoPath
+      ++this.generation
+      const tasks = useBackgroundTasksStore()
+      if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
+      this.activeTaskId = null
+      if (path !== null) {
+        useToastStore().remove(`${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${path}`)
+        for (const failure of tasks.failures) {
+          if (failure.kind === 'localPullRequests' && failure.repoPath === path) tasks.dismiss(failure.id)
+        }
+      }
+      this.repoPath = null
+      this.records = []
+      this.loading = false
+      this.loaded = false
+      this.error = null
+      this.createError = null
+    },
     async load(repoPath: string): Promise<boolean> {
+      if (this.repoPath !== null && this.repoPath !== repoPath) this.clearRepository()
       const generation = ++this.generation
+      const tasks = useBackgroundTasksStore()
+      const toasts = useToastStore()
+      if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
+      const taskId = tasks.begin({ kind: 'localPullRequests', repoPath })
+      this.activeTaskId = taskId
+      const toastKey = `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${repoPath}`
+      const fail = (message: string, details: string): void => {
+        this.error = message
+        tasks.fail(taskId, message, {
+          available: () => this.repoPath === repoPath,
+          run: () => { void this.load(repoPath) },
+        })
+        toasts.show({ key: toastKey, kind: 'error', message, details, action: {
+          label: LOCAL_PULL_REQUEST_COPY.refresh,
+          run: async () => { await this.load(repoPath) },
+        } })
+      }
       this.repoPath = repoPath
       this.loading = true
       this.loaded = false
       this.error = null
+      toasts.remove(toastKey)
       try {
         const result = await commands.listLocalPullRequests({ repository_path: repoPath })
-        if (generation !== this.generation || repoPath !== this.repoPath) return false
+        if (generation !== this.generation || repoPath !== this.repoPath) {
+          tasks.abandon(taskId)
+          return false
+        }
         if (result.status === 'error') {
-          this.error = result.error.message
+          fail(localPullRequestLoadError(result.error), result.error.message)
           return false
         }
         if (result.data.kind === 'Refused') {
-          this.error = localPullRequestReadRefusal(result.data.data.reason)
+          const details = localPullRequestReadRefusal(result.data.data.reason)
+          fail(LOCAL_PULL_REQUEST_COPY.loadFailed, details)
           return false
         }
         this.records = markRaw(result.data.data.records)
         this.loaded = true
+        tasks.settle(taskId)
         return true
       } catch (reason: unknown) {
-        if (generation === this.generation && repoPath === this.repoPath) this.error = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        if (generation === this.generation && repoPath === this.repoPath) {
+          fail(LOCAL_PULL_REQUEST_COPY.loadFailed, errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed))
+        } else tasks.abandon(taskId)
         return false
       } finally {
-        if (generation === this.generation && repoPath === this.repoPath) this.loading = false
+        if (generation === this.generation && repoPath === this.repoPath) {
+          this.loading = false
+          this.activeTaskId = null
+        }
       }
     },
     async create(repoPath: string, input: LocalPullRequestCreateInput): Promise<LocalPullRequestRecord | null> {
@@ -172,6 +246,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       }
     },
     closeReview(tabId: string): void {
+      const review = this.reviews[tabId]
+      if (review !== undefined) useBackgroundTasksStore().abandonOwner(reviewTaskKey(tabId, review.identity))
       delete this.reviews[tabId]
     },
     showSection(tabId: string, section: LocalReviewState['section']): void {
@@ -194,19 +270,29 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         repository_path: review.identity.repoPath,
         id: review.identity.localPullRequestId,
       }
+      const tasks = useBackgroundTasksStore()
+      const identityKey = reviewTaskKey(tabId, review.identity)
+      const taskId = tasks.begin({ kind: 'pr-load', repoPath: review.identity.repoPath,
+        subject: review.identity.localPullRequestId, identityKey })
       try {
         const opened = await commands.openLocalPullRequest(request)
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
         if (opened.status === 'error') {
-          review.error = opened.error.message
+          const message = opened.error.message
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
+          tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
         if (opened.data.kind === 'Missing') {
-          review.error = LOCAL_PULL_REQUEST_COPY.missing
+          const message = LOCAL_PULL_REQUEST_COPY.missing
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
+          tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
         if (opened.data.kind === 'Refused') {
-          review.error = localPullRequestReadRefusal(opened.data.data.reason)
+          const message = localPullRequestReadRefusal(opened.data.data.reason)
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
+          tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
         const record = opened.data.data.record
@@ -216,11 +302,15 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
         if (diff.status === 'error') {
-          review.error = diff.error.message
+          const message = diff.error.message
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
+          tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
         if (diff.data.kind === 'Refused') {
-          review.error = localPullRequestDiffRefusal(diff.data.data.reason)
+          const message = localPullRequestDiffRefusal(diff.data.data.reason)
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
+          tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
         review.record = markRaw(diff.data.data.diff.record)
@@ -238,10 +328,16 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         return true
       } catch (reason: unknown) {
-        if (this.reviews[tabId] === review && review.generation === generation) review.error = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        if (this.reviews[tabId] === review && review.generation === generation) {
+          const message = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
+          tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
+        }
         return false
       } finally {
         if (this.reviews[tabId] === review && review.generation === generation) review.loading = false
+        if (this.reviews[tabId] === review && review.generation === generation
+          && tasks.tasks.some(task => task.id === taskId)) tasks.settle(taskId)
       }
     },
     async loadThreads(tabId: string): Promise<boolean> {
@@ -249,6 +345,9 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       if (review === undefined || review.record === null || review.threadsLoading) return false
       review.threadsLoading = true
       review.threadsError = null
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.begin({ kind: 'pr-comments', repoPath: review.identity.repoPath,
+        subject: review.identity.localPullRequestId, identityKey: reviewTaskKey(tabId, review.identity) })
       try {
         const result = await commands.listLocalReviewThreads({
           repositoryPath: review.identity.repoPath,
@@ -256,20 +355,27 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           expectedRevisionOid: review.record.revision_oid,
         })
         if (result.status === 'error') {
-          review.threadsError = result.error.message
+          const message = result.error.message
+          review.threadsError = message
+          tasks.fail(taskId, message, retryAlways(() => { void this.loadThreads(tabId) }))
           return false
         }
         if (result.data.kind === 'refused') {
-          review.threadsError = localReviewThreadRefusal(result.data.reason)
+          const message = localReviewThreadRefusal(result.data.reason)
+          review.threadsError = message
+          tasks.fail(taskId, message, retryAlways(() => { void this.loadThreads(tabId) }))
           return false
         }
         review.threads = markRaw(result.data.result.threads)
         return true
       } catch (reason: unknown) {
-        review.threadsError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        const message = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        review.threadsError = message
+        tasks.fail(taskId, message, retryAlways(() => { void this.loadThreads(tabId) }))
         return false
       } finally {
         review.threadsLoading = false
+        if (tasks.tasks.some(task => task.id === taskId)) tasks.settle(taskId)
       }
     },
     async replyThread(tabId: string, threadId: string, body: string): Promise<boolean> {

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 234
+COMMAND_COUNT = 244
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -37,9 +37,15 @@ class IpcBindingsContractTests(unittest.TestCase):
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
+        self.assertEqual(contract["commandCount"], 241)
+        self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
         ).read_text().splitlines()
+        self.assertIn(
+            "async listOpenIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {",
+            signatures,
+        )
         names = []
         for signature in signatures:
             match = re.fullmatch(r"async ([A-Za-z][A-Za-z0-9]*)\(.*", signature)
@@ -51,7 +57,11 @@ class IpcBindingsContractTests(unittest.TestCase):
             for parts in [command.split("_")]
         ]
         self.assertGreaterEqual(len(names), 200)
-        self.assertEqual(names, expected)
+        self.assertEqual(len(names), COMMAND_COUNT)
+        self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
+        self.assertEqual(
+            [name for name in names if name != "listOpenIssueTrackerIssues"], expected
+        )
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

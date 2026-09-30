@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
+
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     dto::{ChangedFile, FileChangeKind},
@@ -26,8 +27,8 @@ use serde_json::{json, Value};
 use shared_errors::{Error, ReviewCaptureRejection};
 use shared_types::{
     provider::{ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind},
-    AppSettings, InboxSignalValue, ReviewAnalysisScope, ReviewDensity, ReviewNodeId,
-    ReviewOrderRuleOverride, ReviewOrderRuleTable, SetReviewDensityRequest,
+    AppSettings, InboxSignalValue, ReviewAnalysisScope, ReviewDensity, ReviewNodeExpansion,
+    ReviewNodeId, ReviewOrderRuleOverride, ReviewOrderRuleTable, SetReviewDensityRequest,
     SetReviewNodeExpandedRequest, DEFAULT_MAX_SYMBOL_FANOUT,
 };
 use store::{
@@ -61,6 +62,22 @@ const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 
+async fn analyze_pull_request_manifest_impl(
+    review: WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    credentials: &Arc<dyn RepositoryCredentials>,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<ReviewAnalysisManifest, IpcError> {
+    let scope =
+        run_review_analysis(review, store, provider, credentials, service, progress, None).await?;
+    store
+        .get_review_analysis_manifest(scope)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
+}
 async fn load_analysis(
     store: &store::SqlStore,
     scope: ReviewAnalysisScope,
@@ -339,6 +356,55 @@ fn target_with_head(head_oid: String) -> ResolvedReviewTarget {
     let mut target = target();
     target.pull_request.head_oid = CommitOid::parse(&head_oid).unwrap();
     target
+}
+
+#[tokio::test]
+async fn live_review_without_cached_pull_request_persists_durable_draft_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
+    let target = target();
+    store.upsert_provider_account(target.account.clone()).await.unwrap();
+    store.upsert_provider_repository(target.repository.clone()).await.unwrap();
+    assert!(store
+        .find_pull_request_by_provider_repository_and_number(
+            target.repository.id.clone(),
+            PULL_REQUEST_NUMBER,
+        )
+        .await
+        .unwrap()
+        .is_none());
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(HEAD_OID, 1)),
+    ]);
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&scope(), Arc::clone(&transport)),
+    )
+    .await;
+
+    let first_id =
+        resolve_review_pull_request_id_impl(&workspace_review(), &store, &provider).await.unwrap();
+    let stored = store
+        .find_pull_request_by_provider_repository_and_number(
+            target.repository.id.clone(),
+            PULL_REQUEST_NUMBER,
+        )
+        .await
+        .unwrap()
+        .expect("live review persisted");
+    assert_eq!(first_id, stored.id.as_str());
+    assert_eq!(stored.remote_pull_request_id, REMOTE_PULL_REQUEST_ID);
+    assert_eq!(stored.head_oid.as_str(), HEAD_OID);
+    assert_eq!(stored.base_oid.as_ref().map(CommitOid::as_str), Some(TARGET_TIP_OID));
+    let second_id =
+        resolve_review_pull_request_id_impl(&workspace_review(), &store, &provider).await.unwrap();
+    assert_eq!(second_id, first_id);
+    transport.assert_paths(&[
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+    ]);
 }
 
 #[tokio::test]
@@ -708,7 +774,7 @@ fn every_provider_refusal_carries_its_own_rejection_and_ipc_payload() {
 #[tokio::test]
 async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_rows() {
     let directory = tempfile::tempdir().unwrap();
-    let store = store::open_app_sql_store(&directory.path().join("app")).unwrap();
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
     let target = target();
     let selector = selector(&target);
     store.upsert_provider_account(target.account.clone()).await.unwrap();
@@ -723,20 +789,22 @@ async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_ro
     )
     .unwrap();
     let review = workspace_review();
-    let result = publish_captured_review(
-        &target,
+    let result = publish_captured_review(CapturedReviewPublication {
+        target: &target,
         baseline,
-        connection(&scope()),
-        foreign,
-        &ReviewOrderRuleTable::default(),
-        &shared_errors::ReviewOrderRuleSource::Global,
-        ReviewPublicationContext {
+        connection: connection(&scope()),
+        captured: foreign,
+        table: &ReviewOrderRuleTable::default(),
+        table_source: &shared_errors::ReviewOrderRuleSource::Global,
+        publication: ReviewPublicationContext {
             review: &review,
             store: &store,
             provider: &provider,
             prefer_local: false,
         },
-    )
+        progress: &Channel::new(|_| Ok(())),
+        cancellation: None,
+    })
     .await;
     match result {
         Err(error) => {
@@ -1166,17 +1234,19 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         )
         .await
         .unwrap(),
-        vec![node.clone()]
+        ReviewNodeExpansion { node_id: node.clone(), expanded: true }
     );
     assert_eq!(
-        get_review_node_expansions_impl(analysis.scope.clone(), &store, &provider).await.unwrap(),
+        get_review_node_expansions_impl(analysis.scope.clone(), 0, &store, &provider)
+            .await
+            .unwrap(),
         Some(vec![node.clone()])
     );
     assert_eq!(
         set_review_node_expanded_impl(
             SetReviewNodeExpandedRequest {
                 scope: analysis.scope.clone(),
-                node_id: node,
+                node_id: node.clone(),
                 expanded: false
             },
             &store,
@@ -1184,7 +1254,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         )
         .await
         .unwrap(),
-        Vec::<ReviewNodeId>::new()
+        ReviewNodeExpansion { node_id: node, expanded: false }
     );
     assert!(get_review_file_diff_impl(
         analysis.scope.clone(),
@@ -1327,6 +1397,8 @@ fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
     let listing = PullRequestInboxListing {
         rows: vec![PullRequestInboxRow {
             provider_account_id: account_id,
+            provider_kind: StoredProviderKind::GitHub,
+            provider_host: ProviderHost::parse("github.com").expect("provider host"),
             bucket: PullRequestInboxBucket::Authored,
             is_draft: false,
             repository_remote_id: REMOTE_REPOSITORY_ID.to_owned(),
@@ -1335,6 +1407,7 @@ fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
         }],
         authored_count: 1,
         review_requested_count: 0,
+        all_count: 1,
         truncated: false,
         states: Vec::new(),
     };
@@ -1412,7 +1485,7 @@ async fn inactive_account_is_refused_before_preference_persistence() {
         base_oid: BASE_OID.to_owned(),
         head_oid: HEAD_OID.to_owned(),
     };
-    let expansions = get_review_node_expansions_impl(scope, &store, &provider).await;
+    let expansions = get_review_node_expansions_impl(scope, 0, &store, &provider).await;
     match expansions {
         Err(error) => assert!(error.message.contains("not connected")),
         Ok(_) => panic!("inactive account must not read expansions"),
@@ -1836,15 +1909,27 @@ async fn no_link_analysis_and_cached_lookup_use_sandbox() {
 async fn manifest_and_page_lookup_read_published_chunks() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let analysis = fixture.analyze().await.unwrap();
-    let manifest = get_review_analysis_manifest_impl(
+    let phases = Arc::new(Mutex::new(Vec::new()));
+    let captured_phases = Arc::clone(&phases);
+    let progress = Channel::new(move |body| {
+        let update: ReviewRepositoryProgress = match body {
+            tauri::ipc::InvokeResponseBody::Json(json) => serde_json::from_str(&json)?,
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => serde_json::from_slice(&bytes)?,
+        };
+        captured_phases.lock().unwrap().push(update.phase);
+        Ok(())
+    });
+    let manifest = get_review_analysis_manifest_with_progress(
         workspace_review(),
         &fixture.store,
         &fixture.provider,
         &fixture.service,
-        &Channel::new(|_| Ok(())),
+        &progress,
+        false,
     )
     .await
     .unwrap();
+    assert_eq!(*phases.lock().unwrap(), vec![ReviewRepositoryPhase::Complete]);
     assert!(!analysis.stacks.is_empty());
     assert_eq!(manifest.stack_ids.len(), analysis.stacks.len());
     assert_eq!(manifest.scope, analysis.scope);
@@ -1886,12 +1971,13 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
     let analysis = fixture.analyze().await.unwrap();
     let review = workspace_review();
     let progress = Channel::new(|_| Ok(()));
-    let manifest = get_review_analysis_manifest_impl(
+    let manifest = get_review_analysis_manifest_with_progress(
         review.clone(),
         &fixture.store,
         &fixture.provider,
         &fixture.service,
         &progress,
+        true,
     )
     .await
     .unwrap();
@@ -1900,12 +1986,13 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
     let changed = settings_with_global_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 1);
     assert_ne!(changed.review_order.global.digest(), manifest.order_rule_digest);
     store::put_app_settings(&fixture.store, &changed).unwrap();
-    let manifest_error = get_review_analysis_manifest_impl(
+    let manifest_error = get_review_analysis_manifest_with_progress(
         review.clone(),
         &fixture.store,
         &fixture.provider,
         &fixture.service,
         &progress,
+        true,
     )
     .await
     .expect_err("changed rules reject the manifest");
@@ -2081,6 +2168,183 @@ async fn offline_preparation_retains_link_local_recovery() {
         resolved.repository_access.unwrap().as_ref(),
         ResolvedReviewRepository::Linked { .. }
     ));
+}
+
+#[tokio::test]
+async fn precompute_failure_retains_link_local_repository_refusal() {
+    const PRECOMPUTE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+    let fixture = ManagedCommandFixture::new(false, true).await;
+    let queue = ReviewPrecomputeQueue::default();
+    let key = fixture.target.pull_request.id.as_str().to_owned();
+    let head = fixture.target.pull_request.head_oid.as_str().to_owned();
+    queue
+        .enqueue_with_progress(
+            fixture.target.account.id.as_str().to_owned(),
+            key.clone(),
+            head.clone(),
+            "fixture-order-rules".to_owned(),
+            |sink, cancellation| {
+                review_precompute_work(
+                    workspace_review(),
+                    sink,
+                    cancellation,
+                    Arc::clone(&fixture.store),
+                    Arc::new(fixture.provider),
+                    credentials(),
+                    Arc::new(fixture.service),
+                )
+            },
+        )
+        .expect("admit precompute");
+    let retained = tokio::time::timeout(PRECOMPUTE_DEADLINE, async {
+        loop {
+            if let Some(error) = queue.failure(&key, &head).expect("failure state") {
+                break error;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("precompute settles");
+    assert!(matches!(
+        &retained,
+        Error::ReviewPrecomputeFailed { source, .. }
+            if matches!(source.as_ref(), Error::ReviewRepository { reason: ReviewRepositoryRejection::Offline })
+    ));
+    let ipc = IpcError::from(retained);
+    assert!(matches!(
+        ipc.refusal,
+        Some(IpcRefusal::ReviewRepository {
+            reason: crate::error::refusal::IpcReviewRepositoryRefusal::Offline
+        })
+    ));
+}
+
+#[tokio::test]
+async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+    let directory = tempfile::tempdir().expect("temporary store");
+    let store = store::open_app_sql_store(&directory.path().join("app")).expect("open store");
+    let mut target = target();
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let stale_head = target.pull_request.head_oid.as_str().to_owned();
+    let new_head = TARGET_TIP_OID.to_owned();
+    let key = target.pull_request.id.as_str().to_owned();
+    let account_id = target.account.id.as_str().to_owned();
+    let digest = ReviewOrderRuleTable::default().digest();
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait = Arc::clone(&release);
+    queue
+        .with_sync_admission(async {
+            target.pull_request.head_oid = CommitOid::parse(&new_head).expect("new head");
+            store.upsert_pull_request(target.pull_request.clone()).await.expect("sync new head");
+            queue
+                .enqueue_with_progress(
+                    account_id.clone(),
+                    key.clone(),
+                    new_head.clone(),
+                    digest.clone(),
+                    move |_, _| async move {
+                        started.send(()).expect("new job starts");
+                        wait.notified().await;
+                        Ok(())
+                    },
+                )
+                .expect("schedule new head");
+        })
+        .await;
+    tokio::time::timeout(DEADLINE, received.recv()).await.expect("new job starts");
+    let stale_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = Arc::clone(&stale_started);
+    let joined = queue
+        .enqueue_current_with_subscription(
+            &store,
+            account_id,
+            key.clone(),
+            stale_head.clone(),
+            digest.clone(),
+            move |_, _| async move {
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect("stale request is ignored")
+        .expect("joins new job");
+    assert!(!stale_started.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(matches!(&*joined.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    assert!(queue.has_job(&key, &new_head, &digest).expect("new job retained"));
+    assert!(!queue.has_job(&key, &stale_head, &digest).expect("old job absent"));
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn stale_manifest_digest_joins_new_rules_job_without_replacing_it() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+    let directory = tempfile::tempdir().expect("temporary store");
+    let store = store::open_app_sql_store(&directory.path().join("app")).expect("open store");
+    let target = target();
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let head = target.pull_request.head_oid.as_str().to_owned();
+    let key = target.pull_request.id.as_str().to_owned();
+    let account_id = target.account.id.as_str().to_owned();
+    let old_digest = ReviewOrderRuleTable::default().digest();
+    let changed = settings_with_global_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 1);
+    let new_digest = changed.review_order.global.digest();
+    assert_ne!(old_digest, new_digest);
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait = Arc::clone(&release);
+    queue
+        .with_sync_admission(async {
+            store::put_app_settings(&store, &changed).expect("change order rules");
+            queue
+                .enqueue_with_progress(
+                    account_id.clone(),
+                    key.clone(),
+                    head.clone(),
+                    new_digest.clone(),
+                    move |_, _| async move {
+                        started.send(()).expect("new job starts");
+                        wait.notified().await;
+                        Ok(())
+                    },
+                )
+                .expect("schedule new rules");
+        })
+        .await;
+    tokio::time::timeout(DEADLINE, received.recv()).await.expect("new job starts");
+    let stale_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = Arc::clone(&stale_started);
+    let joined = queue
+        .enqueue_current_with_subscription(
+            &store,
+            account_id,
+            key.clone(),
+            head.clone(),
+            old_digest.clone(),
+            move |_, _| async move {
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect("stale digest is ignored")
+        .expect("joins new rules job");
+    assert!(!stale_started.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(matches!(&*joined.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    assert!(queue.has_job(&key, &head, &new_digest).expect("new job retained"));
+    assert!(!queue.has_job(&key, &head, &old_digest).expect("old job absent"));
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
 }
 
 #[test]
@@ -2271,7 +2535,7 @@ async fn publish_card_fixture_with_stacks(
         .await
         .unwrap();
     let reconciled = reconcile_review_capture(fixture.worktree.to_str().unwrap(), capture).unwrap();
-    let (mut analysis, _) = analyze_pull_request_with_rules_and_phase_durations(
+    let (mut analysis, _) = review_analysis::analyze_pull_request_with_rules_and_phase_durations(
         fixture.worktree.to_str().unwrap(),
         &reconciled.inventory,
         &ReviewOrderRuleTable::default(),
@@ -2363,12 +2627,13 @@ async fn manifest_and_pages_cover_large_published_inventory() {
     assert!(analysis.files.len() > 3_000);
     assert!(analysis.stacks.len() > 256);
     let initial_loads = fixture.store.review_analysis_load_count();
-    let manifest = get_review_analysis_manifest_impl(
+    let manifest = get_review_analysis_manifest_with_progress(
         workspace_review(),
         &fixture.store,
         &fixture.provider,
         &fixture.service,
         &Channel::new(|_| Ok(())),
+        true,
     )
     .await
     .unwrap();

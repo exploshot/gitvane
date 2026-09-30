@@ -21,7 +21,7 @@ async function connectedLink(linked: LinkedProviderRepository): Promise<Reposito
   return { kind: 'connected', repository: linked, connectionId: match.connectionId }
 }
 
-export async function resolveRepositoryProviderLink(repoPath: string): Promise<RepositoryProviderLink> {
+async function resolveProviderLink(repoPath: string, allowUnverified: boolean): Promise<RepositoryProviderLink> {
   const outcome = await commands.resolveRepositoryProviderLink(repoPath)
   if (outcome.status === 'error') return { kind: 'error', message: outcome.error.message }
   const resolution = outcome.data.resolution
@@ -32,7 +32,9 @@ export async function resolveRepositoryProviderLink(repoPath: string): Promise<R
     case 'ambiguous': return { kind: 'ambiguousRepositories', candidates: resolution.candidates }
     // see NGG-347: a single candidate with no cached provider-repository row
     // to confirm it never joins the resolved arm below.
-    case 'unverified': return { kind: 'notLinked', reason: 'unverifiedCandidate' }
+    case 'unverified': return allowUnverified
+      ? connectedLink(resolution.repository)
+      : { kind: 'notLinked', reason: 'unverifiedCandidate' }
     // see NGG-330 review: both only arise after the same cache confirmation
     // as `resolved` (repository_provider_link_commands.rs:196-199,113-119);
     // the conflict is local link bookkeeping, not remote identity.
@@ -41,6 +43,14 @@ export async function resolveRepositoryProviderLink(repoPath: string): Promise<R
     case 'providerRepositoryAlreadyLinked':
       return connectedLink(resolution.repository)
   }
+}
+
+export function resolveRepositoryProviderLink(repoPath: string): Promise<RepositoryProviderLink> {
+  return resolveProviderLink(repoPath, false)
+}
+
+export function resolveRepositoryIssueProviderLink(repoPath: string): Promise<RepositoryProviderLink> {
+  return resolveProviderLink(repoPath, true)
 }
 
 export function useRepositoryProviderAccount(repoPath: () => string | null) {

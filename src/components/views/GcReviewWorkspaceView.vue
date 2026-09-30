@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
@@ -22,13 +22,18 @@ import { useShellStore } from '@/stores/shell'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
-import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
+import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
+import { commands } from '@/types/generated/bindings'
+import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
+import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack, WorkspaceReview } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
-import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { PROVIDER_COPY } from '@/constants/providers'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
-import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
+import { BACKGROUND_TASK_PERCENT } from '@/constants/backgroundTasks'
+import { reviewProgressFraction, reviewProgressTaskDetail, REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 const workspace = useWorkspaceStore()
@@ -38,6 +43,8 @@ const drafts = useReviewDraftsStore()
 const shell = useShellStore()
 const analysis = useReviewAnalysisStore()
 const localPullRequests = useLocalPullRequestsStore()
+const backgroundTasks = useBackgroundTasksStore()
+const toasts = useToastStore()
 const marks = useReviewMarksStore()
 const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
@@ -58,6 +65,7 @@ const dependencyInsights = useDependencyInsightsStore()
 const detailPaneOpen = ref(true)
 const shortcutSheetOpen = ref(false)
 const constellation = ref<InstanceType<typeof GcReviewConstellation> | null>(null)
+const providerReview = ref<InstanceType<typeof GcProviderReview> | null>(null)
 const detailPane = ref<InstanceType<typeof GcReviewDetailPane> | null>(null)
 const showAnalysis = computed(() => analysis.active.analysis !== null || analysis.active.error !== null
   || analysis.active.loading || analysis.active.analyzing)
@@ -65,6 +73,17 @@ const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.ac
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
 const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)
 const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
+const activeAnalysisOwnerKey = computed(() => providerTab.value === null ? null
+  : providerReviewTaskKey(providerTab.value.review, accountFor(providerTab.value.review.connectionId)))
+watch(() => [activeAnalysisOwnerKey.value, analysis.active.phase, analysis.active.progress, analysis.active.analyzing] as const,
+  ([ownerKey, phase, progress, analyzing]) => {
+    if (ownerKey === null) return
+    const task = analysis.analysisTask(ownerKey)
+    if (task === undefined) return
+    backgroundTasks.describe(task.taskId, reviewProgressTaskDetail(phase, progress, analyzing))
+    if (phase !== null) backgroundTasks.report(task.taskId,
+      Math.round(reviewProgressFraction(progress, phase) * BACKGROUND_TASK_PERCENT), BACKGROUND_TASK_PERCENT)
+  })
 const localReview = computed(() => localTab.value === null ? null : localPullRequests.reviews[localTab.value.id] ?? null)
 watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyInsights.clearSelection() })
 watch(() => [analysis.active.analysis?.scope, providerTab.value?.review] as const, ([scope, review]) => {
@@ -72,12 +91,25 @@ watch(() => [analysis.active.analysis?.scope, providerTab.value?.review] as cons
 }, { immediate: true })
 const detailReviewNodeId = ref<ReviewNodeId | null>(null)
 watch(() => analysis.active.analysis?.scope, () => { detailReviewNodeId.value = null })
-const account = computed(() => providers.accounts.find(account => account.connectionId === providerTab.value?.review.connectionId))
+function accountFor(connectionId: string | undefined) {
+  if (connectionId === undefined) return null
+  return providers.accounts.find(candidate => candidate.connectionId === connectionId) ?? null
+}
+const account = computed(() => accountFor(providerTab.value?.review.connectionId))
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
-const draftNotice = computed(() => drafts.isDurable(tab.value?.id ?? '') ? REVIEW_DRAFT_COPY.persisted : REVIEW_DRAFT_COPY.unavailable)
+const sessionCommentsPending = computed(() => (drafts.records[tab.value?.id ?? '']?.sessionDraft?.comments.length ?? 0) > 0)
+const draftNotice = computed(() => {
+  const state = drafts.records[tab.value?.id ?? '']
+  if (state === undefined || state.syncState === 'resolving') return null
+  if (state.localRepositoryId === null) return REVIEW_DRAFT_COPY.unavailable
+  if (state.pullRequestId === null) return REVIEW_DRAFT_COPY.pullRequestUnavailable
+  return sessionCommentsPending.value ? REVIEW_DRAFT_COPY.sessionComments : REVIEW_DRAFT_COPY.persisted
+})
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
-const canAnalyze = computed(() => analysis.active.analysis === null && !analysis.active.loading && !analysis.active.analyzing)
+const canAnalyze = computed(() => account.value !== null && analysis.active.analysis === null
+  && analysis.active.recovery !== 'linkLocalRepository'
+  && !analysis.active.loading && !analysis.active.analyzing)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
 const localAnalysisMode = computed(() => analysis.selectedAnchor !== null)
 const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
@@ -92,19 +124,103 @@ const priorityByPath = computed<Readonly<Record<string, ReviewPriority>>>(() => 
   }
   return priorities
 })
+const expansionKeysByStackId = computed(() => {
+  const keysByStackId = new Map<string, ReadonlySet<string>>()
+  for (const [ordinal, page] of Object.entries(analysis.active.pages)) {
+    const keys = analysis.active.pageExpansions[Number(ordinal)]
+    if (keys !== undefined) keysByStackId.set(page.stack.id, keys)
+  }
+  return keysByStackId
+})
 function back(): void { shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface }) }
 function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
 }
+async function trackAnalysis(review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void): Promise<void> {
+  const taskAccount = accountFor(review.connectionId)
+  const ownerKey = providerReviewTaskKey(review, taskAccount)
+  const existing = analysis.analysisTask(ownerKey)
+  if (existing?.headOid === headOid) {
+    await existing.promise
+    return
+  }
+  if (existing !== undefined) backgroundTasks.abandon(existing.taskId)
+  const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
+    identityKey: ownerKey })
+  const isCurrentReview = (): boolean => {
+    const current = analysis.activeReview
+    return current !== null && current.connectionId === review.connectionId && current.remoteId === review.remoteId
+      && current.number === review.number && analysis.activeHeadOid === headOid
+  }
+  const promise = (async () => {
+    try {
+      await run()
+      if (isCurrentReview() && analysis.active.analyzing) {
+        await new Promise<void>((resolve) => {
+          const stop = watch(() => [analysis.active.analyzing, analysis.activeReview, analysis.activeHeadOid] as const,
+            () => { if (!isCurrentReview() || !analysis.active.analyzing) { stop(); resolve() } })
+          if (!isCurrentReview() || !analysis.active.analyzing) { stop(); resolve() }
+        })
+      }
+      if (!isCurrentReview()) { backgroundTasks.abandon(taskId); return }
+      const message = analysis.active.error
+      if (message !== null) backgroundTasks.fail(taskId, message, {
+        available: () => activeAnalysisOwnerKey.value === ownerKey,
+        run: retry,
+      })
+      else backgroundTasks.settle(taskId)
+    } finally {
+      analysis.removeAnalysisTask(ownerKey, taskId)
+      if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.abandon(taskId)
+    }
+  })()
+  analysis.registerAnalysisTask(ownerKey, { taskId, headOid, promise })
+  await promise
+}
 function loadAnalysis(): void {
-  if (!providerTab.value) return
-  void analysis.load(providerTab.value.review, record.value?.detail?.request.headOid ?? null)
+  const current = providerTab.value
+  if (current === null) { analysis.deactivate(); return }
+  const headOid = record.value?.detail?.request.headOid ?? null
+  void trackAnalysis(
+    current.review, headOid,
+    () => analysis.load(current.review, headOid),
+    loadAnalysis,
+  )
 }
 function analyze(): void {
-  const review = providerTab.value?.review
+  const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid
-  if (review && headOid) void analysis.analyze(review, headOid)
+  if (current === null || headOid === undefined || account.value === null) return
+  void trackAnalysis(current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
+}
+async function linkRepository(): Promise<void> {
+  const current = providerTab.value
+  if (current === null || shell.repositoryPickerOpen) return
+  shell.repositoryPickerOpen = true
+  try {
+    const selected = await commands.openRepository()
+    if (selected.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return }
+    if (selected.data === null) return
+    if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
+      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
+      return
+    }
+    const linked = await commands.linkReviewTabRepository(
+      selected.data.path, current.review.connectionId, current.review.remoteId
+    )
+    if (linked.status === 'error') {
+      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? 'warning' : 'error',
+        message: linked.error.code === REVIEW_REPOSITORY_NOT_FOUND ? REVIEW_REPOSITORY_LINK_COPY.noMatch : REVIEW_REPOSITORY_LINK_COPY.failed })
+      return
+    }
+    if (providerTab.value?.id !== current.id) return
+    await drafts.refreshRepository(current.id)
+    const headOid = record.value?.detail?.request.headOid ?? null
+    await trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
+  } catch {
+    toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })
+  } finally { shell.repositoryPickerOpen = false }
 }
 async function recover(): Promise<void> {
   const current = providerTab.value
@@ -114,7 +230,10 @@ async function recover(): Promise<void> {
     if (!await reviews.sync(current.id)) return
     await reviews.load(current.id)
     const headOid = reviews.records[current.id]?.detail?.request.headOid
-    if (headOid !== undefined) await analysis.analyze(current.review, headOid)
+    if (headOid !== undefined) await trackAnalysis(
+      current.review, headOid, () => analysis.analyze(current.review, headOid),
+      analyze,
+    )
   } finally { recovering.value = false }
 }
 function setMode(next: ReviewMode): void {
@@ -174,6 +293,8 @@ function selectReviewNode(node: ReviewNodeId): void {
   detailDiffOverride.value = null
   detailAnchorOverride.value = null
   detailReviewNodeId.value = node
+  const diffState = analysis.active.fileDiffs[node.fileId]
+  if (diffState !== undefined && diffState.error !== null) void analysis.ensureFileDiff(node.fileId, true)
   const file = analysis.active.analysis?.files.find(file => file.id === node.fileId)
   const section = node.kind === 'section' ? file?.sectionTree?.sections.find(section => section.id === node.sectionId) : null
   if (section === null || section === undefined || section.changedLineRanges.length === 0) analysis.clearSelectedDiff()
@@ -241,8 +362,10 @@ useReviewKeyboard({
   showComments,
   nextStep: () => constellation.value?.nextStep(),
   previousStep: () => constellation.value?.previousStep(),
-  nextFile: () => constellation.value?.nextFile(),
-  previousFile: () => constellation.value?.previousFile(),
+  nextFile: () => record.value?.section === 'files' && providerTab.value
+    ? providerReview.value?.stepFile(1) : constellation.value?.nextFile(),
+  previousFile: () => record.value?.section === 'files' && providerTab.value
+    ? providerReview.value?.stepFile(-1) : constellation.value?.previousFile(),
   nextStack: () => constellation.value?.nextStack(),
   previousStack: () => constellation.value?.previousStack(),
   toggleExpandNode: () => constellation.value?.toggleExpandCurrent(),
@@ -261,18 +384,28 @@ useReviewKeyboard({
   composerOpen: () => reviewComposerOpen.value,
 })
 onMounted(() => {
+  analysis.updateFailureToast({ kind: 'mount' })
   if (providerTab.value && !providers.accounts.length && !providers.accountsLoading) void providers.loadAccounts()
   if (localTab.value && localReview.value?.record === null) load()
 })
+onUnmounted(() => analysis.updateFailureToast({ kind: 'unmount' }))
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {
   if (providers.accountsLoading || !record.value || !providerTab.value) return
-  if (!account.value || (!record.value.detail && !record.value.busy)) load()
+  if (!record.value.detail && !record.value.busy) load()
 }, { immediate: true })
 watch(() => localTab.value?.id, () => {
   if (localTab.value && localReview.value?.record === null && !localReview.value.loading) load()
 }, { immediate: true })
-watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor] as const, ([id, section, cursor]) => {
-  if (id !== undefined && section === 'files' && cursor !== null && cursor !== undefined) void reviews.autoPageFiles(id)
+watch(() => providerTab.value?.id, (id) => {
+  if (id !== undefined && drafts.records[id]?.syncState === 'unavailable') void drafts.refreshRepository(id)
+}, { immediate: true })
+watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor,
+  record.value?.detail?.files.items.length, record.value?.detail?.request.changedFiles, record.value?.busy] as const,
+([id, section, cursor, loaded, total, busy]) => {
+  if (id !== undefined && section === 'files' && !busy
+    && (cursor !== null && cursor !== undefined || total !== null && total !== undefined && loaded !== undefined && loaded < total)) {
+    void reviews.autoPageFiles(id)
+  }
 }, { immediate: true })
 watch(() => [providerTab.value?.id, record.value?.detail, record.value?.detail?.files.nextCursor] as const, ([id, detail]) => {
   if (id === undefined || detail === null || detail === undefined
@@ -285,7 +418,15 @@ watch([
   () => providerTab.value?.review.number,
   () => record.value?.detail?.request.headOid,
 ], loadAnalysis, { immediate: true })
-watch(() => record.value?.detail?.request.headOid, () => {
+watch(() => [providerTab.value?.id, drafts.records[providerTab.value?.id ?? '']?.localRepositoryId,
+  analysis.active.recovery] as const, ([id, localRepositoryId, recovery]) => {
+  if (id === undefined || localRepositoryId === null || localRepositoryId === undefined
+    || recovery !== 'linkLocalRepository' || providerTab.value === null) return
+  const current = providerTab.value
+  const headOid = record.value?.detail?.request.headOid ?? null
+  void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)
+})
+watch(() => [tab.value?.id, record.value?.detail?.request.headOid] as const, () => {
   dependencyPaneOpen.value = false
   dependencyInsights.clearSelection()
   selectedAnchor.value = null
@@ -315,18 +456,16 @@ watch(mode, (next) => {
       class="review-content"
     >
       <template v-if="localTab && localReview">
-        <GcCard v-if="localReview.error" class="recovery" role="alert">
+        <GcCard v-if="localReview.error && localReview.record === null" class="recovery" role="alert">
           <p>{{ localReview.error }}</p>
           <GcButton @click="back">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton>
           <GcButton :disabled="localReview.loading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton>
         </GcCard>
-        <p v-if="localReview.loading" role="status">{{ LOCAL_PULL_REQUEST_COPY.loading }}</p>
         <template v-if="localReview.record">
           <GcReviewHeader
             :local-record="localReview.record"
             :mode="mode"
             :busy="localReview.loading"
-            @back="back"
             @refresh="load"
           />
           <div class="review-workspace-main">
@@ -336,7 +475,7 @@ watch(mode, (next) => {
       </template>
       <template v-else-if="record && providerTab">
       <GcCard
-        v-if="!account || record.error"
+        v-if="record.detail === null && (!account || record.error)"
         class="recovery"
         role="alert"
       >
@@ -353,13 +492,7 @@ watch(mode, (next) => {
           {{ REVIEW_TAB_COPY.retry }}
         </GcButton>
       </GcCard>
-      <p
-        v-if="record.busy || providers.accountsLoading"
-        role="status"
-      >
-        {{ PROVIDER_COPY.loading }}
-      </p>
-      <template v-if="record.detail && account">
+      <template v-if="record.detail">
         <GcReviewHeader
           :detail="record.detail"
           :mode="mode"
@@ -368,13 +501,15 @@ watch(mode, (next) => {
           :busy="record.busy"
           :submitting="record.submitting"
           :draft-notice="draftNotice"
+          :draft-warning="!drafts.isDurable(providerTab.id) || sessionCommentsPending"
+          :draft-can-link="drafts.records[providerTab.id]?.localRepositoryId === null"
           :can-analyze="canAnalyze"
           :analyzing="analysis.active.analyzing"
           :can-recover="canRecover"
           :recovering="recovering"
-          @back="back"
           @refresh="load"
           @analyze="analyze"
+          @link-repository="linkRepository"
           @recover="recover"
           @update:mode="setMode"
         />
@@ -383,13 +518,14 @@ watch(mode, (next) => {
           :style="{ gridTemplateColumns: mainGrid }"
         >
           <GcProviderReview
+            ref="providerReview"
             :id="providerTab.id"
             :key="providerTab.id"
             :detail="record.detail"
-            :kind="account.kind"
+            :kind="account?.kind ?? null"
             :draft="draft.body"
             :action="draft.action"
-            :busy="record.busy"
+            :busy="record.busy || account === null"
             :submitting="record.submitting"
             :receipt="record.receipt"
             :section="record.section"
@@ -397,8 +533,11 @@ watch(mode, (next) => {
             :selected-anchor="selectedAnchor"
             :local-analysis-mode="localAnalysisMode"
             :priority-by-path="priorityByPath"
-            :files-page-error="record.filesPageError"
+            :files-truncated="record.filesTruncated"
             :files-auto-paging="record.filesAutoPaging"
+            :files-page-error="record.filesPageError"
+            :linked-repository-path="record.linkedRepositoryPath"
+            :linked-merge-base-oid="record.linkedMergeBaseOid"
             :stack-scope="stackScope"
             @section="record.section = $event"
             @selected-path="record.selectedPath = $event"
@@ -406,7 +545,6 @@ watch(mode, (next) => {
             @action="reviews.setDraft(providerTab.id, { action: $event })"
             @more="reviews.more(providerTab.id, $event)"
             @submit="reviews.submit(providerTab.id)"
-            @retry-files-page="reviews.retryFilesAutoPage(providerTab.id)"
             @clear-stack-scope="selectStack(null)"
           >
             <template #stack-navigation>
@@ -422,15 +560,16 @@ watch(mode, (next) => {
                 :manifest="analysis.active.manifest"
                 :page-errors="analysis.active.pageErrors"
                 :page-recoveries="analysis.active.pageRecoveries"
-                :page-loading="analysis.active.pageLoading"
                 :density="analysis.active.density"
                 :density-busy="analysis.active.preferencesLoading"
-                :expanded-nodes="analysis.active.expandedNodes"
+                :expanded-node-keys-by-stack-id="expansionKeysByStackId"
                 :error="analysis.active.error"
+                :recovery="analysis.active.recovery"
+                :can-recover="canRecover"
                 :loading="analysis.active.loading"
                 :analyzing="analysis.active.analyzing"
                 :phase="analysis.active.phase"
-                :can-recover="canRecover"
+                :progress="analysis.active.progress"
                 :recovering="recovering"
                 :selected-stack-id="selectedStackId"
                 :file-diffs="analysis.active.fileDiffs"
@@ -450,6 +589,7 @@ watch(mode, (next) => {
                 @select-stack="selectStack"
                 @request-ordinal="requestStack"
                 @analyze="analyze"
+                @link-repository="linkRepository"
                 @recover="recover"
               >
                 <template #detail>
@@ -500,19 +640,19 @@ watch(mode, (next) => {
             :manifest="analysis.active.manifest"
             :page-errors="analysis.active.pageErrors"
             :page-recoveries="analysis.active.pageRecoveries"
-            :page-loading="analysis.active.pageLoading"
             :density="analysis.active.density"
             :density-busy="analysis.active.preferencesLoading"
-            :expanded-nodes="analysis.active.expandedNodes"
+            :expanded-node-keys-by-stack-id="expansionKeysByStackId"
             :error="analysis.active.error"
             :recovery="analysis.active.recovery"
             :loading="analysis.active.loading"
             :analyzing="analysis.active.analyzing"
             :phase="analysis.active.phase"
+            :progress="analysis.active.progress"
             :selected-stack-id="selectedStackId"
             :selected-anchor="analysis.selectedAnchor"
             @analyze="analyze"
-            @link-repository="shell.repositoryPickerOpen = true"
+            @link-repository="linkRepository"
             @select-anchor="selectFileAnchor"
             @set-density="analysis.updateDensity"
             @set-node-expanded="analysis.updateNodeExpanded"

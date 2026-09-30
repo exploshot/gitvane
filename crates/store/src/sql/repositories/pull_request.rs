@@ -20,6 +20,8 @@ const KEY_OWNED_ELSEWHERE: &str =
 const UNKNOWN_PULL_REQUEST: &str = "pull request does not exist";
 const AMBIGUOUS_PULL_REQUEST_NUMBER: &str =
     "provider repository has multiple pull requests with the requested number";
+const REVIEW_IDENTITY_NUMBER_MISMATCH: &str =
+    "provider pull request identity has a different number";
 
 fn merged_fact<T>(fetched: bool, incoming: Option<T>, stored: Option<T>) -> Option<T> {
     if fetched || incoming.is_some() {
@@ -47,6 +49,30 @@ pub(crate) struct PullRequestMetadataChange {
 pub(crate) struct PullRequestRepository;
 
 impl PullRequestRepository {
+    pub(crate) fn insert_for_review_identity(
+        conn: &mut SqliteConnection,
+        record: &PullRequestRecord,
+    ) -> Result<RecordId> {
+        use crate::sql::schema::pull_request::dsl as pull_request_dsl;
+
+        record.validated()?;
+        let (id, number): (RecordId, i32) = diesel::insert_into(pull_request_dsl::pull_request)
+            .values(DbPullRequest::from_record(record)?)
+            .on_conflict((
+                pull_request_dsl::provider_repository_id,
+                pull_request_dsl::remote_pull_request_id,
+            ))
+            .do_update()
+            .set(pull_request_dsl::id.eq(pull_request_dsl::id))
+            .returning((pull_request_dsl::id, pull_request_dsl::number))
+            .get_result(conn)
+            .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
+        if number != record.number {
+            return Err(Error::Validation { reason: REVIEW_IDENTITY_NUMBER_MISMATCH.to_string() });
+        }
+        Ok(id)
+    }
+
     pub(crate) fn upsert_metadata(
         conn: &mut SqliteConnection,
         record: &PullRequestRecord,

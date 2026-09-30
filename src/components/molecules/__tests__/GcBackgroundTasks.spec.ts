@@ -123,6 +123,62 @@ describe('GcBackgroundTasks', () => {
     expect(wrapper.find(TRIGGER).exists()).toBe(true)
   })
 
+  it('tracks PR file paging by PR identity with determinate progress and settles on completion', async () => {
+    const { tasks, wrapper } = setup()
+    const id = tasks.begin({ kind: 'pr-files', subject: 'group/project#14' })
+    tasks.report(id, 1200, 3145)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+
+    expect(wrapper.get('[data-ui="background-tasks.task-label"]').text()).toBe(BACKGROUND_TASK_COPY.label('pr-files', 'group/project#14'))
+    expect(wrapper.get('[data-ui="background-tasks.repository"]').text()).toBe('group/project#14')
+    expect(wrapper.get('[data-ui="background-tasks.status-progress"] span').attributes('style')).toContain('width: 38%')
+    expect(wrapper.get('[data-ui="background-tasks.progress"]').attributes('aria-valuenow')).toBe('38')
+    expect(wrapper.get('[data-ui="background-tasks.count"]').text()).toBe('1,200 / 3,145')
+
+    tasks.settle(id)
+    await nextTick()
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it('opens review stack page progress and its phase detail from the footer', async () => {
+    const { tasks, wrapper } = setup()
+    const id = tasks.begin({ kind: 'review-analysis-page', subject: 'group/project#14', detail: 'Stack 2 of 4 · Resolving repository' })
+    tasks.report(id, 0, 1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+    expect(panel()?.querySelector('[data-ui="background-tasks.task-label"]')?.textContent)
+      .toBe(BACKGROUND_TASK_COPY.label('review-analysis-page', 'group/project#14'))
+    expect(panel()?.querySelector('[data-ui="background-tasks.detail"]')?.textContent).toContain('Stack 2 of 4')
+    expect(panel()?.querySelector('[data-ui="background-tasks.progress"]')?.getAttribute('aria-valuenow')).toBe('0')
+    tasks.describe(id, 'Stack 2 of 4 · Preparing repository')
+    await nextTick()
+    expect(panel()?.querySelector('[data-ui="background-tasks.detail"]')?.textContent).toContain('Preparing repository')
+    tasks.report(id, 1, 1)
+    await nextTick()
+    expect(panel()?.querySelector('[data-ui="background-tasks.progress"]')?.getAttribute('aria-valuenow')).toBe('100')
+    tasks.settle(id)
+    await nextTick()
+    expect(panel()?.querySelectorAll('[data-ui="background-tasks.task"]')).toHaveLength(0)
+  })
+
+  it('records PR task failures with their identity and retry action', async () => {
+    const { tasks, wrapper } = setup()
+    const retry = vi.fn()
+    tasks.fail(tasks.begin({ kind: 'pr-load', subject: 'group/project#14' }), 'Provider unavailable', retryAlways(retry))
+    await nextTick()
+    await wrapper.get(TRIGGER).trigger('click')
+    await nextTick()
+
+    expect(panel()?.textContent).toContain('group/project#14')
+    expect(panel()?.querySelector('[data-ui="background-tasks.failure-message"]')?.textContent).toBe('Provider unavailable')
+    panel()?.querySelector<HTMLButtonElement>('[data-ui="background-tasks.retry"]')?.click()
+    await nextTick()
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
   it('lists a failed task with its error text and retries it from the popover', async () => {
     const { tasks, wrapper } = setup()
     const retry = vi.fn()

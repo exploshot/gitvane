@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{parse::Parser, punctuated::Punctuated, FnArg, Item, Path, Token, Type};
 
-const EXPECTED_COMMAND_COUNT: usize = 235;
+const EXPECTED_COMMAND_COUNT: usize = 244;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
@@ -106,4 +106,14 @@ fn analysis_and_cached_lookup_require_invocation_scoped_progress() {
         };
         assert!(payload.path.is_ident("ReviewRepositoryProgress"));
     }
+    let manifest = commands
+        .iter()
+        .find(|function| function.sig.ident == "get_review_analysis_manifest")
+        .expect("manifest command must be registered");
+    assert!(manifest.sig.inputs.iter().any(|argument| matches!(
+        argument,
+        FnArg::Typed(argument) if matches!(argument.pat.as_ref(), syn::Pat::Ident(name) if name.ident == "queue")
+    )));
+    assert!(include_str!("../src/review_analysis_commands.rs")
+        .contains("enqueue_current_with_progress"));
 }

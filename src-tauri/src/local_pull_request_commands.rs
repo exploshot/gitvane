@@ -13,7 +13,7 @@ use tauri::Window;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    run_custom_repository_mutation, run_repository_identity_operation, GitOperationKind,
+    run_custom_repository_mutation, run_repository_workdir_operation, GitOperationKind,
 };
 use crate::local_command_support::{
     repository_identity, store, unix_timestamp_secs, CLOCK_UNREPRESENTABLE,
@@ -288,7 +288,7 @@ pub async fn open_local_pull_request(
 ) -> Result<LocalPullRequestOpenOutcome, IpcError> {
     let projection_store = store(&window)?;
     let repo_path = request.repository_path.clone();
-    run_repository_identity_operation(repo_path, GitOperationKind::Read, move |path| {
+    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
         open_local_pull_request_impl(path, request, projection_store.as_ref())
     })
     .await
@@ -302,7 +302,7 @@ pub async fn list_local_pull_requests(
 ) -> Result<LocalPullRequestListOutcome, IpcError> {
     let projection_store = store(&window)?;
     let repo_path = request.repository_path.clone();
-    run_repository_identity_operation(repo_path, GitOperationKind::Read, move |path| {
+    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
         list_local_pull_requests_impl(path, projection_store.as_ref())
     })
     .await
@@ -314,7 +314,7 @@ pub async fn read_local_pull_request_diff(
     request: ReadLocalPullRequestDiffRequest,
 ) -> Result<ReadLocalPullRequestDiffOutcome, IpcError> {
     let repo_path = request.repository_path.clone();
-    run_repository_identity_operation(repo_path, GitOperationKind::Read, move |path| {
+    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
         read_local_pull_request_diff_impl(path, request)
     })
     .await

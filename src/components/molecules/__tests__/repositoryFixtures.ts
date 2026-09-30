@@ -42,6 +42,7 @@ export function makeBranch(name: string, targetSha: string, kind: RefKind = 'loc
     name,
     fullName: `refs/${kind}/${name}`,
     kind,
+    remoteName: kind === 'remoteBranch' ? name.slice(0, name.indexOf('/')) : null,
     targetSha,
     isHead: false,
     upstream: null,

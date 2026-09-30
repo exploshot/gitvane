@@ -1,4 +1,5 @@
 pub mod agent_leases;
+pub mod branch_hygiene;
 pub mod credential_settlement;
 pub mod graph_cache;
 pub mod graph_layout;
@@ -6,6 +7,7 @@ pub mod jobs;
 pub mod lease_gate;
 pub mod local_checks;
 pub mod mutations;
+pub mod path_probe;
 pub mod reads;
 pub mod remote_codec;
 pub mod remote_watch;
@@ -21,6 +23,7 @@ pub mod worker_control;
 
 pub mod repository_operation;
 pub mod review_inventory;
+pub mod review_precompute;
 
 pub mod history_index;
 pub mod hunk_id;

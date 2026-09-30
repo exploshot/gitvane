@@ -26,7 +26,7 @@ const fixtureData = vi.hoisted(() => {
     SESSION, INCARNATION, GRANT, ENDPOINT, HOST_ALIAS, REMOTE_PATH, HEAD_SHA,
     COMMITS: [{ sha: HEAD_SHA, parents: [], author: signature, committer: signature, summary: 'Initial commit', body: null }],
     BRANCHES: [{
-      name: 'main', fullName: 'refs/heads/main', kind: 'localBranch' as const,
+      name: 'main', fullName: 'refs/heads/main', kind: 'localBranch' as const, remoteName: null,
       targetSha: HEAD_SHA, isHead: true, upstream: null, ahead: 0, behind: 0,
     }],
     STATUS: { head: 'main', headSha: HEAD_SHA, detached: false, entries: [] },
@@ -89,7 +89,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: wi
 const { commands } = await import('@/types/generated/bindings')
 const { REMOTE_EVENT_NAME } = await import('@/composables/remoteRepositoryEvents')
 
-const MENU_TRIGGER_SELECTOR = '[data-ui="menu-button.trigger"]'
+const MENU_TRIGGER_SELECTOR = '[data-ui="repo-source.group"] [data-ui="menu-button.trigger"]'
 const MENU_PANEL_SELECTOR = '[data-ui="menu-button.panel"]'
 const REMOTE_TRIGGER_SELECTOR = '[data-ui="repo-source.remote"]'
 const LIST_STEP_SELECTOR = '[data-ui="remote-connect.list-step"]'

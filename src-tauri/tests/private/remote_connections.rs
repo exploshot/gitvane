@@ -178,6 +178,7 @@ impl ReadHandler for ReadFixture {
                 name: "main".into(),
                 full_name: "refs/heads/main".into(),
                 kind: RefKind::LocalBranch,
+                remote_name: None,
                 target_sha: self.0.sha.lock().unwrap().clone(),
                 is_head: true,
                 upstream: None,

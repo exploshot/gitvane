@@ -221,11 +221,13 @@ async fn remove(
         let MutationResult::RemoveWorktree(state) = &result else {
             return Err(result_mismatch(REMOVE_COMMAND));
         };
-        return Output::new(REMOVE_COMMAND, &result, views::worktree_state(state));
+        let human = format!("Removed worktree {}\n", views::sanitize(&state.worktree.path));
+        return Output::new(REMOVE_COMMAND, &result, human);
     }
 
     let branch_name = branch_name_at(target, &worktree_path).await?;
-    let request = WorktreeRemoveWithBranchRequest { worktree_path, branch_name };
+    let request =
+        WorktreeRemoveWithBranchRequest { worktree_path, branch_name: branch_name.clone() };
     let result = target
         .mutate(MutationOperation::RemoveWorktreeWithBranch { request, force })
         .await
@@ -233,7 +235,12 @@ async fn remove(
     let MutationResult::RemoveWorktreeWithBranch(state) = &result else {
         return Err(result_mismatch(REMOVE_COMMAND));
     };
-    Output::new(REMOVE_COMMAND, &result, views::worktree_state(state))
+    let human = format!(
+        "Removed worktree {} and branch {}\n",
+        views::sanitize(&state.worktree.path),
+        views::sanitize(&branch_name)
+    );
+    Output::new(REMOVE_COMMAND, &result, human)
 }
 
 fn echo_worktree_argument(failure: Failure, argument: &str) -> Failure {

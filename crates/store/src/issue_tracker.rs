@@ -3,7 +3,9 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use shared_errors::{Error, Result};
-use shared_types::{RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection};
+use shared_types::{
+    RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection, MAX_REPOSITORY_ISSUE_PREFIXES,
+};
 
 use crate::error::store_err;
 use crate::sql::durable_records;
@@ -15,7 +17,6 @@ pub const TRACKER_ENCODING_VERSION: u8 = 1;
 pub const TRACKER_RECORD_BUDGET_BYTES: usize = 16 * 1024;
 pub const TRACKER_CONNECTION_LIMIT: u64 = 64;
 pub const TRACKER_BINDING_LIMIT: u64 = 4096;
-pub const TRACKER_PREFIX_LIMIT: usize = 16;
 const ID_LIMIT: usize = 64;
 const LABEL_LIMIT: usize = 128;
 const URL_LIMIT: usize = 2048;
@@ -92,7 +93,7 @@ fn validate_binding(binding: &RepositoryTrackerBinding) -> Result<()> {
         || !path.is_absolute()
         || path.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir))
         || binding.prefixes.is_empty()
-        || binding.prefixes.len() > TRACKER_PREFIX_LIMIT
+        || binding.prefixes.len() > MAX_REPOSITORY_ISSUE_PREFIXES
     {
         return Err(invalid(INVALID_BINDING));
     }
@@ -318,7 +319,7 @@ pub fn get_repository_tracker_bindings(
                     if !prefixes.insert(configured.clone()) {
                         return Err(invalid(AMBIGUOUS_PREFIX));
                     }
-                    if prefixes.len() > TRACKER_PREFIX_LIMIT {
+                    if prefixes.len() > MAX_REPOSITORY_ISSUE_PREFIXES {
                         return Err(invalid(LIMIT_REACHED));
                     }
                 }
@@ -372,7 +373,7 @@ pub fn put_repository_tracker_binding(
                         if !prefixes.insert(configured) {
                             return Err(invalid(AMBIGUOUS_PREFIX));
                         }
-                        if prefixes.len() > TRACKER_PREFIX_LIMIT {
+                        if prefixes.len() > MAX_REPOSITORY_ISSUE_PREFIXES {
                             return Err(invalid(LIMIT_REACHED));
                         }
                     }

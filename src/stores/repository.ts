@@ -409,6 +409,7 @@ function isBranchRef(value: unknown): value is BranchRef {
   return (
     isRecord(value) &&
     typeof value.name === 'string' &&
+    (value.remoteName === null || typeof value.remoteName === 'string') &&
     typeof value.targetSha === 'string' &&
     typeof value.isHead === 'boolean' &&
     typeof value.ahead === 'number' &&
@@ -773,6 +774,8 @@ export const useRepositoryStore = defineStore('repository', {
           if (graph !== null) settled.state.graphLoadError = null
           settled.state.branchLoadError = null
           if (!sameStatus) settled.state.status = status.data
+          settled.state.error = null
+          settled.state.stagingError = null
           if (!sameWorktrees) settled.state.worktreeRows = rows
           settled.state.worktreeLoadState = 'ready'
           settled.state.worktreeError = null

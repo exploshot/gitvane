@@ -1,7 +1,14 @@
+import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
+import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_TOAST_KEY } from '@/constants/localPullRequests'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useRepositoryStore } from '@/stores/repository'
+import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { DiffFile, LocalPullRequestRecord } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -39,6 +46,12 @@ const file: DiffFile = {
   hunks: [],
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
@@ -64,7 +77,103 @@ describe('local pull requests', () => {
     })
     expect(await store.load(REPO_PATH)).toBe(false)
     expect(store.loaded).toBe(false)
-    expect(store.error).toContain('invalid manifest')
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.loadFailed)
+    expect(useToastStore().items[0]?.details).toContain('invalid manifest')
+  })
+
+  it('maps a validation error to a toast and records a retryable footer failure', async () => {
+    const raw = 'validation rejected input: repository path must identify its working directory'
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'error',
+      error: { code: 'validation', message: raw },
+    })
+    const store = useLocalPullRequestsStore()
+
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(commands.listLocalPullRequests).toHaveBeenCalledWith({ repository_path: REPO_PATH })
+    expect(store.error).toBe(LOCAL_PULL_REQUEST_COPY.invalidRepository)
+    expect(store.error).not.toContain(raw)
+    expect(useToastStore().items).toEqual([expect.objectContaining({
+      key: `${LOCAL_PULL_REQUEST_LOAD_TOAST_KEY}:${REPO_PATH}`,
+      kind: 'error',
+      message: LOCAL_PULL_REQUEST_COPY.invalidRepository,
+      details: raw,
+    })])
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.failures.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(tasks.failures[0]?.message).toBe(LOCAL_PULL_REQUEST_COPY.invalidRepository)
+    expect(tasks.failures[0]?.retry).not.toBeNull()
+
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Listed', data: { records: [record] } },
+    })
+    const toast = useToastStore().items[0]
+    if (toast === undefined) throw new Error('local pull request toast is missing')
+    await useToastStore().act(toast.id)
+    expect(store.records.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(store.loaded).toBe(true)
+    expect(useToastStore().items).toEqual([])
+    expect(tasks.failures).toEqual([])
+  })
+
+  it('keeps a validation failure out of the card and includes backend details in the toast', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const raw = 'validation rejected input: repository path must identify its working directory'
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    commands.listLocalPullRequests.mockResolvedValueOnce({
+      status: 'error',
+      error: { code: 'validation', message: raw },
+    })
+    const card = shallowMount(GcLocalPullRequests, { global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(card.text()).not.toContain(raw)
+    expect(useToastStore().items).toEqual([expect.objectContaining({
+      kind: 'error',
+      message: LOCAL_PULL_REQUEST_COPY.invalidRepository,
+      details: raw,
+    })])
+    card.unmount()
+  })
+
+  it('clears local pull request failures when a repository closes after leaving PRs', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const workspace = useWorkspaceStore()
+    const tabId = workspace.openRepositoryTab(REPO_PATH)
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    const store = useLocalPullRequestsStore()
+    const raw = 'validation rejected input: repository path must identify its working directory'
+    const failure = { status: 'error', error: { code: 'validation', message: raw } }
+    commands.listLocalPullRequests.mockResolvedValueOnce(failure)
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(useToastStore().items).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(useBackgroundTasksStore().failures).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+
+    workspace.closeTab(tabId)
+    expect(store.repoPath).toBeNull()
+    expect(store.loading).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toEqual([])
+    expect(useBackgroundTasksStore().failures).toEqual([])
+    expect(useToastStore().items).toEqual([])
+
+    const reopenedTab = workspace.openRepositoryTab(REPO_PATH)
+    repository.repoPath = REPO_PATH
+    let resolveLoad!: (value: unknown) => void
+    commands.listLocalPullRequests.mockReturnValueOnce(new Promise<unknown>(done => { resolveLoad = done }))
+    void store.load(REPO_PATH)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+
+    workspace.closeTab(reopenedTab)
+    resolveLoad(failure)
+    await flushPromises()
+    expect(store.error).toBeNull()
+    expect(useBackgroundTasksStore().failures).toEqual([])
+    expect(useToastStore().items).toEqual([])
   })
 
   it('creates a branch-backed local pull request and exposes a refusal', async () => {
@@ -114,6 +223,50 @@ describe('local pull requests', () => {
       id: record.id,
       expected_revision_oid: record.revision_oid,
     })
+  })
+
+  it('preserves a cached local review and offers retry through a toast after refresh failure', async () => {
+    const store = useLocalPullRequestsStore()
+    const tasks = useBackgroundTasksStore()
+    store.registerReview('cached-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const cached = store.reviews['cached-tab']
+    if (cached === undefined) throw new Error('local review state is missing')
+    cached.record = record
+    cached.files = [file]
+    commands.openLocalPullRequest.mockResolvedValueOnce({
+      status: 'error', error: { code: 'provider', message: 'Unavailable' },
+    })
+
+    await store.loadReview('cached-tab')
+
+    expect(cached.record).toBe(record)
+    expect(cached.files).toEqual([file])
+    expect(cached.error).toBeNull()
+    const toast = useToastStore().items.find(item => item.message === LOCAL_PULL_REQUEST_COPY.refreshFailed)
+    expect(toast?.action?.label).toBe(LOCAL_PULL_REQUEST_COPY.retryReview)
+    expect(tasks.failures.some(task => task.kind === 'pr-load')).toBe(true)
+  })
+
+  it('abandons local review tasks and retries when the tab closes', async () => {
+    const store = useLocalPullRequestsStore()
+    const tasks = useBackgroundTasksStore()
+    store.registerReview('pending-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const pending = deferred<unknown>()
+    commands.openLocalPullRequest.mockReturnValueOnce(pending.promise)
+    const opening = store.loadReview('pending-tab')
+    expect(tasks.tasks).toHaveLength(1)
+    store.closeReview('pending-tab')
+    expect(tasks.tasks).toHaveLength(0)
+    pending.resolve({ status: 'ok', data: { kind: 'Found', data: { record } } })
+    await opening
+    expect(tasks.tasks).toHaveLength(0)
+
+    store.registerReview('failed-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    commands.openLocalPullRequest.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Unavailable' } })
+    await store.loadReview('failed-tab')
+    expect(tasks.failures).toHaveLength(1)
+    store.closeReview('failed-tab')
+    expect(tasks.failures).toHaveLength(0)
   })
 
   it('changes a review section by tab id and ignores missing reviews', () => {

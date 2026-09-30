@@ -10,7 +10,7 @@ import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
-import { useReviewDensity } from '@/composables/useReviewDensity'
+import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
@@ -46,7 +46,7 @@ const props = withDefaults(defineProps<{
   pageLoading?: Readonly<Record<number, boolean>>
   density: ReviewDensity
   densityBusy?: boolean
-  expandedNodes?: readonly ReviewNodeId[]
+  expandedNodeKeysByStackId?: ReadonlyMap<string, ReadonlySet<string>>
   selectedStackId?: string | null
   selectedAnchor?: ReviewAnchor | null
   error?: string | null
@@ -55,7 +55,7 @@ const props = withDefaults(defineProps<{
   phase?: ReviewRepositoryPhase | null
   analyzing?: boolean
 }>(), {
-  expandedNodes: () => [],
+  expandedNodeKeysByStackId: () => new Map(),
   densityBusy: false,
   selectedStackId: null,
   selectedAnchor: null,
@@ -102,8 +102,9 @@ interface RouteFileRow {
 const view = useReviewDensity(
   () => props.analysis,
   () => props.density,
-  () => props.expandedNodes,
+  () => props.expandedNodeKeysByStackId,
 )
+const expandedNodeKeysByStackId = computed(() => props.expandedNodeKeysByStackId)
 
 const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
   ? null
@@ -209,8 +210,10 @@ const routeRows = computed<readonly RouteFileRow[]>(() => {
 })
 const routeFileCount = computed(() => routeRows.value.length)
 const activeRouteFileId = ref<string | null>(null)
-watch([() => props.expandedNodes, routeRows], ([nodes]) => {
-  const expandedFileIds = new Set(nodes.filter(node => node.kind === 'file').map(node => node.fileId))
+watch([() => props.expandedNodeKeysByStackId, routeRows], ([nodesByStackId]) => {
+  const expandedFileIds = new Set(routeRows.value.filter(row =>
+    nodesByStackId.get(row.stack.id)?.has(expansionNodeKey({ kind: 'file', fileId: row.entry.file.id })))
+    .map(row => row.entry.file.id))
   if (activeRouteFileId.value !== null && expandedFileIds.has(activeRouteFileId.value)
     && routeRows.value.some(row => row.entry.file.id === activeRouteFileId.value)) return
   activeRouteFileId.value = routeRows.value.find(row => expandedFileIds.has(row.entry.file.id))?.entry.file.id ?? null
@@ -329,7 +332,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           :scope="analysis.scope"
           :sections="sectionsOf(activeRouteFile.entry.file)"
           :fold-groups="fileFoldGroups.get(activeRouteFile.entry.file.id) ?? []"
-          :expanded-nodes="expandedNodes"
+          :expanded-node-keys="expandedNodeKeysByStackId.get(activeRouteFile.stack.id)"
           :selected-anchor="selectedAnchor"
           sections-only
           @select-anchor="emit('selectAnchor', $event)"
@@ -365,7 +368,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
                 :scope="analysis.scope"
                 :sections="sectionsOf(row.entry.file)"
                 :fold-groups="fileFoldGroups.get(row.entry.file.id) ?? []"
-                :expanded-nodes="expandedNodes"
+                :expanded-node-keys="expandedNodeKeysByStackId.get(row.stack.id)"
                 :selected-anchor="selectedAnchor"
                 :show-sections="false"
                 :style="{ marginLeft: `${row.entry.level * REVIEW_TREE_INDENT_PX}px` }"
@@ -395,7 +398,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
                 :scope="analysis.scope"
                 :sections="sectionsOf(entry.file)"
                 :fold-groups="fileFoldGroups.get(entry.file.id) ?? []"
-                :expanded-nodes="expandedNodes"
+                :expanded-node-keys="expandedNodeKeysByStackId.get(group.stack.id)"
                 :selected-anchor="selectedAnchor"
                 :style="{ marginLeft: `${entry.level * REVIEW_TREE_INDENT_PX}px` }"
                 @select-anchor="emit('selectAnchor', $event)"

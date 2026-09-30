@@ -92,6 +92,14 @@ const priorityByPath = computed<Readonly<Record<string, ReviewPriority>>>(() => 
   }
   return priorities
 })
+const expansionKeysByStackId = computed(() => {
+  const keysByStackId = new Map<string, ReadonlySet<string>>()
+  for (const [ordinal, page] of Object.entries(analysis.active.pages)) {
+    const keys = analysis.active.pageExpansions[Number(ordinal)]
+    if (keys !== undefined) keysByStackId.set(page.stack.id, keys)
+  }
+  return keysByStackId
+})
 function back(): void { shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface }) }
 function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
@@ -425,7 +433,7 @@ watch(mode, (next) => {
                 :page-loading="analysis.active.pageLoading"
                 :density="analysis.active.density"
                 :density-busy="analysis.active.preferencesLoading"
-                :expanded-nodes="analysis.active.expandedNodes"
+                :expanded-node-keys-by-stack-id="expansionKeysByStackId"
                 :error="analysis.active.error"
                 :loading="analysis.active.loading"
                 :analyzing="analysis.active.analyzing"
@@ -503,7 +511,7 @@ watch(mode, (next) => {
             :page-loading="analysis.active.pageLoading"
             :density="analysis.active.density"
             :density-busy="analysis.active.preferencesLoading"
-            :expanded-nodes="analysis.active.expandedNodes"
+            :expanded-node-keys-by-stack-id="expansionKeysByStackId"
             :error="analysis.active.error"
             :recovery="analysis.active.recovery"
             :loading="analysis.active.loading"

@@ -84,7 +84,7 @@ function constellationAt(
   nodeSizes: ReviewCanvasNodeSizes = new Map(),
 ) {
   const plan = analysis()
-  const view = useReviewDensity(() => plan, () => density, () => [])
+  const view = useReviewDensity(() => plan, () => density, () => new Map())
   return buildReviewConstellation(
     plan,
     view.visibleFiles.value,
@@ -236,7 +236,7 @@ function relationFixtureAnalysis(relationCount: number, danglingEndpoint: boolea
 }
 
 function relationConstellation(plan: ReviewAnalysis) {
-  const view = useReviewDensity(() => plan, () => '10x', () => [])
+  const view = useReviewDensity(() => plan, () => '10x', () => new Map())
   return buildReviewConstellation(plan, view.visibleFiles.value, view.visibleSections.value, view.foldGroups.value, null)
 }
 

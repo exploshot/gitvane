@@ -11,7 +11,7 @@ import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
-import { useReviewDensity } from '@/composables/useReviewDensity'
+import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_CANVAS_ARIA,
@@ -327,7 +327,16 @@ function diffWithScopedHunks(path: string): DiffFile {
 }
 
 function canvas(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNodeId[] = []) {
-  return mount(GcReviewConstellation, { props: { analysis: analysis(), density, expandedNodes } })
+  const plan = analysis()
+  const expandedNodeKeysByStackId = new Map<string, Set<string>>()
+  for (const node of expandedNodes) {
+    const stackId = plan.stacks.find(stack => stack.fileIds.includes(node.fileId))?.id
+    if (stackId === undefined) throw new Error(`no stack for ${node.fileId}`)
+    const keys = expandedNodeKeysByStackId.get(stackId) ?? new Set<string>()
+    keys.add(expansionNodeKey(node))
+    expandedNodeKeysByStackId.set(stackId, keys)
+  }
+  return mount(GcReviewConstellation, { props: { analysis: plan, density, expandedNodeKeysByStackId } })
 }
 
 type Canvas = ReturnType<typeof canvas>
@@ -346,7 +355,7 @@ function api(wrapper: Canvas): ConstellationApi {
 }
 
 function visible(density: ReviewDensity, plan: ReviewAnalysis = analysis()) {
-  const view = useReviewDensity(() => plan, () => density, () => [])
+  const view = useReviewDensity(() => plan, () => density, () => new Map())
   const sections = [...view.visibleSections.value.values()].flat()
   return { files: view.visibleFiles.value, sections, foldGroups: view.foldGroups.value }
 }

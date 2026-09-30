@@ -97,7 +97,7 @@ const props = withDefaults(defineProps<{
   pageLoading?: Readonly<Record<number, boolean>>
   density: ReviewDensity
   densityBusy?: boolean
-  expandedNodes?: readonly ReviewNodeId[]
+  expandedNodeKeysByStackId?: ReadonlyMap<string, ReadonlySet<string>>
   selectedStackId?: string | null
   loading?: boolean
   phase?: ReviewRepositoryPhase | null
@@ -113,7 +113,7 @@ const props = withDefaults(defineProps<{
   prAuthor?: string
   localAnalysisMode?: boolean
 }>(), {
-  expandedNodes: () => [],
+  expandedNodeKeysByStackId: () => new Map(),
   selectedStackId: null,
   densityBusy: false,
   loading: false,
@@ -161,7 +161,7 @@ const canvasRef = ref<HTMLElement | null>(null)
 const hoveredNodeId = ref<string | null>(null)
 const pendingStackFocus = ref(false)
 
-const view = useReviewDensity(() => props.analysis, () => props.density, () => props.expandedNodes)
+const view = useReviewDensity(() => props.analysis, () => props.density, () => props.expandedNodeKeysByStackId)
 const nodeSizes = computed<ReadonlyMap<string, ReviewCanvasNodeSize>>(() => {
   const sizes = new Map<string, ReviewCanvasNodeSize>()
   for (const file of props.analysis?.files ?? []) {

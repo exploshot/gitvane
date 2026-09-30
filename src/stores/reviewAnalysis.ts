@@ -87,7 +87,6 @@ export interface ReviewAnalysisRecord {
   density: ReviewDensity
   savedDensity: ReviewDensity
   preferencesLoading: boolean
-  expandedNodes: ReviewNodeId[]
   loading: boolean
   analyzing: boolean
   phase: ReviewRepositoryPhase | null
@@ -220,7 +219,6 @@ function emptyRecord(): ReviewAnalysisRecord {
     density: REVIEW_DEFAULT_DENSITY,
     savedDensity: REVIEW_DEFAULT_DENSITY,
     preferencesLoading: false,
-    expandedNodes: [],
     loading: false,
     analyzing: false,
     phase: null,
@@ -473,7 +471,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pageRecoveries = {}
       record.pageLoading = {}
       record.pageExpansions = {}
-      record.expandedNodes = []
       record.pinnedOrdinals = []
       pageGenerationReloads.delete(record)
       delete this.records[key]
@@ -544,15 +541,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (page === null || !validPage(manifest, ordinal, page)) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }
-        const expandedNodes = await getReviewNodeExpansions(manifest.scope, ordinal)
+        const pageNodes = await getReviewNodeExpansions(manifest.scope, ordinal)
         if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
         const pageFileIds = new Set(page.stack.fileIds)
-        if (expandedNodes === null || expandedNodes.some(node => !pageFileIds.has(node.fileId))) {
+        if (pageNodes === null || pageNodes.some(node => !pageFileIds.has(node.fileId))) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }
         record.pages[ordinal] = markRaw(page)
-        record.pageExpansions[ordinal] = new Set(expandedNodes.map(reviewNodeKey))
-        record.expandedNodes.push(...expandedNodes)
+        record.pageExpansions[ordinal] = new Set(pageNodes.map(reviewNodeKey))
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
       } catch (reason: unknown) {
@@ -574,10 +570,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           delete record.pageExpansions[ordinal]
         }
       }
-      record.expandedNodes = record.expandedNodes.filter(node => {
-        const ordinal = Object.entries(record.pages).find(([, page]) => page.stack.fileIds.includes(node.fileId))?.[0]
-        return ordinal !== undefined && record.pageExpansions[Number(ordinal)]?.has(reviewNodeKey(node))
-      })
     },
     async focusStack(ordinal: number): Promise<void> {
       const record = this.active
@@ -649,7 +641,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.pageExpansions = {}
-        record.expandedNodes = []
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
@@ -698,7 +689,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.pageExpansions = {}
-        record.expandedNodes = []
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = 0
@@ -758,12 +748,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
               const currentlyExpanded = nodes.has(key)
               if (delta.expanded && !currentlyExpanded) {
                 nodes.add(key)
-                record.expandedNodes.push(delta.nodeId)
               } else if (!delta.expanded && currentlyExpanded) {
                 nodes.delete(key)
-                const index = record.expandedNodes.findIndex(node => sameReviewNode(node, delta.nodeId))
-                if (index < 0) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
-                record.expandedNodes.splice(index, 1)
               }
             }
           }

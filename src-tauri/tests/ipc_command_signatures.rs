@@ -1,5 +1,10 @@
 const EXPECTED_COMMAND_COUNT: usize = 234;
+const EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT: usize = 2;
 const COMMAND_SIGNATURE_PREFIX: &str = "async ";
+const REVIEW_NODE_EXPANSION_SIGNATURES: [&str; EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT] = [
+    "async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeExpansion, IpcError>> {",
+    "async getReviewNodeExpansions(scope: ReviewAnalysisScope, ordinal: number) : Promise<Result<ReviewNodeId[] | null, IpcError>> {",
+];
 
 #[test]
 fn unused_ipc_regression_is_in_the_integration_target() {
@@ -21,6 +26,10 @@ fn unused_ipc_regression_is_in_the_integration_target() {
 fn registered_command_signatures_match_the_specta_export() {
     let expected: Vec<&str> = include_str!("fixtures/ipc_command_signatures.txt").lines().collect();
     assert_eq!(expected.len(), EXPECTED_COMMAND_COUNT);
+    let expansion_signatures: Vec<&str> =
+        expected.iter().copied().filter(|line| line.contains("ReviewNode")).collect();
+    assert_eq!(expansion_signatures.len(), EXPECTED_REVIEW_NODE_EXPANSION_SIGNATURE_COUNT);
+    assert_eq!(expansion_signatures, REVIEW_NODE_EXPANSION_SIGNATURES);
 
     let exported = ngg::specta_builder()
         .export_str(ngg::specta_typescript_config())

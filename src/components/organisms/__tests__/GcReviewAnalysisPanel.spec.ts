@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
@@ -61,8 +62,22 @@ function disconnectedAnalysis(): ReviewAnalysis {
   return { ...analysis(), fileTree: [] }
 }
 
+function expandedNodeKeysByStackId(expandedNodes: readonly ReviewNodeId[], plan = analysis()): Map<string, Set<string>> {
+  const expandedNodeKeysByStackId = new Map<string, Set<string>>()
+  for (const node of expandedNodes) {
+    const stackId = plan.stacks.find(stack => stack.fileIds.includes(node.fileId))?.id
+    if (stackId === undefined) throw new Error(`no stack for ${node.fileId}`)
+    const keys = expandedNodeKeysByStackId.get(stackId) ?? new Set<string>()
+    keys.add(expansionNodeKey(node))
+    expandedNodeKeysByStackId.set(stackId, keys)
+  }
+  return expandedNodeKeysByStackId
+}
+
 function panel(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNodeId[] = [], plan = analysis()) {
-  return mount(GcReviewAnalysisPanel, { props: { analysis: plan, density, expandedNodes } })
+  return mount(GcReviewAnalysisPanel, { props: {
+    analysis: plan, density, expandedNodeKeysByStackId: expandedNodeKeysByStackId(expandedNodes, plan),
+  } })
 }
 
 function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity) {
@@ -153,7 +168,8 @@ describe('GcReviewAnalysisPanel', () => {
     expect(plan.files).toHaveLength(rowCount)
     expect(first.sectionTree?.sections).toHaveLength(2)
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
-      analysis: plan, density: '10x', expandedNodes: [{ kind: 'file', fileId: first.id }],
+      analysis: plan, density: '10x',
+      expandedNodeKeysByStackId: expandedNodeKeysByStackId([{ kind: 'file', fileId: first.id }], plan),
     } })
     expect(wrapper.find('[data-route-ordinal="0"] .review-analysis-sections').exists()).toBe(false)
     expect(wrapper.get('.review-analysis-expanded-file').findAll('.review-analysis-section')).toHaveLength(2)
@@ -256,7 +272,10 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.emitted('setNodeExpanded')).toEqual(foldable.map((file) => [
       { scope: analysis().scope, nodeId: { kind: 'file', fileId: file.id }, expanded: true },
     ]))
-    await wrapper.setProps({ expandedNodes: foldable.map((file) => ({ kind: 'file' as const, fileId: file.id })) })
+    await wrapper.setProps({ expandedNodeKeysByStackId: expandedNodeKeysByStackId(
+      foldable.map((file) => ({ kind: 'file' as const, fileId: file.id })),
+      plan,
+    ) })
     expect(wrapper.find('[data-review-analysis-file="assets/logo.png"]').exists()).toBe(true)
     expect(wrapper.find('[data-review-fold]').exists()).toBe(false)
   })

@@ -12,10 +12,10 @@ import {
   reviewSelectionFallback,
 } from '@/composables/useReviewConstellationLayout'
 import type { ReviewCanvasNodeInput } from '@/composables/useReviewConstellationLayout'
-import { computeReviewDensity } from '@/composables/useReviewDensity'
+import { computeReviewDensity, expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_CANVAS_ARROW_GAP_PX } from '@/constants/reviewCanvas'
 import { reviewAnalysis, reviewNodeRanking, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { ReviewAnalysis, ReviewDensity } from '@/types/generated/bindings'
+import type { ReviewAnalysis, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
 
 function node(id: string, parentId: string | null, order: number, stackOrder = 0): ReviewCanvasNodeInput {
   return { id, parentId, order, stackOrder, kind: 'section', width: 288, height: 168, roleRank: 0 }
@@ -60,6 +60,18 @@ function plan(): ReviewAnalysis {
 function constellation(analysis: ReviewAnalysis, density: ReviewDensity) {
   const state = computeReviewDensity(analysis, density)
   return buildReviewConstellation(analysis, state.visibleFiles, state.visibleSections, state.foldGroups, null)
+}
+
+function expansionKeysByStackId(analysis: ReviewAnalysis, nodes: readonly ReviewNodeId[]): Map<string, Set<string>> {
+  const keysByStackId = new Map<string, Set<string>>()
+  for (const node of nodes) {
+    const stackId = analysis.stacks.find(stack => stack.fileIds.includes(node.fileId))?.id
+    if (stackId === undefined) throw new Error(`no stack for ${node.fileId}`)
+    const keys = keysByStackId.get(stackId) ?? new Set<string>()
+    keys.add(expansionNodeKey(node))
+    keysByStackId.set(stackId, keys)
+  }
+  return keysByStackId
 }
 
 describe('bottom-root review trees', () => {
@@ -174,7 +186,7 @@ describe('bottom-root review trees', () => {
     expect(root.sectionCount).toBe(2)
     expect(root.changedLineCount).toBe(4)
     expect(state.visibleSections.get('a')?.some((section) => section.id === 'contract')).toBe(true)
-    const expanded = computeReviewDensity(analysis, density, root.nodeIds)
+    const expanded = computeReviewDensity(analysis, density, expansionKeysByStackId(analysis, root.nodeIds))
     expect(expanded.foldGroups).toHaveLength(1)
     expect(expanded.foldedCount).toBe(1)
     const all = computeReviewDensity(analysis, '10x')
@@ -222,7 +234,7 @@ describe('bottom-root review trees', () => {
     expect(chip.group.nodeIds).toHaveLength(4)
     expect(chip.group.nodeIds.every((node) => node.kind === 'section')).toBe(true)
     expect(result.cards.size).toBe(result.nodes.length)
-    const expanded = computeReviewDensity(changed, '0.1x', chip.group.nodeIds)
+    const expanded = computeReviewDensity(changed, '0.1x', expansionKeysByStackId(changed, chip.group.nodeIds))
     expect(expanded.visibleFileIds.has('b')).toBe(true)
     expect(expanded.visibleSections.get('b')).toHaveLength(2)
     expect(expanded.foldedCount).toBe(1)

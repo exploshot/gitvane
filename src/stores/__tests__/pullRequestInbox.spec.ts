@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PR_INBOX_COPY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
+import { PR_INBOX_COPY, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
@@ -278,6 +278,36 @@ describe('pull request inbox store', () => {
     expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledWith(expect.objectContaining({ savedFilterId: 'second' }))
   })
 
+  it('shows a mapped toast and keeps saved filters unchanged when saving fails', async () => {
+    const existing = savedFilter('existing', 0)
+    mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [existing], rejected: [], limit: 50, truncated: false }))
+    mockCommands.upsertSavedPrInboxFilter.mockRejectedValue(new Error('Storage details'))
+    const store = usePullRequestInboxStore()
+    await store.restoreLastUsed()
+
+    await store.saveFilter('New filter')
+
+    expect(store.savedFilters).toEqual([existing])
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY)?.message)
+      .toBe(PR_INBOX_COPY.saveFilterFailed)
+    expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
+  })
+
+  it('shows a mapped toast and keeps saved filters unchanged when deletion fails', async () => {
+    const existing = savedFilter('existing', 0)
+    mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [existing], rejected: [], limit: 50, truncated: false }))
+    mockCommands.deleteSavedPrInboxFilter.mockRejectedValue(new Error('Storage details'))
+    const store = usePullRequestInboxStore()
+    await store.restoreLastUsed()
+
+    await store.deleteFilter(existing.id)
+
+    expect(store.savedFilters).toEqual([existing])
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY)?.message)
+      .toBe(PR_INBOX_COPY.deleteFilterFailed)
+    expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
+  })
+
   it('switches to the review bucket and remembers it as last used', async () => {
     const store = usePullRequestInboxStore()
     await store.initialize()
@@ -315,9 +345,27 @@ describe('pull request inbox store', () => {
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1), duplicate, inboxRow(3)])))
     const store = usePullRequestInboxStore()
     await store.load()
-    expect(store.page?.items).toHaveLength(3)
+    expect(store.page?.items).toHaveLength(2)
     expect(store.rows).toHaveLength(2)
     expect(store.rows.map((row) => row.connectionId)).toEqual(['github|account-1', 'github|account-1'])
+  })
+
+  it('counts an overlapping pull request once when a filter hides it from all buckets', async () => {
+    const shared = inboxRow(1)
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested'; filter: { query: unknown } }) => {
+      const filtered = request.filter.query !== null
+      return ok({
+        ...inboxPage(request.bucket, filtered ? [] : [shared]),
+        authoredCount: filtered ? 0 : 1,
+        reviewRequestedCount: filtered ? 0 : 1,
+      })
+    })
+    const store = usePullRequestInboxStore()
+    await store.selectDashboardBucket(null)
+    await store.applyFilter(prInboxFilterFromFields({ title: 'absent', repository: '' }, true))
+
+    expect(store.rows).toHaveLength(0)
+    expect(store.hiddenCount).toBe(1)
   })
 
   it('keeps matching repository ids, paths and numbers from separate providers and hosts', async () => {

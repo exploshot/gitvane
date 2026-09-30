@@ -20,6 +20,8 @@ export const PR_INBOX_DEFAULT_BUCKET: PrInboxBucket = 'authored'
 export const PR_INBOX_COUNT_ERROR_TOAST_KEY = 'pr-inbox-hidden-count'
 export const PR_INBOX_LOAD_ERROR_TOAST_KEY = 'pr-inbox-load'
 export const PR_INBOX_SYNC_ERROR_TOAST_KEY = 'pr-inbox-sync'
+export const PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY = 'pr-inbox-save-filter'
+export const PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY = 'pr-inbox-delete-filter'
 export const PR_INBOX_BUCKETS: readonly PrInboxBucket[] = ['authored', 'reviewRequested']
 
 export const PR_INBOX_POLL = {
@@ -90,6 +92,8 @@ export const PR_INBOX_COPY = {
   filterName: 'Filter name',
   saveFilter: 'Save filter',
   deleteFilter: 'Delete saved filter',
+  saveFilterFailed: 'Could not save this pull request filter.',
+  deleteFilterFailed: 'Could not delete this pull request filter.',
   rejectedFilters: (count: number) => `${count} saved filter(s) could not be loaded.`,
   unsupportedFilter: 'This filter uses conditions this view cannot edit; it is applied as saved.',
   invalidPayload: 'The pull request inbox returned malformed data.',

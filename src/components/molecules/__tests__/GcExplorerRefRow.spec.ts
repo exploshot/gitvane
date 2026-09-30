@@ -184,7 +184,7 @@ it('shows a linked issue chip beside a branch with an automatically resolved key
   const enter = vi.fn()
   const wrapper = mount(GcExplorerRefRow, { props: { branch: { ...localBranch, name: 'feature/NGG-978' } },
     global: { stubs: { teleport: true }, provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
-      bindings: ref([binding]), id: 'issue-card', active: () => false, enter, leave: vi.fn(),
+      bindings: ref([binding]), provider: ref(null), id: 'issue-card', active: () => false, enter, leave: vi.fn(),
       dismiss: vi.fn(), focusCard: vi.fn(),
     } } },
   })

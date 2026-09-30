@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
+import { parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
-import { ISSUE_BRANCH_REFERENCE_PATTERN, ISSUE_FILTER_IDS, ISSUE_SOURCE_IDS, ISSUE_WORK_BRANCH_PREFIX, ISSUE_WORK_START_POINT, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import { ISSUE_FILTER_IDS, ISSUE_SOURCE_IDS, ISSUE_WORK_BRANCH_PREFIX, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
@@ -19,6 +20,8 @@ const state = ref<State>({ kind: 'loading' })
 const issues = ref<ProviderIssue[]>([])
 const trackerIssues = ref<TrackerIssuePreview[]>([])
 const trackerLoading = ref(false)
+const trackerOffsets = ref<Map<string, number | null>>(new Map())
+const trackerHosts = ref<Map<string, string>>(new Map())
 const mentioned = ref<Set<string>>(new Set())
 const source = ref<typeof ISSUE_SOURCE_IDS[keyof typeof ISSUE_SOURCE_IDS]>(ISSUE_SOURCE_IDS.all)
 const filter = ref<typeof ISSUE_FILTER_IDS[keyof typeof ISSUE_FILTER_IDS]>(ISSUE_FILTER_IDS.open)
@@ -26,8 +29,9 @@ const providerSource = ref<typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_
 const providerLogin = ref<string | null>(null)
 const visibleProvider = computed(() => source.value !== ISSUE_SOURCE_IDS.youtrack && (source.value === ISSUE_SOURCE_IDS.all || source.value === providerSource.value)
   ? issues.value.filter(issue => filter.value === ISSUE_FILTER_IDS.open || filter.value === ISSUE_FILTER_IDS.assigned
-    ? filter.value === ISSUE_FILTER_IDS.open || (providerLogin.value !== null && issue.assignee === providerLogin.value)
-    : mentioned.value.has(`#${issue.number}`)) : [])
+    ? filter.value === ISSUE_FILTER_IDS.open || (providerLogin.value !== null && issue.assignees.some(assignee => assignee.toLowerCase() === providerLogin.value?.toLowerCase()))
+    : mentioned.value.has(`#${issue.number}`) || (repository !== null && [...mentioned.value].some(reference => reference.endsWith(`#${issue.number}`)
+      && referenceMatchesRepository(reference.slice(0, -`#${issue.number}`.length), repository.fullPath)))) : [])
 const visibleTracker = computed(() => source.value === ISSUE_SOURCE_IDS.all || source.value === ISSUE_SOURCE_IDS.youtrack
   ? trackerIssues.value.filter(issue => filter.value !== ISSUE_FILTER_IDS.mentioned || mentioned.value.has(issue.issueId)) : [])
 type VisibleIssue = { kind: 'provider'; key: string; issue: ProviderIssue; source: typeof ISSUE_SOURCE_IDS.github | typeof ISSUE_SOURCE_IDS.gitlab }
@@ -49,6 +53,7 @@ const toasts = useToastStore()
 let repository: ProviderRepository | null = null
 let generation = 0
 let trackerRequest = 0
+let mentionRequest = 0
 
 function failure(path: string, message: string): void {
   toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: message })
@@ -64,11 +69,11 @@ function trackerFailure(path: string, connectionId: string, reason: TrackerIssue
   toasts.show({ key: `repository-issues:youtrack:${path}:${connectionId}`, kind: 'error', message: copy.trackerFailed, details: detail })
 }
 
-async function loadTrackers(path: string, owner: number): Promise<void> {
+async function loadTrackers(path: string, owner: number, more = false): Promise<void> {
   const requestId = ++trackerRequest
   const assigned = filter.value === ISSUE_FILTER_IDS.assigned
   trackerLoading.value = true
-  trackerIssues.value = []
+  if (!more) { trackerIssues.value = []; trackerOffsets.value = new Map() }
   try {
     const [connections, bindings] = await Promise.all([
       commands.listIssueTrackerConnections(), commands.getIssueTrackerBindings(path),
@@ -76,42 +81,53 @@ async function loadTrackers(path: string, owner: number): Promise<void> {
     if (owner !== generation || requestId !== trackerRequest) return
     if (connections.status === 'error') { trackerFailure(path, 'connections', connections.error.message); return }
     if (bindings.status === 'error') { trackerFailure(path, 'bindings', bindings.error.message); return }
+    trackerHosts.value = new Map(connections.data.map(connection => [connection.connectionId, new URL(connection.baseUrl).host]))
     const connected = new Set(connections.data.map(connection => connection.connectionId))
     const requests = bindings.data.filter(binding => connected.has(binding.connectionId))
-      .flatMap(binding => binding.prefixes.map(prefix => ({ connectionId: binding.connectionId, prefix })))
+      .flatMap(binding => binding.prefixes.map(prefix => ({ connectionId: binding.connectionId, prefix, key: `${binding.connectionId}:${prefix}` })))
+      .filter(request => !more || trackerOffsets.value.get(request.key) !== undefined && trackerOffsets.value.get(request.key) !== null)
     const results = await Promise.allSettled(requests.map(async request => ({ request,
-      result: await (assigned ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, 0)
-        : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, 0)),
+      result: await (assigned ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, more ? trackerOffsets.value.get(request.key)! : 0)
+        : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, more ? trackerOffsets.value.get(request.key)! : 0)),
     })))
     if (owner !== generation || requestId !== trackerRequest) return
-    const found: TrackerIssuePreview[] = []
+    const found = new Map<string, TrackerIssuePreview>((more ? trackerIssues.value : []).map(issue => [`${issue.connectionId}:${issue.issueId}`, issue] as const))
+    const offsets = new Map(trackerOffsets.value)
     for (const [index, settled] of results.entries()) {
       const request = requests[index]
       if (request === undefined) continue
       if (settled.status === 'rejected') { trackerFailure(path, request.connectionId, errorMessage(settled.reason, copy.trackerFailed)); continue }
       const outcome = settled.value.result
       if (outcome.status === 'error') { trackerFailure(path, request.connectionId, outcome.error.message); continue }
-      if (outcome.data.kind === 'fresh' || outcome.data.kind === 'stale') found.push(...outcome.data.issues)
+      if (outcome.data.kind === 'fresh' || outcome.data.kind === 'stale') {
+        for (const issue of outcome.data.issues) found.set(`${issue.connectionId}:${issue.issueId}`, issue)
+        if (outcome.data.kind === 'fresh') offsets.set(request.key, outcome.data.nextOffset)
+      }
       if (outcome.data.kind === 'stale' || outcome.data.kind === 'unavailable') trackerFailure(path, request.connectionId, outcome.data.reason)
     }
-    trackerIssues.value = found
+    trackerIssues.value = [...found.values()]
+    trackerOffsets.value = offsets
   } catch (reason: unknown) {
     if (owner === generation && requestId === trackerRequest) trackerFailure(path, 'connections', errorMessage(reason, copy.trackerFailed))
   } finally { if (owner === generation && requestId === trackerRequest) trackerLoading.value = false }
 }
 
 async function loadMentions(path: string, owner: number): Promise<void> {
+  const requestId = ++mentionRequest
   try {
     const branches = await commands.listBranches(path)
-    if (owner !== generation) return
+    if (owner !== generation || requestId !== mentionRequest) return
     if (branches.status === 'error') { failure(path, branches.error.message); return }
     const references = new Set<string>()
     for (const branch of branches.data) {
-      for (const match of branch.name.matchAll(ISSUE_BRANCH_REFERENCE_PATTERN)) references.add(match[0])
+      for (const reference of parseIssueReferences(branch.name)) {
+        if (reference.kind === 'mergeRequest') continue
+        references.add(reference.repository === null ? reference.issueId : `${reference.repository.toLowerCase()}${reference.issueId}`)
+      }
     }
     mentioned.value = references
   } catch (reason: unknown) {
-    if (owner === generation) failure(path, errorMessage(reason, copy.loadFailed))
+    if (owner === generation && requestId === mentionRequest) failure(path, errorMessage(reason, copy.loadFailed))
   }
 }
 
@@ -166,8 +182,9 @@ async function resolve(path: string | null): Promise<void> {
   nextCursor.value = null
   loading.value = false
   loadError.value = null
-  if (path === null) { trackerRequest += 1; trackerIssues.value = []; trackerLoading.value = false; state.value = { kind: 'notLinked', reason: 'noRepository' }; return }
+  if (path === null) { trackerRequest += 1; mentionRequest += 1; trackerIssues.value = []; trackerLoading.value = false; state.value = { kind: 'notLinked', reason: 'noRepository' }; return }
   trackerIssues.value = []
+  trackerOffsets.value = new Map()
   mentioned.value = new Set()
   void loadTrackers(path, owner)
   void loadMentions(path, owner)
@@ -208,15 +225,24 @@ function refresh(): void {
   void loadPage(null, generation, 'refresh')
 }
 
-async function startWork(id: string): Promise<void> {
+async function startWork(id: string, title: string): Promise<void> {
   const path = props.repoPath
   if (path === null || starting.value) return
+  const owner = generation
+  if (!/^(?:#[1-9][0-9]*|[A-Z][A-Z0-9_]*-[1-9][0-9]*)$/.test(id)) {
+    toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed, details: copy.invalidIssueId })
+    return
+  }
   starting.value = true
   try {
-    const branchName = `${ISSUE_WORK_BRANCH_PREFIX}${id.toLowerCase().replace('#', '-')}`
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, ISSUE_WORK_SLUG_MAX_LENGTH).replace(/^-+|-+$/g, '') || ISSUE_WORK_EMPTY_SLUG
+    const branchName = `${ISSUE_WORK_BRANCH_PREFIX}${id.replace('#', '')}-${slug}`
     const result = await commands.createBranch(path, { branchName, startPoint: ISSUE_WORK_START_POINT })
+    if (owner !== generation || path !== props.repoPath) return
     if (result.status === 'error') { toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed, details: result.error.message }); return }
     toasts.show({ key: `issue-branch:${path}`, kind: 'success', message: copy.branchCreated })
+    mentionRequest += 1
+    mentioned.value = new Set([...mentioned.value, ...parseIssueReferences(branchName).map(reference => reference.issueId)])
     await useRepositoryStore().refreshRepository()
   } catch (reason: unknown) {
     toasts.show({ key: `issue-branch:${path}`, kind: 'error', message: copy.branchFailed, details: errorMessage(reason, copy.branchFailed) })
@@ -232,6 +258,10 @@ function previous(): void {
   const previousCursor = history.value.at(-1)
   if (previousCursor === undefined || loading.value) return
   void loadPage(previousCursor, generation, 'previous')
+}
+
+function moreTrackers(): void {
+  if (props.repoPath !== null && !trackerLoading.value) void loadTrackers(props.repoPath, generation, true)
 }
 
 async function open(issue: ProviderIssue): Promise<void> {
@@ -295,20 +325,20 @@ watch(filter, () => { if (props.repoPath !== null) void loadTrackers(props.repoP
     <p v-if="trackerLoading" role="status">{{ copy.loading }}</p>
     <ul v-if="visibleIssues.length">
       <li v-for="entry in visibleIssues" :key="entry.key" :data-source="entry.source">
-        <span class="source">{{ copy[entry.source] }}</span>
+          <span class="source">{{ copy[entry.source] }}{{ entry.kind === 'tracker' ? ` · ${trackerHosts.get(entry.issue.connectionId) ?? entry.issue.connectionId}` : '' }}</span>
         <template v-if="entry.kind === 'provider'">
           <strong>#{{ entry.issue.number }} {{ entry.issue.title }}</strong>
           <span>{{ entry.issue.author }}</span>
           <span v-if="entry.issue.labels.length">{{ entry.issue.labels.join(', ') }}</span>
           <button type="button" :disabled="opening" @click="open(entry.issue)">{{ copy.open }}</button>
-          <button type="button" :disabled="starting" @click="startWork(`${entry.source}-${entry.issue.number}`)">{{ copy.startWork }}</button>
+          <button type="button" :disabled="starting" @click="startWork(`#${entry.issue.number}`, entry.issue.title)">{{ copy.startWork }}</button>
         </template>
         <template v-else>
           <strong>{{ entry.issue.issueId }} {{ entry.issue.summary }}</strong>
           <span>{{ entry.issue.state?.name }} · {{ entry.issue.assignees.map(assignee => assignee.name ?? assignee.login).join(', ') }}</span>
           <span v-if="entry.issue.labels.length">{{ entry.issue.labels.join(', ') }}</span>
           <button type="button" :disabled="opening" @click="openTracker(entry.issue)">{{ copy.open }}</button>
-          <button type="button" :disabled="starting" @click="startWork(entry.issue.issueId)">{{ copy.startWork }}</button>
+          <button type="button" :disabled="starting" @click="startWork(entry.issue.issueId, entry.issue.summary)">{{ copy.startWork }}</button>
         </template>
       </li>
     </ul>
@@ -316,6 +346,7 @@ watch(filter, () => { if (props.repoPath !== null) void loadTrackers(props.repoP
       <button type="button" :disabled="loading || history.length === 0" @click="previous">{{ copy.previous }}</button>
       <button type="button" :disabled="loading || nextCursor === null" @click="next">{{ copy.next }}</button>
     </div>
+    <button v-if="[...trackerOffsets.values()].some(offset => offset !== null)" type="button" :disabled="trackerLoading" @click="moreTrackers">{{ copy.loadMore }}</button>
     <p v-if="state.kind === 'ready' && !loading && !trackerLoading && loadError === null && visibleIssues.length === 0 && nextCursor === null">{{ copy.empty }}</p>
   </section>
 </template>

@@ -7,20 +7,26 @@ import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
+import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
+import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { IpcApiError } from '@/api/ipcResult'
 import { errorMessage } from '@/utils/ipcError'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { useProvidersStore } from '@/stores/providers'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
+import type { ProviderRepository } from '@/types/generated/bindings'
 
 const props = defineProps<{ view: string }>()
 const workspace = useWorkspaceStore()
 const tracker = useIssueTrackerStore()
 const toast = useToastStore()
 const { bindings } = storeToRefs(tracker)
+const provider = ref<IssueProviderContext | null>(null)
+const providerRepository = ref<ProviderRepository | null>(null)
 const reviewRepository = ref<string | null>(null)
 const repositoryTabs = computed(() => workspace.tabs.filter(tab => tab.kind === 'repository' && tab.available))
 const reviewing = computed(() => props.view === 'review' && workspace.activeTab?.kind === 'review')
@@ -52,10 +58,45 @@ const path = computed(() => {
   return props.view === 'repository' && workspace.activeTab?.kind === 'repository' && workspace.activeTab.available ? workspace.activeTab.repoPath : null
 })
 watch(path, value => tracker.setRepository(value), { immediate: true, flush: 'sync' })
-const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision]))
+watch(path, async value => {
+  provider.value = null
+  providerRepository.value = null
+  if (value === null) return
+  try {
+    const link = await resolveRepositoryIssueProviderLink(value)
+    if (path.value !== value) return
+    if (link.kind === 'error') {
+      toast.show({ key: `issue-provider:${value}`, kind: 'error', message: ISSUE_HOVER_COPY.unavailable, details: link.message })
+      return
+    }
+    if (link.kind !== 'connected') return
+    const account = useProvidersStore().accounts.find(item => item.connectionId === link.connectionId)
+    if (account === undefined) return
+    const mapped = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
+    if (path.value !== value) return
+    if (mapped.status === 'error') {
+      toast.show({ key: `issue-provider:${value}`, kind: 'error', message: ISSUE_HOVER_COPY.unavailable, details: mapped.error.message })
+      return
+    }
+    providerRepository.value = mapped.data
+    provider.value = { connectionId: link.connectionId, fullPath: link.repository.fullPath }
+  } catch (reason: unknown) {
+    if (path.value === value) toast.show({ key: `issue-provider:${value}`, kind: 'error', message: ISSUE_HOVER_COPY.unavailable, details: errorMessage(reason, ISSUE_HOVER_COPY.unavailable) })
+  }
+}, { immediate: true })
+const context = computed(() => JSON.stringify([workspace.activeTabId, reviewIdentity.value, props.view, path.value, tracker.revision, provider.value]))
 const hover = useIssueHovercard(context, async reference => {
   const repoPath = path.value
   if (repoPath === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+  if (provider.value?.connectionId === reference.connectionId && reference.issueId.startsWith('#')) {
+    const target = providerRepository.value
+    if (target === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    const result = await commands.listProviderIssues(target, null)
+    if (result.status === 'error') throw new IpcApiError(result.error)
+    const issue = result.data.items.find(item => `#${item.number}` === reference.issueId)
+    return issue === undefined ? { kind: 'providerLink', ...reference }
+      : { kind: 'provider', ...reference, issue }
+  }
   const result = await commands.getIssueTrackerPreview(repoPath, reference.connectionId, reference.issueId)
   if (result.status === 'error') throw new IpcApiError(result.error)
   return result.data
@@ -64,7 +105,7 @@ const assetContext = computed(() => JSON.stringify([context.value, hover.target.
 const loadAsset = useIssueTrackerAssets(assetContext, path)
 provide(ISSUE_HOVER_CONTEXT, {
   loadAsset,
-  bindings, id: hover.id,
+  bindings, provider, id: hover.id,
   active: reference => {
     const target = hover.target.value
     return hover.visible.value && target !== null && target.reference.connectionId === reference.connectionId && target.reference.issueId === reference.issueId
@@ -77,6 +118,15 @@ async function open(reference: IssueHoverReference): Promise<void> {
   const owner = context.value
   if (repoPath === null) return
   try {
+    if (provider.value?.connectionId === reference.connectionId && reference.issueId.startsWith('#')) {
+      const target = providerRepository.value
+      if (target === null) return
+      const number = Number(reference.issueId.slice(1))
+      if (!Number.isSafeInteger(number) || number < 1) return
+      const result = await commands.openProviderIssueInBrowser(target, number)
+      if (owner === context.value && result.status === 'error') toast.show({ key: 'issue-open', kind: 'error', message: result.error.message })
+      return
+    }
     const result = await commands.openIssueTrackerIssue(repoPath, reference.connectionId, reference.issueId)
     if (owner === context.value && result.status === 'error') toast.show({ key: 'issue-open', kind: 'error', message: result.error.message })
   } catch (reason: unknown) { if (owner === context.value) toast.show({ key: 'issue-open', kind: 'error', message: errorMessage(reason, copy.openFailed) }) }

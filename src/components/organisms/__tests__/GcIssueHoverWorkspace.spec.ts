@@ -17,7 +17,7 @@ const reviewDetailFixture: ProviderReviewDetail = {
   request: { id: '1', number: 7, title: 'Fixture review', body: '', state: 'open', draft: false, author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40), fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '' },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null }, checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
 }
-const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(), resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn() }))
+const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(), resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(), listProviderIssues: vi.fn(), openProviderIssueInBrowser: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -131,4 +131,31 @@ describe('workspace issue integration', () => {
     await wrapper.get('[data-commit-row-select]').trigger('click')
     expect(selected).toHaveBeenCalledWith(childCommit.sha)
   })
+})
+
+it('shows GitHub issue chips in a PR title and opens their provider hovercard', async () => {
+  const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }
+  const repository = { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', webUrl: 'https://github.com/owner/repo', canWrite: true }
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: { resolution: { kind: 'resolved', repository: {
+    providerAccountId: 'account-1', host: 'github.com', fullPath: 'owner/repo',
+  } }, unrecognizedRemotes: [], unconnectedHosts: [] } })
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: repository })
+  ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [{ number: 973, id: '973', title: 'Fix issue', author: 'author',
+    state: 'open', assignee: null, assignees: [], labels: [], source: 'gitHub', webUrl: 'https://github.com/owner/repo/issues/973' }], nextCursor: null } })
+  const workspace = useWorkspaceStore()
+  workspace.tabs.push({ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+    review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } })
+  workspace.activeTabId = 'review'
+  const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+    default: () => h(GcIssueText, { text: 'Fix #973' }),
+  } })
+  await flushPromises()
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  await wrapper.get('.issue-pill').trigger('focus')
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  await flushPromises()
+  expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Fix issue')
+  expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
 })

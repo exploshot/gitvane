@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use gitvane_core::issue_trackers::{connect_impl, TrackerService};
+use gitvane_core::issue_trackers::{
+    connect_impl, detected_prefixes, resolve_bindings, TrackerService,
+};
 use shared_errors::Error;
-use shared_types::TrackerConnection;
+use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
 #[tokio::test]
 async fn origin_change_rejects_without_verifying_the_new_origin() {
@@ -49,4 +51,63 @@ async fn origin_change_rejects_without_verifying_the_new_origin() {
             if reason == "remove the connection before changing its base URL"
     ));
     assert_eq!(accepted, 0);
+}
+
+#[test]
+fn detects_project_keys_in_branches_and_commit_subjects() {
+    let subjects = ["feature/ngg-978-issues", "fix NGG-973 and ABC_2-42", "not A-0suffix"];
+    let found = detected_prefixes(subjects);
+    assert!(subjects.len() >= 2);
+    assert_eq!(found, vec!["ABC_2".to_owned(), "NGG".to_owned()]);
+}
+
+#[test]
+fn connected_tracker_resolves_detected_keys_without_persisted_mapping() {
+    let connections = vec![TrackerConnection {
+        connection_id: "work".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    }];
+    let detected = vec!["NGG".to_owned()];
+    assert!(!connections.is_empty());
+    let bindings = resolve_bindings("/repo", Vec::new(), &connections, &detected);
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, detected);
+}
+
+#[test]
+fn explicit_owner_wins_over_automatic_resolution() {
+    let connections = vec![TrackerConnection {
+        connection_id: "work".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    }];
+    let override_binding = RepositoryTrackerBinding {
+        repository_path: "/repo".to_owned(),
+        connection_id: "work".to_owned(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    assert!(!connections.is_empty());
+    let bindings = resolve_bindings(
+        "/repo",
+        vec![override_binding.clone()],
+        &connections,
+        &["NGG".to_owned(), "OTHER".to_owned()],
+    );
+    assert_eq!(bindings, vec![override_binding]);
+}
+
+#[test]
+fn detected_project_is_considered_on_each_connected_tracker() {
+    let connections = ["first", "second"].map(|id| TrackerConnection {
+        connection_id: id.to_owned(),
+        base_url: format!("https://{id}.example/"),
+        label: id.to_owned(),
+    });
+    let bindings = resolve_bindings("/repo", Vec::new(), &connections, &["NGG".to_owned()]);
+    assert_eq!(connections.len(), 2);
+    assert_eq!(bindings.len(), 2);
+    assert!(bindings
+        .iter()
+        .all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG"));
 }

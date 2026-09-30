@@ -22,12 +22,11 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1889),
     'store': ('store_integration', 560),
     'ngg': ('ngg_integration', 391),
-    'providers': ('providers_integration', 586),
+    'providers': ('providers_integration', 587),
     'shared-types': ('shared_types_integration', 287),
     'workspace-runtime': ('workspace_runtime_integration', 265),
     'gitvane-cli': ('gitvane_cli_integration', 534),
 }
-ISSUE_SOURCE_TESTS = ('gitvane-core', 'issue_source_resolution', 3)
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -46,11 +45,10 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 278)
 EXPECTED_NAME_DIGESTS = {
-    'gitvane-core': '8e8c3c8ddb0043df8bfe8692a5dc2e54ac4a2ab3f07b38987f07d35190cd6a21',
     'git-engine': '4fb29213c56d230cf81c9fda964a95fb59aaee6c377f029bb7e3891131ea8338',
     'store': 'b626c9b4181cb449763408063e2a9ef3e9a8cf381efe0c52b3656b0402956156',
     'ngg': '9d489c3f14a446e7e95144b492081a8a7141269c66b0a9973ba198a054eadcf6',
-    'providers': '3233ddd350daf5e185e38dd00f6bc3eb40b5607893f41414e36861525d38d4c8',
+    'providers': '63b2959a47ca89610a5ff6b7a127ef28245bb753c8cc40d7769a94d3dad7a474',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',
     'workspace-runtime': '5f1d7b6e2f8b803fd6c8414e8b348debb7a65f2cd698590ca0b69e01fea86835',
     'workspace-runtime+lease-test-support': '066afa66b140b42240109bcfd6fc9d5309f671f37ae3f9d9cfeda05c15ae86cf',
@@ -225,8 +223,6 @@ def consolidated(launcher=None):
             assert_discovered(package, target, filtered_expected, skip=skip, launcher=launcher)
     package, target, features, expected = FEATURE_TESTS
     assert_discovered(package, target, expected, features=features, launcher=launcher)
-    package, target, expected = ISSUE_SOURCE_TESTS
-    assert_discovered(package, target, expected, launcher=launcher)
 
 
 def main(argv, launcher=None):

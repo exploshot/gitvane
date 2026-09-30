@@ -37,9 +37,15 @@ class IpcBindingsContractTests(unittest.TestCase):
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
+        self.assertEqual(contract["commandCount"], 237)
+        self.assertIn("list_open_issue_tracker_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"
         ).read_text().splitlines()
+        self.assertIn(
+            "async listOpenIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {",
+            signatures,
+        )
         names = []
         for signature in signatures:
             match = re.fullmatch(r"async ([A-Za-z][A-Za-z0-9]*)\(.*", signature)

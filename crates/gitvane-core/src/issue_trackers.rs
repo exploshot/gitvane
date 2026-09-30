@@ -117,6 +117,66 @@ impl TrackerService {
             .transpose()
     }
 
+    pub async fn verify_detected_bindings(
+        &self,
+        repo_path: &str,
+        candidates: Vec<RepositoryTrackerBinding>,
+    ) -> Result<Vec<RepositoryTrackerBinding>, Error> {
+        let store = Arc::clone(&self.store);
+        let path = repo_path.to_owned();
+        let configured = blocking_store(move || {
+            store::get_repository_tracker_bindings(&store, Path::new(&path))
+        })
+        .await?;
+        let mut verified = configured.clone();
+        for candidate in candidates {
+            if candidate
+                .prefixes
+                .iter()
+                .all(|prefix| configured.iter().any(|binding| binding.prefixes.contains(prefix)))
+            {
+                continue;
+            }
+            let Some(connection) = self.connection_for_id(&candidate.connection_id).await? else {
+                continue;
+            };
+            let client = self.client(&connection)?;
+            for prefix in candidate.prefixes {
+                if configured.iter().any(|binding| binding.prefixes.contains(&prefix)) {
+                    continue;
+                }
+                let available = match &client {
+                    Some(client) => client.project_exists(&prefix).await?,
+                    None => true,
+                };
+                if available {
+                    if let Some(binding) = verified
+                        .iter_mut()
+                        .find(|binding| binding.connection_id == candidate.connection_id)
+                    {
+                        binding.prefixes.push(prefix);
+                    } else {
+                        verified.push(RepositoryTrackerBinding {
+                            repository_path: repo_path.to_owned(),
+                            connection_id: candidate.connection_id.clone(),
+                            prefixes: vec![prefix],
+                        });
+                    }
+                }
+            }
+        }
+        Ok(verified)
+    }
+
+    async fn connection_for_id(
+        &self,
+        connection_id: &str,
+    ) -> Result<Option<TrackerConnection>, Error> {
+        let store = Arc::clone(&self.store);
+        let id = connection_id.to_owned();
+        blocking_store(move || store::get_tracker_connection(&store, &id)).await
+    }
+
     async fn connection_for_prefix(
         &self,
         bindings: &[RepositoryTrackerBinding],
@@ -250,7 +310,7 @@ pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<St
             let left = &text[..start];
             let prefix = left
                 .rsplit(|character: char| {
-                    !character.is_ascii_uppercase()
+                    !character.is_ascii_alphabetic()
                         && !character.is_ascii_digit()
                         && character != '_'
                 })
@@ -263,7 +323,7 @@ pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<St
                 bounded
                     && !prefix.is_empty()
                     && prefix.len() <= MAX_PREFIX_BYTES
-                    && prefix.starts_with(|character: char| character.is_ascii_uppercase())
+                    && prefix.starts_with(|character: char| character.is_ascii_alphabetic())
                     && digits > 0
                     && digits <= MAX_ISSUE_DIGITS
                     && text[..start - prefix.len()].chars().next_back().is_none_or(|character| {
@@ -273,7 +333,7 @@ pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<St
                         !character.is_ascii_alphanumeric() && character != '_'
                     });
             if valid {
-                prefixes.insert(prefix.to_owned());
+                prefixes.insert(prefix.to_ascii_uppercase());
             }
         }
     }
@@ -289,13 +349,6 @@ pub fn resolve_bindings(
     connections: &[TrackerConnection],
     detected: &[String],
 ) -> Vec<RepositoryTrackerBinding> {
-    if connections.len() != 1 {
-        return configured;
-    }
-    let connection = &connections[0];
-    if configured.iter().any(|binding| binding.connection_id == connection.connection_id) {
-        return configured;
-    }
     let claimed: HashSet<_> =
         configured.iter().flat_map(|binding| binding.prefixes.iter()).collect();
     let automatic: Vec<_> = detected
@@ -304,12 +357,17 @@ pub fn resolve_bindings(
         .take(MAX_DETECTED_PREFIXES.saturating_sub(claimed.len()))
         .cloned()
         .collect();
-    if !automatic.is_empty() {
-        configured.push(RepositoryTrackerBinding {
-            repository_path: repo_path.to_owned(),
-            connection_id: connection.connection_id.clone(),
-            prefixes: automatic,
-        });
+    for connection in connections {
+        if configured.iter().any(|binding| binding.connection_id == connection.connection_id) {
+            continue;
+        }
+        if !automatic.is_empty() {
+            configured.push(RepositoryTrackerBinding {
+                repository_path: repo_path.to_owned(),
+                connection_id: connection.connection_id.clone(),
+                prefixes: automatic.clone(),
+            });
+        }
     }
     configured
 }
@@ -375,7 +433,12 @@ where
     let prefix = issue_prefix(&issue_id)?;
     let (client, generation) = {
         let _edit = service.edits.lock().await;
-        let bindings = admitted(Arc::clone(&service.store), repo_path).await?;
+        let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
+        let relevant = candidates
+            .into_iter()
+            .filter(|binding| binding.connection_id == connection_id)
+            .collect();
+        let bindings = service.verify_detected_bindings(&repo_path, relevant).await?;
         let connection = service.connection_for_prefix(&bindings, &connection_id, prefix).await?;
         (service.client(&connection)?, service.cache.snapshot(&connection_id)?)
     };
@@ -461,7 +524,12 @@ where
     }
     let (key, client, generation, connection) = {
         let _edit = service.edits.lock().await;
-        let bindings = admitted(Arc::clone(&service.store), repo_path).await?;
+        let candidates = admitted(Arc::clone(&service.store), repo_path.clone()).await?;
+        let relevant = candidates
+            .into_iter()
+            .filter(|binding| binding.connection_id == connection_id)
+            .collect();
+        let bindings = service.verify_detected_bindings(&repo_path, relevant).await?;
         let Some(binding) = bindings.iter().find(|binding| {
             binding.connection_id == connection_id
                 && binding.prefixes.iter().any(|prefix| prefix == &project_key)

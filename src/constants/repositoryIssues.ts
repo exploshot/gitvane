@@ -2,6 +2,7 @@ export const REPOSITORY_ISSUES_COPY = {
   navigation: 'Issues', title: 'Repository issues', loading: 'Loading repository issues…',
   empty: 'No open issues in this repository.', continue: 'More provider results may contain issues. Continue to the next page.',
   refresh: 'Refresh', next: 'Next', previous: 'Previous',
+  loadMore: 'Load more YouTrack issues',
   open: 'Open in provider', openFailed: 'Could not open the issue in your browser.',
   loadFailed: 'Could not load repository issues.',
   noRepository: 'Open a repository to see its issues.',
@@ -15,6 +16,7 @@ export const REPOSITORY_ISSUES_COPY = {
   allOpen: 'Open', assigned: 'Assigned to me', mentioned: 'Mentioned in branches',
   source: 'Issue source', filter: 'Issue filter', startWork: 'Start work', branchCreated: 'Issue branch created.',
   branchFailed: 'Could not create the issue branch.', trackerFailed: 'Could not load YouTrack issues.',
+  invalidIssueId: 'The issue ID cannot be used in a branch name.',
   signInRequired: 'Reconnect YouTrack in Settings.', permissionDenied: 'YouTrack denied access to this project.',
   network: 'YouTrack is unreachable.', rateLimited: 'YouTrack is limiting requests.',
   invalidResponse: 'YouTrack returned an invalid issue response.',
@@ -25,4 +27,5 @@ export const ISSUE_SOURCE_IDS = { all: 'all', github: 'github', gitlab: 'gitlab'
 export const ISSUE_FILTER_IDS = { open: 'open', assigned: 'assigned', mentioned: 'mentioned' } as const
 export const ISSUE_WORK_BRANCH_PREFIX = 'issue/'
 export const ISSUE_WORK_START_POINT = 'HEAD'
-export const ISSUE_BRANCH_REFERENCE_PATTERN = /\b[A-Z][A-Z0-9_]*-[0-9]+\b|#[0-9]+\b/g
+export const ISSUE_WORK_SLUG_MAX_LENGTH = 48
+export const ISSUE_WORK_EMPTY_SLUG = 'work'

@@ -96,6 +96,33 @@ impl TrackerIssueQuery {
 }
 
 impl TrackerClient {
+    pub async fn project_exists(&self, project_key: &str) -> Result<bool> {
+        validate_prefix(project_key)?;
+        let _permit = REQUEST_LIMIT
+            .acquire()
+            .await
+            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let url = self.connection.endpoint(&format!("api/admin/projects/{project_key}"))?;
+        let response = self
+            .client
+            .get(url)
+            .header(AUTHORIZATION, self.token.bearer_header_value()?)
+            .query(&[("fields", "shortName")])
+            .send()
+            .await
+            .map_err(|_| failure("issue tracker project lookup failed"))?;
+        match response.status() {
+            StatusCode::NOT_FOUND => Ok(false),
+            StatusCode::OK => {
+                let body = read_body(response)
+                    .await
+                    .map_err(|_| failure("invalid issue tracker project response"))?;
+                Ok(wire::text(&body, "shortName")? == project_key)
+            }
+            _ => Err(failure("issue tracker project lookup failed")),
+        }
+    }
+
     pub async fn assigned_open_issues(
         &self,
         project_key: &str,

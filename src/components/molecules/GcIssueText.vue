@@ -6,7 +6,7 @@ import type { IssueReference } from '@/composables/issueReferences'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
 const props = defineProps<{ text: string }>()
 const hover = inject(ISSUE_HOVER_CONTEXT, null)
-const references = computed(() => hover === null ? [] : issueReferences(props.text, hover.bindings.value))
+const references = computed(() => hover === null ? [] : issueReferences(props.text, hover.bindings.value, hover.provider.value))
 const parts = computed(() => {
   const result: { text: string; reference?: IssueReference }[] = []
   let offset = 0

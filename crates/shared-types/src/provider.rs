@@ -149,6 +149,7 @@ pub struct ProviderIssue {
     pub author: String,
     pub state: ProviderRequestState,
     pub assignee: Option<String>,
+    pub assignees: Vec<String>,
     pub labels: Vec<String>,
     pub source: ProviderKind,
     pub web_url: String,

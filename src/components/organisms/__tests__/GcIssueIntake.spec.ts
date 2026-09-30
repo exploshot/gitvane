@@ -27,7 +27,7 @@ const linked = { providerAccountId: account.providerAccountId, host: 'github.com
 const repository = { connectionId: account.connectionId, remoteId: '42', fullPath: linked.fullPath,
   webUrl: 'https://github.com/exploshot/next-git-gui', canWrite: true }
 const issue = { number: 973, title: '<script>alert(1)</script>', author: 'exploshot',
-  id: '973', state: 'open', assignee: 'exploshot', labels: [], source: 'gitHub',
+  id: '973', state: 'open', assignee: 'exploshot', assignees: ['exploshot'], labels: [], source: 'gitHub',
   webUrl: 'https://github.com/exploshot/next-git-gui/issues/973' }
 
 beforeEach(() => {
@@ -221,6 +221,12 @@ it('loads GitHub and automatically resolved YouTrack issues together', async () 
   expect(ipc.listAssignedIssueTrackerIssues).toHaveBeenCalledWith('/repos/next-git-gui', 'work', 'NGG', 0)
   expect(wrapper.findAll('li')).toHaveLength(1)
   expect(wrapper.text()).toContain('NGG-978')
+  await wrapper.get('li button:last-child').trigger('click')
+  await flushPromises()
+  expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/NGG-978-multi-source-issues', startPoint: 'HEAD' })
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(wrapper.text()).toContain('NGG-978')
 })
 
 it('keeps GitHub issues visible when the YouTrack source fails', async () => {
@@ -256,6 +262,101 @@ it('starts an issue branch from HEAD and toasts a creation refusal', async () =>
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   await wrapper.get('li button:last-child').trigger('click')
-  expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/github-973', startPoint: 'HEAD' })
+  expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/973-script-alert-1-script', startPoint: 'HEAD' })
   expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.branchFailed, details: 'Branch already exists' })])
+})
+
+it('keeps a newly started issue visible under Mentioned in branches', async () => {
+  ipc.createBranch.mockImplementation(async (_path: string, options: { branchName: string }) => {
+    ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: options.branchName }] })
+    return { status: 'ok', data: null }
+  })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('li button:last-child').trigger('click')
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
+  expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/973-script-alert-1-script', startPoint: 'HEAD' })
+})
+
+it('loads the next YouTrack page and leaves the cursor retryable after a failure', async () => {
+  const trackerIssue = { connectionId: 'work', issueId: 'NGG-1', summary: 'First', project: { key: 'NGG', name: 'Project', icon: null },
+    issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }] })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValueOnce({ status: 'ok', data: { kind: 'fresh', issues: [trackerIssue], records: [], nextOffset: 20, fetchedAtMillis: 1 } })
+    .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Temporary failure' } })
+    .mockResolvedValueOnce({ status: 'ok', data: { kind: 'fresh', issues: [{ ...trackerIssue, issueId: 'NGG-21', summary: 'Later' }], records: [], nextOffset: null, fetchedAtMillis: 2 } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  const more = wrapper.findAll('button').find(button => button.text() === copy.loadMore)
+  expect(more).toBeDefined()
+  await more!.trigger('click')
+  await flushPromises()
+  expect(ipc.listOpenIssueTrackerIssues).toHaveBeenLastCalledWith('/repos/next-git-gui', 'work', 'NGG', 20)
+  expect(wrapper.text()).not.toContain('NGG-21')
+  await more!.trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('NGG-21')
+  expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(3)
+})
+
+it('matches the connected account anywhere in the provider assignee list', async () => {
+  ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [{ ...issue, assignee: 'first', assignees: ['first', 'exploshot'] }], nextCursor: null } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('assigned')
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
+})
+
+it('lists matching projects from two tracker hosts with distinct source labels', async () => {
+  const connections = [
+    { connectionId: 'first', baseUrl: 'https://first.example/', label: 'First' },
+    { connectionId: 'second', baseUrl: 'https://second.example/', label: 'Second' },
+  ]
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: connections })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: connections.map(connection => ({
+    repositoryPath: '/repos/next-git-gui', connectionId: connection.connectionId, prefixes: ['NGG'],
+  })) })
+  ipc.listOpenIssueTrackerIssues.mockImplementation(async (_path: string, connectionId: string) => ({ status: 'ok', data: {
+    kind: 'fresh', issues: [{ connectionId, issueId: 'NGG-978', summary: connectionId,
+      project: { key: 'NGG', name: 'Project', icon: null }, issueType: null, state: null, priority: null,
+      assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }], records: [], nextOffset: null, fetchedAtMillis: 1,
+  } }))
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(2)
+  expect(wrapper.text()).toContain('first.example')
+  expect(wrapper.text()).toContain('second.example')
+})
+
+it('does not count another repository’s qualified issue as a mention of this repository', async () => {
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/other/repo#973' }] })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="github"]')).toHaveLength(0)
+})
+
+it('keeps one tracker host rendered when another host fails', async () => {
+  const connections = ['first', 'second'].map(id => ({ connectionId: id, baseUrl: `https://${id}.example/`, label: id }))
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: connections })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: connections.map(connection => ({
+    repositoryPath: '/repos/next-git-gui', connectionId: connection.connectionId, prefixes: ['NGG'],
+  })) })
+  ipc.listOpenIssueTrackerIssues.mockImplementation(async (_path: string, id: string) => id === 'first'
+    ? { status: 'error', error: { code: 'provider', message: 'First tracker unavailable' } }
+    : { status: 'ok', data: { kind: 'fresh', issues: [{ connectionId: id, issueId: 'NGG-978', summary: 'Second host issue',
+      project: { key: 'NGG', name: 'Project', icon: null }, issueType: null, state: null, priority: null,
+      assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }], records: [], nextOffset: null, fetchedAtMillis: 1 } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
+  expect(wrapper.text()).toContain('Second host issue')
+  expect(wrapper.text()).not.toContain('First tracker unavailable')
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: 'First tracker unavailable' })])
 })

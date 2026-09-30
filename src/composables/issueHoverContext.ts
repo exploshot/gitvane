@@ -1,8 +1,10 @@
 import type { InjectionKey, Ref } from 'vue'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import type { RepositoryTrackerBinding } from '@/types/generated/bindings'
+import type { IssueProviderContext } from '@/composables/issueReferences'
 export interface IssueHoverContext {
   bindings: Readonly<Ref<RepositoryTrackerBinding[]>>
+  provider: Readonly<Ref<IssueProviderContext | null>>
   id: string
   active: (reference: IssueHoverReference) => boolean
   enter: (reference: IssueHoverReference, anchor: HTMLElement) => void

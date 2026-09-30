@@ -7,7 +7,7 @@ import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
-import { issueReferences } from '@/composables/issueReferences'
+import { parseIssueReferences } from '@/composables/issueReferences'
 import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
@@ -40,7 +40,7 @@ const props = withDefaults(defineProps<{ branch: BranchRef; label?: string | nul
 
 const repository = useRepositoryStore()
 const tracker = useIssueTrackerStore()
-const linkedIssues = computed(() => issueReferences(props.branch.name, tracker.bindings))
+const linkedIssues = computed(() => parseIssueReferences(props.branch.name).filter(reference => reference.kind !== 'mergeRequest' && (reference.kind === 'provider' || tracker.bindings.some(binding => binding.prefixes.includes(reference.issueId.split('-')[0])))))
 const integration = useBranchIntegrationStore()
 const trackingDescription = computed(() => props.branch.kind !== 'localBranch'
   ? props.divergence === null ? props.branch.fullName

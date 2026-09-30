@@ -1,7 +1,7 @@
 import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { IssueReference } from '@/composables/issueReferences'
-import type { TrackerIssueOutcome } from '@/types/generated/bindings'
+import type { ProviderIssue, TrackerIssueOutcome } from '@/types/generated/bindings'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { errorMessage } from '@/utils/ipcError'
 
@@ -9,11 +9,13 @@ import { isAnchorAvailable } from '@/composables/anchorVisibility'
 
 export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId'>
 export interface IssueHoverTarget { reference: IssueHoverReference; anchor: HTMLElement }
+export type IssueHoverOutcome = TrackerIssueOutcome | { kind: 'provider'; connectionId: string; issueId: string; issue: ProviderIssue }
+  | { kind: 'providerLink'; connectionId: string; issueId: string }
 
-export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference) => Promise<TrackerIssueOutcome>) {
+export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference) => Promise<IssueHoverOutcome>) {
   const id = `issue-hover-${useId()}`
   const target = shallowRef<IssueHoverTarget | null>(null)
-  const outcome = shallowRef<TrackerIssueOutcome | null>(null)
+  const outcome = shallowRef<IssueHoverOutcome | null>(null)
   const error = ref<string | null>(null)
   const loading = ref(false)
   const visible = ref(false)

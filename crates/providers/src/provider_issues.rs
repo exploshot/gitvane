@@ -67,9 +67,18 @@ fn issue(
         return Err(wire::rejected(url_field));
     }
     let assignee_field = if instance.kind() == ProviderKind::GitHub { "login" } else { "username" };
-    let assignee = wire::optional_object(value, "assignee")?
-        .map(|person| wire::text(person, assignee_field))
-        .transpose()?;
+    let assignees = match value.get("assignees") {
+        Some(_) => wire::list(value, "assignees")?
+            .iter()
+            .map(|person| wire::text(person, assignee_field))
+            .collect::<Result<Vec<_>>>()?,
+        None => wire::optional_object(value, "assignee")?
+            .map(|person| wire::text(person, assignee_field))
+            .transpose()?
+            .into_iter()
+            .collect(),
+    };
+    let assignee = assignees.first().cloned();
     let labels = match value.get("labels") {
         None => Vec::new(),
         Some(_) if instance.kind() == ProviderKind::GitHub => wire::list(value, "labels")?
@@ -93,6 +102,7 @@ fn issue(
         author: wire::text(wire::object(value, author_field)?, login_field)?,
         state: ProviderRequestState::Open,
         assignee,
+        assignees,
         labels,
         source: instance.kind(),
         web_url,

@@ -82,3 +82,28 @@ fn issue_links_bind_to_repository_and_number_for_both_providers() {
         "web_url": "https://gitlab.com/group/other/repo/-/issues/973"});
     assert!(gitlab_issue(&wrong, &gitlab, &gitlab_locator).is_err());
 }
+
+#[test]
+fn provider_issue_preserves_all_assignees_for_github_and_gitlab() {
+    let cases = [
+        (
+            ProviderKind::GitHub,
+            json!({"number": 17, "title": "Review", "user": {"login": "author"}, "assignees": [{"login": "first"}, {"login": "second"}], "html_url": "https://github.com/acme/repo/issues/17"}),
+        ),
+        (
+            ProviderKind::GitLab,
+            json!({"iid": 17, "title": "Review", "author": {"username": "author"}, "assignees": [{"username": "first"}, {"username": "second"}], "web_url": "https://gitlab.com/acme/repo/-/issues/17"}),
+        ),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (kind, row) in cases {
+        let provider = instance(kind);
+        let locator = RepositoryLocator::parse("acme/repo").unwrap();
+        let issue = match kind {
+            ProviderKind::GitHub => github_issue(&row, &provider, &locator).unwrap().unwrap(),
+            ProviderKind::GitLab => gitlab_issue(&row, &provider, &locator).unwrap(),
+        };
+        assert_eq!(issue.assignees, ["first", "second"]);
+        assert_eq!(issue.assignee.as_deref(), Some("first"));
+    }
+}

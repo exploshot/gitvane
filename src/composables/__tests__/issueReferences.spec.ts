@@ -1,20 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { issueReferences } from '@/composables/issueReferences'
+import { issueReferences, parseIssueReferences } from '@/composables/issueReferences'
 
 describe('configured issue references', () => {
   const bindings = [{ connectionId: 'tracker', prefixes: ['NGG', 'MY_PROJECT'] }]
   it('keeps each occurrence and exact offsets without matching partial or unconfigured references', () => {
     const text = 'Fix NGG-21, MY_PROJECT-4 and NGG-21. XNGG-2 NGG-2suffix OTHER-1 ngg-1'
     const references = issueReferences(text, bindings)
-    expect(references.map(reference => reference.issueId)).toEqual(['NGG-21', 'MY_PROJECT-4', 'NGG-21'])
-    for (const reference of references) expect(text.slice(reference.start, reference.end)).toBe(reference.issueId)
+    expect(references.map(reference => reference.issueId)).toEqual(['NGG-21', 'MY_PROJECT-4', 'NGG-21', 'NGG-1'])
+    for (const reference of references) expect(text.slice(reference.start, reference.end).toUpperCase()).toBe(reference.issueId)
     expect(issueReferences('NGG-1', [])).toEqual([])
   })
   it('rejects regex syntax, ambiguous ownership and too many prefixes', () => {
     expect(() => issueReferences('NGG-1', [{ connectionId: 'a', prefixes: ['N.*'] }])).toThrow(RangeError)
-    expect(() => issueReferences('NGG-1', [...bindings, { connectionId: 'other', prefixes: ['NGG'] }])).toThrow(RangeError)
+    expect(issueReferences('NGG-1', [...bindings, { connectionId: 'other', prefixes: ['NGG'] }])).toEqual([])
     expect(() => issueReferences('', [{ connectionId: 'a', prefixes: Array.from({ length: 17 }, (_, i) => `P${i}`) }])).toThrow(RangeError)
   })
+})
+
+it('resolves numeric references only against the repository provider and recognizes merge requests separately', () => {
+  const provider = { connectionId: 'github', fullPath: 'owner/repo' }
+  expect(issueReferences('Fix #973 owner/repo#123 other/repo#7', [], provider).map(reference => reference.issueId)).toEqual(['#973', '#123'])
+  expect(issueReferences('issue/973', [], provider).map(reference => reference.issueId)).toEqual(['#973'])
+  expect(issueReferences('issue-973-fix', [], provider).map(reference => reference.issueId)).toEqual(['#973'])
+  expect(parseIssueReferences('Fix !123').map(reference => reference.kind)).toEqual(['mergeRequest'])
+  expect(issueReferences('Fix !123', [], provider)).toEqual([])
 })
 
 it('enforces the shared prefix and issue-number bounds without partial issue matches', () => {

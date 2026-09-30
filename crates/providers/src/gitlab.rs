@@ -25,6 +25,8 @@ pub const MINIMUM_GITLAB_VERSION: [u32; 2] = [18, 0];
 const GITLAB_QUERY_STATE_KEY: &str = "state";
 pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
 pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
+const GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY: &str = "with_merge_status_recheck";
+const GITLAB_QUERY_MERGE_STATUS_RECHECK: &str = "true";
 
 // see NGG-321, NGG-613
 const GITLAB_ORDER_BY_KEY: &str = "order_by";
@@ -849,6 +851,10 @@ pub fn parse_commit_status(value: &Value, expected_head: &str) -> Result<CheckRu
 pub(crate) fn gitlab_merge_requests_query(state: &'static str) -> Vec<(&'static str, String)> {
     let mut query = page_query();
     query.push((GITLAB_QUERY_STATE_KEY, state.to_owned()));
+    query.push((
+        GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY,
+        GITLAB_QUERY_MERGE_STATUS_RECHECK.to_owned(),
+    ));
     query.push((GITLAB_ORDER_BY_KEY, GITLAB_ORDER_BY_CREATED_AT.to_owned()));
     query.push((GITLAB_SORT_KEY, GITLAB_SORT_ASCENDING.to_owned()));
     query

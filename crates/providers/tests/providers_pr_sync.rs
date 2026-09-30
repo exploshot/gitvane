@@ -1896,7 +1896,7 @@ async fn a_gitlab_merge_request_query_pins_a_stable_sort_order() {
     assert_eq!(population, 1);
     let sent_pairs: Vec<(String, String)> = requests[0].url().query_pairs().into_owned().collect();
     let pair_population = sent_pairs.len();
-    assert!(pair_population >= 4);
+    assert!(pair_population >= 5);
     let order_by_population = sent_pairs.iter().filter(|(key, _)| key == "order_by").count();
     assert_eq!(order_by_population, 1);
     assert!(
@@ -1906,6 +1906,13 @@ async fn a_gitlab_merge_request_query_pins_a_stable_sort_order() {
     assert!(
         sent_pairs.iter().any(|(key, value)| key == "sort" && value == "asc"),
         "merge_requests query must pin sort=asc: {sent_pairs:?}"
+    );
+    assert_eq!(
+        sent_pairs
+            .iter()
+            .filter(|(key, value)| key == "with_merge_status_recheck" && value == "true")
+            .count(),
+        1
     );
 }
 

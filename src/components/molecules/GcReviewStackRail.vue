@@ -172,7 +172,7 @@ watch(() => props.selectedStackId, (id) => {
           <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.id }}
         </span>
         <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation" :title="row.stack.explanation">{{ row.stack.explanation }}</span>
-        <span v-if="row.stack === null" class="review-stack-counts" role="status" :title="pageErrors[row.index] ?? (pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad)">{{ pageErrors[row.index] ?? (pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad) }}</span>
+        <span v-if="row.stack === null" class="review-stack-counts" role="status" :title="pageErrors[row.index] ? routeCopy.pageUnavailable : pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad">{{ pageErrors[row.index] ? routeCopy.pageUnavailable : pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad }}</span>
         <span v-if="row.stack" class="review-stack-meta">
           <GcReviewPriorityBadge :priority="row.priority" />
           <span class="review-stack-counts" :title="copy.stackCounts(row.fileCount, row.changedLineCount)">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>

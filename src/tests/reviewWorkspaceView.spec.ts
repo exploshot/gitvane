@@ -11,9 +11,11 @@ import { REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewD
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { useProvidersStore } from '@/stores/providers'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useStackReviewStore } from '@/stores/stackReview'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { useToastStore } from '@/stores/toasts'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -184,6 +186,36 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('toasts a lost review progress channel once without inline error text', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    vi.useFakeTimers()
+    try {
+      commands.getReviewAnalysisManifest.mockImplementation(() => new Promise(() => {}))
+      const store = useReviewAnalysisStore()
+      const loading = store.load(useReviewTabsStore().records[id].context, HEAD, true)
+      expect(store.active.phase).toBe('resolving')
+      await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
+      await loading
+      await wrapper.vm.$nextTick()
+      expect(store.active.loading).toBe(false)
+      expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
+      expect(useToastStore().items).toMatchObject([{
+        kind: 'error',
+        message: REVIEW_ANALYSIS_COPY.connectionFailed,
+        details: REVIEW_ANALYSIS_COPY.progressLost,
+      }])
+      expect(wrapper.find('.review-analysis-panel').exists()).toBe(true)
+      expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.progressLost)
+      expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.connectionFailed)
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
+    }
+  })
+
   it('refetches a mismatched page while the first preference read is pending', async () => {
     fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
     let finishRead!: (value: { status: 'ok'; data: '1x' }) => void

@@ -14,6 +14,7 @@ export type ReviewKindGroup = 'code' | 'support' | 'noise'
 
 export const REVIEW_UNKNOWN_COUNT = '—'
 export const REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS = 180_000
+export const REVIEW_ANALYSIS_TOAST_PREFIX = 'review-analysis:'
 
 export function reviewCountLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`
@@ -28,6 +29,7 @@ export const REVIEW_ANALYSIS_COPY = {
   files: 'Files to inspect',
   noPlanTitle: 'No review plan yet',
   noPlanBody: 'Run an analysis to arrange this pull request into a focused review route.',
+  unavailableBody: 'Retry the review plan to continue.',
   analyze: 'Analyze pull request',
   reanalyze: 'Re-analyze pull request',
   retry: 'Retry analysis',
@@ -36,6 +38,10 @@ export const REVIEW_ANALYSIS_COPY = {
   loading: 'Loading review plan…',
   invalidPayload: 'Review data could not be read.',
   loadFailed: 'Review plan could not be loaded.',
+  storageFailed: 'The review plan could not be saved. Retry the analysis.',
+  connectionFailed: 'The review plan could not reach the service. Retry the analysis.',
+  busyFailed: 'The review plan is busy. Retry in a moment.',
+  providerFailed: 'The pull request provider could not prepare the review plan.',
   progressLost: 'The review request stopped responding. Retry the review plan.',
   stale: 'The pull request changed before the review plan was ready.',
   rankingUnavailable: 'Ranking details are unavailable.',

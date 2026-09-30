@@ -14,8 +14,10 @@ import {
   setReviewNodeExpanded,
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
+import { useToastStore } from '@/stores/toasts'
 import {
   REVIEW_ANALYSIS_COPY,
+  REVIEW_ANALYSIS_TOAST_PREFIX,
   REVIEW_REPOSITORY_REFUSAL_COPY,
   REVIEW_REPOSITORY_RECOVERY_COPY,
   REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
@@ -45,6 +47,15 @@ import type {
 
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
+const REVIEW_ANALYSIS_TOAST_SOURCE = {
+  manifest: 'manifest',
+  analysis: 'analysis',
+  page: 'page',
+  preferences: 'preferences',
+  density: 'density',
+  expansion: 'expansion',
+  diff: 'diff',
+} as const
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
 
@@ -130,6 +141,9 @@ function repositoryRefusal(reason: unknown): IpcReviewRepositoryRefusal | null {
 }
 
 export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
+  if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
+    return { message: REVIEW_REPOSITORY_UNAVAILABLE, recovery: 'linkLocalRepository' }
+  }
   const preparationRefusal = repositoryRefusal(reason)
   if (preparationRefusal !== null) {
     const recoveryCopy = preparationRefusal.kind === 'overBudget'
@@ -151,7 +165,46 @@ export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
         : REVIEW_CAPTURE_SYNC_REFUSALS.includes(refusal) ? 'syncAndRetry' : null,
     }
   }
-  return { message: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed), recovery: null }
+  if (reason instanceof ReviewAnalysisApiError) {
+    const code = reason.ipcError.code
+    const message = code === 'validation' ? REVIEW_ANALYSIS_COPY.invalidPayload
+      : code === 'store' ? REVIEW_ANALYSIS_COPY.storageFailed
+        : code === 'transport' ? REVIEW_ANALYSIS_COPY.connectionFailed
+          : code === 'busy' || code === 'scheduler_saturated' || code === 'remote_request_capacity_busy'
+            ? REVIEW_ANALYSIS_COPY.busyFailed
+            : code === 'provider' ? REVIEW_ANALYSIS_COPY.providerFailed : REVIEW_ANALYSIS_COPY.loadFailed
+    return { message, recovery: null }
+  }
+  return { message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null }
+}
+
+function toastPrefix(review: WorkspaceReview): string {
+  return `${REVIEW_ANALYSIS_TOAST_PREFIX}${JSON.stringify([review.connectionId, review.remoteId, review.number])}:`
+}
+
+function clearToasts(review: WorkspaceReview): void {
+  const toasts = useToastStore()
+  for (const item of toasts.items) {
+    if (item.key.startsWith(toastPrefix(review))) toasts.remove(item.key)
+  }
+}
+
+function failureToast(review: WorkspaceReview, reason: unknown, source: string): void {
+  const failure = reviewAnalysisMessage(reason)
+  messageToast(review, failure.message, errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed), source)
+}
+
+function messageToast(review: WorkspaceReview, message: string, details: string, source: string): void {
+  useToastStore().show({
+    key: `${toastPrefix(review)}${source}`,
+    kind: 'error',
+    message,
+    details,
+  })
+}
+
+function clearToast(review: WorkspaceReview, source: string): void {
+  useToastStore().remove(`${toastPrefix(review)}${source}`)
 }
 
 function fail(record: ReviewAnalysisRecord, reason: unknown): void {
@@ -165,11 +218,6 @@ function failTarget(record: ReviewAnalysisRecord, reason: unknown): void {
   record.phase = null
   record.analysis = null
   record.manifest = null
-  if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
-    record.error = REVIEW_REPOSITORY_UNAVAILABLE
-    record.recovery = 'linkLocalRepository'
-    return
-  }
   fail(record, reason)
 }
 
@@ -343,6 +391,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scope = analysis.scope
       const scopeKey = reviewAnalysisScopeKey(scope)
       const key = JSON.stringify([scopeKey, fileId])
+      const toastSource = `${REVIEW_ANALYSIS_TOAST_SOURCE.diff}:${fileId}`
       let requests = diffRequests.get(toRaw(this))
       if (requests === undefined) {
         requests = new Map()
@@ -366,9 +415,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           else if (diff.context !== null && (diff.context.target.kind !== 'treeToTree'
             || diff.context.target.oldSha !== scope.baseOid || diff.context.target.newSha !== scope.headOid)) {
             state.error = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
-          } else state.diff = diff
+          } else {
+            state.diff = diff
+            if (record.review !== null) clearToast(record.review, toastSource)
+          }
         } catch (reason: unknown) {
-          if (current()) state.error = reviewAnalysisMessage(reason).message
+          if (current()) {
+            state.error = reviewAnalysisMessage(reason).message
+            if (record.review !== null) failureToast(record.review, reason, toastSource)
+          }
         } finally {
           state.loading = false
         }
@@ -455,6 +510,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       delete this.records[key]
     },
     closeReview(review: WorkspaceReview): void {
+      clearToasts(review)
       for (const [key, record] of Object.entries(this.records)) {
         if (record.review !== null && sameReview(record.review, review)) this.evictRecord(key)
       }
@@ -467,6 +523,16 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.clearSelectedDiff()
         this.invalidateFileDiffRequests()
       }
+    },
+    deactivate(): void {
+      if (this.activeReview !== null) clearToasts(this.activeReview)
+      this.clearSelectedDiff()
+      this.invalidateFileDiffRequests()
+      this.activeKey = null
+      this.activeReview = null
+      this.activeScopeKey = null
+      this.requestGeneration += 1
+      this.transient = emptyRecord()
     },
     updateProgress(key: string, generation: number, progress: ReviewRepositoryProgress): void {
       if (!this.isCurrent(key, generation) || !this.active.loading && !this.active.analyzing) return
@@ -499,9 +565,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         || record.pageRecoveries[ordinal] === 'reanalyze'
         || !retry && record.pageErrors[ordinal] !== undefined) return
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
+      const toastSource = `${REVIEW_ANALYSIS_TOAST_SOURCE.page}:${ordinal}`
       record.pageLoading[ordinal] = true
       delete record.pageErrors[ordinal]
       delete record.pageRecoveries[ordinal]
+      clearToast(review, toastSource)
       try {
         const page = await getReviewAnalysisPage(review, ordinal)
         if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
@@ -523,6 +591,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record && record.manifest === manifest) {
           record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
           record.pageRecoveries[ordinal] = pageRecovery(reason)
+          failureToast(review, reason, toastSource)
         }
       } finally {
         if (this.records[scopeKey] === record && record.manifest === manifest) record.pageLoading[ordinal] = false
@@ -571,8 +640,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.savedDensity = density
         }
         record.expandedNodes = expandedNodes ?? []
+        if (record.review !== null) clearToast(record.review, REVIEW_ANALYSIS_TOAST_SOURCE.preferences)
       } catch (reason: unknown) {
-        if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) fail(record, reason)
+        if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) {
+          if (record.review !== null) failureToast(record.review, reason, REVIEW_ANALYSIS_TOAST_SOURCE.preferences)
+        }
       } finally {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) record.preferencesLoading = false
       }
@@ -581,6 +653,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const key = reviewKey(review, headOid)
       if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading && !reload)) return
       const generation = ++this.requestGeneration
+      if (this.activeReview !== null && !sameReview(this.activeReview, review)) clearToasts(this.activeReview)
+      clearToasts(review)
       this.activeKey = key
       this.activeReview = review
       this.clearSelectedDiff()
@@ -601,6 +675,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.phase = null
           this.transient.error = REVIEW_ANALYSIS_COPY.stale
           this.transient.recovery = 'syncAndRetry'
+          messageToast(review, REVIEW_ANALYSIS_COPY.stale, REVIEW_ANALYSIS_COPY.stale, REVIEW_ANALYSIS_TOAST_SOURCE.manifest)
           return
         }
         const record = this.activate(manifest.scope)
@@ -625,6 +700,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.loading = false
           this.transient.phase = null
           failTarget(this.transient, reason)
+          failureToast(review, reason, REVIEW_ANALYSIS_TOAST_SOURCE.manifest)
         }
       }
     },
@@ -632,6 +708,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const key = reviewKey(review, headOid)
       if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
+      if (this.activeReview !== null && !sameReview(this.activeReview, review)) clearToasts(this.activeReview)
+      clearToasts(review)
       this.activeKey = key
       this.activeReview = review
       this.clearSelectedDiff()
@@ -648,6 +726,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           pending.phase = null
           pending.error = REVIEW_ANALYSIS_COPY.stale
           pending.recovery = 'syncAndRetry'
+          messageToast(review, REVIEW_ANALYSIS_COPY.stale, REVIEW_ANALYSIS_COPY.stale, REVIEW_ANALYSIS_TOAST_SOURCE.analysis)
           return
         }
         const record = this.activate(manifest.scope)
@@ -672,6 +751,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           failTarget(pending, reason)
           pending.analyzing = false
           pending.phase = null
+          failureToast(review, reason, REVIEW_ANALYSIS_TOAST_SOURCE.analysis)
         }
       }
     },
@@ -687,10 +767,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           const density = await setReviewDensity(request)
           record.savedDensity = density
           if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) record.density = density
+          if (this.activeScopeKey === scopeKey && record.review !== null) clearToast(record.review, REVIEW_ANALYSIS_TOAST_SOURCE.density)
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) {
             record.density = record.savedDensity
-            fail(record, reason)
+            if (record.review !== null) failureToast(record.review, reason, REVIEW_ANALYSIS_TOAST_SOURCE.density)
           }
         }
       }
@@ -703,12 +784,18 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = this.activeScopeKey
       const record = this.active
       if (scopeKey === null || record.analysis === null || reviewAnalysisScopeKey(request.scope) !== scopeKey) return
+      const toastSource = `${REVIEW_ANALYSIS_TOAST_SOURCE.expansion}:${JSON.stringify(request.nodeId)}`
       const write = async (): Promise<void> => {
         try {
           const expandedNodes = await setReviewNodeExpanded(request)
-          if (this.activeScopeKey === scopeKey) record.expandedNodes = expandedNodes
+          if (this.activeScopeKey === scopeKey) {
+            record.expandedNodes = expandedNodes
+            if (record.review !== null) clearToast(record.review, toastSource)
+          }
         } catch (reason: unknown) {
-          if (this.activeScopeKey === scopeKey) fail(record, reason)
+          if (this.activeScopeKey === scopeKey) {
+            if (record.review !== null) failureToast(record.review, reason, toastSource)
+          }
         }
       }
       const previous = expansionWrites.get(toRaw(this))

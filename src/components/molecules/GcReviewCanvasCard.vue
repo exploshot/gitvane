@@ -115,7 +115,7 @@ function openFullDetail(event: MouseEvent): void {
       </div>
     </div>
     <div v-if="density !== '0.1x' && !expanded" class="review-canvas-preview" data-review-canvas-no-pan>
-      <p v-if="diffError" role="alert" class="review-canvas-preview-error">{{ diffError }}</p>
+      <p v-if="diffError" class="review-canvas-preview-error">{{ REVIEW_CANVAS_NODE_COPY.diffUnavailable }}</p>
       <div v-else-if="previewPending" class="review-canvas-preview-skeleton" role="status" :aria-label="REVIEW_CANVAS_NODE_COPY.diffLoading">
         <GcSkeleton :lines="REVIEW_CANVAS_CARD_SKELETON_LINES" mono />
       </div>

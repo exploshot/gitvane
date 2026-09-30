@@ -577,7 +577,8 @@ describe('GcReviewConstellation', () => {
     const busy = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
     expect(busy.get('[role="status"]').find('.gc-skeleton').exists()).toBe(true)
     const failed = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
-    expect(failed.get('.review-constellation-error-message').text()).toBe('The saved analysis is stale.')
+    expect(failed.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
+    expect(failed.text()).not.toContain('The saved analysis is stale.')
   })
 
   it('gives the empty state a primary action that analyzes the pull request', async () => {
@@ -588,28 +589,24 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.emitted('analyze')).toHaveLength(1)
   })
 
-  it('gives the error banner a retry action that re-runs the analysis', async () => {
+  it('leaves a failed plan to the review toast without an inline retry', () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
     expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
-    const action = wrapper.get('.review-constellation-error button')
-    expect(action.text()).toBe(REVIEW_ANALYSIS_COPY.retry)
-    await action.trigger('click')
-    expect(wrapper.emitted('analyze')).toHaveLength(1)
-    expect(wrapper.emitted('recover')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('The saved analysis is stale.')
   })
 
   it('offers sync-and-retry instead of retry once the store flags the plan as recoverable', async () => {
     const wrapper = mount(GcReviewConstellation, {
       props: { analysis: null, density: '1x', error: 'The saved analysis is stale.', canRecover: true },
     })
-    const action = wrapper.get('.review-constellation-error button')
+    const action = wrapper.get('.review-constellation-empty button')
     expect(action.text()).toBe(REVIEW_RECOVERY_COPY.syncAndRetry)
     await action.trigger('click')
     expect(wrapper.emitted('recover')).toHaveLength(1)
     expect(wrapper.emitted('analyze')).toBeUndefined()
     await wrapper.setProps({ recovering: true })
-    expect(wrapper.get('.review-constellation-error button').text()).toBe(REVIEW_RECOVERY_COPY.syncing)
-    expect(wrapper.get('.review-constellation-error button').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.review-constellation-empty button').text()).toBe(REVIEW_RECOVERY_COPY.syncing)
+    expect(wrapper.get('.review-constellation-empty button').attributes('disabled')).toBeDefined()
   })
 
   it('mounts only the nodes near the viewport once the graph passes the windowing threshold', async () => {

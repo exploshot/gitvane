@@ -280,17 +280,16 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       >{{ actionLabel }}</GcButton>
       <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null ? '' : announcement }}</p>
     </div>
-    <p v-if="error" class="review-analysis-error" role="alert">{{ error }}</p>
     <div v-if="busy" class="review-analysis-busy" role="status" :aria-label="busyLabel">
       <p class="review-analysis-busy-line">{{ busyLabel }}</p>
       <progress class="review-analysis-progress" />
       <GcSkeleton :lines="REVIEW_SKELETON_LINES.panel" />
     </div>
     <GcEmptyState
-      v-else-if="analysis === null && error === null"
+      v-else-if="analysis === null"
       :icon="REVIEW_ANALYSIS_ICONS.noPlan"
-      :line="copy.noPlanTitle"
-      :detail="copy.noPlanBody"
+      :line="error === null ? copy.noPlanTitle : copy.unavailableTitle"
+      :detail="error === null ? copy.noPlanBody : copy.unavailableBody"
     />
     <template v-if="!busy && analysis !== null">
       <section class="review-analysis-intent">
@@ -415,7 +414,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
         </div>
         </template>
         <p v-if="selectedStackId !== null && selectedStack === null" role="status">
-          {{ pageErrors[selectedPageOrdinal] ?? copy.loading }}
+          {{ pageErrors[selectedPageOrdinal] ? copy.unavailableTitle : copy.loading }}
           <GcButton v-if="selectedPageOrdinal >= 0 && pageRecoveries[selectedPageOrdinal] === 'retry'" @click="emit('requestOrdinal', selectedPageOrdinal)">{{ copy.retry }}</GcButton>
           <GcButton v-else-if="pageRecoveries[selectedPageOrdinal] === 'reanalyze'" @click="emit('analyze')">{{ copy.reanalyze }}</GcButton>
         </p>
@@ -464,15 +463,6 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
   padding: var(--gc-size-8) var(--gc-size-12);
 }
 .review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); text-align: right; }
-.review-analysis-error {
-  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
-  border-left: var(--gc-size-2) solid var(--gc-red);
-  background: var(--gc-elev);
-  padding: var(--gc-size-10) var(--gc-size-12);
-  color: var(--gc-red);
-  font-size: var(--gc-size-11);
-  line-height: var(--gc-line-body);
-}
 .review-analysis-busy { display: grid; gap: var(--gc-size-8); padding: var(--gc-size-12); }
 .review-analysis-busy-line { color: var(--gc-tx2); font-size: var(--gc-size-11); }
 .review-analysis-progress {

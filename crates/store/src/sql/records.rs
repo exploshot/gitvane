@@ -11,6 +11,7 @@ use crate::sql::types::{
     StoredProviderKind, WorktreePresence,
 };
 
+use shared_types::pull_request_change_size::ChangeSizeStatus;
 use shared_types::LocalPullRequestRecord;
 
 pub const MAX_TEXT_FIELD_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
@@ -135,6 +136,7 @@ pub struct PullRequestFacts {
     pub deletions: Option<i64>,
     pub change_size_head_oid: Option<CommitOid>,
     pub change_size_base_oid: Option<CommitOid>,
+    pub change_size_status: Option<ChangeSizeStatus>,
     pub changes_count: Option<i64>,
     pub head_ref_name: Option<String>,
     pub base_ref_name: Option<String>,
@@ -165,6 +167,7 @@ impl PullRequestFacts {
             || self.deletions.is_some()
             || self.change_size_head_oid.is_some()
             || self.change_size_base_oid.is_some()
+            || self.change_size_status.is_some()
             || self.changes_count.is_some()
             || self.head_ref_name.is_some()
             || self.base_ref_name.is_some()
@@ -189,6 +192,27 @@ impl PullRequestFacts {
                     reason: "pull request change size is negative".to_string(),
                 });
             }
+        }
+        match self.change_size_status {
+            Some(ChangeSizeStatus::Counted)
+                if self.change_size_head_oid.is_none()
+                    || self.additions.is_none()
+                    || self.deletions.is_none() =>
+            {
+                return Err(Error::Validation {
+                    reason: "counted pull request change size is incomplete".to_owned(),
+                });
+            }
+            Some(ChangeSizeStatus::TooLarge)
+                if self.change_size_head_oid.is_none()
+                    || self.additions.is_some()
+                    || self.deletions.is_some() =>
+            {
+                return Err(Error::Validation {
+                    reason: "oversized pull request change size is inconsistent".to_owned(),
+                });
+            }
+            _ => {}
         }
         Ok(())
     }

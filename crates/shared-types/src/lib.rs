@@ -19,6 +19,7 @@ mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
 
 pub mod ipc_refusal;
+pub mod pull_request_change_size;
 pub mod pull_request_fact_presence;
 pub mod remote_catalog;
 pub mod remote_clone;

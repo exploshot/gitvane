@@ -209,17 +209,19 @@ fn repository_needs_fact_refresh(
     query = match provider_kind {
         StoredProviderKind::GitHub => query.filter(pr_dsl::facts_refreshed_at.is_null()),
         StoredProviderKind::GitLab => query.filter(
-            pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state.eq(PullRequestState::Open).and(
-                pr_dsl::change_size_head_oid
-                    .is_null()
-                    .or(pr_dsl::change_size_head_oid.ne(pr_dsl::head_oid))
-                    .or(pr_dsl::has_conflict.is_null().and(
-                        pr_dsl::conflict_attempt_head_oid
-                            .is_null()
-                            .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid))
-                            .or(pr_dsl::conflict_retry_after.le(now)),
-                    )),
-            )),
+            pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::change_size_status.is_null()).or(
+                pr_dsl::state.eq(PullRequestState::Open).and(
+                    pr_dsl::change_size_head_oid
+                        .is_null()
+                        .or(pr_dsl::change_size_head_oid.ne(pr_dsl::head_oid))
+                        .or(pr_dsl::has_conflict.is_null().and(
+                            pr_dsl::conflict_attempt_head_oid
+                                .is_null()
+                                .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid))
+                                .or(pr_dsl::conflict_retry_after.le(now)),
+                        )),
+                ),
+            ),
         ),
     };
     diesel::select(diesel::dsl::exists(query)).get_result(conn)

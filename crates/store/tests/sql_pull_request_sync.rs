@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_errors::Error;
+use shared_types::pull_request_change_size::ChangeSizeStatus;
 use store::{
     open_migrated, sql_database_path, AnchorState, CommitOid, DraftCommentRecord,
     PullRequestObservation, PullRequestPage, PullRequestReviewDecision, PullRequestState,
@@ -48,6 +49,7 @@ const SECONDARY_REPO_FULL_PATH: &str = "exploshot/secondary-repo";
 const PROVIDER_FAILURE_CODE: &str = "provider";
 const PROVIDER_FAILURE_MESSAGE: &str = "Provider request failed";
 const BEFORE_CONFLICT_ATTEMPT_MIGRATION: &str = "00000000000053";
+const CHANGE_SIZE_STATUS_MIGRATION: &str = "00000000000056";
 
 fn provider_failure() -> PullRequestSyncFailure {
     PullRequestSyncFailure::provider(PROVIDER_FAILURE_CODE, None, PROVIDER_FAILURE_MESSAGE)
@@ -84,6 +86,41 @@ fn primary_sync_scope() -> PullRequestSyncScope {
         provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
         provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
     }
+}
+
+#[test]
+fn legacy_absent_change_size_remains_unsettled_after_migration() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    revert_through(&mut connection, CHANGE_SIZE_STATUS_MIGRATION);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("legacy GitLab account stored");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    diesel::sql_query(
+        "UPDATE pull_request SET change_size_head_oid = head_oid, change_size_base_oid = base_oid, additions = NULL, deletions = NULL, has_conflict = 0, conflict_attempt_head_oid = head_oid, facts_refreshed_at = fetched_at WHERE id = ?",
+    )
+    .bind::<diesel::sql_types::Text, _>(id.as_str())
+    .execute(&mut connection)
+    .expect("legacy empty diff state stored");
+    drop(connection);
+
+    let mut connection = open_in(directory.path());
+    let stored = store::find_pull_request(&mut connection, &id)
+        .expect("migrated pull request lookup")
+        .expect("migrated pull request exists");
+    assert_eq!(stored.facts.change_size_head_oid, Some(head));
+    assert_eq!(stored.facts.additions, None);
+    assert_eq!(stored.facts.deletions, None);
+    assert_eq!(stored.facts.change_size_status, None);
+    let targets = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("migrated cache targets");
+    assert_eq!(targets.targets.len(), 1);
+    assert!(targets.targets[0].needs_fact_refresh);
 }
 
 #[test]
@@ -174,6 +211,7 @@ fn capped_gitlab_change_size_is_settled_for_the_recorded_head() {
     record.facts.presence.deletions = true;
     record.facts.change_size_head_oid = Some(head.clone());
     record.facts.change_size_base_oid = Some(base);
+    record.facts.change_size_status = Some(ChangeSizeStatus::TooLarge);
     store::upsert_pull_request(&mut connection, &record).expect("capped size stored");
 
     let targets =
@@ -190,6 +228,7 @@ fn capped_gitlab_change_size_is_settled_for_the_recorded_head() {
     record.head_oid = next_head;
     record.facts.change_size_head_oid = None;
     record.facts.change_size_base_oid = None;
+    record.facts.change_size_status = None;
     record.facts.presence.additions = false;
     record.facts.presence.deletions = false;
     store::upsert_pull_request(&mut connection, &record).expect("new head stored");
@@ -218,6 +257,7 @@ fn unknown_gitlab_conflict_is_requeued_only_after_the_head_changes() {
     record.facts.has_conflict = None;
     record.facts.presence.has_conflict = true;
     record.facts.change_size_head_oid = Some(first_head.clone());
+    record.facts.change_size_status = Some(ChangeSizeStatus::TooLarge);
     record.facts.presence.additions = true;
     record.facts.presence.deletions = true;
     store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
@@ -240,6 +280,7 @@ fn unknown_gitlab_conflict_is_requeued_only_after_the_head_changes() {
 
     record.head_oid = second_head.clone();
     record.facts.change_size_head_oid = Some(second_head);
+    record.facts.change_size_status = None;
     store::upsert_pull_request(&mut connection, &record).expect("new head stored");
     let changed = store::list_pull_request_cache_targets(&mut connection, None)
         .expect("changed cache targets");
@@ -267,6 +308,7 @@ fn pending_gitlab_conflict_refresh_is_due_only_after_retry_timestamp() {
     record.facts.conflict_attempt_head_oid = Some(head.clone());
     record.facts.conflict_retry_after = Some(FUTURE_RETRY_TIMESTAMP);
     record.facts.change_size_head_oid = Some(head);
+    record.facts.change_size_status = Some(ChangeSizeStatus::TooLarge);
     store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
     let waiting = store::list_pull_request_cache_targets(&mut connection, None)
         .expect("waiting cache targets");
@@ -418,6 +460,7 @@ fn failed_gitlab_conflict_refresh_keeps_the_unattempted_head_queued() {
     record.facts.has_conflict = None;
     record.facts.presence.has_conflict = true;
     record.facts.change_size_head_oid = Some(head.clone());
+    record.facts.change_size_status = Some(ChangeSizeStatus::TooLarge);
     record.facts.presence.additions = true;
     record.facts.presence.deletions = true;
     store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");

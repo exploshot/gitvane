@@ -87,6 +87,7 @@ const BATCHED_GRAPH_CHAIN_LENGTH: usize = 600;
 const BATCHED_GRAPH_PAGE_LIMIT: u32 = 256;
 const MAX_BATCHED_GRAPH_GIT_PROCESSES: usize = 24;
 const MAX_BATCHED_GRAPH_PARENT_QUERIES: usize = 12;
+const FILTERED_GRAPH_HISTORY_OVER_BUDGET: usize = 10_001;
 const RANDOM_GRAPH_HISTORY_COUNT: usize = 366;
 const RANDOM_GRAPH_COMMITS: usize = 12;
 const RANDOM_GRAPH_FIRST_SEED: u64 = 1;
@@ -4042,6 +4043,53 @@ fn hidden_ref_parent_selection_stops_at_a_one_row_page_boundary() {
         no_time.parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
     )
     .is_err());
+}
+
+#[test]
+fn filtered_graph_long_history_with_unmatched_parent_renders_one_row() {
+    let fixture = Fixture::new();
+    let mut older = Vec::with_capacity(FILTERED_GRAPH_HISTORY_OVER_BUDGET);
+    for index in 0..FILTERED_GRAPH_HISTORY_OVER_BUDGET {
+        let parents = older.last().copied().into_iter().collect::<Vec<_>>();
+        older.push(fixture.commit_as(index as i64, &parents, "older", ALICE));
+    }
+    let parent = fixture.commit_as(
+        FILTERED_GRAPH_HISTORY_OVER_BUDGET as i64,
+        &[*older.last().unwrap()],
+        "parent",
+        BOB,
+    );
+    let tip =
+        fixture.commit_as(FILTERED_GRAPH_HISTORY_OVER_BUDGET as i64 + 1, &[parent], "tip", ALICE);
+    let hidden = fixture.commit_as(-1, &[], "unrelated", BOB);
+    fixture.tip("refs/heads/main", tip);
+    fixture.tip("refs/heads/unrelated", hidden);
+    let mut case = LogCase::new(tip, &[], Some(ALICE), older.len() + 1);
+    case.hidden.push("refs/heads/unrelated".to_owned());
+    let limits = test_limits();
+    let store = GraphPageStore::new_portable(limits.clone()).unwrap();
+    let page = case_page(&store, &fixture, &case, true, None, 1).unwrap();
+    assert_eq!(page.nodes.len(), 1);
+    assert_eq!(page.nodes[0].sha, tip.to_string());
+    assert_eq!(page.nodes[0].parents, vec![parent.to_string()]);
+    assert!(page.has_more);
+    let rendered = git_engine::render_graph_page_with_details(
+        fixture.path(),
+        None,
+        &page,
+        false,
+        &case.hidden,
+        &case.filter,
+        limits.parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .unwrap();
+    assert_eq!(rendered.resolved_parents, vec![Vec::<String>::new()]);
+    let stock = git_log_output(
+        &fixture,
+        &["--no-decorate", "--graph", "--topo-order", "--max-count=1"],
+        &case,
+    );
+    assert_eq!(rendered.text.lines().next(), stock.lines().next());
 }
 
 #[test]

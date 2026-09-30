@@ -45,7 +45,6 @@ const MAX_GIT_LOG_ERROR_BYTES: u64 = 64 * 1024;
 const MAX_PAGE_NODES: u32 = 5_000;
 const PAGE_LOOKAHEAD_NODES: usize = 1;
 const MAX_SEED_TIPS: usize = 10_000;
-const MAX_GRAPH_PARENT_RECORDS: usize = 10_000;
 const MAX_GRAPH_PARENT_WALK_TIME: Duration = Duration::from_secs(5);
 const MAX_REVISION_BYTES: usize = 4096;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
@@ -1044,46 +1043,31 @@ fn visible_graph_parents_batch(
     if parents.is_empty() {
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
-    let walk_order = if hidden_refs.is_empty() { NO_WALK_OPTION } else { TOPO_ORDER_OPTION };
     let options = [
-        walk_order.to_owned(),
+        NO_WALK_OPTION.to_owned(),
         OID_RECORD_FORMAT.to_owned(),
         NO_COMMIT_HEADER_OPTION.to_owned(),
-        format!("--max-count={}", MAX_GRAPH_PARENT_RECORDS + 1),
     ];
     let deadline = walk.deadline()?;
-    let command =
-        git_rev_list_command(repo, &options, &parents, hidden_refs, filter, walk.environment)?;
+    let command = git_rev_list_command(repo, &options, &parents, &[], filter, walk.environment)?;
     let mut stream = GitLogStream::spawn(command)?;
-    let selected = (|| -> Result<(HashSet<String>, bool), Error> {
+    let selected = (|| -> Result<HashSet<String>, Error> {
         let mut selected = HashSet::new();
         let mut line = Vec::new();
-        let mut records = 0;
         while stream.read_line_before(&mut line, deadline)? {
-            records += 1;
             *selection_steps += 1;
-            if records > MAX_GRAPH_PARENT_RECORDS {
-                return Err(invalid("filtered graph parents exceed the page work budget"));
-            }
             let sha = std::str::from_utf8(&line).map_err(git_log_failure)?.trim_end();
             crate::validation::validated_oid(sha)?;
             if !parent_set.contains(sha) {
-                continue;
+                return Err(invalid("filtered graph selected a commit outside the page parents"));
             }
             selected.insert(sha.to_owned());
-            if selected.len() == parent_set.len() {
-                return Ok((selected, true));
-            }
         }
-        Ok((selected, false))
+        Ok(selected)
     })();
     let selected = match selected {
-        Ok((selected, early)) => {
-            if early {
-                stream.stop()?;
-            } else {
-                stream.finish()?;
-            }
+        Ok(selected) => {
+            stream.finish()?;
             selected
         }
         Err(error) => {
@@ -1091,12 +1075,45 @@ fn visible_graph_parents_batch(
             return Err(error);
         }
     };
+    let hidden_tips = hidden_refs
+        .iter()
+        .map(|reference| {
+            if reference.starts_with("refs/") {
+                repo.find_reference(reference)
+                    .and_then(|resolved| resolved.peel_to_commit())
+                    .map(|commit| commit.id())
+                    .map_err(|error| git_err(PAGE_OPERATION, error))
+            } else {
+                let oid = crate::validation::validated_oid(reference)?;
+                repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+                Ok(oid)
+            }
+        })
+        .collect::<Result<HashSet<_>, Error>>()?;
+    let mut visible_parent_set = HashSet::new();
+    for parent in selected {
+        let oid = crate::validation::validated_oid(&parent)?;
+        let mut hidden = false;
+        for tip in &hidden_tips {
+            if *tip == oid
+                || repo
+                    .graph_descendant_of(*tip, oid)
+                    .map_err(|error| git_err(PAGE_OPERATION, error))?
+            {
+                hidden = true;
+                break;
+            }
+        }
+        if !hidden {
+            visible_parent_set.insert(parent);
+        }
+    }
     Ok(parent_rows
         .iter()
         .map(|row| {
             let mut visible = Vec::new();
             for parent in row {
-                if selected.contains(parent) && !visible.contains(parent) {
+                if visible_parent_set.contains(parent) && !visible.contains(parent) {
                     visible.push(parent.clone());
                 }
             }

@@ -2026,18 +2026,39 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     let post_tables = user_table_names(&mut upgraded);
     assert_eq!(sorted_table_names(&post_tables), expected_post_tables);
 
-    let prs = store::list_pull_requests(&mut upgraded, &seeded_id(PROVIDER_REPOSITORY_ID_SEED))
-        .expect("prs listed after migration 3");
+    #[derive(QueryableByName)]
+    struct HistoricalRichPullRequest {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        id: String,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        base_oid: Option<String>,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        author: Option<String>,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        labels_json: Option<String>,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        review_decision: Option<String>,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
+        provider_updated_at: Option<i64>,
+    }
+    let prs = diesel::sql_query(
+        "SELECT id, base_oid, author, labels_json, review_decision, provider_updated_at \
+         FROM pull_request WHERE provider_repository_id = $1",
+    )
+    .bind::<diesel::sql_types::Text, _>(seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str())
+    .load::<HistoricalRichPullRequest>(&mut upgraded)
+    .expect("prs listed after migration 3");
     assert_eq!(prs.len(), 1);
-    assert_eq!(prs[0].id, seeded_id(PULL_REQUEST_ID_SEED));
+    assert_eq!(prs[0].id, seeded_id(PULL_REQUEST_ID_SEED).as_str());
     assert_eq!(prs[0].base_oid, None);
     assert_eq!(prs[0].author, None);
-    assert_eq!(prs[0].labels, None);
+    assert_eq!(prs[0].labels_json, None);
     assert_eq!(prs[0].review_decision, None);
     assert_eq!(prs[0].provider_updated_at, None);
 
-    let drafts = store::list_review_drafts_for_pull_request(&mut upgraded, &prs[0].id)
-        .expect("drafts listed");
+    let drafts =
+        store::list_review_drafts_for_pull_request(&mut upgraded, &seeded_id(PULL_REQUEST_ID_SEED))
+            .expect("drafts listed");
     assert_eq!(drafts.len(), 1);
     assert_eq!(drafts[0].id, seeded_id(REVIEW_DRAFT_ID_SEED));
 
@@ -2046,12 +2067,25 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].comment.id, seeded_id(DRAFT_COMMENT_ID_SEED));
 
-    let sync_state = store::find_pull_request_sync_state(&mut upgraded, &primary_sync_scope())
-        .expect("sync state lookup")
-        .expect("sync state present");
+    #[derive(QueryableByName)]
+    struct HistoricalSyncState {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        generation: i64,
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        revision: i64,
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        status: String,
+    }
+    let sync_state = diesel::sql_query(
+        "SELECT generation, revision, status FROM pull_request_sync_state \
+         WHERE provider_repository_id = $1",
+    )
+    .bind::<diesel::sql_types::Text, _>(seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str())
+    .get_result::<HistoricalSyncState>(&mut upgraded)
+    .expect("sync state present");
     assert_eq!(sync_state.generation, 3);
     assert_eq!(sync_state.revision, 5);
-    assert_eq!(sync_state.status, PullRequestSyncStatus::Complete);
+    assert_eq!(sync_state.status, PullRequestSyncStatus::Complete.as_str());
 
     revert_through(&mut upgraded, MIGRATION_RICH_PROJECTION_VERSION);
 

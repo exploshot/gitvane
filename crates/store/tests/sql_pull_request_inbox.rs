@@ -438,6 +438,15 @@ fn equal_timestamp_inbox_unknown_facts_preserve_cached_values() {
     rich.pull_request.facts.changes_count = Some(4);
     rich.pull_request.facts.head_ref_name = Some("feature".to_string());
     rich.pull_request.facts.base_ref_name = Some("main".to_string());
+    rich.pull_request.facts.presence.assignees = true;
+    rich.pull_request.facts.presence.ci_status = true;
+    rich.pull_request.facts.presence.has_conflict = true;
+    rich.pull_request.facts.presence.is_stacked = true;
+    rich.pull_request.facts.presence.additions = true;
+    rich.pull_request.facts.presence.deletions = true;
+    rich.pull_request.facts.presence.changes_count = true;
+    rich.pull_request.facts.presence.head_ref_name = true;
+    rich.pull_request.facts.presence.base_ref_name = true;
     store::apply_pull_request_inbox_page(
         &mut connection,
         &begun,

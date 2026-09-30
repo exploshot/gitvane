@@ -379,7 +379,8 @@ function assembledAnalysis(record: ReviewAnalysisRecord): ReviewAnalysis | null 
 export function validManifest(value: ReviewAnalysisManifest): boolean {
   if (typeof value !== 'object' || value === null || !Array.isArray(value.stackIds)
     || !Array.isArray(value.fileIds) || !Array.isArray(value.fileTreeStackIds)
-    || !Array.isArray(value.pendingStackIds)) return false
+    || value.pendingStackIds !== undefined && !Array.isArray(value.pendingStackIds)) return false
+  const pendingStackIds = value.pendingStackIds ?? []
   const summaries = (value as ReviewAnalysisManifest & { stackSummaries?: ReadonlyArray<{ id: string; title: string; fileCount: number }> }).stackSummaries
   if (summaries !== undefined && (!Array.isArray(summaries)
     || summaries.length !== 0 && (summaries.length !== value.stackIds.length
@@ -397,9 +398,9 @@ export function validManifest(value: ReviewAnalysisManifest): boolean {
     && new Set(value.fileTreeStackIds).size === value.stackIds.length
     && value.fileTreeStackIds.every(id => stackIds.has(id))
     && typeof value.complete === 'boolean'
-    && value.pendingStackIds.length <= value.stackIds.length
-    && value.pendingStackIds.every((id, index) => id === value.stackIds[value.stackIds.length - value.pendingStackIds.length + index])
-    && (!value.complete || value.pendingStackIds.length === 0)
+    && pendingStackIds.length <= value.stackIds.length
+    && pendingStackIds.every((id, index) => id === value.stackIds[value.stackIds.length - pendingStackIds.length + index])
+    && (!value.complete || pendingStackIds.length === 0)
     && typeof value.scope === 'object' && value.scope !== null && typeof value.scope.headOid === 'string'
 }
 
@@ -547,6 +548,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && this.requestGeneration === generation
         && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
         && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
+        && !Object.values(this.active.pageLoading).some(Boolean)
         && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
         && toasts.items.some(item => item.id === toastId)
       toastId = toasts.show({
@@ -834,7 +836,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const manifest = record.manifest
       const review = record.review
       if (manifest === null || review === null || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= manifest.stackIds.length
-        || manifest.pendingStackIds.includes(manifest.stackIds[ordinal])
+        || manifest.pendingStackIds?.includes(manifest.stackIds[ordinal])
         || record.pageLoading[ordinal] || record.pages[ordinal] !== undefined
         || record.pageRecoveries[ordinal] === 'reanalyze'
         || !retry && record.pageErrors[ordinal] !== undefined) return
@@ -1044,13 +1046,17 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
         record.analysis = assembledAnalysis(record)
-        record.loading = false
+        record.loading = true
         record.analyzing = !manifest.complete || queuedProgress !== null
         record.error = null
         record.errorDetails = null
         record.failures = {}
         record.recovery = null
-        await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+        try {
+          await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+        } finally {
+          if (this.isCurrent(key, generation)) record.loading = false
+        }
         if (record.analyzing) void this.followPublication(review, headOid, key, generation, record)
         if (this.isCurrent(key, generation)) this.updateFailureToast({ kind: 'success', review, headOid })
       } catch (reason: unknown) {
@@ -1085,7 +1091,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             await this.load(review, headOid, true)
             return
           }
-          if (record.manifest.pendingStackIds.length !== manifest.pendingStackIds.length || record.manifest.complete !== manifest.complete) {
+          if ((record.manifest.pendingStackIds?.length ?? 0) !== (manifest.pendingStackIds?.length ?? 0) || record.manifest.complete !== manifest.complete) {
             record.manifest = markRaw(manifest)
             await this.focusStack(record.activeOrdinal)
           }
@@ -1118,7 +1124,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (this.activeScopeKey !== null) this.invalidatePageRequests(this.active)
       this.activeScopeKey = null
       this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving' }
-      const pending = this.transient
       try {
         const manifest = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
@@ -1154,6 +1159,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pinnedOrdinals = []
         record.activeOrdinal = 0
         record.analysis = assembledAnalysis(record)
+        record.analyzing = true
         record.error = null
         record.errorDetails = null
         record.failures = {}

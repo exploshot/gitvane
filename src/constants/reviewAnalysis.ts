@@ -227,8 +227,8 @@ export const REVIEW_PROGRESS_STAGE_FRACTION: Record<ReviewRepositoryPhase, numbe
   complete: 1,
 }
 
-function reviewProgressPart(done: number | null, total: number | null): number {
-  return total !== null && total > 0 && done !== null
+function reviewProgressPart(done: number | null | undefined, total: number | null | undefined): number {
+  return total !== null && total !== undefined && total > 0 && done !== null && done !== undefined
     ? Math.min(REVIEW_PROGRESS_MAX, done / total)
     : 0
 }

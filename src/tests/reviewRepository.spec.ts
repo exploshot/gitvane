@@ -6,6 +6,7 @@ import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
 import { REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { useToastStore } from '@/stores/toasts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useStackReviewStore } from '@/stores/stackReview'
 import { commands } from '@/types/generated/bindings'
@@ -102,6 +103,7 @@ describe('review repository preparation', () => {
   })
 
   it('failed_preparation_never_renders_green', async () => {
+    useReviewAnalysisStore().updateFailureToast({ kind: 'mount' })
     vi.mocked(commands.analyzePullRequest).mockImplementation(async (_review, channel) => {
       channel.onmessage({ phase: 'preparingRepository' })
       channel.onmessage({ phase: 'complete' })
@@ -117,9 +119,10 @@ describe('review repository preparation', () => {
     const props = { analysis: store.active.analysis, density: store.active.density, error: store.active.error, phase: store.active.phase }
     const panel = shallowMount(GcReviewAnalysisPanel, { props })
     const constellation = shallowMount(GcReviewConstellation, { props })
-    const alerts = [...panel.findAll('[role="alert"]'), ...constellation.findAll('[role="alert"]')]
-    expect(alerts.length).toBeGreaterThanOrEqual(MINIMUM_SURFACE_COUNT)
-    for (const alert of alerts) expect(alert.text()).toContain('offline')
+    expect(panel.find('[role="alert"]').exists()).toBe(false)
+    expect(constellation.find('[role="alert"]').exists()).toBe(false)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useToastStore().items[0]?.details).toContain('Repository preparation failed')
     expect(panel.find('.review-analysis-confidence').exists()).toBe(false)
     expect(constellation.find('.review-canvas-stage').exists()).toBe(false)
     panel.unmount()

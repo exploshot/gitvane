@@ -186,7 +186,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 43;
-const MUTATION_REGISTRY_VARIANTS: usize = 63;
+const MUTATION_REGISTRY_VARIANTS: usize = 64;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -210,6 +210,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "RemoveWorktree",
     "WorktreeLock",
     "RemoveWorktreeWithBranch",
+    "CleanupBranch",
     "PruneWorktrees",
     "CreateTag",
     "DeleteTag",
@@ -273,7 +274,7 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 19] = [
     "RemoveRemote",
     "RenameRemote",
 ];
-const CUSTOM_ADMITTED_MUTATIONS: [&str; 1] = ["MergeLocalPullRequest"];
+const CUSTOM_ADMITTED_MUTATIONS: [&str; 2] = ["MergeLocalPullRequest", "CleanupBranch"];
 const IPC_TRANSPORT_VARIANTS: [&str; 5] =
     ["Fetch", "PullAbortingConflicts", "Push", "PushRefspec", "DeleteRemoteBranch"];
 const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["Pull"];
@@ -345,7 +346,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 14] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 17] = [
     "save_workspace_session",
     "get_provider_review",
     "load_provider_review_page",
@@ -360,6 +361,9 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 14] = [
     "set_review_mark",
     "clear_review_mark",
     "list_review_marks",
+    "get_review_precompute_progress",
+    "list_provider_issues",
+    "open_provider_issue_in_browser",
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
 const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
@@ -402,7 +406,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 70] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 72] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -413,6 +417,9 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 70] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
+    // see NGG-974
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "use"),
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "classify"),
     ("../crates/workspace-runtime/src/review_inventory.rs", "use"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_one"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_local_check_suite"),
@@ -2099,7 +2106,13 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
             .get(name)
             .unwrap_or_else(|| panic!("{name} must remain registered for Local PR read admission"));
         let calls = EngineScan::of_block(block);
-        assert!(calls.calls.contains("run_repository_workdir_operation"));
+        let wrapper = if ["list_local_review_threads", "get_latest_local_check_run"].contains(&name)
+        {
+            "run_repository_identity_operation"
+        } else {
+            "run_repository_workdir_operation"
+        };
+        assert!(calls.calls.contains(wrapper));
         assert!(calls.dispatches, "{name} must retain the grant chokepoint");
     }
 }

@@ -975,6 +975,7 @@ defineExpose({
                 :step-number="steps.indexOf(placed.node.id) + 1"
                 :diff="diffFor(placed.card.fileId)"
                 :diff-loading="props.fileDiffs[placed.card.fileId]?.loading ?? false"
+                :diff-error="props.fileDiffs[placed.card.fileId]?.error ?? null"
                 :file-id="placed.card.fileId"
                 :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
                 :active="placed.node.id === currentStepId"
@@ -994,8 +995,13 @@ defineExpose({
                     class="review-canvas-node-diff"
                     data-review-canvas-diff
                   >
-                    <p v-if="props.fileDiffs[placed.card.fileId]?.error">{{ nodeCopy.diffUnavailable }}</p>
-                    <div v-else-if="props.fileDiffs[placed.card.fileId]?.loading" aria-hidden="true" />
+                    <p v-if="props.fileDiffs[placed.card.fileId]?.error" role="status">{{ nodeCopy.diffUnavailable }}</p>
+                    <p
+                      v-else-if="diffFor(placed.card.fileId) === null"
+                      role="status"
+                    >
+                      {{ nodeCopy.diffLoading }}
+                    </p>
                     <div
                       v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
                       class="review-canvas-node-diff-content"

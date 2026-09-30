@@ -163,6 +163,7 @@ beforeEach(() => {
     return { status: 'ok', data: paged(result.data as ReviewAnalysis) }
   })
   commands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ({ status: 'ok', data: reviewPages[ordinal] }))
+  commands.getReviewPrecomputeProgress.mockResolvedValue({ status: 'ok', data: null })
   commands.getReviewDensity.mockResolvedValue({ status: 'ok', data: '1x' })
   commands.getReviewPrecomputeProgress.mockResolvedValue({ status: 'ok', data: null })
   commands.getReviewNodeExpansions.mockResolvedValue({ status: 'ok', data: [] })
@@ -461,6 +462,7 @@ describe('GcReviewWorkspaceView', () => {
     await pending
     await flushPromises()
     expect(wrapper.get('.review-analysis-panel').text()).not.toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(wrapper.get('.review-analysis-panel').text()).not.toContain('Opaque failure')
     expect(useToastStore().items[0]?.message).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')

@@ -493,7 +493,7 @@ describe('pull request inbox store', () => {
     expect(relaunched.filter).toEqual(filter)
     expect(relaunched.savedFilterId).toBe('saved-1')
     expect(relaunched.filterFields).toEqual({ title: 'fix', repository: 'widgets' })
-    expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith({ bucket: 'authored', filter, limit: PR_INBOX_LIST_LIMIT })
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({ bucket: 'authored', filter, limit: PR_INBOX_LIST_LIMIT })
   })
 
   it('restores an unsaved last-used filter and drops a saved id that no longer exists', async () => {

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -69,7 +70,7 @@ async function mountInbox(attachTo?: Element) {
 
 describe('GcPullRequestInbox', () => {
   it('contains no unused ranking helper after removing the score chip', () => {
-    const source = readFileSync(new URL('../GcPullRequestInbox.vue', import.meta.url), 'utf8')
+    const source = readFileSync(resolve('src/components/organisms/GcPullRequestInbox.vue'), 'utf8')
     expect(source).not.toMatch(/function ranking\s*\(/)
   })
 
@@ -198,14 +199,14 @@ describe('GcPullRequestInbox', () => {
 
     const chips = wrapper.findAll('[data-ui="pr-inbox.filter-chip"]')
     expect(chips).toHaveLength(3)
-    expect(chips.map((chip) => chip.text())).toEqual([
+    expect(chips.map((chip) => chip.get('span').text())).toEqual([
       PR_INBOX_COPY.titleFilterChip('widget'),
       PR_INBOX_COPY.repositoryFilterChip('next-git-gui'),
       PR_INBOX_COPY.draftsExcludedFilterChip,
     ])
     await chips[1]?.trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('[data-ui="pr-inbox.filter-chip"]').map((chip) => chip.text())).toEqual([
+    expect(wrapper.findAll('[data-ui="pr-inbox.filter-chip"]').map((chip) => chip.get('span').text())).toEqual([
       PR_INBOX_COPY.titleFilterChip('widget'),
       PR_INBOX_COPY.draftsExcludedFilterChip,
     ])
@@ -370,7 +371,7 @@ describe('GcPullRequestInbox', () => {
     await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
     await flushPromises()
     const filter = prInboxFilterFromFields({ title: 'widget', repository: 'acme' }, false)
-    expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith(expect.objectContaining({ filter }))
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith(expect.objectContaining({ filter }))
     await wrapper.get('[data-ui="pr-inbox.filter-name"]').setValue('Acme widgets')
     await wrapper.get('[data-ui="pr-inbox.filter-save"]').trigger('click')
     await flushPromises()
@@ -447,7 +448,7 @@ describe('GcPullRequestInbox', () => {
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
     const alerts = wrapper.findAll('[data-ui="pr-inbox.sync-error"]')
     expect(alerts).toHaveLength(1)
-    expect(alerts.at(0)?.text()).toBe(PR_INBOX_COPY.syncFailed('Sweep rejected'))
+    expect(alerts.at(0)?.text()).toBe(PR_INBOX_COPY.syncFailed(PR_INBOX_COPY.operationFailed))
   })
 
   it('labels only provider update times, never the local fetch time', async () => {

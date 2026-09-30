@@ -128,13 +128,15 @@ describe('GcRecentRepositories', () => {
   })
 
   it('opens from the visible Open control and from row metrics', async () => {
-    const { wrapper, recent } = mountRecent()
+    const { wrapper, recent, repository } = mountRecent()
     recent.recordRepository('/work/beta', 2)
     await wrapper.vm.$nextTick()
     const card = wrapper.getComponent(GcRepoCard)
 
     await card.get('.repo-open').trigger('click')
     expect(card.emitted('open')).toHaveLength(1)
+    repository.$patch({ loadState: 'ready' })
+    await wrapper.vm.$nextTick()
     await card.get('.repo-metric').trigger('click')
     expect(card.emitted('open')).toHaveLength(2)
   })

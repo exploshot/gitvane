@@ -186,7 +186,7 @@ describe('independent provider review tabs', () => {
     const first = open(7, 'missing')
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'The provider could not list accounts.' } })
     await reviews.load(first)
-    expect(reviews.records[first].error).toBe('The provider could not list accounts.')
+    expect(reviews.records[first].error).toBe(PROVIDER_COPY.operationFailed)
     expect(commands.getProviderReview).not.toHaveBeenCalled()
   })
   it('keeps failures isolated for accounts opening the same repository path and number', async () => {

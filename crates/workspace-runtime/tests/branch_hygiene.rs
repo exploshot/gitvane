@@ -146,8 +146,15 @@ fn cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches() {
     };
     assert!(report.entries.len() >= 2);
     let plan = cleanup_plan(&report);
-    assert!(plan.len() >= 2);
-    assert!(plan.iter().all(|decision| matches!(decision, BranchCleanupDecision::Remove { .. })));
+    assert_eq!(plan.len(), 3);
+    assert!(plan[..2]
+        .iter()
+        .all(|decision| matches!(decision, BranchCleanupDecision::Remove { .. })));
+    assert!(matches!(
+        &plan[2],
+        BranchCleanupDecision::Skip { branch_name, reason: BranchCleanupSkipReason::Base }
+            if branch_name == "main"
+    ));
 }
 
 #[tokio::test]

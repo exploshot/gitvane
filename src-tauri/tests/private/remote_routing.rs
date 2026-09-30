@@ -1411,6 +1411,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("workdir_file_replaced", IpcErrorCode::WorkdirFileReplaced),
         ("graph_cursor_rejected", IpcErrorCode::GraphCursor),
         ("job_cancelled", IpcErrorCode::JobCancelled),
+        ("review_analysis_cancelled", IpcErrorCode::JobCancelled),
         ("job_not_found", IpcErrorCode::JobNotFound),
         ("scheduler_saturated", IpcErrorCode::SchedulerSaturated),
         ("remote_request_capacity_busy", IpcErrorCode::RemoteRequestCapacityBusy),
@@ -1489,6 +1490,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("repository_lease_generation_exhausted", IpcErrorCode::RepositoryLeaseGenerationExhausted),
         ("repository_lease_random_unavailable", IpcErrorCode::RepositoryLeaseRandomUnavailable),
         ("git_exit", IpcErrorCode::Git),
+        ("cli_output_closed", IpcErrorCode::CliOutputClosed),
         ("review_precompute_failed", IpcErrorCode::ReviewPrecomputeFailed),
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];

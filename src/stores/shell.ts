@@ -107,8 +107,8 @@ export const useShellStore = defineStore('shell', {
       if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
       this.future = []
     },
-    openSettings(section: SettingsSectionId = this.settingsSection): void {
-      this.settingsSection = section
+    openSettings(section?: SettingsSectionId): void {
+      this.settingsSection = section ?? this.settingsSection
       if (this.activeView === 'settings') return
       this.navigate({ view: 'settings', surface: this.repositorySurface })
     },

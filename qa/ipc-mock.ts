@@ -590,6 +590,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   mark_dropped_entity_change_reviewed: () => false,
   analyze_pull_request: (): ReviewAnalysisManifest => REVIEW_ANALYSIS_MANIFEST,
   get_review_analysis_manifest: (): ReviewAnalysisManifest => REVIEW_ANALYSIS_MANIFEST,
+  get_review_precompute_progress: (): null => null,
   get_review_analysis_page: (): null => null,
   set_review_mark: (): ReviewMarkSet => REVIEW_MARKS,
   clear_review_mark: (): ReviewMarkSet => REVIEW_MARKS,
@@ -704,6 +705,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     apiOrigin: '', webOrigin: '', serverVersion: null, providerAccountId: '',
   }),
   list_provider_accounts: (): ProviderAccountListing => ({ accounts: [], unavailable: [] }),
+  list_provider_issues: () => ({ items: [], nextCursor: null }),
+  open_provider_issue_in_browser: (): null => null,
   disconnect_provider: (): null => null,
   map_provider_repository: (): ProviderRepository => ({
     connectionId: '', remoteId: '', fullPath: '', webUrl: '', canWrite: false,
@@ -947,6 +950,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     if (typeof args?.path !== 'string') throw { code: 'validation', message: CANONICALIZE_PATH_REQUIRED } satisfies IpcError
     return args.path
   },
+  probe_repository_path: (args): boolean => args?.path === DEFAULT_PATH,
   list_repository_grants: (): RepositoryGrantList => ({ grants: [], unreadableCount: 0 }),
   revoke_repository_grant: (): boolean => false,
   resolve_repository_provider_link: (): ForwardRepositoryLinkOutcome => ({

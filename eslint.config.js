@@ -19,6 +19,7 @@ export default [
         describe: 'readonly',
         it: 'readonly',
         before: 'readonly',
+        after: 'readonly',
         beforeEach: 'readonly',
         document: 'readonly',
         window: 'readonly',

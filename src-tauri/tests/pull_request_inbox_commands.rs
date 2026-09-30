@@ -13,8 +13,9 @@ use gitvane_core::inbox_filters::{
 use gitvane_core::pull_request_teams::TeamMembershipSource;
 use ngg::provider_commands::ProviderService;
 use ngg::pull_request_inbox_commands::{
-    list_pull_request_inbox_with, poll_pull_request_inbox_with, sweep_pull_request_inbox_with,
-    InboxAccount, InboxAccountId, PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource,
+    list_pull_request_inbox_with, poll_pull_request_inbox_with,
+    poll_pull_request_inbox_with_refresh, sweep_pull_request_inbox_with, InboxAccount,
+    InboxAccountId, PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource,
     ReconnectAccount, MIN_PR_INBOX_POLL_SECONDS,
 };
 use providers::contract::{
@@ -760,6 +761,35 @@ async fn successful_sweep_commits_and_persists_validators_and_emits_once() {
     assert_eq!(fake.fetches.load(Ordering::SeqCst), fetches_before);
     assert_eq!(sink.events(), expected_events);
     assert_eq!(fake.commits.lock().unwrap().len(), expected_commits);
+}
+
+#[tokio::test]
+async fn unchanged_gitlab_inbox_poll_still_dispatches_fact_refresh() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let sink = RecordingSink::default();
+    let provider_account_id = register_account(&store, "4101").await;
+    let source = FakeSource::new_gitlab("4101");
+    source.script_signal(Ok(InboxSignalPoll {
+        signal: InboxSignal::Unchanged { poll_interval: None },
+        pending: Vec::new(),
+    }));
+    let accounts =
+        vec![InboxAccount { id: account_id("gitlab", &provider_account_id), source: Ok(source) }];
+    let scheduled = AtomicUsize::new(0);
+
+    let outcome =
+        poll_pull_request_inbox_with_refresh(&store, &gate, &accounts, &sink, &clock, async {
+            scheduled.fetch_add(1, Ordering::SeqCst);
+        })
+        .await
+        .unwrap();
+
+    assert!(!outcome.changed);
+    assert_eq!(scheduled.load(Ordering::SeqCst), 1);
+    assert!(sink.events().is_empty());
 }
 
 #[tokio::test]

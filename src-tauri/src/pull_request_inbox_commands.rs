@@ -613,6 +613,23 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
     Ok(PrInboxPollOutcome { changed, next_poll_after_seconds })
 }
 
+pub async fn poll_pull_request_inbox_with_refresh<
+    S: PullRequestInboxSource,
+    K: PrInboxChangeSink,
+    F: Future<Output = ()>,
+>(
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    accounts: &[InboxAccount<S>],
+    sink: &K,
+    clock: &dyn Clock,
+    refresh: F,
+) -> Result<PrInboxPollOutcome, Error> {
+    let outcome = poll_pull_request_inbox_with(store, gate, accounts, sink, clock).await?;
+    refresh.await;
+    Ok(outcome)
+}
+
 pub async fn list_pull_request_inbox_with(
     store: &store::SqlStore,
     connected: &[InboxAccountId],
@@ -700,7 +717,7 @@ async fn connected_accounts(
     Ok(accounts)
 }
 
-async fn enqueue_gitlab_size_refreshes(
+async fn enqueue_gitlab_fact_refreshes(
     provider: &Arc<ProviderService>,
     accounts: &[InboxAccount<ConnectionInboxSource>],
     app: AppHandle,
@@ -735,9 +752,7 @@ pub async fn sweep_pull_request_inbox(
     let summary = sweep_pull_request_inbox_with(&store, &gate, &accounts, &reconnect, &SystemClock)
         .await
         .map_err(IpcError::from)?;
-    if summary.changed {
-        enqueue_gitlab_size_refreshes(provider.inner(), &accounts, app).await;
-    }
+    enqueue_gitlab_fact_refreshes(provider.inner(), &accounts, app).await;
     Ok(summary)
 }
 
@@ -750,12 +765,16 @@ pub async fn poll_pull_request_inbox(
     gate: State<'_, Arc<PullRequestInboxGate>>,
 ) -> Result<PrInboxPollOutcome, IpcError> {
     let accounts = connected_accounts(&provider).await?;
-    let outcome = poll_pull_request_inbox_with(&store, &gate, &accounts, &app, &SystemClock)
-        .await
-        .map_err(IpcError::from)?;
-    if outcome.changed {
-        enqueue_gitlab_size_refreshes(provider.inner(), &accounts, app).await;
-    }
+    let outcome = poll_pull_request_inbox_with_refresh(
+        &store,
+        &gate,
+        &accounts,
+        &app,
+        &SystemClock,
+        enqueue_gitlab_fact_refreshes(provider.inner(), &accounts, app.clone()),
+    )
+    .await
+    .map_err(IpcError::from)?;
     Ok(outcome)
 }
 

@@ -893,10 +893,23 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             number,
                         )
                         .await?;
+                    let cached_target_matches = cached.as_ref().is_some_and(|record| {
+                        record.head_oid.as_str() == item.head_oid
+                            && record.base_oid.as_ref().map(store::CommitOid::as_str)
+                                == item.base_oid.as_deref()
+                            && record.facts.base_ref_name.as_deref()
+                                == item.facts.base_ref_name.as_deref()
+                            && item.facts.conflict_target_oid.is_some()
+                            && record
+                                .facts
+                                .conflict_target_oid
+                                .as_ref()
+                                .map(store::CommitOid::as_str)
+                                == item.facts.conflict_target_oid.as_deref()
+                    });
                     if item.facts.presence.has_conflict && item.facts.has_conflict.is_none() {
                         if let Some(record) = cached.as_ref().filter(|record| {
-                            record.head_oid.as_str() == item.head_oid
-                                && record.facts.has_conflict.is_some()
+                            cached_target_matches && record.facts.has_conflict.is_some()
                         }) {
                             item.facts.has_conflict = record.facts.has_conflict;
                         }
@@ -904,11 +917,12 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                     if self.refresh_pending_conflicts
                         && item.facts.presence.has_conflict
                         && item.facts.has_conflict.is_none()
-                        && (cached
-                            .as_ref()
-                            .and_then(|record| record.facts.conflict_attempt_head_oid.as_ref())
-                            .map(store::CommitOid::as_str)
-                            != Some(item.head_oid.as_str())
+                        && (!cached_target_matches
+                            || cached
+                                .as_ref()
+                                .and_then(|record| record.facts.conflict_attempt_head_oid.as_ref())
+                                .map(store::CommitOid::as_str)
+                                != Some(item.head_oid.as_str())
                             || cached
                                 .as_ref()
                                 .and_then(|record| record.facts.conflict_retry_after)
@@ -919,6 +933,9 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 &self.identity,
                                 item.number,
                                 item.full_database_id,
+                                &item.head_oid,
+                                item.facts.conflict_target_oid.as_deref(),
+                                item.facts.base_ref_name.as_deref(),
                             )
                             .await
                         {

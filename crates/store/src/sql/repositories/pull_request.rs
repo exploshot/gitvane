@@ -125,8 +125,31 @@ impl PullRequestRepository {
             record.facts.ci_status.clone(),
             previous.as_ref().and_then(|stored| stored.ci_status.clone()),
         );
+        let head_ref_name = merged_fact(
+            presence.head_ref_name,
+            record.facts.head_ref_name.clone(),
+            previous.as_ref().and_then(|stored| stored.head_ref_name.clone()),
+        );
+        let base_ref_name = merged_fact(
+            presence.base_ref_name,
+            record.facts.base_ref_name.clone(),
+            previous.as_ref().and_then(|stored| stored.base_ref_name.clone()),
+        );
+        let conflict_target_changed = previous.as_ref().is_some_and(|stored| {
+            stored.head_oid != record.head_oid
+                || stored.base_oid != record.base_oid
+                || stored.base_ref_name != base_ref_name
+                || stored.provider_repository_id != record.provider_repository_id
+                || ((presence.has_conflict || record.facts.conflict_target_oid.is_some())
+                    && stored.conflict_target_oid != record.facts.conflict_target_oid)
+        });
+        let conflict_target_oid = merged_fact(
+            presence.has_conflict || conflict_target_changed,
+            record.facts.conflict_target_oid.clone(),
+            previous.as_ref().and_then(|stored| stored.conflict_target_oid.clone()),
+        );
         let has_conflict = merged_fact(
-            presence.has_conflict,
+            presence.has_conflict || conflict_target_changed,
             record.facts.has_conflict,
             previous.as_ref().and_then(|stored| stored.has_conflict),
         );
@@ -138,14 +161,14 @@ impl PullRequestRepository {
         let repository_changed = previous
             .as_ref()
             .is_some_and(|stored| stored.provider_repository_id != record.provider_repository_id);
-        let conflict_attempt_head_oid = if repository_changed {
+        let conflict_attempt_head_oid = if conflict_target_changed {
             record.facts.conflict_attempt_head_oid.clone()
         } else {
             record.facts.conflict_attempt_head_oid.clone().or_else(|| {
                 previous.as_ref().and_then(|stored| stored.conflict_attempt_head_oid.clone())
             })
         };
-        let conflict_retry_after = if repository_changed
+        let conflict_retry_after = if conflict_target_changed
             || record.facts.conflict_attempt_head_oid.is_some()
             || (presence.has_conflict && record.facts.has_conflict.is_some())
         {
@@ -189,16 +212,6 @@ impl PullRequestRepository {
             record.facts.changes_count,
             previous.as_ref().and_then(|stored| stored.changes_count),
         );
-        let head_ref_name = merged_fact(
-            presence.head_ref_name,
-            record.facts.head_ref_name.clone(),
-            previous.as_ref().and_then(|stored| stored.head_ref_name.clone()),
-        );
-        let base_ref_name = merged_fact(
-            presence.base_ref_name,
-            record.facts.base_ref_name.clone(),
-            previous.as_ref().and_then(|stored| stored.base_ref_name.clone()),
-        );
         let pending_conflict = record.facts.has_pending_conflict();
         let facts_refreshed_at =
             if pending_conflict && conflict_attempt_head_oid.as_ref() == Some(&record.head_oid) {
@@ -227,6 +240,7 @@ impl PullRequestRepository {
                 pull_request_dsl::assignees_json.eq(&assignees_json),
                 pull_request_dsl::ci_status.eq(&ci_status),
                 pull_request_dsl::has_conflict.eq(has_conflict),
+                pull_request_dsl::conflict_target_oid.eq(&conflict_target_oid),
                 pull_request_dsl::conflict_attempt_head_oid.eq(&conflict_attempt_head_oid),
                 pull_request_dsl::conflict_retry_after.eq(conflict_retry_after),
                 pull_request_dsl::is_stacked.eq(provider_is_stacked),
@@ -255,6 +269,7 @@ impl PullRequestRepository {
                     || stored.assignees_json != assignees_json
                     || stored.ci_status != ci_status
                     || stored.has_conflict != has_conflict
+                    || stored.conflict_target_oid != conflict_target_oid
                     || stored.conflict_attempt_head_oid != conflict_attempt_head_oid
                     || stored.conflict_retry_after != conflict_retry_after
                     || stored.provider_is_stacked != provider_is_stacked

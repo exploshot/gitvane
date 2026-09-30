@@ -1543,7 +1543,17 @@ async fn unknown_gitlab_merge_status_remains_pending_on_list_and_detail() {
     let item = &page.items[0];
     assert_eq!(item.facts.has_conflict, None);
     assert_eq!(
-        adapter.pull_request_conflict(&repo, item.number, item.full_database_id).await.unwrap(),
+        adapter
+            .pull_request_conflict(
+                &repo,
+                item.number,
+                item.full_database_id,
+                &item.head_oid,
+                item.facts.conflict_target_oid.as_deref(),
+                item.facts.base_ref_name.as_deref(),
+            )
+            .await
+            .unwrap(),
         None
     );
     transport.assert_exhausted(2);
@@ -1575,14 +1585,60 @@ async fn a_pending_gitlab_conflict_is_settled_by_a_single_merge_request_fetch() 
     let item = &page.items[0];
     assert_eq!(item.facts.has_conflict, None);
     assert!(item.facts.presence.has_conflict);
-    let conflict =
-        adapter.pull_request_conflict(&repo, item.number, item.full_database_id).await.unwrap();
+    let conflict = adapter
+        .pull_request_conflict(
+            &repo,
+            item.number,
+            item.full_database_id,
+            &item.head_oid,
+            item.facts.conflict_target_oid.as_deref(),
+            item.facts.base_ref_name.as_deref(),
+        )
+        .await
+        .unwrap();
     assert_eq!(conflict, Some(true));
     let requests = transport.requests.lock().unwrap();
     let request_population = requests.len();
     assert_eq!(request_population, 2);
     assert_eq!(requests[1].url().path(), "/api/v4/projects/42/merge_requests/7");
     drop(requests);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn gitlab_detail_for_a_new_target_does_not_settle_the_list_target() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut pending = make_gitlab_mr_node(900, 7, 42, "MR", "opened", None, &[]);
+    pending["detailed_merge_status"] = json!("checking");
+    pending["has_conflicts"] = json!(false);
+    let mut retargeted = pending.clone();
+    retargeted["diff_refs"]["start_sha"] = json!(OID_C);
+    retargeted["detailed_merge_status"] = json!("conflict");
+    retargeted["has_conflicts"] = json!(true);
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!([pending]), None, &[]),
+        gitlab_ok_response(retargeted, None, &[]),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert_eq!(page.items.len(), 1);
+    let item = &page.items[0];
+    assert_eq!(item.facts.conflict_target_oid.as_deref(), Some(OID_B));
+    let conflict = adapter
+        .pull_request_conflict(
+            &repo,
+            item.number,
+            item.full_database_id,
+            &item.head_oid,
+            item.facts.conflict_target_oid.as_deref(),
+            item.facts.base_ref_name.as_deref(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict, None);
     transport.assert_exhausted(2);
 }
 

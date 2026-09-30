@@ -32,6 +32,7 @@ const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const TEST_TIMESTAMP: i64 = 1_700_000_000;
 const TEST_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TEST_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const TEST_OTHER_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
 
 fn expire_conflict_retry(directory: &Path) {
@@ -310,6 +311,169 @@ async fn pending_gitlab_conflict_refreshes_from_the_single_merge_request_and_dri
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);
     assert_eq!(requests[3].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert!(transport.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn pending_gitlab_list_invalidates_a_cached_conflict_when_the_target_changes() {
+    let settled = gitlab_merge_request("cannot_be_merged", "conflict", true);
+    let mut retargeted = gitlab_merge_request("checking", "checking", false);
+    retargeted["diff_refs"]["start_sha"] = json!(TEST_OTHER_OID);
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([settled])),
+                response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(json!([retargeted.clone()])),
+                response(json!([retargeted.clone()])),
+                response(retargeted),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://gitlab.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let before = sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
+    assert_eq!(before.pull_requests.len(), 1);
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let after = sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
+    assert!(after.pull_requests.is_empty());
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(targets.targets.len(), 1);
+    let cached = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("retargeted merge request");
+    assert_eq!(cached.base_oid.as_ref().map(store::CommitOid::as_str), Some(TEST_BASE));
+    assert_eq!(
+        cached.facts.conflict_target_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_OTHER_OID)
+    );
+    assert_eq!(cached.facts.has_conflict, None);
+    assert_eq!(cached.facts.conflict_retry_after, None);
+    assert!(targets.targets[0].needs_fact_refresh);
+
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let pending = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("pending merge request");
+    assert_eq!(pending.facts.has_conflict, None);
+    assert_eq!(pending.base_oid.as_ref().map(store::CommitOid::as_str), Some(TEST_BASE));
+    assert!(pending.facts.conflict_retry_after.is_some());
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert!(transport.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn gitlab_detail_for_a_new_head_leaves_the_list_head_pending_for_retry() {
+    let pending = gitlab_merge_request("checking", "checking", false);
+    let mut advanced = gitlab_merge_request("cannot_be_merged", "conflict", true);
+    advanced["sha"] = json!(TEST_OTHER_OID);
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([pending.clone()])),
+                response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(json!([pending])),
+                response(advanced),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://gitlab.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(targets.targets.len(), 1);
+    let cached = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("pending merge request");
+    assert_eq!(cached.head_oid.as_str(), TEST_HEAD);
+    assert_eq!(cached.facts.has_conflict, None);
+    assert!(cached.facts.conflict_retry_after.is_some());
+    let matching =
+        sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
+    assert!(matching.pull_requests.is_empty());
+    assert_eq!(transport.requests.lock().unwrap().len(), 4);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 

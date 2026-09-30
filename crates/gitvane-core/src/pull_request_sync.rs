@@ -94,6 +94,12 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
         assignees: item.facts.assignees,
         ci_status: item.facts.ci_status,
         has_conflict: item.facts.has_conflict,
+        conflict_target_oid: item
+            .facts
+            .conflict_target_oid
+            .as_deref()
+            .map(CommitOid::parse)
+            .transpose()?,
         conflict_attempt_head_oid: item
             .facts
             .conflict_attempt_head_oid

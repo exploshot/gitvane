@@ -127,6 +127,7 @@ pub struct PullRequestFacts {
     pub assignees: Option<Vec<String>>,
     pub ci_status: Option<String>,
     pub has_conflict: Option<bool>,
+    pub conflict_target_oid: Option<CommitOid>,
     pub conflict_attempt_head_oid: Option<CommitOid>,
     pub conflict_retry_after: Option<i64>,
     pub is_stacked: Option<bool>,
@@ -156,6 +157,7 @@ impl PullRequestFacts {
             || self.assignees.is_some()
             || self.ci_status.is_some()
             || self.has_conflict.is_some()
+            || self.conflict_target_oid.is_some()
             || self.conflict_attempt_head_oid.is_some()
             || self.conflict_retry_after.is_some()
             || self.is_stacked.is_some()

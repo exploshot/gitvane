@@ -47,6 +47,7 @@ const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
 const SECONDARY_REPO_FULL_PATH: &str = "exploshot/secondary-repo";
 const PROVIDER_FAILURE_CODE: &str = "provider";
 const PROVIDER_FAILURE_MESSAGE: &str = "Provider request failed";
+const BEFORE_CONFLICT_ATTEMPT_MIGRATION: &str = "00000000000053";
 
 fn provider_failure() -> PullRequestSyncFailure {
     PullRequestSyncFailure::provider(PROVIDER_FAILURE_CODE, None, PROVIDER_FAILURE_MESSAGE)
@@ -287,6 +288,116 @@ fn pending_gitlab_conflict_refresh_is_due_only_after_retry_timestamp() {
         store::read_pull_request_cache(&mut connection, &scope, None).expect("due cache");
     assert_eq!(due_snapshot.items.len(), waiting_snapshot.items.len());
     assert!(due_snapshot.needs_fact_refresh);
+}
+
+#[test]
+fn changed_gitlab_target_clears_cached_conflict_without_a_new_detail_result() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    let first_base = seeded_oid(SECOND_HEAD_SEED);
+    let second_base = seeded_oid("cc");
+    let first_target = seeded_oid("dd");
+    let second_target = seeded_oid("ee");
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.base_oid = Some(first_base);
+    record.facts.base_ref_name = Some("main".to_owned());
+    record.facts.presence.base_ref_name = true;
+    record.facts.has_conflict = Some(true);
+    record.facts.conflict_target_oid = Some(first_target);
+    record.facts.presence.has_conflict = true;
+    record.facts.change_size_head_oid = Some(head);
+    store::upsert_pull_request(&mut connection, &record).expect("initial conflict stored");
+
+    record.base_oid = Some(second_base);
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = false;
+    store::upsert_pull_request(&mut connection, &record).expect("changed base stored");
+    let changed_base = store::find_pull_request(&mut connection, &id)
+        .expect("changed base lookup")
+        .expect("pull request exists");
+    assert_eq!(changed_base.facts.has_conflict, None);
+    let targets =
+        store::list_pull_request_cache_targets(&mut connection, None).expect("cache targets");
+    assert_eq!(targets.targets.len(), 1);
+    assert!(targets.targets[0].needs_fact_refresh);
+
+    record.facts.has_conflict = Some(false);
+    record.facts.presence.has_conflict = true;
+    store::upsert_pull_request(&mut connection, &record).expect("settled conflict stored");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = false;
+    record.facts.base_ref_name = Some("release".to_owned());
+    store::upsert_pull_request(&mut connection, &record).expect("changed branch stored");
+    let changed_branch = store::find_pull_request(&mut connection, &id)
+        .expect("changed branch lookup")
+        .expect("pull request exists");
+    assert_eq!(changed_branch.facts.has_conflict, None);
+    assert_eq!(changed_branch.facts.base_ref_name.as_deref(), Some("release"));
+    let pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending cache targets");
+    assert_eq!(pending.targets.len(), targets.targets.len());
+    assert!(pending.targets[0].needs_fact_refresh);
+
+    record.facts.has_conflict = Some(true);
+    record.facts.presence.has_conflict = true;
+    store::upsert_pull_request(&mut connection, &record).expect("branch conflict settled");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = false;
+    record.facts.conflict_target_oid = Some(second_target.clone());
+    store::upsert_pull_request(&mut connection, &record).expect("target commit stored");
+    let changed_target = store::find_pull_request(&mut connection, &id)
+        .expect("changed target lookup")
+        .expect("pull request exists");
+    assert_eq!(changed_target.facts.has_conflict, None);
+    assert_eq!(changed_target.facts.conflict_target_oid, Some(second_target));
+}
+
+#[test]
+fn gitlab_conflict_target_migration_requeues_preexisting_classifications() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = Some(true);
+    record.facts.presence.has_conflict = true;
+    record.facts.conflict_attempt_head_oid = Some(head.clone());
+    record.facts.conflict_retry_after = Some(FUTURE_RETRY_TIMESTAMP);
+    record.facts.change_size_head_oid = Some(head);
+    store::upsert_pull_request(&mut connection, &record).expect("old conflict stored");
+    revert_after(&mut connection, BEFORE_CONFLICT_ATTEMPT_MIGRATION);
+    drop(connection);
+
+    let mut migrated = open_in(directory.path());
+    let cached = store::find_pull_request(&mut migrated, &id)
+        .expect("migrated pull request lookup")
+        .expect("pull request exists");
+    assert_eq!(cached.facts.has_conflict, None);
+    assert_eq!(cached.facts.conflict_target_oid, None);
+    assert_eq!(cached.facts.conflict_attempt_head_oid, None);
+    assert_eq!(cached.facts.conflict_retry_after, None);
+    let targets =
+        store::list_pull_request_cache_targets(&mut migrated, None).expect("cache targets");
+    assert_eq!(targets.targets.len(), 1);
+    assert!(targets.targets[0].needs_fact_refresh);
 }
 
 #[test]

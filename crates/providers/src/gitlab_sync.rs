@@ -151,6 +151,9 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u32,
         full_database_id: FullDatabaseId,
+        head_oid: &str,
+        target_oid: Option<&str>,
+        target_branch: Option<&str>,
     ) -> Result<Option<bool>> {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), number.to_string()]);
@@ -161,6 +164,20 @@ impl GitlabAdapter {
             || FullDatabaseId::parse(wire::present(&value, "id")?)? != full_database_id
         {
             return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+        }
+        if wire::commit_oid_field(&value, "sha")? != head_oid {
+            return Ok(None);
+        }
+        let detail_target_oid = wire::optional_object(&value, "diff_refs")?
+            .map(|diff| wire::optional_commit_oid(diff, "start_sha"))
+            .transpose()?
+            .flatten();
+        let detail_target_branch = wire::optional_text(&value, "target_branch")?;
+        if target_oid.is_some_and(|expected| detail_target_oid.as_deref() != Some(expected))
+            || target_branch
+                .is_some_and(|expected| detail_target_branch.as_deref() != Some(expected))
+        {
+            return Ok(None);
         }
         gitlab_has_conflict(&value)
     }
@@ -401,6 +418,10 @@ pub(crate) fn parse_gitlab_item_for_project(
     let base_oid = wire::optional_object(value, "diff_refs")?
         .map(|diff| wire::commit_oid_field(diff, "base_sha"))
         .transpose()?;
+    let conflict_target_oid = wire::optional_object(value, "diff_refs")?
+        .map(|diff| wire::optional_commit_oid(diff, "start_sha"))
+        .transpose()?
+        .flatten();
     let author = match value.get("author") {
         None | Some(Value::Null) => None,
         Some(author) => Some(wire::text(author, "username")?),
@@ -482,6 +503,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         assignees,
         ci_status,
         has_conflict,
+        conflict_target_oid,
         conflict_attempt_head_oid: None,
         conflict_retry_after: None,
         is_stacked: None,

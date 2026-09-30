@@ -14,6 +14,7 @@ use shared_errors::Error;
 use shared_types::{
     RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome,
     TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
+    MAX_REPOSITORY_ISSUE_PREFIXES,
 };
 use tokio::sync::Mutex;
 
@@ -28,7 +29,6 @@ const ISSUE_IMAGES_SIGN_IN: &str = "sign in to view issue images";
 const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
 const ISSUE_LIST_CACHE_AGE_SECONDS: u64 = 86_400;
 const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
-const MAX_MATCHED_PROJECTS: usize = 16;
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
 const MAX_PREFIX_BYTES: usize = 16;
@@ -43,7 +43,7 @@ pub fn matched_projects(
     prefixes
         .into_iter()
         .filter(|prefix| projects.contains(prefix))
-        .take(MAX_MATCHED_PROJECTS)
+        .take(MAX_REPOSITORY_ISSUE_PREFIXES)
         .collect()
 }
 
@@ -200,6 +200,16 @@ impl TrackerService {
         })
         .await?;
         let mut verified = configured.clone();
+        let mut priority: Vec<String> =
+            configured.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
+        let mut prioritized: HashSet<String> = priority.iter().cloned().collect();
+        for candidate in &candidates {
+            for prefix in &candidate.prefixes {
+                if prioritized.insert(prefix.clone()) {
+                    priority.push(prefix.clone());
+                }
+            }
+        }
         let mut lookup_failures = Vec::new();
         for candidate in candidates {
             let pending: Vec<_> = candidate
@@ -250,7 +260,10 @@ impl TrackerService {
                 }
             }
         }
-        Ok(VerifiedBindings { bindings: verified, lookup_failures })
+        Ok(VerifiedBindings {
+            bindings: limit_verified_bindings(verified, &priority),
+            lookup_failures,
+        })
     }
 
     async fn connection_for_id(
@@ -452,6 +465,27 @@ pub fn resolve_bindings(
         }
     }
     configured
+}
+
+pub fn limit_verified_bindings(
+    bindings: Vec<RepositoryTrackerBinding>,
+    priority: &[String],
+) -> Vec<RepositoryTrackerBinding> {
+    let available: HashSet<String> =
+        bindings.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
+    let admitted: HashSet<String> = priority
+        .iter()
+        .filter(|prefix| available.contains(*prefix))
+        .take(MAX_REPOSITORY_ISSUE_PREFIXES)
+        .cloned()
+        .collect();
+    bindings
+        .into_iter()
+        .filter_map(|mut binding| {
+            binding.prefixes.retain(|prefix| admitted.contains(prefix));
+            (!binding.prefixes.is_empty()).then_some(binding)
+        })
+        .collect()
 }
 
 pub fn put_binding_impl(

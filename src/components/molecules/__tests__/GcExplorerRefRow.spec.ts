@@ -42,7 +42,7 @@ const commands = vi.hoisted(() => ({
   previewBranchIntegration: vi.fn(),
 }))
 
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 
 const { useProvidersStore } = await import('@/stores/providers')
 const { useRepositoryStore } = await import('@/stores/repository')

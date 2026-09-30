@@ -5,7 +5,7 @@ import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSetting
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
+vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()

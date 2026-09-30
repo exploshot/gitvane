@@ -5,7 +5,7 @@ import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import type { RepositoryTrackerBinding } from '@/types/generated/bindings'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), disconnectIssueTracker: vi.fn(), putIssueTrackerBinding: vi.fn(), removeIssueTrackerBinding: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
+vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/' }
 const success = <T>(data: T) => ({ status: 'ok' as const, data })
 beforeEach(() => {
@@ -17,6 +17,29 @@ beforeEach(() => {
   ipc.disconnectIssueTracker.mockResolvedValue(success(null))
 })
 describe('issue tracker configuration', () => {
+  it('keeps verified issue chips and reports an oversized binding response', async () => {
+    ipc.getIssueTrackerBindings.mockResolvedValue(success([{ repositoryPath: '/repo', connectionId: 'work', prefixes: [
+      'NGG', ...Array.from({ length: 16 }, (_, index) => `A${index}`),
+    ] }]))
+    const store = useIssueTrackerStore()
+    store.setRepository('/repo')
+    await flushPromises()
+    expect(store.bindingFailure).toBe('tooManyPrefixes')
+    expect(store.bindings[0]?.prefixes).toHaveLength(16)
+    expect(store.bindings[0]?.prefixes).toContain('NGG')
+    expect(store.bindings[0]?.prefixes).not.toContain('A15')
+  })
+  it('keeps valid bindings when another backend binding is malformed', async () => {
+    ipc.getIssueTrackerBindings.mockResolvedValue(success([
+      { repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] },
+      { repositoryPath: '/repo', connectionId: 'broken', prefixes: null },
+    ]))
+    const store = useIssueTrackerStore()
+    store.setRepository('/repo')
+    await flushPromises()
+    expect(store.bindingFailure).toBe('invalidConfiguration')
+    expect(store.bindings).toEqual([{ repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] }])
+  })
   it('shows the rejected IPC message when loading connections fails', async () => {
     ipc.listIssueTrackerConnections.mockRejectedValue({ code: 'provider', message: 'Tracker credentials are locked' })
     const store = useIssueTrackerStore()

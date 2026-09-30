@@ -35,6 +35,8 @@ const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,i
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
 const RATE_LIMIT_RETRY_SECONDS: u64 = 17;
+const PROJECT_TEST_PAGE_SIZE: usize = 1_000;
+const PROJECT_TEST_TOTAL_CAP: usize = 10_000;
 
 struct Tls {
     acceptor: Arc<SslAcceptor>,
@@ -232,6 +234,74 @@ async fn project_short_names_are_fetched_in_one_bounded_page() {
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].contains("/youtrack/api/admin/projects?"));
+}
+
+#[tokio::test]
+async fn exactly_one_thousand_projects_are_valid_with_an_empty_followup_page() {
+    let projects: Vec<_> = (0..PROJECT_TEST_PAGE_SIZE)
+        .map(|index| json!({ "shortName": format!("A{index}") }))
+        .collect();
+    let server = Server::new(vec![Reply::json(200, json!(projects)), Reply::json(200, json!([]))]);
+    let found = server.client(true).list_project_short_names().await.unwrap().unwrap();
+    assert_eq!(found.len(), PROJECT_TEST_PAGE_SIZE);
+    assert!(found.contains("A999"));
+    let requests = server.captured();
+    assert_eq!(requests.len(), 2);
+    assert_project_request(&requests[0], 0, PROJECT_TEST_PAGE_SIZE);
+    assert_project_request(&requests[1], PROJECT_TEST_PAGE_SIZE, PROJECT_TEST_PAGE_SIZE);
+}
+
+#[tokio::test]
+async fn one_thousand_and_one_projects_include_the_second_page() {
+    let projects: Vec<_> = (0..PROJECT_TEST_PAGE_SIZE)
+        .map(|index| json!({ "shortName": format!("A{index}") }))
+        .collect();
+    let server = Server::new(vec![
+        Reply::json(200, json!(projects)),
+        Reply::json(200, json!([{ "shortName": "NGG" }])),
+    ]);
+    let found = server.client(true).list_project_short_names().await.unwrap().unwrap();
+    assert_eq!(found.len(), PROJECT_TEST_PAGE_SIZE + 1);
+    assert!(found.contains("NGG"));
+    let requests = server.captured();
+    assert_eq!(requests.len(), 2);
+    assert_project_request(&requests[0], 0, PROJECT_TEST_PAGE_SIZE);
+    assert_project_request(&requests[1], PROJECT_TEST_PAGE_SIZE, PROJECT_TEST_PAGE_SIZE);
+}
+
+#[tokio::test]
+async fn project_listing_rejects_the_first_project_past_the_total_cap() {
+    let replies = (0..PROJECT_TEST_TOTAL_CAP / PROJECT_TEST_PAGE_SIZE)
+        .map(|page| {
+            let rows: Vec<_> = (0..PROJECT_TEST_PAGE_SIZE).map(|index| {
+                json!({ "shortName": format!("A{}", page * PROJECT_TEST_PAGE_SIZE + index) })
+            }).collect();
+            Reply::json(200, json!(rows))
+        })
+        .chain(std::iter::once(Reply::json(200, json!([{ "shortName": "NGG" }]))))
+        .collect();
+    let server = Server::new(replies);
+    let result = server.client(true).list_project_short_names().await.unwrap();
+    assert!(matches!(result, Err(TrackerIssueListFailure::InvalidResponse)));
+    let requests = server.captured();
+    assert_eq!(requests.len(), PROJECT_TEST_TOTAL_CAP / PROJECT_TEST_PAGE_SIZE + 1);
+    assert_project_request(
+        &requests[PROJECT_TEST_TOTAL_CAP / PROJECT_TEST_PAGE_SIZE],
+        PROJECT_TEST_TOTAL_CAP,
+        1,
+    );
+}
+
+fn assert_project_request(request: &str, skip: usize, top: usize) {
+    let line = request.lines().next().unwrap();
+    let target = line.strip_prefix("GET ").unwrap().strip_suffix(" HTTP/1.1").unwrap();
+    let url = reqwest::Url::parse(&format!("https://localhost{target}")).unwrap();
+    assert_eq!(url.path(), "/youtrack/api/admin/projects");
+    let pairs: Vec<_> = url.query_pairs().collect();
+    let skip = skip.to_string();
+    let top = top.to_string();
+    assert!(pairs.iter().any(|(key, value)| key == "$skip" && value.as_ref() == skip.as_str()));
+    assert!(pairs.iter().any(|(key, value)| key == "$top" && value.as_ref() == top.as_str()));
 }
 
 fn issue() -> serde_json::Value {

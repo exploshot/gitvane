@@ -14,8 +14,8 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 6))
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 587))
+        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 9))
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 593))
 
     def test_reduced_inventory_without_commit_row_actions_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):

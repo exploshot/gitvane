@@ -15,7 +15,7 @@ const ipc = vi.hoisted(() => ({
   listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), openIssueTrackerIssue: vi.fn(),
   listBranches: vi.fn(), createBranch: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
+vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 enableAutoUnmount(afterEach)
 
 const account = {

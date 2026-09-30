@@ -5,6 +5,30 @@ import type { RepositoryTrackerBinding } from '@/types/generated/bindings'
 export interface ParsedIssueReference { kind: 'tracker' | 'provider' | 'mergeRequest'; issueId: string; repository: string | null; start: number; end: number }
 export interface IssueReference extends ParsedIssueReference { connectionId: string; connectionIds?: string[] }
 export interface IssueProviderContext { connectionId: string; fullPath: string }
+export type IssueBindingFailure = 'tooManyPrefixes' | 'invalidConfiguration'
+export function sanitizeIssueBindings(input: unknown): { bindings: RepositoryTrackerBinding[]; failure: IssueBindingFailure | null } {
+  if (!Array.isArray(input)) return { bindings: [], failure: 'invalidConfiguration' }
+  const admitted = new Set<string>()
+  const result: RepositoryTrackerBinding[] = []
+  let failure: IssueBindingFailure | null = null
+  for (const candidate of input) {
+    if (candidate === null || typeof candidate !== 'object'
+      || typeof candidate.repositoryPath !== 'string'
+      || typeof candidate.connectionId !== 'string'
+      || !candidate.connectionId.trim()
+      || !Array.isArray(candidate.prefixes)) { failure = 'invalidConfiguration'; continue }
+    const binding: RepositoryTrackerBinding = candidate
+    const prefixes: string[] = []
+    for (const prefix of binding.prefixes) {
+      if (typeof prefix !== 'string' || prefix.length > ISSUE_HOVER.maxPrefixBytes || !/^[A-Z][A-Z0-9_]*$/.test(prefix)) { failure = 'invalidConfiguration'; continue }
+      if (!admitted.has(prefix) && admitted.size >= ISSUE_HOVER.maxPrefixes) { failure = 'tooManyPrefixes'; continue }
+      admitted.add(prefix)
+      if (!prefixes.includes(prefix)) prefixes.push(prefix)
+    }
+    if (prefixes.length) result.push({ ...binding, prefixes })
+  }
+  return { bindings: result, failure }
+}
 export function referenceMatchesRepository(repository: string | null, fullPath: string): boolean {
   if (repository === null) return true
   const candidate = repository.toLowerCase()

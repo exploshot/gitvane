@@ -7,8 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    connect_impl, detected_prefixes, get_bindings_impl, matched_projects, resolve_bindings,
-    ProjectListCache, TrackerService,
+    connect_impl, detected_prefixes, get_bindings_impl, limit_verified_bindings, matched_projects,
+    resolve_bindings, ProjectListCache, TrackerService,
 };
 use shared_errors::Error;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure};
@@ -166,6 +166,37 @@ fn intersects_before_limiting_and_ranks_matched_projects_by_occurrence() {
     assert_eq!(ranked.len(), 17);
     let projects = HashSet::from(["NGG".to_owned()]);
     assert_eq!(matched_projects(ranked, &projects), vec!["NGG".to_owned()]);
+}
+
+#[test]
+fn verified_prefixes_keep_frequent_issue_chips_with_sixteen_unrelated_keys() {
+    let mut subjects: Vec<String> = (0..16).map(|index| format!("A{index}-1")).collect();
+    subjects.extend(["NGG-978", "NGG-973", "NGG-123"].map(str::to_owned));
+    let ranked = detected_prefixes(subjects.iter().map(String::as_str));
+    let projects: HashSet<_> = ranked.iter().cloned().collect();
+    let matched = matched_projects(ranked.clone(), &projects);
+    assert_eq!(matched.len(), shared_types::MAX_REPOSITORY_ISSUE_PREFIXES);
+    assert!(matched.contains(&"NGG".to_owned()));
+    let unrelated = RepositoryTrackerBinding {
+        repository_path: "/repo".to_owned(),
+        connection_id: "first".to_owned(),
+        prefixes: (0..16).map(|index| format!("A{index}")).collect(),
+    };
+    let relevant = RepositoryTrackerBinding {
+        repository_path: "/repo".to_owned(),
+        connection_id: "second".to_owned(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let limited = limit_verified_bindings(vec![unrelated, relevant], &ranked);
+    assert_eq!(subjects.len(), 19);
+    assert_eq!(projects.len(), 17);
+    assert_eq!(limited.len(), 2);
+    assert_eq!(
+        limited.iter().map(|binding| binding.prefixes.len()).sum::<usize>(),
+        shared_types::MAX_REPOSITORY_ISSUE_PREFIXES
+    );
+    assert!(limited[1].prefixes.contains(&"NGG".to_owned()));
+    assert!(!limited[0].prefixes.contains(&"A15".to_owned()));
 }
 
 #[tokio::test]

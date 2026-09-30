@@ -70,6 +70,11 @@ const path = computed(() => {
   return props.view === 'repository' && workspace.activeTab?.kind === 'repository' && workspace.activeTab.available ? workspace.activeTab.repoPath : null
 })
 watch(path, value => tracker.setRepository(value), { immediate: true, flush: 'sync' })
+watch(() => tracker.bindingFailure, failure => {
+  if (failure !== null && path.value !== null) {
+    sourceFailure('tracker', 'bindings', REPOSITORY_ISSUES_COPY.invalidResponse)
+  }
+})
 watch(path, async value => {
   provider.value = null
   providerRepository.value = null

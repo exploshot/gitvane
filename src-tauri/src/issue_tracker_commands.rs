@@ -117,7 +117,10 @@ pub async fn get_issue_tracker_bindings(
     repo_path: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<Vec<RepositoryTrackerBinding>, IpcError> {
-    admitted_bindings(service.store(), repo_path).await
+    let candidates = admitted_bindings(service.store(), repo_path.clone()).await?;
+    let verified =
+        service.verify_detected_bindings(&repo_path, candidates).await.map_err(IpcError::from)?;
+    Ok(verified.bindings)
 }
 
 #[tauri::command]

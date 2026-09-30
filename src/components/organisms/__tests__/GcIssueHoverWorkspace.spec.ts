@@ -20,7 +20,7 @@ const reviewDetailFixture: ProviderReviewDetail = {
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null }, checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
 }
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(), resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(), getProviderIssue: vi.fn(), listProviderIssues: vi.fn(), openProviderIssueInBrowser: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
+vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.useFakeTimers(); setActivePinia(createPinia()); vi.resetAllMocks(); resetProviderAccountsBootstrap()
@@ -35,6 +35,18 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function render() { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text: 'Fix NGG-1 then NGG-2' }) } }) }
 describe('workspace issue integration', () => {
+  it('toasts an oversized tracker response while keeping its NGG issue chip', async () => {
+    ipc.getIssueTrackerBindings.mockImplementation((repositoryPath: string) => Promise.resolve({ status: 'ok', data: [{
+      repositoryPath, connectionId: 'work', prefixes: ['NGG', ...Array.from({ length: 16 }, (_, index) => `A${index}`)],
+    }] }))
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(2)
+    expect(useToastStore().items).toContainEqual(expect.objectContaining({
+      message: REPOSITORY_ISSUES_COPY.trackerFailed,
+      details: REPOSITORY_ISSUES_COPY.invalidResponse,
+    }))
+  })
   it('associates a provider review with its matching repository automatically', async () => {
     ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: ['work', 'personal'].map(connectionId => (
       { connectionId, baseUrl: `https://${connectionId}.example/`, label: connectionId })) })

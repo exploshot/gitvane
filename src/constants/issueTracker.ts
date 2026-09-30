@@ -11,4 +11,4 @@ export const ISSUE_TRACKER_COPY = {
   noRepository: 'Open a repository to set a project key override.', reviewRepository: 'Issue references from',
   noAssociation: 'No repository selected', openFailed: 'The issue could not be opened.', open: 'Preview issue',
 } as const
-export const ISSUE_TRACKER_LIMITS = { label: 128, url: 2048, prefixes: 16, prefixLength: 16 } as const
+export const ISSUE_TRACKER_LIMITS = { label: 128, url: 2048 } as const

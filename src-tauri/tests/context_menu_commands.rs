@@ -197,12 +197,12 @@ fn worktree_view_state_carries_the_pinned_ref_through_the_existing_commands() {
         .expect("WorktreeViewState declaration");
     assert!(declaration.contains("pinnedRef"), "pinnedRef is absent from: {declaration}");
     assert!(!declaration.contains("pinned_ref"));
-    assert!(bindings.contains("TAURI_INVOKE(\"save_worktree_view_state\", { view })"));
+    assert!(bindings.contains("TAURI_INVOKE(\"patch_worktree_view_state\", { patch })"));
     assert!(bindings.contains("TAURI_INVOKE(\"get_worktree_view_state\", { repoPath })"));
-    let save: Vec<_> =
-        bindings.lines().filter(|line| line.starts_with("async saveWorktreeViewState(")).collect();
-    assert_eq!(save.len(), 1);
-    assert!(save[0].contains("view: WorktreeViewState"));
+    let patch: Vec<_> =
+        bindings.lines().filter(|line| line.starts_with("async patchWorktreeViewState(")).collect();
+    assert_eq!(patch.len(), 1);
+    assert!(patch[0].contains("patch: WorktreeViewPatch"));
 }
 
 mod ipc {

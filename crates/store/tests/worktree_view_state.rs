@@ -4,7 +4,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
 use shared_types::{
     GraphRevealTarget, RepositoryPaneLayout, RepositorySurfaceTab, WorktreeInspectionComparison,
-    WorktreeInspectionState, WorktreeViewState,
+    WorktreeInspectionState, WorktreeViewPatch, WorktreeViewState,
 };
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
@@ -46,6 +46,52 @@ fn view_state(path: &Path) -> WorktreeViewState {
 
 fn sql_store(root: &Path) -> store::SqlStore {
     store::open_app_sql_store(root).unwrap()
+}
+
+#[test]
+fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let sql = sql_store(root.path());
+    store::put_worktree_view_state(&sql, &view_state(&worktree)).unwrap();
+    let patch = WorktreeViewPatch {
+        worktree_path: worktree.to_string_lossy().into_owned(),
+        changes: [
+            ("search".into(), serde_json::json!("edited search")),
+            ("layout".into(), serde_json::json!({ "inspectorWidth": 410 })),
+            ("explorerSections".into(), serde_json::json!({ "section:stashes": false })),
+        ]
+        .into(),
+    };
+    store::patch_worktree_view_state(&sql, &patch).unwrap();
+    let saved = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(saved.search, "edited search");
+    assert_eq!(saved.explorer_query, "src/");
+    assert_eq!(saved.layout.explorer_width, 280);
+    assert_eq!(saved.layout.inspector_width, 410);
+    assert_eq!(saved.explorer_sections.get("section:tags"), Some(&false));
+    assert_eq!(saved.explorer_sections.get("section:stashes"), Some(&false));
+
+    let invalid = WorktreeViewPatch {
+        worktree_path: patch.worktree_path,
+        changes: [("explorerSections".into(), serde_json::json!({ "": true }))].into(),
+    };
+    assert!(store::patch_worktree_view_state(&sql, &invalid).is_err());
+    let retained = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(retained.search, "edited search");
+    assert_eq!(retained.explorer_sections.get("section:stashes"), Some(&false));
+
+    let new_worktree = root.path().join("new-checkout");
+    std::fs::create_dir(&new_worktree).unwrap();
+    let initial = WorktreeViewPatch {
+        worktree_path: new_worktree.to_string_lossy().into_owned(),
+        changes: [("explorerSections".into(), serde_json::json!({ "section:tags": false }))].into(),
+    };
+    store::patch_worktree_view_state(&sql, &initial).unwrap();
+    let created = store::get_worktree_view_state(&sql, &new_worktree).unwrap().state.unwrap();
+    assert_eq!(created.explorer_sections.get("section:tags"), Some(&false));
+    assert_eq!(created.layout.explorer_width, 220);
 }
 
 fn insert_raw(root: &Path, key: &str, payload: &[u8]) {

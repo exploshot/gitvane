@@ -7,7 +7,7 @@ import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/types/generated/bindings'
-import type { WorktreeViewState } from '@/types/generated/bindings'
+import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bindings'
 
 export type NormalizedWorktreeViewState = WorktreeViewState & {
   graphScrollTop: number
@@ -51,70 +51,14 @@ export function normalizeWorktreeViewState(value: unknown): NormalizedWorktreeVi
   if (!isWorktreeViewState(normalized)) return null
   return { ...normalized, graphScrollTop: normalized.graphScrollTop ?? 0, diffScrollTop: normalized.diffScrollTop ?? 0, diffScrollLeft: normalized.diffScrollLeft ?? 0 }
 }
-function clone(state: WorktreeViewState): WorktreeViewState { return JSON.parse(JSON.stringify(state)) as WorktreeViewState }
-function mergeExplorerExpansionChanges(
-  saved: Record<string, boolean>,
-  interim: Record<string, boolean>,
-  touched: ReadonlySet<string>,
-): Record<string, boolean> {
-  const merged = Object.assign(Object.create(null) as Record<string, boolean>, saved)
-  for (const key of touched) {
-    const hasInterim = Object.hasOwn(interim, key)
-    if (hasInterim) merged[key] = interim[key]!
-    else delete merged[key]
-  }
-  return normalizeExplorerExpansions(merged)
-}
-interface PendingViewRead {
-  key: string | null
-  path: string | null
-  initial: WorktreeViewState
-  latest?: WorktreeViewState
-  fields: Set<keyof WorktreeViewState>
-  layoutFields: Set<keyof WorktreeViewState['layout']>
-  sectionKeys: Set<string>
-  revision: number
-}
+type ViewChanges = WorktreeViewPatch['changes']
+type NestedChanges = Record<string, boolean | number | null>
+interface QueuedPatch { patch: WorktreeViewPatch; message: string | null }
+const queued = shallowRef(new Map<string, QueuedPatch>())
+const activeFlushers = new Set<() => Promise<void>>()
+let pendingWrites = Promise.resolve()
 
-function recordPendingViewChange(pending: PendingViewRead, state: WorktreeViewState): void {
-  const previous = pending.latest ?? pending.initial
-  for (const key of Object.keys(state) as (keyof WorktreeViewState)[]) {
-    if (key === 'worktreePath' || key === 'explorerSections' || key === 'layout') continue
-    if (JSON.stringify(previous[key]) !== JSON.stringify(state[key])) pending.fields.add(key)
-  }
-  for (const key of Object.keys(state.layout) as (keyof WorktreeViewState['layout'])[]) {
-    if (previous.layout[key] !== state.layout[key]) pending.layoutFields.add(key)
-  }
-  for (const key of new Set([...Object.keys(previous.explorerSections), ...Object.keys(state.explorerSections)])) {
-    if (Object.hasOwn(previous.explorerSections, key) !== Object.hasOwn(state.explorerSections, key)
-      || previous.explorerSections[key] !== state.explorerSections[key]) pending.sectionKeys.add(key)
-  }
-  pending.latest = clone(state)
-  pending.revision += 1
-}
-
-function mergePendingViewRead(saved: NormalizedWorktreeViewState, pending: PendingViewRead | null): {
-  state: NormalizedWorktreeViewState
-  edited: boolean
-} {
-  if (pending?.latest === undefined) return { state: saved, edited: false }
-  const state = clone(saved) as NormalizedWorktreeViewState
-  const interim = pending.latest
-  for (const key of pending.fields) {
-    Object.assign(state, { [key]: interim[key] })
-  }
-  for (const key of pending.layoutFields) {
-    Object.assign(state.layout, { [key]: interim.layout[key] })
-  }
-  state.explorerSections = mergeExplorerExpansionChanges(saved.explorerSections, interim.explorerSections, pending.sectionKeys)
-  return { state, edited: pending.fields.size > 0 || pending.layoutFields.size > 0 || pending.sectionKeys.size > 0 }
-}
-
-function hasPendingViewChanges(pending: PendingViewRead | null): pending is PendingViewRead & { latest: WorktreeViewState } {
-  return pending?.latest !== undefined
-    && (pending.fields.size > 0 || pending.layoutFields.size > 0 || pending.sectionKeys.size > 0)
-}
-
+function clone<T>(value: T): T { return value === undefined ? value : JSON.parse(JSON.stringify(value)) as T }
 function failureDetail(reason: unknown): string {
   if (typeof reason === 'string' && reason.trim()) return reason.trim()
   if (object(reason)) {
@@ -123,181 +67,174 @@ function failureDetail(reason: unknown): string {
   }
   return copy.noErrorDetails
 }
-
-interface FailedViewWrite { state: WorktreeViewState; message: string }
-const failedWrites = shallowRef(new Map<string, FailedViewWrite>())
-const failedPendingReads = shallowRef(new Map<string, { pending: PendingViewRead; message: string }>())
-const activeFlushers = new Set<() => Promise<void>>()
-let pendingWrites = Promise.resolve()
-export async function flushWorktreeViewsBeforeClose(): Promise<boolean> {
-  await Promise.all([...activeFlushers].map(flush => flush()))
+function mergeChanges(earlier: ViewChanges, later: ViewChanges): ViewChanges {
+  const merged = clone(earlier)
+  for (const [key, value] of Object.entries(later)) {
+    if (key === 'layout' || key === 'explorerSections') {
+      merged[key] = { ...(merged[key] as NestedChanges | undefined), ...(value as NestedChanges) }
+    } else merged[key] = clone(value)
+  }
+  return merged
+}
+function diffView(previous: WorktreeViewState, current: WorktreeViewState): ViewChanges {
+  const changes: ViewChanges = {}
+  for (const key of Object.keys(current) as (keyof WorktreeViewState)[]) {
+    if (key === 'worktreePath' || key === 'layout' || key === 'explorerSections') continue
+    if (JSON.stringify(previous[key]) !== JSON.stringify(current[key])) {
+      changes[key] = current[key] === undefined ? null : clone(current[key]) as ViewChanges[string]
+    }
+  }
+  const layout: NestedChanges = {}
+  for (const key of Object.keys(current.layout) as (keyof WorktreeViewState['layout'])[]) {
+    if (previous.layout[key] !== current.layout[key]) layout[key] = current.layout[key]
+  }
+  if (Object.keys(layout).length > 0) changes.layout = layout
+  const sections: NestedChanges = {}
+  for (const key of new Set([...Object.keys(previous.explorerSections), ...Object.keys(current.explorerSections)])) {
+    if (previous.explorerSections[key] !== current.explorerSections[key]) sections[key] = current.explorerSections[key] ?? null
+  }
+  if (Object.keys(sections).length > 0) changes.explorerSections = sections
+  return changes
+}
+function applyChanges(state: WorktreeViewState, changes: ViewChanges): WorktreeViewState {
+  const restored = clone(state) as unknown as Record<string, unknown>
+  for (const [key, value] of Object.entries(changes)) {
+    if (key === 'layout') restored.layout = { ...(restored.layout as object), ...(value as object) }
+    else if (key === 'explorerSections') {
+      const sections = { ...(restored.explorerSections as Record<string, boolean>) }
+      for (const [section, expanded] of Object.entries(value as NestedChanges)) {
+        if (expanded === null) delete sections[section]
+        else sections[section] = expanded as boolean
+      }
+      restored.explorerSections = normalizeExplorerExpansions(sections)
+    } else restored[key] = clone(value)
+  }
+  return restored as unknown as WorktreeViewState
+}
+function queuePatch(path: string, changes: ViewChanges): void {
+  if (Object.keys(changes).length === 0) return
+  const next = new Map(queued.value)
+  const prior = next.get(path)
+  next.set(path, { patch: { worktreePath: path, changes: mergeChanges(prior?.patch.changes ?? {}, changes) }, message: prior?.message ?? null })
+  queued.value = next
+}
+async function drain(paths: string[]): Promise<void> {
+  pendingWrites = pendingWrites.then(async () => {
+    for (const path of paths) {
+      const entry = queued.value.get(path)
+      if (entry === undefined) continue
+      const pending = new Map(queued.value)
+      pending.delete(path)
+      queued.value = pending
+      try {
+        const result = await commands.patchWorktreeViewState(entry.patch)
+        if (result.status === 'error') throw result.error
+      } catch (reason: unknown) {
+        const next = new Map(queued.value)
+        const newer = next.get(path)
+        const patch = { worktreePath: path, changes: mergeChanges(entry.patch.changes, newer?.patch.changes ?? {}) }
+        next.set(path, { patch, message: `${copy.saveFailed} ${path}: ${failureDetail(reason)}` })
+        queued.value = next
+      }
+    }
+  })
   await pendingWrites
-  return failedWrites.value.size === 0 && failedPendingReads.value.size === 0
 }
-function rememberFailure(state: WorktreeViewState, message: string): void {
-  failedWrites.value = new Map(failedWrites.value).set(state.worktreePath, { state, message })
-}
-function forgetFailure(path: string): void {
-  const remaining = new Map(failedWrites.value)
-  remaining.delete(path)
-  failedWrites.value = remaining
+export async function flushWorktreeViewPatchesOnClose(): Promise<void> {
+  await Promise.all([...activeFlushers].map(flush => flush()))
+  await drain([...queued.value.keys()])
+  for (const entry of queued.value.values()) if (entry.message !== null) console.error(entry.message)
 }
 
 export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   const remoteMemory = new Map<string, WorktreeViewState>()
   const restoring = ref(false)
   const restoreError = ref<string | null>(null)
-  const error = computed(() => failedWrites.value.get(adapter.path.value ?? '')?.message
-    ?? failedPendingReads.value.get(adapter.path.value ?? '')?.message
-    ?? failedWrites.value.values().next().value?.message
-    ?? failedPendingReads.value.values().next().value?.message ?? restoreError.value)
+  const error = computed(() => queued.value.get(adapter.path.value ?? '')?.message
+    ?? [...queued.value.values()].find(entry => entry.message !== null)?.message ?? restoreError.value)
   const notice = ref<string | null>(null)
   let activeKey: string | null = null
   let activePath: string | null = null
+  let activeReady = false
   let loaded = false
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
-  let latest: WorktreeViewState | null = null
-  let pendingRead: PendingViewRead | null = null
-  let drainingPending: PendingViewRead | null = null
-  let drainedPending: PendingViewRead | null = null
-  let drainedRevision = 0
+  let previous: WorktreeViewState | null = null
+  let editsSinceRead: ViewChanges = {}
+  let interactionArmed = false
   let restoringRequest: number | null = null
-  let captureRestoringEdits = false
-  let dirty = false
   let disposed = false
   const snapshot = computed(() => {
     const state = withGraphSeedFilter(withGraphPin(adapter.capture()))
     return { ...state, explorerSections: normalizeExplorerExpansions(state.explorerSections) }
   })
   function clearTimer(): void { if (timer !== null) clearTimeout(timer); timer = null }
-  async function persist(state: WorktreeViewState): Promise<boolean> {
-    if (isRemoteRepository(state.worktreePath)) {
-      remoteMemory.set(state.worktreePath, clone(state))
-      if (activePath === state.worktreePath) restoreError.value = null
-      return true
-    }
-    try {
-      const result = await commands.saveWorktreeViewState(state)
-      if (result.status === 'error') throw result.error
-      forgetFailure(state.worktreePath)
-      if (failedPendingReads.value.has(state.worktreePath)) {
-        const remaining = new Map(failedPendingReads.value)
-        remaining.delete(state.worktreePath)
-        failedPendingReads.value = remaining
-      }
-      if (activePath === state.worktreePath) restoreError.value = null
-      return true
-    } catch (reason: unknown) {
-      rememberFailure(state, `${copy.saveFailed} ${state.worktreePath}: ${failureDetail(reason)}`)
-      return false
-    }
-  }
-  function enqueue(state: WorktreeViewState): Promise<void> {
-    pendingWrites = pendingWrites.then(async () => { await persist(state) })
-    return pendingWrites
-  }
-  function flush(): Promise<void> {
-    clearTimer()
-    if (!loaded && hasPendingViewChanges(pendingRead) && pendingRead.path !== null) {
-      if (drainingPending === pendingRead) return pendingWrites
-      if (drainedPending === pendingRead && drainedRevision === pendingRead.revision) return pendingWrites
-      const path = pendingRead.path
-      const source = pendingRead
-      const pending = { ...source, latest: clone(source.latest), fields: new Set(source.fields),
-        layoutFields: new Set(source.layoutFields), sectionKeys: new Set(source.sectionKeys) }
-      const revision = source.revision
-      drainingPending = source
-      pendingWrites = pendingWrites.then(async () => {
-        try {
-          let saved: WorktreeViewState | null
-          if (isRemoteRepository(path)) {
-            saved = remoteMemory.get(path) ?? null
-          } else {
-            const result = await commands.getWorktreeViewState(path)
-            if (result.status === 'error') throw result.error
-            saved = result.data.state
-          }
-          const normalized = saved === null ? null : normalizeWorktreeViewState(saved)
-          if (saved !== null && (normalized === null || normalized.worktreePath !== path)) throw copy.invalid
-          const state = normalized === null ? pending.latest : mergePendingViewRead(normalized, pending).state
-          if (await persist(state)) {
-            drainedPending = source
-            drainedRevision = revision
-          }
-        } catch (reason: unknown) {
-          const message = `${copy.restoreFailed} ${failureDetail(reason)}`
-          failedPendingReads.value = new Map(failedPendingReads.value).set(path, { pending, message })
-          if (activePath === path) restoreError.value = message
-        } finally {
-          if (drainingPending === source) drainingPending = null
-        }
-      })
-      return pendingWrites
-    }
-    if (!dirty || latest === null) return pendingWrites
-    const state = clone(latest)
-    dirty = false
-    return enqueue(state)
-  }
-  function capture(): void {
-    if (disposed) return
-    if (!loaded && pendingRead?.key === adapter.key.value && pendingRead.path === adapter.path.value) {
-      if (restoringRequest !== generation || captureRestoringEdits) recordPendingViewChange(pendingRead, snapshot.value)
-      return
-    }
-    if (!loaded || restoring.value || activeKey === null || activeKey !== adapter.key.value || activePath !== adapter.path.value) return
-    latest = clone(snapshot.value)
-    dirty = true
+  function schedule(): void {
     clearTimer()
     timer = setTimeout(() => { void flush() }, VIEW_STATE_SAVE_DELAY_MS)
   }
+  function flush(): Promise<void> {
+    clearTimer()
+    if (activePath === null || isRemoteRepository(activePath) || !queued.value.has(activePath)) return pendingWrites
+    return drain([activePath])
+  }
+  function capture(): void {
+    if (disposed || activePath === null || activeKey === null || adapter.path.value !== activePath || adapter.key.value !== activeKey) return
+    const current = snapshot.value
+    if (current.worktreePath !== activePath) return
+    if (previous === null) { previous = clone(current); return }
+    if ((!loaded && !interactionArmed) || (restoringRequest === generation && !interactionArmed)) return
+    const changes = diffView(previous, current)
+    previous = clone(current)
+    if (Object.keys(changes).length === 0) return
+    if (!loaded) editsSinceRead = mergeChanges(editsSinceRead, changes)
+    if (isRemoteRepository(activePath)) remoteMemory.set(activePath, clone(current))
+    else queuePatch(activePath, changes)
+    schedule()
+  }
   async function activate(): Promise<void> {
-    const key = adapter.ready.value ? adapter.key.value : null
+    const key = adapter.key.value
     const path = adapter.path.value
-    if (key === activeKey && path === activePath) return
-    const previousWrites = flush()
+    const ready = adapter.ready.value
+    if (key === activeKey && path === activePath && ready === activeReady) return
+    const previousPath = activePath
+    clearTimer()
+    if (previousPath !== null && !isRemoteRepository(previousPath) && queued.value.has(previousPath)) void drain([previousPath])
     const request = ++generation
-    const retainedPending = path === null ? undefined : failedPendingReads.value.get(path)?.pending
-    pendingRead = pendingRead?.key === key && pendingRead.path === path ? pendingRead
-      : retainedPending === undefined ? null : { ...retainedPending, key }
-    activeKey = key; activePath = path; latest = null; loaded = false; dirty = false; notice.value = null
-    restoreError.value = null
-    restoring.value = key !== null && path !== null
-    if (key === null || path === null) return
+    activeKey = key; activePath = path; activeReady = ready; loaded = false; interactionArmed = false
+    previous = key === null || path === null ? null : clone(snapshot.value)
+    editsSinceRead = {}; notice.value = null; restoreError.value = null
+    restoring.value = ready && key !== null && path !== null
+    if (!ready || key === null || path === null) return
     const current = () => !disposed && request === generation && adapter.key.value === key && adapter.path.value === path
     try {
-      await previousWrites
+      await pendingWrites
       if (!current()) return
       let state: WorktreeViewState | null
-      if (isRemoteRepository(path)) {
-        const remembered = remoteMemory.get(path)
-        state = remembered !== undefined ? clone(remembered) : null
-      } else {
-        const retained = failedWrites.value.get(path)
-        if (retained !== undefined) state = clone(retained.state)
-        else {
-          const result = await commands.getWorktreeViewState(path)
-          if (!current()) return
-          if (result.status === 'error') { restoreError.value = `${copy.restoreFailed} ${result.error.message}`; return }
-          if (result.data.recovery !== null) restoreError.value = result.data.recovery.message
-          state = result.data.state
-        }
+      if (isRemoteRepository(path)) state = remoteMemory.get(path) ?? null
+      else {
+        const result = await commands.getWorktreeViewState(path)
+        if (!current()) return
+        if (result.status === 'error') { restoreError.value = `${copy.restoreFailed} ${result.error.message}`; return }
+        if (result.data.recovery !== null) restoreError.value = result.data.recovery.message
+        state = result.data.state
       }
-      const retainedRead = pendingRead?.key === key && pendingRead.path === path ? pendingRead : null
-      let interimEdited = false
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)
         if (normalized === null || normalized.worktreePath !== path) { restoreError.value = copy.invalid; return }
-        const merged = mergePendingViewRead(normalized, retainedRead)
-        interimEdited = merged.edited
+        const queuedChanges = queued.value.get(path)?.patch.changes ?? {}
+        const restored = applyChanges(normalized, mergeChanges(queuedChanges, editsSinceRead)) as NormalizedWorktreeViewState
+        const appliedEdits = editsSinceRead
         restoringRequest = request
-        captureRestoringEdits = false
+        interactionArmed = false
         try {
-          seedGraphPin(path, merged.state.pinnedRef ?? null)
-          seedGraphFilter(path, merged.state.graphSeedFilter ?? null)
-          const restoredNotice = await adapter.restore(merged.state, current)
+          seedGraphPin(path, restored.pinnedRef ?? null)
+          seedGraphFilter(path, restored.graphSeedFilter ?? null)
+          const restoredNotice = await adapter.restore(restored, current)
           if (current()) notice.value = restoredNotice
+          if (current() && editsSinceRead !== appliedEdits) {
+            await adapter.restore(applyChanges(snapshot.value, editsSinceRead) as NormalizedWorktreeViewState, current)
+          }
         } finally { if (restoringRequest === request) restoringRequest = null }
       } else {
         seedGraphPin(path, null)
@@ -305,39 +242,24 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
       }
       if (!current()) return
       loaded = true
-      latest = clone(snapshot.value)
-      const finalRead = pendingRead?.key === key && pendingRead.path === path ? pendingRead : null
-      if (interimEdited || finalRead?.latest !== undefined) {
-        dirty = true
-        clearTimer()
-        timer = setTimeout(() => { void flush() }, VIEW_STATE_SAVE_DELAY_MS)
-      }
-      pendingRead = null
+      previous = clone(snapshot.value)
+      editsSinceRead = {}
     } catch (reason: unknown) {
       if (current()) restoreError.value = `${copy.restoreFailed} ${failureDetail(reason)}`
     } finally { if (current()) restoring.value = false }
   }
   function interact(event?: Event): void {
     if (event?.target instanceof Element && event.target.closest(VIEW_STATE_SELECTORS.retry) !== null) return
-    if (loaded) return
-    if (restoringRequest === generation) captureRestoringEdits = true
-    if (pendingRead === null || pendingRead.key !== adapter.key.value || pendingRead.path !== adapter.path.value) {
-      pendingRead = { key: adapter.key.value, path: adapter.path.value, initial: clone(snapshot.value),
-        fields: new Set(), layoutFields: new Set(), sectionKeys: new Set(), revision: 0 }
-    }
+    if (!loaded && !interactionArmed) previous = clone(snapshot.value)
+    interactionArmed = true
   }
   function clearNotice(): void { notice.value = null }
   activeFlushers.add(flush)
   watch(snapshot, capture, { deep: true, flush: 'sync' })
   watch([adapter.key, adapter.path, adapter.ready], () => { void activate() }, { immediate: true, flush: 'post' })
   async function retry(): Promise<void> {
-    if (failedWrites.value.size > 0) {
-      for (const { state: saved } of [...failedWrites.value.values()]) {
-        if (loaded && saved.worktreePath === activePath && latest !== null) { dirty = false; await enqueue(clone(latest)) }
-        else await enqueue(saved)
-      }
-    } else if (loaded) { capture(); await flush() }
-    else { activeKey = null; await activate() }
+    await drain([...queued.value.keys()])
+    if (restoreError.value !== null) { activeKey = null; await activate() }
   }
   onScopeDispose(() => { void flush(); activeFlushers.delete(flush); disposed = true; generation += 1; clearTimer() })
   return { restoring, error, notice, capture, flush, interact, retry, clearNotice }

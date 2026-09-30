@@ -162,7 +162,7 @@ async launchRemoteWorker(repoPath: string, profileId: string, taskId: string, in
 async getWorktreeState(repoPath: string, worktreePath: string) : Promise<Result<WorktreeState, IpcError>> {
 async getWorktreeStates(repoPath: string, paths: string[]) : Promise<Result<WorktreeStateRead[], IpcError>> {
 async getWorktreeViewState(repoPath: string) : Promise<Result<WorktreeViewRead, IpcError>> {
-async saveWorktreeViewState(view: WorktreeViewState) : Promise<Result<null, IpcError>> {
+async patchWorktreeViewState(patch: WorktreeViewPatch) : Promise<Result<null, IpcError>> {
 async getAppSettings() : Promise<Result<AppSettings, IpcError>> {
 async saveAppSettings(settings: AppSettings) : Promise<Result<null, IpcError>> {
 async getWorkspaceSession() : Promise<Result<WorkspaceSession | null, IpcError>> {

@@ -43,7 +43,7 @@ const commands = vi.hoisted(() => ({
   listBranchIntegrationSessions: vi.fn(),
   openRepository: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
-  getWorktreeViewState: vi.fn(), saveWorktreeViewState: vi.fn(),
+  getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 }, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
@@ -60,7 +60,7 @@ beforeEach(() => {
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
   commands.getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
-  commands.saveWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
+  commands.patchWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
   commands.listSubmodules.mockResolvedValue({ status: 'ok', data: submoduleListing() })
   commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: submoduleInspection() })
   commands.cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
@@ -962,8 +962,8 @@ describe('repository view tab round trips', () => {
     expect(workspace.explorerExpansionFor(first)).toEqual({ 'section:tags': false, 'section:stashes': false })
     wrapper.unmount()
     await flushPromises()
-    expect(commands.saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
-      explorerSections: { 'section:tags': false, 'section:stashes': false },
+    expect(commands.patchWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
+      changes: expect.objectContaining({ explorerSections: { 'section:stashes': false } }),
     }))
   })
 
@@ -1041,8 +1041,8 @@ describe('repository view tab round trips', () => {
     workspace.setExplorerExpansion(owner!, 'section:stashes', true)
     wrapper.unmount()
     await flushPromises()
-    expect(commands.saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
-      explorerSections: { ...saved.explorerSections, 'section:stashes': true },
+    expect(commands.patchWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
+      changes: expect.objectContaining({ explorerSections: { 'section:stashes': true } }),
     }))
   })
 

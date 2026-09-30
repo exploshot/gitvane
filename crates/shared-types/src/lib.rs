@@ -949,6 +949,13 @@ pub struct WorktreeViewState {
     pub layout: RepositoryPaneLayout,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeViewPatch {
+    pub worktree_path: String,
+    pub changes: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteEntry {

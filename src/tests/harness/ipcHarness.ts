@@ -231,7 +231,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getWorktreeState: notFixtured('getWorktreeState'),
   getWorktreeStates: notFixtured('getWorktreeStates'),
   getWorktreeViewState: notFixtured('getWorktreeViewState'),
-  saveWorktreeViewState: notFixtured('saveWorktreeViewState'),
+  patchWorktreeViewState: notFixtured('patchWorktreeViewState'),
   getAppSettings: notFixtured('getAppSettings'),
   saveAppSettings: notFixtured('saveAppSettings'),
   getWorkspaceSession: notFixtured('getWorkspaceSession'),

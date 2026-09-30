@@ -24,7 +24,7 @@ import { useProviderAccountsBootstrap } from '@/composables/useProviderAccountsB
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
-import { flushWorktreeViewsBeforeClose } from '@/composables/useWorktreeViewPersistence'
+import { flushWorktreeViewPatchesOnClose } from '@/composables/useWorktreeViewPersistence'
 import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -47,7 +47,6 @@ const views = {
   settings: GcSettingsView,
 }
 let stopCloseRequest: (() => void) | null = null
-let closing = false
 let mounted = false
 
 function onKeydown(event: KeyboardEvent): void {
@@ -85,14 +84,7 @@ onMounted(async () => {
 
 onMounted(async () => {
   if (!isTauri()) return
-  const stop = await getCurrentWindow().onCloseRequested(async event => {
-    event.preventDefault()
-    if (closing) return
-    closing = true
-    try {
-      if (await flushWorktreeViewsBeforeClose()) await getCurrentWindow().destroy()
-    } finally { closing = false }
-  })
+  const stop = await getCurrentWindow().onCloseRequested(() => { void flushWorktreeViewPatchesOnClose() })
   if (mounted) stopCloseRequest = stop
   else stop()
 })

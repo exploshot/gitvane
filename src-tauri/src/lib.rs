@@ -274,7 +274,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             ipc::get_worktree_state,
             ipc::get_worktree_states,
             ipc::get_worktree_view_state,
-            ipc::save_worktree_view_state,
+            ipc::patch_worktree_view_state,
             ipc::get_app_settings,
             ipc::save_app_settings,
             ipc::get_workspace_session,

@@ -280,6 +280,7 @@ describe('review analysis store', () => {
     await store.analyze(review, headOid)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.error).toContain('changed')
+    expect(useToastStore().items).toMatchObject([{ message: REVIEW_ANALYSIS_COPY.stale }])
   })
 
   it('invalidates a deferred local diff when analysis scope changes', async () => {
@@ -339,6 +340,12 @@ describe('review analysis store', () => {
     expect(mockCommands.getReviewFileDiff).not.toHaveBeenCalled()
     expect(store.diffLoading).toBe(false)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorScopeMismatch)
+    expect(useToastStore().items).toMatchObject([{
+      kind: 'error',
+      message: REVIEW_ANALYSIS_COPY.anchorScopeMismatch,
+      details: REVIEW_ANALYSIS_COPY.anchorScopeMismatch,
+    }])
+    expect(useToastStore().sequence).toBe(1)
   })
 
   it('states a missing provider diff instead of staying blank', async () => {
@@ -350,6 +357,12 @@ describe('review analysis store', () => {
     expect(store.selectedDiff).toBeNull()
     expect(store.diffLoading).toBe(false)
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
+    expect(useToastStore().items).toMatchObject([{
+      kind: 'error',
+      message: REVIEW_ANALYSIS_COPY.anchorDiffMissing,
+      details: REVIEW_ANALYSIS_COPY.anchorDiffMissing,
+    }])
+    expect(useToastStore().sequence).toBe(1)
   })
 
   it('states a returned diff that does not match the analyzed revision', async () => {
@@ -360,6 +373,42 @@ describe('review analysis store', () => {
     await store.selectAnchor(anchor(), 'runtime')
     expect(store.selectedDiff).toBeNull()
     expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
+    expect(useToastStore().items).toMatchObject([{
+      kind: 'error',
+      message: REVIEW_ANALYSIS_COPY.anchorTargetMismatch,
+      details: REVIEW_ANALYSIS_COPY.anchorTargetMismatch,
+    }])
+    expect(useToastStore().sequence).toBe(1)
+  })
+
+  it('toasts a missing diff once when prefetch and selection share the request', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+    let finishDiff!: (value: unknown) => void
+    mockCommands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finishDiff = resolve }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const prefetch = store.requestVisibleFileDiffs(['a'])
+    await flushPromises()
+    const selected = store.selectAnchor(anchor({ filePath: 'src/a.ts' }), 'a')
+    finishDiff(ok(null))
+    await Promise.all([prefetch, selected])
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
+    expect(useToastStore().items).toMatchObject([{ message: REVIEW_ANALYSIS_COPY.anchorDiffMissing }])
+    expect(useToastStore().sequence).toBe(1)
+  })
+
+  it('toasts each wrong revision response when the file diff is retried', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: '9'.repeat(40) })))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.selectAnchor(anchor(), 'runtime')
+    await store.selectAnchor(anchor(), 'runtime')
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(2)
+    expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
+    expect(useToastStore().items).toMatchObject([{ message: REVIEW_ANALYSIS_COPY.anchorTargetMismatch, id: 2 }])
+    expect(useToastStore().sequence).toBe(2)
   })
 
   it('clears the anchor failure once a matching diff arrives', async () => {
@@ -372,6 +421,21 @@ describe('review analysis store', () => {
     await store.selectAnchor(anchor(), 'runtime')
     expect(store.diffError).toBeNull()
     expect(store.selectedDiff?.context?.id).toBe('context-1')
+    expect(useToastStore().items).toEqual([])
+  })
+
+  it('clears an earlier anchor failure when a cached diff matches the scope', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.ensureFileDiff('runtime')
+    await store.selectAnchor(anchor({ baseOid: '9'.repeat(40) }), 'runtime')
+    expect(useToastStore().items).toHaveLength(1)
+    await store.selectAnchor(anchor(), 'runtime')
+    expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
+    expect(store.diffError).toBeNull()
+    expect(useToastStore().items).toEqual([])
   })
 
   it('accepts a diff with no context when the provider gave a reason', async () => {
@@ -407,6 +471,12 @@ describe('review analysis store', () => {
     await store.load(review, headOid)
     expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.stale)
     expect(store.active.recovery).toBe('syncAndRetry')
+    expect(useToastStore().items).toMatchObject([{
+      kind: 'error',
+      message: REVIEW_ANALYSIS_COPY.stale,
+      details: REVIEW_ANALYSIS_COPY.stale,
+    }])
+    expect(useToastStore().sequence).toBe(1)
   })
 })
 

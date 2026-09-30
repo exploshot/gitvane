@@ -74,6 +74,14 @@ export interface ReviewAnalysisFailure {
   recovery: ReviewAnalysisRecovery | null
 }
 
+type ReviewAnalysisLocalFailureKind = 'stale' | 'anchorScopeMismatch' | 'anchorDiffMissing' | 'anchorTargetMismatch'
+
+class ReviewAnalysisLocalError extends Error {
+  constructor(readonly kind: ReviewAnalysisLocalFailureKind) {
+    super(REVIEW_ANALYSIS_COPY[kind])
+  }
+}
+
 export interface ReviewFileDiffState {
   diff: DiffFile | null
   loading: boolean
@@ -141,6 +149,9 @@ function repositoryRefusal(reason: unknown): IpcReviewRepositoryRefusal | null {
 }
 
 export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
+  if (reason instanceof ReviewAnalysisLocalError) {
+    return { message: reason.message, recovery: reason.kind === 'stale' ? 'syncAndRetry' : null }
+  }
   if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
     return { message: REVIEW_REPOSITORY_UNAVAILABLE, recovery: 'linkLocalRepository' }
   }
@@ -192,6 +203,12 @@ function clearToasts(review: WorkspaceReview): void {
 function failureToast(review: WorkspaceReview, reason: unknown, source: string): void {
   const failure = reviewAnalysisMessage(reason)
   messageToast(review, failure.message, errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed), source)
+}
+
+function localFailureToast(review: WorkspaceReview | null, kind: ReviewAnalysisLocalFailureKind, source: string): ReviewAnalysisFailure {
+  const reason = new ReviewAnalysisLocalError(kind)
+  if (review !== null) failureToast(review, reason, source)
+  return reviewAnalysisMessage(reason)
 }
 
 function messageToast(review: WorkspaceReview, message: string, details: string, source: string): void {
@@ -400,7 +417,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const pending = requests.get(key)
       if (pending !== undefined) return pending.promise
       const cached = record.fileDiffs[fileId]
-      if (cached !== undefined && (cached.diff !== null || !retry && cached.error !== null)) return cached
+      if (cached !== undefined && (cached.diff !== null || !retry && cached.error !== null)) {
+        if (cached.diff !== null && record.review !== null) clearToast(record.review, toastSource)
+        return cached
+      }
       record.fileDiffs[fileId] = { diff: null, loading: true, error: null }
       const state = record.fileDiffs[fileId]
       const generation = this.fileDiffGeneration
@@ -411,10 +431,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           const sequence = ++this.fileDiffSequence
           const diff = await getReviewFileDiff(scope, fileId, { queryKey: this.diffQueryKey, sequence })
           if (!current()) return state
-          if (diff === null) state.error = REVIEW_ANALYSIS_COPY.anchorDiffMissing
+          if (diff === null) state.error = localFailureToast(record.review, 'anchorDiffMissing', toastSource).message
           else if (diff.context !== null && (diff.context.target.kind !== 'treeToTree'
             || diff.context.target.oldSha !== scope.baseOid || diff.context.target.newSha !== scope.headOid)) {
-            state.error = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
+            state.error = localFailureToast(record.review, 'anchorTargetMismatch', toastSource).message
           } else {
             state.diff = diff
             if (record.review !== null) clearToast(record.review, toastSource)
@@ -673,9 +693,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (headOid !== null && manifest.scope.headOid !== headOid) {
           this.transient.loading = false
           this.transient.phase = null
-          this.transient.error = REVIEW_ANALYSIS_COPY.stale
-          this.transient.recovery = 'syncAndRetry'
-          messageToast(review, REVIEW_ANALYSIS_COPY.stale, REVIEW_ANALYSIS_COPY.stale, REVIEW_ANALYSIS_TOAST_SOURCE.manifest)
+          const failure = localFailureToast(review, 'stale', REVIEW_ANALYSIS_TOAST_SOURCE.manifest)
+          this.transient.error = failure.message
+          this.transient.recovery = failure.recovery
           return
         }
         const record = this.activate(manifest.scope)
@@ -724,9 +744,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (manifest.scope.headOid !== headOid) {
           pending.analyzing = false
           pending.phase = null
-          pending.error = REVIEW_ANALYSIS_COPY.stale
-          pending.recovery = 'syncAndRetry'
-          messageToast(review, REVIEW_ANALYSIS_COPY.stale, REVIEW_ANALYSIS_COPY.stale, REVIEW_ANALYSIS_TOAST_SOURCE.analysis)
+          const failure = localFailureToast(review, 'stale', REVIEW_ANALYSIS_TOAST_SOURCE.analysis)
+          pending.error = failure.message
+          pending.recovery = failure.recovery
           return
         }
         const record = this.activate(manifest.scope)
@@ -820,7 +840,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.diffError = null
       if (anchor.baseOid !== scope.baseOid || anchor.headOid !== scope.headOid) {
         this.diffLoading = false
-        this.diffError = REVIEW_ANALYSIS_COPY.anchorScopeMismatch
+        this.diffError = localFailureToast(record.review, 'anchorScopeMismatch', `${REVIEW_ANALYSIS_TOAST_SOURCE.diff}:${fileId}`).message
         return
       }
       const state = await this.ensureFileDiff(fileId, true)

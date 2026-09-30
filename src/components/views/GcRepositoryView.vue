@@ -809,8 +809,6 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
         inspectionSelectedPath.value = null
         notices.add(VIEW_STATE_COPY.fileUnavailable(state.inspection.selectedPath))
       }
-    } else {
-      notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
     }
   } else if (state.selectedSha !== null && state.surface === 'history') {
     const knownCommit = repository.commitGraph.some(commit => commit.sha === state.selectedSha)

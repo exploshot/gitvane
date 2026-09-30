@@ -1588,21 +1588,6 @@ impl SqlStore {
         .await
     }
 
-    pub async fn reorder_saved_pr_inbox_filters(
-        &self,
-        ordered_ids: Vec<RecordId>,
-        updated_at: i64,
-    ) -> Result<()> {
-        self.call(move |connection| {
-            pull_request_inbox_filters::reorder_saved_pr_inbox_filters(
-                connection,
-                &ordered_ids,
-                updated_at,
-            )
-        })
-        .await
-    }
-
     pub async fn get_pr_inbox_last_used_filter(
         &self,
     ) -> Result<Option<PrInboxLastUsedFilterRecord>> {

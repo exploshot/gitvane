@@ -28,7 +28,5 @@ export function workingListScope(repoPath: string, target: DiffTarget): WorkingL
 }
 
 export function sameDiffTarget(left: DiffTarget, right: DiffTarget): boolean {
-  if (left.kind === 'treeToTree') return right.kind === left.kind && left.oldSha === right.oldSha && left.newSha === right.newSha
-  if (left.kind === 'emptyTreeToTree') return right.kind === left.kind && left.newSha === right.newSha
-  return left.kind === right.kind
+  return diffTargetKey(left) === diffTargetKey(right)
 }

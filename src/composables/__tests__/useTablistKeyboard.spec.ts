@@ -31,7 +31,6 @@ afterEach(() => { document.body.replaceChildren() })
 describe('tablist keyboard', () => {
   it('activates the tab it moves to in automatic mode', () => {
     const { tabs, clicks } = tablist(onTablistKeydown)
-    expect(tabs).toHaveLength(TAB_COUNT)
     tabs[0]!.focus()
     expect(press(tabs[0]!, 'ArrowRight').defaultPrevented).toBe(true)
     expect(document.activeElement).toBe(tabs[1])
@@ -42,10 +41,10 @@ describe('tablist keyboard', () => {
 
   it('only moves focus in manual mode and activates on Enter', () => {
     const { tabs, clicks } = tablist(onManualTablistKeydown)
-    expect(tabs).toHaveLength(TAB_COUNT)
     tabs[0]!.focus()
     press(tabs[0]!, 'ArrowLeft')
     expect(document.activeElement).toBe(tabs[TAB_COUNT - 1])
+    expect(clicks).toEqual([])
     press(tabs[TAB_COUNT - 1]!, 'Home')
     expect(document.activeElement).toBe(tabs[0])
     expect(clicks).toEqual([])
@@ -54,9 +53,11 @@ describe('tablist keyboard', () => {
   })
 
   it('skips disabled tabs and ignores other keys in both modes', () => {
-    const handlers = [onTablistKeydown, onManualTablistKeydown]
-    expect(handlers).toHaveLength(2)
-    for (const handler of handlers) {
+    const modes = [
+      [onTablistKeydown, [2]],
+      [onManualTablistKeydown, []],
+    ] as const
+    for (const [handler, expectedClicks] of modes) {
       const { tabs, clicks } = tablist(handler)
       tabs[1]!.disabled = true
       tabs[0]!.focus()
@@ -64,7 +65,7 @@ describe('tablist keyboard', () => {
       expect(document.activeElement).toBe(tabs[2])
       const ignored = press(tabs[2]!, 'a')
       expect(ignored.defaultPrevented).toBe(false)
-      expect(clicks.every(index => index !== 1)).toBe(true)
+      expect(clicks).toEqual(expectedClicks)
       document.body.replaceChildren()
     }
   })

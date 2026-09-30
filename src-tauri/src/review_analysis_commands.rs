@@ -1935,12 +1935,13 @@ fn inbox_rows(
         let connection_id = connections
             .get(&row.provider_account_id)
             .ok_or_else(|| invalid("Cached inbox row belongs to an inactive provider account"))?;
-        let change_size_too_large = row.provider_kind == store::StoredProviderKind::GitLab
-            && row.pull_request.facts.change_size_status
-                == Some(shared_types::pull_request_change_size::ChangeSizeStatus::TooLarge)
-            && row.pull_request.facts.change_size_head_oid.as_ref()
-                == Some(&row.pull_request.head_oid)
-            && row.pull_request.facts.change_size_base_oid == row.pull_request.base_oid;
+        let change_size_too_large =
+            crate::pull_request_inbox_commands::is_gitlab_change_size_too_large(
+                row.provider_kind,
+                &row.pull_request.facts,
+                &row.pull_request.head_oid,
+                row.pull_request.base_oid.as_ref(),
+            );
         let rendered = PrInboxRow {
             ci_status: row.pull_request.facts.ci_status.clone(),
             additions: row.pull_request.facts.additions,

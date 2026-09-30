@@ -1452,6 +1452,34 @@ fn every_capture_target_clause_is_rejected_with_its_own_reason() {
 
 #[test]
 fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
+    let head_oid = CommitOid::parse(HEAD_OID).unwrap();
+    let mut facts = store::PullRequestFacts {
+        change_size_status: Some(
+            shared_types::pull_request_change_size::ChangeSizeStatus::TooLarge,
+        ),
+        change_size_head_oid: Some(head_oid.clone()),
+        ..store::PullRequestFacts::default()
+    };
+    assert!(crate::pull_request_inbox_commands::is_gitlab_change_size_too_large(
+        StoredProviderKind::GitLab,
+        &facts,
+        &head_oid,
+        None,
+    ));
+    assert!(!crate::pull_request_inbox_commands::is_gitlab_change_size_too_large(
+        StoredProviderKind::GitHub,
+        &facts,
+        &head_oid,
+        None,
+    ));
+    facts.change_size_head_oid = None;
+    assert!(!crate::pull_request_inbox_commands::is_gitlab_change_size_too_large(
+        StoredProviderKind::GitLab,
+        &facts,
+        &head_oid,
+        None,
+    ));
+
     let target = target();
     let account_id = target.account.id.clone();
     let mut connections = BTreeMap::new();

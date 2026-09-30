@@ -225,6 +225,17 @@ fn capped_gitlab_change_size_is_settled_for_the_recorded_head() {
     assert_eq!(stored.facts.deletions, None);
     assert_eq!(stored.facts.change_size_head_oid, Some(head));
 
+    for state in [PullRequestState::Closed, PullRequestState::Merged] {
+        record.state = state;
+        record.facts.change_size_status = None;
+        store::upsert_pull_request(&mut connection, &record).expect("closed change size missing");
+        let closed = store::list_pull_request_cache_targets(&mut connection, None)
+            .expect("closed cache targets");
+        assert_eq!(closed.targets.len(), targets.targets.len());
+        assert!(!closed.targets[0].needs_fact_refresh);
+    }
+
+    record.state = PullRequestState::Open;
     record.head_oid = next_head;
     record.facts.change_size_head_oid = None;
     record.facts.change_size_base_oid = None;

@@ -44,6 +44,7 @@ describe('tablist keyboard', () => {
     tabs[0]!.focus()
     press(tabs[0]!, 'ArrowLeft')
     expect(document.activeElement).toBe(tabs[TAB_COUNT - 1])
+    expect(clicks).toEqual([])
     press(tabs[TAB_COUNT - 1]!, 'Home')
     expect(document.activeElement).toBe(tabs[0])
     expect(clicks).toEqual([])

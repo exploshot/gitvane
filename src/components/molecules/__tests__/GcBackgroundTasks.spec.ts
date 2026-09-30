@@ -10,6 +10,7 @@ import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 const TRIGGER = '[data-ui="background-tasks.trigger"]'
 const PANEL = '[data-ui="background-tasks.panel"]'
 const ANNOUNCEMENT = '[data-ui="background-tasks.announcement"]'
+const TIMER_BOUNDARY_MS = 1
 
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.useFakeTimers() })
@@ -223,7 +224,9 @@ describe('GcBackgroundTasks', () => {
     tasks.settle(refresh)
     await nextTick()
     expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
-    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_ANNOUNCE_MS)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_ANNOUNCE_MS - BACKGROUND_TASK_REVEAL_MS - TIMER_BOUNDARY_MS)
+    expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
+    await vi.advanceTimersByTimeAsync(TIMER_BOUNDARY_MS)
     expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('fetch', 'origin'))
   })
 

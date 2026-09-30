@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { sameDiffTarget } from '@/composables/useDiffTarget'
+import { diffTargetKey, sameDiffTarget } from '@/composables/useDiffTarget'
 
 describe('sameDiffTarget', () => {
   it('distinguishes tree-to-workdir targets by their tree SHA', () => {
@@ -10,5 +10,6 @@ describe('sameDiffTarget', () => {
 
     expect(sameDiffTarget(target, sameTarget)).toBe(true)
     expect(sameDiffTarget(target, differentTarget)).toBe(false)
+    expect(diffTargetKey(target)).not.toBe(diffTargetKey(differentTarget))
   })
 })

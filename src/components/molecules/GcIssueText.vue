@@ -4,9 +4,11 @@ import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { issueReferences } from '@/composables/issueReferences'
 import type { IssueReference } from '@/composables/issueReferences'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
-const props = defineProps<{ text: string }>()
+const props = defineProps<{ text: string; reference?: IssueReference }>()
 const hover = inject(ISSUE_HOVER_CONTEXT, null)
-const references = computed(() => hover === null ? [] : issueReferences(props.text, hover.bindings.value, hover.provider.value))
+const references = computed(() => hover === null ? [] : props.reference === undefined
+  ? issueReferences(props.text, hover.bindings.value, hover.provider.value)
+  : [{ ...props.reference, start: 0, end: props.text.length }])
 const parts = computed(() => {
   const result: { text: string; reference?: IssueReference }[] = []
   let offset = 0

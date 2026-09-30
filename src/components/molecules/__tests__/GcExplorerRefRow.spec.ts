@@ -177,13 +177,13 @@ function mountRow(branch: BranchRef) {
   return mount(GcExplorerRefRow, { props: { branch }, global: { stubs: { teleport: true } } })
 }
 
-it('shows one branch issue chip when two trackers resolve the same key', async () => {
+it.each(['feature/NGG-978', 'issue/NGG-978-fix'])('shows one branch issue chip for %s when two trackers resolve the same key', async name => {
   primeStore()
   const binding = { repositoryPath: REPO_PATH, connectionId: 'work', prefixes: ['NGG'] }
   const other = { ...binding, connectionId: 'personal' }
   useIssueTrackerStore().bindings = [binding, other]
   const enter = vi.fn()
-  const wrapper = mount(GcExplorerRefRow, { props: { branch: { ...localBranch, name: 'feature/NGG-978' } },
+  const wrapper = mount(GcExplorerRefRow, { props: { branch: { ...localBranch, name } },
     global: { stubs: { teleport: true }, provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
       bindings: ref([binding, other]), provider: ref(null), id: 'issue-card', active: () => false, enter, leave: vi.fn(),
       dismiss: vi.fn(), focusCard: vi.fn(),
@@ -193,6 +193,37 @@ it('shows one branch issue chip when two trackers resolve the same key', async (
   expect(wrapper.get('.issue-pill').text()).toBe('NGG-978')
   await wrapper.get('.issue-pill').trigger('focus')
   expect(enter).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'NGG-978', connectionIds: ['work', 'personal'] }), expect.any(HTMLElement))
+})
+
+it.each(['gitHub', 'gitLab'] as const)('shows a %s issue chip on a branch created by Start work', async kind => {
+  primeStore()
+  const connectionId = kind === 'gitHub' ? 'github' : 'gitlab'
+  const enter = vi.fn()
+  const wrapper = mount(GcExplorerRefRow, { props: { branch: { ...localBranch, name: 'issue/973-fix' } },
+    global: { stubs: { teleport: true }, provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
+      bindings: ref([]), provider: ref({ connectionId, fullPath: 'owner/repo' }), id: 'issue-card',
+      active: () => false, enter, leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn(),
+    } } },
+  })
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  expect(wrapper.get('.issue-pill').text()).toBe('973')
+  await wrapper.get('.issue-pill').trigger('focus')
+  expect(enter).toHaveBeenCalledWith(expect.objectContaining({
+    kind: 'provider', issueId: '#973', repository: null, connectionId,
+  }), expect.any(HTMLElement))
+})
+
+it('keeps an unresolvable Start work number as plain branch text', () => {
+  primeStore()
+  const wrapper = mount(GcExplorerRefRow, { props: { branch: { ...localBranch, name: 'issue/973-fix' } },
+    global: { stubs: { teleport: true }, provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
+      bindings: ref([]), provider: ref(null), id: 'issue-card',
+      active: () => false, enter: vi.fn(), leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn(),
+    } } },
+  })
+  expect(wrapper.get('[data-ui="explorer-select-ref"]').text()).toContain('issue/973-fix')
+  expect(wrapper.findAll('.issue-text')).toHaveLength(0)
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
 })
 
 it('does not show a branch issue chip on a tag', () => {
@@ -217,9 +248,27 @@ it('keeps a qualified branch issue in its repository without linking the current
       active: () => false, enter, leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn(),
     } } },
   })
-  expect(wrapper.find('.issue-text').text()).toBe('other/repo#973')
+  expect(wrapper.get('[data-ui="explorer-select-ref"]').text()).toContain('other/repo#973')
+  expect(wrapper.findAll('.issue-text')).toHaveLength(0)
   expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
   expect(enter).not.toHaveBeenCalled()
+})
+
+it('shows a qualified branch issue chip for the connected repository', async () => {
+  primeStore()
+  const enter = vi.fn()
+  const wrapper = mount(GcExplorerRefRow, { props: { branch: { ...localBranch, name: 'owner/repo#973' } },
+    global: { stubs: { teleport: true }, provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
+      bindings: ref([]), provider: ref({ connectionId: 'github', fullPath: 'owner/repo' }), id: 'issue-card',
+      active: () => false, enter, leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn(),
+    } } },
+  })
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  expect(wrapper.get('.issue-pill').text()).toBe('owner/repo#973')
+  await wrapper.get('.issue-pill').trigger('focus')
+  expect(enter).toHaveBeenCalledWith(expect.objectContaining({
+    kind: 'provider', issueId: '#973', repository: 'owner/repo', connectionId: 'github',
+  }), expect.any(HTMLElement))
 })
 
 async function openMenu(branch: BranchRef, remoteUrl = 'https://github.com/group/repo.git') {

@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, toRef } from 'vue'
+import { computed, inject, toRef } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
-import { useIssueTrackerStore } from '@/stores/issueTracker'
-import { parseIssueReferences } from '@/composables/issueReferences'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
+import { issueReferences } from '@/composables/issueReferences'
 import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
@@ -39,9 +39,9 @@ const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string
 const props = withDefaults(defineProps<{ branch: BranchRef; label?: string | null; worktrees?: ExplorerWorktree[]; divergence?: ExplorerDivergence | null; treeItem?: ExplorerTreeItemAttrs | null }>(), { label: null, worktrees: () => [], divergence: null, treeItem: null })
 
 const repository = useRepositoryStore()
-const tracker = useIssueTrackerStore()
-const linkedIssues = computed(() => props.branch.kind === 'localBranch' || props.branch.kind === 'remoteBranch'
-  ? parseIssueReferences(props.branch.name).filter(reference => reference.kind !== 'mergeRequest' && (reference.kind === 'provider' || tracker.bindings.some(binding => binding.prefixes.includes(reference.issueId.split('-')[0]))))
+const hover = inject(ISSUE_HOVER_CONTEXT, null)
+const linkedIssues = computed(() => hover !== null && (props.branch.kind === 'localBranch' || props.branch.kind === 'remoteBranch')
+  ? issueReferences(props.branch.name, hover.bindings.value, hover.provider.value)
   : [])
 const integration = useBranchIntegrationStore()
 const trackingDescription = computed(() => props.branch.kind !== 'localBranch'
@@ -256,7 +256,7 @@ async function chooseContextAction(action: string): Promise<void> {
         <GcAheadBehind v-if="shownDivergence !== null" :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" />
       </GcExplorerAction>
       </GcTooltip>
-      <GcIssueText v-for="reference in linkedIssues" :key="`${reference.start}:${reference.end}`" :text="branch.name.slice(reference.start, reference.end)" class="shrink-0" />
+      <GcIssueText v-for="reference in linkedIssues" :key="`${reference.start}:${reference.end}`" :text="branch.name.slice(reference.start, reference.end)" :reference="reference" class="shrink-0" />
       <div v-if="worktrees.length > 0" class="flex shrink-0 gap-gc-2">
         <GcExplorerWorktreeBadge
           v-for="tree in worktrees"

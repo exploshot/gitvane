@@ -183,6 +183,41 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('keeps file shortcut characters editable in the inline comment composer', async () => {
+    for (const key of ['[', ']']) {
+      const tabId = `shortcut-${key}`
+      seedDraftRecord(tabId)
+      const selectedPath = key === '[' ? 'src/b.ts' : 'src/a.ts'
+      const wrapper = mount(GcPrDiffViewer, {
+        props: { files, selectedPath, reviewTabId: tabId, baseOid: anchorBaseOid, headOid: anchorHeadOid },
+      })
+      await wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`).trigger('click')
+      const textarea = wrapper.get('textarea')
+      await textarea.trigger('keydown', { key })
+      await textarea.setValue(key)
+      expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(key)
+      expect(wrapper.find('[data-ui="pr-comment-composer"]').exists()).toBe(true)
+      expect(wrapper.emitted('selectedPath')).toBeUndefined()
+      wrapper.unmount()
+    }
+  })
+
+  it('handles hunk shortcuts from both toolbar buttons', async () => {
+    const wrapper = mount(GcPrDiffViewer, {
+      attachTo: document.body,
+      props: { files, selectedPath: 'src/b.ts' },
+    })
+    const previous = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.previousHunk}"]`)
+    const next = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.nextHunk}"]`)
+    const summaries = wrapper.findAll('.diff-hunk-summary')
+
+    await next.trigger('keydown', { key: ']', altKey: true })
+    expect(document.activeElement).toBe(summaries[1]?.element)
+    await previous.trigger('keydown', { key: '[', altKey: true })
+    expect(document.activeElement).toBe(summaries[0]?.element)
+    wrapper.unmount()
+  })
+
   it('expands a collapsed directory on ArrowRight and descends to its first child on a second press', async () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: nestedPaths[0] } })
     const listbox = wrapper.get('[role="tree"]')

@@ -218,9 +218,18 @@ function stepFile(delta: number): void {
   selectFileRow(rows[(Math.max(current, 0) + delta + rows.length) % rows.length])
 }
 defineExpose({ stepFile })
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  if (target.closest('input, textarea, select') !== null) return true
+  const editable = target.closest('[contenteditable]')
+  return editable !== null && editable.getAttribute('contenteditable') !== 'false'
+}
 function onViewerKeydown(event: KeyboardEvent): void {
+  if (isEditableTarget(event.target)) return
   if (matchesKeyboardShortcut(event, REVIEW_PREVIOUS_FILE_SHORTCUT)) { event.preventDefault(); stepFile(-1) }
   else if (matchesKeyboardShortcut(event, REVIEW_NEXT_FILE_SHORTCUT)) { event.preventDefault(); stepFile(1) }
+  else if (matchesKeyboardShortcut(event, DIFF_PREVIOUS_HUNK_SHORTCUT)) { event.preventDefault(); goToHunk(-1) }
+  else if (matchesKeyboardShortcut(event, DIFF_NEXT_HUNK_SHORTCUT)) { event.preventDefault(); goToHunk(1) }
 }
 function focusDirectoryRow(row: ReviewFileTreeRow): void {
   activeRowId.value = row.id
@@ -323,11 +332,6 @@ function focusHunk(index: number): void {
 function goToHunk(delta: number): void {
   focusHunk(activeHunkIndex.value + delta)
 }
-function onDiffPaneKeydown(event: KeyboardEvent): void {
-  if (matchesKeyboardShortcut(event, DIFF_PREVIOUS_HUNK_SHORTCUT)) { event.preventDefault(); goToHunk(-1) }
-  else if (matchesKeyboardShortcut(event, DIFF_NEXT_HUNK_SHORTCUT)) { event.preventDefault(); goToHunk(1) }
-}
-
 function downloadPatch(): void {
   const file = selectedFile.value
   if (file === null || file.patch === null) return
@@ -516,7 +520,6 @@ function downloadPatch(): void {
         data-ui="pr-diff-pane"
         class="diff-pane"
         :style="{ '--diff-file-header-height': `${REVIEW_DIFF_STICKY_PX.fileHeader}px`, '--diff-hunk-summary-height': `${REVIEW_DIFF_STICKY_PX.hunkSummary}px` }"
-        @keydown="onDiffPaneKeydown"
       >
         <template v-if="selectedFile">
           <header class="diff-file-header flex items-center gap-gc-8 border-b border-bd px-gc-12 text-gc-12">

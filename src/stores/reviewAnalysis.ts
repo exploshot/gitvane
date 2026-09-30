@@ -25,6 +25,7 @@ import {
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
   REVIEW_PAGE_WINDOW_RADIUS,
+  REVIEW_PRECOMPUTE_POLL_MS,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import type {
@@ -88,6 +89,7 @@ export interface ReviewAnalysisRecord {
   loading: boolean
   analyzing: boolean
   phase: ReviewRepositoryPhase | null
+  progress: ReviewRepositoryProgress | null
   repositoryRefusal: IpcReviewRepositoryRefusal | null
   error: string | null
   recovery: ReviewAnalysisRecovery | null
@@ -211,6 +213,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     loading: false,
     analyzing: false,
     phase: null,
+    progress: null,
     repositoryRefusal: null,
     error: null,
     recovery: null,
@@ -291,6 +294,32 @@ async function fetchManifest(review: WorkspaceReview, onProgress: (progress: Rev
   const value = unwrapIpc(await commands.getReviewAnalysisManifest(review, progress), ReviewAnalysisApiError)
   if (value !== null && !validManifest(value)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
   return value
+}
+
+async function fetchReadyManifest(
+  review: WorkspaceReview,
+  headOid: string | null,
+  onProgress: (progress: ReviewRepositoryProgress) => void,
+  current: () => boolean,
+): Promise<ReviewAnalysisManifest | null> {
+  try {
+    return await fetchManifest(review, onProgress)
+  } catch (initialReason: unknown) {
+    if (!(initialReason instanceof ReviewAnalysisApiError) || initialReason.ipcError.code !== 'not_found' || headOid === null) throw initialReason
+    while (current()) {
+      const progress = unwrapIpc(await commands.getReviewPrecomputeProgress(review, headOid), ReviewAnalysisApiError)
+      if (progress === null) return fetchManifest(review, onProgress)
+      onProgress(progress)
+      await new Promise<void>(resolve => setTimeout(resolve, REVIEW_PRECOMPUTE_POLL_MS))
+      if (!current()) return null
+      try {
+        return await fetchManifest(review, onProgress)
+      } catch (reason: unknown) {
+        if (!(reason instanceof ReviewAnalysisApiError) || reason.ipcError.code !== 'not_found') throw reason
+      }
+    }
+    return null
+  }
 }
 
 function needsFileDiff(state: ReviewFileDiffState | undefined): boolean {
@@ -481,6 +510,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (!this.isCurrent(key, generation) || !this.active.loading && !this.active.analyzing) return
       if (progress.phase === 'complete') return
       this.active.phase = progress.phase
+      this.active.progress = progress
     },
     activate(scope: ReviewAnalysisScope): ReviewAnalysisRecord {
       const key = reviewAnalysisScopeKey(scope)
@@ -599,7 +629,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.activeScopeKey = null
       this.transient = { ...emptyRecord(), loading: true, phase: 'resolving' }
       try {
-        const manifest = await fetchManifest(review, (progress) => this.updateProgress(key, generation, progress))
+        const manifest = await fetchReadyManifest(
+          review,
+          headOid,
+          (progress) => this.updateProgress(key, generation, progress),
+          () => this.isCurrent(key, generation),
+        )
         if (!this.isCurrent(key, generation)) return
         if (manifest === null) {
           this.transient.loading = false
@@ -615,6 +650,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
         const record = this.activate(manifest.scope)
         record.phase = null
+        record.progress = null
         record.repositoryRefusal = null
         record.manifest = markRaw(manifest)
         record.review = review
@@ -662,6 +698,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
         const record = this.activate(manifest.scope)
         record.phase = null
+        record.progress = null
         record.repositoryRefusal = null
         record.manifest = markRaw(manifest)
         record.review = review

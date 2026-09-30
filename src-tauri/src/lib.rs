@@ -62,6 +62,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             provider_commands::load_provider_review_page,
             provider_commands::submit_provider_review,
             pull_request_commands::sync_pull_requests,
+            pull_request_commands::get_review_precompute_progress,
             pull_request_commands::list_cached_pull_requests,
             pull_request_inbox_commands::sweep_pull_request_inbox,
             pull_request_inbox_commands::poll_pull_request_inbox,

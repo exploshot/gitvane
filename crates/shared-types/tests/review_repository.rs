@@ -32,7 +32,14 @@ fn preparation_phases_round_trip_without_ready_failure() {
     assert_eq!(phases.variants.len(), cases.len());
     let mut observed = BTreeSet::new();
     for (phase, wire) in cases {
-        let progress = ReviewRepositoryProgress { phase };
+        let progress = ReviewRepositoryProgress {
+            phase,
+            files_done: None,
+            files_total: None,
+            stacks_done: None,
+            stacks_total: None,
+            stacks_persisted: None,
+        };
         let value = serde_json::to_value(progress).expect("serializable phase");
         assert_eq!(value, json!({ "phase": wire }));
         assert_eq!(
@@ -46,6 +53,23 @@ fn preparation_phases_round_trip_without_ready_failure() {
         serde_json::from_value::<ReviewRepositoryProgress>(json!({ "phase": wire }))
             .expect_err("failures and unknown phases cannot be progress");
     }
+    let measured = ReviewRepositoryProgress {
+        phase: ReviewRepositoryPhase::Analyzing,
+        files_done: Some(1200),
+        files_total: Some(3145),
+        stacks_done: Some(2),
+        stacks_total: Some(8),
+        stacks_persisted: Some(1),
+    };
+    let measured_wire = serde_json::to_value(measured).expect("measured progress serializes");
+    assert_eq!(measured_wire["filesDone"], 1200);
+    assert_eq!(measured_wire["filesTotal"], 3145);
+    assert_eq!(measured_wire["stacksPersisted"], 1);
+    assert_eq!(
+        serde_json::from_value::<ReviewRepositoryProgress>(measured_wire)
+            .expect("measured progress round trip"),
+        measured
+    );
     serde_json::from_value::<ReviewRepositoryProgress>(json!({
         "phase": "complete", "error": "offline"
     }))

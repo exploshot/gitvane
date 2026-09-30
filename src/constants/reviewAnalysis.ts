@@ -2,6 +2,7 @@ import type { IconName } from '@/constants/shell'
 import type {
   IpcReviewRepositoryRefusal,
   ReviewRepositoryPhase,
+  ReviewRepositoryProgress,
   ReviewChangeKind,
   ReviewDensity,
   ReviewFileLineCoverage,
@@ -32,6 +33,9 @@ export const REVIEW_ANALYSIS_COPY = {
   retry: 'Retry analysis',
   linkLocalRepository: 'Link a local repository',
   analyzing: 'Preparing review plan…',
+  progressFiles: (done: number, total: number) => `${done} / ${total} files`,
+  progressStacks: (done: number, total: number) => `${done} / ${total} stacks`,
+  progressPersisted: (done: number) => `${reviewCountLabel(done, 'stack', 'stacks')} saved`,
   loading: 'Loading review plan…',
   invalidPayload: 'Review data could not be read.',
   loadFailed: 'Review plan could not be loaded.',
@@ -224,6 +228,24 @@ export const REVIEW_ANALYSIS_ICONS = { noPlan: 'search', allFolded: 'file', diff
 
 export const REVIEW_SKELETON_LINES = { panel: 5, diff: 12 } as const
 export const REVIEW_PAGE_WINDOW_RADIUS = 1
+export const REVIEW_PRECOMPUTE_POLL_MS = 500
+export const REVIEW_PROGRESS_MAX = 1
+export const REVIEW_PROGRESS_STAGE_FRACTION: Record<ReviewRepositoryPhase, number> = {
+  resolving: 0,
+  preparingRepository: 0.25,
+  analyzing: 0.5,
+  complete: 1,
+}
+export const REVIEW_PROGRESS_ANALYSIS_SHARE = 0.5
+
+export function reviewProgressFraction(progress: ReviewRepositoryProgress | null, phase: ReviewRepositoryPhase | null): number {
+  if (phase === null) return 0
+  const stage = REVIEW_PROGRESS_STAGE_FRACTION[phase]
+  if (phase !== 'analyzing' || progress === null) return stage
+  const total = (progress.filesTotal ?? 0) + (progress.stacksTotal ?? 0) + (progress.stacksTotal ?? 0)
+  const done = (progress.filesDone ?? 0) + (progress.stacksDone ?? 0) + (progress.stacksPersisted ?? 0)
+  return total > 0 ? stage + REVIEW_PROGRESS_ANALYSIS_SHARE * Math.min(REVIEW_PROGRESS_MAX, done / total) : stage
+}
 export const REVIEW_STACK_ROW_HEIGHT_PX = 88
 export const REVIEW_STACK_WINDOW_OVERSCAN = 4
 export const REVIEW_STACK_WINDOW_THRESHOLD = 40

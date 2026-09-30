@@ -14,4 +14,14 @@ pub enum ReviewRepositoryPhase {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewRepositoryProgress {
     pub phase: ReviewRepositoryPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_done: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_total: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stacks_done: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stacks_total: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stacks_persisted: Option<u32>,
 }

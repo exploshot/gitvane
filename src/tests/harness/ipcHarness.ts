@@ -89,6 +89,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   loadProviderReviewPage: notFixtured('loadProviderReviewPage'),
   submitProviderReview: notFixtured('submitProviderReview'),
   syncPullRequests: notFixtured('syncPullRequests'),
+  getReviewPrecomputeProgress: notFixtured('getReviewPrecomputeProgress'),
   listCachedPullRequests: notFixtured('listCachedPullRequests'),
   saveReviewDraft: notFixtured('saveReviewDraft'),
   deleteDraftComment: notFixtured('deleteDraftComment'),

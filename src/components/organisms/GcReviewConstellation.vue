@@ -30,6 +30,8 @@ import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
   REVIEW_REPOSITORY_PHASE_COPY,
+  reviewProgressFraction,
+  REVIEW_PROGRESS_MAX,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_ICONS,
   REVIEW_CANVAS_NODE_COPY as nodeCopy,
@@ -63,6 +65,7 @@ import type {
   DiffFile,
   ProviderReviewComment,
   ReviewRepositoryPhase,
+  ReviewRepositoryProgress,
   ReviewAnalysis,
   ReviewAnalysisManifest,
   ReviewAnchor,
@@ -101,6 +104,7 @@ const props = withDefaults(defineProps<{
   selectedStackId?: string | null
   loading?: boolean
   phase?: ReviewRepositoryPhase | null
+  progress?: ReviewRepositoryProgress | null
   analyzing?: boolean
   error?: string | null
   canRecover?: boolean
@@ -119,6 +123,7 @@ const props = withDefaults(defineProps<{
   loading: false,
   analyzing: false,
   phase: null,
+  progress: null,
   error: null,
   canRecover: false,
   recovering: false,
@@ -205,6 +210,7 @@ const busy = computed(() => props.loading || props.analyzing)
 const busyLabel = computed(() => props.phase === null
   ? (props.analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading)
   : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
+const progressValue = computed(() => reviewProgressFraction(props.progress, props.phase))
 const currentStepId = computed(() => selectedId.value)
 const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])
 const stackNumber = computed(() => {
@@ -855,14 +861,25 @@ defineExpose({
           {{ actionLabel }}
         </GcButton>
       </div>
+      <div v-if="busy && analysis !== null" class="review-constellation-page-status" role="status">
+        <p>{{ busyLabel }}</p>
+        <p v-if="progress?.filesTotal !== null && progress?.filesTotal !== undefined">{{ REVIEW_ANALYSIS_COPY.progressFiles(progress.filesDone ?? 0, progress.filesTotal) }}</p>
+        <p v-if="progress?.stacksTotal !== null && progress?.stacksTotal !== undefined">{{ REVIEW_ANALYSIS_COPY.progressStacks(progress.stacksDone ?? 0, progress.stacksTotal) }}</p>
+        <p v-if="progress?.stacksPersisted !== null && progress?.stacksPersisted !== undefined">{{ REVIEW_ANALYSIS_COPY.progressPersisted(progress.stacksPersisted) }}</p>
+        <progress :value="progressValue" :max="REVIEW_PROGRESS_MAX" />
+      </div>
       <div
-        v-if="busy"
+        v-if="busy && analysis === null"
         class="review-constellation-busy"
         role="status"
       >
         <p>
           {{ busyLabel }}
         </p>
+        <p v-if="progress?.filesTotal !== null && progress?.filesTotal !== undefined">{{ REVIEW_ANALYSIS_COPY.progressFiles(progress.filesDone ?? 0, progress.filesTotal) }}</p>
+        <p v-if="progress?.stacksTotal !== null && progress?.stacksTotal !== undefined">{{ REVIEW_ANALYSIS_COPY.progressStacks(progress.stacksDone ?? 0, progress.stacksTotal) }}</p>
+        <p v-if="progress?.stacksPersisted !== null && progress?.stacksPersisted !== undefined">{{ REVIEW_ANALYSIS_COPY.progressPersisted(progress.stacksPersisted) }}</p>
+        <progress :value="progressValue" :max="REVIEW_PROGRESS_MAX" />
         <GcSkeleton :lines="4" />
       </div>
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"

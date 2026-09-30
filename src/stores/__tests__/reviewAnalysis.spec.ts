@@ -11,6 +11,7 @@ import {
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
+  REVIEW_PRECOMPUTE_POLL_MS,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
@@ -24,6 +25,7 @@ const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
   fixtureAnalysis: vi.fn(),
   getReviewAnalysisManifest: vi.fn(),
+  getReviewPrecomputeProgress: vi.fn(),
   getReviewAnalysisPage: vi.fn(),
   getReviewDensity: vi.fn(),
   setReviewDensity: vi.fn(),
@@ -111,6 +113,7 @@ beforeEach(() => {
   mockCommands.getReviewDensity.mockResolvedValue(ok('1x'))
   mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
   mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
+  mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok(null))
   pages = []
   mockCommands.getReviewAnalysisManifest.mockImplementation(async (...args) => {
     const result = await mockCommands.fixtureAnalysis(...args)
@@ -120,6 +123,34 @@ beforeEach(() => {
 })
 
 describe('review analysis store', () => {
+  it('waits for a running precompute and then reads the persisted manifest', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+      mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce({
+        status: 'error', error: { code: 'not_found', message: 'review analysis manifest is pending' },
+      })
+      mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
+        phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
+        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
+      }))
+      const store = useReviewAnalysisStore()
+      const loading = store.load(review, headOid)
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(store.active.loading).toBe(true)
+      expect(store.active.progress?.filesDone).toBe(1200)
+      expect(mockCommands.getReviewPrecomputeProgress).toHaveBeenCalledWith(review, headOid)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await loading
+      expect(store.active.manifest?.scope.headOid).toBe(headOid)
+      expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('restores persisted density and expansion overrides from the returned local scope', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewDensity.mockResolvedValue(ok('10x'))
@@ -449,6 +480,26 @@ function visibleDiffAnalysis(): ReviewAnalysis {
   }))
   return plan
 }
+
+it('renders a persisted stack before its neighboring page finishes loading', async () => {
+  const plan = visibleDiffAnalysis()
+  plan.stacks = [
+    reviewStack({ id: 'first', title: 'First', explanation: 'First stack', fileIds: ['a', 'b'] }),
+    reviewStack({ id: 'second', title: 'Second', explanation: 'Second stack', fileIds: ['c'] }),
+  ]
+  plan.fileTree = plan.stacks.map(stack => ({ stackId: stack.id, tree: { branches: [] } }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  let finishSecond!: (value: unknown) => void
+  mockCommands.getReviewAnalysisPage.mockImplementation((_review, ordinal: number) =>
+    ordinal === 1 ? new Promise(resolve => { finishSecond = resolve }) : Promise.resolve(ok(pages[ordinal])))
+  const store = useReviewAnalysisStore()
+  const loading = store.load(review, headOid)
+  await vi.waitFor(() => expect(store.active.analysis?.stacks.map(stack => stack.id)).toEqual(['first']))
+  expect(store.active.pageLoading[1]).toBe(true)
+  finishSecond(ok(pages[1]))
+  await loading
+  expect(store.active.analysis?.stacks.map(stack => stack.id)).toEqual(['first', 'second'])
+})
 
 it('bounds resident scopes and releases a closed review tab', async () => {
   const scopeCount = REVIEW_RECORD_LIMIT + 2

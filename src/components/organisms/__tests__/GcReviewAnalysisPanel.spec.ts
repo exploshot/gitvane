@@ -326,4 +326,22 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.find('progress').exists()).toBe(true)
     expect(wrapper.find('.gc-skeleton').exists()).toBe(true)
   })
+
+  it('shows determinate counts and keeps an available stack visible during progress', () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: analysis(), density: '1x', analyzing: true, phase: 'analyzing',
+      progress: {
+        phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
+        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
+      },
+    } })
+    const status = wrapper.get('.review-analysis-busy')
+    expect(status.text()).toContain('1200 / 3145 files')
+    expect(status.text()).toContain('2 / 8 stacks')
+    expect(status.text()).toContain('1 stack saved')
+    expect(Number(wrapper.get('progress').attributes('value'))).toBeGreaterThan(0)
+    expect(Number(wrapper.get('progress').attributes('value'))).toBeLessThan(1)
+    expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
+    expect(wrapper.find('.review-analysis-stack-name').exists()).toBe(true)
+  })
 })

@@ -86,6 +86,26 @@ fn log_review_analysis_phase_durations(durations: &ReviewAnalysisPhaseDurations)
     );
 }
 
+fn send_analysis_progress(
+    channel: &Channel<ReviewRepositoryProgress>,
+    files_done: u32,
+    files_total: u32,
+    stacks_done: Option<u32>,
+    stacks_total: Option<u32>,
+    stacks_persisted: Option<u32>,
+) -> Result<(), IpcError> {
+    channel
+        .send(ReviewRepositoryProgress {
+            phase: ReviewRepositoryPhase::Analyzing,
+            files_done: Some(files_done),
+            files_total: Some(files_total),
+            stacks_done,
+            stacks_total,
+            stacks_persisted,
+        })
+        .map_err(|_| IpcError::from(repository_refused(ReviewRepositoryRejection::Interrupted)))
+}
+
 struct ResolvedReviewTarget {
     account: store::ProviderAccountRecord,
     repository: store::ProviderRepositoryRecord,
@@ -648,6 +668,7 @@ async fn publish_captured_review(
     table: &ReviewOrderRuleTable,
     table_source: &ReviewOrderRuleSource,
     publication: ReviewPublicationContext<'_>,
+    progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysis, IpcError> {
     let (capture, mut comparison) =
         captured_review(target, &connection, captured, publication.prefer_local)
@@ -670,6 +691,18 @@ async fn publish_captured_review(
         })
         .await?;
     comparison.reconciliation_digest = reconciliation_digest;
+    let file_count = u32::try_from(analysis.files.len())
+        .map_err(|_| IpcError::from(invalid("review file count exceeds progress range")))?;
+    let stack_count = u32::try_from(analysis.stacks.len())
+        .map_err(|_| IpcError::from(invalid("review stack count exceeds progress range")))?;
+    send_analysis_progress(
+        progress,
+        file_count,
+        file_count,
+        Some(stack_count),
+        Some(stack_count),
+        Some(0),
+    )?;
     revalidate_repository(publication.review, target, publication.store, publication.provider)
         .await?;
     publication
@@ -683,6 +716,14 @@ async fn publish_captured_review(
         )
         .await
         .map_err(IpcError::from)?;
+    send_analysis_progress(
+        progress,
+        file_count,
+        file_count,
+        Some(stack_count),
+        Some(stack_count),
+        Some(stack_count),
+    )?;
     Ok(analysis)
 }
 
@@ -975,6 +1016,9 @@ async fn run_review_analysis(
             .await?;
     }
     send_review_progress(progress, ReviewRepositoryPhase::Analyzing)?;
+    let expected_file_count = u32::try_from(captured.inventory_provenance.expected_file_count)
+        .map_err(|_| IpcError::from(invalid("review file count exceeds progress range")))?;
+    send_analysis_progress(progress, 0, expected_file_count, None, None, Some(0))?;
     if let Some(scope) =
         store.current_review_analysis_scope(selector(&target)).await.map_err(IpcError::from)?
     {
@@ -1001,6 +1045,7 @@ async fn run_review_analysis(
         &table,
         &table_source,
         ReviewPublicationContext { review: &review, store, provider, prefer_local },
+        progress,
     )
     .await?;
     repository_access(&target)?.analyzed().await?;
@@ -1059,20 +1104,24 @@ async fn load_review_analysis_scope(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
-    service: &ReviewRepositoryService,
+    _service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<(ReviewAnalysisScope, ResolvedReviewTarget), IpcError> {
     send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
-    let mut target = resolve_review_target(&review, store, provider).await?;
+    let target = resolve_review_target(&review, store, provider).await?;
     let scope = store
         .current_review_analysis_scope(selector(&target))
         .await
         .map_err(IpcError::from)?
         .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
-    let connection =
-        provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
-    prepare_repository(&mut target, &connection, scope.clone(), service, Some(progress)).await?;
-    revalidate_repository(&review, &target, store, provider).await?;
+    let current = resolve_review_target(&review, store, provider).await?;
+    require_stable_review_identity(&target, &current).map_err(IpcError::from)?;
+    if target.pull_request.head_oid != current.pull_request.head_oid
+        || target.pull_request.base_oid != current.pull_request.base_oid
+        || scope.head_oid != current.pull_request.head_oid.as_str()
+    {
+        return Err(IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
+    }
     require_current_order_rule_digest(&target, &scope, store).await?;
     Ok((scope, target))
 }

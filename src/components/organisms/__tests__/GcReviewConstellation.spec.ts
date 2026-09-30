@@ -580,6 +580,19 @@ describe('GcReviewConstellation', () => {
     expect(failed.get('.review-constellation-error-message').text()).toBe('The saved analysis is stale.')
   })
 
+  it('keeps loaded cards visible while later stacks are still being saved', () => {
+    const wrapper = mount(GcReviewConstellation, { props: {
+      analysis: analysis(), density: '1x', analyzing: true, phase: 'analyzing',
+      progress: {
+        phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
+        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
+      },
+    } })
+    expect(wrapper.get('[role="status"]').text()).toContain('1200 / 3145 files')
+    expect(wrapper.find('.review-canvas-stage').exists()).toBe(true)
+    expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
+  })
+
   it('gives the empty state a primary action that analyzes the pull request', async () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })
     const action = wrapper.get('.review-constellation-empty button')

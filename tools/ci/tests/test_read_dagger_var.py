@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -20,9 +19,23 @@ class ReadDaggerVarTests(unittest.TestCase):
             root = Path(directory)
             main = root / 'main checkout'
             linked = root / 'linked worktree'
-            (main / '.git').mkdir(parents=True)
+            common = root / 'separate metadata'
+            initialized = subprocess.run(
+                ['git', 'init', '--separate-git-dir', str(common), str(main)],
+                capture_output=True, text=True)
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            committed = subprocess.run(
+                ['git', '-C', str(main), '-c', 'user.name=Fixture',
+                 '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty',
+                 '-m', 'fixture'], capture_output=True, text=True)
+            self.assertEqual(committed.returncode, 0, committed.stderr)
+            added = subprocess.run(
+                ['git', '-C', str(main), 'worktree', 'add', '-b', 'linked-fixture',
+                 str(linked)], capture_output=True, text=True)
+            self.assertEqual(added.returncode, 0, added.stderr)
+            self.assertTrue((main / '.git').is_file())
+            self.assertNotEqual(common.name, '.git')
             (linked / 'tools/ci').mkdir(parents=True)
-            (linked / 'bin').mkdir()
             shutil.copyfile(SCRIPT, linked / 'tools/ci/read_dagger_var.py')
             shutil.copyfile(SCRIPT.parents[2] / 'Makefile', linked / 'Makefile')
             (linked / 'flake.nix').write_text('daggerVersion = "0.21.9";\n')
@@ -30,15 +43,6 @@ class ReadDaggerVarTests(unittest.TestCase):
                 'print-dagger-selection:\n'
                 '\t@printf "%s\\n" "$(DAGGER_ENGINE)" "$(DAGGER_DOCKER_HOST)" '
                 '"$(GATE_CARGO_JOBS)" "$(GATE_LANES)" "$(DAGGER_LOCAL_DEFAULT)"\n')
-            git = linked / 'bin/git'
-            git.write_text(
-                f'#!{sys.executable}\n'
-                'import sys\n'
-                'if sys.argv[1:] == ["rev-parse", "--path-format=absolute", "--git-common-dir"]:\n'
-                f'    print({str(main / ".git")!r})\n'
-                'else:\n'
-                '    sys.exit(1)\n')
-            git.chmod(0o700)
             (main / '.env.dagger').write_text(
                 '_EXPERIMENTAL_DAGGER_RUNNER_HOST=tcp://base-engine:1234\n')
             (main / '.env.dagger.local').write_text(
@@ -51,7 +55,6 @@ class ReadDaggerVarTests(unittest.TestCase):
                          'GATE_CARGO_JOBS', 'GATE_LANES', 'DAGGER_ENGINE',
                          'DAGGER_RUN', 'DAGGER_LOCAL_DEFAULT'):
                 environment.pop(name, None)
-            environment['PATH'] = f'{linked / "bin"}{os.pathsep}{environment["PATH"]}'
             cases = [
                 (None, ['tcp://main-engine:1234', 'ssh://main-docker', '12', '3', '']),
                 ('_EXPERIMENTAL_DAGGER_RUNNER_HOST=tcp://linked-engine:1234\n'
@@ -77,6 +80,19 @@ class ReadDaggerVarTests(unittest.TestCase):
             files = reader.env_files(['.env.dagger', '.env.dagger.local'])
         self.assertEqual(files, [reader.INVALID])
         self.assertGreater(len(files), 0)
+
+    def test_bare_common_dir_reports_missing_main_worktree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            common = Path(directory)
+            common_result = subprocess.CompletedProcess(
+                [], 0, stdout=str(common) + '\n', stderr='')
+            worktree_result = subprocess.CompletedProcess(
+                [], 0, stdout=b'worktree ' + os.fsencode(common) + b'\0bare\0\0',
+                stderr=b'')
+            with mock.patch.object(reader.subprocess, 'run',
+                                   side_effect=[common_result, worktree_result]):
+                files = reader.env_files(['.env.dagger'])
+        self.assertEqual(files, [reader.MISSING_MAIN_WORKTREE])
 
     def test_quoted_unquoted_and_exported_assignments(self):
         cases = [

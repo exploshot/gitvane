@@ -9,6 +9,8 @@ use shared_types::{
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const PINNED_REF_FIELD: &str = "pinnedRef";
+const HISTORY_SEARCH_LIMIT_BYTES: usize = 40 * 1024;
+const EXPLORER_FILTER_TEST_BYTES: usize = 16 * 1024;
 
 fn view_state(path: &Path) -> WorktreeViewState {
     WorktreeViewState {
@@ -270,27 +272,37 @@ fn copied_or_oversized_state_recovers_without_replacing_saved_state() {
 }
 
 #[test]
-fn oversized_explorer_sections_are_discarded_without_losing_other_view_fields() {
+fn patch_rejects_oversized_merged_state_without_replacing_saved_record() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("checkout");
     std::fs::create_dir(&worktree).unwrap();
     let sql = sql_store(root.path());
-    let mut state = view_state(&worktree);
-    state.search = "s".repeat(60 * 1024);
-    state.explorer_sections = (0..10)
+    let saved = view_state(&worktree);
+    store::put_worktree_view_state(&sql, &saved).unwrap();
+    let mut oversized_sections: std::collections::BTreeMap<String, bool> = (0..10)
         .map(|index| (format!("remote:origin:{index}:{}", "x".repeat(900)), false))
         .collect();
     let key = store::worktree_view_state_key(&worktree).unwrap();
-    assert!(framed(&key, &state).len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
-    let mut without_sections = state.clone();
-    without_sections.explorer_sections.clear();
-    assert!(framed(&key, &without_sections).len() <= store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    oversized_sections.insert("section:tags".to_string(), true);
+    let mut merged = saved.clone();
+    merged.search = "s".repeat(HISTORY_SEARCH_LIMIT_BYTES);
+    merged.explorer_query = "q".repeat(EXPLORER_FILTER_TEST_BYTES);
+    merged.explorer_sections = oversized_sections.clone();
+    assert!(framed(&key, &merged).len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    let patch = WorktreeViewPatch {
+        worktree_path: worktree.to_string_lossy().into_owned(),
+        changes: [
+            ("search".to_string(), serde_json::json!(merged.search)),
+            ("explorerSections".to_string(), serde_json::to_value(oversized_sections).unwrap()),
+        ]
+        .into(),
+    };
 
-    store::put_worktree_view_state(&sql, &state).unwrap();
+    let error = store::patch_worktree_view_state(&sql, &patch).unwrap_err();
+    assert!(matches!(error, shared_errors::Error::Store { operation: "view_state_oversized", .. }));
     let restored = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
-    assert_eq!(restored.search, state.search);
-    assert!(restored.explorer_sections.is_empty());
-    assert_eq!(restored.layout.explorer_width, state.layout.explorer_width);
+    assert_eq!(restored.search, saved.search);
+    assert_eq!(restored.explorer_sections, saved.explorer_sections);
 }
 
 #[test]

@@ -368,13 +368,7 @@ fn encode_view_state(
     key: &str,
     state: &WorktreeViewState,
 ) -> Result<Vec<u8>, Error> {
-    let mut encoded = encode_view_state_bytes(last_persisted_nanos, key, state)?;
-    if encoded.len() > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES && !state.explorer_sections.is_empty()
-    {
-        let mut without_sections = state.clone();
-        without_sections.explorer_sections.clear();
-        encoded = encode_view_state_bytes(last_persisted_nanos, key, &without_sections)?;
-    }
+    let encoded = encode_view_state_bytes(last_persisted_nanos, key, state)?;
     if encoded.len() > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {
         return Err(Error::Store {
             operation: OVERSIZED_OPERATION,

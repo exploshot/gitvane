@@ -48,7 +48,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '2564652e594e6b8f89a88a4c5e2e43d554c28d87f49b5e13e8d582c74568dbc6',
     'gitvane-core': 'b6f139b04f9f44e09b10ba01423bbe810c9934217b8be047e7ac47de9e0cfb80',
-    'store': '7c5263ef2ca3b62f8b9d16ee4bf42832f044346b2daae742dd8e389290f9fd15',
+    'store': '5890b4866aa933a8fd8b2f726ffe78a6eff56640a24e1508cba6829aa4d04146',
     'ngg': 'a91972c3443d8015cee42a4a837f4ac4f61f24ef2237a4bf962df7cb2f5515be',
     'providers': '3181817f68c99f79bb07bcdbea82f69527f9da23fb4588509a7fef663a327b9d',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',

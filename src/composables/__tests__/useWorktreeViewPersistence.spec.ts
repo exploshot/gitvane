@@ -61,17 +61,16 @@ describe('worktree view patches', () => {
     expect(state.value.search).toBe('saved')
   })
 
-  it('retains an edit from an inactive tab and retries its failed patch while another tab is loaded', async () => {
-    let fail!: (reason: unknown) => void
-    patchWorktreeViewState.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+  it('retains and reports an oversized inactive tab patch for retry', async () => {
+    patchWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'store', message: 'worktree view state exceeds its storage budget',
+    } })
     const { state, key, path, persistence } = setup(); await settle()
     state.value.search = 'edited A'
     await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
     key.value = 'repo-2'; path.value = '/other'; state.value = fixture('/other')
     await settle()
-    fail(new Error('Disk unavailable'))
-    await settle()
-    expect(persistence.error.value).toContain('Disk unavailable')
+    expect(persistence.error.value).toContain('exceeds its storage budget')
     await persistence.retry()
     expect(patchWorktreeViewState).toHaveBeenLastCalledWith({ worktreePath: '/repo', changes: { search: 'edited A' } })
     expect(persistence.error.value).toBeNull()

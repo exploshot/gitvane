@@ -1345,6 +1345,64 @@ fn negated_compound_queries_keep_rows_with_a_known_false_child() {
 }
 
 #[test]
+fn negated_compound_queries_include_missing_two_valued_facts() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let repo = provider_repository();
+    let missing_author =
+        pull_request_for("e9", 1, None, Some(&["blocked"]), PullRequestState::Open, &repo.id);
+    let missing_labels =
+        pull_request_for("ea", 2, Some("alice"), None, PullRequestState::Open, &repo.id);
+    let unknown_match = pull_request_for(
+        "eb",
+        3,
+        Some("alice"),
+        Some(&["blocked"]),
+        PullRequestState::Open,
+        &repo.id,
+    );
+    let mut known_match = pull_request_for(
+        "ec",
+        4,
+        Some("alice"),
+        Some(&["blocked"]),
+        PullRequestState::Open,
+        &repo.id,
+    );
+    known_match.facts.has_conflict = Some(true);
+    let known_other =
+        pull_request_for("ed", 5, Some("bob"), Some(&["other"]), PullRequestState::Open, &repo.id);
+    let seeded = [&missing_author, &missing_labels, &unknown_match, &known_match, &known_other];
+    for record in seeded {
+        write(&mut connection, record);
+    }
+    let population =
+        store::list_pull_requests(&mut connection, &repo.id).expect("population").len();
+    assert!(population >= seeded.len());
+
+    let not_author_and_conflict = PrQuery::Not(Box::new(PrQuery::And(vec![
+        PrQuery::Author("alice".to_string()),
+        PrQuery::HasConflict(true),
+    ])));
+    let matched = matching(&mut connection, &not_author_and_conflict);
+    assert_eq!(
+        matched.iter().map(|record| &record.id).collect::<Vec<_>>(),
+        vec![&known_other.id, &missing_author.id]
+    );
+
+    let not_label_and_conflict = PrQuery::Not(Box::new(PrQuery::And(vec![
+        PrQuery::Label("blocked".to_string()),
+        PrQuery::HasConflict(true),
+    ])));
+    let matched = matching(&mut connection, &not_label_and_conflict);
+    assert_eq!(
+        matched.iter().map(|record| &record.id).collect::<Vec<_>>(),
+        vec![&known_other.id, &missing_labels.id]
+    );
+}
+
+#[test]
 fn a_saved_view_combining_state_and_repository_matches_only_the_intersection() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

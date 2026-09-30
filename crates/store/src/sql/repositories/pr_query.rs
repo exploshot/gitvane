@@ -158,15 +158,9 @@ fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate
         }
         PrQuery::Not(inner) => translate_polarity(inner, !positive),
         PrQuery::Author(name) => {
-            let matched = if positive {
-                Box::new(pull_request_dsl::author.eq(name.clone()).assume_not_null())
-                    as FilterPredicate
-            } else {
-                Box::new(pull_request_dsl::author.ne(name.clone()).assume_not_null())
-                    as FilterPredicate
-            };
-            let predicate = pull_request_dsl::author.is_not_null().and(matched);
-            Ok(Box::new(predicate))
+            let matched = Box::new(pull_request_dsl::author.eq(name.clone()).assume_not_null());
+            let missing = Box::new(pull_request_dsl::author.is_null());
+            Ok(two_valued_nullable(matched, missing, positive))
         }
         PrQuery::State(state) => {
             let stored = stored_pull_request_state(state);
@@ -175,15 +169,10 @@ fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate
         }
         PrQuery::Label(label) => {
             let needle = label_needle(label)?;
-            let contains = if positive {
-                Box::new(instr(pull_request_dsl::labels_json.assume_not_null(), needle).gt(0))
-                    as FilterPredicate
-            } else {
-                Box::new(instr(pull_request_dsl::labels_json.assume_not_null(), needle).eq(0))
-                    as FilterPredicate
-            };
-            let predicate = pull_request_dsl::labels_json.is_not_null().and(contains);
-            Ok(Box::new(predicate))
+            let matched =
+                Box::new(instr(pull_request_dsl::labels_json.assume_not_null(), needle).gt(0));
+            let missing = Box::new(pull_request_dsl::labels_json.is_null());
+            Ok(two_valued_nullable(matched, missing, positive))
         }
         PrQuery::RepoPattern(text) => {
             let needle = text.clone();
@@ -255,65 +244,69 @@ fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate
         }
         PrQuery::Assignee(login) => {
             if login == CURRENT_ACCOUNT_IDENTITY {
-                let predicate =
-                    polarity(Box::new(diesel::dsl::sql::<Bool>(ASSIGNED_TO_ME_SQL)), positive);
-                return Ok(Box::new(pull_request_dsl::assignees_json.is_not_null().and(predicate)));
+                let matched = Box::new(diesel::dsl::sql::<Bool>(ASSIGNED_TO_ME_SQL));
+                let missing = Box::new(pull_request_dsl::assignees_json.is_null());
+                return Ok(three_valued_nullable(matched, missing, positive));
             }
             let needle = label_needle(&fold_login(login))?;
-            let matched = if positive {
-                Box::new(
-                    instr(ascii_lower(pull_request_dsl::assignees_json.assume_not_null()), needle)
-                        .gt(0),
-                ) as FilterPredicate
-            } else {
-                Box::new(
-                    instr(ascii_lower(pull_request_dsl::assignees_json.assume_not_null()), needle)
-                        .eq(0),
-                ) as FilterPredicate
-            };
-            Ok(Box::new(pull_request_dsl::assignees_json.is_not_null().and(matched)))
+            let matched = Box::new(
+                instr(ascii_lower(pull_request_dsl::assignees_json.assume_not_null()), needle)
+                    .gt(0),
+            );
+            let missing = Box::new(pull_request_dsl::assignees_json.is_null());
+            Ok(three_valued_nullable(matched, missing, positive))
         }
         PrQuery::CiStatus(status) => {
-            let matched = if positive {
-                Box::new(
-                    pull_request_dsl::ci_status.eq(status.to_ascii_lowercase()).assume_not_null(),
-                ) as FilterPredicate
-            } else {
-                Box::new(
-                    pull_request_dsl::ci_status.ne(status.to_ascii_lowercase()).assume_not_null(),
-                ) as FilterPredicate
-            };
-            Ok(Box::new(pull_request_dsl::ci_status.is_not_null().and(matched)))
+            let matched = Box::new(
+                pull_request_dsl::ci_status.eq(status.to_ascii_lowercase()).assume_not_null(),
+            );
+            let missing = Box::new(pull_request_dsl::ci_status.is_null());
+            Ok(three_valued_nullable(matched, missing, positive))
         }
         PrQuery::HasConflict(value) => {
-            let matched = pull_request_dsl::has_conflict
-                .eq(if positive { *value } else { !*value })
-                .assume_not_null();
-            Ok(Box::new(pull_request_dsl::has_conflict.is_not_null().and(matched)))
+            let matched = Box::new(pull_request_dsl::has_conflict.eq(*value).assume_not_null());
+            let missing = Box::new(pull_request_dsl::has_conflict.is_null());
+            Ok(three_valued_nullable(matched, missing, positive))
         }
         PrQuery::IsStacked(value) => {
-            let matched = pull_request_dsl::is_stacked
-                .eq(if positive { *value } else { !*value })
-                .assume_not_null();
-            Ok(Box::new(pull_request_dsl::is_stacked.is_not_null().and(matched)))
+            let matched = Box::new(pull_request_dsl::is_stacked.eq(*value).assume_not_null());
+            let missing = Box::new(pull_request_dsl::is_stacked.is_null());
+            Ok(three_valued_nullable(matched, missing, positive))
         }
         PrQuery::StackedOnMyBranches(login) => {
             if login == CURRENT_ACCOUNT_IDENTITY {
-                let predicate = polarity(
-                    Box::new(diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_ME_SQL)),
-                    positive,
-                );
-                return Ok(Box::new(pull_request_dsl::base_ref_name.is_not_null().and(predicate)));
+                let matched = Box::new(diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_ME_SQL));
+                let missing = Box::new(pull_request_dsl::base_ref_name.is_null());
+                return Ok(three_valued_nullable(matched, missing, positive));
             }
-            let predicate = diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_SQL)
-                .bind::<diesel::sql_types::Text, _>(fold_login(login));
-            Ok(Box::new(
-                pull_request_dsl::base_ref_name
-                    .is_not_null()
-                    .and(polarity(Box::new(predicate), positive)),
-            ))
+            let matched = Box::new(
+                diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_SQL)
+                    .bind::<diesel::sql_types::Text, _>(fold_login(login)),
+            );
+            let missing = Box::new(pull_request_dsl::base_ref_name.is_null());
+            Ok(three_valued_nullable(matched, missing, positive))
         }
     }
+}
+
+fn two_valued_nullable(
+    matched: FilterPredicate,
+    missing: FilterPredicate,
+    positive: bool,
+) -> FilterPredicate {
+    if positive {
+        Box::new(not(missing).and(matched))
+    } else {
+        Box::new(missing.or(not(matched)))
+    }
+}
+
+fn three_valued_nullable(
+    matched: FilterPredicate,
+    missing: FilterPredicate,
+    positive: bool,
+) -> FilterPredicate {
+    Box::new(not(missing).and(polarity(matched, positive)))
 }
 
 fn polarity(predicate: FilterPredicate, positive: bool) -> FilterPredicate {

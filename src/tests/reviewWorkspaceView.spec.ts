@@ -216,10 +216,42 @@ describe('GcReviewWorkspaceView', () => {
     await action.trigger('click')
     await flushPromises()
     expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(true)
+    expect(useBackgroundTasksStore().tasks.find(task => task.kind === 'review-analysis')?.detail).toBe('Resolving repository')
 
     finish({ status: 'error', error: { code: 'transport', message: 'Analysis unavailable' } })
     await flushPromises()
     expect(useBackgroundTasksStore().failures.some(failure => failure.kind === 'review-analysis')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('loads PR B while PR A analysis is pending and ignores A when it finishes', async () => {
+    const first = openReviewWorkspace()
+    const workspace = useWorkspaceStore()
+    const reviews = useReviewTabsStore()
+    reviews.records[first]!.detail = review()
+    let finishFirst!: (value: { status: 'ok'; data: ReviewAnalysis }) => void
+    const firstAnalysis = new Promise<{ status: 'ok'; data: ReviewAnalysis }>(resolve => { finishFirst = resolve })
+    fixtureAnalysis.mockImplementation((context: { number: number }) => {
+      if (context.number === 7) return firstAnalysis
+      const plan = analysis()
+      return Promise.resolve({ status: 'ok', data: { ...plan, scope: { ...plan.scope, pullRequestId: '8' } } })
+    })
+    const wrapper = mountWorkspace()
+    await vi.waitFor(() => expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(true))
+    const second = workspace.openReviewTab(
+      { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 8 },
+      '#8 Review 8',
+    )
+    reviews.records[second]!.detail = { ...review(), request: { ...request(), id: '8', number: 8, title: 'Review 8' } }
+    workspace.activateTab(second)
+    await vi.waitFor(() => expect(useReviewAnalysisStore().active.analysis?.scope.pullRequestId).toBe('8'))
+    expect(wrapper.text()).toContain('Review 8')
+    expect(commands.getReviewAnalysisManifest.mock.calls.some(([context]) => context.number === 8)).toBe(true)
+    finishFirst({ status: 'ok', data: analysis() })
+    await flushPromises()
+    expect(useReviewAnalysisStore().active.analysis?.scope.pullRequestId).toBe('8')
+    expect(wrapper.text()).toContain('Review 8')
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
     wrapper.unmount()
   })
 

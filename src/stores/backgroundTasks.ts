@@ -112,6 +112,11 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined) task.progress = { completed, total }
   }
 
+  function describe(id: BackgroundTaskId, detail: string): void {
+    const task = find(id)
+    if (task !== undefined) task.detail = detail
+  }
+
   function clearFailures(source: { kind: BackgroundTaskKind; repoPath: string | null; subject: string | null }): void {
     if (failures.value.some(failure => sameSource(failure, source))) {
       failures.value = failures.value.filter(failure => !sameSource(failure, source))
@@ -175,5 +180,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
-  return { tasks, failures, running, begin, report, settle, abandon, fail, recordFailure, cancel, dismiss, retry, track }
+  return { tasks, failures, running, begin, report, describe, settle, abandon, fail, recordFailure, cancel, dismiss, retry, track }
 })

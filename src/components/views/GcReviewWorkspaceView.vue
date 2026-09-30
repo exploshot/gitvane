@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
@@ -22,14 +22,14 @@ import { useShellStore } from '@/stores/shell'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
-import { useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
-import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack, WorkspaceReview } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
-import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
+import { REVIEW_REPOSITORY_PHASE_COPY, REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 const workspace = useWorkspaceStore()
@@ -45,7 +45,7 @@ const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
 const scopedStackId = ref<string | null>(null)
 const recovering = ref(false)
-const analysisTaskId = ref<number | null>(null)
+const analysisTasks = new Map<string, number>()
 const dependencyPaneOpen = ref(false)
 const dependencyReturnFocus = ref<HTMLElement | null>(null)
 const detailReturnFocus = ref<HTMLElement | null>(null)
@@ -68,6 +68,27 @@ const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.ac
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
 const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)
 const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
+function analysisTaskKey(id: string, headOid: string | null): string {
+  return JSON.stringify([id, headOid])
+}
+const activeAnalysisTaskKey = computed(() => providerTab.value === null ? null
+  : analysisTaskKey(providerTab.value.id, record.value?.detail?.request.headOid ?? null))
+watch(activeAnalysisTaskKey, (activeKey) => {
+  for (const [key, taskId] of analysisTasks) {
+    if (key === activeKey) continue
+    backgroundTasks.abandon(taskId)
+    analysisTasks.delete(key)
+  }
+})
+watch(() => [activeAnalysisTaskKey.value, analysis.active.phase] as const, ([key, phase]) => {
+  if (key === null || phase === null) return
+  const taskId = analysisTasks.get(key)
+  if (taskId !== undefined) backgroundTasks.describe(taskId, REVIEW_REPOSITORY_PHASE_COPY[phase])
+})
+onBeforeUnmount(() => {
+  for (const taskId of analysisTasks.values()) backgroundTasks.abandon(taskId)
+  analysisTasks.clear()
+})
 const localReview = computed(() => localTab.value === null ? null : localPullRequests.reviews[localTab.value.id] ?? null)
 watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyInsights.clearSelection() })
 watch(() => [analysis.active.analysis?.scope, providerTab.value?.review] as const, ([scope, review]) => {
@@ -100,26 +121,32 @@ function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
 }
-async function trackAnalysis(run: () => Promise<void>, retry: () => void): Promise<void> {
-  const current = providerTab.value
-  if (current === null || analysisTaskId.value !== null) return
-  const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${current.review.fullPath}#${current.review.number}` })
-  analysisTaskId.value = taskId
+async function trackAnalysis(id: string, review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void): Promise<void> {
+  const key = analysisTaskKey(id, headOid)
+  if (analysisTasks.has(key)) return
+  const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}` })
+  analysisTasks.set(key, taskId)
   try {
     await run()
+    if (analysisTasks.get(key) !== taskId || activeAnalysisTaskKey.value !== key) return
     const message = analysis.active.error
-    if (message !== null) backgroundTasks.fail(taskId, message, retryAlways(retry))
+    if (message !== null) backgroundTasks.fail(taskId, message, {
+      available: () => activeAnalysisTaskKey.value === key,
+      run: retry,
+    })
     else backgroundTasks.settle(taskId)
   } finally {
-    if (analysisTaskId.value === taskId) analysisTaskId.value = null
-    if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.settle(taskId)
+    if (analysisTasks.get(key) === taskId) analysisTasks.delete(key)
+    if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.abandon(taskId)
   }
 }
 function loadAnalysis(): void {
   const current = providerTab.value
   if (current === null) return
+  const headOid = record.value?.detail?.request.headOid ?? null
   void trackAnalysis(
-    () => analysis.load(current.review, record.value?.detail?.request.headOid ?? null),
+    current.id, current.review, headOid,
+    () => analysis.load(current.review, headOid),
     loadAnalysis,
   )
 }
@@ -127,7 +154,7 @@ function analyze(): void {
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid
   if (current === null || headOid === undefined) return
-  void trackAnalysis(() => analysis.analyze(current.review, headOid), analyze)
+  void trackAnalysis(current.id, current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
 }
 async function recover(): Promise<void> {
   const current = providerTab.value
@@ -138,7 +165,7 @@ async function recover(): Promise<void> {
     await reviews.load(current.id)
     const headOid = reviews.records[current.id]?.detail?.request.headOid
     if (headOid !== undefined) await trackAnalysis(
-      () => analysis.analyze(current.review, headOid),
+      current.id, current.review, headOid, () => analysis.analyze(current.review, headOid),
       analyze,
     )
   } finally { recovering.value = false }
@@ -297,8 +324,8 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 watch(() => localTab.value?.id, () => {
   if (localTab.value && localReview.value?.record === null && !localReview.value.loading) load()
 }, { immediate: true })
-watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor] as const, ([id, section, cursor]) => {
-  if (id !== undefined && section === 'files' && cursor !== null && cursor !== undefined) void reviews.autoPageFiles(id)
+watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor, record.value?.busy] as const, ([id, section, cursor, busy]) => {
+  if (id !== undefined && section === 'files' && cursor !== null && cursor !== undefined && !busy) void reviews.autoPageFiles(id)
 }, { immediate: true })
 watch(() => [providerTab.value?.id, record.value?.detail, record.value?.detail?.files.nextCursor] as const, ([id, detail]) => {
   if (id === undefined || detail === null || detail === undefined
@@ -311,7 +338,7 @@ watch([
   () => providerTab.value?.review.number,
   () => record.value?.detail?.request.headOid,
 ], loadAnalysis, { immediate: true })
-watch(() => record.value?.detail?.request.headOid, () => {
+watch(() => [tab.value?.id, record.value?.detail?.request.headOid] as const, () => {
   dependencyPaneOpen.value = false
   dependencyInsights.clearSelection()
   selectedAnchor.value = null

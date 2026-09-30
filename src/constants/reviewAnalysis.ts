@@ -108,6 +108,7 @@ export const REVIEW_CONSTELLATION_COPY = {
   pageLoad: 'Load this stack',
   pageRetry: 'Retry this stack',
   pageUnavailable: 'This stack could not be loaded.',
+  pageTaskDetail: (ordinal: number, total: number, phase: string) => `Stack ${ordinal + 1} of ${total} · ${phase}`,
   partialStacks: (loaded: number, total: number) => `Showing ${loaded} of ${total} stacks. Choose another stack to load it.`,
   movedTo: (title: string, step: number, total: number) => `Moved to ${title}, step ${step} of ${total}`,
   foldPreview: (title: string) => `First: ${title}`,

@@ -1242,6 +1242,29 @@ describe('constellation QA regressions', () => {
     expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(3, 4))
   })
 
+  it('shows inline progress while the selected stack page is loading', async () => {
+    const plan = analysis()
+    const stackId = 'pending-stack'
+    const wrapper = mount(GcReviewConstellation, {
+      props: {
+        analysis: null,
+        density: '1x',
+        selectedStackId: stackId,
+        manifest: {
+          schemaVersion: plan.schemaVersion, generation: 'test-generation', scope: plan.scope,
+          intent: plan.intent, summary: plan.summary, confidence: plan.confidence,
+          orderRuleVersion: plan.orderRuleVersion, orderRuleDigest: plan.orderRuleDigest,
+          relationsTruncated: plan.relationsTruncated,
+          stackIds: [stackId], fileIds: [], fileTreeStackIds: [stackId],
+        },
+        pageLoading: { 0: true },
+      },
+    })
+    expect(wrapper.get('[data-ui="review-constellation.page-progress"]').text()).toContain(REVIEW_CONSTELLATION_COPY.pageLoading)
+    await wrapper.setProps({ pageLoading: { 0: false } })
+    expect(wrapper.find('[data-ui="review-constellation.page-progress"]').exists()).toBe(false)
+  })
+
   it('aligns rendered pan offsets to device pixels at native scale', async () => {
     vi.stubGlobal('devicePixelRatio', 2)
     const wrapper = canvas()

@@ -15,8 +15,11 @@ import {
   setReviewNodeExpanded,
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import {
   REVIEW_ANALYSIS_COPY,
+  REVIEW_CONSTELLATION_COPY,
+  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_REPOSITORY_REFUSAL_COPY,
   REVIEW_REPOSITORY_RECOVERY_COPY,
   REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
@@ -48,6 +51,7 @@ export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
+const REVIEW_PAGE_PROGRESS_TOTAL = 1
 
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
 export type ReviewPageRecovery = 'retry' | 'reanalyze'
@@ -511,9 +515,17 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pageLoading[ordinal] = true
       delete record.pageErrors[ordinal]
       delete record.pageRecoveries[ordinal]
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.begin({ kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
+        detail: REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY.resolving) })
+      tasks.report(taskId, 0, REVIEW_PAGE_PROGRESS_TOTAL)
       try {
         const progress = new Channel<ReviewRepositoryProgress>()
-        progress.onmessage = () => {}
+        progress.onmessage = (value) => {
+          if (this.records[scopeKey] === record && record.manifest === manifest && record.pageLoading[ordinal]) {
+            tasks.describe(taskId, REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY[value.phase]))
+          }
+        }
         const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
         if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
         if (page !== null && page.generation !== manifest.generation) {
@@ -530,13 +542,22 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pages[ordinal] = markRaw(page)
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
+        tasks.report(taskId, REVIEW_PAGE_PROGRESS_TOTAL, REVIEW_PAGE_PROGRESS_TOTAL)
+        tasks.settle(taskId)
       } catch (reason: unknown) {
         if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record && record.manifest === manifest) {
-          record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
-          record.pageRecoveries[ordinal] = pageRecovery(reason)
+          const message = reviewAnalysisMessage(reason).message
+          record.pageErrors[ordinal] = message
+          const recovery = pageRecovery(reason)
+          record.pageRecoveries[ordinal] = recovery
+          tasks.fail(taskId, message, recovery === 'retry' ? {
+            available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record && record.manifest === manifest,
+            run: () => { void this.requestPage(ordinal, true) },
+          } : null)
         }
       } finally {
         if (this.records[scopeKey] === record && record.manifest === manifest) record.pageLoading[ordinal] = false
+        if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
       }
     },
     evictPages(record: ReviewAnalysisRecord): void {

@@ -26,6 +26,7 @@ export interface ReviewTabState {
   selectedPath: string | null
   filesPageError: string | null
   filesAutoPaging: boolean
+  filesPagingGeneration: number | null
 }
 function repository(context: WorkspaceReview): ProviderRepository {
   return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }
@@ -39,7 +40,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     register(id: string, context: WorkspaceReview): void {
       this.records[id] = { context: { ...context }, detail: null, busy: false, submitting: false, error: null,
         generation: ++this.sequence, pages: 0, drafts: {}, receipt: null, section: 'files', selectedPath: null,
-        filesPageError: null, filesAutoPaging: false }
+        filesPageError: null, filesAutoPaging: false, filesPagingGeneration: null }
     },
     close(id: string): void {
       const record = this.records[id]
@@ -53,6 +54,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!this.available(record)) { record.error = REVIEW_TAB_COPY.unavailable; return false }
       const generation = ++this.sequence
       record.generation = generation
+      record.filesAutoPaging = false
+      record.filesPagingGeneration = null
       record.busy = true
       record.error = null
       try {
@@ -88,6 +91,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!record || record.submitting) return
       const generation = ++this.sequence
       record.generation = generation
+      record.filesAutoPaging = false
+      record.filesPagingGeneration = null
       if (!this.available(record)) {
         const providers = useProvidersStore()
         if (!providers.accountsLoading) { providers.error = null; await providers.loadAccounts() }
@@ -162,9 +167,11 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     },
     async autoPageFiles(id: string): Promise<void> {
       const record = this.records[id]
-      if (!record || record.filesAutoPaging) return
+      if (!record || record.busy || record.detail?.files.nextCursor == null) return
       const generation = record.generation
+      if (record.filesPagingGeneration === generation) return
       record.filesAutoPaging = true
+      record.filesPagingGeneration = generation
       record.filesPageError = null
       const tasks = useBackgroundTasksStore()
       const total = record.detail?.request.changedFiles ?? null
@@ -178,7 +185,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             tasks.settle(taskId)
             return
           }
-          if (!await this.more(id, 'files')) {
+          const loaded = await this.more(id, 'files')
+          if (!this.current(id, record, generation)) return
+          if (!loaded) {
             if (record.filesPageError !== null) {
               tasks.fail(taskId, record.filesPageError, retryAlways(() => { void this.retryFilesAutoPage(id) }))
             } else tasks.abandon(taskId)
@@ -187,7 +196,10 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           tasks.report(taskId, detail?.files.items.length ?? 0, total)
         }
       } finally {
-        if (this.records[id] === record) record.filesAutoPaging = false
+        if (this.records[id] === record && record.filesPagingGeneration === generation) {
+          record.filesAutoPaging = false
+          record.filesPagingGeneration = null
+        }
         if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
       }
     },

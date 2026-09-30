@@ -84,8 +84,8 @@ watch(repoPath, (path) => {
     </header>
     <p v-if="repoPath === null" class="local-pr-state">{{ copy.noRepository }}</p>
     <p v-else-if="branches.length < 2" class="local-pr-state">{{ copy.noBranches }}</p>
-    <template v-if="repoPath !== null">
-      <div v-else-if="localPullRequests.error" class="local-pr-error" role="alert">
+    <template v-else>
+      <div v-if="localPullRequests.error" class="local-pr-error" role="alert">
         <p>{{ localPullRequests.error }}</p>
         <GcButton @click="localPullRequests.load(repoPath)">{{ copy.refresh }}</GcButton>
       </div>

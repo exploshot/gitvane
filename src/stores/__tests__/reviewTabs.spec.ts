@@ -289,6 +289,33 @@ describe('auto-paging the files section', () => {
     expect(reviews.records[id].filesAutoPaging).toBe(false)
   })
 
+  it('starts a fresh paging run when refresh finishes before the old file page', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const id = open()
+    await reviews.load(id)
+    const oldPage = deferred<unknown>()
+    const newPage = deferred<unknown>()
+    commands.loadProviderReviewPage.mockReturnValueOnce(oldPage.promise).mockReturnValueOnce(newPage.promise)
+    const stalePaging = reviews.autoPageFiles(id)
+    expect(reviews.records[id].filesAutoPaging).toBe(true)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    workspace.activateTab(id)
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review() })
+    await reviews.load(id)
+    await vi.waitFor(() => expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(2))
+    expect(reviews.records[id].filesAutoPaging).toBe(true)
+    oldPage.resolve({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('stale.ts')], nextCursor: null } } })
+    await stalePaging
+    expect(reviews.records[id].filesAutoPaging).toBe(true)
+    newPage.resolve({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('fresh.ts')], nextCursor: null } } })
+    await vi.waitFor(() => expect(reviews.records[id].filesAutoPaging).toBe(false))
+    expect(reviews.records[id].detail?.files.items.map(file => file.path)).toEqual(['first.ts', 'fresh.ts'])
+    expect(reviews.records[id].detail?.files.nextCursor).toBeNull()
+    wrapper.unmount()
+  })
+
   it('stops on the first page error, keeps already-loaded files usable, and recovers via retry', async () => {
     const reviews = useReviewTabsStore()
     const id = open()

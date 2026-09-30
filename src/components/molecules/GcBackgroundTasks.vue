@@ -158,6 +158,10 @@ onBeforeUnmount(() => {
       <template v-if="current !== null">
         <GcIcon name="spinner" size="tiny" class="motion-safe:animate-spin" aria-hidden="true" />
         <span class="truncate" data-ui="background-tasks.label">{{ label(current) }}</span>
+        <span v-if="percent(current) !== null" data-ui="background-tasks.status-progress"
+          class="h-1 w-gc-48 shrink-0 overflow-hidden rounded-full bg-bd" aria-hidden="true">
+          <span class="block h-full rounded-full bg-ac" :style="{ width: `${percent(current)}%` }" />
+        </span>
         <span v-if="others > 0" class="font-mono text-tx2" data-ui="background-tasks.more">{{ copy.more(others) }}</span>
       </template>
       <template v-else-if="failures.length > 0">

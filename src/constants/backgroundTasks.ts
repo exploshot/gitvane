@@ -2,7 +2,7 @@ import { UI_LOCALE } from '@/constants/locale'
 
 export type BackgroundTaskKind =
   | 'refresh' | 'diff' | 'fetch' | 'pull' | 'push' | 'indexing'
-  | 'pr-load' | 'pr-files' | 'pr-comments' | 'review-analysis'
+  | 'pr-load' | 'pr-files' | 'pr-comments' | 'review-analysis' | 'review-analysis-page'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
@@ -26,6 +26,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'pr-files': return 'Loading pull request files'
     case 'pr-comments': return 'Loading pull request comments'
     case 'review-analysis': return 'Analyzing pull request'
+    case 'review-analysis-page': return 'Loading review stack'
   }
 }
 

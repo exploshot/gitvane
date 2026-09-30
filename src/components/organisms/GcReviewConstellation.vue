@@ -853,6 +853,10 @@ defineExpose({
       <div v-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty" role="status">
         <p v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">{{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] }}</p>
+        <div v-else-if="pageLoading[manifest?.stackIds.indexOf(selectedStackId) ?? -1]" data-ui="review-constellation.page-progress">
+          <GcIcon name="spinner" size="control" class="motion-safe:animate-spin" aria-hidden="true" />
+          <span class="sr-only">{{ copy.pageLoading }}</span>
+        </div>
         <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
         <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
       </div>

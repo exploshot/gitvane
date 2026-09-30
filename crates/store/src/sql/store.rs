@@ -634,6 +634,16 @@ fn write_repository_provider_link(
                         .into());
                     }
                 }
+                let mut repository = repository.clone();
+                if let Some(existing) = RepositoryRepository::find_by_canonical_git_dir(
+                    connection,
+                    &repository.canonical_git_dir,
+                )? {
+                    repository.id = existing.id;
+                    repository.canonical_git_dir = existing.canonical_git_dir;
+                    repository.last_opened_at = existing.last_opened_at;
+                    repository.pinned_rank = existing.pinned_rank;
+                }
                 // see NGG-344: ownership is decided before any row is written,
                 // so a refused link leaves no repository behind.
                 let existing_link = RepositoryProviderLinkRepository::find_by_local_repository(
@@ -665,7 +675,8 @@ fn write_repository_provider_link(
                     }
                 };
 
-                RepositoryRepository::upsert(connection, repository)?;
+                RepositoryRepository::insert_if_absent(connection, &repository)?;
+                RepositoryRepository::upsert(connection, &repository)?;
                 ProviderRepositoryRepository::upsert(connection, provider_repository)?;
                 let id = match reused_link_id {
                     Some(existing_id) => existing_id,

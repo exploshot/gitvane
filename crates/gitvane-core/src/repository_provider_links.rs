@@ -692,9 +692,24 @@ pub async fn resolve_review_tab_repository_impl(
             };
             let link = match outcome {
                 store::RepositoryProviderLinkOutcome::Linked(link) => link,
-                store::RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(link)
-                    if link.local_repository_id == repository.id =>
-                {
+                store::RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(link) => {
+                    let linked = store
+                        .find_repository(link.local_repository_id.clone())
+                        .await?
+                        .ok_or_else(|| Error::Store {
+                            operation: REVIEW_TAB_RESOLUTION_OPERATION,
+                            table: store::REPOSITORY_TABLE.to_string(),
+                            detail: REVIEW_TAB_DANGLING_LINK.to_string(),
+                        })?;
+                    if !linked.canonical_git_dir.as_str().eq_ignore_ascii_case(&git_dir) {
+                        return Err(Error::RecordNotFound {
+                            table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+                            detail: format!(
+                                "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
+                                 remote_id {remote_id}"
+                            ),
+                        });
+                    }
                     link
                 }
                 _ => {

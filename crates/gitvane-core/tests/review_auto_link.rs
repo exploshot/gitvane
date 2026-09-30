@@ -5,11 +5,13 @@ use gitvane_core::repository_provider_links::{
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use std::path::Path;
+use std::sync::{Arc, Barrier};
 use store::{
     open_app_sql_store, CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
     ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
-    RepositoryRecord, ReviewDraftRecord, ReviewDraftState, ReviewDraftVerdict, SqlStore,
-    StoredDeployment, StoredProviderKind, WorktreePresence, WorktreeRecord,
+    RepositoryProviderLinkOutcome, RepositoryRecord, ReviewDraftRecord, ReviewDraftState,
+    ReviewDraftVerdict, SqlStore, StoredDeployment, StoredProviderKind, WorktreePresence,
+    WorktreeRecord,
 };
 use tempfile::TempDir;
 
@@ -183,6 +185,142 @@ async fn silently_links_an_open_clone_recorded_only_as_a_repository_grant() {
         .expect("link lookup")
         .expect("link persisted");
     assert_eq!(link.local_repository_id, resolved);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_review_tabs_share_the_granted_clones_local_repository_id() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let worktree = root.path().join("open-clone");
+    let repository = git2::Repository::init(&worktree).expect("clone initialized");
+    repository.remote("origin", &format!("git@{HOST}:{FULL_PATH}.git")).expect("remote configured");
+    let worktree_path = worktree.to_str().expect("worktree path");
+    let git_dir = git_engine::repository_identity(worktree_path).expect("repository identity");
+    let git_dir_path = git_dir.to_str().expect("git dir");
+    store::record_authorized_repository(
+        &store,
+        store::DurableGrantee::Gui,
+        git_dir_path,
+        worktree_path,
+    )
+    .expect("open repository granted");
+    assert_eq!(store.list_repositories().await.expect("known clones").len(), 0);
+
+    let store = Arc::new(store);
+    let identity = Arc::new(identity);
+    let barrier = Arc::new(Barrier::new(2));
+    let resolve =
+        |store: Arc<SqlStore>, identity: Arc<ConnectedAccountIdentity>, barrier: Arc<Barrier>| {
+            tokio::spawn(async move {
+                resolve_review_tab_repository_impl(
+                    &store,
+                    &identity,
+                    "connection",
+                    REMOTE_ID,
+                    move |git_dir| {
+                        let worktree = granted_worktree(git_dir)?;
+                        tokio::task::block_in_place(|| barrier.wait());
+                        Ok(worktree)
+                    },
+                )
+                .await
+            })
+        };
+    let first = resolve(Arc::clone(&store), Arc::clone(&identity), Arc::clone(&barrier));
+    let second = resolve(Arc::clone(&store), Arc::clone(&identity), Arc::clone(&barrier));
+    let first_id = first.await.expect("first task completed").expect("first tab linked").0;
+    let second_id = second.await.expect("second task completed").expect("second tab linked").0;
+    assert_eq!(first_id, second_id);
+
+    let provider_repository = store
+        .find_provider_repository(provider_id.clone())
+        .await
+        .expect("provider repository lookup")
+        .expect("provider repository");
+    let stale_id = RecordId::generate().expect("stale caller id");
+    assert_ne!(stale_id, first_id);
+    let outcome = store
+        .persist_repository_provider_link(
+            RepositoryRecord {
+                id: stale_id,
+                canonical_git_dir: LocalDirectoryPath::parse(git_dir_path)
+                    .expect("canonical git dir"),
+                display_name: "open-clone".to_string(),
+                last_opened_at: 1,
+                pinned_rank: None,
+            },
+            provider_repository,
+            1,
+        )
+        .await
+        .expect("stale caller converged on linked clone");
+    let RepositoryProviderLinkOutcome::Linked(link) = outcome else {
+        panic!("same canonical path must reuse the linked local repository");
+    };
+    assert_eq!(link.local_repository_id, first_id);
+    assert_eq!(store.list_repositories().await.expect("linked clones").len(), 1);
+    let stored = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .expect("link persisted");
+    assert_eq!(stored.local_repository_id, first_id);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_link_adopts_a_concurrent_link_to_the_same_case_insensitive_clone_path() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let worktree = root.path().join("open-clone");
+    let repository = git2::Repository::init(&worktree).expect("clone initialized");
+    repository.remote("origin", &format!("git@{HOST}:{FULL_PATH}.git")).expect("remote configured");
+    let worktree_path = worktree.to_str().expect("worktree path");
+    let git_dir = git_engine::repository_identity(worktree_path).expect("repository identity");
+    let git_dir_path = git_dir.to_str().expect("git dir");
+    store::record_authorized_repository(
+        &store,
+        store::DurableGrantee::Gui,
+        git_dir_path,
+        worktree_path,
+    )
+    .expect("open repository granted");
+    let provider_repository = store
+        .find_provider_repository(provider_id.clone())
+        .await
+        .expect("provider repository lookup")
+        .expect("provider repository");
+    let concurrent_id = RecordId::generate().expect("concurrent local id");
+    let concurrent_repository = RepositoryRecord {
+        id: concurrent_id.clone(),
+        canonical_git_dir: LocalDirectoryPath::parse(&git_dir_path.to_ascii_uppercase())
+            .expect("case variant path"),
+        display_name: "open-clone".to_string(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+
+    let (resolved, _, _) =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |git_dir| {
+            let result = granted_worktree(git_dir)?;
+            let outcome = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(store.persist_repository_provider_link(
+                    concurrent_repository.clone(),
+                    provider_repository.clone(),
+                    1,
+                ))
+            })
+            .expect("concurrent link persisted");
+            assert!(matches!(outcome, RepositoryProviderLinkOutcome::Linked(_)));
+            Ok(result)
+        })
+        .await
+        .expect("concurrent link adopted");
+    assert_eq!(resolved, concurrent_id);
+    assert_eq!(store.list_repositories().await.expect("linked clones").len(), 1);
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .expect("concurrent link retained");
+    assert_eq!(link.local_repository_id, concurrent_id);
 }
 
 #[tokio::test]

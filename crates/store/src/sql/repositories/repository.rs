@@ -9,6 +9,7 @@ use crate::sql::tables::REPOSITORY_TABLE;
 use crate::sql::types::{LocalDirectoryPath, RecordId};
 
 const UPSERT_OPERATION: &str = "repository_upsert";
+const INSERT_IF_ABSENT_OPERATION: &str = "repository_insert_if_absent";
 const LIST_OPERATION: &str = "repository_list";
 const FIND_OPERATION: &str = "repository_find";
 const KEY_OWNED_ELSEWHERE: &str =
@@ -17,6 +18,24 @@ const KEY_OWNED_ELSEWHERE: &str =
 pub(crate) struct RepositoryRepository;
 
 impl RepositoryRepository {
+    pub(crate) fn insert_if_absent(
+        conn: &mut SqliteConnection,
+        record: &RepositoryRecord,
+    ) -> Result<()> {
+        use crate::sql::schema::repository::dsl as repository_dsl;
+
+        record.validated()?;
+        diesel::insert_into(repository_dsl::repository)
+            .values(DbRepository::from_record(record))
+            .on_conflict(repository_dsl::canonical_git_dir)
+            .do_nothing()
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(INSERT_IF_ABSENT_OPERATION, REPOSITORY_TABLE, error)
+            })?;
+        Ok(())
+    }
+
     pub(crate) fn upsert(conn: &mut SqliteConnection, record: &RepositoryRecord) -> Result<()> {
         use crate::sql::schema::repository::dsl as repository_dsl;
 

@@ -26,6 +26,7 @@ const LANE_UNTIL: &str = "--until=2028-01-05";
 const GRAPH_HIDDEN_REF_BUDGET: usize = 10_000;
 const NEAR_CAP_GRAPH_HIDDEN_REFS: usize = GRAPH_HIDDEN_REF_BUDGET - 1;
 const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
+const BROKEN_PIPE_HISTORY_COMMITS: usize = 2_048;
 
 fn test_limits() -> git_engine::GraphPageLimits {
     git_engine::GraphPageLimits {
@@ -219,6 +220,48 @@ fn complete_log_continues_past_the_graph_node_budget() {
     output.read_to_string(&mut text).unwrap();
     assert_eq!(text.lines().count(), cap + 1);
     assert!(!text.contains("truncated: node budget exhausted"));
+}
+
+#[test]
+fn broken_stdout_pipe_exits_with_sigpipe_status_without_stderr() {
+    let fixture = common::repository();
+    let reference = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let mut importer = Command::new("git")
+        .current_dir(&fixture.path)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = importer.stdin.take().unwrap();
+    for index in 0..BROKEN_PIPE_HISTORY_COMMITS {
+        writeln!(input, "commit {reference}").unwrap();
+        writeln!(input, "committer {AUTHOR} <{EMAIL}> 1700000000 +0000").unwrap();
+        writeln!(input, "data 24\npipe closure commit {index:04}").unwrap();
+        if index == 0 {
+            writeln!(input, "from {}", fixture.head).unwrap();
+        }
+        writeln!(input).unwrap();
+    }
+    drop(input);
+    assert!(importer.wait().unwrap().success());
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.path)
+        .args(["log", "--oneline"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader = child.stdout.take().unwrap();
+    let mut first_byte = [0];
+    let bytes_read = reader.read(&mut first_byte).unwrap();
+    drop(reader);
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(bytes_read, 1);
+    assert_eq!(output.status.code(), Some(141));
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[test]

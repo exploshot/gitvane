@@ -9,6 +9,7 @@ use std::{
 
 const OUTPUT_OPERATION: &str = "cli_output_write";
 const JSON_FLAG: &str = "--json";
+const SIGPIPE_EXIT_CODE: i32 = 141;
 const WARNING_PREFIX: &str = "warning: ";
 
 #[tokio::main]
@@ -107,9 +108,10 @@ fn json_line(reply: &Reply) -> Result<String, Error> {
 }
 
 fn write_output(mut writer: impl Write, output: &str) -> Result<(), Error> {
-    writer.write_all(output.as_bytes()).map_err(|error| Error::Repo {
-        operation: OUTPUT_OPERATION,
-        path: None,
-        detail: error.to_string(),
+    writer.write_all(output.as_bytes()).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(SIGPIPE_EXIT_CODE);
+        }
+        Error::Repo { operation: OUTPUT_OPERATION, path: None, detail: error.to_string() }
     })
 }

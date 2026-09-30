@@ -980,12 +980,13 @@ describe('repository view tab round trips', () => {
       graphReveal: null, selectedSha: null, workingPath: savedPath, workingRowKey: null,
       workingComparison: target, inspection: null,
       graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: { 'section:tags': false, 'remote:origin': true },
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retainedFile] })
     if (failed) commands.getDiffFile.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Hydration failed' } })
-    mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
 
     expect(commands.getWorktreeViewState).toHaveBeenCalledWith('/repo-a')
@@ -1007,6 +1008,16 @@ describe('repository view tab round trips', () => {
       expect(toasts.items).toHaveLength(1)
       expect(toasts.items[0]?.message).toBe(expectedNotice)
     }
+    const workspace = useWorkspaceStore(pinia)
+    const owner = workspace.activeTabId
+    expect(owner).not.toBeNull()
+    expect(workspace.explorerExpansionFor(owner!)).toEqual(saved.explorerSections)
+    workspace.setExplorerExpansion(owner!, 'section:stashes', true)
+    wrapper.unmount()
+    await flushPromises()
+    expect(commands.saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
+      explorerSections: { ...saved.explorerSections, 'section:stashes': true },
+    }))
   })
 
   it('drops saved inspection and reveal for a pruned worktree and names the missing selection', async () => {
@@ -1020,6 +1031,7 @@ describe('repository view tab round trips', () => {
       graphReveal: { kind: 'worktree', path: '/pruned' }, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/pruned', comparison: 'workdirToIndex', selectedPath: null },
       graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: { 'section:tags': false, 'remote:origin': true },
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
@@ -1027,6 +1039,7 @@ describe('repository view tab round trips', () => {
     await flushPromises()
     expect(commands.getWorktreeViewState).toHaveBeenCalledWith('/repo-a')
     expect(commands.getWorktreeState).not.toHaveBeenCalledWith('/repo-a', '/pruned')
+    expect(useWorkspaceStore(pinia).explorerExpansionFor(useWorkspaceStore(pinia).activeTabId!)).toEqual({ 'section:tags': false, 'remote:origin': true })
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo-a')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
     expect(toasts.items.map(toast => toast.message)).toEqual([VIEW_STATE_COPY.worktreeUnavailable('/pruned')])
@@ -1045,6 +1058,7 @@ describe('repository view tab round trips', () => {
       graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: null,
       graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
@@ -1067,6 +1081,7 @@ describe('repository view tab round trips', () => {
       graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'workdirToIndex', selectedPath: null },
       graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
@@ -1090,6 +1105,7 @@ describe('repository view tab round trips', () => {
       graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'workdirToIndex', selectedPath: null },
       graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
@@ -1201,6 +1217,7 @@ describe('repository view tab round trips', () => {
       graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'indexToHead', selectedPath: 'retained.ts' },
       graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
@@ -1237,6 +1254,7 @@ describe('repository view tab round trips', () => {
       graphReveal: null, selectedSha: null, workingPath: null, workingRowKey: null,
       workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'indexToHead', selectedPath: 'lost.ts' },
       graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+      explorerSections: {},
       layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })

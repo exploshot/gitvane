@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import { EXPLORER_EXPANSION_MAX_KEY_BYTES } from '@/constants/explorer'
 import { VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 
@@ -13,6 +14,7 @@ function fixture(path = '/repo'): WorktreeViewState {
   return { worktreePath: path, surface: 'history', search: '', explorerQuery: '', graphReveal: null,
     selectedSha: null, workingPath: null, workingRowKey: null, workingComparison: 'workdirToIndex', inspection: null,
     graphScrollTop: 120, diffScrollTop: 36, diffScrollLeft: 0,
+    explorerSections: {},
     layout: { explorerWidth: 220, inspectorWidth: 320, diffHeight: 300, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false } }
 }
 function setup() {
@@ -81,10 +83,19 @@ describe('worktree view persistence', () => {
     state.value.search = 'f'
     state.value.search = 'fix'
     state.value.layout.explorerWidth = 280
+    state.value.explorerSections = { 'section:tags': false }
     expect(saveWorktreeViewState).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
     expect(saveWorktreeViewState).toHaveBeenCalledTimes(1)
-    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ search: 'fix', layout: expect.objectContaining({ explorerWidth: 280 }) }))
+    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ search: 'fix', explorerSections: { 'section:tags': false }, layout: expect.objectContaining({ explorerWidth: 280 }) }))
+  })
+  it('accepts legacy states and validates bounded explorer section state', () => {
+    const legacy = fixture() as Omit<WorktreeViewState, 'explorerSections'> & { explorerSections?: Record<string, boolean> }
+    delete legacy.explorerSections
+    expect(normalizeWorktreeViewState(legacy)?.explorerSections).toEqual({})
+    expect(isWorktreeViewState({ ...fixture(), explorerSections: { 'section:tags': false } })).toBe(true)
+    expect(isWorktreeViewState({ ...fixture(), explorerSections: { 'section:tags': 'false' } })).toBe(false)
+    expect(isWorktreeViewState({ ...fixture(), explorerSections: { ['x'.repeat(EXPLORER_EXPANSION_MAX_KEY_BYTES + 1)]: true } })).toBe(false)
   })
   it('flushes the captured old worktree before restoring the next context', async () => {
     const { state, key, path } = setup(); await settle()

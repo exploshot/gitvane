@@ -31,6 +31,8 @@ fn view_state(path: &Path) -> WorktreeViewState {
             selected_path: Some("src/lib.rs".into()),
         }),
         pinned_ref: Some("refs/heads/main".into()),
+        explorer_sections: [("section:tags".into(), false), ("local:folder:topic/".into(), true)]
+            .into(),
         layout: RepositoryPaneLayout {
             explorer_width: 280,
             inspector_width: 360,
@@ -105,12 +107,17 @@ fn sqlite_round_trip_keeps_the_canonical_worktree_identity() {
         saved.inspection.as_ref().unwrap().selected_path
     );
     assert_eq!(restored.pinned_ref, saved.pinned_ref);
+    assert_eq!(restored.explorer_sections, saved.explorer_sections);
     assert_eq!(restored.layout.explorer_width, saved.layout.explorer_width);
     assert_eq!(restored.layout.inspector_width, saved.layout.inspector_width);
     assert_eq!(restored.layout.diff_height, saved.layout.diff_height);
     assert_eq!(restored.layout.explorer_collapsed, saved.layout.explorer_collapsed);
     assert_eq!(restored.layout.inspector_collapsed, saved.layout.inspector_collapsed);
     assert_eq!(restored.layout.diff_closed, saved.layout.diff_closed);
+    let mut legacy = serde_json::to_value(&saved).unwrap();
+    legacy.as_object_mut().unwrap().remove("explorerSections");
+    let restored_legacy: WorktreeViewState = serde_json::from_value(legacy).unwrap();
+    assert!(restored_legacy.explorer_sections.is_empty());
 }
 
 #[cfg(unix)]

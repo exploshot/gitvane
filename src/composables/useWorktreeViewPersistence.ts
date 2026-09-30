@@ -2,6 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/composables/graphSeedFilter'
+import { isExplorerExpansionMap, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
@@ -38,6 +39,7 @@ export function isWorktreeViewState(value: unknown): value is WorktreeViewState 
     && (value.diffScrollLeft === undefined || uint(value.diffScrollLeft))
     && (value.graphSeedFilter === undefined || isGraphSeedFilter(value.graphSeedFilter))
     && (value.pinnedRef === undefined || stringOrNull(value.pinnedRef))
+    && (value.explorerSections === undefined || isExplorerExpansionMap(value.explorerSections))
     && uint(layout.explorerWidth) && uint(layout.inspectorWidth) && uint(layout.diffHeight)
     && typeof layout.explorerCollapsed === 'boolean' && typeof layout.inspectorCollapsed === 'boolean' && typeof layout.diffClosed === 'boolean'
     && (reveal === null || object(reveal) && (reveal.kind === 'commit' && typeof reveal.sha === 'string' || reveal.kind === 'worktree' && typeof reveal.path === 'string'))
@@ -45,7 +47,7 @@ export function isWorktreeViewState(value: unknown): value is WorktreeViewState 
 }
 export function normalizeWorktreeViewState(value: unknown): NormalizedWorktreeViewState | null {
   if (!isWorktreeViewState(value)) return null
-  return { ...value, graphScrollTop: value.graphScrollTop ?? 0, diffScrollTop: value.diffScrollTop ?? 0, diffScrollLeft: value.diffScrollLeft ?? 0 }
+  return { ...value, explorerSections: normalizeExplorerExpansions(value.explorerSections), graphScrollTop: value.graphScrollTop ?? 0, diffScrollTop: value.diffScrollTop ?? 0, diffScrollLeft: value.diffScrollLeft ?? 0 }
 }
 function clone(state: WorktreeViewState): WorktreeViewState { return JSON.parse(JSON.stringify(state)) as WorktreeViewState }
 

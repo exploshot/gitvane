@@ -170,6 +170,7 @@ fn view_state(worktree: &Path) -> WorktreeViewState {
         working_row_key: None,
         inspection: None,
         pinned_ref: None,
+        explorer_sections: Default::default(),
         layout: RepositoryPaneLayout {
             explorer_width: 1,
             inspector_width: 1,

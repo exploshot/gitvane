@@ -57,6 +57,7 @@ import { useSubmodules } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBTREE_ADD_ACTION_KEY, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import { normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
 import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
@@ -746,6 +747,7 @@ function captureScroll(event: Event): void {
   }
 }
 function captureView(): WorktreeViewState {
+  const tabId = workspace.activeTabId
   return {
     worktreePath: repoPath.value ?? '', surface: tab.value, search: search.value, explorerQuery: explorerQuery.value,
     graphReveal: graphReveal.value, selectedSha: selectedSha.value,
@@ -754,6 +756,7 @@ function captureView(): WorktreeViewState {
     workingComparison: diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex',
     inspection: inspectionPath.value === null ? null : { path: inspectionPath.value, comparison: inspectionComparison.value, selectedPath: inspectionSelectedPath.value },
     graphScrollTop: graphScrollTop.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
+    explorerSections: tabId === null ? {} : normalizeExplorerExpansions(workspace.explorerExpansionFor(tabId)),
     layout: { explorerWidth: Math.round(leftWidth.value), inspectorWidth: Math.round(rightWidth.value), diffHeight: Math.round(diffHeight.value),
       explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, diffClosed: diffClosed.value },
   }
@@ -783,6 +786,7 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   const scopedTab = repository.activeTabId
   const worktreeLoadState = repository.worktreeLoadState
   const worktreeRows = repository.worktreeRows
+  if (workspace.activeTabId !== null) workspace.restoreExplorerExpansions(workspace.activeTabId, state.explorerSections)
   inspection.close()
   graphReveal.value = null
   search.value = state.search

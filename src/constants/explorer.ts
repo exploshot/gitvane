@@ -74,3 +74,5 @@ export const EXPLORER_SECTION_IDS = [
 ] as const
 export type ExplorerSectionId = typeof EXPLORER_SECTION_IDS[number]
 export const EXPLORER_PR_VIEWS_EXPANSION_KEY = 'section:pr-views'
+export const EXPLORER_EXPANSION_MAX_KEYS = 4096
+export const EXPLORER_EXPANSION_MAX_KEY_BYTES = 1024

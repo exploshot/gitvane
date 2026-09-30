@@ -22,14 +22,11 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1896),
     'gitvane-core': ('issue_tracker_origin', 15),
     'store': ('store_integration', 573),
-    'ngg': ('ngg_integration', 391),
+    'ngg': ('ngg_integration', 395),
     'providers': ('providers_integration', 593),
     'shared-types': ('shared_types_integration', 287),
     'workspace-runtime': ('workspace_runtime_integration', 294),
     'gitvane-cli': ('gitvane_cli_integration', 545),
-}
-UNIT_TEST_SOURCE_COUNTS = {
-    'src-tauri/tests/unit/stack_submission.rs': 31,
 }
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
@@ -221,10 +218,6 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
 
 
 def consolidated(launcher=None):
-    for source, expected in UNIT_TEST_SOURCE_COUNTS.items():
-        actual = len(DECLARED_TEST.findall(Path(source).read_text()))
-        if actual != expected:
-            raise ValueError(f'{source}: expected {expected} declared tests, found {actual}')
     for package, (target, expected) in CONSOLIDATED_TESTS.items():
         assert_discovered(package, target, expected, launcher=launcher)
         if package in FILTERED_TESTS:

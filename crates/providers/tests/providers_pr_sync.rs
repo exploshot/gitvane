@@ -24,8 +24,9 @@ use providers::gitlab::{
     GitlabAdapter, GitlabChangeSize, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES,
 };
 use providers::transport::{
-    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger, ApiClient, HttpResponse,
-    HttpTransport, ResponseFuture, TransportFault, TransportResult, MAX_RESPONSE_BYTES,
+    jitter::Jitter, origin::InstanceOrigin, pagination::DEFAULT_PAGE_SIZE,
+    rate_limit::RateLimitLedger, ApiClient, HttpResponse, HttpTransport, ResponseFuture,
+    TransportFault, TransportResult, MAX_RESPONSE_BYTES,
 };
 use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
@@ -1600,6 +1601,45 @@ async fn gitlab_change_size_counts_unified_diff_lines() {
 }
 
 #[tokio::test]
+async fn gitlab_change_size_counts_all_pages_with_explicit_page_size() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let first_page = vec![json!({ "diff": "@@ -0,0 +1 @@\n+new\n" }); DEFAULT_PAGE_SIZE as usize];
+    let second_page = json!([{ "diff": "@@ -1 +0,0 @@\n-old\n" }]);
+    let next = format!(
+        "<https://gitlab.com/api/v4/projects/42/merge_requests/7/diffs?page=2&per_page={DEFAULT_PAGE_SIZE}>; rel=\"next\""
+    );
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!(first_page), Some(&next), &[]),
+        gitlab_ok_response(second_page, None, &[]),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let size = adapter
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        size,
+        GitlabChangeSize::Counted { additions: i64::from(DEFAULT_PAGE_SIZE), deletions: 1 }
+    );
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    let request_population = requests.len();
+    assert_eq!(request_population, 2);
+    for request in requests.iter() {
+        assert_eq!(
+            request.url().query_pairs().find(|(key, _)| key == "per_page").map(|(_, value)| value),
+            Some(DEFAULT_PAGE_SIZE.to_string().into())
+        );
+    }
+    assert_eq!(
+        requests[1].url().query_pairs().find(|(key, _)| key == "page").map(|(_, value)| value),
+        Some("2".into())
+    );
+}
+
+#[tokio::test]
 async fn gitlab_change_size_cap_discards_the_whole_count() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
@@ -1709,7 +1749,7 @@ async fn capped_gitlab_diffs_refetch_with_the_same_head_and_base() {
     let mut replies = Vec::new();
     for page in 1..=MAX_GITLAB_DIFF_PAGES {
         let next = format!(
-            "<https://gitlab.com/api/v4/projects/42/merge_requests/7/diffs?page={}>; rel=\"next\"",
+            "<https://gitlab.com/api/v4/projects/42/merge_requests/7/diffs?page={}&per_page={DEFAULT_PAGE_SIZE}>; rel=\"next\"",
             page + 1
         );
         replies.push(gitlab_ok_response(files.clone(), Some(&next), &[]));

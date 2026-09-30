@@ -16,7 +16,7 @@ use crate::contract::{
     },
     time::{Timestamp, MIN_EPOCH_SECONDS},
 };
-use crate::github::borrow_path;
+use crate::github::{borrow_path, page_query};
 use crate::gitlab::{gitlab_merge_requests_query, GitlabAdapter, GITLAB_QUERY_STATE_ALL};
 use crate::transport::pagination::PageCursor;
 use crate::wire;
@@ -182,6 +182,7 @@ impl GitlabAdapter {
             return Ok(GitlabChangeSize::Unchanged);
         }
         path.extend(["merge_requests".into(), number.to_string(), "diffs".into()]);
+        let query = page_query();
         let mut cursor = PageCursor::First;
         let mut pages = 0usize;
         let mut bytes = 0usize;
@@ -192,7 +193,7 @@ impl GitlabAdapter {
             if pages >= MAX_GITLAB_DIFF_PAGES {
                 return Ok(GitlabChangeSize::Absent);
             }
-            let page = self.client().page(&borrow_path(&path), &[], cursor).await?;
+            let page = self.client().page(&borrow_path(&path), &query, cursor).await?;
             pages += 1;
             for file in &page.items {
                 files += 1;

@@ -805,7 +805,7 @@ fn dispatch_read(
                     oneline,
                     hidden,
                     &filter,
-                    git_engine::GraphPageLimits::default().parent_walk_options(environment),
+                    environment,
                 )?)
             } else if oneline {
                 let hidden = request

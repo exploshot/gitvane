@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1899),
+    'git-engine': ('git_engine_integration', 1852),
     'gitvane-core': ('issue_tracker_origin', 15),
     'store': ('store_integration', 604),
     'ngg': ('ngg_integration', 393),
@@ -56,8 +56,64 @@ EXPECTED_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': '67c58fa6ea658bf9a68d8e4a302e2fe97f991369d8348caf7a919a4ab651b46c',
     'gitvane-cli': '0d76de8fc95c5072d74ec8b4447e950016eabac73510c55c37dcd3efbfad54b2',
 }
+GIT_ENGINE_REMOVED_GRAPH_TESTS = (
+    'additional_root_does_not_change_a_merge_parents_first_match',
+    'ambiguous_filtered_parents_reuse_shared_unmatched_ancestry',
+    'ambiguous_matching_chain_worker',
+    'ambiguous_merge_page_worker',
+    'ambiguous_root_cutoffs_do_not_restart_ancestry_walks',
+    'ambiguous_roots_exclude_the_shared_matching_chain',
+    'ambiguous_roots_exclude_the_shared_unmatched_chain',
+    'ambiguous_unmatched_chain_worker',
+    'bounded_filtered_graph_page_worker',
+    'converged_filtered_parents_reuse_shared_ancestry',
+    'delayed_graph_parent_worker',
+    'disjoint_root_does_not_choose_another_merges_filtered_parent',
+    'distant_ambiguous_merge_parent_uses_its_own_topological_order',
+    'distant_filtered_parents_span_more_than_ten_thousand_commits',
+    'distant_merge_parent_matches_stock_git_beyond_the_first_batch',
+    'distant_shared_match_batch_does_not_restart_root_walks',
+    'filtered_graph_parent_batch_has_no_per_parent_revwalk',
+    'filtered_graph_parent_scan_has_a_time_budget',
+    'filtered_graph_parent_scan_stops_near_page_boundary',
+    'filtered_merge_parent_lookup_reads_only_matching_prefix',
+    'filtered_merge_parent_lookup_stops_at_last_early_match',
+    'first_page_parent_does_not_scan_a_resolved_unrelated_branch',
+    'graph_parent_walk_defaults_to_five_seconds',
+    'last_early_filtered_merge_parent_worker',
+    'lazy_filtered_merge_parent_worker',
+    'linear_graph_parent_batch_uses_the_bounded_stream',
+    'matching_descendant_from_another_root_preserves_filtered_parent',
+    'matching_root_still_delays_another_merges_filtered_parent',
+    'merge_heavy_parent_batch_does_not_query_each_candidate_ancestry',
+    'merge_waits_for_both_branches_before_selecting_a_shared_match',
+    'nested_ambiguous_roots_exclude_the_shared_unmatched_chain',
+    'nested_ambiguous_unmatched_chain_worker',
+    'shared_ancestry_visit_set_is_bounded_by_records',
+    'shared_independent_branches_do_not_rescan_unreachable_records',
+    'shared_match_merge_page_uses_bounded_git_queries',
+    'shared_match_respects_git_replacement_topology',
+    'shared_matching_parent_keeps_first_parent_priority',
+    'shared_matching_parent_uses_stock_topology_with_newer_second_parent',
+    'shared_merge_ancestry_is_resolved_once_for_many_roots',
+    'shared_merge_ancestry_is_resolved_with_unique_parent_first',
+    'shared_merge_ancestry_stays_within_record_visit_budget',
+    'shared_merge_ancestry_with_distinct_matches_and_pending_sides_matches_stock_git',
+    'shared_merge_entries_bound_actual_ancestry_visits',
+    'shared_merge_roots_stay_within_the_runtime_visit_budget',
+    'shared_merge_visit_counter_includes_repeated_root_visits',
+    'shared_parent_order_is_independent_of_another_roots_descendant',
+    'shared_parent_waits_for_independent_branch_with_newer_match',
+    'unrelated_merge_candidates_do_not_repeat_ancestry_walks',
+)
+GIT_ENGINE_ADDED_GRAPH_TEST = 'filtered_graph_without_matching_direct_parents_draws_no_edges'
+GIT_ENGINE_RENAMED_GRAPH_TESTS = {
+    'hidden_ref_and_author_graph_page_batches_parent_queries': 'hidden_ref_and_author_graph_page_batches_ancestry_queries',
+    'merge_parent_author_graph_page_batches_parent_queries': 'merge_parent_author_graph_page_batches_ancestry_queries',
+}
+
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1898),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1851),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 603),
 }
 REQUIRED_TEST_NAMES = {
@@ -205,9 +261,24 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
-        baseline_names = (name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::'))
-        basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
-        actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()
+        baseline_names = [name for name in names if package != 'git-engine' or not name.startswith('commit_row_actions::')]
+        if package == 'git-engine':
+            added = f'graph_pages::{GIT_ENGINE_ADDED_GRAPH_TEST}'
+            if baseline_names.count(added) != 1:
+                raise ValueError('git-engine: added graph contract test is missing or repeated')
+            baseline_names.remove(added)
+            for current, previous in GIT_ENGINE_RENAMED_GRAPH_TESTS.items():
+                current = f'graph_pages::{current}'
+                if baseline_names.count(current) != 1:
+                    raise ValueError(f'git-engine: renamed graph test {current} is missing or repeated')
+                baseline_names.remove(current)
+                baseline_names.append(f'graph_pages::{previous}')
+            removed = {f'graph_pages::{name}' for name in GIT_ENGINE_REMOVED_GRAPH_TESTS}
+            if removed & set(baseline_names):
+                raise ValueError('git-engine: removed graph tests are still present')
+            baseline_names.extend(removed)
+        basenames = [name.rsplit('::', 1)[-1] for name in baseline_names]
+        actual_digest = hashlib.sha256('\n'.join(sorted(basenames)).encode()).hexdigest()
         if actual_digest != expected_digest:
             raise ValueError(
                 f'{identity}: discovered test names differ from approved inventory; '

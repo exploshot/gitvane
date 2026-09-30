@@ -29,10 +29,7 @@ const DEFAULT_LOG_HISTORY_COMMITS: usize = 51;
 const BROKEN_PIPE_HISTORY_COMMITS: usize = 2_048;
 
 fn test_limits() -> git_engine::GraphPageLimits {
-    git_engine::GraphPageLimits {
-        max_parent_walk_time: None,
-        ..git_engine::GraphPageLimits::default()
-    }
+    git_engine::GraphPageLimits::default()
 }
 
 #[test]
@@ -305,7 +302,7 @@ fn graph_log_near_cap_hidden_refs_reaches_renderer_on_both_cursor_pages() {
             true,
             &hidden_refs,
             &git_engine::LogFilter::default(),
-            test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .unwrap();
         assert!(text.contains(summary));

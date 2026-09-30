@@ -14,11 +14,8 @@ import {
   PR_INBOX_BUCKET_COPY,
   PR_INBOX_BUCKETS,
   PR_INBOX_COPY as copy,
-  PR_INBOX_CI_RAW_VALUES,
-  PR_INBOX_DIFF_BUCKET_LINES,
   PR_INBOX_FILTER_NAME_MAX_LENGTH,
   PR_INBOX_FILTER_TEXT_MAX_LENGTH,
-  PR_INBOX_MAX_DIFF_BUCKET,
   PR_INBOX_OVERSCAN_ROWS,
   PR_INBOX_ROW_HEIGHT_PX,
   PR_INBOX_STALE_REASON_COPY,
@@ -27,7 +24,7 @@ import {
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
-import type { InboxRankingSignal, PrInboxAccountStatus, PrInboxRow } from '@/types/generated/bindings'
+import type { PrInboxAccountStatus, PrInboxRow } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
 const {
@@ -105,38 +102,6 @@ function updatedLabel(updatedAt: number): string {
 
 function ranking(row: PrInboxRow) {
   return store.rankingForRow(row)
-}
-
-function signalValue(row: PrInboxRow, signal: InboxRankingSignal): number | null {
-  const component = ranking(row)?.scoreBreakdown.find((entry) => entry.signal === signal)
-  return component?.value.kind === 'available' ? component.value.rawValue : null
-}
-
-function checksLabel(row: PrInboxRow): string | null {
-  const value = signalValue(row, 'ciUrgency')
-  if (value === PR_INBOX_CI_RAW_VALUES.pending) return copy.checksPending
-  if (value === PR_INBOX_CI_RAW_VALUES.failed) return copy.checksFailed
-  if (value === PR_INBOX_CI_RAW_VALUES.clear) return copy.checksClearOrUnknown
-  return null
-}
-
-function checksTone(row: PrInboxRow): 'neutral' | 'running' | 'failed' {
-  const value = signalValue(row, 'ciUrgency')
-  if (value === PR_INBOX_CI_RAW_VALUES.pending) return 'running'
-  if (value === PR_INBOX_CI_RAW_VALUES.failed) return 'failed'
-  return 'neutral'
-}
-
-function changeSizeLabel(row: PrInboxRow): string | null {
-  const bucket = signalValue(row, 'diffSizeBucket')
-  if (bucket === null || !Number.isSafeInteger(bucket) || bucket < 0 || bucket > PR_INBOX_MAX_DIFF_BUCKET) {
-    return null
-  }
-  if (bucket === 0) return copy.noChangedLines
-  if (bucket === PR_INBOX_MAX_DIFF_BUCKET) {
-    return copy.changedLineMinimum((PR_INBOX_MAX_DIFF_BUCKET - 1) * PR_INBOX_DIFF_BUCKET_LINES + 1)
-  }
-  return copy.changedLineRange((bucket - 1) * PR_INBOX_DIFF_BUCKET_LINES + 1, bucket * PR_INBOX_DIFF_BUCKET_LINES)
 }
 
 function removeFilter(id: 'title' | 'repository' | 'drafts' | 'unsupported'): void {
@@ -236,7 +201,7 @@ async function saveFilter(): Promise<void> {
 
     <p v-if="!editable" role="status" class="pr-inbox-note">{{ copy.unsupportedFilter }}</p>
     <p v-if="rejectedFilterCount > 0" role="status" class="pr-inbox-note">{{ copy.rejectedFilters(rejectedFilterCount) }}</p>
-    <p v-if="error !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ error }}</p>
+    <p v-if="error !== null && rows.length > 0" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ error }}</p>
     <p v-if="syncError !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.sync-error">{{ copy.syncFailed(syncError) }}</p>
     <p v-if="rankingError !== null" role="status" class="pr-inbox-note" data-ui="pr-inbox.ranking-error">{{ REVIEW_ANALYSIS_COPY.rankingUnavailable }}</p>
     <ul v-if="reconnectAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.reconnect">
@@ -267,6 +232,10 @@ async function saveFilter(): Promise<void> {
     </div>
 
     <GcEmptyState v-if="rows.length === 0 && loading" icon="spinner" :line="copy.loading" />
+    <div v-else-if="rows.length === 0 && error !== null" class="pr-inbox-load-error" data-ui="pr-inbox.load-error">
+      <GcEmptyState icon="failed" :line="error" :detail="copy.unavailableDetail" />
+      <GcButton data-ui="pr-inbox.retry" variant="secondary" @click="store.load()">{{ copy.refresh }}</GcButton>
+    </div>
     <GcEmptyState v-else-if="rows.length === 0 && hasUnavailableResults" icon="failed" :line="copy.unavailable" :detail="copy.unavailableDetail" data-ui="pr-inbox.unavailable" />
     <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />
     <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">
@@ -293,7 +262,6 @@ async function saveFilter(): Promise<void> {
               </span>
             </span>
             <span class="pr-inbox-row-statuses">
-              <GcStatusPill v-if="checksLabel(row) !== null" class="shrink-0" :tone="checksTone(row)" :label="checksLabel(row) ?? ''" data-ui="pr-inbox.checks" />
               <GcStatusPill
                 class="shrink-0"
                 :tone="row.pullRequest.reviewDecision === null ? 'neutral' : PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]"
@@ -306,7 +274,6 @@ async function saveFilter(): Promise<void> {
                 :label="row.isDraft ? copy.draft : copy.readyForReview"
                 data-ui="pr-inbox.draft-state"
               />
-              <GcStatusPill v-if="changeSizeLabel(row) !== null" class="shrink-0" tone="neutral" :label="changeSizeLabel(row) ?? ''" data-ui="pr-inbox.change-size" />
             </span>
           </button>
         </li>
@@ -335,6 +302,7 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-filter-chip { display: inline-flex; align-items: center; gap: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-14); padding: 0 var(--gc-size-8); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10_5); }
 .pr-inbox-filter-chip:hover { background: var(--gc-panel); color: var(--gc-tx); }
 .pr-inbox-hidden-count { color: var(--gc-tx2); font-size: var(--gc-size-11_5); }
+.pr-inbox-load-error { display: flex; align-items: center; gap: var(--gc-size-8); }
 .pr-inbox-row { display: flex; align-items: center; gap: var(--gc-size-10); width: 100%; height: 100%; border-bottom: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-7) var(--gc-size-14); text-align: left; }
 .pr-inbox-row:hover { background: var(--gc-elev); }
 .pr-inbox-number { width: var(--gc-size-44); flex: none; color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11_5); }

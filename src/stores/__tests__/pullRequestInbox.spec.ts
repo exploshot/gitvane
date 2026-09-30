@@ -129,7 +129,7 @@ describe('pull request inbox store', () => {
     await store.sweep()
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(store.rows).toHaveLength(2)
-    expect(store.syncError).toBe('Sweep rejected')
+    expect(store.syncError).toBe(PR_INBOX_COPY.operationFailed)
     expect(store.syncing).toBe(false)
   })
 
@@ -272,9 +272,11 @@ describe('pull request inbox store', () => {
     expect(store.filter).toEqual({ query: null, includeDrafts: true })
     expect(store.page).toBeNull()
     expect(store.rows).toHaveLength(0)
-    expect(store.error).toBe('Unfiltered page failed')
+    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
     expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
-      .toBe('Unfiltered page failed')
+      .toBe(PR_INBOX_COPY.operationFailed)
+    expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
+      .not.toContain('Unfiltered page failed')
   })
 
   it('drops a duplicate row reported by two accounts for the same repository and number', async () => {

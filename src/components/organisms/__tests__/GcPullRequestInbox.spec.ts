@@ -9,7 +9,7 @@ import { prInboxFilterFromFields } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
-import type { InboxScoreComponent, PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
+import type { PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   sweepPullRequestInbox: vi.fn(),
@@ -35,15 +35,6 @@ const rows = [
   { ...updatedRow, pullRequest: { ...updatedRow.pullRequest, providerUpdatedAt: 1_700_000_000 } },
   inboxRow(12, { isDraft: true, repositoryFullPath: 'acme/gadgets', repositoryRemoteId: 'remote-repository-2' }, 'Draft gadget'),
   inboxRow(13, { connectionId: 'gitlab|account-2', repositoryFullPath: 'group/sub/tools', repositoryRemoteId: 'remote-repository-3' }, 'Tool change'),
-]
-const scoreBreakdown: InboxScoreComponent[] = [
-  { signal: 'reviewRequestedFromMe', value: { kind: 'available', rawValue: 1 }, weight: 1, contribution: 1 },
-  { signal: 'mentionedMe', value: { kind: 'unavailable' }, weight: 1, contribution: 0 },
-  { signal: 'ciUrgency', value: { kind: 'available', rawValue: 2 }, weight: 1, contribution: 2 },
-  { signal: 'draft', value: { kind: 'available', rawValue: 0 }, weight: 1, contribution: 0 },
-  { signal: 'ageDays', value: { kind: 'available', rawValue: 14 }, weight: 1, contribution: 14 },
-  { signal: 'diffSizeBucket', value: { kind: 'available', rawValue: 5 }, weight: 1, contribution: 5 },
-  { signal: 'configuredTeammateAuthor', value: { kind: 'unavailable' }, weight: 1, contribution: 0 },
 ]
 const emptyRanking = { policyVersion: 1, evaluatedAt: 1, accounts: [], truncated: false, rows: [] }
 const statuses: PrInboxAccountStatus[] = [
@@ -126,22 +117,17 @@ describe('GcPullRequestInbox', () => {
     expect(tabs[0]!.attributes('aria-selected')).toBe('true')
   })
 
-  it('uses ranking signals for row status without exposing the raw rank score', async () => {
+  it('does not expose the raw rank score', async () => {
     expect(rows.length).toBeGreaterThan(0)
-    expect(scoreBreakdown.length).toBeGreaterThan(0)
     mockCommands.rankPullRequestInbox.mockResolvedValue(ok({
-      ...emptyRanking, rows: [{ row: rows[0]!, rankScore: 12, scoreBreakdown }],
+      ...emptyRanking, rows: [{ row: rows[0]!, rankScore: 12, scoreBreakdown: [] }],
     }))
 
     const wrapper = await mountInbox()
 
     expect(wrapper.findAll('[data-ui="pr-inbox.score"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-ui="pr-inbox.checks"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-ui="pr-inbox.review-state"]')).toHaveLength(rows.length)
     expect(wrapper.findAll('[data-ui="pr-inbox.draft-state"]')).toHaveLength(rows.length)
-    expect(wrapper.findAll('[data-ui="pr-inbox.change-size"]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-ui="pr-inbox.checks"]')[0]?.text()).toBe(PR_INBOX_COPY.checksFailed)
-    expect(wrapper.findAll('[data-ui="pr-inbox.change-size"]')[0]?.text()).toBe(PR_INBOX_COPY.changedLineRange(1001, 1250))
   })
 
   it('keeps row status visible when ranking cannot be computed', async () => {
@@ -152,8 +138,27 @@ describe('GcPullRequestInbox', () => {
     const renderedRows = wrapper.findAll('[data-ui="pr-inbox.row"]')
     expect(renderedRows).toHaveLength(rows.length)
     expect(wrapper.findAll('[data-ui="pr-inbox.score"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-ui="pr-inbox.checks"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-ui="pr-inbox.change-size"]')).toHaveLength(0)
+  })
+
+  it('shows a mapped error state with retry after dashboard navigation fails', async () => {
+    const wrapper = await mountInbox()
+    mockCommands.listPullRequestInbox.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Provider outage details' },
+    })
+
+    const { usePullRequestInboxStore } = await import('@/stores/pullRequestInbox')
+    await usePullRequestInboxStore().selectDashboardBucket('reviewRequested')
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="pr-inbox.load-error"]').text()).toContain(PR_INBOX_COPY.operationFailed)
+    expect(wrapper.get('[data-ui="pr-inbox.load-error"]').text()).not.toContain('Provider outage details')
+    expect(wrapper.findAll('[data-ui="pr-inbox.load-error"]').at(0)?.text()).not.toContain('No open pull requests')
+    expect(wrapper.findAll('[data-ui="pr-inbox.retry"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(0)
+    const callsBeforeRetry = mockCommands.listPullRequestInbox.mock.calls.length
+    await wrapper.get('[data-ui="pr-inbox.retry"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(callsBeforeRetry + 1)
   })
 
   it('marks only draft pull requests as drafts', async () => {

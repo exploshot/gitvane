@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
 import {
   getPrInboxLastUsedFilter,
   listPullRequestInbox,
@@ -217,8 +216,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           this.savedFilterId = saved.filters.some((entry) => entry.id === lastUsed.savedFilterId) ? lastUsed.savedFilterId : null
         }
         this.restored = true
-      } catch (reason: unknown) {
-        this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+      } catch {
+        this.error = PR_INBOX_COPY.operationFailed
       }
     },
     async load(): Promise<void> {
@@ -261,15 +260,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           if (generation !== this.generation || bucket !== this.bucket) return
           this.rankedRows = ranking.rows
           this.rankingError = null
-        } catch (reason: unknown) {
-          if (generation === this.generation && bucket === this.bucket) this.rankingError = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+        } catch {
+          if (generation === this.generation && bucket === this.bucket) this.rankingError = PR_INBOX_COPY.operationFailed
         }
-      } catch (reason: unknown) {
+      } catch {
         if (generation === this.generation) {
-          const message = errorMessage(reason, PR_INBOX_COPY.operationFailed)
-          this.error = message
+          this.error = PR_INBOX_COPY.operationFailed
           if (filter.query === null && filter.includeDrafts) {
-            useToastStore().show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message })
+            useToastStore().show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
           }
         }
       } finally {
@@ -283,8 +281,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       this.lastSyncSummary = null
       try {
         this.lastSyncSummary = await sweepPullRequestInbox()
-      } catch (reason: unknown) {
-        this.syncError = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+      } catch {
+        this.syncError = PR_INBOX_COPY.operationFailed
       } finally {
         this.syncing = false
       }
@@ -333,9 +331,9 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         this.savedFilterId = saved.id
         this.error = null
         await this.rememberFilter()
-      } catch (reason: unknown) {
+      } catch {
         if (selectionRevision === this.selectionRevision && saveRevision === this.saveRevision) {
-          this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+          this.error = PR_INBOX_COPY.operationFailed
         }
       } finally {
         this.pendingSaveCount -= 1
@@ -349,8 +347,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           this.savedFilterId = null
           await this.rememberFilter()
         }
-      } catch (reason: unknown) {
-        this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+      } catch {
+        this.error = PR_INBOX_COPY.operationFailed
       }
     },
     rememberFilter(): Promise<void> {
@@ -360,8 +358,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const write = (lastUsedWrites.get(toRaw(this)) ?? Promise.resolve()).then(async () => {
         try {
           await setPrInboxLastUsedFilter(lastUsed)
-        } catch (reason: unknown) {
-          this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+        } catch {
+          this.error = PR_INBOX_COPY.operationFailed
         }
       })
       lastUsedWrites.set(toRaw(this), write)

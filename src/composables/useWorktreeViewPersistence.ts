@@ -5,7 +5,7 @@ import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/compo
 import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, WORKTREE_VIEW_STATE_FRAMING_BYTES, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES } from '@/constants/explorer'
+import { EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES, WORKTREE_VIEW_STATE_FRAMING_BYTES, WORKTREE_VIEW_STATE_IDENTITY_HEADROOM_BYTES, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES } from '@/constants/explorer'
 import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/types/generated/bindings'
 import type { WorktreeViewState } from '@/types/generated/bindings'
@@ -56,7 +56,9 @@ function clone(state: WorktreeViewState): WorktreeViewState { return JSON.parse(
 const viewStateEncoder = new TextEncoder()
 function fitExplorerSections(state: WorktreeViewState): WorktreeViewState {
   const emptySections = {}
-  const bodyWithoutSections = viewStateEncoder.encode(JSON.stringify([state.worktreePath, { ...state, explorerSections: emptySections }])).length
+  const sizeState = { ...state, worktreePath: '', explorerSections: emptySections }
+  const bodyWithoutSections = viewStateEncoder.encode(JSON.stringify(['', sizeState])).length
+    + WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES + WORKTREE_VIEW_STATE_IDENTITY_HEADROOM_BYTES
   const emptySectionsBytes = viewStateEncoder.encode(JSON.stringify(emptySections)).length
   const availableBytes = WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES - WORKTREE_VIEW_STATE_FRAMING_BYTES - bodyWithoutSections + emptySectionsBytes
   return { ...state, explorerSections: normalizeExplorerExpansions(state.explorerSections, undefined,
@@ -97,6 +99,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   let latest: WorktreeViewState | null = null
+  let pendingInteraction: { key: string | null; path: string | null; state: WorktreeViewState; latest?: WorktreeViewState } | null = null
   let dirty = false
   let disposed = false
   const snapshot = computed(() => fitExplorerSections(withGraphSeedFilter(withGraphPin(adapter.capture()))))
@@ -127,7 +130,12 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     return enqueue(state)
   }
   function capture(): void {
-    if (disposed || !loaded || restoring.value || activeKey === null || activeKey !== adapter.key.value || activePath !== adapter.path.value) return
+    if (disposed) return
+    if (!loaded && pendingInteraction?.key === adapter.key.value && pendingInteraction.path === adapter.path.value) {
+      pendingInteraction.latest = clone(snapshot.value)
+      return
+    }
+    if (!loaded || restoring.value || activeKey === null || activeKey !== adapter.key.value || activePath !== adapter.path.value) return
     latest = clone(snapshot.value)
     dirty = true
     clearTimer()
@@ -139,6 +147,9 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     if (key === activeKey && path === activePath) return
     const previousWrites = flush()
     const request = ++generation
+    const retainedInteraction = pendingInteraction?.key === key && pendingInteraction.path === path
+      ? pendingInteraction : null
+    pendingInteraction = retainedInteraction
     activeKey = key; activePath = path; latest = null; loaded = false; dirty = false; notice.value = null
     restoreError.value = null
     restoring.value = key !== null && path !== null
@@ -162,24 +173,50 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
           state = result.data.state
         }
       }
+      let loadedExplorerSections: Record<string, boolean> | null = null
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)
         if (normalized === null || normalized.worktreePath !== path) { restoreError.value = copy.invalid; return }
+        loadedExplorerSections = normalized.explorerSections
         seedGraphPin(path, normalized.pinnedRef ?? null)
         seedGraphFilter(path, normalized.graphSeedFilter ?? null)
-        const restoredNotice = await adapter.restore(normalized, current)
+        const interactionChangedSections = retainedInteraction?.latest !== undefined
+          && JSON.stringify(retainedInteraction.state.explorerSections) !== JSON.stringify(retainedInteraction.latest.explorerSections)
+        const restoreState = interactionChangedSections
+          ? { ...normalized, explorerSections: retainedInteraction.latest?.explorerSections ?? normalized.explorerSections }
+          : normalized
+        const restoredNotice = await adapter.restore(restoreState, current)
         if (current()) notice.value = restoredNotice
-      } else { seedGraphPin(path, null); seedGraphFilter(path, null) }
+      } else {
+        seedGraphPin(path, null)
+        seedGraphFilter(path, null)
+      }
       if (!current()) return
       loaded = true
       latest = clone(snapshot.value)
+      const interactionChangedSections = retainedInteraction?.latest !== undefined
+        && JSON.stringify(retainedInteraction.state.explorerSections) !== JSON.stringify(retainedInteraction.latest.explorerSections)
+      if (retainedInteraction !== null && interactionChangedSections) {
+        const saved = loadedExplorerSections ?? retainedInteraction.state.explorerSections
+        if (JSON.stringify(latest.explorerSections) !== JSON.stringify(saved)) {
+          pendingInteraction = null
+          dirty = true
+          clearTimer()
+          timer = setTimeout(() => { void flush() }, VIEW_STATE_SAVE_DELAY_MS)
+        }
+      }
+      if (retainedInteraction !== null) pendingInteraction = null
     } catch (reason: unknown) {
       if (current()) restoreError.value = `${copy.restoreFailed} ${failureDetail(reason)}`
     } finally { if (current()) restoring.value = false }
   }
   function interact(event?: Event): void {
     if (event?.target instanceof Element && event.target.closest(VIEW_STATE_SELECTORS.retry) !== null) return
-    if (loaded || !adapter.ready.value) return
+    if (loaded) return
+    if (!adapter.ready.value) {
+      pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value) }
+      return
+    }
     generation += 1
     restoring.value = false
     loaded = true

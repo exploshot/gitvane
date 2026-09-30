@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
-import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, WORKTREE_VIEW_STATE_FRAMING_BYTES, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES } from '@/constants/explorer'
+import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES, WORKTREE_VIEW_STATE_FRAMING_BYTES, WORKTREE_VIEW_STATE_IDENTITY_HEADROOM_BYTES, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES } from '@/constants/explorer'
 import { VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 
@@ -17,15 +17,15 @@ function fixture(path = '/repo'): WorktreeViewState {
     explorerSections: {},
     layout: { explorerWidth: 220, inspectorWidth: 320, diffHeight: 300, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false } }
 }
-function setup() {
+function setup(initiallyReady = true) {
   const key = ref<string | null>('repo-1')
   const path = ref<string | null>('/repo')
-  const ready = ref(true)
+  const ready = ref(initiallyReady)
   const state = ref(fixture())
   const restore = vi.fn(async (saved: WorktreeViewState): Promise<string | null> => { state.value = saved; return null })
   const scope = effectScope(); scopes.push(scope)
   const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
-  return { key, path, state, restore, persistence, scope }
+  return { key, path, ready, state, restore, persistence, scope }
 }
 async function settle() { await Promise.resolve(); await Promise.resolve(); await nextTick(); await Promise.resolve() }
 beforeEach(() => {
@@ -78,6 +78,17 @@ describe('worktree view persistence', () => {
     expect(persistence.restoring.value).toBe(false)
     expect(saveWorktreeViewState).not.toHaveBeenCalled()
   })
+  it('persists a collapse made before the worktree view becomes ready', async () => {
+    const { ready, state, restore, persistence } = setup(false)
+    await settle()
+    persistence.interact()
+    state.value.explorerSections = { 'section:tags': false }
+    ready.value = true
+    await settle()
+    expect(restore).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ explorerSections: { 'section:tags': false } }))
+  })
   it('debounces rapid layout/query changes into the latest complete snapshot', async () => {
     const { state } = setup(); await settle()
     state.value.search = 'f'
@@ -105,6 +116,25 @@ describe('worktree view persistence', () => {
     expect(saved.search).toBe(state.value.search)
     expect(new TextEncoder().encode(JSON.stringify(saved.explorerSections)).length).toBeLessThanOrEqual(EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES)
     expect(encodedBytes(saved)).toBeLessThanOrEqual(WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES)
+  })
+  it('reserves canonical path headroom when fitting expansions for a symlinked worktree', async () => {
+    const displayedPath = '/repo'
+    const canonicalPath = `/${'c'.repeat(WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES - 1)}`
+    const { state } = setup(); await settle()
+    state.value.worktreePath = displayedPath
+    state.value.search = 's'.repeat(55 * 1024)
+    state.value.explorerSections = Object.fromEntries(Array.from({ length: 31 }, (_, index) => {
+      const prefix = `remote:origin:${index}:`
+      return [`${prefix}${'x'.repeat(EXPLORER_EXPANSION_MAX_KEY_BYTES - prefix.length)}`, true]
+    }))
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    const saved = saveWorktreeViewState.mock.lastCall?.[0] as WorktreeViewState
+    const canonicalState = { ...saved, worktreePath: canonicalPath }
+    const identity = 'directory:18446744073709551615:18446744073709551615'
+    const encodedBytes = WORKTREE_VIEW_STATE_FRAMING_BYTES
+      + new TextEncoder().encode(JSON.stringify([identity, canonicalState])).length
+    expect(saved.worktreePath).toBe(displayedPath)
+    expect(encodedBytes).toBeLessThanOrEqual(WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES)
   })
   it('accepts legacy states and validates bounded explorer section state', () => {
     const legacy = fixture() as Omit<WorktreeViewState, 'explorerSections'> & { explorerSections?: Record<string, boolean> }

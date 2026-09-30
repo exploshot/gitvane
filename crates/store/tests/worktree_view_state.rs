@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
@@ -13,6 +14,10 @@ const HISTORICAL_SEARCH_BYTES: usize = store::DURABLE_RECORD_BUDGET_BYTES + 1;
 const OVERSIZED_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES + 1;
 const LARGER_RECOVERY_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES * 3 / 4;
 const SMALLER_RECOVERY_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES / 2;
+const LARGE_REF_FILTER_COUNT: usize = 15_000;
+const LARGE_REF_RECOVERY_LIMIT: Duration = Duration::from_secs(10);
+const SELECTION_FIELDS: [&str; 4] =
+    ["working_path", "working_row_key", "selected_sha", "inspection.selected_path"];
 const SHEDDABLE_STRING_FIELDS: [&str; 8] = [
     "search",
     "explorer_query",
@@ -513,6 +518,97 @@ fn oversized_graph_filter_sheds_only_the_ref_that_does_not_fit() {
     assert_eq!(state.layout.explorer_width, oversized.layout.explorer_width);
     assert_eq!(state.selected_sha, oversized.selected_sha);
     assert_eq!(state.graph_scroll_top, oversized.graph_scroll_top);
+    assert!(store::get_worktree_view_state(&sql, &worktree).unwrap().recovery.is_none());
+}
+
+#[test]
+fn oversized_selection_fields_recover_without_losing_layout_or_scroll() {
+    for field in SELECTION_FIELDS {
+        let root = tempfile::tempdir().unwrap();
+        let worktree = root.path().join("checkout");
+        std::fs::create_dir(&worktree).unwrap();
+        let key = store::worktree_view_state_key(&worktree).unwrap();
+        let mut oversized = view_state(&worktree);
+        let value = "x".repeat(OVERSIZED_FIELD_BYTES);
+        match field {
+            "working_path" => oversized.working_path = Some(value),
+            "working_row_key" => oversized.working_row_key = Some(value),
+            "selected_sha" => oversized.selected_sha = Some(value),
+            "inspection.selected_path" => {
+                oversized.inspection.as_mut().unwrap().selected_path = Some(value);
+            }
+            _ => panic!("missing selection field case: {field}"),
+        }
+        let payload = framed(&key, &oversized);
+        assert!(payload.len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+        assert!(payload.len() < store::DURABLE_RECORD_BUDGET_BYTES);
+        insert_raw(root.path(), &key, &payload);
+        let sql = sql_store(root.path());
+
+        let read = store::get_worktree_view_state(&sql, &worktree).unwrap();
+        assert!(matches!(
+            read.recovery,
+            Some(shared_errors::Error::ViewStateRecovery { detail, .. })
+                if detail.contains(field)
+        ));
+        let restored = read.state.unwrap();
+        assert_eq!(restored.layout.explorer_width, oversized.layout.explorer_width);
+        assert_eq!(restored.layout.inspector_width, oversized.layout.inspector_width);
+        assert_eq!(restored.graph_scroll_top, oversized.graph_scroll_top);
+        assert_eq!(restored.diff_scroll_top, oversized.diff_scroll_top);
+        assert_eq!(restored.diff_scroll_left, oversized.diff_scroll_left);
+        match field {
+            "working_path" => assert!(restored.working_path.is_none()),
+            "working_row_key" => assert!(restored.working_row_key.is_none()),
+            "selected_sha" => assert!(restored.selected_sha.is_none()),
+            "inspection.selected_path" => {
+                assert!(restored.inspection.as_ref().unwrap().selected_path.is_none());
+            }
+            _ => panic!("missing selection field case: {field}"),
+        }
+        drop(sql);
+        let reopened = sql_store(root.path());
+        let reloaded = store::get_worktree_view_state(&reopened, &worktree).unwrap();
+        assert!(reloaded.recovery.is_none());
+        assert_eq!(reloaded.state.unwrap().graph_scroll_top, oversized.graph_scroll_top);
+        let mut later = view_state(&worktree);
+        later.search = "later save".into();
+        store::put_worktree_view_state(&reopened, &later).unwrap();
+        drop(reopened);
+        let saved = store::get_worktree_view_state(&sql_store(root.path()), &worktree).unwrap();
+        assert_eq!(saved.state.unwrap().search, later.search);
+    }
+}
+
+#[test]
+fn large_ref_filter_recovers_within_a_bounded_time() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut oversized = view_state(&worktree);
+    oversized.graph_seed_filter = Some(shared_types::GraphSeedFilter {
+        hidden_refs: (0..LARGE_REF_FILTER_COUNT).map(|index| format!("r{index:05}")).collect(),
+        solo_ref: None,
+    });
+    let payload = framed(&key, &oversized);
+    assert!(payload.len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    assert!(payload.len() < store::DURABLE_RECORD_BUDGET_BYTES);
+    insert_raw(root.path(), &key, &payload);
+    let sql = sql_store(root.path());
+
+    let started = Instant::now();
+    let read = store::get_worktree_view_state(&sql, &worktree).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed < LARGE_REF_RECOVERY_LIMIT, "recovery took {elapsed:?}");
+    assert!(matches!(
+        read.recovery,
+        Some(shared_errors::Error::ViewStateRecovery { detail, .. })
+            if detail.contains("graph_seed_filter.hidden_refs")
+    ));
+    let retained = read.state.unwrap().graph_seed_filter.unwrap().hidden_refs.len();
+    assert!(retained > 0);
+    assert!(retained < LARGE_REF_FILTER_COUNT);
     assert!(store::get_worktree_view_state(&sql, &worktree).unwrap().recovery.is_none());
 }
 

@@ -17,6 +17,7 @@ import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/
 import {
   PR_INBOX_COPY,
   PR_INBOX_COUNT_ONLY_LIMIT,
+  PR_INBOX_COUNT_ERROR_TOAST_KEY,
   PR_INBOX_DEFAULT_BUCKET,
   PR_INBOX_FIRST_SORT_ORDER,
   PR_INBOX_POLL,
@@ -24,6 +25,7 @@ import {
   PR_INBOX_SORT_ORDER_STEP,
 } from '@/constants/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type {
   PrInboxAccountStatus,
@@ -50,7 +52,6 @@ interface PullRequestInboxState {
   nextPollAt: number
   error: string | null
   syncError: string | null
-  countError: string | null
   unfilteredCounts: Record<PrInboxBucket, number> | null
   generation: number
   selectionRevision: number
@@ -110,7 +111,6 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     nextPollAt: PR_INBOX_POLL.immediateAt,
     error: null,
     syncError: null,
-    countError: null,
     unfilteredCounts: null,
     generation: 0,
     selectionRevision: 0,
@@ -225,7 +225,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const bucket = this.bucket
       this.loading = true
       this.unfilteredCounts = null
-      this.countError = null
+      useToastStore().remove(PR_INBOX_COUNT_ERROR_TOAST_KEY)
       try {
         const page = await listPullRequestInbox({ bucket, filter: this.filter, limit: PR_INBOX_LIST_LIMIT })
         if (generation !== this.generation) return
@@ -233,7 +233,6 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         this.error = null
         if (this.filter.query === null && this.filter.includeDrafts) {
           this.unfilteredCounts = { authored: page.authoredCount, reviewRequested: page.reviewRequestedCount }
-          this.countError = null
         } else {
           try {
             const unfiltered = await listPullRequestInbox({
@@ -243,9 +242,15 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             })
             if (generation !== this.generation) return
             this.unfilteredCounts = { authored: unfiltered.authoredCount, reviewRequested: unfiltered.reviewRequestedCount }
-            this.countError = null
           } catch (reason: unknown) {
-            if (generation === this.generation) this.countError = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+            if (generation === this.generation) {
+              const message = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+              useToastStore().show({
+                key: PR_INBOX_COUNT_ERROR_TOAST_KEY,
+                kind: 'error',
+                message,
+              })
+            }
           }
         }
         try {
@@ -280,6 +285,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       if (bucket === this.bucket) return
       this.selectionRevision += 1
       this.bucket = bucket
+      await Promise.all([this.load(), this.rememberFilter()])
+    },
+    async selectDashboardBucket(bucket: PrInboxBucket | null): Promise<void> {
+      this.selectionRevision += 1
+      if (bucket !== null) this.bucket = bucket
+      this.filter = { ...EMPTY_PR_INBOX_FILTER }
+      this.savedFilterId = null
       await Promise.all([this.load(), this.rememberFilter()])
     },
     async applyFilter(filter: PrInboxFilter, savedFilterId: string | null = null): Promise<void> {

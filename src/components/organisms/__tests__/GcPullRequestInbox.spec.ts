@@ -37,8 +37,13 @@ const rows = [
   inboxRow(13, { connectionId: 'gitlab|account-2', repositoryFullPath: 'group/sub/tools', repositoryRemoteId: 'remote-repository-3' }, 'Tool change'),
 ]
 const scoreBreakdown: InboxScoreComponent[] = [
+  { signal: 'reviewRequestedFromMe', value: { kind: 'available', rawValue: 1 }, weight: 1, contribution: 1 },
+  { signal: 'mentionedMe', value: { kind: 'unavailable' }, weight: 1, contribution: 0 },
   { signal: 'ciUrgency', value: { kind: 'available', rawValue: 2 }, weight: 1, contribution: 2 },
+  { signal: 'draft', value: { kind: 'available', rawValue: 0 }, weight: 1, contribution: 0 },
+  { signal: 'ageDays', value: { kind: 'available', rawValue: 14 }, weight: 1, contribution: 14 },
   { signal: 'diffSizeBucket', value: { kind: 'available', rawValue: 5 }, weight: 1, contribution: 5 },
+  { signal: 'configuredTeammateAuthor', value: { kind: 'unavailable' }, weight: 1, contribution: 0 },
 ]
 const emptyRanking = { policyVersion: 1, evaluatedAt: 1, accounts: [], truncated: false, rows: [] }
 const statuses: PrInboxAccountStatus[] = [
@@ -131,11 +136,12 @@ describe('GcPullRequestInbox', () => {
     const wrapper = await mountInbox()
 
     expect(wrapper.findAll('[data-ui="pr-inbox.score"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-ui="pr-inbox.checks"]')).toHaveLength(rows.length)
+    expect(wrapper.findAll('[data-ui="pr-inbox.checks"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-ui="pr-inbox.review-state"]')).toHaveLength(rows.length)
     expect(wrapper.findAll('[data-ui="pr-inbox.draft-state"]')).toHaveLength(rows.length)
-    expect(wrapper.findAll('[data-ui="pr-inbox.change-size"]')).toHaveLength(rows.length)
+    expect(wrapper.findAll('[data-ui="pr-inbox.change-size"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-ui="pr-inbox.checks"]')[0]?.text()).toBe(PR_INBOX_COPY.checksFailed)
+    expect(wrapper.findAll('[data-ui="pr-inbox.change-size"]')[0]?.text()).toBe(PR_INBOX_COPY.changedLineRange(1001, 1250))
   })
 
   it('keeps row status visible when ranking cannot be computed', async () => {
@@ -146,7 +152,8 @@ describe('GcPullRequestInbox', () => {
     const renderedRows = wrapper.findAll('[data-ui="pr-inbox.row"]')
     expect(renderedRows).toHaveLength(rows.length)
     expect(wrapper.findAll('[data-ui="pr-inbox.score"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-ui="pr-inbox.checks"]')).toHaveLength(rows.length)
+    expect(wrapper.findAll('[data-ui="pr-inbox.checks"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-ui="pr-inbox.change-size"]')).toHaveLength(0)
   })
 
   it('marks only draft pull requests as drafts', async () => {
@@ -196,6 +203,21 @@ describe('GcPullRequestInbox', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-ui="pr-inbox.hidden-count"]').text()).toBe(PR_INBOX_COPY.hiddenByFilter(rows.length))
+  })
+
+  it('shows a mapped error toast when the hidden count query fails', async () => {
+    const { useToastStore } = await import('@/stores/toasts')
+    const wrapper = await mountInbox()
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { filter: { query: unknown; includeDrafts: boolean } }) => {
+      if (request.filter.query !== null || !request.filter.includeDrafts) return ok(inboxPage('authored', [], statuses))
+      return { status: 'error', error: { code: 'provider', message: 'Count failed' } }
+    })
+
+    await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('next-git-gui')
+    await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(useToastStore().items.some((toast) => toast.kind === 'error' && toast.message.includes('Count failed'))).toBe(true)
   })
 
   it('shows one reconnect row per restored account and a failure banner per failed account', async () => {

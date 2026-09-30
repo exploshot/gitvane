@@ -20,6 +20,7 @@ export const PR_INBOX_SERVER_STAMPED_AT = 0
 export const PR_INBOX_FIRST_SORT_ORDER = 0
 export const PR_INBOX_SORT_ORDER_STEP = 1
 export const PR_INBOX_DEFAULT_BUCKET: PrInboxBucket = 'authored'
+export const PR_INBOX_COUNT_ERROR_TOAST_KEY = 'pr-inbox-hidden-count'
 export const PR_INBOX_BUCKETS: readonly PrInboxBucket[] = ['authored', 'reviewRequested']
 
 export const PR_INBOX_POLL = {
@@ -63,14 +64,11 @@ export const PR_INBOX_COPY = {
   unsupportedFilterChip: 'Other filter conditions',
   removeFilter: (label: string) => `Remove ${label} filter`,
   hiddenByFilter: (count: number) => `${count} hidden by filter`,
-  hiddenCountUnavailable: 'The number hidden by this filter is unavailable.',
-  checksUnavailable: 'Checks unavailable',
   checksClearOrUnknown: 'Checks clear or unknown',
   checksPending: 'Checks pending',
   checksFailed: 'Checks failed',
   noReviewDecision: 'No review decision',
   readyForReview: 'Ready for review',
-  changeSizeUnavailable: 'Change size unavailable',
   noChangedLines: 'No changed lines',
   changedLineRange: (first: number, last: number) => `${first}–${last} changed lines`,
   changedLineMinimum: (minimum: number) => `${minimum}+ changed lines`,

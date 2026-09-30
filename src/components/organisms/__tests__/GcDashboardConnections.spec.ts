@@ -26,10 +26,11 @@ function mountConnections() {
   providers.accounts = [account, second]
   const store = useDashboardPullRequestsStore(pinia)
   vi.spyOn(store, 'initialize').mockResolvedValue()
-  const open = vi.spyOn(usePullRequestInboxStore(pinia), 'openRow').mockImplementation(() => undefined)
+  const inbox = usePullRequestInboxStore(pinia)
+  const open = vi.spyOn(inbox, 'openRow').mockImplementation(() => undefined)
   const shell = useShellStore(pinia)
   const wrapper = mount(GcDashboardConnections, { global: { plugins: [pinia] } })
-  return { wrapper, store, open, shell }
+  return { wrapper, store, inbox, open, shell }
 }
 
 describe('GcDashboardConnections', () => {
@@ -60,6 +61,22 @@ describe('GcDashboardConnections', () => {
     await viewAll!.trigger('click')
     await flushPromises()
     expect(shell.activeView).toBe('pullRequests')
+  })
+
+  it('replaces the saved inbox filter with the dashboard bucket on navigation', async () => {
+    const { wrapper, inbox } = mountConnections()
+    inbox.restored = true
+    inbox.bucket = 'authored'
+    inbox.filter = { query: { repoPattern: 'next-git-gui' }, includeDrafts: true }
+    wrapper.setProps({ bucket: 'reviewRequested' })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.findAll('button').find(button => button.text() === DASHBOARD_PR_COPY.viewAll)!.trigger('click')
+    await flushPromises()
+
+    expect(inbox.bucket).toBe('reviewRequested')
+    expect(inbox.filter).toEqual({ query: null, includeDrafts: true })
+    expect(inbox.savedFilterId).toBeNull()
   })
 
   it('surfaces an account requiring reconnection without presenting its cache as complete', async () => {

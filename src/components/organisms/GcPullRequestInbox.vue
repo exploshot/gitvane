@@ -33,7 +33,7 @@ const store = usePullRequestInboxStore()
 const {
   bucket, rows, counts, loading, syncing, error, syncError, accountStatuses, reconnectAccounts, neverSyncedAccounts, failedAccounts,
   accountTruncated, page, filter, filterFields, savedFilterId, savedFilters, rejectedFilterCount, pendingSaveCount,
-  rankingError, countError, hiddenCount,
+  rankingError, hiddenCount,
 } = storeToRefs(store)
 const { accounts } = storeToRefs(useProvidersStore())
 
@@ -112,12 +112,12 @@ function signalValue(row: PrInboxRow, signal: InboxRankingSignal): number | null
   return component?.value.kind === 'available' ? component.value.rawValue : null
 }
 
-function checksLabel(row: PrInboxRow): string {
+function checksLabel(row: PrInboxRow): string | null {
   const value = signalValue(row, 'ciUrgency')
   if (value === PR_INBOX_CI_RAW_VALUES.pending) return copy.checksPending
   if (value === PR_INBOX_CI_RAW_VALUES.failed) return copy.checksFailed
   if (value === PR_INBOX_CI_RAW_VALUES.clear) return copy.checksClearOrUnknown
-  return copy.checksUnavailable
+  return null
 }
 
 function checksTone(row: PrInboxRow): 'neutral' | 'running' | 'failed' {
@@ -127,10 +127,10 @@ function checksTone(row: PrInboxRow): 'neutral' | 'running' | 'failed' {
   return 'neutral'
 }
 
-function changeSizeLabel(row: PrInboxRow): string {
+function changeSizeLabel(row: PrInboxRow): string | null {
   const bucket = signalValue(row, 'diffSizeBucket')
   if (bucket === null || !Number.isSafeInteger(bucket) || bucket < 0 || bucket > PR_INBOX_MAX_DIFF_BUCKET) {
-    return copy.changeSizeUnavailable
+    return null
   }
   if (bucket === 0) return copy.noChangedLines
   if (bucket === PR_INBOX_MAX_DIFF_BUCKET) {
@@ -237,7 +237,6 @@ async function saveFilter(): Promise<void> {
     <p v-if="!editable" role="status" class="pr-inbox-note">{{ copy.unsupportedFilter }}</p>
     <p v-if="rejectedFilterCount > 0" role="status" class="pr-inbox-note">{{ copy.rejectedFilters(rejectedFilterCount) }}</p>
     <p v-if="error !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ error }}</p>
-    <p v-if="countError !== null" role="status" class="pr-inbox-note" data-ui="pr-inbox.count-error">{{ copy.hiddenCountUnavailable }}</p>
     <p v-if="syncError !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.sync-error">{{ copy.syncFailed(syncError) }}</p>
     <p v-if="rankingError !== null" role="status" class="pr-inbox-note" data-ui="pr-inbox.ranking-error">{{ REVIEW_ANALYSIS_COPY.rankingUnavailable }}</p>
     <ul v-if="reconnectAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.reconnect">
@@ -294,7 +293,7 @@ async function saveFilter(): Promise<void> {
               </span>
             </span>
             <span class="pr-inbox-row-statuses">
-              <GcStatusPill class="shrink-0" :tone="checksTone(row)" :label="checksLabel(row)" data-ui="pr-inbox.checks" />
+              <GcStatusPill v-if="checksLabel(row) !== null" class="shrink-0" :tone="checksTone(row)" :label="checksLabel(row) ?? ''" data-ui="pr-inbox.checks" />
               <GcStatusPill
                 class="shrink-0"
                 :tone="row.pullRequest.reviewDecision === null ? 'neutral' : PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]"
@@ -307,7 +306,7 @@ async function saveFilter(): Promise<void> {
                 :label="row.isDraft ? copy.draft : copy.readyForReview"
                 data-ui="pr-inbox.draft-state"
               />
-              <GcStatusPill class="shrink-0" tone="neutral" :label="changeSizeLabel(row)" data-ui="pr-inbox.change-size" />
+              <GcStatusPill v-if="changeSizeLabel(row) !== null" class="shrink-0" tone="neutral" :label="changeSizeLabel(row) ?? ''" data-ui="pr-inbox.change-size" />
             </span>
           </button>
         </li>

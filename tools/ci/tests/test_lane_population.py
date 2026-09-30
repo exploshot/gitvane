@@ -12,9 +12,9 @@ SPEC.loader.exec_module(module)
 
 
 class LanePopulationTests(unittest.TestCase):
-    def test_issue_source_tests_use_existing_targets(self):
+    def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertNotIn('gitvane-core', module.CONSOLIDATED_TESTS)
+        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 6))
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 587))
 
     def test_reduced_inventory_without_commit_row_actions_is_rejected(self):

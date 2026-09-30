@@ -1217,7 +1217,7 @@ pub use issue_source::{ConnectedIssue, IssueSource};
 pub use issue_tracker::{
     RepositoryTrackerBinding, TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection,
     TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
-    TrackerIssuePreview, TrackerProject, TrackerUnavailableReason,
+    TrackerIssuePreview, TrackerProject, TrackerProjectLookupFailure, TrackerUnavailableReason,
 };
 
 mod repository_provider_link;

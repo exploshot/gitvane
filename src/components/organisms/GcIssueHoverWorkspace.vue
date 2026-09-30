@@ -31,15 +31,24 @@ function sourceFailure(source: 'provider' | 'tracker', connectionId: string, det
     message: source === 'provider' ? REPOSITORY_ISSUES_COPY.loadFailed : REPOSITORY_ISSUES_COPY.trackerFailed, details: detail })
 }
 const repositoryTabs = computed(() => workspace.tabs.filter(tab => tab.kind === 'repository' && tab.available))
+const repositoryTabIdentities = computed(() => repositoryTabs.value.map(tab => ({ id: tab.id, repoPath: tab.repoPath })))
 const reviewing = computed(() => props.view === 'review' && workspace.activeTab?.kind === 'review')
 const reviewIdentity = computed(() => workspace.activeTab?.kind === 'review'
   ? JSON.stringify([workspace.activeTab.review, workspace.activeTab.localReview]) : null)
 watch(() => [workspace.activeTabId, props.view, reviewIdentity.value], () => { reviewRepository.value = null }, { flush: 'sync' })
-watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repositoryTabs.value.length], async () => {
+watch(repositoryTabIdentities, (current, previous) => {
+  if (reviewRepository.value === null) return
+  const selected = previous.find(tab => tab.repoPath === reviewRepository.value)
+  if (selected === undefined) return
+  reviewRepository.value = current.find(tab => tab.id === selected.id)?.repoPath ?? null
+}, { flush: 'sync' })
+watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repositoryTabIdentities.value], async () => {
   const active = workspace.activeTab
   if (props.view !== 'review' || active?.kind !== 'review') return
   if (active.reviewSource === 'local') { reviewRepository.value = active.repoPath; return }
+  if (reviewRepository.value !== null) return
   const identity = reviewIdentity.value
+  const tabsIdentity = repositoryTabIdentities.value
   const results = await Promise.all(repositoryTabs.value.map(async tab => {
     if (tab.repoPath === null) return null
     try {
@@ -48,7 +57,8 @@ watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repository
         && link.repository.fullPath === active.review.fullPath ? tab.repoPath : null
     } catch { return null }
   }))
-  if (identity !== reviewIdentity.value || workspace.activeTabId !== active.id || reviewRepository.value !== null) return
+  if (identity !== reviewIdentity.value || tabsIdentity !== repositoryTabIdentities.value
+    || workspace.activeTabId !== active.id || reviewRepository.value !== null) return
   const matches = results.filter((path): path is string => path !== null)
   if (matches.length === 1) reviewRepository.value = matches[0]
 }, { immediate: true })

@@ -124,11 +124,19 @@ pub enum TrackerIssueListFailure {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerProjectLookupFailure {
+    pub project_key: String,
+    pub reason: TrackerIssueListFailure,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TrackerIssueListOutcome {
     Fresh {
         issues: Vec<TrackerIssuePreview>,
         records: Vec<crate::ConnectedIssue>,
+        lookup_failures: Vec<TrackerProjectLookupFailure>,
         #[serde(rename = "nextOffset")]
         next_offset: Option<u32>,
         #[serde(rename = "fetchedAtMillis")]
@@ -137,6 +145,7 @@ pub enum TrackerIssueListOutcome {
     Stale {
         issues: Vec<TrackerIssuePreview>,
         records: Vec<crate::ConnectedIssue>,
+        lookup_failures: Vec<TrackerProjectLookupFailure>,
         #[serde(rename = "nextOffset")]
         next_offset: Option<u32>,
         #[serde(rename = "fetchedAtMillis")]
@@ -145,6 +154,9 @@ pub enum TrackerIssueListOutcome {
     },
     Unavailable {
         reason: TrackerIssueListFailure,
+        lookup_failures: Vec<TrackerProjectLookupFailure>,
     },
-    MissingMapping,
+    MissingMapping {
+        lookup_failures: Vec<TrackerProjectLookupFailure>,
+    },
 }

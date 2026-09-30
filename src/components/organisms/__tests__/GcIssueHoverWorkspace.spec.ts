@@ -61,6 +61,33 @@ describe('workspace issue integration', () => {
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/one', 'work', 'NGG-1')
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/one', 'personal', 'NGG-1')
   })
+  it('keeps PR issue chips after rebinding a repository tab without changing the tab count', async () => {
+    ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
+      resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [],
+    } })
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+      review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
+    workspace.activeTabId = 'review1'
+    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+      default: () => [h(GcReviewHeader, { detail: reviewDetailFixture, mode: 'files' }), h(GcIssueText, { text: 'NGG-978' })],
+    } })
+    await flushPromises()
+    await wrapper.get('.review-issue-repository select').setValue('/one')
+    await flushPromises()
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+    const count = workspace.tabs.length
+    expect(workspace.rebindRemoteEndpoint('/one', '/rebound')).toEqual(['one'])
+    expect(workspace.tabs).toHaveLength(count)
+    await flushPromises()
+    expect((wrapper.get('.review-issue-repository select').element as HTMLSelectElement).value).toBe('/rebound')
+    expect(useIssueTrackerStore().repoPath).toBe('/rebound')
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/rebound', 'work', 'NGG-978')
+  })
   it('maps preview and open failures into toasts while the hovercard stays neutral', async () => {
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Preview denied by tracker' } })
     const wrapper = render()

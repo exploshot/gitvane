@@ -79,6 +79,12 @@ pub enum TrackerIssueFetch {
     Failed(TrackerIssueListFailure),
 }
 
+pub enum TrackerProjectLookup {
+    Found,
+    NotFound,
+    Failed(TrackerIssueListFailure),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrackerIssueQuery {
     Assigned,
@@ -96,7 +102,7 @@ impl TrackerIssueQuery {
 }
 
 impl TrackerClient {
-    pub async fn project_exists(&self, project_key: &str) -> Result<bool> {
+    pub async fn project_exists(&self, project_key: &str) -> Result<TrackerProjectLookup> {
         validate_prefix(project_key)?;
         let _permit = REQUEST_LIMIT
             .acquire()
@@ -109,17 +115,45 @@ impl TrackerClient {
             .header(AUTHORIZATION, self.token.bearer_header_value()?)
             .query(&[("fields", "shortName")])
             .send()
-            .await
-            .map_err(|_| failure("issue tracker project lookup failed"))?;
+            .await;
+        let response = match response {
+            Ok(response) => response,
+            Err(_) => return Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::Network)),
+        };
         match response.status() {
-            StatusCode::NOT_FOUND => Ok(false),
+            StatusCode::NOT_FOUND => Ok(TrackerProjectLookup::NotFound),
             StatusCode::OK => {
-                let body = read_body(response)
-                    .await
-                    .map_err(|_| failure("invalid issue tracker project response"))?;
-                Ok(wire::text(&body, "shortName")? == project_key)
+                let body = match read_body(response).await {
+                    Ok(body) => body,
+                    Err(TrackerUnavailableReason::Network) => {
+                        return Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::Network))
+                    }
+                    Err(_) => {
+                        return Ok(TrackerProjectLookup::Failed(
+                            TrackerIssueListFailure::InvalidResponse,
+                        ))
+                    }
+                };
+                match wire::text(&body, "shortName") {
+                    Ok(name) if name == project_key => Ok(TrackerProjectLookup::Found),
+                    Ok(_) => Ok(TrackerProjectLookup::NotFound),
+                    Err(_) => {
+                        Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::InvalidResponse))
+                    }
+                }
             }
-            _ => Err(failure("issue tracker project lookup failed")),
+            StatusCode::UNAUTHORIZED => {
+                Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::SignInRequired))
+            }
+            StatusCode::FORBIDDEN => {
+                Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::PermissionDenied))
+            }
+            StatusCode::TOO_MANY_REQUESTS => {
+                Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::RateLimited {
+                    retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+                }))
+            }
+            _ => Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::ConnectionUnavailable)),
         }
     }
 

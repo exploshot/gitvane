@@ -6,10 +6,14 @@ use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    connect_impl, detected_prefixes, resolve_bindings, TrackerService,
+    connect_impl, detected_prefixes, resolve_bindings, verify_project_keys, TrackerService,
 };
+use providers::issue_tracker::TrackerProjectLookup;
 use shared_errors::Error;
-use shared_types::{RepositoryTrackerBinding, TrackerConnection};
+use shared_types::{
+    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
+    TrackerProjectLookupFailure,
+};
 
 #[tokio::test]
 async fn origin_change_rejects_without_verifying_the_new_origin() {
@@ -110,4 +114,27 @@ fn detected_project_is_considered_on_each_connected_tracker() {
     assert!(bindings
         .iter()
         .all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG"));
+}
+
+#[tokio::test]
+async fn failed_project_lookup_preserves_other_detected_keys_and_reports_the_failure() {
+    let keys = ["ABC".to_owned(), "NGG".to_owned()];
+    let expected = keys.len();
+    let result = verify_project_keys(keys, |key| async move {
+        if key == "ABC" {
+            TrackerProjectLookup::Failed(TrackerIssueListFailure::Network)
+        } else {
+            TrackerProjectLookup::Found
+        }
+    })
+    .await;
+    assert_eq!(result.checked, expected);
+    assert_eq!(result.prefixes, vec!["NGG"]);
+    assert_eq!(
+        result.failures,
+        vec![TrackerProjectLookupFailure {
+            project_key: "ABC".to_owned(),
+            reason: TrackerIssueListFailure::Network,
+        }]
+    );
 }

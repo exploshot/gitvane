@@ -116,19 +116,20 @@ export const useSettingsStore = defineStore('settings', {
       const sessionSequence = ++this.savedWorkspaceTabSequence
       try {
         const session = await commands.getWorkspaceSession()
+        if (sessionSequence !== this.savedWorkspaceTabSequence) return
         if (session.status === 'error') {
           this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
           toasts.show({ key: SETTINGS_TOAST_KEYS.sessionRead, kind: 'error', message: SETTINGS_COPY.sessionLoadFailed })
         } else {
-          if (sessionSequence === this.savedWorkspaceTabSequence) {
-            this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
-          }
+          this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
           this.sessionReadError = null
           toasts.remove(SETTINGS_TOAST_KEYS.sessionRead)
         }
       } catch {
-        this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
-        toasts.show({ key: SETTINGS_TOAST_KEYS.sessionRead, kind: 'error', message: SETTINGS_COPY.sessionLoadFailed })
+        if (sessionSequence === this.savedWorkspaceTabSequence) {
+          this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
+          toasts.show({ key: SETTINGS_TOAST_KEYS.sessionRead, kind: 'error', message: SETTINGS_COPY.sessionLoadFailed })
+        }
       }
     },
     async writeSettings(next: AppSettings): Promise<boolean> {

@@ -1,4 +1,5 @@
 use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::DbPullRequest;
@@ -18,6 +19,21 @@ const KEY_OWNED_ELSEWHERE: &str =
 const UNKNOWN_PULL_REQUEST: &str = "pull request does not exist";
 const AMBIGUOUS_PULL_REQUEST_NUMBER: &str =
     "provider repository has multiple pull requests with the requested number";
+
+diesel::define_sql_function! {
+    #[sql_name = "coalesce"]
+    fn coalesce_text(incoming: Nullable<Text>, stored: Nullable<Text>) -> Nullable<Text>;
+}
+
+diesel::define_sql_function! {
+    #[sql_name = "coalesce"]
+    fn coalesce_bool(incoming: Nullable<Bool>, stored: Nullable<Bool>) -> Nullable<Bool>;
+}
+
+diesel::define_sql_function! {
+    #[sql_name = "coalesce"]
+    fn coalesce_bigint(incoming: Nullable<BigInt>, stored: Nullable<BigInt>) -> Nullable<BigInt>;
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadReconciliation {
@@ -90,12 +106,34 @@ impl PullRequestRepository {
                 pull_request_dsl::labels_json.eq(&labels_json),
                 pull_request_dsl::review_decision.eq(record.review_decision),
                 pull_request_dsl::provider_updated_at.eq(record.provider_updated_at),
-                pull_request_dsl::assignees_json.eq(&assignees_json),
-                pull_request_dsl::ci_status.eq(&record.facts.ci_status),
-                pull_request_dsl::has_conflict.eq(record.facts.has_conflict),
-                pull_request_dsl::is_stacked.eq(record.facts.is_stacked),
-                pull_request_dsl::additions.eq(record.facts.additions),
-                pull_request_dsl::deletions.eq(record.facts.deletions),
+                pull_request_dsl::assignees_json
+                    .eq(coalesce_text(&assignees_json, pull_request_dsl::assignees_json)),
+                pull_request_dsl::ci_status
+                    .eq(coalesce_text(&record.facts.ci_status, pull_request_dsl::ci_status)),
+                pull_request_dsl::has_conflict
+                    .eq(coalesce_bool(record.facts.has_conflict, pull_request_dsl::has_conflict)),
+                pull_request_dsl::is_stacked
+                    .eq(coalesce_bool(record.facts.is_stacked, pull_request_dsl::is_stacked)),
+                pull_request_dsl::additions
+                    .eq(coalesce_bigint(record.facts.additions, pull_request_dsl::additions)),
+                pull_request_dsl::deletions
+                    .eq(coalesce_bigint(record.facts.deletions, pull_request_dsl::deletions)),
+                pull_request_dsl::changes_count.eq(coalesce_bigint(
+                    record.facts.changes_count,
+                    pull_request_dsl::changes_count,
+                )),
+                pull_request_dsl::facts_refreshed_at.eq(coalesce_bigint(
+                    record.facts.has_refresh_evidence().then_some(record.fetched_at),
+                    pull_request_dsl::facts_refreshed_at,
+                )),
+                pull_request_dsl::head_ref_name.eq(coalesce_text(
+                    &record.facts.head_ref_name,
+                    pull_request_dsl::head_ref_name,
+                )),
+                pull_request_dsl::base_ref_name.eq(coalesce_text(
+                    &record.facts.base_ref_name,
+                    pull_request_dsl::base_ref_name,
+                )),
             ))
             .execute(conn)
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
@@ -109,12 +147,35 @@ impl PullRequestRepository {
             && previous.as_ref().is_none_or(|stored| {
                 stored.provider_updated_at != record.provider_updated_at
                     || stored.provider_repository_id != record.provider_repository_id
-                    || stored.assignees_json != assignees_json
-                    || stored.ci_status != record.facts.ci_status
-                    || stored.has_conflict != record.facts.has_conflict
-                    || stored.is_stacked != record.facts.is_stacked
-                    || stored.additions != record.facts.additions
-                    || stored.deletions != record.facts.deletions
+                    || assignees_json
+                        .as_ref()
+                        .is_some_and(|value| stored.assignees_json.as_ref() != Some(value))
+                    || record
+                        .facts
+                        .ci_status
+                        .as_ref()
+                        .is_some_and(|value| stored.ci_status.as_ref() != Some(value))
+                    || record
+                        .facts
+                        .has_conflict
+                        .is_some_and(|value| stored.has_conflict != Some(value))
+                    || record.facts.is_stacked.is_some_and(|value| stored.is_stacked != Some(value))
+                    || record.facts.additions.is_some_and(|value| stored.additions != Some(value))
+                    || record.facts.deletions.is_some_and(|value| stored.deletions != Some(value))
+                    || record
+                        .facts
+                        .changes_count
+                        .is_some_and(|value| stored.changes_count != Some(value))
+                    || record
+                        .facts
+                        .head_ref_name
+                        .as_ref()
+                        .is_some_and(|value| stored.head_ref_name.as_ref() != Some(value))
+                    || record
+                        .facts
+                        .base_ref_name
+                        .as_ref()
+                        .is_some_and(|value| stored.base_ref_name.as_ref() != Some(value))
             })
         {
             crate::sql::pull_request_sync::advance_cache_revision(

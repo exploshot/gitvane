@@ -10,12 +10,14 @@ export type SavedPrViewClauseField =
   | 'label'
   | 'titleContains'
   | 'repoPattern'
+  | 'repoIdEquals'
   | 'headOidEquals'
   | 'assignee'
   | 'reviewRequested'
   | 'ciStatus'
   | 'hasConflict'
   | 'isStacked'
+  | 'stackedOnMyBranches'
 
 export const SAVED_PR_VIEW_CLAUSE_FIELDS: readonly { id: SavedPrViewClauseField; label: string }[] = [
   { id: 'state', label: 'State' },
@@ -23,12 +25,14 @@ export const SAVED_PR_VIEW_CLAUSE_FIELDS: readonly { id: SavedPrViewClauseField;
   { id: 'label', label: 'Label' },
   { id: 'titleContains', label: 'Title contains' },
   { id: 'repoPattern', label: 'Repository name contains' },
+  { id: 'repoIdEquals', label: 'Repository ID' },
   { id: 'headOidEquals', label: 'Head commit' },
   { id: 'assignee', label: 'Assignee' },
   { id: 'reviewRequested', label: 'Review requested' },
   { id: 'ciStatus', label: 'CI status' },
   { id: 'hasConflict', label: 'Has conflict' },
   { id: 'isStacked', label: 'Is stacked' },
+  { id: 'stackedOnMyBranches', label: 'Stacked on my branches' },
 ] as const
 
 export const SAVED_PR_VIEW_STATE_OPTIONS: readonly { id: PrQueryState; label: string }[] = [
@@ -88,6 +92,11 @@ export const SAVED_PR_VIEW_COPY = {
   nameLabel: 'View name',
   namePlaceholder: 'My review queue',
   conditionsLabel: 'Conditions',
+  allConditions: 'Match all conditions',
+  anyCondition: 'Match any condition',
+  negateCondition: 'Exclude matches',
+  rawQueryLabel: 'Query JSON',
+  rawQueryHelp: 'Edit the complete saved view query.',
   addCondition: 'Add condition',
   removeCondition: 'Remove condition',
   conditionFieldLabel: 'Condition field',
@@ -99,6 +108,5 @@ export const SAVED_PR_VIEW_COPY = {
   previewPending: 'Counting matches…',
   previewFailed: 'Could not count matches.',
   previewEmpty: 'Add a condition to count matches.',
-  notEditable: 'This view uses conditions the rule builder cannot express. Editing it here would drop them.',
   operationFailed: 'The PR view operation failed.',
 } as const

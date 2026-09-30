@@ -90,6 +90,8 @@ export const PR_DASHBOARD_COPY = {
   syncErrorDetail: 'Retry the sync or check the connected account.',
   listError: 'Pull requests could not be loaded.',
   listErrorDetail: 'The cached page failed to load. Retry when the connection is available.',
+  listAuthenticationError: 'Sign in again to load pull requests.',
+  listValidationError: 'This pull request view could not be loaded. Check its conditions.',
   syncUnsupported: 'Pull request sync is not supported for this account.',
   syncUnsupportedDetail: 'The provider cannot sync change requests. Cached pull requests may be stale.',
   operationFailed: 'Pull request operation failed.',

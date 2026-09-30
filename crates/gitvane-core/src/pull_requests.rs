@@ -170,7 +170,16 @@ pub fn process_cache_snapshot(
         .collect();
     let returned = items.len();
 
-    Ok(PrPageResponse { items, page, limit, returned, truncated, freshness, provider_account_id })
+    Ok(PrPageResponse {
+        items,
+        page,
+        limit,
+        returned,
+        truncated,
+        freshness,
+        provider_account_id,
+        needs_fact_refresh: snapshot.needs_fact_refresh,
+    })
 }
 
 pub async fn list_cached_pull_requests_for_scope(

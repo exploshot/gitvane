@@ -5,16 +5,16 @@ use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::{PrQuery, PrQueryState};
 use store::{
     parse_persisted_filter, preset_id, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestState, RecordId, SavedViewFilter, DEFAULT_PRESET_COUNT, MAX_LABEL_BYTES,
-    PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
-    PRESET_FAILING_CI_SLOT, PRESET_ID_PREFIX, PRESET_REVIEW_REQUESTED_SLOT,
+    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, RecordId, SavedViewFilter,
+    DEFAULT_PRESET_COUNT, MAX_LABEL_BYTES, PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT,
+    PRESET_FAILING_CI_NAME, PRESET_FAILING_CI_SLOT, PRESET_ID_PREFIX, PRESET_REVIEW_REQUESTED_SLOT,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PULL_REQUEST_LIST_LIMIT, SAVED_PR_VIEW_LIST_LIMIT,
     SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
 };
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, pull_request, saved_pr_view, scratch,
-    seeded_id, seeded_oid, BASE_TIMESTAMP,
+    open_in, provider_account, provider_repository, pull_request, repository, revert_after,
+    saved_pr_view, scratch, seeded_id, seeded_oid, stack, stack_node, BASE_TIMESTAMP,
 };
 
 const FIRST_REPOSITORY_SEED: &str = "d4";
@@ -925,10 +925,25 @@ fn each_default_preset_count_equals_its_list_length() {
     assigned.facts.assignees = Some(vec!["octocat".to_string()]);
     assigned.facts.ci_status = Some("failure".to_string());
     assigned.facts.is_stacked = Some(true);
+    assigned.facts.base_ref_name = Some("my-base".to_string());
     write(&mut connection, &assigned);
+    let mut parent =
+        pull_request_for("a2", 2, Some("octocat"), None, PullRequestState::Open, &repo.id);
+    parent.facts.head_ref_name = Some("my-base".to_string());
+    write(&mut connection, &parent);
+    use store::sql_schema::pull_request_reviewer::dsl as reviewer_dsl;
+    diesel::insert_into(reviewer_dsl::pull_request_reviewer)
+        .values((
+            reviewer_dsl::pull_request_id.eq(&assigned.id),
+            reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::User),
+            reviewer_dsl::reviewer_login.eq("octocat"),
+            reviewer_dsl::review_state.eq(PullRequestReviewerState::Requested),
+        ))
+        .execute(&mut connection)
+        .expect("requested reviewer");
     let population =
         store::list_pull_requests(&mut connection, &repo.id).expect("population").len();
-    assert!(population >= 1);
+    assert!(population >= 2);
     let seeded = store::seed_default_presets(&mut connection, &account).expect("seed presets");
     assert_eq!(seeded.seeded.len(), DEFAULT_PRESET_COUNT);
     let loaded =
@@ -948,9 +963,118 @@ fn each_default_preset_count_equals_its_list_length() {
             &view.filter,
         )
         .expect("counted");
+        assert!(listed.pull_requests.len() >= 1, "default view {} has no match", view.name);
         assert_eq!(count.matched, i64::try_from(listed.pull_requests.len()).expect("length"));
         assert_eq!(count.truncated, listed.truncated);
     }
+}
+
+#[test]
+fn migrating_an_existing_pr_marks_its_facts_for_refresh() {
+    const BEFORE_FACT_REFRESH: &str = "00000000000046";
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let repo = provider_repository();
+    let mut record = pull_request_for("a3", 3, None, None, PullRequestState::Open, &repo.id);
+    record.facts.ci_status = Some("failure".to_string());
+    write(&mut connection, &record);
+    use store::sql_schema::saved_pr_view::dsl as view_dsl;
+    diesel::insert_into(view_dsl::saved_pr_view)
+        .values((
+            view_dsl::id.eq(seeded_id("a4")),
+            view_dsl::provider_account_id.eq(Some(provider_account().id)),
+            view_dsl::name.eq("Assigned to me"),
+            view_dsl::validated_filter_json.eq(UNPARSEABLE_FILTER_JSON),
+            view_dsl::sort_order.eq(0),
+            view_dsl::updated_at.eq(0_i64),
+        ))
+        .execute(&mut connection)
+        .expect("undecodable historical view");
+    let old_stacked_id = seeded_id("a5");
+    diesel::insert_into(view_dsl::saved_pr_view)
+        .values((
+            view_dsl::id.eq(&old_stacked_id),
+            view_dsl::provider_account_id.eq(Some(provider_account().id)),
+            view_dsl::name.eq("Stacked on my branches"),
+            view_dsl::validated_filter_json
+                .eq("{\"and\":[{\"state\":\"open\"},{\"isStacked\":true}]}"),
+            view_dsl::sort_order.eq(3),
+            view_dsl::updated_at.eq(0_i64),
+        ))
+        .execute(&mut connection)
+        .expect("old stacked preset");
+    revert_after(&mut connection, BEFORE_FACT_REFRESH);
+    drop(connection);
+    let mut upgraded = open_in(directory.path());
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let population: i64 =
+        pr_dsl::pull_request.count().get_result(&mut upgraded).expect("population");
+    assert!(population >= 1);
+    let marker: Option<i64> = pr_dsl::pull_request
+        .find(&record.id)
+        .select(pr_dsl::facts_refreshed_at)
+        .first(&mut upgraded)
+        .expect("refresh marker");
+    assert_eq!(marker, None);
+    let migrated_filter: String = view_dsl::saved_pr_view
+        .find(&old_stacked_id)
+        .select(view_dsl::validated_filter_json)
+        .first(&mut upgraded)
+        .expect("migrated preset");
+    assert_eq!(
+        PrQuery::from_validated_json(&migrated_filter).expect("migrated query"),
+        PrQuery::And(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::StackedOnMyBranches("octocat".to_string()),
+        ])
+    );
+    let scope = store::PullRequestSyncScope {
+        provider_account_id: provider_account().id,
+        provider_repository_id: repo.id.clone(),
+    };
+    let snapshot =
+        store::read_pull_request_cache(&mut upgraded, &scope, None).expect("cache snapshot");
+    assert!(snapshot.needs_fact_refresh);
+    write(&mut upgraded, &record);
+    let refreshed =
+        store::read_pull_request_cache(&mut upgraded, &scope, None).expect("refreshed cache");
+    assert!(!refreshed.needs_fact_refresh);
+}
+
+#[test]
+fn reconnect_repairs_an_untouched_numeric_identity_preset() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let account = provider_account();
+    store::seed_default_presets_once(&mut connection, &account, BASE_TIMESTAMP)
+        .expect("initial presets");
+    let assigned_id = preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("assigned id");
+    let mut assigned = store::load_saved_pr_views_for_account(&mut connection, &account.id)
+        .expect("seeded views")
+        .views
+        .into_iter()
+        .find(|view| view.id == assigned_id)
+        .expect("assigned preset");
+    assigned.filter = PrQuery::And(vec![
+        PrQuery::State(PrQueryState::Open),
+        PrQuery::Assignee(account.remote_account_id.clone()),
+    ]);
+    store::upsert_saved_pr_view(&mut connection, &assigned).expect("legacy preset");
+    store::seed_default_presets_once(&mut connection, &account, BASE_TIMESTAMP + 1)
+        .expect("reconnect repair");
+    let loaded = store::load_saved_pr_views_for_account(&mut connection, &account.id)
+        .expect("repaired views");
+    assert!(loaded.views.len() >= DEFAULT_PRESET_COUNT);
+    let repaired = loaded.views.into_iter().find(|view| view.id == assigned_id).expect("assigned");
+    assert_eq!(
+        repaired.filter,
+        PrQuery::And(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::Assignee("octocat".to_string()),
+        ])
+    );
 }
 
 #[test]
@@ -1051,6 +1175,9 @@ fn unknown_facts_do_not_match_known_value_predicates() {
     ] {
         assert!(matching(&mut connection, &filter).is_empty());
     }
+    let unknown_negated =
+        matching(&mut connection, &PrQuery::Not(Box::new(PrQuery::HasConflict(true))));
+    assert!(unknown_negated.is_empty());
 }
 
 #[test]
@@ -1371,6 +1498,65 @@ fn stacked_filter_matches_cached_membership() {
     let matched = matching(&mut connection, &PrQuery::IsStacked(true));
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].id, stacked.id);
+}
+
+#[test]
+fn stacked_on_my_branches_excludes_another_authors_parent() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let repo = provider_repository();
+    let mut mine =
+        pull_request_for("d3", 3, Some("octocat"), None, PullRequestState::Open, &repo.id);
+    mine.facts.head_ref_name = Some("mine".to_string());
+    let mut theirs =
+        pull_request_for("d4", 4, Some("another"), None, PullRequestState::Open, &repo.id);
+    theirs.facts.head_ref_name = Some("theirs".to_string());
+    let mut on_mine =
+        pull_request_for("d5", 5, Some("another"), None, PullRequestState::Open, &repo.id);
+    on_mine.facts.base_ref_name = Some("mine".to_string());
+    on_mine.facts.is_stacked = Some(true);
+    let mut on_theirs =
+        pull_request_for("d6", 6, Some("octocat"), None, PullRequestState::Open, &repo.id);
+    on_theirs.facts.base_ref_name = Some("theirs".to_string());
+    on_theirs.facts.is_stacked = Some(true);
+    for record in [&mine, &theirs, &on_mine, &on_theirs] {
+        write(&mut connection, record);
+    }
+    let population =
+        store::list_pull_requests(&mut connection, &repo.id).expect("population").len();
+    assert!(population >= 4);
+    let matched = matching(&mut connection, &PrQuery::StackedOnMyBranches("octocat".to_string()));
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].id, on_mine.id);
+}
+
+#[test]
+fn stacked_on_my_branches_matches_a_registered_local_stack_branch() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let local = repository();
+    let remote = provider_repository();
+    store::persist_repository_provider_link(&mut connection, &local, &remote, BASE_TIMESTAMP)
+        .expect("provider link");
+    let saved = stack(
+        "local-stack",
+        local.canonical_git_dir.as_str(),
+        vec![stack_node("local-base", "11")],
+        Vec::new(),
+    );
+    store::write_stack(&mut connection, &saved).expect("local stack");
+    let mut child =
+        pull_request_for("d7", 7, Some("another"), None, PullRequestState::Open, &remote.id);
+    child.facts.base_ref_name = Some("local-base".to_string());
+    write(&mut connection, &child);
+    let population =
+        store::list_pull_requests(&mut connection, &remote.id).expect("population").len();
+    assert!(population >= 1);
+    let matched = matching(&mut connection, &PrQuery::StackedOnMyBranches("octocat".to_string()));
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].id, child.id);
 }
 
 #[test]

@@ -391,6 +391,10 @@ pub(crate) fn ingest_page(
         };
 
         let metadata_change = PullRequestRepository::upsert_metadata(conn, &record, false)?;
+        diesel::update(pull_request_dsl::pull_request.find(&record.id))
+            .set(pull_request_dsl::facts_refreshed_at.eq(page.observed_at))
+            .execute(conn)
+            .map_err(|error| map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error))?;
         review_analysis::register_review_publication_for_pull_request(
             conn,
             &record.id,

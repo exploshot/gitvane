@@ -518,6 +518,7 @@ fn inbox_row(account: &str, remote_pull_request_id: &str) -> PrInboxRow {
         ci_status: None,
         additions: None,
         deletions: None,
+        changes_count: None,
         pull_request: NormalizedPullRequest {
             id: format!("row-{remote_pull_request_id}"),
             provider_repository_id: "repository-1".to_owned(),

@@ -17,6 +17,7 @@ import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_COUNT_BUDGET } from '@/constants/savedPrViews'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import { errorMessage } from '@/utils/ipcError'
 import type {
   PrQuery,
@@ -50,6 +51,9 @@ function failureMessage(reason: unknown): string {
   if (reason instanceof SavedPrViewApiError) return reason.ipcError.message
   return errorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed)
 }
+
+const SAVED_VIEW_LOAD_TOAST_KEY = 'saved-pr-view-load-error'
+const SAVED_VIEW_COUNT_TOAST_KEY = 'saved-pr-view-count-error'
 
 export const useSavedPrViewsStore = defineStore('savedPrViews', {
   state: (): SavedPrViewsState => ({
@@ -130,10 +134,11 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         this.countError = null
         this.loadState = 'ready'
         if (this.selectedViewId !== null && this.selectedEntry === null) this.selectedViewId = null
-      } catch (reason: unknown) {
+      } catch {
         if (generation !== this.generation || loadGeneration !== this.loadGeneration) return false
         this.loadState = 'error'
-        this.loadError = failureMessage(reason)
+        this.loadError = SAVED_PR_VIEW_COPY.operationFailed
+        useToastStore().show({ key: SAVED_VIEW_LOAD_TOAST_KEY, kind: 'error', message: this.loadError })
         return false
       }
       await this.refreshMatchCounts()
@@ -149,9 +154,10 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         let preview: SavedPrViewMatchPreview | null = null
         try {
           preview = await this.previewMatches(view.filter)
-        } catch (reason: unknown) {
+        } catch {
           if (generation === this.generation && loadGeneration === this.loadGeneration && countGeneration === this.countGeneration) {
-            this.countError = failureMessage(reason)
+            this.countError = SAVED_PR_VIEW_COPY.previewFailed
+            useToastStore().show({ key: SAVED_VIEW_COUNT_TOAST_KEY, kind: 'error', message: this.countError })
           }
         }
         if (generation !== this.generation || loadGeneration !== this.loadGeneration || countGeneration !== this.countGeneration) return

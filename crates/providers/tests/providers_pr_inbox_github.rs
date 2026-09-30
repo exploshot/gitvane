@@ -280,6 +280,33 @@ async fn a_review_requested_page_sends_the_team_inclusive_search() {
 }
 
 #[tokio::test]
+async fn inbox_query_requests_view_and_row_facts() {
+    let scope = cloud_scope();
+    let transport = ScriptedTransport::new(vec![search_reply(
+        vec![Node::open(6002, 4, 42, "octocat/hello-world").json()],
+        None,
+    )]);
+    let adapter = adapter(&scope, transport.clone());
+    let page = fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
+    assert!(page.items().len() >= 1);
+    let bodies = transport.bodies();
+    assert!(bodies.len() >= 1);
+    let query = bodies[0]["query"].as_str().expect("query");
+    for fact in [
+        "assignees(",
+        "statusCheckRollup",
+        "mergeable",
+        "stackEntry",
+        "additions",
+        "deletions",
+        "headRefName",
+        "baseRefName",
+    ] {
+        assert!(query.contains(fact), "missing {fact}");
+    }
+}
+
+#[tokio::test]
 async fn drafts_are_listed_and_flagged() {
     let scope = cloud_scope();
     let mut draft = Node::open(7001, 1, 42, "octocat/hello-world");

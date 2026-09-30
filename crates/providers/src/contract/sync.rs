@@ -216,6 +216,9 @@ pub struct PullRequestSyncFacts {
     pub is_stacked: Option<bool>,
     pub additions: Option<i64>,
     pub deletions: Option<i64>,
+    pub changes_count: Option<i64>,
+    pub head_ref_name: Option<String>,
+    pub base_ref_name: Option<String>,
 }
 
 // see NGG-226: bound to exact account scope and remote repository ID.

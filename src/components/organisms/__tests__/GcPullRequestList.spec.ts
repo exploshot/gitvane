@@ -85,7 +85,7 @@ describe('GcPullRequestList', () => {
     ['filteredOut', { repository, items: [pr()], loadState: 'ready', searchQuery: 'no-match' }, PR_DASHBOARD_COPY.filteredOut],
     ['offline', { repository, items: [], loadState: 'ready', freshness: { kind: 'offline' as const } }, PR_DASHBOARD_COPY.offline],
     ['syncError', { repository, items: [], loadState: 'ready', syncState: 'error' as const, syncError: 'boom' }, PR_DASHBOARD_COPY.syncError],
-    ['listError', { repository, items: [], loadState: 'error' as const, listError: 'boom' }, 'boom'],
+    ['listError', { repository, items: [], loadState: 'error' as const, listError: 'boom' }, PR_DASHBOARD_COPY.listError],
     ['syncUnsupported', { repository, items: [], loadState: 'ready', lastSyncSummary: { kind: 'unsupported' as const } }, PR_DASHBOARD_COPY.syncUnsupported],
   ]
 
@@ -98,13 +98,13 @@ describe('GcPullRequestList', () => {
     expect(wrapper.text()).toContain(expectedText)
   })
 
-  it('keeps loaded rows when a later page fails and shows a non-destructive banner', async () => {
+  it('keeps loaded rows when a later page fails without exposing a raw error', async () => {
     const { wrapper, store } = mountList()
     store.$patch({ repository, items: [pr()], loadState: 'error', listError: 'boom', freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 } })
     await wrapper.vm.$nextTick()
 
     expect(store.emptyState).toBe('none')
-    expect(wrapper.text()).toContain('boom')
+    expect(wrapper.text()).not.toContain('boom')
     expect(wrapper.find('[data-pr-id]').exists()).toBe(true)
   })
 

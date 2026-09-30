@@ -54,7 +54,7 @@ describe('GcSavedPrViewPanel', () => {
       customView({ id: 'assigned', name: 'Assigned to me', sortOrder: 0, origin: 'preset', filter: { and: [{ state: 'open' }, { assignee: 'octocat' }] } }),
       customView({ id: 'review', name: 'Review requested', sortOrder: 1, origin: 'preset', filter: { and: [{ state: 'open' }, { reviewRequested: 'octocat' }] } }),
       customView({ id: 'ci', name: 'Failing CI', sortOrder: 2, origin: 'preset', filter: { and: [{ state: 'open' }, { ciStatus: 'failure' }] } }),
-      customView({ id: 'stacked', name: 'Stacked on my branches', sortOrder: 3, origin: 'preset', filter: { and: [{ state: 'open' }, { isStacked: true }] } }),
+      customView({ id: 'stacked', name: 'Stacked on my branches', sortOrder: 3, origin: 'preset', filter: { and: [{ state: 'open' }, { stackedOnMyBranches: 'octocat' }] } }),
     ]
     expect(defaults.length).toBe(4)
     mockCommands.listSavedPrViews.mockResolvedValue({ status: 'ok', data: savedPrViewPage({ views: defaults, rejected: [] }) })
@@ -243,7 +243,7 @@ describe('GcSavedPrViewPanel', () => {
 
     expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
     expect(mockCommands.upsertSavedPrView.mock.calls[0][1].id).toBeNull()
-    expect(store.loadError).toBe('reload failed')
+    expect(store.loadError).toBe(SAVED_PR_VIEW_COPY.operationFailed)
     expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(true)
 
     await wrapper.get('[data-ui="saved-pr-views.editor.submit"]').trigger('click')
@@ -267,7 +267,7 @@ describe('GcSavedPrViewPanel', () => {
     await flushPromises()
 
     expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
-    expect(store.loadError).toBe('reload failed')
+    expect(store.loadError).toBe(SAVED_PR_VIEW_COPY.operationFailed)
     expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(true)
   })
 

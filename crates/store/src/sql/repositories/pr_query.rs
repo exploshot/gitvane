@@ -24,6 +24,7 @@ const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encod
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
 const FULL_PATH_SEPARATOR: &str = "/";
 const FULL_PATH_PREFIX_POSITION: i32 = 1;
+const STACKED_ON_MY_BRANCHES_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND (EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = ? AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id) OR EXISTS (SELECT 1 FROM stack_node AS node JOIN stack AS local_stack ON local_stack.id = node.stack_id JOIN repository AS local_repo ON local_repo.canonical_git_dir = local_stack.repository_identity JOIN repository_provider_link AS link ON link.local_repository_id = local_repo.id WHERE link.provider_repository_id = pull_request.provider_repository_id AND node.branch_name = pull_request.base_ref_name))";
 
 diesel::define_sql_function! {
     #[sql_name = "lower"]
@@ -144,8 +145,11 @@ pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
         PrQuery::And(children) => combine(children, GroupKind::And),
         PrQuery::Or(children) => combine(children, GroupKind::Or),
         PrQuery::Not(inner) => {
-            let predicate = not(translate(inner)?);
-            Ok(Box::new(predicate))
+            let mut predicate: FilterPredicate = Box::new(not(translate(inner)?));
+            if let Some(known) = known_for_negation(inner) {
+                predicate = Box::new(predicate.and(known));
+            }
+            Ok(predicate)
         }
         PrQuery::Author(name) => {
             let matched = pull_request_dsl::author.eq(name.clone()).assume_not_null();
@@ -245,6 +249,30 @@ pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
             let matched = pull_request_dsl::is_stacked.eq(*value).assume_not_null();
             Ok(Box::new(pull_request_dsl::is_stacked.is_not_null().and(matched)))
         }
+        PrQuery::StackedOnMyBranches(login) => {
+            let predicate = diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_SQL)
+                .bind::<diesel::sql_types::Text, _>(fold_login(login));
+            Ok(Box::new(predicate))
+        }
+    }
+}
+
+fn known_for_negation(query: &PrQuery) -> Option<FilterPredicate> {
+    match query {
+        PrQuery::And(children) | PrQuery::Or(children) => {
+            let mut guards = children.iter().filter_map(known_for_negation);
+            let first = guards.next()?;
+            Some(guards.fold(first, |accumulated, next| Box::new(accumulated.and(next))))
+        }
+        PrQuery::Not(inner) => known_for_negation(inner),
+        PrQuery::Assignee(_) => Some(Box::new(pull_request_dsl::assignees_json.is_not_null())),
+        PrQuery::CiStatus(_) => Some(Box::new(pull_request_dsl::ci_status.is_not_null())),
+        PrQuery::HasConflict(_) => Some(Box::new(pull_request_dsl::has_conflict.is_not_null())),
+        PrQuery::IsStacked(_) => Some(Box::new(pull_request_dsl::is_stacked.is_not_null())),
+        PrQuery::StackedOnMyBranches(_) => {
+            Some(Box::new(pull_request_dsl::base_ref_name.is_not_null()))
+        }
+        _ => None,
     }
 }
 

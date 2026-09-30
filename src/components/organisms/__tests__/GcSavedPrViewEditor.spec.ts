@@ -11,6 +11,7 @@ import {
   matchPreview,
 } from '@/tests/support/savedPrViewFixtures'
 import type { SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
+import type { PrQuery } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({ previewSavedPrViewMatches: vi.fn() }))
 
@@ -64,7 +65,7 @@ describe('GcSavedPrViewEditor', () => {
     const { wrapper } = mountEditor(null)
     await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
     await flushPromises()
-    expect(wrapper.get('[data-ui="editor.preview-error"]').text()).toBe('Preview service rejected the query')
+    expect(wrapper.get('[data-ui="editor.preview-error"]').text()).toBe(SAVED_PR_VIEW_COPY.previewFailed)
     expect(wrapper.get('[data-ui="editor.preview"]').text()).not.toBe(SAVED_PR_VIEW_COPY.previewEmpty)
   })
   it('previews the match count for the opened draft and again after the draft changes', async () => {
@@ -169,13 +170,30 @@ describe('GcSavedPrViewEditor', () => {
     })
   })
 
-  it('refuses to overwrite a filter the rule builder cannot express', async () => {
-    const { wrapper } = mountEditor(entryOf({ not: { state: 'open' } }))
+  it('edits OR, NOT, and repository ID clauses in the structured editor', async () => {
+    const filter: PrQuery = { or: [{ not: { repoIdEquals: 'repo-1' } }, { state: 'open' }] }
+    const { wrapper } = mountEditor(entryOf(filter))
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
     await flushPromises()
 
-    expect(wrapper.get('[data-ui="editor.not-editable"]').text()).toBe(SAVED_PR_VIEW_COPY.notEditable)
+    expect(wrapper.get('[data-ui="editor.operator"]').element).toHaveProperty('value', 'or')
+    expect(wrapper.findAll('[data-ui="editor.clause"]')).toHaveLength(2)
+    expect(wrapper.findAll('[data-ui="editor.clause.negated"]').at(0)?.element).toHaveProperty('checked', true)
+    await wrapper.get('[data-ui="editor.submit"]').trigger('click')
+    expect(wrapper.emitted('submit')?.[0][0]).toMatchObject({ filter })
+  })
+
+  it('opens a nested expression in the raw query editor and permits a validated edit', async () => {
+    const filter: PrQuery = { not: { and: [{ state: 'open' }, { author: 'ada' }] } }
+    const { wrapper } = mountEditor(entryOf(filter))
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="editor.raw-query"]').element).toHaveProperty('value', JSON.stringify(filter, null, 2))
     expect(wrapper.findAll('[data-ui="editor.clause"]')).toHaveLength(0)
-    expect(wrapper.get('[data-ui="editor.submit"]').attributes('disabled')).toBeDefined()
-    expect(mockCommands.previewSavedPrViewMatches).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="editor.submit"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="editor.submit"]').trigger('click')
+    expect(wrapper.emitted('submit')?.[0][0]).toMatchObject({ filter })
   })
 })

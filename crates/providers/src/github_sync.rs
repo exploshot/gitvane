@@ -245,6 +245,9 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         is_stacked,
         additions,
         deletions,
+        changes_count: None,
+        head_ref_name: wire::optional_text(value, "headRefName")?,
+        base_ref_name: wire::optional_text(value, "baseRefName")?,
     };
     let updated_at = Timestamp::from_field(value, "updatedAt")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {

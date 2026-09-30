@@ -147,6 +147,7 @@ pub struct PullRequestCacheSnapshot {
     pub items: Vec<PullRequestRecord>,
     pub state: Option<PullRequestSyncState>,
     pub next_cursor: Option<PullRequestCacheCursor>,
+    pub needs_fact_refresh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -482,11 +483,19 @@ pub fn read_pull_request_cache(
                 items.push(record);
             }
 
+            let needs_fact_refresh: bool = diesel::select(diesel::dsl::exists(
+                pr_dsl::pull_request
+                    .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+                    .filter(pr_dsl::facts_refreshed_at.is_null()),
+            ))
+            .get_result(conn)?;
+
             Ok(PullRequestCacheSnapshot {
                 scope: scope.clone(),
                 items,
                 state: sync_state,
                 next_cursor,
+                needs_fact_refresh,
             })
         }),
     )

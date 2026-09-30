@@ -129,9 +129,24 @@ pub struct PullRequestFacts {
     pub is_stacked: Option<bool>,
     pub additions: Option<i64>,
     pub deletions: Option<i64>,
+    pub changes_count: Option<i64>,
+    pub head_ref_name: Option<String>,
+    pub base_ref_name: Option<String>,
 }
 
 impl PullRequestFacts {
+    pub fn has_refresh_evidence(&self) -> bool {
+        self.assignees.is_some()
+            || self.ci_status.is_some()
+            || self.has_conflict.is_some()
+            || self.is_stacked.is_some()
+            || self.additions.is_some()
+            || self.deletions.is_some()
+            || self.changes_count.is_some()
+            || self.head_ref_name.is_some()
+            || self.base_ref_name.is_some()
+    }
+
     pub fn validated(&self) -> Result<()> {
         if let Some(assignees) = &self.assignees {
             validate_labels(assignees)?;
@@ -142,7 +157,10 @@ impl PullRequestFacts {
         if let Some(status) = &self.ci_status {
             validate_text_field(status, MAX_TEXT_FIELD_BYTES)?;
         }
-        for size in [self.additions, self.deletions].into_iter().flatten() {
+        for branch in [&self.head_ref_name, &self.base_ref_name].into_iter().flatten() {
+            validate_text_field(branch, MAX_TEXT_FIELD_BYTES)?;
+        }
+        for size in [self.additions, self.deletions, self.changes_count].into_iter().flatten() {
             if size < 0 {
                 return Err(Error::Validation {
                     reason: "pull request change size is negative".to_string(),

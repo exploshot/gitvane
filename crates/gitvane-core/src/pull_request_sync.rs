@@ -96,6 +96,9 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
         is_stacked: item.facts.is_stacked,
         additions: item.facts.additions,
         deletions: item.facts.deletions,
+        changes_count: item.facts.changes_count,
+        head_ref_name: item.facts.head_ref_name,
+        base_ref_name: item.facts.base_ref_name,
     };
     let observation = PullRequestObservation {
         remote_pull_request_id: item.full_database_id.to_canonical_decimal(),

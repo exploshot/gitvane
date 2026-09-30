@@ -31,6 +31,7 @@ const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
 const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
 const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
 const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
+const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
 
 impl GitlabAdapter {
     pub async fn sync_pull_requests(
@@ -281,6 +282,20 @@ pub(crate) fn parse_gitlab_item_for_project(
         is_stacked: None,
         additions: None,
         deletions: None,
+        changes_count: match value.get("changes_count") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) if raw.is_empty() || raw == GITLAB_CHANGE_COUNT_CAPPED => None,
+            Some(Value::String(raw)) => {
+                let count = raw.parse::<i64>().map_err(|_| wire::rejected("changes_count"))?;
+                if count < 0 {
+                    return Err(wire::rejected("changes_count"));
+                }
+                Some(count)
+            }
+            Some(_) => return Err(wire::rejected("changes_count")),
+        },
+        head_ref_name: wire::optional_text(value, "source_branch")?,
+        base_ref_name: wire::optional_text(value, "target_branch")?,
     };
     let updated_at = Timestamp::from_field(value, "updated_at")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {

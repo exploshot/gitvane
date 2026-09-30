@@ -71,13 +71,13 @@ describe('savedPrViewFilter', () => {
       { and: [{ state: 'open' }, { assignee: 'octocat' }] },
       { and: [{ state: 'open' }, { reviewRequested: 'octocat' }] },
       { and: [{ state: 'open' }, { ciStatus: 'failure' }] },
-      { and: [{ state: 'open' }, { isStacked: true }] },
+      { and: [{ state: 'open' }, { stackedOnMyBranches: 'octocat' }] },
     ]
     expect(defaults.length).toBe(4)
     for (const filter of defaults) {
       const draft = savedPrViewQueryToDraft(filter)
       expect(draft).not.toBeNull()
-      expect(savedPrViewDraftToQuery(draft ?? [])).toEqual(filter)
+      expect(draft === null ? null : savedPrViewDraftToQuery(draft.clauses, draft.operator)).toEqual(filter)
     }
   })
 
@@ -88,14 +88,17 @@ describe('savedPrViewFilter', () => {
     ]
     const query = savedPrViewDraftToQuery(draft)
     expect(query).toEqual({ and: [{ state: 'open' }, { author: 'ada' }] })
-    expect(query === null ? null : savedPrViewQueryToDraft(query)).toEqual(draft)
+    expect(query === null ? null : savedPrViewQueryToDraft(query)).toEqual({ operator: 'and', clauses: draft.map(clause => ({ ...clause, negated: false })) })
   })
 
-  it('refuses a draft with an empty value and a filter the builder cannot express', () => {
+  it('refuses an empty draft and round-trips supported logical and repository predicates', () => {
     expect(savedPrViewDraftToQuery([{ field: 'author', value: '  ' }])).toBeNull()
     expect(savedPrViewDraftToQuery([])).toBeNull()
-    expect(savedPrViewQueryToDraft({ not: { state: 'open' } })).toBeNull()
-    expect(savedPrViewQueryToDraft({ assignee: 'ada' })).toEqual([{ field: 'assignee', value: 'ada' }])
+    const logical: PrQuery = { or: [{ not: { repoIdEquals: 'repo-1' } }, { assignee: 'ada' }] }
+    const draft = savedPrViewQueryToDraft(logical)
+    expect(draft).not.toBeNull()
+    expect(draft === null ? null : savedPrViewDraftToQuery(draft.clauses, draft.operator)).toEqual(logical)
+    expect(savedPrViewQueryToDraft({ not: { and: [{ state: 'open' }, { author: 'ada' }] } })).toBeNull()
   })
 
   it('renders only predicate names it knows and never echoes an unknown one', () => {

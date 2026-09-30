@@ -265,7 +265,18 @@ const INBOX_QUERY: &str = r#"query PullRequestInboxPage($search: String!, $curso
         isDraft
         headRefOid
         baseRefOid
+        headRefName
+        baseRefName
         author { login }
+        assignees(first: $reviewerSize) {
+          nodes { login }
+          pageInfo { hasNextPage }
+        }
+        additions
+        deletions
+        mergeable
+        statusCheckRollup { state }
+        stackEntry { __typename }
         reviewDecision
         updatedAt
         repository { databaseId nameWithOwner isArchived }
@@ -310,6 +321,8 @@ const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: St
         state
         headRefOid
         baseRefOid
+        headRefName
+        baseRefName
         author { login }
         assignees(first: $reviewerSize) {
           nodes { login }

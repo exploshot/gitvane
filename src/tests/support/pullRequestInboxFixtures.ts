@@ -11,6 +11,7 @@ export function inboxRow(number: number, overrides: Partial<Omit<PrInboxRow, 'pu
     ciStatus: null,
     additions: null,
     deletions: null,
+    changesCount: null,
     connectionId: 'github|account-1',
     providerAccountId: 'provider_account:1',
     repositoryRemoteId: 'remote-repository-1',

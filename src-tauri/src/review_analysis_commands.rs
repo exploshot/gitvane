@@ -1497,6 +1497,7 @@ fn inbox_rows(
             ci_status: row.pull_request.facts.ci_status.clone(),
             additions: row.pull_request.facts.additions,
             deletions: row.pull_request.facts.deletions,
+            changes_count: row.pull_request.facts.changes_count,
             pull_request: normalize_pull_request(row.pull_request),
             is_draft: row.is_draft,
             connection_id: connection_id.clone(),

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
   customView,
@@ -248,7 +249,7 @@ describe('savedPrViews store', () => {
     expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(2)
     expect(saved).toBe(false)
     expect(store.loadState).toBe('error')
-    expect(store.loadError).toBe('reload failed')
+    expect(store.loadError).toBe(SAVED_PR_VIEW_COPY.operationFailed)
     expect(store.mutationPending).toBe(false)
   })
 

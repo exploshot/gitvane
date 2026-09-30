@@ -80,7 +80,8 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
 function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
   return {
     items: [], page: 0, limit: 50, returned: 0, truncated: false,
-    freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: 'account-1', ...overrides,
+    freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: 'account-1',
+    needsFactRefresh: false, ...overrides,
   }
 }
 

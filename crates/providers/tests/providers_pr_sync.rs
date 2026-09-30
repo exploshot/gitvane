@@ -1350,6 +1350,7 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     mr["assignees"] = json!([{ "username": "octocat" }]);
     mr["head_pipeline"] = json!({ "status": "failed" });
     mr["merge_status"] = json!("cannot_be_merged");
+    mr["changes_count"] = json!("7");
     let items = json!([mr]);
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
     let clock = TestClock::new();
@@ -1377,6 +1378,7 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     assert!(item.facts.is_stacked.is_none());
     assert!(item.facts.additions.is_none());
     assert!(item.facts.deletions.is_none());
+    assert_eq!(item.facts.changes_count, Some(7));
     assert!(page.next.is_none());
     transport.assert_exhausted(1);
 }

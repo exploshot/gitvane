@@ -70,6 +70,7 @@ export const PR_INBOX_COPY = {
   unknownAuthor: 'Unknown author',
   ciStatus: (status: string) => `CI: ${status}`,
   changeSize: (additions: number, deletions: number) => `+${additions} −${deletions}`,
+  fileCount: (count: number) => `${count} files changed`,
   filterTitle: 'Title contains',
   filterRepository: 'Repository contains',
   includeDrafts: 'Include drafts',

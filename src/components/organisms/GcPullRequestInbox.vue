@@ -220,6 +220,7 @@ async function saveFilter(): Promise<void> {
                 <span v-if="row.pullRequest.providerUpdatedAt !== null" data-ui="pr-inbox.updated">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
                 <span v-if="row.ciStatus !== null" data-ui="pr-inbox.ci">{{ copy.ciStatus(row.ciStatus) }}</span>
                 <span v-if="row.additions !== null && row.deletions !== null" data-ui="pr-inbox.change-size">{{ copy.changeSize(row.additions, row.deletions) }}</span>
+                <span v-else-if="row.changesCount !== null" data-ui="pr-inbox.file-count">{{ copy.fileCount(row.changesCount) }}</span>
               </span>
             </span>
             <GcInboxScoreChip

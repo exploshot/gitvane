@@ -2,6 +2,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useToastStore } from '@/stores/toasts'
+import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
 import type { IpcError, NormalizedPullRequest, PrPageResponse, PrQuery, ProviderRepository } from '@/types/generated/bindings'
 
 const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn() }))
@@ -59,6 +61,7 @@ function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
   return {
     items: [], page: 0, limit: 50, returned: 0, truncated: false,
     freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: ACCOUNT_ID,
+    needsFactRefresh: false,
     ...overrides,
   }
 }
@@ -69,11 +72,37 @@ beforeEach(() => {
 })
 
 describe('pull request dashboard store', () => {
+  it('refreshes migrated cached PR facts when a repository opens', async () => {
+    api.listCachedPullRequests
+      .mockResolvedValueOnce(page({ items: [pr()], returned: 1, needsFactRefresh: true }))
+      .mockResolvedValueOnce(page({ items: [pr()], returned: 1, needsFactRefresh: false }))
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', status: 'complete' })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(api.syncPullRequests).toHaveBeenCalledWith(repository))
+    await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledTimes(2))
+    expect(store.factRefreshQueued).toBe(true)
+  })
+
+  it('maps a saved view query failure to a toast without exposing the IPC message', async () => {
+    const rawMessage = 'sqlite internal query detail'
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockRejectedValue(new api.PullRequestApiError({ code: 'validation', message: rawMessage }))
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    store.setSavedView(ACCOUNT_ID, { state: 'open' })
+    await vi.waitFor(() => expect(store.loadState).toBe('error'))
+    const toasts = useToastStore().items
+    expect(toasts.length).toBeGreaterThan(0)
+    expect(toasts.at(-1)?.message).toBe(PR_DASHBOARD_COPY.listValidationError)
+    expect(store.listError).toBe(PR_DASHBOARD_COPY.listValidationError)
+    expect(toasts.map(toast => toast.message).join(' ')).not.toContain(rawMessage)
+  })
   it.each([
     { and: [{ state: 'open' }, { assignee: 'octocat' }] },
     { and: [{ state: 'open' }, { reviewRequested: 'octocat' }] },
     { and: [{ state: 'open' }, { ciStatus: 'failure' }] },
-    { and: [{ state: 'open' }, { isStacked: true }] },
+    { and: [{ state: 'open' }, { stackedOnMyBranches: 'octocat' }] },
   ] as PrQuery[])('uses the full default view query for %j', async (filter) => {
     const matches = [pr({ id: 'view-1', number: 1 }), pr({ id: 'view-2', number: 2 })]
     savedViewApi.listSavedPrViewMatches.mockResolvedValue({

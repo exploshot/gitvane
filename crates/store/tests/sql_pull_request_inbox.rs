@@ -152,6 +152,49 @@ fn sync_state_rows(connection: &mut SqliteConnection) -> i64 {
 }
 
 #[test]
+fn equal_timestamp_inbox_unknown_facts_preserve_cached_values() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    let begun = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP,
+    )
+    .expect("begin sweep");
+    let mut rich = observe(&open_item("pr-facts", 1, NEWER_UPDATED_AT));
+    rich.pull_request.facts.assignees = Some(vec!["octocat".to_string()]);
+    rich.pull_request.facts.ci_status = Some("failure".to_string());
+    rich.pull_request.facts.has_conflict = Some(true);
+    rich.pull_request.facts.is_stacked = Some(true);
+    rich.pull_request.facts.additions = Some(12);
+    rich.pull_request.facts.deletions = Some(3);
+    rich.pull_request.facts.changes_count = Some(4);
+    rich.pull_request.facts.head_ref_name = Some("feature".to_string());
+    rich.pull_request.facts.base_ref_name = Some("main".to_string());
+    store::apply_pull_request_inbox_page(&mut connection, &begun, &[rich.clone()], BASE_TIMESTAMP)
+        .expect("rich page");
+    let unknown = observe(&open_item("pr-facts", 1, NEWER_UPDATED_AT));
+    store::apply_pull_request_inbox_page(
+        &mut connection,
+        &begun,
+        &[unknown],
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("unknown page");
+    let rows = list(
+        &mut connection,
+        &[account],
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert!(rows.rows.len() >= 1);
+    assert_eq!(rows.rows[0].pull_request.facts, rich.pull_request.facts);
+}
+
+#[test]
 fn a_complete_sweep_evicts_absent_entries_while_a_truncated_sweep_keeps_them() {
     let directory = scratch();
     let mut connection = open_with_accounts(directory.path());

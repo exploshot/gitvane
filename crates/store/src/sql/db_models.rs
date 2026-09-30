@@ -154,6 +154,10 @@ pub(crate) struct DbPullRequest {
     pub(crate) is_stacked: Option<bool>,
     pub(crate) additions: Option<i64>,
     pub(crate) deletions: Option<i64>,
+    pub(crate) changes_count: Option<i64>,
+    pub(crate) facts_refreshed_at: Option<i64>,
+    pub(crate) head_ref_name: Option<String>,
+    pub(crate) base_ref_name: Option<String>,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -467,6 +471,9 @@ impl DbPullRequest {
                 is_stacked: self.is_stacked,
                 additions: self.additions,
                 deletions: self.deletions,
+                changes_count: self.changes_count,
+                head_ref_name: self.head_ref_name,
+                base_ref_name: self.base_ref_name,
             },
         };
         record.validated()?;
@@ -505,6 +512,10 @@ impl DbPullRequest {
             is_stacked: record.facts.is_stacked,
             additions: record.facts.additions,
             deletions: record.facts.deletions,
+            changes_count: record.facts.changes_count,
+            facts_refreshed_at: record.facts.has_refresh_evidence().then_some(record.fetched_at),
+            head_ref_name: record.facts.head_ref_name.clone(),
+            base_ref_name: record.facts.base_ref_name.clone(),
         })
     }
 }

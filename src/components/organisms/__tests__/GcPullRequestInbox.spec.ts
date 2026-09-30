@@ -83,6 +83,14 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.get('[data-ui="pr-inbox.ci"]').text()).toBe(PR_INBOX_COPY.ciStatus('failure'))
     expect(wrapper.get('[data-ui="pr-inbox.change-size"]').text()).toBe(PR_INBOX_COPY.changeSize(14, 3))
   })
+  it('shows GitLab file count when cached line counts are unknown', async () => {
+    const measured = inboxRow(22, { ciStatus: 'failure', changesCount: 7 })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [measured])))
+    const wrapper = await mountInbox()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="pr-inbox.file-count"]').text()).toBe(PR_INBOX_COPY.fileCount(7))
+    expect(wrapper.find('[data-ui="pr-inbox.change-size"]').exists()).toBe(false)
+  })
   it.each([
     [{ kind: 'current', teams: 2, refreshedAt: 1_700_000_000 }, PR_INBOX_COPY.teamCurrent(2)],
     [{ kind: 'refreshFailed', detail: 'offline' }, PR_INBOX_COPY.teamRefreshFailed],

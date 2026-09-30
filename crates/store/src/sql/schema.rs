@@ -257,6 +257,10 @@ diesel::table! {
         is_stacked -> Nullable<Bool>,
         additions -> Nullable<BigInt>,
         deletions -> Nullable<BigInt>,
+        changes_count -> Nullable<BigInt>,
+        facts_refreshed_at -> Nullable<BigInt>,
+        head_ref_name -> Nullable<Text>,
+        base_ref_name -> Nullable<Text>,
     }
 }
 

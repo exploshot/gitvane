@@ -302,6 +302,18 @@ function selectRecovery(entry: StackOperation): void {
   stacks.selectRecovery(props.repoPath, entry)
 }
 
+function canRecoverSubmission(entry: StackOperation): boolean {
+  return entry.kind === 'submit' && entry.state.kind === 'failed'
+    && entry.steps.filter((step) => step.state === 'uncertain').length === 1
+    && entry.steps.some((step) => step.state === 'uncertain' && step.action.kind === 'leasePush')
+}
+
+async function recoverSubmission(entry: StackOperation): Promise<void> {
+  if (props.repoPath === null || mutationBusy.value || !canRecoverSubmission(entry)) return
+  selectRecovery(entry)
+  await stacks.recoverSubmission(props.repoPath, entry.id)
+}
+
 async function prepareTimelineUndo(entry: StackOperation): Promise<void> {
   if (props.repoPath === null || mutationBusy.value) return
   selectRecovery(entry)
@@ -646,6 +658,8 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <button type="button" :disabled="mutationBusy || !state.stacks.some((candidate) => candidate.id === entry.stackId)" @click="selectRecovery(entry)">{{ operationLabel(entry) }}</button>
               <p>{{ entry.stackId }}</p>
               <p v-if="entry.kind === 'submit' && entry.steps.some((step) => step.state === 'uncertain')">{{ STACK_VIEW_COPY.uncertainSubmissionGuidance }}</p>
+              <GcButton v-if="canRecoverSubmission(entry)" :data-stack-recover="entry.id" :disabled="mutationBusy" @click="recoverSubmission(entry)">{{ state.operationBusy && operation?.id === entry.id ? STACK_VIEW_COPY.recoveringSubmission : STACK_VIEW_COPY.recoverSubmission }}</GcButton>
+              <p v-if="operation?.id === entry.id && state.operationError" role="alert" data-stack-recover-error>{{ STACK_VIEW_COPY.recoverSubmissionFailed }} {{ errorMessage(state.operationError) }}</p>
               <GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" :disabled="mutationBusy" @click="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton>
               <time>{{ new Date(entry.updatedAtUnixMs).toLocaleString(UI_LOCALE) }}</time>
             </li>

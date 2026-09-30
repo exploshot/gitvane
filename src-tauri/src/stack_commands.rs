@@ -408,6 +408,26 @@ pub async fn get_stack_operation_impl(
     .map_err(stack_read_error)
 }
 
+pub async fn recover_uncertain_stack_submission_impl(
+    route: Option<RemoteRoute<'_>>,
+    store: Arc<store::SqlStore>,
+    credentials: Arc<dyn RepositoryCredentials>,
+    repo_path: String,
+    operation_id: String,
+) -> Result<StackOperation, IpcError> {
+    dispatch::run_repository_stack_mutation(route, repo_path, None, move |canonical, _| {
+        dispatch::with_repository_credentials(credentials.as_ref(), &canonical, |source| {
+            gitvane_core::stack_submission_recovery::recover_uncertain_submission(
+                &store,
+                &canonical,
+                &operation_id,
+                source,
+            )
+        })
+    })
+    .await
+}
+
 pub async fn list_incomplete_stack_operations_impl(
     store: &store::SqlStore,
     repo_path: String,
@@ -855,6 +875,27 @@ pub async fn get_stack_operation(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<StackOperation, IpcError> {
     get_stack_operation_impl(store.inner(), repo_path, operation_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn recover_uncertain_stack_submission(
+    repo_path: String,
+    operation_id: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+    credentials: State<'_, Arc<dyn RepositoryCredentials>>,
+) -> Result<StackOperation, IpcError> {
+    let store = stack_store(&window)?;
+    recover_uncertain_stack_submission_impl(
+        crate::ipc::route(&window, &remote, &windows),
+        store,
+        Arc::clone(credentials.inner()),
+        repo_path,
+        operation_id,
+    )
+    .await
 }
 
 #[tauri::command]

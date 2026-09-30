@@ -333,6 +333,8 @@ labelled_enum!(StoredStackStepState {
     Pending => "pending",
     Dispatching => "dispatching",
     Applied => "applied",
+    NotApplied => "not_applied",
+    Diverged => "diverged",
     Failed => "failed",
     Uncertain => "uncertain",
     RolledBack => "rolled_back",

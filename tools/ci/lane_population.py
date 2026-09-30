@@ -28,6 +28,9 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 294),
     'gitvane-cli': ('gitvane_cli_integration', 545),
 }
+UNIT_TEST_SOURCE_COUNTS = {
+    'src-tauri/tests/unit/stack_submission.rs': 31,
+}
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -49,7 +52,7 @@ EXPECTED_NAME_DIGESTS = {
     'git-engine': '2564652e594e6b8f89a88a4c5e2e43d554c28d87f49b5e13e8d582c74568dbc6',
     'gitvane-core': 'b6f139b04f9f44e09b10ba01423bbe810c9934217b8be047e7ac47de9e0cfb80',
     'store': '900591c7bf02d2723eb0ea1ad2fb5b7931319ee7725ad80f49d3f083ce2ba3d2',
-    'ngg': 'a91972c3443d8015cee42a4a837f4ac4f61f24ef2237a4bf962df7cb2f5515be',
+    'ngg': '6c7136aba053a315b1cd8ac22626db3da5e167f5f6e40ed4a276e35ebdb79a73',
     'providers': '3181817f68c99f79bb07bcdbea82f69527f9da23fb4588509a7fef663a327b9d',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',
     'workspace-runtime': '8591965f5130cea179140250434f4710188bf18c4ab749b40e167eff630c8c58',
@@ -218,6 +221,10 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
 
 
 def consolidated(launcher=None):
+    for source, expected in UNIT_TEST_SOURCE_COUNTS.items():
+        actual = len(DECLARED_TEST.findall(Path(source).read_text()))
+        if actual != expected:
+            raise ValueError(f'{source}: expected {expected} declared tests, found {actual}')
     for package, (target, expected) in CONSOLIDATED_TESTS.items():
         assert_discovered(package, target, expected, launcher=launcher)
         if package in FILTERED_TESTS:

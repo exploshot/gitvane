@@ -90,6 +90,7 @@ const mockCommands = vi.hoisted(() => ({
   pushBranch: vi.fn(),
   previewStackSubmission: vi.fn(),
   confirmStackSubmission: vi.fn(),
+  recoverUncertainStackSubmission: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async () => {
@@ -256,6 +257,30 @@ function submissionPreviewFixture(stack: Stack): StackSubmissionPreview {
 function submissionReceiptFixture(): StackSubmissionReceipt {
   return { operationId: 'submission-1', outcome: { kind: 'completed' } }
 }
+
+it('recovers an uncertain submission by operation ID and displays the recorded outcome', async () => {
+  const stack = diamondStackFixture()
+  const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: null }
+  const uncertain = stackOperationFixture({
+    id: 'submission-recovery', stackId: stack.id, kind: 'submit', state: { kind: 'failed', detail: 'uncertain' },
+    steps: [{ ordinal: 0, branchName: layer.branchName, action: { kind: 'leasePush', remoteName: 'origin', layer, leaseFence: { kind: 'absent' } }, state: 'uncertain', resolution: null }],
+  })
+  const recovered = { ...uncertain, steps: uncertain.steps.map((step) => ({ ...step, state: 'notApplied' as const })) }
+  mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+  mockCommands.listRecoverableStackOperations.mockResolvedValueOnce(ok([uncertain])).mockResolvedValue(ok([recovered]))
+  mockCommands.recoverUncertainStackSubmission.mockResolvedValue(ok(recovered))
+
+  const { wrapper, store } = panel(liveTips([stack]))
+  await flushPromises()
+  const button = wrapper.get('[data-stack-recover="submission-recovery"]')
+  await button.trigger('click')
+  await flushPromises()
+
+  expect(mockCommands.recoverUncertainStackSubmission).toHaveBeenCalledWith(repoPath, uncertain.id)
+  expect(store.stateFor(repoPath).operationsByStack[stack.id]?.find((entry) => entry.id === uncertain.id)?.steps[0]?.state).toBe('notApplied')
+  expect(wrapper.find('[data-stack-recover="submission-recovery"]').exists()).toBe(false)
+  expect(wrapper.text()).toContain('Not applied')
+})
 
 beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })

@@ -603,6 +603,31 @@ export const useStacksStore = defineStore('stacks', {
         state.submissionBusy = false
       }
     },
+    async recoverSubmission(repoPath: string, operationId: string): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      if (state.operationBusy) return false
+      state.operationBusy = true
+      state.operationError = null
+      try {
+        const result = await commands.recoverUncertainStackSubmission(repoPath, operationId)
+        if (result.status === 'error') {
+          state.operationError = result.error
+          return false
+        }
+        if (!isStackOperation(result.data) || result.data.id !== operationId) {
+          state.operationError = malformedPayloadError()
+          return false
+        }
+        this.recordOperation(repoPath, result.data)
+        await this.loadRecoveries(repoPath)
+        return true
+      } catch (reason: unknown) {
+        state.operationError = toIpcError(reason, STACK_COPY.ipcFailed)
+        return false
+      } finally {
+        state.operationBusy = false
+      }
+    },
     // NGG-379: the single mutating call on the clean restack path — invoked
     // by exactly one primary action. No dialog chain precedes this call.
     async applyRestack(repoPath: string, stack: Stack, preview: StackPreview): Promise<boolean> {

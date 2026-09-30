@@ -433,6 +433,8 @@ pub enum StackStepState {
     Pending,
     Dispatching,
     Applied,
+    NotApplied,
+    Diverged,
     Failed,
     Uncertain,
     RolledBack,

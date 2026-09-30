@@ -17,6 +17,9 @@ export const STACK_VIEW_COPY = {
   layer: (depth: number) => `Layer ${depth}`,
   timeline: 'Operations and restore points',
   uncertainSubmissionGuidance: 'Check remote branches and pull requests before retrying. Delivery has not been confirmed.',
+  recoverSubmission: 'Recover',
+  recoveringSubmission: 'Checking remote…',
+  recoverSubmissionFailed: 'Could not recover this submission.',
   parent: 'Parent',
   fork: 'Fork point',
   tip: 'Tip',
@@ -58,7 +61,8 @@ export const STACK_VERDICT_COLORS = {
 
 export const STACK_STEP_LABELS = {
   pending: 'Pending', dispatching: 'Dispatching', applied: 'Applied', failed: 'Failed',
-  uncertain: 'Uncertain', rolledBack: 'Rolled back', skipped: 'Skipped',
+  notApplied: 'Not applied', diverged: 'Diverged', uncertain: 'Uncertain',
+  rolledBack: 'Rolled back', skipped: 'Skipped',
 } as const satisfies Record<StackOperationStep['state'], string>
 
 export const STACK_ACTION_LABELS = {

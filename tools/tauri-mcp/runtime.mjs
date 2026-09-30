@@ -12,17 +12,13 @@ const tokenPattern = /^[0-9a-f]{64}$/;
 const privateFileMode = 0o600;
 const environmentAllowlist = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM']);
 
-export function privateToken() {
-  return tokenAtPath(privateTokenPath());
-}
-
-export function refreshPrivateToken() {
-  const token = privateToken();
+export function refreshPrivateToken(tokenPath) {
+  const token = tokenAtPath(tokenPath);
   process.env.GITVANE_MCP_TOKEN = token;
   return token;
 }
 
-function privateTokenPath() {
+export function privateTokenPath() {
   return execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'gitvane-mcp.token'], {
     cwd: repositoryDirectory,
     encoding: 'utf8',

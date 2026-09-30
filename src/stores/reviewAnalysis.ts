@@ -513,6 +513,16 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.invalidateFileDiffRequests()
       }
     },
+    deactivate(): void {
+      if (this.activeReview !== null) useToastStore().remove(failureToastKey(this.activeReview))
+      this.activeKey = null
+      this.activeReview = null
+      this.activeScopeKey = null
+      this.requestGeneration += 1
+      this.transient = emptyRecord()
+      this.clearSelectedDiff()
+      this.invalidateFileDiffRequests()
+    },
     updateProgress(key: string, generation: number, progress: ReviewRepositoryProgress): void {
       if (!this.isCurrent(key, generation) || !this.active.loading && !this.active.analyzing) return
       if (progress.phase === 'complete') return
@@ -631,7 +641,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async load(review: WorkspaceReview, headOid: string | null, reload = false): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing && !reload || this.active.preferencesLoading && !reload)) return
+      if (this.activeKey === key && !reload && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       if (this.activeReview !== null && !sameReview(this.activeReview, review)) {
         useToastStore().remove(failureToastKey(this.activeReview))
@@ -672,10 +682,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
         record.analysis = assembledAnalysis(record)
-        record.loading = false
+        record.loading = true
         record.error = null
         record.recovery = null
-        await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+        try {
+          await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+        } finally {
+          if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(manifest.scope)) record.loading = false
+        }
         if (this.isCurrent(key, generation) && record.error === null && Object.keys(record.pageErrors).length === 0) {
           useToastStore().remove(failureToastKey(review))
         }
@@ -684,11 +698,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.loading = false
           this.transient.phase = null
           failTarget(this.transient, reason)
-          notifyFailure(review, reason, () => headOid === null ? this.load(review, headOid, true) : this.analyze(review, headOid))
+          notifyFailure(review, reason, () => this.analyze(review, headOid))
         }
       }
     },
-    async analyze(review: WorkspaceReview, headOid: string): Promise<void> {
+    async analyze(review: WorkspaceReview, headOid: string | null): Promise<void> {
       const key = reviewKey(review, headOid)
       if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
@@ -706,7 +720,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         const manifest = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
         if (!validManifest(manifest)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
-        if (manifest.scope.headOid !== headOid) {
+        if (headOid !== null && manifest.scope.headOid !== headOid) {
           pending.analyzing = false
           pending.phase = null
           pending.error = REVIEW_ANALYSIS_COPY.stale

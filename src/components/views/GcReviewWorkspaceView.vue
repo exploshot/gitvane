@@ -98,7 +98,7 @@ function load(): void {
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
 }
 function loadAnalysis(): void {
-  if (!providerTab.value) return
+  if (!providerTab.value) { analysis.deactivate(); return }
   void analysis.load(providerTab.value.review, record.value?.detail?.request.headOid ?? null)
 }
 function analyze(): void {

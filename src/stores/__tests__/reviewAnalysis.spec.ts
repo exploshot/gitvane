@@ -1,5 +1,5 @@
 import { watch } from 'vue'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,6 +18,9 @@ import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useProvidersStore } from '@/stores/providers'
+import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -411,6 +414,50 @@ describe('review analysis store', () => {
     expect(store.activeReview).toEqual(nextReview)
   })
 
+  it('dismisses a provider failure toast and invalidates Retry when a local review becomes active', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(null))
+    mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const workspace = useWorkspaceStore()
+    const providerTab = { id: 'provider-tab', kind: 'review' as const, reviewSource: 'provider' as const,
+      repoPath: null, review, localReview: null, label: 'Provider review', available: true }
+    const localTab = { id: 'local-tab', kind: 'review' as const, reviewSource: 'local' as const,
+      repoPath: '/repo', review: null, localReview: { repoPath: '/repo', localPullRequestId: 'local-pr' },
+      label: 'Local review', available: true }
+    workspace.tabs = [providerTab, localTab]
+    workspace.activeTabId = providerTab.id
+    useProvidersStore().accountsLoading = true
+    const wrapper = shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    const toast = useToastStore().items[0]
+    expect(toast?.action).toBeDefined()
+
+    workspace.activeTabId = localTab.id
+    await flushPromises()
+    expect(useToastStore().items).toHaveLength(0)
+    expect(store.activeReview).toBeNull()
+    await toast?.action?.run()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('retries analysis after an initial manifest failure without a known head', async () => {
+    mockCommands.getReviewAnalysisManifest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'store', message: 'Rule digest changed' }))
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis())))
+    const store = useReviewAnalysisStore()
+    await store.load(review, null)
+    const toast = useToastStore().items[0]
+    expect(toast?.action?.label).toBe(REVIEW_ANALYSIS_COPY.retry)
+
+    await toast?.action?.run()
+    expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.analysis?.scope.headOid).toBe(headOid)
+  })
+
   it('offers a sync recovery when a saved plan belongs to an earlier head', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('9'.repeat(40))))
     const store = useReviewAnalysisStore()
@@ -765,6 +812,34 @@ it('keeps Retry from starting a second analysis while another page is pending', 
   finishPage(ok(secondPage))
   await running
   expect(store.active.analyzing).toBe(false)
+  expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
+})
+
+it('keeps Retry from starting analysis while a saved plan page is pending', async () => {
+  const plan = analysis()
+  plan.stacks = [
+    reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] }),
+    reviewStack({ id: 'second', title: 'Second', explanation: '', fileIds: [] }),
+  ]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  let finishPage!: (value: unknown) => void
+  mockCommands.getReviewAnalysisPage.mockImplementation((_review, ordinal: number) => ordinal === 0
+    ? Promise.resolve({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
+    : new Promise(resolve => { finishPage = resolve }))
+
+  const store = useReviewAnalysisStore()
+  const loading = store.load(review, headOid)
+  await vi.waitFor(() => expect(useToastStore().items).toHaveLength(1))
+  expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(2)
+  expect(store.active.loading).toBe(true)
+  await useToastStore().items[0]?.action?.run()
+  expect(mockCommands.analyzePullRequest).not.toHaveBeenCalled()
+
+  const secondPage = pages[1]
+  if (secondPage === undefined) throw new Error('Second page fixture is missing')
+  finishPage(ok(secondPage))
+  await loading
+  expect(store.active.loading).toBe(false)
   expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
 })
 

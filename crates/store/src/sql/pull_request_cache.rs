@@ -25,6 +25,7 @@ pub const REGISTER_ACCOUNT_OPERATION: &str = "provider_account_register";
 pub const REBIND_ACCOUNT_OPERATION: &str = "pull_request_cache_rebind_account";
 pub const READ_CACHE_OPERATION: &str = "pull_request_cache_read";
 pub const LIST_TARGETS_OPERATION: &str = "pull_request_cache_list_targets";
+pub const NEXT_CONFLICT_RETRY_OPERATION: &str = "pull_request_cache_next_conflict_retry";
 
 const DEPLOYMENT_MISMATCH: &str = "provider account deployment mismatch";
 const CREDENTIAL_REFERENCE_MISMATCH: &str = "provider account credential reference mismatch";
@@ -35,6 +36,7 @@ const CURSOR_REVISION_MISMATCH: &str = "pull request cache cursor revision chang
 const CURSOR_EMPTY_PAGE: &str = "pull request cache page returned no items to anchor cursor";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request cache page limit is not representable";
 const CURRENT_TIME_UNAVAILABLE: &str = "pull request cache clock is unavailable";
+const RETRY_DEADLINE_MISSING: &str = "scheduled conflict retry has no deadline";
 
 fn current_unix_seconds() -> Result<i64> {
     let elapsed = SystemTime::now()
@@ -214,7 +216,6 @@ fn repository_needs_fact_refresh(
                         .conflict_attempt_head_oid
                         .is_null()
                         .or(pr_dsl.conflict_attempt_head_oid.ne(pr_dsl.head_oid))
-                        .or(pr_dsl.conflict_retry_after.is_null())
                         .or(pr_dsl.conflict_retry_after.le(now)),
                 ),
             )),
@@ -234,6 +235,38 @@ fn repository_needs_fact_refresh(
         ),
     };
     diesel::select(diesel::dsl::exists(query)).get_result(conn)
+}
+
+pub fn next_conflict_retry_after(
+    connection: &mut SqliteConnection,
+    provider_account_id: &RecordId,
+) -> Result<Option<i64>> {
+    use crate::sql::schema::provider_repository::dsl as repo_dsl;
+    use crate::sql::schema::pull_request::dsl as pr_dsl;
+
+    let retry = pr_dsl::pull_request
+        .inner_join(repo_dsl::provider_repository)
+        .filter(repo_dsl::provider_account_id.eq(provider_account_id))
+        .filter(pr_dsl::state.eq(PullRequestState::Open))
+        .filter(pr_dsl::has_conflict.is_null())
+        .filter(pr_dsl::conflict_attempt_head_oid.eq(pr_dsl::head_oid))
+        .filter(pr_dsl::conflict_retry_after.is_not_null())
+        .order(pr_dsl::conflict_retry_after.asc())
+        .select(pr_dsl::conflict_retry_after)
+        .first::<Option<i64>>(connection)
+        .optional()
+        .map_err(|error| {
+            crate::sql::error::map_backend_error(
+                NEXT_CONFLICT_RETRY_OPERATION,
+                PULL_REQUEST_TABLE,
+                error,
+            )
+        })?;
+    match retry {
+        Some(Some(deadline)) => Ok(Some(deadline)),
+        None => Ok(None),
+        Some(None) => Err(Error::Validation { reason: RETRY_DEADLINE_MISSING.to_owned() }),
+    }
 }
 
 pub fn register_provider_account(

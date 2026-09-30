@@ -1,12 +1,18 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
-use providers::contract::time::SystemClock;
-use shared_errors::Result;
+use providers::contract::time::{Clock, SystemClock};
+use providers::transport::headers::MAX_POLL_INTERVAL_SECONDS;
+use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 
-use crate::provider_adapter::{sync_pull_requests_for_adapter_full, Adapter};
+use crate::provider_adapter::{
+    sync_pull_requests_for_adapter_full, Adapter, CONFLICT_DETAIL_RETRY_SECONDS,
+};
+
+const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
 
 pub type FactRefreshEmitter = Arc<dyn Fn(PrFactRefreshEvent) -> Result<()> + Send + Sync>;
 
@@ -39,14 +45,17 @@ pub trait FactRefreshConnection: Send + Sync + 'static {
     fn adapter(&self) -> &Adapter;
 }
 
+#[derive(Clone, Copy)]
 enum FactRefreshRunState {
     Running,
     RerunRequested,
+    Cancelled,
 }
 
 struct QueuedConnection<C> {
     state: FactRefreshRunState,
     connection: Arc<C>,
+    wake: Arc<tokio::sync::Notify>,
 }
 
 pub struct FactRefreshQueue<C: FactRefreshConnection> {
@@ -69,50 +78,105 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         if let Some(queued) = pending.get_mut(&provider_account_id) {
             queued.state = FactRefreshRunState::RerunRequested;
             queued.connection = connection;
+            queued.wake.notify_one();
             return;
         }
         pending.insert(
             provider_account_id.clone(),
-            QueuedConnection { state: FactRefreshRunState::Running, connection },
+            QueuedConnection {
+                state: FactRefreshRunState::Running,
+                connection,
+                wake: Arc::new(tokio::sync::Notify::new()),
+            },
         );
         let queue = Arc::clone(self);
         tokio::spawn(async move {
             loop {
                 let connection = {
-                    let pending = queue.pending.lock().await;
+                    let mut pending = queue.pending.lock().await;
+                    if pending.get(&provider_account_id).is_some_and(|queued| {
+                        matches!(queued.state, FactRefreshRunState::Cancelled)
+                    }) {
+                        pending.remove(&provider_account_id);
+                    }
                     pending.get(&provider_account_id).map(|queued| Arc::clone(&queued.connection))
                 };
                 let Some(connection) = connection else {
-                    if let Err(error) = emit(PrFactRefreshEvent {
-                        provider_account_id: provider_account_id.clone(),
-                        outcome: PrFactRefreshOutcome::SyncFailed,
-                    }) {
-                        eprintln!("PR fact refresh queue failure event failed: {error}");
-                    }
                     break;
                 };
-                if let Err(error) = queue.refresh(&provider_account_id, &connection, &emit).await {
-                    eprintln!("PR fact refresh event failed: {error}");
-                }
-                let mut pending = queue.pending.lock().await;
-                match pending.remove(&provider_account_id) {
-                    Some(QueuedConnection {
-                        state: FactRefreshRunState::RerunRequested,
-                        connection,
-                    }) => {
-                        pending.insert(
-                            provider_account_id.clone(),
-                            QueuedConnection { state: FactRefreshRunState::Running, connection },
-                        );
-                    }
-                    Some(QueuedConnection { state: FactRefreshRunState::Running, .. }) => break,
-                    None => {
-                        if let Err(error) = emit(PrFactRefreshEvent {
-                            provider_account_id: provider_account_id.clone(),
-                            outcome: PrFactRefreshOutcome::SyncFailed,
-                        }) {
-                            eprintln!("PR fact refresh queue failure event failed: {error}");
+                let should_backoff =
+                    match queue.refresh(&provider_account_id, &connection, &emit).await {
+                        Ok(should_backoff) => should_backoff,
+                        Err(error) => {
+                            eprintln!("PR fact refresh event failed: {error}");
+                            queue.pending.lock().await.remove(&provider_account_id);
+                            break;
                         }
+                    };
+                let retry_delay =
+                    match queue.retry_delay(&provider_account_id, should_backoff).await {
+                        Ok(delay) => delay,
+                        Err(error) => {
+                            eprintln!("PR fact refresh retry deadline failed: {error}");
+                            if let Err(error) = emit(PrFactRefreshEvent {
+                                provider_account_id: provider_account_id.clone(),
+                                outcome: PrFactRefreshOutcome::TargetListingFailed,
+                            }) {
+                                eprintln!("PR fact refresh event failed: {error}");
+                            }
+                            let mut pending = queue.pending.lock().await;
+                            if let Some(queued) = pending.get_mut(&provider_account_id) {
+                                if matches!(queued.state, FactRefreshRunState::RerunRequested) {
+                                    queued.state = FactRefreshRunState::Running;
+                                    queued.wake = Arc::new(tokio::sync::Notify::new());
+                                    continue;
+                                }
+                            }
+                            pending.remove(&provider_account_id);
+                            break;
+                        }
+                    };
+                let mut pending = queue.pending.lock().await;
+                if pending
+                    .get(&provider_account_id)
+                    .is_some_and(|queued| matches!(queued.state, FactRefreshRunState::Cancelled))
+                {
+                    pending.remove(&provider_account_id);
+                    break;
+                }
+                let wake = match pending.get_mut(&provider_account_id) {
+                    Some(queued) if matches!(queued.state, FactRefreshRunState::RerunRequested) => {
+                        queued.state = FactRefreshRunState::Running;
+                        queued.wake = Arc::new(tokio::sync::Notify::new());
+                        continue;
+                    }
+                    Some(queued) => Arc::clone(&queued.wake),
+                    None => break,
+                };
+                match retry_delay {
+                    Some(delay) => {
+                        drop(pending);
+                        tokio::select! {
+                            () = tokio::time::sleep(delay) => {}
+                            () = wake.notified() => {}
+                        }
+                        let mut pending = queue.pending.lock().await;
+                        if pending.get(&provider_account_id).is_some_and(|queued| {
+                            matches!(queued.state, FactRefreshRunState::Cancelled)
+                        }) {
+                            pending.remove(&provider_account_id);
+                            break;
+                        }
+                        match pending.get_mut(&provider_account_id) {
+                            Some(queued) => {
+                                queued.state = FactRefreshRunState::Running;
+                                queued.wake = Arc::new(tokio::sync::Notify::new());
+                            }
+                            None => break,
+                        }
+                    }
+                    None => {
+                        pending.remove(&provider_account_id);
                         break;
                     }
                 }
@@ -120,13 +184,44 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         });
     }
 
+    pub async fn cancel(&self, provider_account_id: &str) {
+        if let Some(queued) = self.pending.lock().await.get_mut(provider_account_id) {
+            queued.state = FactRefreshRunState::Cancelled;
+            queued.wake.notify_one();
+        }
+    }
+
+    async fn retry_delay(
+        &self,
+        provider_account_id: &str,
+        should_backoff: bool,
+    ) -> Result<Option<Duration>> {
+        let account_id = store::RecordId::parse(provider_account_id)?;
+        let deadline = self.sql.next_conflict_retry_after(account_id).await?;
+        let Some(deadline) = deadline else { return Ok(None) };
+        let now = SystemClock.unix_seconds()?;
+        let seconds = if deadline > now {
+            deadline
+                .checked_sub(now)
+                .ok_or_else(|| Error::Validation { reason: INVALID_RETRY_TIME.to_owned() })?
+        } else if should_backoff {
+            CONFLICT_DETAIL_RETRY_SECONDS
+        } else {
+            return Ok(Some(Duration::ZERO));
+        };
+        let seconds = u64::try_from(seconds)
+            .map_err(|_| Error::Validation { reason: INVALID_RETRY_TIME.to_owned() })?;
+        Ok(Some(Duration::from_secs(seconds.min(MAX_POLL_INTERVAL_SECONDS))))
+    }
+
     async fn refresh(
         &self,
         provider_account_id: &str,
         connection: &C,
         emit: &FactRefreshEmitter,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut cursor = None;
+        let mut should_backoff = false;
         loop {
             let page = match self.sql.list_pull_request_cache_targets(cursor).await {
                 Ok(page) => page,
@@ -135,7 +230,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                         provider_account_id: provider_account_id.to_owned(),
                         outcome: PrFactRefreshOutcome::TargetListingFailed,
                     })?;
-                    return Ok(());
+                    return Ok(true);
                 }
             };
             for target in page.targets {
@@ -144,6 +239,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                 {
                     continue;
                 }
+                should_backoff = true;
                 let repository = ProviderRepository {
                     connection_id: connection.account().connection_id.clone(),
                     remote_id: target.remote_repository_id,
@@ -170,7 +266,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
             }
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
-                None => return Ok(()),
+                None => return Ok(should_backoff),
             }
         }
     }

@@ -20,7 +20,8 @@ use workspace_runtime::review_precompute::{
 
 use crate::error::IpcError;
 use crate::provider_commands::{
-    Connection, PrFactRefreshEvent, PrFactRefreshOutcome, ProviderService, PR_FACT_REFRESH_EVENT,
+    app_fact_refresh_emitter, Connection, PrFactRefreshEvent, PrFactRefreshOutcome,
+    ProviderService, PR_FACT_REFRESH_EVENT,
 };
 
 pub async fn reconcile_cached_review_precomputes(
@@ -221,6 +222,13 @@ pub async fn sync_pull_requests(
                 reason: "PR fact refresh event could not be emitted".to_string(),
             })
         })?;
+        provider
+            .inner()
+            .enqueue_fact_refresh_for_account(
+                provider_account_id.clone(),
+                app_fact_refresh_emitter(app),
+            )
+            .await;
     }
     Ok(summary)
 }

@@ -486,6 +486,47 @@ fn unknown_github_conflict_is_requeued_only_after_the_head_changes() {
 }
 
 #[test]
+fn github_conflict_retry_requires_a_persisted_deadline() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    record.facts.conflict_attempt_head_oid = Some(head);
+    store::upsert_pull_request(&mut connection, &record).expect("unscheduled attempt stored");
+    let account_id = seeded_id(PROVIDER_ACCOUNT_ID_SEED);
+    assert_eq!(store::next_conflict_retry_after(&mut connection, &account_id).unwrap(), None);
+    let unscheduled = store::list_pull_request_cache_targets(&mut connection, None).unwrap();
+    assert_eq!(unscheduled.targets.len(), 1);
+    assert!(!unscheduled.targets[0].needs_fact_refresh);
+
+    record.facts.conflict_retry_after = Some(FUTURE_RETRY_TIMESTAMP);
+    store::upsert_pull_request(&mut connection, &record).expect("scheduled attempt stored");
+    assert_eq!(
+        store::next_conflict_retry_after(&mut connection, &account_id).unwrap(),
+        Some(FUTURE_RETRY_TIMESTAMP)
+    );
+    let waiting = store::list_pull_request_cache_targets(&mut connection, None).unwrap();
+    assert_eq!(waiting.targets.len(), 1);
+    assert!(!waiting.targets[0].needs_fact_refresh);
+
+    record.facts.conflict_retry_after = Some(DUE_RETRY_TIMESTAMP);
+    store::upsert_pull_request(&mut connection, &record).expect("due attempt stored");
+    assert_eq!(
+        store::next_conflict_retry_after(&mut connection, &account_id).unwrap(),
+        Some(DUE_RETRY_TIMESTAMP)
+    );
+    let due = store::list_pull_request_cache_targets(&mut connection, None).unwrap();
+    assert_eq!(due.targets.len(), 1);
+    assert!(due.targets[0].needs_fact_refresh);
+}
+
+#[test]
 fn full_fact_refresh_restarts_at_the_first_page_after_a_saved_cursor() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

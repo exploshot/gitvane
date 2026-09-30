@@ -34,6 +34,8 @@ const TEST_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TEST_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TEST_OTHER_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
+const SCHEDULED_RETRY_SECONDS: i64 = 2;
+const SCHEDULED_EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn expire_conflict_retry(directory: &Path) {
     let database = rusqlite::Connection::open(directory.join("state.sqlite3")).unwrap();
@@ -1209,6 +1211,88 @@ fn incomplete_or_unsupported_sync_is_not_reported_as_a_successful_fact_refresh()
         PrFactRefreshOutcome::from_sync_summary(&PrSyncSummary::Unsupported),
         PrFactRefreshOutcome::SyncFailed
     );
+}
+
+#[tokio::test]
+async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([])),
+                github_repository_response(),
+                github_page(json!(null)),
+                github_repository_response(),
+                github_page(json!(null)),
+                github_repository_response(),
+                github_page(json!("MERGEABLE")),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = Arc::new(github_connection_with_transport(transport.clone()));
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://github.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(targets.targets.len(), 1);
+    assert!(!targets.targets[0].needs_fact_refresh);
+    let deadline = SystemClock.unix_seconds().unwrap() + SCHEDULED_RETRY_SECONDS;
+    let database = rusqlite::Connection::open(directory.path().join("state.sqlite3")).unwrap();
+    let updated = database
+        .execute(
+            "UPDATE pull_request SET conflict_retry_after = ?1 WHERE provider_repository_id = ?2",
+            rusqlite::params![deadline, targets.targets[0].provider_repository_id.as_str()],
+        )
+        .unwrap();
+    assert_eq!(updated, 1);
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let emit: FactRefreshEmitter = Arc::new(move |event| {
+        sender.send(event).map_err(|_| Error::Validation { reason: "receiver closed".to_string() })
+    });
+    let queue = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
+    queue
+        .enqueue(targets.targets[0].provider_account_id.as_str().to_string(), connected, emit)
+        .await;
+
+    let completion =
+        tokio::time::timeout(SCHEDULED_EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
+    assert_eq!(completion.outcome, PrFactRefreshOutcome::Succeeded);
+    let resolved = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("resolved pull request");
+    assert_eq!(resolved.facts.has_conflict, Some(false));
+    assert_eq!(resolved.facts.conflict_retry_after, None);
+    assert!(transport.replies.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

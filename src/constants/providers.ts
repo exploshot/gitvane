@@ -1,8 +1,13 @@
 export const PROVIDER_COPY = {
   accountMenu: 'Connected Git host account',
+  accountMenuFor: (login: string) => `Connected Git host account: ${login}`,
   manageAccounts: 'Manage Git host accounts',
   accountInitials: (login: string) => login.slice(0, 2).toUpperCase(),
-  accountWebOrigin: (origin: string) => new URL(origin).origin,
+  accountWebOrigin: (origin: string) => {
+    const url = new URL(origin)
+    const path = url.pathname.replace(/\/$/, '')
+    return `${url.origin}${path}`
+  },
   unavailableAccount: 'Saved account unavailable',
   retryAccounts: 'Retry saved accounts',
   restoringAccounts: 'Restoring saved accounts…',
@@ -51,6 +56,8 @@ export const PROVIDER_COPY = {
   signInExpired: 'This code expired.', signInRetry: 'Get a new code',
   advanced: 'Advanced: connect with a token',
 } as const
+
+export const PROVIDER_ACCOUNT_LOAD_TOAST_KEY = 'provider-accounts-load'
 
 export const PROVIDER_BRAND_COLORS = {
   gitHub: 'currentColor',

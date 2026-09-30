@@ -145,10 +145,12 @@ describe('GcNavigationRail', () => {
     const shell = useShellStore(pinia)
     const wrapper = mount(GcNavigationRail, { global: { plugins: [pinia] } })
     const avatar = wrapper.get('[aria-label="exploshot"][role="img"]')
+    const accountMenu = wrapper.get('[data-ui="menu-button.trigger"]')
 
     expect(avatar.text()).toBe('EX')
     expect(avatar.attributes('aria-label')).toBe('exploshot')
-    await wrapper.get('[data-ui="menu-button.trigger"]').trigger('click')
+    expect(accountMenu.attributes('aria-label')).toBe(PROVIDER_COPY.accountMenuFor('exploshot'))
+    await accountMenu.trigger('click')
     expect(document.body.textContent).toContain('exploshot')
     const manage = Array.from(document.body.querySelectorAll('button')).find(button => button.textContent?.includes(PROVIDER_COPY.manageAccounts))
     expect(manage).toBeDefined()

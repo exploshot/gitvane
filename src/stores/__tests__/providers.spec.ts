@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useProvidersStore } from '@/stores/providers'
+import { useToastStore } from '@/stores/toasts'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -21,6 +22,19 @@ beforeEach(() => {
 })
 
 describe('provider accounts', () => {
+  it('surfaces account restoration failures as an error toast', async () => {
+    const store = useProvidersStore()
+    const toasts = useToastStore()
+    commands.listProviderAccounts.mockRejectedValueOnce(new Error('bridge closed'))
+
+    await store.loadAccounts()
+
+    expect(store.error).toBe('bridge closed')
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.kind).toBe('error')
+    expect(toasts.items[0]?.message).toBe('bridge closed')
+  })
+
   it('retains only the latest account restoration result and its loading state', async () => {
     const store = useProvidersStore()
     let first!: (value: unknown) => void

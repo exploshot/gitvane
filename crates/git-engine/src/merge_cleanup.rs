@@ -589,7 +589,7 @@ fn recreate_branch(
         .arg(NO_DEREF)
         .arg(branch_ref)
         .arg(tip.to_string())
-        .arg(Oid::zero().to_string())
+        .arg(Oid::ZERO_SHA1.to_string())
         .output()
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     if output.status.success() {

@@ -16,8 +16,8 @@ use crate::error::store_err;
 use crate::schema::{worktree_view_state_key, WORKTREE_VIEW_STATE_TABLE};
 use crate::sql::durable_records;
 use crate::sql::error::{sql_err, write_transaction};
-use crate::sql::limits::DURABLE_RECORD_LIST_LIMIT;
 use crate::sql::tables::DURABLE_WORKTREE_VIEW_STATE_TABLE;
+use crate::sql::DURABLE_RECORD_LIST_LIMIT;
 use crate::SqlStore;
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;

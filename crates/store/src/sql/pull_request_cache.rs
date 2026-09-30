@@ -252,7 +252,7 @@ pub fn next_conflict_retry_after(
         .filter(repo_dsl::provider_account_id.eq(provider_account_id))
         .filter(pr_dsl::state.eq(PullRequestState::Open))
         .filter(pr_dsl::has_conflict.is_null())
-        .filter(pr_dsl::conflict_attempt_head_oid.eq(pr_dsl::head_oid))
+        .filter(pr_dsl::conflict_attempt_head_oid.eq(pr_dsl::head_oid.nullable()))
         .order(pr_dsl::conflict_retry_after.asc())
         .select(pr_dsl::conflict_retry_after)
         .first::<Option<i64>>(connection)

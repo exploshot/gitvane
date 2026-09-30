@@ -31,6 +31,8 @@ import {
   PR_INBOX_SYNC_ERROR_TOAST_KEY,
   PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
 } from '@/constants/pullRequestInbox'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -88,10 +90,10 @@ export function prInboxFilterFromFields(fields: PrInboxFilterFields, includeDraf
 export function prInboxFieldsFromFilter(filter: PrInboxFilter): PrInboxFilterFields | null {
   if (filter.query === null) return { title: '', repository: '' }
   const draft = savedPrViewQueryToDraft(filter.query)
-  if (draft === null) return null
-  const title = draft.filter((clause) => clause.field === 'titleContains')
-  const repository = draft.filter((clause) => clause.field === 'repoPattern')
-  if (title.length > 1 || repository.length > 1 || title.length + repository.length !== draft.length) return null
+  if (draft === null || draft.operator !== 'and' || draft.clauses.some(clause => clause.negated)) return null
+  const title = draft.clauses.filter((clause) => clause.field === 'titleContains')
+  const repository = draft.clauses.filter((clause) => clause.field === 'repoPattern')
+  if (title.length > 1 || repository.length > 1 || title.length + repository.length !== draft.clauses.length) return null
   return { title: title.at(0)?.value ?? '', repository: repository.at(0)?.value ?? '' }
 }
 
@@ -323,6 +325,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         this.syncing = false
       }
       await this.load()
+      if (this.lastSyncSummary?.changed) {
+        const views = useSavedPrViewsStore()
+        const dashboard = usePullRequestDashboardStore()
+        const updates: Promise<void>[] = []
+        if (views.providerAccountId !== null) updates.push(views.refreshMatchCounts())
+        if (dashboard.activeView !== null || dashboard.repository !== null) updates.push(dashboard.reload())
+        await Promise.all(updates)
+      }
     },
     async selectBucket(bucket: PrInboxBucket | null): Promise<void> {
       if (bucket === this.bucket) return

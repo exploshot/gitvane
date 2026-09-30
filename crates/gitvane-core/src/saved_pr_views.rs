@@ -3,7 +3,8 @@ use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::pr_query::PrQuery;
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,
-    SavedPrViewRejectionDto, SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
+    SavedPrViewRejectionDto, SavedPrViewResultRow, SavedPrViewResults, SAVED_PR_VIEW_LIST_LIMIT,
+    SAVED_PR_VIEW_MATCH_LIMIT,
 };
 
 use crate::inbox_filters::rejection_reason;
@@ -22,6 +23,7 @@ const UNKNOWN_PROVIDER_ACCOUNT: &str = "provider account is not registered in th
 const MATCH_COUNT_UNREPRESENTABLE: &str = "saved view match count is unrepresentable as u32";
 const STORED_VIEW_UNSCOPED: &str = "stored saved view carries no provider account";
 const ORDER_LIMIT_UNREPRESENTABLE: &str = "saved view order bound is unrepresentable as usize";
+const RESULT_REPOSITORY_MISMATCH: &str = "saved view rows lost repository identity";
 
 fn preset_ids(account_id: &store::RecordId) -> Result<Vec<store::RecordId>, Error> {
     let mut ids = Vec::with_capacity(PRESET_SLOTS.len());
@@ -74,6 +76,7 @@ fn rejection_dto(
         name: failure.name,
         sort_order: failure.sort_order,
         origin: marker,
+        filter_json: failure.filter_json,
         reason: rejection_reason(failure.defect),
     })
 }
@@ -203,4 +206,29 @@ pub async fn preview_saved_pr_view_matches_impl(
         truncated: count.truncated,
         limit: SAVED_PR_VIEW_MATCH_LIMIT,
     })
+}
+
+pub async fn list_saved_pr_view_matches_impl(
+    store: &store::SqlStore,
+    provider_account_id: String,
+    filter: PrQuery,
+) -> Result<SavedPrViewResults, Error> {
+    let account = resolve_account(store, &provider_account_id).await?;
+    validated_filter(&filter)?;
+    let matches =
+        store.list_pull_requests_matching_filter_for_accounts(vec![account.id], filter).await?;
+    if matches.pull_requests.len() != matches.repositories.len() {
+        return Err(Error::Validation { reason: RESULT_REPOSITORY_MISMATCH.to_string() });
+    }
+    let rows = matches
+        .pull_requests
+        .into_iter()
+        .zip(matches.repositories)
+        .map(|(pull_request, repository)| SavedPrViewResultRow {
+            pull_request: crate::pull_requests::normalize_pull_request(pull_request),
+            repository_remote_id: repository.remote_id,
+            repository_full_path: repository.full_path,
+        })
+        .collect();
+    Ok(SavedPrViewResults { rows, truncated: matches.truncated })
 }

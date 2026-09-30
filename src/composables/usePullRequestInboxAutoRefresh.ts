@@ -4,7 +4,9 @@ import { onBeforeUnmount, onMounted, watch } from 'vue'
 
 import { isPrInboxChangedEvent, pollPullRequestInbox, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
 import { PR_INBOX_COPY, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 
 function pollDelayMs(nextPollAfterSeconds: number): number {
   return Math.max(nextPollAfterSeconds * PR_INBOX_POLL.millisecondsPerSecond, PR_INBOX_POLL.floorMs)
@@ -14,6 +16,8 @@ function pollDelayMs(nextPollAfterSeconds: number): number {
 // carries the backend interval so remounts and resumes never poll early.
 export function usePullRequestInboxAutoRefresh(): void {
   const store = usePullRequestInboxStore()
+  const dashboard = usePullRequestDashboardStore()
+  const views = useSavedPrViewsStore()
   let alive = false
   let listening = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -21,6 +25,12 @@ export function usePullRequestInboxAutoRefresh(): void {
 
   function visible(): boolean { return document.visibilityState !== 'hidden' }
   function clearTimer(): void { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
+  async function reloadChangedCache(): Promise<void> {
+    const updates = [store.load()]
+    if (views.providerAccountId !== null) updates.push(views.refreshMatchCounts())
+    if (dashboard.activeView !== null || dashboard.repository !== null) updates.push(dashboard.reload())
+    await Promise.all(updates)
+  }
   function schedule(): void {
     clearTimer()
     if (!alive || !visible() || store.polling) return
@@ -36,7 +46,8 @@ export function usePullRequestInboxAutoRefresh(): void {
     try {
       const outcome = await pollPullRequestInbox()
       delayMs = pollDelayMs(outcome.nextPollAfterSeconds)
-      if (alive && !(outcome.changed && listening)) await store.load()
+      if (alive && outcome.changed && !listening) await reloadChangedCache()
+      else if (alive && !outcome.changed) await store.load()
     } catch {
       if (alive) store.error = PR_INBOX_COPY.pollFailed
     } finally {
@@ -58,7 +69,7 @@ export function usePullRequestInboxAutoRefresh(): void {
       void listen<unknown>(PR_INBOX_CHANGED_EVENT, (event) => {
         if (!alive) return
         if (!isPrInboxChangedEvent(event.payload)) { store.error = PR_INBOX_COPY.invalidPayload; return }
-        void store.load()
+        void reloadChangedCache()
       }).then((stop) => {
         if (!alive) { stop(); return }
         unlisten = stop

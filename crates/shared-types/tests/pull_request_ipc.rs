@@ -40,6 +40,7 @@ fn sample_page_response(count: usize) -> PrPageResponse {
         truncated: false,
         freshness: PrCacheFreshness::Fresh { fetched_at: 1_700_000_000 },
         provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
+        needs_fact_refresh: false,
     }
 }
 

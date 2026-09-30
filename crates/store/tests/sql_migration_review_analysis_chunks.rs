@@ -13,12 +13,13 @@ use store::{
 use crate::sql_review_analysis::{
     analysis, capture, inventory, large_analysis_and_inventory_for, scope,
 };
-use crate::sql_support::{open_in as open_current, scratch, seed_chain, seeded_id, seeded_oid};
+use crate::sql_support::{
+    open_in as open_current, revert_after, scratch, seed_chain, seeded_id, seeded_oid,
+};
 
 const CHUNK_MIGRATION_VERSION: &str = "00000000000043";
 const GENERATION_MIGRATION_VERSION: &str = "00000000000044";
 const FILE_INDEX_MIGRATION_VERSION: &str = "00000000000045";
-const SECTIONS_MIGRATION_VERSION: &str = "00000000000046";
 const LARGE_MIGRATION_FILE_COUNT: usize = 5_001;
 const LARGE_MIGRATION_STACK_COUNT: usize = 300;
 
@@ -26,9 +27,7 @@ fn open_in(directory: &std::path::Path) -> SqliteConnection {
     let database = sql_database_path(directory);
     if !database.exists() {
         let mut connection = open_current(directory);
-        let reverted =
-            connection.revert_last_migration(MIGRATIONS).expect("revert sections migration");
-        assert_eq!(reverted.to_string(), SECTIONS_MIGRATION_VERSION);
+        revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
         return connection;
     }
     let mut connection =
@@ -65,6 +64,7 @@ fn count(connection: &mut SqliteConnection, table: &str) -> i64 {
 fn legacy_payloads_and_expansions_are_dropped_before_chunked_recomputation() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let index_reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert file index migration");
     assert_eq!(index_reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
@@ -106,6 +106,7 @@ fn legacy_payloads_and_expansions_are_dropped_before_chunked_recomputation() {
 fn generation_migration_drops_legacy_manifest_and_pages_together() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let index_reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert file index migration");
     assert_eq!(index_reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
@@ -299,6 +300,7 @@ fn file_index_migration_streams_pages_inside_the_analysis_transaction() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     seed_chain(&mut connection, &seeded_oid("b2"));
@@ -332,6 +334,7 @@ fn file_index_migration_discards_malformed_identity_text_and_retains_indexed_sib
     for malformed_id in [false, true] {
         let directory = scratch();
         let mut connection = open_in(directory.path());
+        revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
         let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
         assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
         seed_chain(&mut connection, &seeded_oid("b2"));
@@ -376,6 +379,7 @@ fn file_index_migration_indexes_every_file_in_large_analysis() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     seed_chain(&mut connection, &seeded_oid("b2"));
@@ -435,6 +439,7 @@ fn page_payload() -> Vec<u8> {
 fn file_index_migration_backfills_valid_analysis_for_point_lookup() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     seed_chain(&mut connection, &seeded_oid("b2"));
@@ -460,6 +465,7 @@ fn file_index_migration_backfills_valid_analysis_for_point_lookup() {
 fn file_index_migration_discards_manifest_with_different_repository_provenance() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     seed_chain(&mut connection, &seeded_oid("b2"));
@@ -489,6 +495,7 @@ fn file_index_migration_discards_manifest_with_different_repository_provenance()
 fn file_index_migration_discards_analysis_with_empty_file_inventory() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     seed_chain(&mut connection, &seeded_oid("b2"));
@@ -520,6 +527,7 @@ fn file_index_migration_discards_duplicate_stack_ids() {
     const STACK_COUNT: usize = 2;
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     connection
@@ -573,6 +581,7 @@ fn file_index_migration_discards_duplicate_stack_file_ids() {
     const STACK_COUNT: usize = 1;
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     seed_chain(&mut connection, &seeded_oid("b2"));
@@ -607,6 +616,7 @@ fn file_index_migration_round_trips_generated_large_analyses() {
     for (file_count, stack_count) in CASES {
         let directory = scratch();
         let mut connection = open_in(directory.path());
+        revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
         let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
         assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
         seed_chain(&mut connection, &seeded_oid("b2"));
@@ -672,6 +682,7 @@ fn file_index_migration_removes_unindexable_analysis_and_cascades_chunks() {
     for payload in payloads {
         let directory = scratch();
         let mut connection = open_in(directory.path());
+        revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
         let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
         assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
         seed_chain(&mut connection, &seeded_oid("b2"));
@@ -688,6 +699,7 @@ fn file_index_migration_removes_unindexable_analysis_and_cascades_chunks() {
 fn assert_invalid_sibling_payloads(manifest: Value, page: Value) {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     seed_chain(&mut connection, &seeded_oid("b2"));
@@ -833,6 +845,7 @@ fn file_index_migration_discards_invalid_nested_review_structures() {
 fn file_index_migration_propagates_storage_failure_without_deleting_analysis() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, FILE_INDEX_MIGRATION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     seed_chain(&mut connection, &seeded_oid("b2"));

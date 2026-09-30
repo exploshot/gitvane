@@ -6,7 +6,7 @@ import GcExplorerIconButton from '@/components/atoms/GcExplorerIconButton.vue'
 import GcExplorerSectionHeader from '@/components/molecules/GcExplorerSectionHeader.vue'
 import GcSavedPrViewRow from '@/components/molecules/GcSavedPrViewRow.vue'
 import GcSavedPrViewEditor from '@/components/organisms/GcSavedPrViewEditor.vue'
-import type { SavedPrViewEntry, SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
+import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import { useSavedPrViewPanel } from '@/composables/useSavedPrViewPanel'
 import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_COUNT_BUDGET } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
@@ -18,14 +18,14 @@ const props = withDefaults(defineProps<{ accountId: string | null; accountFailur
 const store = useSavedPrViewsStore()
 const {
   providerAccountId, entries, limit, truncated, loadState, loadError, countError,
-  selectedViewId, matchCounts, mutationPending, mutationError,
-  reorderable, countsTruncated, nextSortOrder, selectedApplication,
+  selectedViewId, matchCounts, mutationPending,
+  reorderable, countsTruncated, nextSortOrder,
 } = storeToRefs(store)
 const { listRef, activeIndex, activate, onKeydown, reorder } = useSavedPrViewPanel(() => props.accountId)
 
 const open = defineModel<boolean>('open', { default: true })
 const editorOpen = ref(false)
-const editorEntry = ref<SavedPrViewEvaluableEntry | null>(null)
+const editorEntry = ref<SavedPrViewEntry | null>(null)
 const editorSavedId = ref<string | null>(null)
 const confirmingRemovalId = ref<string | null>(null)
 
@@ -46,7 +46,6 @@ function openCreate(): void {
 }
 
 function openEdit(entry: SavedPrViewEntry): void {
-  if (entry.kind !== 'evaluable') return
   editorEntry.value = entry
   editorSavedId.value = null
   editorOpen.value = true
@@ -136,10 +135,7 @@ async function confirmRemoval(id: string): Promise<void> {
           />
         </ul>
         <p :data-ui="`${NAMESPACE}.reorder-hint`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.reorderHint }}</p>
-        <p v-if="selectedApplication === 'partial'" role="status" :data-ui="`${NAMESPACE}.partially-applied`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.partiallyApplied }}</p>
-        <p v-else-if="selectedViewId !== null && selectedApplication === 'none'" role="status" :data-ui="`${NAMESPACE}.not-applied`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.notApplied }}</p>
       </template>
-      <p v-if="mutationError !== null" role="alert" :data-ui="`${NAMESPACE}.mutation-error`" class="saved-view-panel-note">{{ mutationError }}</p>
     </div>
 
     <GcSavedPrViewEditor

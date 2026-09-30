@@ -1045,6 +1045,7 @@ fn process_cache_snapshot_rejects_corrupt_sync_state() {
             failure: None,
         }),
         next_cursor: None,
+        needs_fact_refresh: false,
     };
     let res = process_cache_snapshot(
         snapshot_failed_no_failure,
@@ -1076,6 +1077,7 @@ fn process_cache_snapshot_rejects_corrupt_sync_state() {
             failure: None,
         }),
         next_cursor: None,
+        needs_fact_refresh: false,
     };
     let res = process_cache_snapshot(
         snapshot_complete_no_timestamp,

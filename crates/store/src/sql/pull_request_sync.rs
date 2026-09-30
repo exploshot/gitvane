@@ -44,7 +44,6 @@ const SYNC_NOT_BEGUN: &str = "pull request sync refresh was not begun";
 const GENERATION_MISMATCH: &str = "generation fence mismatch";
 const REVISION_MISMATCH: &str = "revision fence mismatch";
 const INVALID_STATUS_FOR_OPERATION: &str = "sync state status does not permit this operation";
-
 pub(crate) fn advance_cache_revision(
     conn: &mut SqliteConnection,
     provider_repository_id: &RecordId,
@@ -94,6 +93,7 @@ pub struct PullRequestObservation {
     pub review_decision: Option<PullRequestReviewDecision>,
     pub provider_updated_at: Option<i64>,
     pub reviewers: Option<Vec<PullRequestReviewer>>,
+    pub facts: crate::sql::records::PullRequestFacts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +146,7 @@ impl PullRequestObservation {
         if let Some(reviewers) = &self.reviewers {
             validate_reviewers(reviewers)?;
         }
+        self.facts.validated()?;
         validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)
     }
 }
@@ -226,6 +227,7 @@ pub(crate) fn begin(
     conn: &mut SqliteConnection,
     scope: &PullRequestSyncScope,
     started_at: i64,
+    full_refresh: bool,
 ) -> Result<PullRequestSyncState> {
     use crate::sql::schema::pull_request_sync_state::dsl as sync_dsl;
 
@@ -250,13 +252,17 @@ pub(crate) fn begin(
                 .generation
                 .checked_add(1)
                 .ok_or_else(|| Error::Validation { reason: GENERATION_OVERFLOW.to_string() })?;
-            let cursor = match current.status {
-                PullRequestSyncStatus::Partial => current.next_cursor.clone(),
-                PullRequestSyncStatus::Failed => match current.failure.as_ref() {
-                    Some(failure) if failure.is_resumable() => current.next_cursor.clone(),
-                    Some(_) | None => None,
-                },
-                PullRequestSyncStatus::Complete => None,
+            let cursor = if full_refresh || current.fact_refresh_pending {
+                None
+            } else {
+                match current.status {
+                    PullRequestSyncStatus::Partial => current.next_cursor.clone(),
+                    PullRequestSyncStatus::Failed => match current.failure.as_ref() {
+                        Some(failure) if failure.is_resumable() => current.next_cursor.clone(),
+                        Some(_) | None => None,
+                    },
+                    PullRequestSyncStatus::Complete => None,
+                }
             };
             (next_gen, cursor, current.last_page_at, current.last_complete_at)
         }
@@ -290,14 +296,19 @@ pub(crate) fn begin(
                 sync_dsl::failure_code.eq(failure_code),
                 sync_dsl::failure_status.eq(failure_status),
                 sync_dsl::failure_message.eq(failure_message),
+                sync_dsl::fact_refresh_pending
+                    .eq(full_refresh
+                        || existing.as_ref().is_some_and(|row| row.fact_refresh_pending)),
             ))
             .execute(conn)
             .map_err(|error| {
                 map_backend_error(BEGIN_REFRESH_OPERATION, PULL_REQUEST_SYNC_STATE_TABLE, error)
             })?;
     } else {
+        let mut db_state = DbPullRequestSyncState::from_record(&new_state);
+        db_state.fact_refresh_pending = full_refresh;
         diesel::insert_into(sync_dsl::pull_request_sync_state)
-            .values(DbPullRequestSyncState::from_record(&new_state))
+            .values(db_state)
             .execute(conn)
             .map_err(|error| {
                 map_backend_error(BEGIN_REFRESH_OPERATION, PULL_REQUEST_SYNC_STATE_TABLE, error)
@@ -385,9 +396,25 @@ pub(crate) fn ingest_page(
             labels: item.labels.clone(),
             review_decision: item.review_decision,
             provider_updated_at: item.provider_updated_at,
+            facts: item.facts.clone(),
         };
 
         let metadata_change = PullRequestRepository::upsert_metadata(conn, &record, false)?;
+        let conflict_attempt_head_oid: Option<crate::sql::types::CommitOid> =
+            pull_request_dsl::pull_request
+                .find(&record.id)
+                .select(pull_request_dsl::conflict_attempt_head_oid)
+                .first(conn)
+                .map_err(|error| {
+                    map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error)
+                })?;
+        let facts_refreshed_at = (!item.facts.has_pending_conflict()
+            || conflict_attempt_head_oid.as_ref() == Some(&record.head_oid))
+        .then_some(page.observed_at);
+        diesel::update(pull_request_dsl::pull_request.find(&record.id))
+            .set(pull_request_dsl::facts_refreshed_at.eq(facts_refreshed_at))
+            .execute(conn)
+            .map_err(|error| map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error))?;
         review_analysis::register_review_publication_for_pull_request(
             conn,
             &record.id,
@@ -442,6 +469,13 @@ pub(crate) fn ingest_page(
         None => (PullRequestSyncStatus::Complete, None, Some(page.observed_at)),
     };
 
+    if !page.items.is_empty() {
+        PullRequestRepository::recompute_stack_membership(
+            conn,
+            &page.scope.provider_repository_id,
+        )?;
+    }
+
     let new_state = PullRequestSyncState {
         provider_repository_id: page.scope.provider_repository_id.clone(),
         generation: page.generation,
@@ -468,6 +502,8 @@ pub(crate) fn ingest_page(
             sync_dsl::failure_code.eq(failure_code),
             sync_dsl::failure_status.eq(failure_status),
             sync_dsl::failure_message.eq(failure_message),
+            sync_dsl::fact_refresh_pending
+                .eq(current.fact_refresh_pending && page.next_cursor.is_some()),
         ))
         .execute(conn)
         .map_err(|error| {

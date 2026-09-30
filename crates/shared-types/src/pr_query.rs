@@ -42,6 +42,7 @@ pub enum PrQuery {
     CiStatus(String),
     HasConflict(bool),
     IsStacked(bool),
+    StackedOnMyBranches(String),
 }
 
 impl PrQuery {
@@ -92,6 +93,7 @@ impl PrQuery {
             | Self::Assignee(text)
             | Self::ReviewRequested(text)
             | Self::CiStatus(text) => validate_text(text, PR_QUERY_MAX_TEXT_BYTES),
+            Self::StackedOnMyBranches(text) => validate_text(text, PR_QUERY_MAX_TEXT_BYTES),
         }
     }
 }

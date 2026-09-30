@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
-import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
+import { PR_DASHBOARD_COPY, PR_SEARCH_DEBOUNCE_MS } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { IpcError, NormalizedPullRequest, PrPageResponse, ProviderRepository } from '@/types/generated/bindings'
 
@@ -25,6 +25,8 @@ const api = vi.hoisted(() => {
   }
 })
 vi.mock('@/api/pullRequests', () => api)
+const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn() }))
+vi.mock('@/api/savedPrViews', () => savedViewApi)
 
 enableAutoUnmount(afterEach)
 
@@ -53,7 +55,7 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
 }
 
 function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
-  return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: 'account-1', ...overrides }
+  return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: 'account-1', needsFactRefresh: false, ...overrides }
 }
 
 function mountDashboard() {
@@ -64,6 +66,7 @@ function mountDashboard() {
 }
 
 beforeEach(() => { vi.resetAllMocks() })
+afterEach(() => { vi.useRealTimers() })
 
 describe('GcPullRequestDashboard', () => {
   it('switches filter pills and requests the matching cached page', async () => {
@@ -81,6 +84,56 @@ describe('GcPullRequestDashboard', () => {
 
     await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50))
     expect(store.filter).toBe('closed')
+  })
+
+  it('clears the pill highlight while a saved view drives the list', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    const closedPill = wrapper.findAll('.pr-pill').find(pill => pill.text() === 'Closed')
+    expect(closedPill).toBeDefined()
+    await closedPill?.trigger('click')
+    await vi.waitFor(() => expect(store.filter).toBe('closed'))
+    expect(closedPill?.attributes('aria-pressed')).toBe('true')
+
+    store.setSavedView('account-1', { and: [{ state: 'open' }, { ciStatus: 'failure' }] }, 'failing-ci')
+    await vi.waitFor(() => expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalled())
+    await wrapper.vm.$nextTick()
+    const pills = wrapper.findAll('.pr-pill')
+    expect(pills).toHaveLength(3)
+    expect(pills.every(pill => pill.attributes('aria-pressed') === 'false')).toBe(true)
+    expect(wrapper.find('.pr-pill-active').exists()).toBe(false)
+
+    await pills[0]?.trigger('click')
+    expect(store.activeView).toBeNull()
+    expect(wrapper.findAll('.pr-pill-active')).toHaveLength(1)
+  })
+
+  it('cancels a pending search when a saved view is selected', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const matched = pr({ id: 'matching-view-row', title: 'A matching review' })
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({
+      rows: [{ pullRequest: matched, repositoryRemoteId: repository.remoteId, repositoryFullPath: repository.fullPath }],
+      truncated: false,
+    })
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    vi.useFakeTimers()
+
+    const search = wrapper.get('input[type="search"]')
+    await search.setValue('absent')
+    expect(search.element).toHaveProperty('value', 'absent')
+    expect(store.searchQuery).toBe('')
+    store.setSavedView('account-1', { state: 'open' }, 'open-view')
+    await vi.advanceTimersByTimeAsync(PR_SEARCH_DEBOUNCE_MS)
+    await wrapper.vm.$nextTick()
+
+    expect(search.element).toHaveProperty('value', '')
+    expect(store.searchQuery).toBe('')
+    expect(store.displayItems).toHaveLength(1)
+    expect(store.displayItems[0]?.id).toBe(matched.id)
+    expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledWith('account-1', { state: 'open' })
   })
 
   it('shows the refresh spinner state while a sync is in flight and clears it after', async () => {
@@ -102,6 +155,30 @@ describe('GcPullRequestDashboard', () => {
     await vi.waitFor(() => expect(store.syncState).toBe('idle'))
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.pr-spin').exists()).toBe(false)
+  })
+
+  it('clears the sync spinner after switching to a saved view during sync', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
+    let resolveSync!: (value: unknown) => void
+    api.syncPullRequests.mockImplementation(() => new Promise(resolve => { resolveSync = resolve }))
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    const trigger = wrapper.getComponent(GcButton).get('button')
+    await trigger.trigger('click')
+    expect(store.syncState).toBe('syncing')
+    expect(trigger.attributes('disabled')).toBeDefined()
+
+    store.setSavedView('account-1', { state: 'open' }, 'open-view')
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
+    await vi.waitFor(() => expect(store.syncState).toBe('idle'))
+    await wrapper.vm.$nextTick()
+
+    expect(trigger.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.pr-spin').exists()).toBe(false)
+    expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledTimes(2)
   })
 
   it('renders fresh, stale and offline freshness text from the cached snapshot', async () => {
@@ -145,7 +222,8 @@ describe('GcPullRequestDashboard', () => {
     await store.refresh()
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.text()).toContain('No network connection.')
+    expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncError)
+    expect(wrapper.text()).not.toContain('No network connection.')
     expect(wrapper.find('[data-pr-id]').exists()).toBe(true)
   })
 })

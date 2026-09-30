@@ -204,7 +204,27 @@ pub struct PullRequestSyncItem {
     pub review_decision: Option<PullRequestReviewDecision>,
     pub labels: Vec<PullRequestLabel>,
     pub reviewers: Option<Vec<PullRequestReviewer>>,
+    pub facts: PullRequestSyncFacts,
     pub updated_at: Timestamp,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestSyncFacts {
+    pub presence: shared_types::pull_request_fact_presence::PullRequestFactPresence,
+    pub assignees: Option<Vec<String>>,
+    pub ci_status: Option<String>,
+    pub has_conflict: Option<bool>,
+    pub conflict_target_oid: Option<String>,
+    pub conflict_attempt_head_oid: Option<String>,
+    pub conflict_retry_after: Option<i64>,
+    pub is_stacked: Option<bool>,
+    pub additions: Option<i64>,
+    pub deletions: Option<i64>,
+    pub change_size_head_oid: Option<String>,
+    pub change_size_base_oid: Option<String>,
+    pub changes_count: Option<i64>,
+    pub head_ref_name: Option<String>,
+    pub base_ref_name: Option<String>,
 }
 
 // see NGG-226: bound to exact account scope and remote repository ID.

@@ -1,0 +1,1 @@
+ALTER TABLE pull_request_sync_state DROP COLUMN fact_refresh_pending;

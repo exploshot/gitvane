@@ -19,6 +19,7 @@ mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
 
 pub mod ipc_refusal;
+pub mod pull_request_fact_presence;
 pub mod remote_catalog;
 pub mod remote_clone;
 pub mod remote_codec;
@@ -105,8 +106,8 @@ pub use review_draft_ipc::{
 };
 pub use saved_pr_view_ipc::{
     SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,
-    SavedPrViewRejectionDto, SavedPrViewRejectionReason, SAVED_PR_VIEW_LIST_LIMIT,
-    SAVED_PR_VIEW_MATCH_LIMIT,
+    SavedPrViewRejectionDto, SavedPrViewRejectionReason, SavedPrViewResultRow, SavedPrViewResults,
+    SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
 };
 pub use team_membership::{
     PrTeamMembershipStatus, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,

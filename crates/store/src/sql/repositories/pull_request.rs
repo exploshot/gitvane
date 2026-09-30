@@ -13,6 +13,8 @@ const LIST_OPERATION: &str = "pull_request_list";
 const FIND_OPERATION: &str = "pull_request_find";
 const FIND_BY_NUMBER_OPERATION: &str = "pull_request_find_by_provider_repository_number";
 const RECONCILE_OPERATION: &str = "pull_request_reconcile_head";
+const RECOMPUTE_STACK_MEMBERSHIP_OPERATION: &str = "pull_request_recompute_stacks";
+const RECOMPUTE_STACK_MEMBERSHIP_SQL: &str = "UPDATE pull_request AS child SET is_stacked = CASE WHEN child.provider_is_stacked = 1 THEN 1 WHEN child.base_ref_name IS NULL THEN child.provider_is_stacked WHEN EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = child.provider_repository_id AND parent.id <> child.id AND parent.state = ? AND parent.head_ref_name = child.base_ref_name) THEN 1 ELSE 0 END WHERE child.provider_repository_id = ? AND (child.provider_is_stacked IS NOT NULL OR child.base_ref_name IS NOT NULL OR child.is_stacked IS NOT NULL)";
 const KEY_OWNED_ELSEWHERE: &str =
     "pull request natural key is already recorded against another record";
 const UNKNOWN_PULL_REQUEST: &str = "pull request does not exist";
@@ -20,6 +22,14 @@ const AMBIGUOUS_PULL_REQUEST_NUMBER: &str =
     "provider repository has multiple pull requests with the requested number";
 const REVIEW_IDENTITY_NUMBER_MISMATCH: &str =
     "provider pull request identity has a different number";
+
+fn merged_fact<T>(fetched: bool, incoming: Option<T>, stored: Option<T>) -> Option<T> {
+    if fetched || incoming.is_some() {
+        incoming
+    } else {
+        stored
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadReconciliation {
@@ -33,6 +43,7 @@ pub(crate) struct PullRequestMetadataChange {
     pub inserted: bool,
     pub closed_changed: bool,
     pub base_changed: bool,
+    pub previous_repository_id: Option<RecordId>,
 }
 
 pub(crate) struct PullRequestRepository;
@@ -90,19 +101,129 @@ impl PullRequestRepository {
             Some(labels) => Some(crate::sql::records::serialize_labels(labels)?),
             None => None,
         };
+        let assignees_json = record
+            .facts
+            .assignees
+            .as_ref()
+            .map(|names| crate::sql::records::serialize_labels(names))
+            .transpose()?;
 
-        let previous: Option<(PullRequestState, Option<CommitOid>, Option<i64>, RecordId)> =
-            pull_request_dsl::pull_request
-                .find(&record.id)
-                .select((
-                    pull_request_dsl::state,
-                    pull_request_dsl::base_oid,
-                    pull_request_dsl::provider_updated_at,
-                    pull_request_dsl::provider_repository_id,
-                ))
-                .first(conn)
-                .optional()
-                .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
+        let previous: Option<DbPullRequest> = pull_request_dsl::pull_request
+            .find(&record.id)
+            .select(DbPullRequest::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
+        let presence = record.facts.presence;
+        let assignees_json = merged_fact(
+            presence.assignees,
+            assignees_json,
+            previous.as_ref().and_then(|stored| stored.assignees_json.clone()),
+        );
+        let ci_status = merged_fact(
+            presence.ci_status,
+            record.facts.ci_status.clone(),
+            previous.as_ref().and_then(|stored| stored.ci_status.clone()),
+        );
+        let head_ref_name = merged_fact(
+            presence.head_ref_name,
+            record.facts.head_ref_name.clone(),
+            previous.as_ref().and_then(|stored| stored.head_ref_name.clone()),
+        );
+        let base_ref_name = merged_fact(
+            presence.base_ref_name,
+            record.facts.base_ref_name.clone(),
+            previous.as_ref().and_then(|stored| stored.base_ref_name.clone()),
+        );
+        let conflict_target_changed = previous.as_ref().is_some_and(|stored| {
+            stored.head_oid != record.head_oid
+                || stored.base_oid != record.base_oid
+                || stored.base_ref_name != base_ref_name
+                || stored.provider_repository_id != record.provider_repository_id
+                || ((presence.has_conflict || record.facts.conflict_target_oid.is_some())
+                    && stored.conflict_target_oid != record.facts.conflict_target_oid)
+        });
+        let conflict_target_oid = merged_fact(
+            presence.has_conflict || conflict_target_changed,
+            record.facts.conflict_target_oid.clone(),
+            previous.as_ref().and_then(|stored| stored.conflict_target_oid.clone()),
+        );
+        let has_conflict = merged_fact(
+            presence.has_conflict || conflict_target_changed,
+            record.facts.has_conflict,
+            previous.as_ref().and_then(|stored| stored.has_conflict),
+        );
+        let provider_is_stacked = if presence.is_stacked || previous.is_none() {
+            record.facts.is_stacked
+        } else {
+            previous.as_ref().and_then(|stored| stored.provider_is_stacked)
+        };
+        let repository_changed = previous
+            .as_ref()
+            .is_some_and(|stored| stored.provider_repository_id != record.provider_repository_id);
+        let conflict_attempt_head_oid = if conflict_target_changed {
+            record.facts.conflict_attempt_head_oid.clone()
+        } else {
+            record.facts.conflict_attempt_head_oid.clone().or_else(|| {
+                previous.as_ref().and_then(|stored| stored.conflict_attempt_head_oid.clone())
+            })
+        };
+        let conflict_retry_after = if conflict_target_changed
+            || record.facts.conflict_attempt_head_oid.is_some()
+            || (presence.has_conflict && record.facts.has_conflict.is_some())
+        {
+            record.facts.conflict_retry_after
+        } else {
+            previous.as_ref().and_then(|stored| stored.conflict_retry_after)
+        };
+        let change_size_fetched = presence.additions || presence.deletions;
+        let change_size_head_oid = if repository_changed || change_size_fetched {
+            record.facts.change_size_head_oid.clone()
+        } else {
+            record.facts.change_size_head_oid.clone().or_else(|| {
+                previous.as_ref().and_then(|stored| stored.change_size_head_oid.clone())
+            })
+        };
+        let change_size_base_oid = if repository_changed || change_size_fetched {
+            record.facts.change_size_base_oid.clone()
+        } else {
+            record.facts.change_size_base_oid.clone().or_else(|| {
+                previous.as_ref().and_then(|stored| stored.change_size_base_oid.clone())
+            })
+        };
+        let change_size_changed = change_size_fetched
+            || record.facts.change_size_head_oid.is_some()
+            || record.facts.change_size_base_oid.is_some()
+            || previous.as_ref().is_some_and(|stored| stored.head_oid != record.head_oid)
+            || previous.as_ref().is_some_and(|stored| stored.base_oid != record.base_oid)
+            || repository_changed;
+        let additions = merged_fact(
+            presence.additions || change_size_changed,
+            record.facts.additions,
+            previous.as_ref().and_then(|stored| stored.additions),
+        );
+        let deletions = merged_fact(
+            presence.deletions || change_size_changed,
+            record.facts.deletions,
+            previous.as_ref().and_then(|stored| stored.deletions),
+        );
+        let changes_count = merged_fact(
+            presence.changes_count,
+            record.facts.changes_count,
+            previous.as_ref().and_then(|stored| stored.changes_count),
+        );
+        let pending_conflict = record.facts.has_pending_conflict();
+        let facts_refreshed_at =
+            if pending_conflict && conflict_attempt_head_oid.as_ref() == Some(&record.head_oid) {
+                Some(record.fetched_at)
+            } else {
+                record.facts.refresh_marker_at(record.fetched_at, &record.head_oid)
+            };
+        let facts_refreshed_at = merged_fact(
+            pending_conflict || facts_refreshed_at.is_some(),
+            facts_refreshed_at,
+            previous.as_ref().and_then(|stored| stored.facts_refreshed_at),
+        );
         let updated = diesel::update(pull_request_dsl::pull_request.find(&record.id))
             .set((
                 pull_request_dsl::provider_repository_id.eq(&record.provider_repository_id),
@@ -116,6 +237,22 @@ impl PullRequestRepository {
                 pull_request_dsl::labels_json.eq(&labels_json),
                 pull_request_dsl::review_decision.eq(record.review_decision),
                 pull_request_dsl::provider_updated_at.eq(record.provider_updated_at),
+                pull_request_dsl::assignees_json.eq(&assignees_json),
+                pull_request_dsl::ci_status.eq(&ci_status),
+                pull_request_dsl::has_conflict.eq(has_conflict),
+                pull_request_dsl::conflict_target_oid.eq(&conflict_target_oid),
+                pull_request_dsl::conflict_attempt_head_oid.eq(&conflict_attempt_head_oid),
+                pull_request_dsl::conflict_retry_after.eq(conflict_retry_after),
+                pull_request_dsl::is_stacked.eq(provider_is_stacked),
+                pull_request_dsl::provider_is_stacked.eq(provider_is_stacked),
+                pull_request_dsl::additions.eq(additions),
+                pull_request_dsl::deletions.eq(deletions),
+                pull_request_dsl::change_size_head_oid.eq(&change_size_head_oid),
+                pull_request_dsl::change_size_base_oid.eq(&change_size_base_oid),
+                pull_request_dsl::changes_count.eq(changes_count),
+                pull_request_dsl::facts_refreshed_at.eq(facts_refreshed_at),
+                pull_request_dsl::head_ref_name.eq(&head_ref_name),
+                pull_request_dsl::base_ref_name.eq(&base_ref_name),
             ))
             .execute(conn)
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
@@ -126,20 +263,34 @@ impl PullRequestRepository {
                 .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
         }
         if advance_cache_revision
-            && previous.as_ref().is_none_or(|(_, _, updated_at, repository_id)| {
-                *updated_at != record.provider_updated_at
-                    || repository_id != &record.provider_repository_id
+            && previous.as_ref().is_none_or(|stored| {
+                stored.provider_updated_at != record.provider_updated_at
+                    || stored.provider_repository_id != record.provider_repository_id
+                    || stored.assignees_json != assignees_json
+                    || stored.ci_status != ci_status
+                    || stored.has_conflict != has_conflict
+                    || stored.conflict_target_oid != conflict_target_oid
+                    || stored.conflict_attempt_head_oid != conflict_attempt_head_oid
+                    || stored.conflict_retry_after != conflict_retry_after
+                    || stored.provider_is_stacked != provider_is_stacked
+                    || stored.additions != additions
+                    || stored.deletions != deletions
+                    || stored.change_size_head_oid != change_size_head_oid
+                    || stored.change_size_base_oid != change_size_base_oid
+                    || stored.changes_count != changes_count
+                    || stored.head_ref_name != head_ref_name
+                    || stored.base_ref_name != base_ref_name
             })
         {
             crate::sql::pull_request_sync::advance_cache_revision(
                 conn,
                 &record.provider_repository_id,
             )?;
-            if let Some((_, _, _, previous_repository_id)) = &previous {
-                if previous_repository_id != &record.provider_repository_id {
+            if let Some(stored) = &previous {
+                if stored.provider_repository_id != record.provider_repository_id {
                     crate::sql::pull_request_sync::advance_cache_revision(
                         conn,
-                        previous_repository_id,
+                        &stored.provider_repository_id,
                     )?;
                 }
             }
@@ -148,12 +299,30 @@ impl PullRequestRepository {
             inserted: previous.is_none(),
             closed_changed: previous
                 .as_ref()
-                .is_some_and(|(state, _, _, _)| state == &PullRequestState::Open)
+                .is_some_and(|stored| stored.state == PullRequestState::Open)
                 && record.state != PullRequestState::Open,
             base_changed: previous
                 .as_ref()
-                .is_some_and(|(_, base_oid, _, _)| base_oid.as_ref() != record.base_oid.as_ref()),
+                .is_some_and(|stored| stored.base_oid.as_ref() != record.base_oid.as_ref()),
+            previous_repository_id: previous.as_ref().and_then(|stored| {
+                (stored.provider_repository_id != record.provider_repository_id)
+                    .then(|| stored.provider_repository_id.clone())
+            }),
         })
+    }
+
+    pub(crate) fn recompute_stack_membership(
+        conn: &mut SqliteConnection,
+        provider_repository_id: &RecordId,
+    ) -> Result<()> {
+        diesel::sql_query(RECOMPUTE_STACK_MEMBERSHIP_SQL)
+            .bind::<diesel::sql_types::Text, _>(PullRequestState::Open.as_str())
+            .bind::<diesel::sql_types::Text, _>(provider_repository_id.as_str())
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(RECOMPUTE_STACK_MEMBERSHIP_OPERATION, PULL_REQUEST_TABLE, error)
+            })?;
+        Ok(())
     }
 
     pub(crate) fn reconcile_head(

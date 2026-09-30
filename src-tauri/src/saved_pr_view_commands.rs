@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use gitvane_core::saved_pr_views::{
-    delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
-    reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
+    delete_saved_pr_view_impl, list_saved_pr_view_matches_impl, list_saved_pr_views_impl,
+    preview_saved_pr_view_matches_impl, reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
 use providers::contract::time::SystemClock;
 use shared_types::pr_query::PrQuery;
 use shared_types::saved_pr_view_ipc::{
-    SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewPage,
+    SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewPage, SavedPrViewResults,
 };
 use tauri::State;
 
@@ -66,6 +66,18 @@ pub async fn preview_saved_pr_view_matches(
     filter: PrQuery,
 ) -> Result<SavedPrViewMatchPreview, IpcError> {
     preview_saved_pr_view_matches_impl(&store, provider_account_id, filter)
+        .await
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_saved_pr_view_matches(
+    store: State<'_, Arc<store::SqlStore>>,
+    provider_account_id: String,
+    filter: PrQuery,
+) -> Result<SavedPrViewResults, IpcError> {
+    list_saved_pr_view_matches_impl(&store, provider_account_id, filter)
         .await
         .map_err(IpcError::from)
 }

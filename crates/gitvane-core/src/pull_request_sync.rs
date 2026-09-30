@@ -89,6 +89,43 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
     let labels = Some(item.labels.into_iter().map(|l| l.as_str().to_owned()).collect());
     let reviewers = item.reviewers.map(|set| set.into_iter().map(map_reviewer).collect::<Vec<_>>());
     let provider_updated_at = Some(item.updated_at.epoch_seconds());
+    let facts = store::PullRequestFacts {
+        presence: item.facts.presence,
+        assignees: item.facts.assignees,
+        ci_status: item.facts.ci_status,
+        has_conflict: item.facts.has_conflict,
+        conflict_target_oid: item
+            .facts
+            .conflict_target_oid
+            .as_deref()
+            .map(CommitOid::parse)
+            .transpose()?,
+        conflict_attempt_head_oid: item
+            .facts
+            .conflict_attempt_head_oid
+            .as_deref()
+            .map(CommitOid::parse)
+            .transpose()?,
+        conflict_retry_after: item.facts.conflict_retry_after,
+        is_stacked: item.facts.is_stacked,
+        additions: item.facts.additions,
+        deletions: item.facts.deletions,
+        change_size_head_oid: item
+            .facts
+            .change_size_head_oid
+            .as_deref()
+            .map(CommitOid::parse)
+            .transpose()?,
+        change_size_base_oid: item
+            .facts
+            .change_size_base_oid
+            .as_deref()
+            .map(CommitOid::parse)
+            .transpose()?,
+        changes_count: item.facts.changes_count,
+        head_ref_name: item.facts.head_ref_name,
+        base_ref_name: item.facts.base_ref_name,
+    };
     let observation = PullRequestObservation {
         remote_pull_request_id: item.full_database_id.to_canonical_decimal(),
         number,
@@ -101,6 +138,7 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
         review_decision,
         provider_updated_at,
         reviewers,
+        facts,
     };
     observation.validated()?;
     Ok(observation)
@@ -168,8 +206,31 @@ pub async fn sync_pull_requests<S: PullRequestPageSource>(
     source: &S,
     clock: &dyn Clock,
 ) -> Result<StoreSyncState> {
+    sync_pull_requests_with_mode(store, scope, source, clock, false).await
+}
+
+pub async fn sync_pull_requests_full<S: PullRequestPageSource>(
+    store: &SqlStore,
+    scope: &PullRequestSyncScope,
+    source: &S,
+    clock: &dyn Clock,
+) -> Result<StoreSyncState> {
+    sync_pull_requests_with_mode(store, scope, source, clock, true).await
+}
+
+async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
+    store: &SqlStore,
+    scope: &PullRequestSyncScope,
+    source: &S,
+    clock: &dyn Clock,
+    full_refresh: bool,
+) -> Result<StoreSyncState> {
     let started_at = clock.unix_seconds()?;
-    let initial_state = store.begin_pull_request_refresh(scope.clone(), started_at).await?;
+    let initial_state = if full_refresh {
+        store.begin_pull_request_full_refresh(scope.clone(), started_at).await?
+    } else {
+        store.begin_pull_request_refresh(scope.clone(), started_at).await?
+    };
     let generation = initial_state.generation;
     let mut expected_revision = initial_state.revision;
     let mut current_checkpoint = initial_state.next_cursor;

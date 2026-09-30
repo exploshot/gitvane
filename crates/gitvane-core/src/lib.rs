@@ -4,6 +4,7 @@ pub mod cli_provider;
 pub mod inbox_filters;
 pub mod issue_trackers;
 pub mod oauth;
+pub mod pr_fact_refresh;
 pub mod provider_adapter;
 pub mod provider_commands;
 pub mod pull_request_sync;

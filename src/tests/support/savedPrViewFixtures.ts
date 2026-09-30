@@ -10,8 +10,7 @@ export const SAVED_PR_VIEW_ACCOUNT_ID = 'account-1'
 export const SAVED_PR_VIEW_LIST_LIMIT = 256
 export const SAVED_PR_VIEW_MATCH_LIMIT = 2000
 
-// see NGG-324: every seeded preset uses a predicate the schema cannot
-// evaluate, so a real first listing puts all three in `rejected`.
+// see NGG-324
 export const SAVED_PR_VIEW_PRESET_PREDICATES = [
   'assignee',
   'ci_status',
@@ -20,11 +19,14 @@ export const SAVED_PR_VIEW_PRESET_PREDICATES = [
 
 export function rejectedPreset(index: number): SavedPrViewRejectionDto {
   const predicate = SAVED_PR_VIEW_PRESET_PREDICATES[index]
+  const clause = predicate === 'ci_status' ? { ciStatus: 'failure' }
+    : predicate === 'is_stacked' ? { isStacked: true } : { assignee: '@me' }
   return {
     id: `preset-${index}`,
     name: `Preset ${index}`,
     sortOrder: index,
     origin: 'preset',
+    filterJson: JSON.stringify({ and: [{ state: 'open' }, clause] }),
     reason: { kind: 'unsupportedPredicate', predicate },
   }
 }

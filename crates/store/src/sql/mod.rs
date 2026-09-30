@@ -72,11 +72,11 @@ pub use open::{
     WAL_SIDECAR_SUFFIX,
 };
 pub use presets::{
-    default_presets, preset_id, DefaultPresetSeed, PresetSeedOutcome, DEFAULT_PRESET_COUNT,
-    PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
-    PRESET_FAILING_CI_SLOT, PRESET_FAILING_CI_VALUE, PRESET_ID_PREFIX, PRESET_LOGIN_ABSENT,
-    PRESET_REVIEW_REQUESTED_NAME, PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
-    PRESET_STACKED_ON_MY_BRANCHES_SLOT,
+    default_presets, preset_id, DefaultPresetSeed, PresetSeedOutcome, CURRENT_ACCOUNT_IDENTITY,
+    DEFAULT_PRESET_COUNT, PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT,
+    PRESET_FAILING_CI_NAME, PRESET_FAILING_CI_SLOT, PRESET_FAILING_CI_VALUE, PRESET_ID_PREFIX,
+    PRESET_LOGIN_ABSENT, PRESET_REVIEW_REQUESTED_NAME, PRESET_REVIEW_REQUESTED_SLOT,
+    PRESET_STACKED_ON_MY_BRANCHES_NAME, PRESET_STACKED_ON_MY_BRANCHES_SLOT,
 };
 pub use provider_account_teams::{
     find_provider_account_team_refresh, replace_provider_account_teams, ProviderAccountTeamRefresh,
@@ -111,12 +111,14 @@ pub use pull_request_sync::{
 };
 pub use records::{
     validate_body_field, validate_text_field, DraftCommentRecord, LocalPullRequestProjectionRecord,
-    ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestReviewer, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
-    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord, MAX_BODY_BYTES,
-    MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER,
+    ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestFacts,
+    PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkOutcome,
+    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
+    WorktreeRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER,
 };
-pub use repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
+pub use repositories::pr_query::{
+    SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRepository,
+};
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
 #[cfg(feature = "test-fixtures")]
@@ -152,9 +154,9 @@ pub use stack_records::{
     LEGACY_STACK_STEP_ACTION_VERSION, SUBMISSION_STACK_STEP_ACTION_VERSION,
 };
 pub use store::{
-    advance_pull_request_head, append_draft_comment, begin_pull_request_refresh,
-    begin_review_analysis_publication, complete_review_analysis_publication,
-    confirm_review_draft_submission, count_draft_comments,
+    advance_pull_request_head, append_draft_comment, begin_pull_request_full_refresh,
+    begin_pull_request_refresh, begin_review_analysis_publication,
+    complete_review_analysis_publication, confirm_review_draft_submission, count_draft_comments,
     count_pull_requests_matching_filter_for_accounts, current_review_analysis_scope,
     delete_draft_comment, delete_local_pull_request_projection,
     delete_local_pull_request_projection_if_unchanged, delete_saved_pr_view, discard_review_draft,

@@ -135,6 +135,7 @@ fn team_request(
             kind: PullRequestReviewerKind::Team,
             state,
         }]),
+        facts: Default::default(),
     }
 }
 

@@ -105,4 +105,5 @@ pub struct PrPageResponse {
     pub truncated: bool,
     pub freshness: PrCacheFreshness,
     pub provider_account_id: String,
+    pub needs_fact_refresh: bool,
 }

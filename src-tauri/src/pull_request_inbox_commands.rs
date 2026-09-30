@@ -29,7 +29,7 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 
 use crate::error::IpcError;
-use crate::provider_commands::{Connection, ProviderService};
+use crate::provider_commands::{app_fact_refresh_emitter, Connection, ProviderService};
 use gitvane_core::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, partial_sync_in_progress,
 };
@@ -613,6 +613,23 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
     Ok(PrInboxPollOutcome { changed, next_poll_after_seconds })
 }
 
+pub async fn poll_pull_request_inbox_with_refresh<
+    S: PullRequestInboxSource,
+    K: PrInboxChangeSink,
+    F: Future<Output = ()>,
+>(
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    accounts: &[InboxAccount<S>],
+    sink: &K,
+    clock: &dyn Clock,
+    refresh: F,
+) -> Result<PrInboxPollOutcome, Error> {
+    let outcome = poll_pull_request_inbox_with(store, gate, accounts, sink, clock).await?;
+    refresh.await;
+    Ok(outcome)
+}
+
 pub async fn list_pull_request_inbox_with(
     store: &store::SqlStore,
     connected: &[InboxAccountId],
@@ -642,6 +659,10 @@ pub async fn list_pull_request_inbox_with(
                 reason: format!("{UNLISTED_INBOX_ACCOUNT}: {}", row.provider_account_id.as_str()),
             })?;
         items.push(PrInboxRow {
+            ci_status: row.pull_request.facts.ci_status.clone(),
+            additions: row.pull_request.facts.additions,
+            deletions: row.pull_request.facts.deletions,
+            changes_count: row.pull_request.facts.changes_count,
             connection_id: (*connection_id).to_string(),
             provider_account_id: row.provider_account_id.as_str().to_string(),
             provider_kind: match row.provider_kind {
@@ -696,18 +717,43 @@ async fn connected_accounts(
     Ok(accounts)
 }
 
+async fn enqueue_gitlab_fact_refreshes(
+    provider: &Arc<ProviderService>,
+    accounts: &[InboxAccount<ConnectionInboxSource>],
+    app: AppHandle,
+) {
+    let emit = app_fact_refresh_emitter(app);
+    for account in accounts {
+        if account
+            .source
+            .as_ref()
+            .is_ok_and(|source| source.scope().instance().kind() == ProviderKind::GitLab)
+        {
+            provider
+                .enqueue_fact_refresh_for_account(
+                    account.id.provider_account_id.as_str().to_owned(),
+                    Arc::clone(&emit),
+                )
+                .await;
+        }
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn sweep_pull_request_inbox(
+    app: AppHandle,
     provider: State<'_, Arc<ProviderService>>,
     store: State<'_, Arc<store::SqlStore>>,
     gate: State<'_, Arc<PullRequestInboxGate>>,
 ) -> Result<PrInboxSyncSummary, IpcError> {
     let accounts = connected_accounts(&provider).await?;
     let reconnect = provider.reconnect_required().await?;
-    sweep_pull_request_inbox_with(&store, &gate, &accounts, &reconnect, &SystemClock)
+    let summary = sweep_pull_request_inbox_with(&store, &gate, &accounts, &reconnect, &SystemClock)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    enqueue_gitlab_fact_refreshes(provider.inner(), &accounts, app).await;
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -719,9 +765,17 @@ pub async fn poll_pull_request_inbox(
     gate: State<'_, Arc<PullRequestInboxGate>>,
 ) -> Result<PrInboxPollOutcome, IpcError> {
     let accounts = connected_accounts(&provider).await?;
-    poll_pull_request_inbox_with(&store, &gate, &accounts, &app, &SystemClock)
-        .await
-        .map_err(IpcError::from)
+    let outcome = poll_pull_request_inbox_with_refresh(
+        &store,
+        &gate,
+        &accounts,
+        &app,
+        &SystemClock,
+        enqueue_gitlab_fact_refreshes(provider.inner(), &accounts, app.clone()),
+    )
+    .await
+    .map_err(IpcError::from)?;
+    Ok(outcome)
 }
 
 #[tauri::command]

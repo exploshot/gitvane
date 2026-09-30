@@ -75,6 +75,10 @@ function optionalInteger(value: unknown): value is number | null {
   return value === null || integer(value)
 }
 
+function optionalCount(value: unknown): value is number | null {
+  return value === null || count(value)
+}
+
 function member<T extends string>(values: Readonly<Record<T, unknown>>, value: unknown): value is T {
   return typeof value === 'string' && Object.hasOwn(values, value)
 }
@@ -94,6 +98,8 @@ function isPullRequest(value: unknown): value is NormalizedPullRequest {
 
 function isRow(value: unknown): value is PrInboxRow {
   return fields(value) && isPullRequest(value.pullRequest) && typeof value.isDraft === 'boolean'
+    && optionalText(value.ciStatus) && optionalCount(value.additions)
+    && optionalCount(value.deletions) && optionalCount(value.changesCount)
     && text(value.connectionId) && text(value.providerAccountId)
     && member(PROVIDER_KINDS, value.providerKind) && text(value.providerHost)
     && text(value.repositoryRemoteId) && text(value.repositoryFullPath)

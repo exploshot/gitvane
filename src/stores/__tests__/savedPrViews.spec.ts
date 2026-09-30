@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useToastStore } from '@/stores/toasts'
+import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
   customView,
@@ -159,11 +161,10 @@ describe('savedPrViews store', () => {
     store.select('custom-1')
 
     expect(store.selectedViewId).toBe('custom-1')
-    expect(store.selectedApplication).toBe('exact')
-    expect(dashboard.filter).toBe('merged')
+    expect(dashboard.activeView).toEqual({ accountId: SAVED_PR_VIEW_ACCOUNT_ID, filter: { state: 'merged' } })
   })
 
-  it('marks a selected view as only partially applied when the list cannot express it', async () => {
+  it('passes every clause of a selected view to the list', async () => {
     mockCommands.listSavedPrViews.mockResolvedValue({
       status: 'ok',
       data: savedPrViewPage({
@@ -175,8 +176,10 @@ describe('savedPrViews store', () => {
 
     store.select('custom-1')
 
-    expect(store.selectedApplication).toBe('partial')
-    expect(usePullRequestDashboardStore().filter).toBe('open')
+    expect(usePullRequestDashboardStore().activeView).toEqual({
+      accountId: SAVED_PR_VIEW_ACCOUNT_ID,
+      filter: { and: [{ state: 'open' }, { author: 'ada' }] },
+    })
   })
 
   it('reloads after a save and after a delete', async () => {
@@ -192,6 +195,42 @@ describe('savedPrViews store', () => {
     await flushPromises()
     expect(mockCommands.deleteSavedPrView).toHaveBeenCalledWith(SAVED_PR_VIEW_ACCOUNT_ID, 'custom-2')
     expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(3)
+  })
+
+  it('reapplies an edited selected view and clears a deleted selected view', async () => {
+    const store = await loadedStore()
+    const dashboard = usePullRequestDashboardStore()
+    store.select('custom-1')
+    const edited = customView({ filter: { state: 'closed' } })
+    mockCommands.upsertSavedPrView.mockResolvedValueOnce({ status: 'ok', data: edited })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok', data: savedPrViewPage({ views: [edited, customView({ id: 'custom-2' })], rejected: [] }),
+    })
+
+    expect(await store.save({ id: edited.id, name: edited.name, filter: edited.filter, sortOrder: edited.sortOrder })).toBe(true)
+    expect(store.selectedViewId).toBe(edited.id)
+    expect(dashboard.activeView?.filter).toEqual(edited.filter)
+
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok', data: savedPrViewPage({ views: [customView({ id: 'custom-2' })], rejected: [] }),
+    })
+    expect(await store.remove(edited.id)).toBe(true)
+    expect(store.selectedViewId).toBeNull()
+    expect(dashboard.activeView).toBeNull()
+  })
+
+  it('reconciles an externally changed selected view on reload', async () => {
+    const store = await loadedStore()
+    const dashboard = usePullRequestDashboardStore()
+    store.select('custom-1')
+    const changed = customView({ filter: { ciStatus: 'failure' } })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok', data: savedPrViewPage({ views: [changed], rejected: [] }),
+    })
+
+    expect(await store.load()).toBe(true)
+    expect(store.selectedViewId).toBe(changed.id)
+    expect(dashboard.activeView?.filter).toEqual(changed.filter)
   })
 
   it('reloads after a save when a same-account load finishes during the save', async () => {
@@ -247,8 +286,30 @@ describe('savedPrViews store', () => {
     expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(2)
     expect(saved).toBe(false)
     expect(store.loadState).toBe('error')
-    expect(store.loadError).toBe('reload failed')
+    expect(store.loadError).toBe(SAVED_PR_VIEW_COPY.operationFailed)
     expect(store.mutationPending).toBe(false)
+  })
+
+  it('maps authentication failures from loading, counting, and saving', async () => {
+    const store = await loadedStore()
+    const authentication = {
+      status: 'error',
+      error: { code: 'authentication', message: 'credential expired' },
+    }
+
+    mockCommands.listSavedPrViews.mockResolvedValueOnce(authentication)
+    expect(await store.load()).toBe(false)
+    expect(store.loadError).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+    expect(useToastStore().items.at(-1)?.message).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+
+    mockCommands.previewSavedPrViewMatches.mockResolvedValueOnce(authentication)
+    await store.refreshMatchCounts()
+    expect(store.countError).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+    expect(useToastStore().items.at(-1)?.message).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+
+    mockCommands.upsertSavedPrView.mockResolvedValueOnce(authentication)
+    expect(await store.save({ id: null, name: 'New', filter: { state: 'open' }, sortOrder: store.nextSortOrder })).toBe(false)
+    expect(useToastStore().items.at(-1)?.message).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
   })
 
   it('invalidates a save when a newer load supersedes its reload', async () => {
@@ -285,7 +346,7 @@ describe('savedPrViews store', () => {
     expect(store.selectedViewId).toBeNull()
   })
 
-  it('reports a refused reorder without rewriting the listed order', async () => {
+  it('shows a mapped toast for a refused reorder without rewriting the listed order', async () => {
     const store = await loadedStore()
     const before = store.orderedIds
     mockCommands.reorderSavedPrViews.mockResolvedValue({
@@ -297,8 +358,42 @@ describe('savedPrViews store', () => {
     await flushPromises()
 
     expect(moved).toBe(false)
-    expect(store.mutationError).toBe('order incomplete')
+    expect(useToastStore().items.at(-1)).toMatchObject({ kind: 'error', message: SAVED_PR_VIEW_COPY.operationFailed })
+    expect(useToastStore().items.at(-1)?.message).not.toContain('order incomplete')
     expect(store.orderedIds).toEqual(before)
+  })
+
+  it('shows a mapped toast for a refused edit', async () => {
+    const store = await loadedStore()
+    const view = customView()
+    mockCommands.upsertSavedPrView.mockResolvedValue({
+      status: 'error',
+      error: { code: 'savedPrView', message: 'database path leaked' },
+    })
+
+    const saved = await store.save({ id: view.id, name: view.name, filter: view.filter, sortOrder: view.sortOrder })
+
+    expect(saved).toBe(false)
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
+    expect(useToastStore().items.at(-1)).toMatchObject({ kind: 'error', message: SAVED_PR_VIEW_COPY.operationFailed })
+    expect(useToastStore().items.at(-1)?.message).not.toContain('database path leaked')
+  })
+
+  it('shows a mapped toast for a refused delete without removing the view', async () => {
+    const store = await loadedStore()
+    const before = store.orderedIds
+    mockCommands.deleteSavedPrView.mockResolvedValue({
+      status: 'error',
+      error: { code: 'savedPrView', message: 'delete SQL leaked' },
+    })
+
+    const removed = await store.remove('custom-2')
+
+    expect(removed).toBe(false)
+    expect(mockCommands.deleteSavedPrView).toHaveBeenCalledWith(SAVED_PR_VIEW_ACCOUNT_ID, 'custom-2')
+    expect(store.orderedIds).toEqual(before)
+    expect(useToastStore().items.at(-1)).toMatchObject({ kind: 'error', message: SAVED_PR_VIEW_COPY.operationFailed })
+    expect(useToastStore().items.at(-1)?.message).not.toContain('delete SQL leaked')
   })
 
   it('makes no IPC call and shows no list until an account is selected', async () => {

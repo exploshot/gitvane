@@ -1,14 +1,12 @@
 import { defineStore } from 'pinia'
 
 import {
-  SavedPrViewApiError,
   deleteSavedPrView,
   listSavedPrViews,
   previewSavedPrViewMatches,
   reorderSavedPrViews,
   upsertSavedPrView,
 } from '@/api/savedPrViews'
-import { projectSavedPrViewToList } from '@/composables/savedPrViewFilter'
 import {
   mergeSavedPrViewEntries,
   moveSavedPrViewId,
@@ -17,7 +15,8 @@ import {
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_COUNT_BUDGET } from '@/constants/savedPrViews'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
-import { errorMessage } from '@/utils/ipcError'
+import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import type {
   PrQuery,
   SavedPrViewDto,
@@ -25,10 +24,9 @@ import type {
   SavedPrViewMatchPreview,
   SavedPrViewRejectionDto,
 } from '@/types/generated/bindings'
+import { savedPrViewErrorMessage } from '@/utils/savedPrViewError'
 
 export type SavedPrViewLoadState = 'idle' | 'loading' | 'ready' | 'error'
-
-export type SavedPrViewApplication = 'exact' | 'partial' | 'none'
 
 export interface SavedPrViewsState {
   providerAccountId: string | null
@@ -42,16 +40,14 @@ export interface SavedPrViewsState {
   selectedViewId: string | null
   matchCounts: Record<string, SavedPrViewMatchPreview>
   mutationPending: boolean
-  mutationError: string | null
   generation: number
   loadGeneration: number
   countGeneration: number
 }
 
-function failureMessage(reason: unknown): string {
-  if (reason instanceof SavedPrViewApiError) return reason.ipcError.message
-  return errorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed)
-}
+const SAVED_VIEW_LOAD_TOAST_KEY = 'saved-pr-view-load-error'
+const SAVED_VIEW_COUNT_TOAST_KEY = 'saved-pr-view-count-error'
+const SAVED_VIEW_MUTATION_TOAST_KEY = 'saved-pr-view-mutation-error'
 
 export const useSavedPrViewsStore = defineStore('savedPrViews', {
   state: (): SavedPrViewsState => ({
@@ -66,7 +62,6 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
     selectedViewId: null,
     matchCounts: {},
     mutationPending: false,
-    mutationError: null,
     generation: 0,
     loadGeneration: 0,
     countGeneration: 0,
@@ -94,28 +89,20 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       const orders = this.entries.map(entry => entry.sortOrder)
       return orders.length === 0 ? 0 : Math.max(...orders) + 1
     },
-    selectedApplication(): SavedPrViewApplication {
-      const entry = this.selectedEntry
-      if (entry === null || entry.kind !== 'evaluable') return 'none'
-      const projection = projectSavedPrViewToList(entry.view.filter)
-      if (projection.exact) return 'exact'
-      return projection.pill === null ? 'none' : 'partial'
-    },
   },
   actions: {
     setAccount(providerAccountId: string | null): void {
       if (this.providerAccountId === providerAccountId) return
+      usePullRequestDashboardStore().clearSavedView()
       this.generation++
       this.providerAccountId = providerAccountId
       this.views = []
       this.rejected = []
       this.limit = 0
       this.truncated = false
-      this.selectedViewId = null
       this.matchCounts = {}
       this.loadError = null
       this.countError = null
-      this.mutationError = null
       this.mutationPending = false
       this.loadState = 'idle'
       if (providerAccountId !== null) void this.load()
@@ -137,11 +124,22 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         this.matchCounts = {}
         this.countError = null
         this.loadState = 'ready'
-        if (this.selectedViewId !== null && this.selectedEntry === null) this.selectedViewId = null
+        const selected = this.selectedEntry
+        if (this.selectedViewId !== null && selected?.kind !== 'evaluable') {
+          usePullRequestDashboardStore().clearSavedView(true)
+        } else if (selected?.kind === 'evaluable') {
+          const dashboard = usePullRequestDashboardStore()
+          const active = dashboard.activeView
+          if (active === null || active.accountId !== accountId
+            || JSON.stringify(active.filter) !== JSON.stringify(selected.view.filter)) {
+            dashboard.setSavedView(accountId, selected.view.filter, selected.id)
+          }
+        }
       } catch (reason: unknown) {
         if (generation !== this.generation || loadGeneration !== this.loadGeneration) return false
         this.loadState = 'error'
-        this.loadError = failureMessage(reason)
+        this.loadError = savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed)
+        useToastStore().show({ key: SAVED_VIEW_LOAD_TOAST_KEY, kind: 'error', message: this.loadError })
         return false
       }
       await this.refreshMatchCounts()
@@ -159,7 +157,8 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
           preview = await this.previewMatches(view.filter)
         } catch (reason: unknown) {
           if (generation === this.generation && loadGeneration === this.loadGeneration && countGeneration === this.countGeneration) {
-            this.countError = failureMessage(reason)
+            this.countError = savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.previewFailed)
+            useToastStore().show({ key: SAVED_VIEW_COUNT_TOAST_KEY, kind: 'error', message: this.countError })
           }
         }
         if (generation !== this.generation || loadGeneration !== this.loadGeneration || countGeneration !== this.countGeneration) return
@@ -176,23 +175,28 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
     select(id: string): void {
       const entry = this.entries.find(candidate => candidate.id === id)
       if (entry === undefined) return
-      this.selectedViewId = id
-      if (entry.kind !== 'evaluable') return
-      const projection = projectSavedPrViewToList(entry.view.filter)
-      if (projection.pill !== null) usePullRequestDashboardStore().setFilter(projection.pill)
+      if (entry.kind !== 'evaluable') {
+        usePullRequestDashboardStore().clearSavedView(true)
+        return
+      }
+      if (this.providerAccountId !== null) {
+        usePullRequestDashboardStore().setSavedView(this.providerAccountId, entry.view.filter, id)
+        useShellStore().navigate({ view: 'repository', surface: 'pullRequests' })
+      }
     },
     async runMutation<T>(operation: (accountId: string) => Promise<T>, apply?: (result: T) => void): Promise<boolean> {
       const accountId = this.providerAccountId
       if (accountId === null || this.mutationPending) return false
       const generation = this.generation
       this.mutationPending = true
-      this.mutationError = null
       try {
         let result: T
         try {
           result = await operation(accountId)
         } catch (reason: unknown) {
-          if (generation === this.generation) this.mutationError = failureMessage(reason)
+          if (generation === this.generation) {
+            useToastStore().show({ key: SAVED_VIEW_MUTATION_TOAST_KEY, kind: 'error', message: savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed) })
+          }
           return false
         }
         if (generation !== this.generation) return false
@@ -210,14 +214,25 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       return this.runMutation(accountId => reorderSavedPrViews(accountId, ordered))
     },
     async save(view: SavedPrViewInput, onPersisted?: (id: string) => void): Promise<boolean> {
-      return this.runMutation(accountId => upsertSavedPrView(accountId, view), saved => {
-        this.selectedViewId = saved.id
-        onPersisted?.(saved.id)
+      let savedId: string | null = null
+      const saved = await this.runMutation(accountId => upsertSavedPrView(accountId, view), result => {
+        savedId = result.id
+        if (this.selectedViewId === result.id && this.providerAccountId !== null) {
+          usePullRequestDashboardStore().setSavedView(this.providerAccountId, result.filter, result.id)
+        }
+        onPersisted?.(result.id)
       })
+      if (saved && savedId !== null && this.providerAccountId !== null) {
+        const selected = this.views.find(candidate => candidate.id === savedId)
+        if (selected !== undefined) {
+          usePullRequestDashboardStore().setSavedView(this.providerAccountId, selected.filter, selected.id)
+        }
+      }
+      return saved
     },
     async remove(id: string): Promise<boolean> {
       return this.runMutation(accountId => deleteSavedPrView(accountId, id), () => {
-        if (this.selectedViewId === id) this.selectedViewId = null
+        if (this.selectedViewId === id) usePullRequestDashboardStore().clearSavedView(true)
       })
     },
   },

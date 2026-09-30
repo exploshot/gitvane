@@ -6,7 +6,6 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
-import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { onTablistKeydown } from '@/composables/useTablistKeyboard'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
@@ -33,8 +32,6 @@ const {
   rankingError, hiddenCount,
 } = storeToRefs(store)
 const { accounts } = storeToRefs(useProvidersStore())
-
-usePullRequestInboxAutoRefresh()
 
 const titleText = ref('')
 const repositoryText = ref('')
@@ -269,6 +266,9 @@ async function saveFilter(): Promise<void> {
                 <span data-ui="pr-inbox.repository">{{ row.repositoryFullPath }}</span>
                 <span>{{ row.pullRequest.author ?? copy.unknownAuthor }}</span>
                 <span v-if="row.pullRequest.providerUpdatedAt !== null" data-ui="pr-inbox.updated">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
+                <span v-if="row.ciStatus !== null" data-ui="pr-inbox.ci">{{ copy.ciStatus(row.ciStatus) }}</span>
+                <span v-if="row.additions !== null && row.deletions !== null" data-ui="pr-inbox.change-size">{{ copy.changeSize(row.additions, row.deletions) }}</span>
+                <span v-else-if="row.changesCount !== null" data-ui="pr-inbox.file-count">{{ copy.fileCount(row.changesCount) }}</span>
               </span>
             </span>
             <span class="pr-inbox-row-statuses">

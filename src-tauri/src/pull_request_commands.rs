@@ -13,13 +13,15 @@ use shared_types::provider::ProviderAccountListing;
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::{ReviewRepositoryProgress, WorkspaceReview};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use workspace_runtime::review_precompute::{
     complete_pr_sync_with_precompute, reconcile_review_precomputes, ReviewPrecomputeQueue,
 };
 
 use crate::error::IpcError;
-use crate::provider_commands::{Connection, ProviderService};
+use crate::provider_commands::{
+    Connection, PrFactRefreshEvent, PrFactRefreshOutcome, ProviderService, PR_FACT_REFRESH_EVENT,
+};
 
 pub async fn reconcile_cached_review_precomputes(
     accounts: &ProviderAccountListing,
@@ -165,12 +167,13 @@ pub async fn list_cached_pull_requests_for_provider(
 pub async fn sync_pull_requests(
     provider: State<'_, Arc<ProviderService>>,
     store: State<'_, Arc<store::SqlStore>>,
+    app: AppHandle,
     credentials: State<'_, Arc<dyn crate::ipc::dispatch::RepositoryCredentials>>,
     service: State<'_, Arc<crate::review_repository::ReviewRepositoryService>>,
     queue: State<'_, Arc<ReviewPrecomputeQueue>>,
     repository: ProviderRepository,
 ) -> Result<PrSyncSummary, IpcError> {
-    queue
+    let summary = queue
         .with_sync_admission(async {
             let summary =
                 sync_pull_requests_with_clock(&provider, &store, repository.clone(), &SystemClock)
@@ -206,7 +209,20 @@ pub async fn sync_pull_requests(
             };
             Ok(complete_pr_sync_with_precompute(summary, scheduling).await)
         })
-        .await
+        .await?;
+    if let PrSyncSummary::Synced { provider_account_id, .. } = &summary {
+        let outcome = PrFactRefreshOutcome::from_sync_summary(&summary);
+        app.emit(
+            PR_FACT_REFRESH_EVENT,
+            PrFactRefreshEvent { provider_account_id: provider_account_id.clone(), outcome },
+        )
+        .map_err(|_| {
+            IpcError::from(Error::Validation {
+                reason: "PR fact refresh event could not be emitted".to_string(),
+            })
+        })?;
+    }
+    Ok(summary)
 }
 
 #[tauri::command]

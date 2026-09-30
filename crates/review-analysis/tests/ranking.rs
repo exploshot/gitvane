@@ -15,6 +15,10 @@ fn row(
     draft: bool,
 ) -> PrInboxRow {
     PrInboxRow {
+        ci_status: None,
+        additions: None,
+        deletions: None,
+        changes_count: None,
         pull_request: NormalizedPullRequest {
             id: format!("internal-{id}"),
             provider_repository_id: "provider-repository".to_string(),

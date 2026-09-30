@@ -67,6 +67,7 @@ fn observation(
         review_decision: None,
         provider_updated_at: None,
         reviewers,
+        facts: Default::default(),
     }
 }
 

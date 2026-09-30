@@ -13,6 +13,8 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { PROVIDER_COPY } from '@/constants/providers'
+import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -92,7 +94,9 @@ describe('independent provider review tabs', () => {
     const closed = deferred<unknown>()
     commands.getProviderReview.mockReturnValueOnce(closed.promise)
     const closing = reviews.load(first)
+    const tasks = useBackgroundTasksStore()
     workspace.closeTab(first)
+    expect(tasks.tasks.some(task => task.kind === 'pr-load')).toBe(false)
     const reopened = open()
     await reviews.load(reopened)
     closed.resolve({ status: 'ok', data: review(100) }); await closing
@@ -163,6 +167,23 @@ describe('independent provider review tabs', () => {
     expect(reviews.records[first].error).toBe('The provider could not list accounts.')
     expect(commands.getProviderReview).not.toHaveBeenCalled()
   })
+  it('keeps failures isolated for accounts opening the same repository path and number', async () => {
+    const reviews = useReviewTabsStore()
+    const first = open(7, account.connectionId)
+    const second = open(7, 'second')
+    commands.getProviderReview
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'First account failed.' } })
+      .mockResolvedValueOnce({ status: 'ok', data: review() })
+
+    await reviews.load(first)
+    const tasks = useBackgroundTasksStore()
+    expect(tasks.failures).toHaveLength(1)
+    await reviews.load(second)
+
+    expect(tasks.failures).toHaveLength(1)
+    expect(tasks.failures[0]?.message).toBe('First account failed.')
+    expect(tasks.failures[0]?.identityKey).not.toBeNull()
+  })
   it('renders each tab with its retained section and selected file after remount and excludes draft text from durable state', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
     const first = open(), second = open(8)
@@ -189,6 +210,32 @@ describe('independent provider review tabs', () => {
     expect(remounted.text()).toContain(REVIEW_DRAFT_COPY.unavailable)
     expect(JSON.stringify(sessionSnapshot())).not.toContain('Do not persist this draft')
     remounted.unmount()
+  })
+
+  it('keeps the cached PR view visible during refresh without inline loading text', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const id = open()
+    const detail = review()
+    detail.files.nextCursor = null
+    detail.request.changedFiles = 3145
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    workspace.activateTab(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    const pending = deferred<unknown>()
+    commands.getProviderReview.mockReturnValueOnce(pending.promise)
+
+    const refresh = reviews.load(id)
+    await Promise.resolve()
+
+    expect(wrapper.findComponent(GcProviderReview).exists()).toBe(true)
+    expect(wrapper.text()).toContain(`Files changed (${reviewFilesCountLabel(3145, 1, false)})`)
+    expect(wrapper.text()).not.toContain(PROVIDER_COPY.loading)
+    pending.resolve({ status: 'ok', data: detail })
+    await refresh
+    wrapper.unmount()
   })
 
   it('shows the persisted-drafts notice once the tab resolves a durable draft record', async () => {
@@ -307,6 +354,27 @@ describe('auto-paging the files section', () => {
     expect(reviews.records[id].filesTaskId).toBeNull()
   })
 
+  it('reports file page progress against the provider total and settles on completion', async () => {
+    const reviews = useReviewTabsStore()
+    const tasks = useBackgroundTasksStore()
+    const id = open()
+    const detail = review()
+    detail.request.changedFiles = 3145
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    const pending = deferred<unknown>()
+    commands.loadProviderReviewPage.mockReturnValueOnce(pending.promise)
+
+    const paging = reviews.autoPageFiles(id)
+    await Promise.resolve()
+    const task = tasks.tasks.find(candidate => candidate.kind === 'pr-files')
+    expect(task?.progress).toEqual({ completed: 1, total: 3145 })
+    pending.resolve({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('second.ts')], nextCursor: null } } })
+    await paging
+    expect(tasks.tasks.some(candidate => candidate.id === task?.id)).toBe(false)
+    expect(tasks.failures).toHaveLength(0)
+  })
+
   it('starts a fresh paging run when refresh finishes before the old file page', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
     const id = open()
@@ -348,6 +416,7 @@ describe('auto-paging the files section', () => {
     expect(reviews.records[id].filesPageError).toBe('The provider timed out.')
     expect(reviews.records[id].filesAutoPaging).toBe(false)
     expect(reviews.records[id].error).toBeNull()
+    expect(useBackgroundTasksStore().failures.some(failure => failure.kind === 'pr-files')).toBe(true)
     commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('third.ts')], nextCursor: null } } })
     reviews.retryFilesAutoPage(id)
     await flushPromises()

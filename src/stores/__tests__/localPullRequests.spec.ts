@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { DiffFile, LocalPullRequestRecord } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -37,6 +38,12 @@ const file: DiffFile = {
   status: 'modified',
   binary: false,
   hunks: [],
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
 }
 
 beforeEach(() => {
@@ -114,6 +121,28 @@ describe('local pull requests', () => {
       id: record.id,
       expected_revision_oid: record.revision_oid,
     })
+  })
+
+  it('abandons local review tasks and retries when the tab closes', async () => {
+    const store = useLocalPullRequestsStore()
+    const tasks = useBackgroundTasksStore()
+    store.registerReview('pending-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const pending = deferred<unknown>()
+    commands.openLocalPullRequest.mockReturnValueOnce(pending.promise)
+    const opening = store.loadReview('pending-tab')
+    expect(tasks.tasks).toHaveLength(1)
+    store.closeReview('pending-tab')
+    expect(tasks.tasks).toHaveLength(0)
+    pending.resolve({ status: 'ok', data: { kind: 'Found', data: { record } } })
+    await opening
+    expect(tasks.tasks).toHaveLength(0)
+
+    store.registerReview('failed-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    commands.openLocalPullRequest.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Unavailable' } })
+    await store.loadReview('failed-tab')
+    expect(tasks.failures).toHaveLength(1)
+    store.closeReview('failed-tab')
+    expect(tasks.failures).toHaveLength(0)
   })
 
   it('changes a review section by tab id and ignores missing reviews', () => {

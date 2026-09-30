@@ -22,7 +22,7 @@ import { useShellStore } from '@/stores/shell'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack, WorkspaceReview } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
@@ -124,7 +124,9 @@ function load(): void {
 async function trackAnalysis(id: string, review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void): Promise<void> {
   const key = analysisTaskKey(id, headOid)
   if (analysisTasks.has(key)) return
-  const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}` })
+  const taskAccount = providers.accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
+  const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
+    identityKey: providerReviewTaskKey(review, taskAccount) })
   analysisTasks.set(key, taskId)
   try {
     await run()

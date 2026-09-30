@@ -15,8 +15,9 @@ import {
   setReviewNodeExpanded,
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
-import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import { useProvidersStore } from '@/stores/providers'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_CONSTELLATION_COPY,
@@ -347,7 +348,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   actions: {
     invalidatePageRequests(record: ReviewAnalysisRecord): void {
       const tasks = useBackgroundTasksStore()
-      for (const taskId of Object.values(record.pageTaskIds)) tasks.abandon(taskId)
+      const review = record.review
+      if (review !== null) {
+        const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
+        tasks.abandonOwner(providerReviewTaskKey(review, account), ['review-analysis-page'])
+      }
       record.pageTaskIds = {}
       record.pageLoading = {}
       record.pageGeneration += 1
@@ -533,7 +538,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       delete record.pageErrors[ordinal]
       delete record.pageRecoveries[ordinal]
       const tasks = useBackgroundTasksStore()
+      const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const taskId = tasks.begin({ kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
+        identityKey: providerReviewTaskKey(review, account),
         detail: REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY.resolving) })
       record.pageTaskIds[ordinal] = taskId
       const current = (): boolean => this.activeScopeKey === scopeKey && this.records[scopeKey] === record

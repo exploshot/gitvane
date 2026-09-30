@@ -31,6 +31,10 @@ export interface LocalPullRequestIdentity {
   localPullRequestId: string
 }
 
+function reviewTaskKey(tabId: string, identity: LocalPullRequestIdentity): string {
+  return JSON.stringify(['local', tabId, identity.repoPath, identity.localPullRequestId])
+}
+
 export interface LocalPullRequestCreateInput {
   title: string
   baseRef: string
@@ -184,6 +188,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       }
     },
     closeReview(tabId: string): void {
+      const review = this.reviews[tabId]
+      if (review !== undefined) useBackgroundTasksStore().abandonOwner(reviewTaskKey(tabId, review.identity))
       delete this.reviews[tabId]
     },
     showSection(tabId: string, section: LocalReviewState['section']): void {
@@ -207,7 +213,9 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         id: review.identity.localPullRequestId,
       }
       const tasks = useBackgroundTasksStore()
-      const taskId = tasks.begin({ kind: 'pr-load', repoPath: review.identity.repoPath, subject: review.identity.localPullRequestId })
+      const identityKey = reviewTaskKey(tabId, review.identity)
+      const taskId = tasks.begin({ kind: 'pr-load', repoPath: review.identity.repoPath,
+        subject: review.identity.localPullRequestId, identityKey })
       try {
         const opened = await commands.openLocalPullRequest(request)
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
@@ -270,7 +278,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         return false
       } finally {
         if (this.reviews[tabId] === review && review.generation === generation) review.loading = false
-        if (tasks.tasks.some(task => task.id === taskId)) tasks.settle(taskId)
+        if (this.reviews[tabId] === review && review.generation === generation
+          && tasks.tasks.some(task => task.id === taskId)) tasks.settle(taskId)
       }
     },
     async loadThreads(tabId: string): Promise<boolean> {
@@ -279,7 +288,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       review.threadsLoading = true
       review.threadsError = null
       const tasks = useBackgroundTasksStore()
-      const taskId = tasks.begin({ kind: 'pr-comments', repoPath: review.identity.repoPath, subject: review.identity.localPullRequestId })
+      const taskId = tasks.begin({ kind: 'pr-comments', repoPath: review.identity.repoPath,
+        subject: review.identity.localPullRequestId, identityKey: reviewTaskKey(tabId, review.identity) })
       try {
         const result = await commands.listLocalReviewThreads({
           repositoryPath: review.identity.repoPath,

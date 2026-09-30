@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
-import { useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
+import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
@@ -15,6 +15,7 @@ export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
 export interface ReviewDraft { body: string; action: ProviderReviewAction; revision: number }
 export interface ReviewTabState {
   context: WorkspaceReview
+  identityKey: string | null
   detail: ProviderReviewDetail | null
   busy: boolean
   submitting: boolean
@@ -37,29 +38,31 @@ function repository(context: WorkspaceReview): ProviderRepository {
 function taskSubject(context: WorkspaceReview): string {
   return `${context.fullPath}#${context.number}`
 }
+function taskIdentity(context: WorkspaceReview): string {
+  const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
+  return providerReviewTaskKey(context, account)
+}
 export const useReviewTabsStore = defineStore('reviewTabs', {
   state: () => ({ records: {} as Record<string, ReviewTabState>, sequence: 0 }),
   actions: {
     register(id: string, context: WorkspaceReview): void {
-      this.records[id] = { context: { ...context }, detail: null, busy: false, submitting: false, error: null,
+      const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
+      this.records[id] = { context: { ...context }, identityKey: account === null ? null : providerReviewTaskKey(context, account),
+        detail: null, busy: false, submitting: false, error: null,
         generation: ++this.sequence, pages: 0, drafts: {}, receipt: null, section: 'files', selectedPath: null,
         filesPageError: null, filesAutoPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null }
     },
-    invalidateFiles(record: ReviewTabState): void {
-      if (record.filesTaskId !== null) useBackgroundTasksStore().abandon(record.filesTaskId)
+    invalidateTasks(record: ReviewTabState): void {
+      if (record.identityKey !== null) useBackgroundTasksStore().abandonOwner(record.identityKey)
       record.filesTaskId = null
+      record.loadTaskId = null
       record.filesAutoPaging = false
       record.filesPagingGeneration = null
-    },
-    invalidateLoad(record: ReviewTabState): void {
-      if (record.loadTaskId !== null) useBackgroundTasksStore().abandon(record.loadTaskId)
-      record.loadTaskId = null
     },
     close(id: string): void {
       const record = this.records[id]
       if (record === undefined) return
-      this.invalidateFiles(record)
-      this.invalidateLoad(record)
+      this.invalidateTasks(record)
       useReviewAnalysisStore().closeReview(record.context)
       delete this.records[id]
     },
@@ -67,10 +70,10 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const record = this.records[id]
       if (!record || record.busy || record.submitting) return false
       if (!this.available(record)) { record.error = REVIEW_TAB_COPY.unavailable; return false }
+      record.identityKey ??= taskIdentity(record.context)
       const generation = ++this.sequence
       record.generation = generation
-      this.invalidateFiles(record)
-      this.invalidateLoad(record)
+      this.invalidateTasks(record)
       record.busy = true
       record.error = null
       try {
@@ -106,18 +109,19 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!record || record.submitting) return
       const generation = ++this.sequence
       record.generation = generation
-      this.invalidateFiles(record)
-      this.invalidateLoad(record)
+      this.invalidateTasks(record)
       if (!this.available(record)) {
         const providers = useProvidersStore()
         if (!providers.accountsLoading) { providers.error = null; await providers.loadAccounts() }
         if (!this.current(id, record, generation)) return
         if (!this.available(record)) { record.error = providers.error ?? REVIEW_TAB_COPY.unavailable; record.busy = false; return }
       }
+      record.identityKey = taskIdentity(record.context)
       record.busy = true
       record.error = null
       const tasks = useBackgroundTasksStore()
-      const taskId = tasks.begin({ kind: 'pr-load', subject: taskSubject(record.context) })
+      const identityKey = record.identityKey ?? taskIdentity(record.context)
+      const taskId = tasks.begin({ kind: 'pr-load', subject: taskSubject(record.context), identityKey })
       record.loadTaskId = taskId
       try {
         const result = await commands.getProviderReview(repository(record.context), record.context.number)
@@ -145,7 +149,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       }
       finally {
         if (this.current(id, record, generation)) record.busy = false
-        if (record.loadTaskId === taskId) {
+        if (this.current(id, record, generation) && record.loadTaskId === taskId) {
           record.loadTaskId = null
           if (tasks.tasks.some(task => task.id === taskId)) tasks.settle(taskId)
         }
@@ -194,7 +198,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       record.filesPageError = null
       const tasks = useBackgroundTasksStore()
       const total = record.detail?.request.changedFiles ?? null
-      const taskId = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context) })
+      const taskId = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context),
+        identityKey: record.identityKey ?? taskIdentity(record.context) })
       record.filesTaskId = taskId
       tasks.report(taskId, record.detail?.files.items.length ?? 0, total)
       try {

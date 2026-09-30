@@ -69,6 +69,8 @@ const HEADER_DIAGNOSTICS_PREFIX: &str = "; header diagnostics: ";
 const HEADER_DIAGNOSTICS_JOIN: &str = ", ";
 const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
+const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
+const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
 pub const REPEATED_PROVIDER_PAGE: &str = "pagination cursor repeated the provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
@@ -689,6 +691,18 @@ impl ApiClient {
         self.sleeper = sleeper;
         self.jitter = jitter;
         self
+    }
+
+    pub async fn wait_for_retry_backoff(&self, retry: u32) -> Result<()> {
+        let ceiling = BackoffPolicy::bounded().ceiling_for(retry);
+        let ceiling_millis = u64::try_from(ceiling.as_millis())
+            .map_err(|_| Error::Validation { reason: RETRY_DELAY_OUT_OF_RANGE.to_owned() })?;
+        let delay_millis = self.jitter.millis_upto(ceiling_millis)?;
+        if delay_millis > ceiling_millis {
+            return Err(Error::Validation { reason: RETRY_JITTER_OUT_OF_RANGE.to_owned() });
+        }
+        self.sleeper.sleep(Duration::from_millis(delay_millis)).await;
+        Ok(())
     }
 
     pub fn with_session(

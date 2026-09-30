@@ -34,11 +34,13 @@ const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provide
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
 pub const MAX_GITLAB_DIFF_PAGES: usize = 4;
 pub const MAX_GITLAB_DIFF_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_GITLAB_DIFF_READINESS_RETRIES: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitlabChangeSize {
     Unchanged,
-    Absent,
+    Pending,
+    TooLarge,
     Counted { additions: i64, deletions: i64 },
 }
 
@@ -208,9 +210,10 @@ impl GitlabAdapter {
         let mut files = 0usize;
         let mut additions = 0i64;
         let mut deletions = 0i64;
+        let mut readiness_retries = 0u32;
         loop {
             if pages >= MAX_GITLAB_DIFF_PAGES {
-                return Ok(GitlabChangeSize::Absent);
+                return Ok(GitlabChangeSize::TooLarge);
             }
             let page = self.client().page(&borrow_path(&path), &query, cursor).await?;
             pages += 1;
@@ -219,13 +222,13 @@ impl GitlabAdapter {
                 if wire::optional_flag(file, "too_large")? == Some(true)
                     || wire::optional_flag(file, "collapsed")? == Some(true)
                 {
-                    return Ok(GitlabChangeSize::Absent);
+                    return Ok(GitlabChangeSize::TooLarge);
                 }
                 let diff =
                     wire::present(file, "diff")?.as_str().ok_or_else(|| wire::rejected("diff"))?;
                 bytes = bytes.saturating_add(diff.len());
                 if bytes > MAX_GITLAB_DIFF_BYTES || diff.is_empty() {
-                    return Ok(GitlabChangeSize::Absent);
+                    return Ok(GitlabChangeSize::TooLarge);
                 }
                 let mut in_hunk = false;
                 for line in diff.lines() {
@@ -247,7 +250,16 @@ impl GitlabAdapter {
                 None if files > 0 => {
                     return Ok(GitlabChangeSize::Counted { additions, deletions });
                 }
-                None => return Err(wire::rejected("diffs")),
+                None if readiness_retries < MAX_GITLAB_DIFF_READINESS_RETRIES => {
+                    self.client().wait_for_retry_backoff(readiness_retries).await?;
+                    readiness_retries += 1;
+                    cursor = PageCursor::First;
+                    pages = 0;
+                    bytes = 0;
+                    additions = 0;
+                    deletions = 0;
+                }
+                None => return Ok(GitlabChangeSize::Pending),
             }
         }
     }

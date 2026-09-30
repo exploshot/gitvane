@@ -997,12 +997,13 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             item.facts.change_size_head_oid = Some(item.head_oid.clone());
                             item.facts.change_size_base_oid = item.base_oid.clone();
                         }
-                        GitlabChangeSize::Absent => {
+                        GitlabChangeSize::TooLarge => {
                             item.facts.presence.additions = true;
                             item.facts.presence.deletions = true;
                             item.facts.change_size_head_oid = Some(item.head_oid.clone());
                             item.facts.change_size_base_oid = item.base_oid.clone();
                         }
+                        GitlabChangeSize::Pending => {}
                         GitlabChangeSize::Unchanged => {}
                     }
                 }

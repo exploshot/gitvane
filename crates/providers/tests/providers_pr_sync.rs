@@ -22,6 +22,7 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::gitlab::{
     GitlabAdapter, GitlabChangeSize, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES,
+    MAX_GITLAB_DIFF_READINESS_RETRIES,
 };
 use providers::transport::{
     jitter::Jitter, origin::InstanceOrigin, pagination::DEFAULT_PAGE_SIZE,
@@ -1734,7 +1735,7 @@ async fn gitlab_change_size_cap_discards_the_whole_count() {
         .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
         .await
         .unwrap();
-    assert_eq!(size, GitlabChangeSize::Absent);
+    assert_eq!(size, GitlabChangeSize::TooLarge);
     transport.assert_exhausted(1);
 }
 
@@ -1759,11 +1760,41 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
             .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
             .await
             .unwrap();
-        assert_eq!(size, GitlabChangeSize::Absent);
+        assert_eq!(size, GitlabChangeSize::TooLarge);
         transport.assert_exhausted(1);
         checked += 1;
     }
     assert!(checked > 0);
+
+    let empty_responses = (0..=MAX_GITLAB_DIFF_READINESS_RETRIES)
+        .map(|_| gitlab_ok_response(json!([]), None, &[]))
+        .collect::<Vec<_>>();
+    assert_eq!(empty_responses.len(), MAX_GITLAB_DIFF_READINESS_RETRIES as usize + 1);
+    let transport = ScriptedTransport::new(empty_responses);
+    let sleeper = TestSleeper::new();
+    let adapter =
+        test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), sleeper.clone());
+    let pending = adapter
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(pending, GitlabChangeSize::Pending);
+    transport.assert_exhausted(MAX_GITLAB_DIFF_READINESS_RETRIES as usize + 1);
+    assert_eq!(sleeper.sleeps().len(), MAX_GITLAB_DIFF_READINESS_RETRIES as usize);
+
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!([]), None, &[]),
+        gitlab_ok_response(json!([{ "diff": "@@ -1 +1 @@\n-old\n+new\n" }]), None, &[]),
+    ]);
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope, transport.clone(), TestClock::new(), sleeper.clone());
+    let retried = adapter
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(retried, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
+    transport.assert_exhausted(2);
+    assert_eq!(sleeper.sleeps().len(), 1);
 }
 
 #[tokio::test]
@@ -1845,7 +1876,7 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
         .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
         .await
         .unwrap();
-    assert_eq!(capped, GitlabChangeSize::Absent);
+    assert_eq!(capped, GitlabChangeSize::TooLarge);
     let unchanged_capped = adapter
         .pull_request_change_size(
             &repo,

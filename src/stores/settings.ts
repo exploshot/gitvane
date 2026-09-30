@@ -18,6 +18,8 @@ interface SettingsStoreState {
   error: string | null
   identityError: string | null
   sessionError: string | null
+  sessionReadError: string | null
+  sessionNoticeDismissed: boolean
   savedWorkspaceTabCount: number | null
   savedWorkspaceTabSequence: number
 }
@@ -51,6 +53,8 @@ export const useSettingsStore = defineStore('settings', {
     error: null,
     identityError: null,
     sessionError: null,
+    sessionReadError: null,
+    sessionNoticeDismissed: false,
     savedWorkspaceTabCount: null,
     savedWorkspaceTabSequence: FIRST_SESSION_COUNT_SEQUENCE,
   }),
@@ -110,21 +114,24 @@ export const useSettingsStore = defineStore('settings', {
       if (identityErrors.length > 0) this.identityError = identityErrors.join(' ')
       if (this.identityError === null) toasts.remove(SETTINGS_TOAST_KEYS.identityRead)
       else toasts.show({ key: SETTINGS_TOAST_KEYS.identityRead, kind: 'error', message: this.identityError })
+      await this.loadSavedSession()
+    },
+    async loadSavedSession(): Promise<void> {
       const sessionSequence = ++this.savedWorkspaceTabSequence
       try {
         const session = await commands.getWorkspaceSession()
         if (sessionSequence !== this.savedWorkspaceTabSequence) return
         if (session.status === 'error') {
           this.savedWorkspaceTabCount = null
-          this.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
+          this.reportSessionReadError()
         } else {
           this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
-          this.clearSessionError()
+          this.clearSessionReadError()
         }
       } catch {
         if (sessionSequence === this.savedWorkspaceTabSequence) {
           this.savedWorkspaceTabCount = null
-          this.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
+          this.reportSessionReadError()
         }
       }
     },
@@ -183,6 +190,7 @@ export const useSettingsStore = defineStore('settings', {
       this.savedWorkspaceTabSequence += 1
       this.savedWorkspaceTabCount = count
       this.clearSessionError()
+      this.clearSessionReadError()
     },
     setBranchIntegrationDefault(defaultOperation: BranchIntegrationDefault): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, defaultOperation } }))
@@ -190,12 +198,13 @@ export const useSettingsStore = defineStore('settings', {
     setBranchIntegrationChoiceMenu(showChoiceMenu: boolean): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, showChoiceMenu } }))
     },
-    reportSessionError(message: string): void {
-      this.sessionError = message
+    reportSessionError(): void {
+      this.sessionError = SETTINGS_COPY.sessionPersistenceFailed
+      this.sessionNoticeDismissed = false
       useToastStore().show({
         key: SETTINGS_TOAST_KEYS.session,
         kind: 'error',
-        message,
+        message: SETTINGS_COPY.sessionPersistenceFailed,
         action: {
           label: SETTINGS_COPY.retrySession,
           run: async () => {
@@ -207,7 +216,27 @@ export const useSettingsStore = defineStore('settings', {
     },
     clearSessionError(): void {
       this.sessionError = null
+      this.sessionNoticeDismissed = false
       useToastStore().remove(SETTINGS_TOAST_KEYS.session)
+    },
+    dismissSessionNotice(): void {
+      this.sessionNoticeDismissed = true
+    },
+    reportSessionReadError(): void {
+      this.sessionReadError = SETTINGS_COPY.sessionReadFailed
+      useToastStore().show({
+        key: SETTINGS_TOAST_KEYS.sessionRead,
+        kind: 'error',
+        message: SETTINGS_COPY.sessionReadFailed,
+        action: {
+          label: SETTINGS_COPY.retrySessionRead,
+          run: async () => { await this.loadSavedSession() },
+        },
+      })
+    },
+    clearSessionReadError(): void {
+      this.sessionReadError = null
+      useToastStore().remove(SETTINGS_TOAST_KEYS.sessionRead)
     },
     dismissError(): void {
       this.error = null

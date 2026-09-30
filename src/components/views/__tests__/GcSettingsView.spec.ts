@@ -217,7 +217,7 @@ describe('GcSettingsView', () => {
     await flushPromises()
     expect(useToastStore().items.map(toast => toast.message)).toEqual([
       SETTINGS_COPY.storeFailed,
-      SETTINGS_COPY.sessionLoadFailed,
+      SETTINGS_COPY.sessionReadFailed,
     ])
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('Identity database is unreadable')
@@ -226,7 +226,7 @@ describe('GcSettingsView', () => {
     await flushPromises()
     expect(useToastStore().items.map(toast => toast.message)).toEqual([
       SETTINGS_COPY.storeFailed,
-      SETTINGS_COPY.sessionLoadFailed,
+      SETTINGS_COPY.sessionReadFailed,
     ])
   })
 
@@ -237,11 +237,11 @@ describe('GcSettingsView', () => {
     const toasts = useToastStore()
     expect(toasts.items.map(toast => toast.key)).toEqual([
       SETTINGS_TOAST_KEYS.identityRead,
-      SETTINGS_TOAST_KEYS.session,
+      SETTINGS_TOAST_KEYS.sessionRead,
     ])
     await settings.loadIdentities()
     expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.identityRead)).toBe(false)
-    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(false)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
   })
 
   it('persists a toggle immediately and updates the live effect without a save button', async () => {
@@ -292,12 +292,12 @@ describe('GcSettingsView', () => {
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
     expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(SETTINGS_COPY.saveFailed)
-    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
+    settings.reportSessionError()
     const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
     if (firstSessionToast === undefined) throw new Error('Missing session toast')
     toasts.dismiss(firstSessionToast.id)
-    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
-    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionSaveFailed)
+    settings.reportSessionError()
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
   })
 
   it('keeps every blocked section inspectable without exposing tracker IDs or implementation copy', async () => {
@@ -411,10 +411,10 @@ describe('GcSettingsView', () => {
 
   it('preserves session recovery retry and closes to the previous shell view', async () => {
     const { wrapper, settings, shell } = await panel()
-    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
+    settings.reportSessionError()
     await flushPromises()
     const sessionToast = useToastStore().items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
-    expect(sessionToast?.message).toBe(SETTINGS_COPY.sessionSaveFailed)
+    expect(sessionToast?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
     if (sessionToast === undefined) throw new Error('Missing session recovery toast')
     await useToastStore().act(sessionToast.id)

@@ -73,9 +73,9 @@ export const SETTINGS_COPY = {
   densityLabel: 'Interface density',
   densityHint: 'Adjusts the shell, tab strip, navigation rail and settings row spacing.',
   keyboardHint: 'Every shortcut GitVane currently binds. Custom shortcuts are coming soon.',
-  sessionSaveFailed: 'Could not save the workspace session.',
-  sessionLoadFailed: 'Could not read the saved workspace session.',
-  sessionTabUnavailable: 'Could not restore a saved tab because its repository is unavailable.',
+  sessionPersistenceFailed: 'Could not restore/save the workspace session',
+  sessionReadFailed: 'Could not read the saved session for Settings',
+  retrySessionRead: 'Retry reading saved session',
   unavailableTitle: 'Not available yet',
   comingSoonTitle: 'Coming soon',
   unavailableReason: 'This feature is coming soon.',
@@ -96,6 +96,7 @@ export const SETTINGS_TOAST_KEYS = {
   save: 'settings-save',
   identityRead: 'settings-identity-read',
   session: 'settings-session',
+  sessionRead: 'settings-session-read',
 } as const
 
 export const DENSITY_OPTIONS = [

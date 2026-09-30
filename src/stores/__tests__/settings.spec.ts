@@ -6,7 +6,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
 
 const commands = vi.hoisted(() => ({
-  getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(),
+  getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -88,20 +88,57 @@ describe('settings store', () => {
     expect(settings.savedWorkspaceTabCount).toBe(1)
   })
 
-  it('clears a session recovery failure after a successful session save', async () => {
+  it('clears both session failures after a successful session save', async () => {
     commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
     const settings = useSettingsStore()
     const toasts = useToastStore()
     await settings.loadIdentities()
 
-    expect(settings.sessionError).toBe(SETTINGS_COPY.sessionLoadFailed)
-    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(true)
+    settings.reportSessionError()
+    expect(settings.sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(settings.sessionReadError).toBe(SETTINGS_COPY.sessionReadFailed)
+    expect(toasts.items.map(toast => toast.key)).toEqual([SETTINGS_TOAST_KEYS.sessionRead, SETTINGS_TOAST_KEYS.session])
 
     settings.setSavedWorkspaceTabCount(1)
 
     expect(settings.savedWorkspaceTabCount).toBe(1)
     expect(settings.sessionError).toBeNull()
+    expect(settings.sessionReadError).toBeNull()
     expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(false)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
+  })
+
+  it('keeps a persistence failure when a Settings session read succeeds', async () => {
+    const settings = useSettingsStore()
+    settings.reportSessionError()
+
+    await settings.loadIdentities()
+
+    expect(settings.savedWorkspaceTabCount).toBe(0)
+    expect(settings.sessionError).toBe(SETTINGS_COPY.sessionPersistenceFailed)
+    expect(settings.sessionReadError).toBeNull()
+    expect(useToastStore().items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.action?.label).toBe(SETTINGS_COPY.retrySession)
+  })
+
+  it('retries a failed Settings session read without saving the empty workspace', async () => {
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+    const settings = useSettingsStore()
+    const toasts = useToastStore()
+    await settings.loadIdentities()
+
+    const readToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)
+    expect(settings.restoreSessionOnLaunch).toBe(false)
+    expect(settings.savedWorkspaceTabCount).toBeNull()
+    expect(settings.sessionReadError).toBe(SETTINGS_COPY.sessionReadFailed)
+    expect(readToast?.action?.label).toBe(SETTINGS_COPY.retrySessionRead)
+    if (readToast === undefined) throw new Error('Missing saved-session read toast')
+    await toasts.act(readToast.id)
+
+    expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(2)
+    expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
+    expect(settings.savedWorkspaceTabCount).toBe(0)
+    expect(settings.sessionReadError).toBeNull()
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
   })
 
   it('clears the saved tab count when a session refresh fails', async () => {
@@ -113,7 +150,8 @@ describe('settings store', () => {
     await settings.loadIdentities()
 
     expect(settings.savedWorkspaceTabCount).toBeNull()
-    expect(settings.sessionError).toBe(SETTINGS_COPY.sessionLoadFailed)
+    expect(settings.sessionReadError).toBe(SETTINGS_COPY.sessionReadFailed)
+    expect(settings.sessionError).toBeNull()
   })
 
   it.each(['error result', 'rejected promise'])('ignores a stale failed session read after a saved tab update (%s)', async failure => {
@@ -137,7 +175,8 @@ describe('settings store', () => {
 
     expect(settings.savedWorkspaceTabCount).toBe(1)
     expect(settings.sessionError).toBeNull()
-    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(false)
+    expect(settings.sessionReadError).toBeNull()
+    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
   })
 
   it('recreates dismissed save and session failure toasts for repeated failures', async () => {
@@ -152,12 +191,12 @@ describe('settings store', () => {
     toasts.dismiss(firstSaveToast.id)
     expect(await settings.setDensity('comfortable')).toBe(false)
     expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(SETTINGS_COPY.saveFailed)
-    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
+    settings.reportSessionError()
     const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
     if (firstSessionToast === undefined) throw new Error('Missing session failure toast')
     toasts.dismiss(firstSessionToast.id)
-    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
-    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionSaveFailed)
+    settings.reportSessionError()
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionPersistenceFailed)
   })
 
   it('surfaces a rejected save promise and restores the previous value', async () => {

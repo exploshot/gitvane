@@ -7,7 +7,6 @@ import {
   localPullRequestIdFromSurface,
   localPullRequestSessionSurface,
 } from '@/constants/localPullRequests'
-import { SETTINGS_COPY } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -55,15 +54,14 @@ async function writeSession(): Promise<boolean> {
   try {
     const result = await commands.saveWorkspaceSession(snapshot)
     if (result.status === 'error') {
-      settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
+      settings.reportSessionError()
       return false
     }
   } catch {
-    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
+    settings.reportSessionError()
     return false
   }
   settings.setSavedWorkspaceTabCount(snapshot.tabs.length)
-  settings.clearSessionError()
   return true
 }
 
@@ -89,12 +87,12 @@ async function readSession(): Promise<WorkspaceSession | null | undefined> {
   try {
     const result = await commands.getWorkspaceSession()
     if (result.status === 'error') {
-      settings.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
+      settings.reportSessionError()
       return undefined
     }
     return result.data
   } catch {
-    settings.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
+    settings.reportSessionError()
     return undefined
   }
 }
@@ -110,16 +108,14 @@ async function readSessionWithRetry(): Promise<WorkspaceSession | null | undefin
   return outcome
 }
 
-async function activateRestoredTab(tabId: TabId, repositoryPath: string): Promise<void> {
+async function activateRestoredTab(tabId: TabId, repositoryPath: string): Promise<boolean> {
   const workspace = useWorkspaceStore()
   const repository = useRepositoryStore()
   workspace.activateTab(tabId)
   await repository.loadRepository(repositoryPath, tabId)
   const available = repository.loadState !== 'error'
   workspace.setTabAvailability(tabId, available)
-  if (available) return
-  const settings = useSettingsStore()
-  settings.reportSessionError(SETTINGS_COPY.sessionTabUnavailable)
+  return available
 }
 
 export async function restoreSession(): Promise<boolean> {
@@ -131,9 +127,9 @@ export async function restoreSession(): Promise<boolean> {
   }
   const session = await readSessionWithRetry()
   if (session === undefined) return false
-  settings.clearSessionError()
   if (session === null || session.tabs.length === 0) {
     restoreSettled = true
+    settings.clearSessionError()
     return false
   }
   if (session.tabs.some((tab) => {
@@ -144,7 +140,7 @@ export async function restoreSession(): Promise<boolean> {
     }
     return hasRepository === (tab.review != null)
   })) {
-    settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} Invalid workspace tab context.`)
+    settings.reportSessionError()
     return false
   }
   const workspace = useWorkspaceStore()
@@ -157,22 +153,28 @@ export async function restoreSession(): Promise<boolean> {
       id = workspace.openLocalReviewTab({ repoPath: tab.repositoryPath, localPullRequestId: localReviewId }, tab.title)
     } else if (tab.review != null) id = workspace.openReviewTab(tab.review, tab.title)
     else if (tab.repositoryPath != null) id = workspace.openRepositoryTab(tab.repositoryPath)
-    else return false
+    else {
+      settings.reportSessionError()
+      return false
+    }
     restored.set(tab.id, id)
     shell.repositorySurface = knownSurface(tab.surface)
   }
   const firstTab = session.tabs[0]
   const stored = session.activeTabId === null ? undefined : restored.get(session.activeTabId)
   const target = stored ?? (firstTab === undefined ? undefined : restored.get(firstTab.id))
+  let restoredAvailable = true
   if (target !== undefined) {
     const tab = workspace.tabFor(target)
-    if (tab?.kind === 'repository') await activateRestoredTab(target, tab.repoPath)
+    if (tab?.kind === 'repository') restoredAvailable = await activateRestoredTab(target, tab.repoPath)
     else if (tab?.kind === 'review') {
       workspace.activateTab(target)
       shell.navigate({ view: 'review', surface: shell.repositorySurface })
-    }
+    } else restoredAvailable = false
   }
   restoreSettled = true
+  if (restoredAvailable) settings.clearSessionError()
+  else settings.reportSessionError()
   return true
 }
 

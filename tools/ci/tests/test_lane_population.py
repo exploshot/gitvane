@@ -16,8 +16,8 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1899))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1898)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1854))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1853)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 15))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 15)
@@ -55,3 +55,21 @@ class LanePopulationTests(unittest.TestCase):
         with mock.patch.object(module, 'cargo', return_value=listing):
             with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'gitvane-cli': digest}):
                 module.assert_discovered('gitvane-cli', 'gitvane_cli_integration', 1)
+
+    def test_removed_graph_test_changes_the_git_engine_inventory_digest(self):
+        graph_name = 'graph_pages::filtered_graph_without_matching_direct_parents_draws_no_edges'
+        restored = [f'commit_row_actions::{name}' for name in module.RESTORED_COMMIT_ROW_TESTS]
+        names = [*restored, graph_name]
+        digest = hashlib.sha256(graph_name.rsplit('::', 1)[-1].encode()).hexdigest()
+        listing = '\n'.join(f'{name}: test' for name in names)
+        listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
+        with mock.patch.object(module, 'cargo', return_value=listing):
+            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
+                module.assert_discovered('git-engine', 'git_engine_integration', len(names))
+        names[-1] = 'graph_pages::first_page_parent_does_not_scan_a_resolved_unrelated_branch'
+        listing = '\n'.join(f'{name}: test' for name in names)
+        listing += f'\n\n{len(names)} tests, 0 benchmarks\n'
+        with mock.patch.object(module, 'cargo', return_value=listing):
+            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'git-engine': digest}):
+                with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
+                    module.assert_discovered('git-engine', 'git_engine_integration', len(names))

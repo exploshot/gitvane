@@ -5,6 +5,8 @@ use std::collections::{
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{BufRead, BufReader, Read, Seek, Write};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -43,6 +45,8 @@ const MAX_GIT_LOG_ERROR_BYTES: u64 = 64 * 1024;
 const MAX_PAGE_NODES: u32 = 5_000;
 const PAGE_LOOKAHEAD_NODES: usize = 1;
 const MAX_SEED_TIPS: usize = 10_000;
+const MAX_GRAPH_PARENT_RECORDS: usize = 10_000;
+const MAX_GRAPH_PARENT_WALK_TIME: Duration = Duration::from_secs(5);
 const MAX_REVISION_BYTES: usize = 4096;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const MAX_AGE: Duration = Duration::from_secs(600);
@@ -279,6 +283,7 @@ pub struct GraphPageLimits {
     pub max_response_bytes: usize,
     pub max_page_nodes: u32,
     pub max_age: Duration,
+    pub max_parent_walk_time: Option<Duration>,
 }
 
 impl Default for GraphPageLimits {
@@ -291,11 +296,37 @@ impl Default for GraphPageLimits {
             max_response_bytes: MAX_RESPONSE_BYTES,
             max_page_nodes: MAX_PAGE_NODES,
             max_age: MAX_AGE,
+            max_parent_walk_time: Some(MAX_GRAPH_PARENT_WALK_TIME),
         }
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct GraphParentWalkOptions {
+    pub environment: crate::GitEnvironmentPolicy,
+    pub time_budget: Option<Duration>,
+}
+
+impl GraphParentWalkOptions {
+    fn deadline(self) -> Result<Option<Instant>, Error> {
+        self.time_budget
+            .map(|budget| {
+                Instant::now()
+                    .checked_add(budget)
+                    .ok_or_else(|| invalid("graph parent time budget exceeds clock range"))
+            })
+            .transpose()
+    }
+}
+
 impl GraphPageLimits {
+    pub fn parent_walk_options(
+        &self,
+        environment: crate::GitEnvironmentPolicy,
+    ) -> GraphParentWalkOptions {
+        GraphParentWalkOptions { environment, time_budget: self.max_parent_walk_time }
+    }
+
     fn validate(&self) -> Result<(), Error> {
         if self.max_nodes == 0
             || self.max_nodes > MAX_NODES
@@ -883,6 +914,7 @@ pub fn render_stock_log(
 pub struct RenderedGraphPage {
     pub text: String,
     pub resolved_parents: Vec<Vec<String>>,
+    pub selection_steps: usize,
 }
 
 pub fn render_graph_page(
@@ -892,18 +924,10 @@ pub fn render_graph_page(
     oneline: bool,
     hidden_refs: &[String],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
+    walk: GraphParentWalkOptions,
 ) -> Result<String, Error> {
-    render_graph_page_with_details(
-        repo_path,
-        cursor,
-        page,
-        oneline,
-        hidden_refs,
-        filter,
-        environment,
-    )
-    .map(|rendered| rendered.text)
+    render_graph_page_with_details(repo_path, cursor, page, oneline, hidden_refs, filter, walk)
+        .map(|rendered| rendered.text)
 }
 
 pub fn render_graph_page_with_details(
@@ -913,8 +937,9 @@ pub fn render_graph_page_with_details(
     oneline: bool,
     hidden_refs: &[String],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
+    walk: GraphParentWalkOptions,
 ) -> Result<RenderedGraphPage, Error> {
+    let mut selection_steps = 0;
     let repo = open_repository(repo_path)?;
     let mut graph = if let Some(cursor) = cursor {
         if cursor.snapshot_id != page.snapshot_id {
@@ -934,10 +959,16 @@ pub fn render_graph_page_with_details(
         None
     };
     let parent_rows = page.nodes.iter().map(|node| node.parents.clone()).collect::<Vec<_>>();
-    let visible_parents =
-        visible_graph_parents_batch(&repo, &parent_rows, hidden_refs, filter, environment)?;
+    let visible_parents = visible_graph_parents_batch(
+        &repo,
+        &parent_rows,
+        hidden_refs,
+        filter,
+        walk,
+        &mut selection_steps,
+    )?;
     let commits = page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
-    let bodies = render_batched_log_bodies(&repo, &commits, oneline, environment)?;
+    let bodies = render_batched_log_bodies(&repo, &commits, oneline, walk.environment)?;
     for (index, ((node, parents), body)) in
         page.nodes.iter().zip(&visible_parents).zip(&bodies).enumerate()
     {
@@ -982,7 +1013,7 @@ pub fn render_graph_page_with_details(
         lookahead.update(&next.sha, &next.parents)?;
         push_graph_line(&mut text, &lookahead.separator_line()?, "")?;
     }
-    Ok(RenderedGraphPage { text, resolved_parents: visible_parents })
+    Ok(RenderedGraphPage { text, resolved_parents: visible_parents, selection_steps })
 }
 
 fn visible_graph_parents_batch(
@@ -990,7 +1021,8 @@ fn visible_graph_parents_batch(
     parent_rows: &[Vec<String>],
     hidden_refs: &[String],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
+    walk: GraphParentWalkOptions,
+    selection_steps: &mut usize,
 ) -> Result<Vec<Vec<String>>, Error> {
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
         return Ok(parent_rows
@@ -1013,26 +1045,45 @@ fn visible_graph_parents_batch(
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
     let walk_order = if hidden_refs.is_empty() { NO_WALK_OPTION } else { TOPO_ORDER_OPTION };
-    let options =
-        [walk_order.to_owned(), OID_RECORD_FORMAT.to_owned(), NO_COMMIT_HEADER_OPTION.to_owned()];
-    let command = git_rev_list_command(repo, &options, &parents, hidden_refs, filter, environment)?;
+    let options = [
+        walk_order.to_owned(),
+        OID_RECORD_FORMAT.to_owned(),
+        NO_COMMIT_HEADER_OPTION.to_owned(),
+        format!("--max-count={}", MAX_GRAPH_PARENT_RECORDS + 1),
+    ];
+    let deadline = walk.deadline()?;
+    let command =
+        git_rev_list_command(repo, &options, &parents, hidden_refs, filter, walk.environment)?;
     let mut stream = GitLogStream::spawn(command)?;
-    let selected = (|| -> Result<HashSet<String>, Error> {
+    let selected = (|| -> Result<(HashSet<String>, bool), Error> {
         let mut selected = HashSet::new();
         let mut line = Vec::new();
-        while stream.read_line(&mut line)? {
+        let mut records = 0;
+        while stream.read_line_before(&mut line, deadline)? {
+            records += 1;
+            *selection_steps += 1;
+            if records > MAX_GRAPH_PARENT_RECORDS {
+                return Err(invalid("filtered graph parents exceed the page work budget"));
+            }
             let sha = std::str::from_utf8(&line).map_err(git_log_failure)?.trim_end();
             crate::validation::validated_oid(sha)?;
             if !parent_set.contains(sha) {
                 continue;
             }
             selected.insert(sha.to_owned());
+            if selected.len() == parent_set.len() {
+                return Ok((selected, true));
+            }
         }
-        Ok(selected)
+        Ok((selected, false))
     })();
     let selected = match selected {
-        Ok(selected) => {
-            stream.finish()?;
+        Ok((selected, early)) => {
+            if early {
+                stream.stop()?;
+            } else {
+                stream.finish()?;
+            }
             selected
         }
         Err(error) => {
@@ -1276,6 +1327,66 @@ impl GitLogStream {
         Ok(read > 0)
     }
 
+    fn read_line_before(
+        &mut self,
+        buffer: &mut Vec<u8>,
+        deadline: Option<Instant>,
+    ) -> Result<bool, Error> {
+        let Some(deadline) = deadline else {
+            return self.read_line(buffer);
+        };
+        #[cfg(unix)]
+        {
+            buffer.clear();
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(invalid("filtered graph parent exceeds the page time budget"));
+                }
+                if self.reader.buffer().is_empty() {
+                    let timeout = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+                    let mut descriptor = libc::pollfd {
+                        fd: self.reader.get_ref().as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    let ready = unsafe { libc::poll(&mut descriptor, 1, timeout) };
+                    if ready == 0 {
+                        return Err(invalid("filtered graph parent exceeds the page time budget"));
+                    }
+                    if ready < 0 {
+                        let error = std::io::Error::last_os_error();
+                        if error.kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        return Err(git_log_failure(error));
+                    }
+                }
+                let chunk = self.reader.fill_buf().map_err(git_log_failure)?;
+                if chunk.is_empty() {
+                    return Ok(!buffer.is_empty());
+                }
+                let length = chunk
+                    .iter()
+                    .position(|byte| *byte == LINE_TERMINATOR)
+                    .map_or(chunk.len(), |index| index + 1);
+                buffer.extend_from_slice(&chunk[..length]);
+                self.reader.consume(length);
+                if buffer.len() > MAX_RENDERED_LOG_BYTES {
+                    return Err(invalid("rendered log exceeds the remote response budget"));
+                }
+                if buffer.last() == Some(&LINE_TERMINATOR) {
+                    return Ok(true);
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = deadline;
+            self.read_line(buffer)
+        }
+    }
+
     fn stop(&mut self) -> Result<(), Error> {
         stop_git_log(&mut self.child)
     }
@@ -1481,7 +1592,7 @@ where
         starts,
         walk.hidden,
         walk.filter,
-        environment,
+        walk.environment,
     )?;
     let mut records = Vec::new();
     scan_walk_records(command, checkpoint, |oid, time, parents| {
@@ -1985,7 +2096,7 @@ where
         &state.queue,
         walk.hidden,
         &since_filter(walk.filter),
-        environment,
+        walk.environment,
     )?;
     scan_walk_records(command, checkpoint, |oid, time, parents| scan.visit(oid, time, parents))?;
     scan.resume(walk.repo, checkpoint)
@@ -2034,7 +2145,7 @@ where
         tips,
         &phase_negatives(walk.hidden, lower),
         &since_filter(walk.filter),
-        environment,
+        walk.environment,
     )?;
     let mut records = Vec::new();
     let mut reached = boundary.is_none();
@@ -2143,8 +2254,12 @@ fn next_topo_stack(
         }
     }
     let probe = candidates.iter().chain(&roots).copied().collect::<Vec<_>>();
-    let redundant =
-        redundant_commits(walk.repo, &probe, &phase_negatives(walk.hidden, lower), environment)?;
+    let redundant = redundant_commits(
+        walk.repo,
+        &probe,
+        &phase_negatives(walk.hidden, lower),
+        walk.environment,
+    )?;
     let lower_commits = lower
         .iter()
         .map(|oid| crate::validation::validated_oid(oid))
@@ -2993,12 +3108,14 @@ impl GraphPageStore {
             } else {
                 None
             };
+            let mut selection_steps = 0;
             let mut visible_parents = visible_graph_parents_batch(
                 walk.repo,
                 &parent_rows,
                 walk.hidden,
                 walk.filter,
-                walk.environment,
+                self.limits.parent_walk_options(walk.environment),
+                &mut selection_steps,
             )?;
             let next_graph_commit = match next_oid {
                 Some(next_oid) => Some(TextGraphCommit {

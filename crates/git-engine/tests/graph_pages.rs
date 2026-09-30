@@ -156,7 +156,10 @@ fn next_graph_random(state: &mut u64) -> u64 {
 }
 
 fn test_limits() -> git_engine::GraphPageLimits {
-    git_engine::GraphPageLimits::default()
+    git_engine::GraphPageLimits {
+        max_parent_walk_time: None,
+        ..git_engine::GraphPageLimits::default()
+    }
 }
 
 #[test]
@@ -2060,7 +2063,8 @@ fn page_log(
                     oneline,
                     &case.hidden,
                     &case.filter,
-                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    test_limits()
+                        .parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
                 )
                 .unwrap()
             } else {
@@ -2417,7 +2421,7 @@ fn assert_streamed_graph_text_matches_stock_git(
             true,
             &case.hidden,
             filter,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
         )
         .unwrap();
         let max_count = format!("--max-count={}", shas.len());
@@ -3923,7 +3927,7 @@ fn assert_filtered_graph_matches_stock_git(fixture: &Fixture, case: &LogCase) {
         false,
         &case.hidden,
         &case.filter,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
     )
     .unwrap();
     let expected_parents = rows
@@ -3961,7 +3965,7 @@ fn filtered_graph_without_matching_direct_parents_draws_no_edges() {
         false,
         &case.hidden,
         &case.filter,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
     )
     .unwrap();
     assert_eq!(rendered.resolved_parents.len(), EXPECTED_ROWS);
@@ -3970,6 +3974,74 @@ fn filtered_graph_without_matching_direct_parents_draws_no_edges() {
         rendered.text,
         git_log_output(&fixture, &["--no-decorate", "--graph", "--topo-order"], &case)
     );
+}
+
+#[test]
+fn filtered_paged_walk_preserves_the_git_environment_policy() {
+    const EXPECTED_ROWS: usize = 4;
+    const SINCE: &str = "1970-01-01 00:00:01 +0000";
+    let fixture = Fixture::new();
+    let root = fixture.commit(DAY, &[], "root");
+    let first = fixture.commit(DAY + HOUR, &[root], "first");
+    let second = fixture.commit(DAY + 2 * HOUR, &[first], "second");
+    let tip = fixture.commit(DAY + 3 * HOUR, &[second], "tip");
+    let hidden = fixture.commit(DAY, &[], "unrelated");
+    fixture.tip("refs/heads/main", tip);
+    fixture.tip("refs/heads/hidden", hidden);
+    let mut case = LogCase::new(tip, &[hidden], None, EXPECTED_ROWS);
+    case.filter.since = Some(SINCE.to_owned());
+    assert_paged_log_matches_unpaged(&fixture, &case);
+}
+
+#[test]
+fn hidden_ref_parent_selection_stops_at_a_one_row_page_boundary() {
+    const PARENT_WALK_SECONDS: u64 = 5;
+    const MAX_PARENT_SELECTION_STEPS: usize = 2;
+    let fixture = Fixture::new();
+    let visible = fixture.chain(BATCHED_GRAPH_CHAIN_LENGTH);
+    assert_eq!(visible.len(), BATCHED_GRAPH_CHAIN_LENGTH);
+    let mut hidden = None;
+    for time in 0..BATCHED_GRAPH_CHAIN_LENGTH {
+        let parents = hidden.iter().copied().collect::<Vec<_>>();
+        hidden = Some(fixture.commit(time as i64, &parents, "hidden"));
+    }
+    let hidden_tip = hidden.unwrap();
+    fixture.tip("refs/heads/hidden", hidden_tip);
+    let tip = *visible.last().unwrap();
+    let case = LogCase::new(tip, &[hidden_tip], None, BATCHED_GRAPH_CHAIN_LENGTH);
+    let limits = GraphPageLimits::default();
+    assert_eq!(limits.max_parent_walk_time, Some(Duration::from_secs(PARENT_WALK_SECONDS)));
+    let store = GraphPageStore::new_portable(limits.clone()).unwrap();
+    let page = case_page(&store, &fixture, &case, true, None, 1).unwrap();
+    assert_eq!(page.nodes.len(), 1);
+    assert_eq!(page.nodes[0].sha, tip.to_string());
+    let rendered = git_engine::render_graph_page_with_details(
+        fixture.path(),
+        None,
+        &page,
+        false,
+        &case.hidden,
+        &case.filter,
+        limits.parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .unwrap();
+    assert_eq!(rendered.resolved_parents.len(), 1);
+    assert_eq!(rendered.resolved_parents[0], page.nodes[0].parents);
+    assert!(rendered.selection_steps >= 1);
+    assert!(rendered.selection_steps <= MAX_PARENT_SELECTION_STEPS);
+    let no_time = GraphPageLimits { max_parent_walk_time: Some(Duration::ZERO), ..test_limits() };
+    let timed_store = GraphPageStore::new_portable(no_time.clone()).unwrap();
+    assert!(case_page(&timed_store, &fixture, &case, true, None, 1).is_err());
+    assert!(git_engine::render_graph_page_with_details(
+        fixture.path(),
+        None,
+        &page,
+        false,
+        &case.hidden,
+        &case.filter,
+        no_time.parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .is_err());
 }
 
 #[test]
@@ -4176,7 +4248,7 @@ fn counted_filtered_graph_page_worker() {
         false,
         &hidden_refs,
         &filter,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
     )
     .unwrap();
     assert!(!text.is_empty());
@@ -4188,7 +4260,7 @@ fn counted_filtered_graph_page_worker() {
             false,
             &[],
             &LogFilter::default(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
         )
         .unwrap();
         assert_eq!(text, unfiltered);

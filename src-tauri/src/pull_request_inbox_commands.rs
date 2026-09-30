@@ -663,6 +663,7 @@ pub async fn list_pull_request_inbox_with(
         items,
         authored_count: listing.authored_count,
         review_requested_count: listing.review_requested_count,
+        all_count: listing.all_count,
         truncated: listing.truncated,
         accounts,
     })

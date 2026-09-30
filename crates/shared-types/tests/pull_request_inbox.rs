@@ -118,6 +118,7 @@ fn an_inbox_page_round_trips_through_json() {
         items: (1..=EXPECTED_ROW_COUNT as i32).map(sample_row).collect(),
         authored_count: 4,
         review_requested_count: EXPECTED_ROW_COUNT as u32,
+        all_count: 5,
         truncated: false,
         accounts: vec![
             status(PrInboxBucket::Authored, PrInboxAccountState::Complete),
@@ -133,6 +134,7 @@ fn an_inbox_page_round_trips_through_json() {
     let serialized = serde_json::to_string(&page).expect("serialize page");
     assert!(serialized.contains("\"isDraft\":true"));
     assert!(serialized.contains("\"repositoryFullPath\":\"octocat/hello-world\""));
+    assert!(serialized.contains("\"allCount\":5"));
     assert!(serialized.contains("\"reviewRequestedCount\":3"));
     let deserialized: PrInboxPage = serde_json::from_str(&serialized).expect("deserialize page");
     assert_eq!(deserialized, page);

@@ -100,6 +100,7 @@ pub struct PrInboxPage {
     pub items: Vec<PrInboxRow>,
     pub authored_count: u32,
     pub review_requested_count: u32,
+    pub all_count: u32,
     pub truncated: bool,
     pub accounts: Vec<PrInboxAccountStatus>,
 }

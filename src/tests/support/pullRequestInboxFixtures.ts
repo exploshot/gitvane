@@ -23,6 +23,7 @@ export function inboxPage(bucket: PrInboxBucket, items: PrInboxRow[], accounts: 
     bucket, items, accounts, truncated: false,
     authoredCount: bucket === 'authored' ? items.length : 0,
     reviewRequestedCount: bucket === 'reviewRequested' ? items.length : 0,
+    allCount: items.length,
   }
 }
 

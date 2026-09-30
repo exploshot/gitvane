@@ -19,6 +19,7 @@ import {
   PR_INBOX_COUNT_ONLY_LIMIT,
   PR_INBOX_COUNT_ERROR_TOAST_KEY,
   PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY,
+  PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY,
   PR_INBOX_BUCKETS,
   PR_INBOX_DEFAULT_BUCKET,
   PR_INBOX_FIRST_SORT_ORDER,
@@ -199,8 +200,9 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const filtered = this.counts
       if (allCounts === null || filtered.authored === null || filtered.reviewRequested === null) return null
       if (this.bucket === null) {
-        if (this.unfilteredAllCount === null || this.pages.authored?.truncated || this.pages.reviewRequested?.truncated) return null
-        return Math.max(0, this.unfilteredAllCount - this.rows.length)
+        const filteredAllCount = this.pages.authored?.allCount ?? this.pages.reviewRequested?.allCount
+        if (this.unfilteredAllCount === null || filteredAllCount === undefined) return null
+        return Math.max(0, this.unfilteredAllCount - filteredAllCount)
       }
       const filteredCount = filtered[this.bucket]
       const totalCount = allCounts[this.bucket]
@@ -256,9 +258,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             if (generation !== this.generation) return
             const unfilteredPage = unfilteredPages[0]!
             this.unfilteredCounts = { authored: unfilteredPage.authoredCount, reviewRequested: unfilteredPage.reviewRequestedCount }
-            if (unfilteredPages.every(candidate => !candidate.truncated)) {
-              this.unfilteredAllCount = new Set(unfilteredPages.flatMap(candidate => candidate.items.map(inboxRowIdentity))).size
-            }
+            this.unfilteredAllCount = unfilteredPage.allCount
           } catch {
             if (generation === this.generation) {
               useToastStore().show({
@@ -404,6 +404,11 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           await setPrInboxLastUsedFilter(lastUsed)
         } catch {
           this.error = PR_INBOX_COPY.operationFailed
+          useToastStore().show({
+            key: PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY,
+            kind: 'error',
+            message: PR_INBOX_COPY.lastUsedFilterFailed,
+          })
         }
       })
       lastUsedWrites.set(toRaw(this), write)

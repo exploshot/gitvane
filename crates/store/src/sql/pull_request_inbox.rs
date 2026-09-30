@@ -143,6 +143,7 @@ pub struct PullRequestInboxListing {
     pub rows: Vec<PullRequestInboxRow>,
     pub authored_count: u32,
     pub review_requested_count: u32,
+    pub all_count: u32,
     pub truncated: bool,
     pub states: Vec<PullRequestInboxState>,
 }
@@ -289,6 +290,7 @@ pub fn list_pull_request_inbox(
             rows: Vec::new(),
             authored_count: 0,
             review_requested_count: 0,
+            all_count: 0,
             truncated: false,
             states: Vec::new(),
         });
@@ -717,6 +719,40 @@ fn count_bucket(
         .map_err(|_| Error::Validation { reason: COUNT_UNREPRESENTABLE.to_string() })
 }
 
+fn count_all_buckets(
+    conn: &mut SqliteConnection,
+    accounts: &[String],
+    filter: &PrInboxFilter,
+) -> Result<u32> {
+    let mut identities = BTreeSet::new();
+    for bucket in [PullRequestInboxBucket::Authored, PullRequestInboxBucket::ReviewRequested] {
+        let predicate = inbox_predicate(accounts, bucket, filter)?;
+        let bucket_identities: Vec<(String, String, String, String, i32)> =
+            pull_request_dsl::pull_request
+                .inner_join(repository_dsl::provider_repository)
+                .inner_join(
+                    account_dsl::provider_account
+                        .on(account_dsl::id.eq(repository_dsl::provider_account_id)),
+                )
+                .filter(predicate)
+                .select((
+                    account_dsl::provider_kind,
+                    account_dsl::host,
+                    repository_dsl::remote_repository_id,
+                    repository_dsl::full_path,
+                    pull_request_dsl::number,
+                ))
+                .distinct()
+                .load(conn)
+                .map_err(|error| {
+                    map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_TABLE, error)
+                })?;
+        identities.extend(bucket_identities);
+    }
+    u32::try_from(identities.len())
+        .map_err(|_| Error::Validation { reason: COUNT_UNREPRESENTABLE.to_string() })
+}
+
 fn list_inbox(
     conn: &mut SqliteConnection,
     accounts: &[String],
@@ -805,6 +841,7 @@ fn list_inbox(
     let authored_count = count_bucket(conn, accounts, PullRequestInboxBucket::Authored, filter)?;
     let review_requested_count =
         count_bucket(conn, accounts, PullRequestInboxBucket::ReviewRequested, filter)?;
+    let all_count = count_all_buckets(conn, accounts, filter)?;
 
     let states: Vec<DbPullRequestInboxState> = state_dsl::pull_request_inbox_state
         .filter(state_dsl::provider_account_id.eq_any(accounts.to_vec()))
@@ -820,6 +857,7 @@ fn list_inbox(
         rows,
         authored_count,
         review_requested_count,
+        all_count,
         truncated,
         states: states
             .into_iter()

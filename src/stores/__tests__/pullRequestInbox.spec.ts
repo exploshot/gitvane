@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PR_INBOX_COPY, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
+import { PR_INBOX_COPY, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
@@ -308,6 +308,19 @@ describe('pull request inbox store', () => {
     expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
   })
 
+  it('shows a mapped toast when remembering an applied filter fails', async () => {
+    mockCommands.setPrInboxLastUsedFilter.mockRejectedValue(new Error('Storage details'))
+    const store = usePullRequestInboxStore()
+    const filter = prInboxFilterFromFields({ title: 'widget', repository: '' }, true)
+
+    await store.applyFilter(filter)
+
+    expect(store.filter).toEqual(filter)
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY)?.message)
+      .toBe(PR_INBOX_COPY.lastUsedFilterFailed)
+    expect(useToastStore().items.some(toast => toast.message.includes('Storage details'))).toBe(false)
+  })
+
   it('switches to the review bucket and remembers it as last used', async () => {
     const store = usePullRequestInboxStore()
     await store.initialize()
@@ -358,6 +371,7 @@ describe('pull request inbox store', () => {
         ...inboxPage(request.bucket, filtered ? [] : [shared]),
         authoredCount: filtered ? 0 : 1,
         reviewRequestedCount: filtered ? 0 : 1,
+        allCount: filtered ? 0 : 1,
       })
     })
     const store = usePullRequestInboxStore()
@@ -366,6 +380,26 @@ describe('pull request inbox store', () => {
 
     expect(store.rows).toHaveLength(0)
     expect(store.hiddenCount).toBe(1)
+  })
+
+  it('reports hidden rows from backend counts when all-bucket pages are truncated', async () => {
+    const filter = prInboxFilterFromFields({ title: 'widget', repository: '' }, true)
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested'; filter: { query: unknown } }) => {
+      const filtered = request.filter.query !== null
+      return ok({
+        ...inboxPage(request.bucket, []),
+        authoredCount: filtered ? 2 : 1_203,
+        reviewRequestedCount: filtered ? 0 : 600,
+        allCount: filtered ? 2 : 1_203,
+        truncated: !filtered,
+      })
+    })
+    const store = usePullRequestInboxStore()
+
+    await store.selectDashboardBucket(null)
+    await store.applyFilter(filter)
+
+    expect(store.hiddenCount).toBe(1_201)
   })
 
   it('keeps matching repository ids, paths and numbers from separate providers and hosts', async () => {

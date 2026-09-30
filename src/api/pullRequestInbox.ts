@@ -145,6 +145,7 @@ function isAccountStatuses(value: unknown): value is PrInboxAccountStatus[] {
 export function isPrInboxPage(value: unknown): value is PrInboxPage {
   return fields(value) && isBucket(value.bucket) && Array.isArray(value.items) && value.items.every(isRow)
     && count(value.authoredCount) && count(value.reviewRequestedCount) && typeof value.truncated === 'boolean'
+    && count(value.allCount)
     && isAccountStatuses(value.accounts)
 }
 

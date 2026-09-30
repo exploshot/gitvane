@@ -19,6 +19,7 @@ import {
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { savedPrViewErrorMessage } from '@/utils/savedPrViewError'
 import { useToastStore } from '@/stores/toasts'
 import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
 
@@ -72,7 +73,7 @@ const submittable = computed(() => name.value.trim().length > 0 && query.value !
 const previewLabel = computed<string>(() => {
   if (query.value === null) return SAVED_PR_VIEW_COPY.previewEmpty
   if (previewing.value) return SAVED_PR_VIEW_COPY.previewPending
-  if (previewError.value !== null) return SAVED_PR_VIEW_COPY.previewFailed
+  if (previewError.value !== null) return previewError.value
   const matched = preview.value
   if (matched === null) return SAVED_PR_VIEW_COPY.previewEmpty
   return matched.truncated
@@ -85,11 +86,12 @@ const debouncedPreview = useDebouncedFn((next: PrQuery, generation: number) => {
     if (generation !== previewGeneration) return
     preview.value = matched
     previewing.value = false
-  }).catch(() => {
+  }).catch((reason: unknown) => {
     if (generation !== previewGeneration) return
     preview.value = null
-    previewError.value = SAVED_PR_VIEW_COPY.previewFailed
-    useToastStore().show({ key: 'saved-pr-view-preview-error', kind: 'error', message: SAVED_PR_VIEW_COPY.previewFailed })
+    const message = savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.previewFailed)
+    previewError.value = message
+    useToastStore().show({ key: 'saved-pr-view-preview-error', kind: 'error', message })
     previewing.value = false
   })
 }, SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)

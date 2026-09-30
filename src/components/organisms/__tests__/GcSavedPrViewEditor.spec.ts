@@ -68,6 +68,19 @@ describe('GcSavedPrViewEditor', () => {
     expect(wrapper.get('[data-ui="editor.preview-error"]').text()).toBe(SAVED_PR_VIEW_COPY.previewFailed)
     expect(wrapper.get('[data-ui="editor.preview"]').text()).not.toBe(SAVED_PR_VIEW_COPY.previewEmpty)
   })
+
+  it('shows the authentication message when the preview session expires', async () => {
+    mockCommands.previewSavedPrViewMatches.mockResolvedValue({
+      status: 'error', error: { code: 'authentication', message: 'credential expired' },
+    })
+    const { wrapper } = mountEditor(null)
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="editor.preview-error"]').text()).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+    expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+  })
+
   it('previews the match count for the opened draft and again after the draft changes', async () => {
     const { wrapper } = mountEditor(null)
 

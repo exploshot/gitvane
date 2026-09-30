@@ -109,4 +109,5 @@ export const SAVED_PR_VIEW_COPY = {
   previewFailed: 'Could not count matches.',
   previewEmpty: 'Add a condition to count matches.',
   operationFailed: 'The PR view operation failed.',
+  authenticationFailed: 'Sign in again to use PR views.',
 } as const

@@ -24,6 +24,7 @@ import type {
   SavedPrViewMatchPreview,
   SavedPrViewRejectionDto,
 } from '@/types/generated/bindings'
+import { savedPrViewErrorMessage } from '@/utils/savedPrViewError'
 
 export type SavedPrViewLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -134,10 +135,10 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
             dashboard.setSavedView(accountId, selected.view.filter, selected.id)
           }
         }
-      } catch {
+      } catch (reason: unknown) {
         if (generation !== this.generation || loadGeneration !== this.loadGeneration) return false
         this.loadState = 'error'
-        this.loadError = SAVED_PR_VIEW_COPY.operationFailed
+        this.loadError = savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed)
         useToastStore().show({ key: SAVED_VIEW_LOAD_TOAST_KEY, kind: 'error', message: this.loadError })
         return false
       }
@@ -154,9 +155,9 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         let preview: SavedPrViewMatchPreview | null = null
         try {
           preview = await this.previewMatches(view.filter)
-        } catch {
+        } catch (reason: unknown) {
           if (generation === this.generation && loadGeneration === this.loadGeneration && countGeneration === this.countGeneration) {
-            this.countError = SAVED_PR_VIEW_COPY.previewFailed
+            this.countError = savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.previewFailed)
             useToastStore().show({ key: SAVED_VIEW_COUNT_TOAST_KEY, kind: 'error', message: this.countError })
           }
         }
@@ -192,9 +193,9 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
         let result: T
         try {
           result = await operation(accountId)
-        } catch {
+        } catch (reason: unknown) {
           if (generation === this.generation) {
-            useToastStore().show({ key: SAVED_VIEW_MUTATION_TOAST_KEY, kind: 'error', message: SAVED_PR_VIEW_COPY.operationFailed })
+            useToastStore().show({ key: SAVED_VIEW_MUTATION_TOAST_KEY, kind: 'error', message: savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed) })
           }
           return false
         }

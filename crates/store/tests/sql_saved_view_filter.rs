@@ -2029,9 +2029,58 @@ fn stacked_on_my_branches_matches_a_registered_local_stack_branch() {
     let population =
         store::list_pull_requests(&mut connection, &remote.id).expect("population").len();
     assert!(population >= 1);
-    let matched = matching(&mut connection, &PrQuery::StackedOnMyBranches("octocat".to_string()));
+    let matched = matching(
+        &mut connection,
+        &PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
+    );
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].id, child.id);
+}
+
+#[test]
+fn explicit_stack_login_does_not_match_another_users_local_branch() {
+    const LOCAL_BASE_BRANCH: &str = "local-base";
+    const OTHER_AUTHOR: &str = "another";
+    const EXPLICIT_LOGIN: &str = "alice";
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let local = repository();
+    let remote = provider_repository();
+    store::persist_repository_provider_link(&mut connection, &local, &remote, BASE_TIMESTAMP)
+        .expect("provider link");
+    let saved = stack(
+        "local-stack",
+        local.canonical_git_dir.as_str(),
+        vec![stack_node(LOCAL_BASE_BRANCH, "11")],
+        Vec::new(),
+    );
+    store::write_stack(&mut connection, &saved).expect("local stack");
+    let mut parent =
+        pull_request_for("f1", 1, Some(OTHER_AUTHOR), None, PullRequestState::Open, &remote.id);
+    parent.facts.head_ref_name = Some(LOCAL_BASE_BRANCH.to_string());
+    let mut child =
+        pull_request_for("f2", 2, Some(OTHER_AUTHOR), None, PullRequestState::Open, &remote.id);
+    child.facts.base_ref_name = Some(LOCAL_BASE_BRANCH.to_string());
+    write(&mut connection, &parent);
+    write(&mut connection, &child);
+
+    let population =
+        store::list_pull_requests(&mut connection, &remote.id).expect("population").len();
+    assert!(population >= 2);
+    let explicit =
+        matching(&mut connection, &PrQuery::StackedOnMyBranches(EXPLICIT_LOGIN.to_string()));
+    assert!(explicit.is_empty());
+    let other = matching(&mut connection, &PrQuery::StackedOnMyBranches(OTHER_AUTHOR.to_string()));
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0].id, child.id);
+    let mine = matching(
+        &mut connection,
+        &PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
+    );
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].id, child.id);
 }
 
 #[test]

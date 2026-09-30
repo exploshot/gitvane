@@ -290,6 +290,28 @@ describe('savedPrViews store', () => {
     expect(store.mutationPending).toBe(false)
   })
 
+  it('maps authentication failures from loading, counting, and saving', async () => {
+    const store = await loadedStore()
+    const authentication = {
+      status: 'error',
+      error: { code: 'authentication', message: 'credential expired' },
+    }
+
+    mockCommands.listSavedPrViews.mockResolvedValueOnce(authentication)
+    expect(await store.load()).toBe(false)
+    expect(store.loadError).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+    expect(useToastStore().items.at(-1)?.message).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+
+    mockCommands.previewSavedPrViewMatches.mockResolvedValueOnce(authentication)
+    await store.refreshMatchCounts()
+    expect(store.countError).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+    expect(useToastStore().items.at(-1)?.message).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+
+    mockCommands.upsertSavedPrView.mockResolvedValueOnce(authentication)
+    expect(await store.save({ id: null, name: 'New', filter: { state: 'open' }, sortOrder: store.nextSortOrder })).toBe(false)
+    expect(useToastStore().items.at(-1)?.message).toBe(SAVED_PR_VIEW_COPY.authenticationFailed)
+  })
+
   it('invalidates a save when a newer load supersedes its reload', async () => {
     const reload = deferred<unknown>()
     const store = await loadedStore()

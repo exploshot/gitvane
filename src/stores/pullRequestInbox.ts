@@ -31,6 +31,8 @@ import {
   PR_INBOX_SYNC_ERROR_TOAST_KEY,
   PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
 } from '@/constants/pullRequestInbox'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -323,6 +325,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         this.syncing = false
       }
       await this.load()
+      if (this.lastSyncSummary?.changed) {
+        const views = useSavedPrViewsStore()
+        const dashboard = usePullRequestDashboardStore()
+        const updates: Promise<void>[] = []
+        if (views.providerAccountId !== null) updates.push(views.refreshMatchCounts())
+        if (dashboard.activeView !== null || dashboard.repository !== null) updates.push(dashboard.reload())
+        await Promise.all(updates)
+      }
     },
     async selectBucket(bucket: PrInboxBucket | null): Promise<void> {
       if (bucket === this.bucket) return

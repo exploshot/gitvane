@@ -6,8 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PR_FACT_REFRESH_EVENT, usePullRequestFactRefresh } from '@/composables/usePullRequestFactRefresh'
 import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useToastStore } from '@/stores/toasts'
+import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
 import type { NormalizedPullRequest } from '@/types/generated/bindings'
 
@@ -45,9 +47,29 @@ beforeEach(() => {
 })
 
 describe('PR fact refresh completion', () => {
+  it('reloads a visible inbox row after GitLab change size is backfilled', async () => {
+    const inbox = usePullRequestInboxStore()
+    const row = inboxRow(1, { providerKind: 'gitLab', additions: null, deletions: null })
+    inbox.pages.authored = inboxPage('authored', [row])
+    const load = vi.spyOn(inbox, 'load').mockImplementation(async () => {
+      inbox.pages.authored = inboxPage('authored', [{ ...row, additions: 12, deletions: 3 }])
+    })
+    const host = mount(Host)
+    await flushPromises()
+    expect(inbox.rows[0]?.additions).toBeNull()
+
+    event.callback?.({ payload: { providerAccountId: accountId, outcome: 'succeeded' } })
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(inbox.rows[0]).toMatchObject({ additions: 12, deletions: 3 })
+    host.unmount()
+  })
+
   it('reloads a selected view from an untouched repository before the dashboard mounts', async () => {
     const dashboard = usePullRequestDashboardStore()
     const views = useSavedPrViewsStore()
+    vi.spyOn(usePullRequestInboxStore(), 'load').mockResolvedValue(undefined)
     views.providerAccountId = accountId
     views.views = [customView({ filter: { assignee: 'octocat' } })]
     dashboard.setSavedView(accountId, views.views[0]!.filter)

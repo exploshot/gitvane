@@ -4,6 +4,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 
 import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useToastStore } from '@/stores/toasts'
 
@@ -24,6 +25,7 @@ export function isPrFactRefreshEvent(value: unknown): value is PrFactRefreshEven
 
 export function usePullRequestFactRefresh(): Promise<void> {
   const dashboard = usePullRequestDashboardStore()
+  const inbox = usePullRequestInboxStore()
   const views = useSavedPrViewsStore()
   const toasts = useToastStore()
   let alive = true
@@ -38,6 +40,7 @@ export function usePullRequestFactRefresh(): Promise<void> {
       if (event.payload.outcome !== 'succeeded') {
         toasts.show({ key: PR_FACT_REFRESH_ERROR_TOAST_KEY, kind: 'error', message: PR_DASHBOARD_COPY.syncError })
       }
+      if (event.payload.outcome === 'succeeded') void inbox.load()
       if (views.providerAccountId === event.payload.providerAccountId) void views.refreshMatchCounts()
       if (dashboard.activeView?.accountId === event.payload.providerAccountId || dashboard.repository !== null) {
         void dashboard.reload()

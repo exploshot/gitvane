@@ -1,9 +1,10 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PR_INBOX_COPY, PR_INBOX_LIST_LIMIT, PR_INBOX_SERVER_STAMPED_AT } from '@/constants/pullRequestInbox'
+import { PR_INBOX_COPY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT } from '@/constants/pullRequestInbox'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import type { IpcError, PrInboxLastUsedFilter, PrInboxPage, Result, SavedPrInboxFilterDto } from '@/types/generated/bindings'
@@ -254,6 +255,26 @@ describe('pull request inbox store', () => {
     expect(store.page?.bucket).toBe('reviewRequested')
     expect(store.counts.reviewRequested).toBe(2)
     expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenCalledWith(expect.objectContaining({ bucket: 'reviewRequested', updatedAt: PR_INBOX_SERVER_STAMPED_AT }))
+  })
+
+  it('clears filtered pages and shows the mapped toast when dashboard navigation cannot load the unfiltered inbox', async () => {
+    const store = usePullRequestInboxStore()
+    await store.selectBucket('reviewRequested')
+    const filtered = prInboxFilterFromFields({ title: '', repository: 'next-git-gui' }, true)
+    await store.applyFilter(filtered)
+    expect(store.rows).toHaveLength(2)
+
+    mockCommands.listPullRequestInbox.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Unfiltered page failed' },
+    })
+    await store.selectDashboardBucket('reviewRequested')
+
+    expect(store.filter).toEqual({ query: null, includeDrafts: true })
+    expect(store.page).toBeNull()
+    expect(store.rows).toHaveLength(0)
+    expect(store.error).toBe('Unfiltered page failed')
+    expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
+      .toBe('Unfiltered page failed')
   })
 
   it('drops a duplicate row reported by two accounts for the same repository and number', async () => {

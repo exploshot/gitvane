@@ -20,6 +20,7 @@ import {
   PR_INBOX_COUNT_ERROR_TOAST_KEY,
   PR_INBOX_DEFAULT_BUCKET,
   PR_INBOX_FIRST_SORT_ORDER,
+  PR_INBOX_LOAD_ERROR_TOAST_KEY,
   PR_INBOX_POLL,
   PR_INBOX_SERVER_STAMPED_AT,
   PR_INBOX_SORT_ORDER_STEP,
@@ -223,11 +224,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     async load(): Promise<void> {
       const generation = ++this.generation
       const bucket = this.bucket
+      const filter = this.filter
       this.loading = true
+      this.pages = { authored: null, reviewRequested: null }
       this.unfilteredCounts = null
       useToastStore().remove(PR_INBOX_COUNT_ERROR_TOAST_KEY)
+      useToastStore().remove(PR_INBOX_LOAD_ERROR_TOAST_KEY)
       try {
-        const page = await listPullRequestInbox({ bucket, filter: this.filter, limit: PR_INBOX_LIST_LIMIT })
+        const page = await listPullRequestInbox({ bucket, filter, limit: PR_INBOX_LIST_LIMIT })
         if (generation !== this.generation) return
         this.pages[bucket] = page
         this.error = null
@@ -261,7 +265,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           if (generation === this.generation && bucket === this.bucket) this.rankingError = errorMessage(reason, PR_INBOX_COPY.operationFailed)
         }
       } catch (reason: unknown) {
-        if (generation === this.generation) this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+        if (generation === this.generation) {
+          const message = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+          this.error = message
+          if (filter.query === null && filter.includeDrafts) {
+            useToastStore().show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message })
+          }
+        }
       } finally {
         if (generation === this.generation) this.loading = false
       }

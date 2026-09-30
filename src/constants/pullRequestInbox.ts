@@ -21,6 +21,7 @@ export const PR_INBOX_FIRST_SORT_ORDER = 0
 export const PR_INBOX_SORT_ORDER_STEP = 1
 export const PR_INBOX_DEFAULT_BUCKET: PrInboxBucket = 'authored'
 export const PR_INBOX_COUNT_ERROR_TOAST_KEY = 'pr-inbox-hidden-count'
+export const PR_INBOX_LOAD_ERROR_TOAST_KEY = 'pr-inbox-load'
 export const PR_INBOX_BUCKETS: readonly PrInboxBucket[] = ['authored', 'reviewRequested']
 
 export const PR_INBOX_POLL = {

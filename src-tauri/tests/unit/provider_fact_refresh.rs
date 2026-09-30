@@ -201,7 +201,7 @@ async fn disconnected_upgrade_backfill_runs_after_reconnect_and_updates_cached_f
     assert_eq!(first_launch.accounts.len(), 0);
     assert_eq!(first_launch.unavailable.len(), 1);
     let pending = sql.list_pull_request_cache_targets(None).await.unwrap();
-    assert!(pending.targets.len() >= 1);
+    assert!(!pending.targets.is_empty());
     assert_eq!(pending.targets.iter().filter(|target| target.needs_fact_refresh).count(), 1);
 
     let transport = RefreshTransport::new();

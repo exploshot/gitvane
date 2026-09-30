@@ -310,7 +310,11 @@ describe('GcSavedPrViewPanel', () => {
       error: { code: 'savedPrView', message: 'reload failed' },
     })
 
-    await wrapper.findAll('[data-ui="saved-pr-views.row.edit"]').at(0)?.trigger('click')
+    const customRow = wrapper.findAll('[data-ui="saved-pr-views.row"]').find(row => (
+      row.find('[data-saved-pr-view-id="custom-1"]').exists()
+    ))
+    expect(customRow?.exists()).toBe(true)
+    await customRow?.get('[data-ui="saved-pr-views.row.edit"]').trigger('click')
     await wrapper.get('[data-ui="saved-pr-views.editor.submit"]').trigger('click')
     await flushPromises()
 

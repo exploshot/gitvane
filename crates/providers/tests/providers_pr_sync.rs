@@ -103,8 +103,7 @@ impl HttpTransport for GitlabOrderServer {
                 .find(|(key, _)| key == "sort")
                 .map(|(_, value)| value.into_owned());
             self.requests.lock().unwrap().push(request);
-            if order_by.len() == 1 && order_by[0] == "created_at" && sort.as_deref() == Some("asc")
-            {
+            if order_by.as_slice() == ["created_at"] && sort.as_deref() == Some("asc") {
                 gitlab_ok_response(self.items.clone(), None, &[])
             } else {
                 Ok(HttpResponse {

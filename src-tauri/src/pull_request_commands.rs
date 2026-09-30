@@ -31,7 +31,7 @@ pub async fn reconcile_cached_review_precomputes(
     credentials: Arc<dyn crate::ipc::dispatch::RepositoryCredentials>,
     service: Arc<crate::review_repository::ReviewRepositoryService>,
 ) -> Result<(), Error> {
-    schedule_cached_review_precomputes(&accounts, &store, |scope, repository| {
+    schedule_cached_review_precomputes(accounts, &store, |scope, repository| {
         let store = Arc::clone(&store);
         let provider = Arc::clone(&provider);
         let credentials = Arc::clone(&credentials);

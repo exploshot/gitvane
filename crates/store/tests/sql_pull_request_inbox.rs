@@ -176,8 +176,13 @@ fn gitlab_inbox_size_gap_remains_a_fact_refresh_target() {
         BASE_TIMESTAMP,
     )
     .expect("first inbox sweep");
-    store::apply_pull_request_inbox_page(&mut connection, &first, &[item.clone()], BASE_TIMESTAMP)
-        .expect("inbox observation stored");
+    store::apply_pull_request_inbox_page(
+        &mut connection,
+        &first,
+        std::slice::from_ref(&item),
+        BASE_TIMESTAMP,
+    )
+    .expect("inbox observation stored");
     store::finish_pull_request_inbox_sweep(
         &mut connection,
         &first,
@@ -296,8 +301,13 @@ fn pending_gitlab_conflict_stays_unknown_and_queued_until_settled() {
         BASE_TIMESTAMP,
     )
     .expect("first inbox sweep");
-    store::apply_pull_request_inbox_page(&mut connection, &first, &[item.clone()], BASE_TIMESTAMP)
-        .expect("pending conflict stored");
+    store::apply_pull_request_inbox_page(
+        &mut connection,
+        &first,
+        std::slice::from_ref(&item),
+        BASE_TIMESTAMP,
+    )
+    .expect("pending conflict stored");
     store::finish_pull_request_inbox_sweep(
         &mut connection,
         &first,
@@ -390,7 +400,7 @@ fn gitlab_inbox_page_derives_stack_membership_without_repository_sync() {
     assert_eq!(applied.applied, page.len());
     let all = list(
         &mut connection,
-        &[account.clone()],
+        std::slice::from_ref(&account),
         PullRequestInboxBucket::Authored,
         &no_filter(),
         LIST_LIMIT,
@@ -428,8 +438,13 @@ fn equal_timestamp_inbox_unknown_facts_preserve_cached_values() {
     rich.pull_request.facts.changes_count = Some(4);
     rich.pull_request.facts.head_ref_name = Some("feature".to_string());
     rich.pull_request.facts.base_ref_name = Some("main".to_string());
-    store::apply_pull_request_inbox_page(&mut connection, &begun, &[rich.clone()], BASE_TIMESTAMP)
-        .expect("rich page");
+    store::apply_pull_request_inbox_page(
+        &mut connection,
+        &begun,
+        std::slice::from_ref(&rich),
+        BASE_TIMESTAMP,
+    )
+    .expect("rich page");
     let unknown = observe(&open_item("pr-facts", 1, NEWER_UPDATED_AT));
     store::apply_pull_request_inbox_page(
         &mut connection,
@@ -445,7 +460,7 @@ fn equal_timestamp_inbox_unknown_facts_preserve_cached_values() {
         &no_filter(),
         LIST_LIMIT,
     );
-    assert!(rows.rows.len() >= 1);
+    assert!(!rows.rows.is_empty());
     assert_eq!(rows.rows[0].pull_request.facts, rich.pull_request.facts);
 }
 

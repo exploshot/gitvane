@@ -972,17 +972,17 @@ fn each_default_preset_count_equals_its_list_length() {
     for view in loaded.views {
         let listed = store::list_pull_requests_matching_filter_for_accounts(
             &mut connection,
-            &[account.id.clone()],
+            std::slice::from_ref(&account.id),
             &view.filter,
         )
         .expect("listed");
         let count = store::count_pull_requests_matching_filter_for_accounts(
             &mut connection,
-            &[account.id.clone()],
+            std::slice::from_ref(&account.id),
             &view.filter,
         )
         .expect("counted");
-        assert!(listed.pull_requests.len() >= 1, "default view {} has no match", view.name);
+        assert!(!listed.pull_requests.is_empty(), "default view {} has no match", view.name);
         assert_eq!(count.matched, i64::try_from(listed.pull_requests.len()).expect("length"));
         assert_eq!(count.truncated, listed.truncated);
     }
@@ -1258,7 +1258,7 @@ fn repair_migration_converts_a_previously_missed_reordered_stack_default() {
     store::reorder_saved_pr_views(
         &mut connection,
         &account.id,
-        &[default.id.clone()],
+        std::slice::from_ref(&default.id),
         BASE_TIMESTAMP,
     )
     .expect("reordered default");
@@ -1347,7 +1347,7 @@ fn migration_53_converts_reordered_stack_defaults_after_migration_52() {
     store::reorder_saved_pr_views(
         &mut connection,
         &account.id,
-        &[default.id.clone()],
+        std::slice::from_ref(&default.id),
         BASE_TIMESTAMP,
     )
     .expect("reordered default");
@@ -1425,7 +1425,7 @@ fn current_account_presets_follow_a_renamed_login_after_reconnect() {
         let id = preset_id(&account.id, slot).expect("preset id");
         let view = loaded.views.iter().find(|view| view.id == id).expect("identity view");
         let matches = matching(&mut connection, &view.filter);
-        assert!(matches.len() >= 1, "{} did not match renamed login", view.name);
+        assert!(!matches.is_empty(), "{} did not match renamed login", view.name);
         assert!(matches.iter().any(|record| record.id == current.id));
         assert!(view
             .filter

@@ -1836,15 +1836,27 @@ async fn no_link_analysis_and_cached_lookup_use_sandbox() {
 async fn manifest_and_page_lookup_read_published_chunks() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let analysis = fixture.analyze().await.unwrap();
-    let manifest = get_review_analysis_manifest_impl(
+    let phases = Arc::new(Mutex::new(Vec::new()));
+    let captured_phases = Arc::clone(&phases);
+    let progress = Channel::new(move |body| {
+        let update: ReviewRepositoryProgress = match body {
+            tauri::ipc::InvokeResponseBody::Json(json) => serde_json::from_str(&json)?,
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => serde_json::from_slice(&bytes)?,
+        };
+        captured_phases.lock().unwrap().push(update.phase);
+        Ok(())
+    });
+    let manifest = get_review_analysis_manifest_with_progress(
         workspace_review(),
         &fixture.store,
         &fixture.provider,
         &fixture.service,
-        &Channel::new(|_| Ok(())),
+        &progress,
+        false,
     )
     .await
     .unwrap();
+    assert_eq!(*phases.lock().unwrap(), vec![ReviewRepositoryPhase::Complete]);
     assert!(!analysis.stacks.is_empty());
     assert_eq!(manifest.stack_ids.len(), analysis.stacks.len());
     assert_eq!(manifest.scope, analysis.scope);

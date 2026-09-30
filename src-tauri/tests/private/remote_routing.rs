@@ -1478,6 +1478,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("repository_lease_generation_exhausted", IpcErrorCode::RepositoryLeaseGenerationExhausted),
         ("repository_lease_random_unavailable", IpcErrorCode::RepositoryLeaseRandomUnavailable),
         ("git_exit", IpcErrorCode::Git),
+        ("review_precompute_failed", IpcErrorCode::ReviewPrecomputeFailed),
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];
     assert!(cases.len() >= shared_errors::ERROR_CODES.len());

@@ -49,6 +49,29 @@ export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
+const REVIEW_PROGRESS_PHASES: readonly ReviewRepositoryPhase[] = [
+  'resolving', 'preparingRepository', 'analyzing', 'complete',
+]
+
+function monotonicReviewProgress(
+  previous: ReviewRepositoryProgress | null,
+  next: ReviewRepositoryProgress,
+): ReviewRepositoryProgress | null {
+  if (previous === null) return next
+  if (REVIEW_PROGRESS_PHASES.indexOf(next.phase) < REVIEW_PROGRESS_PHASES.indexOf(previous.phase)) return null
+  if (next.phase !== previous.phase) return next
+  if (next.filesDone != null && previous.filesDone != null && next.filesDone < previous.filesDone) return null
+  if (next.stacksDone != null && previous.stacksDone != null && next.stacksDone < previous.stacksDone) return null
+  if (next.stacksPersisted != null && previous.stacksPersisted != null && next.stacksPersisted < previous.stacksPersisted) return null
+  return {
+    ...next,
+    filesDone: next.filesDone ?? previous.filesDone,
+    filesTotal: next.filesTotal ?? previous.filesTotal,
+    stacksDone: next.stacksDone ?? previous.stacksDone,
+    stacksTotal: next.stacksTotal ?? previous.stacksTotal,
+    stacksPersisted: next.stacksPersisted ?? previous.stacksPersisted,
+  }
+}
 
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
 export type ReviewPageRecovery = 'retry' | 'reanalyze'
@@ -509,8 +532,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     updateProgress(key: string, generation: number, progress: ReviewRepositoryProgress): void {
       if (!this.isCurrent(key, generation) || !this.active.loading && !this.active.analyzing) return
       if (progress.phase === 'complete') return
-      this.active.phase = progress.phase
-      this.active.progress = progress
+      const accepted = monotonicReviewProgress(this.active.progress, progress)
+      if (accepted === null) return
+      this.active.phase = accepted.phase
+      this.active.progress = accepted
     },
     activate(scope: ReviewAnalysisScope): ReviewAnalysisRecord {
       const key = reviewAnalysisScopeKey(scope)

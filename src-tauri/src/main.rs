@@ -299,6 +299,20 @@ fn handle_run_event(
             let drained = Arc::clone(drained);
             let exiting = Arc::clone(exiting);
             tauri::async_runtime::spawn(async move {
+                let precompute = Arc::clone(
+                    app.state::<Arc<workspace_runtime::review_precompute::ReviewPrecomputeQueue>>()
+                        .inner(),
+                );
+                match tokio::time::timeout(
+                    REMOTE_CONNECTION_SHUTDOWN_DEADLINE,
+                    precompute.shutdown_and_drain(),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => eprintln!("review precompute shutdown failed: {error}"),
+                    Err(error) => eprintln!("review precompute shutdown timed out: {error}"),
+                }
                 if let Err(error) = ngg::ipc::dispatch::shutdown_jobs() {
                     eprintln!("Git job cancellation failed: {}", error.message);
                 }

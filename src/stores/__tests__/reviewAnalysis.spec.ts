@@ -151,6 +151,50 @@ describe('review analysis store', () => {
     }
   })
 
+  it('keeps analyzing progress monotonic when a manifest poll reports resolving', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      mockCommands.getReviewAnalysisManifest.mockImplementation(async (_review, channel) => {
+        channel.onmessage({ phase: 'resolving' })
+        channel.onmessage({
+          phase: 'analyzing', filesDone: 1, filesTotal: 10,
+          stacksDone: 0, stacksTotal: 3, stacksPersisted: 0,
+        })
+        return { status: 'error', error: { code: 'not_found', message: 'pending' } }
+      })
+      mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
+        phase: 'analyzing', filesDone: 7, filesTotal: 10,
+        stacksDone: 1, stacksTotal: 3, stacksPersisted: 0,
+      }))
+      const store = useReviewAnalysisStore()
+      const loading = store.load(review, headOid)
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(store.active.progress?.filesDone).toBe(7)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      expect(store.active.phase).toBe('analyzing')
+      expect(store.active.progress?.filesDone).toBe(7)
+      store.closeReview(review)
+      await loading
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports the precompute diagnostic when its progress query fails', async () => {
+    mockCommands.getReviewAnalysisManifest.mockResolvedValue({
+      status: 'error', error: { code: 'not_found', message: 'pending' },
+    })
+    mockCommands.getReviewPrecomputeProgress.mockResolvedValue({
+      status: 'error', error: { code: 'validation', message: 'authoritative diff failed' },
+    })
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(store.active.error).toContain('authoritative diff failed')
+    expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
+  })
+
   it('restores persisted density and expansion overrides from the returned local scope', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewDensity.mockResolvedValue(ok('10x'))

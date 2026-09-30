@@ -715,6 +715,7 @@ fn assemble(
     groups: &[stacks::StackGroup],
     scored: &ScoredNodes,
     table: &ReviewOrderRuleTable,
+    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
 ) -> Result<(Vec<ReviewStack>, Vec<ReviewFile>, Vec<ReviewStackTree>)> {
     let sections_by_file = section_nodes_by_file(graph)?;
     let mut file_ranks: BTreeMap<usize, (u32, OrderedNode)> = BTreeMap::new();
@@ -765,6 +766,7 @@ fn assemble(
             cohesion: group.cohesion.clone(),
         });
         trees.push(ReviewStackTree { stack_id, tree: ReviewTree { branches } });
+        progress(drafts.len(), drafts.len(), Some(stacks.len()), Some(groups.len()))?;
     }
 
     let mut files = Vec::with_capacity(drafts.len());
@@ -850,6 +852,22 @@ pub fn analyze_pull_request_with_rules_and_phase_durations(
     rule_table: &ReviewOrderRuleTable,
     table_source: &ReviewOrderRuleSource,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    analyze_pull_request_with_rules_and_phase_durations_and_progress(
+        repo_path,
+        inventory,
+        rule_table,
+        table_source,
+        &mut |_, _, _, _| Ok(()),
+    )
+}
+
+pub fn analyze_pull_request_with_rules_and_phase_durations_and_progress(
+    repo_path: &str,
+    inventory: &ReviewAnalysisInventory,
+    rule_table: &ReviewOrderRuleTable,
+    table_source: &ReviewOrderRuleSource,
+    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
+) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let setup_phase = PhaseTimer::start();
     validate_inventory_fence(inventory)?;
     let rule_table = rule_table.validated(table_source)?;
@@ -873,6 +891,7 @@ pub fn analyze_pull_request_with_rules_and_phase_durations(
             inventory_file,
             diff_file.compatible.as_ref(),
         )?);
+        progress(drafts.len(), inventory.files.len(), None, None)?;
     }
     if diff.len() != drafts.len() {
         return Err(invalid("authoritative diff contains unconsumed files"));
@@ -889,7 +908,8 @@ pub fn analyze_pull_request_with_rules_and_phase_durations(
     let stack_grouping_duration = grouping_phase.finish(STACK_GROUPING_PHASE, groups.len());
     let ordering_phase = PhaseTimer::start();
     let scored = score_all(&graph, rule_table)?;
-    let (stacks, files, file_tree) = assemble(&drafts, &graph, &groups, &scored, rule_table)?;
+    let (stacks, files, file_tree) =
+        assemble(&drafts, &graph, &groups, &scored, rule_table, progress)?;
     let node_ordering_duration = ordering_phase.finish(NODE_ORDERING_PHASE, graph.nodes.len());
 
     let file_count = files.len();

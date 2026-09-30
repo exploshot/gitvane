@@ -1344,6 +1344,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "job_cancelled" => Ok(IpcErrorCode::JobCancelled),
         "job_not_found" => Ok(IpcErrorCode::JobNotFound),
         "scheduler_saturated" => Ok(IpcErrorCode::SchedulerSaturated),
+        "review_precompute_failed" => Ok(IpcErrorCode::ReviewPrecomputeFailed),
         "remote_request_capacity_busy" => Ok(IpcErrorCode::RemoteRequestCapacityBusy),
         "view_state_recovery" => Ok(IpcErrorCode::ViewStateRecovery),
         "working_file_stale" => Ok(IpcErrorCode::WorkingFileStale),

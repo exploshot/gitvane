@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use git2::{IndexAddOption, Repository, Signature};
-use review_analysis::analyze_pull_request_with_rules_and_phase_durations;
+use review_analysis::analyze_pull_request_with_rules_and_phase_durations_and_progress;
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
     provider::ProviderKind, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
@@ -76,11 +76,26 @@ fn analyzes_all_files_across_more_than_three_hundred_stacks_with_one_cohesion_sc
         ..Default::default()
     };
     let repo_path = directory.path().to_str().expect("fixture path is UTF-8");
-    let (analysis, durations) = analyze_pull_request_with_rules_and_phase_durations(
+    let mut file_steps = 0;
+    let mut stack_steps = 0;
+    let (analysis, durations) = analyze_pull_request_with_rules_and_phase_durations_and_progress(
         repo_path,
         &inventory,
         &rules,
         &ReviewOrderRuleSource::Global,
+        &mut |files_done, files_total, stacks_done, stacks_total| {
+            assert_eq!(files_total, FILE_COUNT);
+            if let Some(stacks_done) = stacks_done {
+                assert_eq!(files_done, FILE_COUNT);
+                assert_eq!(stacks_done, stack_steps + 1);
+                assert!(stacks_total.is_some_and(|total| total > MIN_STACKS));
+                stack_steps += 1;
+            } else {
+                assert_eq!(files_done, file_steps + 1);
+                file_steps += 1;
+            }
+            Ok(())
+        },
     )
     .expect("analyze large inventory");
 
@@ -88,6 +103,8 @@ fn analyzes_all_files_across_more_than_three_hundred_stacks_with_one_cohesion_sc
     assert!(analysis.files.len() > MIN_FILES);
     assert!(analysis.stacks.len() > MIN_STACKS);
     assert_eq!(analysis.files.len(), inventory.files.len());
+    assert_eq!(file_steps, analysis.files.len());
+    assert_eq!(stack_steps, analysis.stacks.len());
     assert_eq!(analysis.stacks.len(), FILE_COUNT.div_ceil(FILES_PER_STACK));
     let assigned =
         analysis.stacks.iter().flat_map(|stack| stack.file_ids.iter()).collect::<Vec<_>>();

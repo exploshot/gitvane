@@ -44,6 +44,7 @@ const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account r
 pub(crate) const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not connected";
 pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
 const BROWSER_REVIEW_OPEN_FAILED: &str = "Could not open the pull request in your browser";
+const BROWSER_ISSUE_OPEN_FAILED: &str = "Could not open the issue in your browser";
 
 pub struct Connection {
     pub(crate) account: ProviderAccount,
@@ -86,6 +87,14 @@ impl ProviderCommandConnection for Connection {
         locator: &'a identity::RepositoryLocator,
     ) -> ProviderFuture<'a, domain::RepositorySummary> {
         Box::pin(self.adapter.repository(locator))
+    }
+
+    fn issues<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> ProviderFuture<'a, providers::transport::pagination::Page<ProviderIssue>> {
+        Box::pin(self.adapter.list_issues(repository, cursor))
     }
 
     fn request<'a>(
@@ -1239,6 +1248,31 @@ pub async fn map_provider_repository(
     core::map_provider_repository_impl(&**state, connection_id, full_path)
         .await
         .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_provider_issues(
+    state: State<'_, Arc<ProviderService>>,
+    repository: ProviderRepository,
+    cursor: Option<String>,
+) -> Result<ProviderIssuePage, IpcError> {
+    core::list_provider_issues_impl(&**state, repository, cursor).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_provider_issue_in_browser(
+    state: State<'_, Arc<ProviderService>>,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<(), IpcError> {
+    let url = core::provider_issue_browser_url_impl(&**state, repository, number)
+        .await
+        .map_err(IpcError::from)?;
+    tauri_plugin_opener::open_url(url, None::<&str>)
+        .map_err(|_| Error::Ipc { detail: BROWSER_ISSUE_OPEN_FAILED.to_owned() })?;
+    Ok(())
 }
 
 #[tauri::command]

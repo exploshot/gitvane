@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "4dd409f76fea9d669af20580fb0429d442de9d09",
-  "commandCount": 234,
+  "commandCount": 236,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -17,6 +17,8 @@
     "list_provider_accounts",
     "disconnect_provider",
     "map_provider_repository",
+    "list_provider_issues",
+    "open_provider_issue_in_browser",
     "get_provider_review",
     "load_provider_review_page",
     "submit_provider_review",

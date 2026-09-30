@@ -1,5 +1,6 @@
 use serde_json::{json, Value};
 use shared_errors::{DispatchPhase, Result};
+use shared_types::provider::ProviderIssue;
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome, CapabilitySet},
@@ -142,6 +143,26 @@ impl GitlabAdapter {
             (&left.created_at, left.number).cmp(&(&right.created_at, right.number))
         });
         Ok(page)
+    }
+
+    pub async fn list_issues(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<ProviderIssue>> {
+        let mut path = self.repository_path(repository)?;
+        path.push("issues".into());
+        let query = [
+            ("per_page", crate::transport::pagination::DEFAULT_PAGE_SIZE.to_string()),
+            ("state", GITLAB_QUERY_STATE_OPENED.to_owned()),
+        ];
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
+            crate::provider_issues::gitlab_issue(
+                value,
+                self.scope().instance(),
+                repository.locator(),
+            )
+        })
     }
     pub async fn change_request(
         &self,

@@ -140,6 +140,22 @@ pub struct ProviderRepository {
     pub can_write: bool,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderIssue {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub web_url: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderIssuePage {
+    pub items: Vec<ProviderIssue>,
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderRequestState {

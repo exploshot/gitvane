@@ -113,7 +113,7 @@ export const SETTINGS_DESCRIPTIONS = {
   engine: 'Inspect the configured remotes of the active repository, run fetch or push, and manage remote deployment approvals.',
   signing: 'Configure the identity used to sign commits.',
   worktrees: 'Manage defaults for isolated repository worktrees.',
-  accounts: 'Connect or disconnect GitHub and GitLab accounts used to review pull requests.',
+  accounts: 'Connect or disconnect GitHub and GitLab accounts used for repository issues and pull requests.',
   agents: 'Configure concurrent agents and their Model Context Protocol connections.',
   providers: 'Manage model providers and their connections.',
   sandboxing: 'Configure the boundaries for agent execution.',

@@ -32,6 +32,8 @@ mod provider_contracts;
 mod provider_identity_structure;
 #[path = "../provider_inbox_contract.rs"]
 mod provider_inbox_contract;
+#[path = "../provider_issues.rs"]
+mod provider_issues;
 #[path = "../provider_link.rs"]
 mod provider_link;
 #[path = "../providers_inbox_signal.rs"]

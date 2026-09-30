@@ -1,6 +1,6 @@
 import { UI_LOCALE } from '@/constants/locale'
 
-export type BackgroundTaskKind = 'refresh' | 'diff' | 'fetch' | 'pull' | 'push' | 'indexing' | 'localPullRequests'
+export type BackgroundTaskKind = 'refresh' | 'diff' | 'fetch' | 'pull' | 'push' | 'indexing' | 'localPullRequests' | 'issues'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_ANNOUNCE_MS = 2_000
@@ -21,6 +21,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'push': return subject === null ? 'Pushing' : `Pushing to ${subject}`
     case 'indexing': return 'Indexing history'
     case 'localPullRequests': return 'Loading local pull requests'
+    case 'issues': return subject === null ? 'Loading issues' : `Loading issues for ${subject}`
   }
 }
 

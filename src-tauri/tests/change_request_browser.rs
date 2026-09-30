@@ -1,4 +1,9 @@
-use gitvane_core::provider_commands::validate_change_request_browser_url;
+use gitvane_core::provider_commands::{
+    change_request_browser_url, validate_change_request_browser_url,
+};
+use providers::contract::identity::{
+    Deployment, ProviderInstance, ProviderKind, RepositoryLocator,
+};
 use providers::transport::origin::{InstanceOrigin, MAX_REQUEST_URL_BYTES};
 use shared_errors::Error;
 
@@ -32,6 +37,27 @@ fn change_request_browser_accepts_configured_https_web_origin() {
         validate_change_request_browser_url(&origin, CHANGE_REQUEST_URL)
             .expect("matching HTTPS provider URL"),
         CHANGE_REQUEST_URL
+    );
+    let github = ProviderInstance::new(
+        ProviderKind::GitHub,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://api.github.com").unwrap(),
+        origin,
+    );
+    let locator = RepositoryLocator::parse("owner/repository").unwrap();
+    assert_eq!(change_request_browser_url(&github, &locator, 7).unwrap(), CHANGE_REQUEST_URL);
+    assert!(change_request_browser_url(&github, &locator, 0).is_err());
+
+    let gitlab = ProviderInstance::new(
+        ProviderKind::GitLab,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap(),
+        InstanceOrigin::parse("https://gitlab.com").unwrap(),
+    );
+    let gitlab_locator = RepositoryLocator::parse("group/subgroup/repository").unwrap();
+    assert_eq!(
+        change_request_browser_url(&gitlab, &gitlab_locator, 7).unwrap(),
+        "https://gitlab.com/group/subgroup/repository/-/merge_requests/7"
     );
 }
 

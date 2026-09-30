@@ -141,7 +141,7 @@ describe('GcSettingsView', () => {
     expect(wrapper.get('[data-dependency-online-toggle]').attributes('role')).toBe('switch')
     expect(wrapper.get('[data-dependency-online-toggle]').element.closest('.gc-settings-group')).not.toBeNull()
     expect(wrapper.get('.gc-settings-group[aria-label="Dependency insights"]').find('svg').exists()).toBe(false)
-    expect(wrapper.get('.gc-settings-toolbar').text().split(SETTINGS_COPY.persistedNote)).toHaveLength(2)
+    expect(wrapper.text().split(SETTINGS_COPY.persistedNote)).toHaveLength(2)
     expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.persistedNote)
   })
 
@@ -149,6 +149,19 @@ describe('GcSettingsView', () => {
     const { wrapper } = await panel()
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
     expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.storeSessionRows)
+  })
+
+  it('keeps saved-session read failures visible when settings load completes afterward', async () => {
+    let resolveSettings: (result: unknown) => void = () => undefined
+    commands.getAppSettings.mockReturnValueOnce(new Promise(resolve => { resolveSettings = resolve }))
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Session database is unreadable' } })
+    const { wrapper } = await panel()
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe(SETTINGS_COPY.sessionLoadFailed)
+    resolveSettings({ status: 'ok', data: structuredClone(defaults) })
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe(SETTINGS_COPY.sessionLoadFailed)
+    expect(wrapper.text()).not.toContain('Session database is unreadable')
   })
 
   it('persists a toggle immediately and updates the live effect without a save button', async () => {

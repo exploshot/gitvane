@@ -17,6 +17,8 @@ interface SettingsStoreState {
   saving: boolean
   persistGeneration: number
   error: string | null
+  identityError: string | null
+  sessionReadError: string | null
   sessionError: string | null
 }
 
@@ -48,6 +50,8 @@ export const useSettingsStore = defineStore('settings', {
     saving: false,
     persistGeneration: FIRST_PERSIST_GENERATION,
     error: null,
+    identityError: null,
+    sessionReadError: null,
     sessionError: null,
   }),
   getters: {
@@ -84,24 +88,28 @@ export const useSettingsStore = defineStore('settings', {
       }
     },
     async loadIdentities(): Promise<void> {
+      this.identityError = null
+      this.sessionReadError = null
       try {
         const [store, application] = await Promise.all([commands.getStoreIdentity(), commands.getApplicationIdentity()])
-        if (store.status === 'error') this.error = `${SETTINGS_COPY.storeFailed} ${store.error.message}`
+        if (store.status === 'error') this.identityError = `${SETTINGS_COPY.storeFailed} ${store.error.message}`
         else this.store = store.data
-        if (application.status === 'error') this.error = `${SETTINGS_COPY.identityFailed} ${application.error.message}`
+        if (application.status === 'error') this.identityError = `${SETTINGS_COPY.identityFailed} ${application.error.message}`
         else this.application = application.data
         try {
           const session = await commands.getWorkspaceSession()
           if (session.status === 'error') {
             this.savedWorkspaceTabCount = null
-            this.error = `${SETTINGS_COPY.sessionLoadFailed} ${session.error.message}`
-          } else this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
-        } catch (reason: unknown) {
+            this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
+          } else {
+            this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
+          }
+        } catch {
           this.savedWorkspaceTabCount = null
-          this.error = `${SETTINGS_COPY.sessionLoadFailed} ${errorMessage(reason, String(reason))}`
+          this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
         }
       } catch (reason: unknown) {
-        this.error = `${SETTINGS_COPY.identityFailed} ${errorMessage(reason, String(reason))}`
+        this.identityError = `${SETTINGS_COPY.identityFailed} ${errorMessage(reason, String(reason))}`
       }
     },
     async writeSettings(next: AppSettings): Promise<boolean> {

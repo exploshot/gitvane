@@ -16,7 +16,7 @@ import '@/styles/settings.css'
 
 const settings = useSettingsStore()
 const shell = useShellStore()
-const { error, sessionError, busy, loading } = storeToRefs(settings)
+const { error, identityError, sessionReadError, sessionError, busy, loading } = storeToRefs(settings)
 const retryingSession = ref(false)
 const section = ref<SettingsSectionId>(DEFAULT_SETTINGS_SECTION)
 const current = computed<SettingsSection>(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value) ?? SETTINGS_SECTIONS[0])
@@ -58,7 +58,7 @@ onMounted(() => {
       </button>
     </header>
     <div
-      v-if="error !== null || sessionError !== null"
+      v-if="error !== null || identityError !== null || sessionReadError !== null || sessionError !== null"
       class="gc-settings-alerts"
     >
       <p
@@ -66,6 +66,12 @@ onMounted(() => {
         role="alert"
       >
         {{ error }}
+      </p>
+      <p v-if="identityError !== null" role="alert">
+        {{ identityError }}
+      </p>
+      <p v-if="sessionReadError !== null" role="alert">
+        {{ sessionReadError }}
       </p>
       <div
         v-if="sessionError !== null"

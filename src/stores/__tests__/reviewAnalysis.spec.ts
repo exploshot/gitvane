@@ -17,6 +17,7 @@ import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, revi
 import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useToastStore } from '@/stores/toasts'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -168,7 +169,8 @@ describe('review analysis store', () => {
     rejectDensity(new Error('save failed'))
     await saving
     expect(store.active.density).toBe('1x')
-    expect(store.active.error).toContain('save failed')
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
+    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed, details: 'save failed' })
   })
 
   it('restores the confirmed density after two pending selections both fail', async () => {
@@ -183,7 +185,8 @@ describe('review analysis store', () => {
 
     await Promise.all([first, second])
     expect(store.active.density).toBe('1x')
-    expect(store.active.error).toContain('save failed')
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
+    expect(useToastStore().items).toHaveLength(1)
   })
 
   it('waits for the earlier density write before persisting a later selection', async () => {
@@ -359,6 +362,19 @@ describe('review analysis store', () => {
     expect(store.active.error).toBe(REVIEW_CAPTURE_COPY.headMoved)
     expect(store.active.recovery).toBe('syncAndRetry')
     expect(store.active.analyzing).toBe(false)
+    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_CAPTURE_COPY.headMoved,
+      action: { label: REVIEW_ANALYSIS_COPY.retry } })
+    const backendText = "store operation 'review_analysis_save' failed: review_analysis has no column"
+    mockCommands.analyzePullRequest.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'store', message: backendText }))
+    await store.analyze(review, headOid)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.storageFailed,
+      details: backendText, action: { label: REVIEW_ANALYSIS_COPY.retry } })
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis())))
+    await useToastStore().items[0]?.action?.run()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(3)
+    expect(store.active.analysis).not.toBeNull()
   })
 
   it('offers a sync recovery when a saved plan belongs to an earlier head', async () => {
@@ -402,23 +418,41 @@ describe('reviewAnalysisMessage', () => {
     expect(reviewAnalysisMessage(captureRefusal('inventoryProviderTruncated')).recovery).toBe('linkLocalRepository')
   })
 
-  it('keeps an unrecognised failure on its own message with no recovery', () => {
+  it('keeps an unrecognised failure on its own message with no recovery', async () => {
+    for (const [code, message] of [
+      ['validation', REVIEW_ANALYSIS_COPY.invalidPayload],
+      ['store', REVIEW_ANALYSIS_COPY.storageFailed],
+      ['transport', REVIEW_ANALYSIS_COPY.connectionFailed],
+      ['busy', REVIEW_ANALYSIS_COPY.busyFailed],
+      ['provider', REVIEW_ANALYSIS_COPY.providerFailed],
+    ] as const) {
+      expect(reviewAnalysisMessage(new ReviewAnalysisApiError({ code, message: 'internal table name' })).message).toBe(message)
+    }
     expect(captureVariants).not.toContain('somethingElse')
     expect(reviewAnalysisMessage(captureRefusal('somethingElse')))
-      .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
+      .toEqual({ message: REVIEW_ANALYSIS_COPY.providerFailed, recovery: null })
     expect(reviewAnalysisMessage(new Error('The provider is unreachable.')))
-      .toEqual({ message: 'The provider is unreachable.', recovery: null })
+      .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
     expect(reviewAnalysisMessage('not an error'))
       .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
+    mockCommands.getReviewAnalysisManifest.mockRejectedValue(new TypeError('commands.getReviewAnalysisManifest is not a function'))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
+    expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed,
+      details: 'commands.getReviewAnalysisManifest is not a function', action: { label: REVIEW_ANALYSIS_COPY.retry } })
+    mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(analysis())))
+    await useToastStore().items[0]?.action?.run()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
   })
 
   it('never accepts an Object.prototype key as a declared capture refusal', () => {
     expect(captureVariants).not.toContain('constructor')
     expect(captureVariants).not.toContain('__proto__')
     expect(reviewAnalysisMessage(captureRefusal('constructor')))
-      .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
+      .toEqual({ message: REVIEW_ANALYSIS_COPY.providerFailed, recovery: null })
     expect(reviewAnalysisMessage(captureRefusal('__proto__')))
-      .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
+      .toEqual({ message: REVIEW_ANALYSIS_COPY.providerFailed, recovery: null })
   })
 })
 

@@ -217,6 +217,33 @@ fn copied_or_oversized_state_recovers_without_replacing_saved_state() {
 }
 
 #[test]
+fn oversized_persisted_state_is_removed_and_can_be_replaced() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut oversized = view_state(&worktree);
+    oversized.search = "x".repeat(store::DURABLE_RECORD_BUDGET_BYTES);
+    insert_raw(root.path(), &key, &framed(&key, &oversized));
+    let sql = sql_store(root.path());
+
+    let recovered = store::get_worktree_view_state(&sql, &worktree).unwrap();
+    assert!(recovered.state.is_none());
+    assert_eq!(1, recovered.recovery.iter().count());
+    assert!(matches!(
+        recovered.recovery,
+        Some(shared_errors::Error::ViewStateRecovery { detail, .. })
+            if detail.contains("exceeds its storage budget")
+    ));
+
+    let saved = view_state(&worktree);
+    store::put_worktree_view_state(&sql, &saved).unwrap();
+    let restored = store::get_worktree_view_state(&sql, &worktree).unwrap();
+    assert!(restored.recovery.is_none());
+    assert_eq!(restored.state.unwrap().search, saved.search);
+}
+
+#[test]
 fn missing_and_replaced_worktrees_have_distinct_recovery_behavior() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("checkout");

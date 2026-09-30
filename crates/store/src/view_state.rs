@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use diesel::deserialize::QueryableByName;
+use diesel::prelude::*;
+use diesel::sql_types::{Binary, Text};
 use redb::TableHandle;
 use shared_errors::Error;
 use shared_types::WorktreeViewState;
@@ -8,13 +11,15 @@ use shared_types::WorktreeViewState;
 use crate::error::store_err;
 use crate::schema::{worktree_view_state_key, WORKTREE_VIEW_STATE_TABLE};
 use crate::sql::durable_records;
-use crate::sql::error::write_transaction;
+use crate::sql::error::{sql_err, write_transaction};
+use crate::sql::limits::DURABLE_RECORD_LIST_LIMIT;
 use crate::sql::tables::DURABLE_WORKTREE_VIEW_STATE_TABLE;
 use crate::SqlStore;
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const LAST_PERSISTED_NANOS_BYTES: usize = 8;
 const VIEW_STATE_FRAMING_BYTES: usize = 1 + LAST_PERSISTED_NANOS_BYTES;
+const VIEW_STATE_READ_BYTES: usize = WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES + 1;
 
 pub const WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES: usize = 64 * 1024;
 pub const WORKTREE_VIEW_STATE_ROW_LIMIT: usize = 64;
@@ -28,6 +33,16 @@ const TRUNCATED_FRAMING_DETAIL: &str = "worktree view state value framing is tru
 const PUT_OPERATION: &str = "put_worktree_view_state";
 const GET_OPERATION: &str = "get_worktree_view_state";
 const LOAD_OPERATION: &str = "load_worktree_view_states";
+const READ_ROW_OPERATION: &str = "read_worktree_view_state_row";
+const READ_ROWS_OPERATION: &str = "read_worktree_view_state_rows";
+
+#[derive(QueryableByName)]
+struct ViewStateRecord {
+    #[diesel(sql_type = Text)]
+    record_key: String,
+    #[diesel(sql_type = Binary)]
+    payload: Vec<u8>,
+}
 
 #[derive(Debug)]
 pub struct WorktreeViewStateRead {
@@ -63,7 +78,7 @@ pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> R
             PUT_OPERATION,
             DURABLE_WORKTREE_VIEW_STATE_TABLE,
             |connection| {
-                let records = durable_records::list(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE)?;
+                let records = read_view_state_rows(connection)?;
                 let stamp =
                     next_persisted_nanos(records.iter().map(|record| record.payload.as_slice()))?;
                 let encoded = encode_view_state(stamp, &key, &canonical)?;
@@ -92,28 +107,24 @@ pub fn get_worktree_view_state(
             GET_OPERATION,
             DURABLE_WORKTREE_VIEW_STATE_TABLE,
             |connection| {
-                let decoded =
-                    durable_records::get(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE, &key)?.map(
-                        |bytes| {
-                            let state = decode_view_state(&key, &bytes).map_err(|error| {
-                                Error::ViewStateRecovery {
-                                    worktree_path: requested_path.clone(),
-                                    detail: error.to_string(),
-                                }
-                            })?;
-                            let DecodedViewState::Available(ref available) = state else {
-                                return Ok(state);
-                            };
-                            if Path::new(&available.worktree_path) != requested_path {
-                                return Err(Error::ViewStateRecovery {
-                                    worktree_path: requested_path.clone(),
-                                    detail: "saved view belongs to a different worktree path"
-                                        .to_string(),
-                                });
-                            }
-                            Ok(state)
-                        },
-                    );
+                let decoded = read_view_state_row(connection, &key)?.map(|bytes| {
+                    let state = decode_view_state(&key, &bytes).map_err(|error| {
+                        Error::ViewStateRecovery {
+                            worktree_path: requested_path.clone(),
+                            detail: error.to_string(),
+                        }
+                    })?;
+                    let DecodedViewState::Available(ref available) = state else {
+                        return Ok(state);
+                    };
+                    if Path::new(&available.worktree_path) != requested_path {
+                        return Err(Error::ViewStateRecovery {
+                            worktree_path: requested_path.clone(),
+                            detail: "saved view belongs to a different worktree path".to_string(),
+                        });
+                    }
+                    Ok(state)
+                });
                 let read = match decoded {
                     None => WorktreeViewStateRead { state: None, recovery: None },
                     Some(Ok(DecodedViewState::Available(state))) => {
@@ -147,8 +158,7 @@ pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLo
                 let mut states = Vec::new();
                 let mut recoveries = Vec::new();
                 let mut unreadable = Vec::new();
-                for record in durable_records::list(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE)?
-                {
+                for record in read_view_state_rows(connection)? {
                     let key = record.record_key;
                     match decode_view_state(&key, &record.payload) {
                         Ok(DecodedViewState::Available(state)) => states.push(*state),
@@ -168,8 +178,38 @@ pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLo
     })
 }
 
+fn read_view_state_row(
+    connection: &mut diesel::sqlite::SqliteConnection,
+    key: &str,
+) -> Result<Option<Vec<u8>>, Error> {
+    diesel::sql_query(format!(
+        "SELECT substr(CAST(payload AS BLOB), 1, {VIEW_STATE_READ_BYTES}) AS payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} WHERE record_key = ?1"
+    ))
+    .bind::<Text, _>(key)
+    .get_result::<ViewStatePayload>(connection)
+    .optional()
+    .map(|row| row.map(|value| value.payload))
+    .map_err(sql_err(READ_ROW_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
+}
+
+#[derive(QueryableByName)]
+struct ViewStatePayload {
+    #[diesel(sql_type = Binary)]
+    payload: Vec<u8>,
+}
+
+fn read_view_state_rows(
+    connection: &mut diesel::sqlite::SqliteConnection,
+) -> Result<Vec<ViewStateRecord>, Error> {
+    diesel::sql_query(format!(
+        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {VIEW_STATE_READ_BYTES}) AS payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
+    ))
+    .load(connection)
+    .map_err(sql_err(READ_ROWS_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
+}
+
 fn evict_beyond_row_limit(connection: &mut diesel::sqlite::SqliteConnection) -> Result<(), Error> {
-    let records = durable_records::list(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE)?;
+    let records = read_view_state_rows(connection)?;
     let population = records.len();
     let limit = WORKTREE_VIEW_STATE_ROW_LIMIT as u64;
     if population

@@ -6,7 +6,6 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
-import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { onTablistKeydown } from '@/composables/useTablistKeyboard'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { PR_REVIEW_DECISION_COPY, PR_REVIEW_DECISION_TONE } from '@/constants/pullRequestDashboard'
@@ -33,8 +32,6 @@ const {
   rankingError, hiddenCount,
 } = storeToRefs(store)
 const { accounts } = storeToRefs(useProvidersStore())
-
-usePullRequestInboxAutoRefresh()
 
 const titleText = ref('')
 const repositoryText = ref('')

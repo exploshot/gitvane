@@ -27,8 +27,6 @@ vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
   return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
 })
-vi.mock('@/composables/usePullRequestInboxAutoRefresh', () => ({ usePullRequestInboxAutoRefresh: vi.fn() }))
-
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }

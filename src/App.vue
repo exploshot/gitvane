@@ -20,6 +20,7 @@ import { useLocalCloneWindow } from '@/composables/useLocalCloneWindow'
 import { useCredentialWarnings } from '@/composables/useCredentialWarnings'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import { usePullRequestFactRefresh } from '@/composables/usePullRequestFactRefresh'
+import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
@@ -32,6 +33,7 @@ useRemoteConnectionsWindow()
 useLocalCloneWindow()
 useCredentialWarnings()
 useSessionPersistence()
+usePullRequestInboxAutoRefresh()
 const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const settings = useSettingsStore()

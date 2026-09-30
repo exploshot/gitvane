@@ -275,7 +275,7 @@ fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
     let hygiene_condition = git_engine::BranchCleanupCondition::Hygiene {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
-        verdict: finished.verdict.clone(),
+        verdict: Box::new(finished.verdict.clone()),
     };
     let hygiene_error = git_engine::cleanup_branch(
         path_text,

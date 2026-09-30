@@ -129,7 +129,7 @@ where
                     condition: BranchCleanupCondition::Hygiene {
                         base_ref: report.base_ref.clone(),
                         base_tip_oid: report.base_tip_oid.clone(),
-                        verdict,
+                        verdict: Box::new(verdict),
                     },
                 };
                 match mutate(operation).await {

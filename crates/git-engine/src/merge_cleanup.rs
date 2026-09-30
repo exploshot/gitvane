@@ -46,7 +46,7 @@ pub struct MergeCleanupCandidate {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum BranchCleanupCondition {
     Head,
-    Hygiene { base_ref: String, base_tip_oid: String, verdict: BranchHygieneVerdict },
+    Hygiene { base_ref: String, base_tip_oid: String, verdict: Box<BranchHygieneVerdict> },
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {
@@ -320,11 +320,11 @@ pub fn cleanup_branch(
                 &candidate.branch_name,
                 crate::branch_hygiene::BranchHygieneLimits::standard(),
             )?;
-            if classified != *verdict {
+            if &classified != verdict.as_ref() {
                 return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED));
             }
             if !matches!(
-                verdict,
+                verdict.as_ref(),
                 BranchHygieneVerdict::Landed { .. } | BranchHygieneVerdict::Superseded { .. }
             ) {
                 return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED));

@@ -410,7 +410,7 @@ async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
     let condition = git_engine::BranchCleanupCondition::Hygiene {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
-        verdict: topic.verdict.clone(),
+        verdict: Box::new(topic.verdict.clone()),
     };
     let actual = git_engine::cleanup_branch(
         repository_path_text,

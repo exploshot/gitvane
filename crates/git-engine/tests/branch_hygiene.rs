@@ -367,7 +367,7 @@ fn cleanup_removes_patch_equivalent_landed_branch() {
     let condition = git_engine::BranchCleanupCondition::Hygiene {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
-        verdict: classified.verdict.clone(),
+        verdict: Box::new(classified.verdict.clone()),
     };
 
     let result = git_engine::cleanup_branch(
@@ -1081,7 +1081,7 @@ fn cleanup_rejects_a_branch_advanced_after_classification() {
     let condition = git_engine::BranchCleanupCondition::Hygiene {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
-        verdict: classified.verdict.clone(),
+        verdict: Box::new(classified.verdict.clone()),
     };
     let result = git_engine::cleanup_branch(
         scratch.path(),

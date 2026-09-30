@@ -26,7 +26,6 @@ const sessionEffect = computed(() => {
   <aside class="gc-settings-effect" :aria-label="SETTINGS_DETAIL_COPY.liveEffect" data-settings-live-effect>
     <h2 class="gc-settings-effect-heading">{{ SETTINGS_DETAIL_COPY.liveEffect }}</h2>
     <div class="gc-settings-effect-body">
-      <p v-if="section.id === 'engine'" class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.optionsNote }}</p>
       <section v-if="!loaded && (section.id === 'general' || section.id === 'appearance')" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_COPY.unavailableTitle }}</h3>
         <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.settingsUnavailable }}</p>

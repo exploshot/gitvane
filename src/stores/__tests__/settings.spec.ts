@@ -68,7 +68,9 @@ describe('settings store', () => {
     commands.getApplicationIdentity.mockRejectedValue(new Error('no bundle'))
     const settings = useSettingsStore()
     await settings.loadIdentities()
-    expect(settings.error).toBe(`${SETTINGS_COPY.identityFailed} no bundle`)
+    expect(settings.error).toBeNull()
+    expect(settings.identityError).toBe(SETTINGS_COPY.identityFailed)
+    expect(settings.identityError).not.toContain('no bundle')
   })
 
   it('loads the saved tab count separately from durable session record counts', async () => {

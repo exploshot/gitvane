@@ -90,26 +90,31 @@ export const useSettingsStore = defineStore('settings', {
     async loadIdentities(): Promise<void> {
       this.identityError = null
       this.sessionReadError = null
+      const [store, application] = await Promise.allSettled([
+        commands.getStoreIdentity(),
+        commands.getApplicationIdentity(),
+      ])
+      const identityErrors: string[] = []
+      if (store.status === 'rejected' || store.value.status === 'error') {
+        this.store = null
+        identityErrors.push(SETTINGS_COPY.storeFailed)
+      } else this.store = store.value.data
+      if (application.status === 'rejected' || application.value.status === 'error') {
+        this.application = null
+        identityErrors.push(SETTINGS_COPY.identityFailed)
+      } else this.application = application.value.data
+      if (identityErrors.length > 0) this.identityError = identityErrors.join(' ')
       try {
-        const [store, application] = await Promise.all([commands.getStoreIdentity(), commands.getApplicationIdentity()])
-        if (store.status === 'error') this.identityError = `${SETTINGS_COPY.storeFailed} ${store.error.message}`
-        else this.store = store.data
-        if (application.status === 'error') this.identityError = `${SETTINGS_COPY.identityFailed} ${application.error.message}`
-        else this.application = application.data
-        try {
-          const session = await commands.getWorkspaceSession()
-          if (session.status === 'error') {
-            this.savedWorkspaceTabCount = null
-            this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
-          } else {
-            this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
-          }
-        } catch {
+        const session = await commands.getWorkspaceSession()
+        if (session.status === 'error') {
           this.savedWorkspaceTabCount = null
           this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
+        } else {
+          this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
         }
-      } catch (reason: unknown) {
-        this.identityError = `${SETTINGS_COPY.identityFailed} ${errorMessage(reason, String(reason))}`
+      } catch {
+        this.savedWorkspaceTabCount = null
+        this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
       }
     },
     async writeSettings(next: AppSettings): Promise<boolean> {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -8,18 +8,28 @@ import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vu
 import GcSettingsSectionContent from '@/components/organisms/GcSettingsSectionContent.vue'
 import GcSettingsLiveEffect from '@/components/organisms/GcSettingsLiveEffect.vue'
 import { retrySessionPersistence } from '@/composables/useSessionPersistence'
-import { DEFAULT_SETTINGS_SECTION, SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
+import { DEFAULT_SETTINGS_SECTION, SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import type { SettingsSection, SettingsSectionId } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import '@/styles/settings.css'
 
 const settings = useSettingsStore()
 const shell = useShellStore()
+const toasts = useToastStore()
 const { error, identityError, sessionReadError, sessionError, busy, loading } = storeToRefs(settings)
 const retryingSession = ref(false)
 const section = ref<SettingsSectionId>(DEFAULT_SETTINGS_SECTION)
 const current = computed<SettingsSection>(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value) ?? SETTINGS_SECTIONS[0])
+
+watch(identityError, value => {
+  if (value !== null) toasts.show({ key: SETTINGS_TOAST_KEYS.identityRead, kind: 'error', message: value })
+})
+
+watch(sessionReadError, value => {
+  if (value !== null) toasts.show({ key: SETTINGS_TOAST_KEYS.sessionRead, kind: 'error', message: value })
+})
 
 async function retrySession(): Promise<void> {
   retryingSession.value = true
@@ -58,7 +68,7 @@ onMounted(() => {
       </button>
     </header>
     <div
-      v-if="error !== null || identityError !== null || sessionReadError !== null || sessionError !== null"
+      v-if="error !== null || sessionError !== null"
       class="gc-settings-alerts"
     >
       <p
@@ -66,12 +76,6 @@ onMounted(() => {
         role="alert"
       >
         {{ error }}
-      </p>
-      <p v-if="identityError !== null" role="alert">
-        {{ identityError }}
-      </p>
-      <p v-if="sessionReadError !== null" role="alert">
-        {{ sessionReadError }}
       </p>
       <div
         v-if="sessionError !== null"

@@ -65,8 +65,8 @@ export const SETTINGS_COPY = {
   saving: 'Saving…',
   saveFailed: 'Could not save the setting.',
   loadFailed: 'Could not load settings.',
-  storeFailed: 'Could not read the durable store.',
-  identityFailed: 'Could not read the application identity.',
+  storeFailed: 'Could not load storage details.',
+  identityFailed: 'Could not load application details.',
   restoreSessionLabel: 'Restore the previous session on launch',
   restoreSessionHint: 'Reopens the tabs that were open when GitVane last closed.',
   densityLabel: 'Interface density',
@@ -89,6 +89,11 @@ export const SETTINGS_COPY = {
   aboutName: 'Application',
   aboutVersion: 'Version',
   persistedNote: 'Changes persist immediately.',
+} as const
+
+export const SETTINGS_TOAST_KEYS = {
+  identityRead: 'settings-identity-read',
+  sessionRead: 'settings-session-read',
 } as const
 
 export const DENSITY_OPTIONS = [

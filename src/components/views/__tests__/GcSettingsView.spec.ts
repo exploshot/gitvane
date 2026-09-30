@@ -9,6 +9,7 @@ import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SEC
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 
 const { commands, retrySessionPersistence } = vi.hoisted(() => ({
   commands: {
@@ -146,22 +147,35 @@ describe('GcSettingsView', () => {
   })
 
   it('describes saved workspace tabs in user terms', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({
+      status: 'ok',
+      data: { ...structuredClone(defaults), general: { restoreSessionOnLaunch: true } },
+    })
     const { wrapper } = await panel()
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
     expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.storeSessionRows)
   })
 
-  it('keeps saved-session read failures visible when settings load completes afterward', async () => {
+  it('maps identity and saved-session read failures to toasts without exposing store diagnostics', async () => {
     let resolveSettings: (result: unknown) => void = () => undefined
     commands.getAppSettings.mockReturnValueOnce(new Promise(resolve => { resolveSettings = resolve }))
+    commands.getStoreIdentity.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Identity database is unreadable' } })
     commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Session database is unreadable' } })
     const { wrapper } = await panel()
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe(SETTINGS_COPY.sessionLoadFailed)
+    expect(useToastStore().items.map(toast => toast.message)).toEqual([
+      SETTINGS_COPY.storeFailed,
+      SETTINGS_COPY.sessionLoadFailed,
+    ])
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Identity database is unreadable')
+    expect(wrapper.text()).not.toContain('Session database is unreadable')
     resolveSettings({ status: 'ok', data: structuredClone(defaults) })
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe(SETTINGS_COPY.sessionLoadFailed)
-    expect(wrapper.text()).not.toContain('Session database is unreadable')
+    expect(useToastStore().items.map(toast => toast.message)).toEqual([
+      SETTINGS_COPY.storeFailed,
+      SETTINGS_COPY.sessionLoadFailed,
+    ])
   })
 
   it('persists a toggle immediately and updates the live effect without a save button', async () => {
@@ -271,7 +285,8 @@ describe('GcSettingsView', () => {
     expect(rail.text()).toContain(SETTINGS_ENGINE_COPY.liveScope)
     expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.telemetry)
     expect(rail.text()).not.toContain(SETTINGS_COPY.persistedNote)
-    expect(wrapper.get('.gc-settings-toolbar').text()).toContain(SETTINGS_ENGINE_COPY.optionsNote)
+    expect(wrapper.get('.gc-settings-toolbar').text().split(SETTINGS_ENGINE_COPY.optionsNote)).toHaveLength(2)
+    expect(rail.text()).not.toContain(SETTINGS_ENGINE_COPY.optionsNote)
     expect(wrapper.get('.gc-settings-toolbar').text()).not.toContain(SETTINGS_COPY.persistedNote)
   })
 

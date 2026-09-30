@@ -253,7 +253,8 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         Arc::clone(&sql_store),
         Arc::clone(&sql_store),
     )?);
-    let registry = ngg::oauth_commands::sign_in_registry(Arc::clone(&providers))?;
+    let registry =
+        ngg::oauth_commands::sign_in_registry(Arc::clone(&providers), app.handle().clone())?;
     app.manage(providers);
     app.manage(Arc::clone(&registry));
     register_oauth_deep_link(app, registry)?;

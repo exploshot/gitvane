@@ -3,26 +3,29 @@ import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import { savedPrViewDraftToQuery, savedPrViewQueryToDraft, savedPrViewRejectedToDraft } from '@/composables/savedPrViewFilter'
 import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
-import type { SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
+import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import {
   SAVED_PR_VIEW_CLAUSE_FIELDS,
+  SAVED_PR_VIEW_BOOLEAN_OPTIONS,
   SAVED_PR_VIEW_COPY,
   SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD,
+  SAVED_PR_VIEW_DEFAULT_BOOLEAN,
   SAVED_PR_VIEW_DEFAULT_STATE,
   SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS,
   SAVED_PR_VIEW_STATE_OPTIONS,
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
-import { errorMessage } from '@/utils/ipcError'
+import { savedPrViewErrorMessage } from '@/utils/savedPrViewError'
+import { useToastStore } from '@/stores/toasts'
 import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
 
 const props = defineProps<{
   open: boolean
-  entry: SavedPrViewEvaluableEntry | null
+  entry: SavedPrViewEntry | null
   savedId: string | null
   namespace: string
   nextSortOrder: number
@@ -37,7 +40,10 @@ const emit = defineEmits<{
 const store = useSavedPrViewsStore()
 const name = ref('')
 const clauses = ref<SavedPrViewDraftClause[]>([])
-const editable = ref(true)
+const operator = ref<'and' | 'or'>('and')
+const rawMode = ref(false)
+const rawQuery = ref('')
+const rejectedClauses = ref<string[]>([])
 const preview = ref<SavedPrViewMatchPreview | null>(null)
 const previewing = ref(false)
 const previewError = ref<string | null>(null)
@@ -48,13 +54,26 @@ function defaultClause(): SavedPrViewDraftClause {
 }
 
 const title = computed(() => (props.entry === null ? SAVED_PR_VIEW_COPY.createTitle : SAVED_PR_VIEW_COPY.editTitle))
-const query = computed(() => savedPrViewDraftToQuery(clauses.value))
-const submittable = computed(() => editable.value && name.value.trim().length > 0 && query.value !== null && !props.pending)
+const query = computed<PrQuery | null>(() => {
+  if (!rawMode.value) return savedPrViewDraftToQuery(clauses.value, operator.value)
+  try {
+    const parsed: unknown = JSON.parse(rawQuery.value)
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? parsed as PrQuery : null
+  } catch {
+    return null
+  }
+})
+const submittable = computed(() => name.value.trim().length > 0 && query.value !== null
+  && rejectedClauses.value.length === 0
+  && (!(rawMode.value || props.entry?.kind === 'rejected')
+    || preview.value !== null && previewError.value === null && !previewing.value)
+  && !props.pending)
 
 const previewLabel = computed<string>(() => {
   if (query.value === null) return SAVED_PR_VIEW_COPY.previewEmpty
   if (previewing.value) return SAVED_PR_VIEW_COPY.previewPending
-  if (previewError.value !== null) return SAVED_PR_VIEW_COPY.previewFailed
+  if (previewError.value !== null) return previewError.value
   const matched = preview.value
   if (matched === null) return SAVED_PR_VIEW_COPY.previewEmpty
   return matched.truncated
@@ -70,7 +89,9 @@ const debouncedPreview = useDebouncedFn((next: PrQuery, generation: number) => {
   }).catch((reason: unknown) => {
     if (generation !== previewGeneration) return
     preview.value = null
-    previewError.value = errorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed)
+    const message = savedPrViewErrorMessage(reason, SAVED_PR_VIEW_COPY.previewFailed)
+    previewError.value = message
+    useToastStore().show({ key: 'saved-pr-view-preview-error', kind: 'error', message })
     previewing.value = false
   })
 }, SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
@@ -81,17 +102,31 @@ function reset(): void {
   preview.value = null
   previewing.value = false
   previewError.value = null
+  rejectedClauses.value = []
   const entry = props.entry
   if (entry === null) {
     name.value = ''
     clauses.value = [defaultClause()]
-    editable.value = true
+    operator.value = 'and'
+    rawMode.value = false
+    rawQuery.value = ''
+    return
+  }
+  name.value = entry.name
+  if (entry.kind === 'rejected') {
+    const repair = savedPrViewRejectedToDraft(entry.rejection)
+    rawMode.value = repair.rawMode
+    rawQuery.value = repair.rawQuery
+    operator.value = repair.operator
+    clauses.value = repair.clauses
+    rejectedClauses.value = repair.rejectedClauses
     return
   }
   const draft = savedPrViewQueryToDraft(entry.view.filter)
-  name.value = entry.name
-  editable.value = draft !== null
-  clauses.value = draft ?? []
+  rawMode.value = draft === null
+  rawQuery.value = JSON.stringify(entry.view.filter, null, 2)
+  operator.value = draft?.operator ?? 'and'
+  clauses.value = draft?.clauses ?? []
 }
 
 watch(() => [props.open, props.entry] as const, ([open]) => { if (open) reset() }, { immediate: true })
@@ -118,18 +153,40 @@ function removeClause(index: number): void {
   clauses.value = clauses.value.filter((_, position) => position !== index)
 }
 
+function removeRejectedClause(index: number): void {
+  rejectedClauses.value = rejectedClauses.value.filter((_, position) => position !== index)
+  if (clauses.value.length === 0 && !rawMode.value) clauses.value = [defaultClause()]
+}
+
 function setField(index: number, field: SavedPrViewClauseField): void {
   clauses.value = clauses.value.map((clause, position) => (
     position === index
-      ? { field, value: field === 'state' ? SAVED_PR_VIEW_DEFAULT_STATE : '' }
+      ? { field, negated: clause.negated, value: field === 'state' ? SAVED_PR_VIEW_DEFAULT_STATE
+        : field === 'hasConflict' || field === 'isStacked' ? SAVED_PR_VIEW_DEFAULT_BOOLEAN : '' }
       : clause
   ))
 }
 
 function setValue(index: number, value: string): void {
   clauses.value = clauses.value.map((clause, position) => (
-    position === index ? { field: clause.field, value } : clause
+    position === index ? { ...clause, value } : clause
   ))
+}
+
+function setNegated(index: number, negated: boolean): void {
+  clauses.value = clauses.value.map((clause, position) => (
+    position === index ? { ...clause, negated } : clause
+  ))
+}
+
+function onOperatorChange(event: Event): void {
+  const target = event.target
+  if (target instanceof HTMLSelectElement && (target.value === 'and' || target.value === 'or')) operator.value = target.value
+}
+
+function onNegatedChange(index: number, event: Event): void {
+  const target = event.target
+  if (target instanceof HTMLInputElement) setNegated(index, target.checked)
 }
 
 function onFieldChange(index: number, event: Event): void {
@@ -166,14 +223,26 @@ function submit(): void {
           type="text"
           :data-ui="`${namespace}.name`"
           :placeholder="SAVED_PR_VIEW_COPY.namePlaceholder"
-          :disabled="!editable"
         >
       </label>
 
-      <p v-if="!editable" role="alert" :data-ui="`${namespace}.not-editable`" class="saved-view-editor-note">{{ SAVED_PR_VIEW_COPY.notEditable }}</p>
+      <label v-if="rawMode" class="saved-view-field">
+        <span>{{ SAVED_PR_VIEW_COPY.rawQueryLabel }}</span>
+        <textarea v-model="rawQuery" :data-ui="`${namespace}.raw-query`" rows="8" />
+        <span>{{ SAVED_PR_VIEW_COPY.rawQueryHelp }}</span>
+      </label>
 
-      <fieldset v-else class="saved-view-conditions">
+      <div v-for="(clause, index) in rejectedClauses" :key="index" :data-ui="`${namespace}.invalid-clause`" class="saved-view-invalid-clause">
+        <span>{{ clause }}</span>
+        <button type="button" :data-ui="`${namespace}.invalid-clause.remove`" @click="removeRejectedClause(index)">{{ SAVED_PR_VIEW_COPY.removeCondition }}</button>
+      </div>
+
+      <fieldset v-if="!rawMode" class="saved-view-conditions">
         <legend>{{ SAVED_PR_VIEW_COPY.conditionsLabel }}</legend>
+        <select :data-ui="`${namespace}.operator`" :value="operator" @change="onOperatorChange">
+          <option value="and">{{ SAVED_PR_VIEW_COPY.allConditions }}</option>
+          <option value="or">{{ SAVED_PR_VIEW_COPY.anyCondition }}</option>
+        </select>
         <div v-for="(clause, index) in clauses" :key="index" :data-ui="`${namespace}.clause`" class="saved-view-clause">
           <label class="saved-view-clause-control">
             <span class="sr-only">{{ SAVED_PR_VIEW_COPY.conditionFieldLabel }}</span>
@@ -186,6 +255,9 @@ function submit(): void {
             <select v-if="clause.field === 'state'" :data-ui="`${namespace}.clause.state`" :value="clause.value" @change="onValueChange(index, $event)">
               <option v-for="option in SAVED_PR_VIEW_STATE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
             </select>
+            <select v-else-if="clause.field === 'hasConflict' || clause.field === 'isStacked'" :data-ui="`${namespace}.clause.boolean`" :value="clause.value" @change="onValueChange(index, $event)">
+              <option v-for="option in SAVED_PR_VIEW_BOOLEAN_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
+            </select>
             <input
               v-else
               type="text"
@@ -194,6 +266,10 @@ function submit(): void {
               :placeholder="SAVED_PR_VIEW_COPY.conditionValuePlaceholder"
               @input="onValueChange(index, $event)"
             >
+          </label>
+          <label class="saved-view-clause-negated">
+            <input type="checkbox" :data-ui="`${namespace}.clause.negated`" :checked="clause.negated === true" @change="onNegatedChange(index, $event)">
+            <span>{{ SAVED_PR_VIEW_COPY.negateCondition }}</span>
           </label>
           <button
             type="button"
@@ -221,15 +297,18 @@ function submit(): void {
 .saved-view-editor { display: flex; flex-direction: column; gap: var(--gc-size-12); min-width: 320px; }
 .saved-view-field { display: flex; flex-direction: column; gap: var(--gc-size-4); font-size: var(--gc-size-11); }
 .saved-view-field input { border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); }
+.saved-view-field textarea { border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); font-family: monospace; }
 .saved-view-conditions { display: flex; flex-direction: column; gap: var(--gc-size-6); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-8); }
 .saved-view-conditions legend { font-size: var(--gc-size-10); color: var(--gc-tx2); }
 .saved-view-clause { display: flex; align-items: center; gap: var(--gc-size-6); }
 .saved-view-clause-control { flex: 1; min-width: 0; }
+.saved-view-clause-negated { display: flex; align-items: center; gap: var(--gc-size-4); font-size: var(--gc-size-10); }
 .saved-view-clause-control select, .saved-view-clause-control input { width: 100%; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); font-size: var(--gc-size-11); }
 .saved-view-clause-remove { flex: none; font-size: var(--gc-size-10); color: var(--gc-tx2); }
 .saved-view-clause-remove:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
 .saved-view-editor-preview { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-editor-note { font-size: var(--gc-size-11); color: var(--gc-tx2); }
+.saved-view-invalid-clause { display: flex; justify-content: space-between; gap: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-11); }
 .saved-view-editor-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-6); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

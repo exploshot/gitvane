@@ -453,6 +453,7 @@ fn sections_migration_preserves_pending_publication() {
         BASE_TIMESTAMP,
     )
     .expect("begin publication");
+    crate::sql_support::revert_after(&mut connection, SECTION_INDEX_MIGRATION_VERSION);
     let reverted =
         connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
     assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
@@ -2069,6 +2070,7 @@ fn provider_page_close_with_same_head_invalidates_current_analysis_and_retains_o
                 review_decision: None,
                 provider_updated_at: None,
                 reviewers: None,
+                facts: Default::default(),
             }],
             next_cursor: None,
             observed_at: BASE_TIMESTAMP + 2,
@@ -2152,6 +2154,7 @@ fn inbox_close_with_same_head_invalidates_current_analysis_and_retains_override(
                 review_decision: None,
                 provider_updated_at: None,
                 reviewers: None,
+                facts: Default::default(),
             },
         }],
         BASE_TIMESTAMP + 2,
@@ -2736,6 +2739,7 @@ fn sections_migration_preserves_analysis_and_expansion_choices() {
         )
         .expect("expansion saved before upgrade");
     }
+    crate::sql_support::revert_after(&mut connection, SECTION_INDEX_MIGRATION_VERSION);
     let reverted =
         connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
     assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
@@ -2798,6 +2802,7 @@ fn sections_migration_removes_analysis_with_unreadable_page() {
         },
     )
     .expect("section expanded");
+    crate::sql_support::revert_after(&mut connection, SECTION_INDEX_MIGRATION_VERSION);
     let reverted =
         connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
     assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
@@ -2838,6 +2843,7 @@ fn sections_backfill_is_idempotent_after_interruption() {
         BASE_TIMESTAMP,
     )
     .expect("section analysis saved");
+    crate::sql_support::revert_after(&mut connection, SECTION_INDEX_MIGRATION_VERSION);
     let reverted =
         connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
     assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
@@ -2867,6 +2873,7 @@ fn sections_backfill_does_not_rescan_analysis_without_sections() {
         BASE_TIMESTAMP,
     )
     .expect("analysis without sections saved");
+    crate::sql_support::revert_after(&mut connection, SECTION_INDEX_MIGRATION_VERSION);
     let reverted =
         connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
     assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);

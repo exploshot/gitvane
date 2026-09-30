@@ -118,6 +118,80 @@ pub struct PullRequestRecord {
     pub labels: Option<Vec<String>>,
     pub review_decision: Option<PullRequestReviewDecision>,
     pub provider_updated_at: Option<i64>,
+    pub facts: PullRequestFacts,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestFacts {
+    pub presence: shared_types::pull_request_fact_presence::PullRequestFactPresence,
+    pub assignees: Option<Vec<String>>,
+    pub ci_status: Option<String>,
+    pub has_conflict: Option<bool>,
+    pub conflict_target_oid: Option<CommitOid>,
+    pub conflict_attempt_head_oid: Option<CommitOid>,
+    pub conflict_retry_after: Option<i64>,
+    pub is_stacked: Option<bool>,
+    pub additions: Option<i64>,
+    pub deletions: Option<i64>,
+    pub change_size_head_oid: Option<CommitOid>,
+    pub change_size_base_oid: Option<CommitOid>,
+    pub changes_count: Option<i64>,
+    pub head_ref_name: Option<String>,
+    pub base_ref_name: Option<String>,
+}
+
+impl PullRequestFacts {
+    pub fn has_pending_conflict(&self) -> bool {
+        self.presence.has_conflict && self.has_conflict.is_none()
+    }
+
+    pub fn refresh_marker_at(&self, fetched_at: i64, head_oid: &CommitOid) -> Option<i64> {
+        (self.has_refresh_evidence()
+            && (!self.has_pending_conflict()
+                || self.conflict_attempt_head_oid.as_ref() == Some(head_oid)))
+        .then_some(fetched_at)
+    }
+
+    pub fn has_refresh_evidence(&self) -> bool {
+        self.presence.any()
+            || self.assignees.is_some()
+            || self.ci_status.is_some()
+            || self.has_conflict.is_some()
+            || self.conflict_target_oid.is_some()
+            || self.conflict_attempt_head_oid.is_some()
+            || self.conflict_retry_after.is_some()
+            || self.is_stacked.is_some()
+            || self.additions.is_some()
+            || self.deletions.is_some()
+            || self.change_size_head_oid.is_some()
+            || self.change_size_base_oid.is_some()
+            || self.changes_count.is_some()
+            || self.head_ref_name.is_some()
+            || self.base_ref_name.is_some()
+    }
+
+    pub fn validated(&self) -> Result<()> {
+        if let Some(assignees) = &self.assignees {
+            validate_labels(assignees)?;
+            for login in assignees {
+                validate_login(login)?;
+            }
+        }
+        if let Some(status) = &self.ci_status {
+            validate_text_field(status, MAX_TEXT_FIELD_BYTES)?;
+        }
+        for branch in [&self.head_ref_name, &self.base_ref_name].into_iter().flatten() {
+            validate_text_field(branch, MAX_TEXT_FIELD_BYTES)?;
+        }
+        for size in [self.additions, self.deletions, self.changes_count].into_iter().flatten() {
+            if size < 0 {
+                return Err(Error::Validation {
+                    reason: "pull request change size is negative".to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -306,7 +380,8 @@ impl PullRequestRecord {
     pub fn validated(&self) -> Result<()> {
         validate_text_field(&self.remote_pull_request_id, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.title, MAX_TEXT_FIELD_BYTES)?;
-        validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)
+        validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)?;
+        self.facts.validated()
     }
 }
 

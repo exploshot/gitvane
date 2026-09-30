@@ -798,6 +798,16 @@ pub fn upsert_pull_request(
                 metadata_change.closed_changed,
                 record.fetched_at,
             )?;
+            PullRequestRepository::recompute_stack_membership(
+                connection,
+                &record.provider_repository_id,
+            )?;
+            if let Some(previous_repository_id) = metadata_change.previous_repository_id {
+                PullRequestRepository::recompute_stack_membership(
+                    connection,
+                    &previous_repository_id,
+                )?;
+            }
             Ok(reconciliation)
         }),
     )
@@ -1278,7 +1288,22 @@ pub fn begin_pull_request_refresh(
         pull_request_sync::BEGIN_REFRESH_OPERATION,
         PULL_REQUEST_SYNC_STATE_TABLE,
         connection.transaction::<PullRequestSyncState, SqlTransactionError, _>(|connection| {
-            let state = pull_request_sync::begin(connection, scope, started_at)?;
+            let state = pull_request_sync::begin(connection, scope, started_at, false)?;
+            Ok(state)
+        }),
+    )
+}
+
+pub fn begin_pull_request_full_refresh(
+    connection: &mut SqliteConnection,
+    scope: &PullRequestSyncScope,
+    started_at: i64,
+) -> Result<PullRequestSyncState> {
+    unwrap_transaction(
+        pull_request_sync::BEGIN_REFRESH_OPERATION,
+        PULL_REQUEST_SYNC_STATE_TABLE,
+        connection.transaction::<PullRequestSyncState, SqlTransactionError, _>(|connection| {
+            let state = pull_request_sync::begin(connection, scope, started_at, true)?;
             Ok(state)
         }),
     )

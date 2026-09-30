@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PR_INBOX_COPY, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -50,6 +52,22 @@ beforeEach(() => {
 })
 
 describe('pull request inbox store', () => {
+  it('refreshes the selected PR view and count after a changed manual sweep', async () => {
+    const dashboard = usePullRequestDashboardStore()
+    const views = useSavedPrViewsStore()
+    const store = usePullRequestInboxStore()
+    views.providerAccountId = 'provider_account:1'
+    dashboard.activeView = { accountId: 'provider_account:1', filter: { state: 'open' } }
+    const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
+    const refreshMatchCounts = vi.spyOn(views, 'refreshMatchCounts').mockResolvedValue(undefined)
+    mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: true }))
+
+    await store.sweep()
+
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
+  })
+
   it('retains the sweep team outcome after the account page reloads', async () => {
     const status = inboxAccountStatus({ teamMembership: { kind: 'refreshFailed', detail: 'offline' } })
     mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [status], changed: false }))

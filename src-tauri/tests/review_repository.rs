@@ -34,12 +34,17 @@ fn command_registrations(tokens: TokenStream, registrations: &mut Vec<String>) {
     }
 }
 
-#[test]
-fn ipc_inventory_includes_stack_submission_recovery() {
+fn registered_commands() -> Vec<String> {
     let source = include_str!("../src/lib.rs");
     syn::parse_file(source).expect("IPC source must parse");
     let mut registrations = Vec::new();
     command_registrations(source.parse().expect("IPC tokens must parse"), &mut registrations);
+    registrations
+}
+
+#[test]
+fn ipc_inventory_matches_registered_commands() {
+    let registrations = registered_commands();
     assert!(registrations.len() >= MINIMUM_COMMAND_POPULATION);
     let unique: BTreeSet<_> = registrations.iter().collect();
     assert_eq!(registrations.len(), EXPECTED_COMMAND_COUNT);
@@ -51,10 +56,15 @@ fn ipc_inventory_includes_stack_submission_recovery() {
         "get_review_file_diff",
         "preview_stack_submission",
         "confirm_stack_submission",
-        "recover_uncertain_stack_submission",
     ] {
         assert!(unique.contains(&command.to_owned()));
     }
+}
+
+#[test]
+fn ipc_inventory_includes_stack_submission_recovery() {
+    let registrations = registered_commands();
+    assert!(registrations.iter().any(|command| command == "recover_uncertain_stack_submission"));
 }
 
 #[test]

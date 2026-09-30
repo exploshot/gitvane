@@ -148,6 +148,22 @@ pub(crate) struct DbPullRequest {
     pub(crate) labels_json: Option<String>,
     pub(crate) review_decision: Option<PullRequestReviewDecision>,
     pub(crate) provider_updated_at: Option<i64>,
+    pub(crate) assignees_json: Option<String>,
+    pub(crate) ci_status: Option<String>,
+    pub(crate) has_conflict: Option<bool>,
+    pub(crate) conflict_target_oid: Option<CommitOid>,
+    pub(crate) conflict_attempt_head_oid: Option<CommitOid>,
+    pub(crate) conflict_retry_after: Option<i64>,
+    pub(crate) is_stacked: Option<bool>,
+    pub(crate) provider_is_stacked: Option<bool>,
+    pub(crate) additions: Option<i64>,
+    pub(crate) deletions: Option<i64>,
+    pub(crate) change_size_head_oid: Option<CommitOid>,
+    pub(crate) change_size_base_oid: Option<CommitOid>,
+    pub(crate) changes_count: Option<i64>,
+    pub(crate) facts_refreshed_at: Option<i64>,
+    pub(crate) head_ref_name: Option<String>,
+    pub(crate) base_ref_name: Option<String>,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -310,6 +326,7 @@ pub(crate) struct DbPullRequestSyncState {
     pub(crate) failure_code: Option<String>,
     pub(crate) failure_status: Option<i32>,
     pub(crate) failure_message: Option<String>,
+    pub(crate) fact_refresh_pending: bool,
 }
 
 impl DbRepository {
@@ -454,6 +471,23 @@ impl DbPullRequest {
             labels,
             review_decision: self.review_decision,
             provider_updated_at: self.provider_updated_at,
+            facts: crate::sql::records::PullRequestFacts {
+                presence: Default::default(),
+                assignees: self.assignees_json.map(|raw| deserialize_labels(&raw)).transpose()?,
+                ci_status: self.ci_status,
+                has_conflict: self.has_conflict,
+                conflict_target_oid: self.conflict_target_oid,
+                conflict_attempt_head_oid: self.conflict_attempt_head_oid,
+                conflict_retry_after: self.conflict_retry_after,
+                is_stacked: self.is_stacked,
+                additions: self.additions,
+                deletions: self.deletions,
+                change_size_head_oid: self.change_size_head_oid,
+                change_size_base_oid: self.change_size_base_oid,
+                changes_count: self.changes_count,
+                head_ref_name: self.head_ref_name,
+                base_ref_name: self.base_ref_name,
+            },
         };
         record.validated()?;
         Ok(record)
@@ -480,6 +514,27 @@ impl DbPullRequest {
             labels_json,
             review_decision: record.review_decision,
             provider_updated_at: record.provider_updated_at,
+            assignees_json: record
+                .facts
+                .assignees
+                .as_ref()
+                .map(|names| serialize_labels(names))
+                .transpose()?,
+            ci_status: record.facts.ci_status.clone(),
+            has_conflict: record.facts.has_conflict,
+            conflict_target_oid: record.facts.conflict_target_oid.clone(),
+            conflict_attempt_head_oid: record.facts.conflict_attempt_head_oid.clone(),
+            conflict_retry_after: record.facts.conflict_retry_after,
+            is_stacked: record.facts.is_stacked,
+            provider_is_stacked: record.facts.is_stacked,
+            additions: record.facts.additions,
+            deletions: record.facts.deletions,
+            change_size_head_oid: record.facts.change_size_head_oid.clone(),
+            change_size_base_oid: record.facts.change_size_base_oid.clone(),
+            changes_count: record.facts.changes_count,
+            facts_refreshed_at: record.facts.refresh_marker_at(record.fetched_at, &record.head_oid),
+            head_ref_name: record.facts.head_ref_name.clone(),
+            base_ref_name: record.facts.base_ref_name.clone(),
         })
     }
 }
@@ -650,6 +705,7 @@ impl DbPullRequestSyncState {
             failure_code,
             failure_status,
             failure_message,
+            fact_refresh_pending: false,
         }
     }
 }

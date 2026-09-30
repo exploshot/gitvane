@@ -100,6 +100,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   deleteSavedPrView: notFixtured('deleteSavedPrView'),
   reorderSavedPrViews: notFixtured('reorderSavedPrViews'),
   previewSavedPrViewMatches: notFixtured('previewSavedPrViewMatches'),
+  listSavedPrViewMatches: notFixtured('listSavedPrViewMatches'),
 
   sweepPullRequestInbox: notFixtured('sweepPullRequestInbox'),
   pollPullRequestInbox: notFixtured('pollPullRequestInbox'),

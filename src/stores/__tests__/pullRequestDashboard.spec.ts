@@ -2,7 +2,14 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
-import type { IpcError, NormalizedPullRequest, PrPageResponse, ProviderRepository } from '@/types/generated/bindings'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useToastStore } from '@/stores/toasts'
+import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
+import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
+import type { IpcError, NormalizedPullRequest, PrPageResponse, PrQuery, ProviderRepository } from '@/types/generated/bindings'
+
+const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn(), previewSavedPrViewMatches: vi.fn() }))
+vi.mock('@/api/savedPrViews', () => savedViewApi)
 
 const api = vi.hoisted(() => {
   class PullRequestApiError extends Error {
@@ -56,6 +63,7 @@ function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
   return {
     items: [], page: 0, limit: 50, returned: 0, truncated: false,
     freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: ACCOUNT_ID,
+    needsFactRefresh: false,
     ...overrides,
   }
 }
@@ -66,6 +74,52 @@ beforeEach(() => {
 })
 
 describe('pull request dashboard store', () => {
+  it('loads an account-wide saved view before a repository mounts', async () => {
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({
+      rows: [{ pullRequest: pr(), repositoryRemoteId: otherRepository.remoteId, repositoryFullPath: otherRepository.fullPath }],
+      truncated: false,
+    })
+    const store = usePullRequestDashboardStore()
+    store.setSavedView(ACCOUNT_ID, { assignee: 'octocat' })
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    expect(store.items).toHaveLength(1)
+    expect(store.viewRows[0]?.repositoryRemoteId).toBe(otherRepository.remoteId)
+    expect(api.listCachedPullRequests).not.toHaveBeenCalled()
+    expect(api.syncPullRequests).not.toHaveBeenCalled()
+  })
+
+  it('maps a saved view query failure to a toast without exposing the IPC message', async () => {
+    const rawMessage = 'sqlite internal query detail'
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockRejectedValue(new api.PullRequestApiError({ code: 'validation', message: rawMessage }))
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    store.setSavedView(ACCOUNT_ID, { state: 'open' })
+    await vi.waitFor(() => expect(store.loadState).toBe('error'))
+    const toasts = useToastStore().items
+    expect(toasts.length).toBeGreaterThan(0)
+    expect(toasts.at(-1)?.message).toBe(PR_DASHBOARD_COPY.listValidationError)
+    expect(store.listError).toBe(PR_DASHBOARD_COPY.listValidationError)
+    expect(toasts.map(toast => toast.message).join(' ')).not.toContain(rawMessage)
+  })
+  it.each([
+    { and: [{ state: 'open' }, { assignee: '@me' }] },
+    { and: [{ state: 'open' }, { reviewRequested: '@me' }] },
+    { and: [{ state: 'open' }, { ciStatus: 'failure' }] },
+    { and: [{ state: 'open' }, { stackedOnMyBranches: '@me' }] },
+  ] as PrQuery[])('uses the full default view query for %j', async (filter) => {
+    const matches = [pr({ id: 'view-1', number: 1 }), pr({ id: 'view-2', number: 2 })]
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({
+      rows: matches.map(pullRequest => ({ pullRequest, repositoryRemoteId: repository.remoteId, repositoryFullPath: repository.fullPath })),
+      truncated: false,
+    })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    store.setSavedView(ACCOUNT_ID, filter)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledWith(ACCOUNT_ID, filter)
+    expect(store.displayItems.length).toBe(matches.length)
+  })
   it('loads the default open filter page and exposes the returned items', async () => {
     const items = [pr({ number: 3 }), pr({ number: 1 }), pr({ number: 2 })]
     api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))
@@ -89,6 +143,22 @@ describe('pull request dashboard store', () => {
     store.setFilter('closed')
     await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50))
     expect(store.filter).toBe('closed')
+  })
+
+  it('clears the highlighted view and its list predicate together when a pill is selected', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
+    const store = usePullRequestDashboardStore()
+    const views = useSavedPrViewsStore()
+    store.setRepository(repository)
+    store.setSavedView(ACCOUNT_ID, { reviewRequested: '@me' }, 'review-view')
+    expect(views.selectedViewId).toBe('review-view')
+    expect(store.activeView?.filter).toEqual({ reviewRequested: '@me' })
+
+    store.setFilter('closed')
+    await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50))
+    expect(views.selectedViewId).toBeNull()
+    expect(store.activeView).toBeNull()
   })
 
   it('reports an unsupported sync instead of a silent idle state', async () => {
@@ -177,7 +247,9 @@ describe('pull request dashboard store', () => {
     await store.refresh()
 
     expect(store.syncState).toBe('error')
-    expect(store.syncError).toBe('No network connection.')
+    expect(store.syncError).toBe(PR_DASHBOARD_COPY.syncError)
+    expect(useToastStore().items.at(-1)?.message).toBe(PR_DASHBOARD_COPY.syncError)
+    expect(JSON.stringify(useToastStore().items)).not.toContain('No network connection.')
     expect(store.emptyState).toBe('none')
     expect(store.items).toHaveLength(1)
   })
@@ -197,6 +269,23 @@ describe('pull request dashboard store', () => {
     await refreshing
 
     expect(store.syncState).toBe('idle')
+  })
+
+  it('reloads saved view counts with the list after a PR sync', async () => {
+    const views = useSavedPrViewsStore()
+    views.providerAccountId = ACCOUNT_ID
+    views.views = [customView()]
+    views.matchCounts = { 'custom-1': matchPreview({ matched: 1 }) }
+    savedViewApi.previewSavedPrViewMatches.mockResolvedValue(matchPreview({ matched: 2 }))
+    api.listCachedPullRequests.mockResolvedValue(page({ items: [pr(), pr({ id: 'pr-2', number: 2 })], returned: 2 }))
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    await store.refresh()
+    expect(store.items).toHaveLength(2)
+    expect(views.matchCounts['custom-1']?.matched).toBe(store.items.length)
+    expect(savedViewApi.previewSavedPrViewMatches).toHaveBeenCalledWith(ACCOUNT_ID, views.views[0]?.filter)
   })
 
   it('drops an out-of-order cache read after the repository changes', async () => {

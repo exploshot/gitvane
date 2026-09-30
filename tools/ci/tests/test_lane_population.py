@@ -16,10 +16,15 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1899))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1898)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 15))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 15)
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 593))
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 393))
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 611))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 604))
+        self.assertEqual(module.FILTERED_TESTS['store'][1], 603)
 
     def test_reduced_inventory_without_commit_row_actions_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):

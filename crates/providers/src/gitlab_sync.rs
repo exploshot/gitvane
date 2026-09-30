@@ -10,12 +10,13 @@ use crate::contract::{
     sync::{
         bounded_title, checked_labels, checked_pr_number, checked_reviewers, FullDatabaseId,
         PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
-        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncItem, PullRequestSyncPage,
-        PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
+        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
+        PullRequestSyncPage, PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS,
+        MAX_SYNC_REVIEWERS,
     },
     time::{Timestamp, MIN_EPOCH_SECONDS},
 };
-use crate::github::borrow_path;
+use crate::github::{borrow_path, page_query};
 use crate::gitlab::{gitlab_merge_requests_query, GitlabAdapter, GITLAB_QUERY_STATE_ALL};
 use crate::transport::pagination::PageCursor;
 use crate::wire;
@@ -30,8 +31,227 @@ const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
 const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
 const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
 const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
+const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
+pub const MAX_GITLAB_DIFF_PAGES: usize = 4;
+pub const MAX_GITLAB_DIFF_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitlabChangeSize {
+    Unchanged,
+    Absent,
+    Counted { additions: i64, deletions: i64 },
+}
+
+enum GitlabMergeStatus {
+    CanBeMerged,
+    Mergeable,
+    CannotBeMerged,
+    Conflict,
+    Unchecked,
+    Checking,
+    CannotBeMergedRecheck,
+    Preparing,
+    Finished,
+    Other,
+}
+
+impl GitlabMergeStatus {
+    fn parse(raw: &str) -> Self {
+        match raw {
+            "can_be_merged" => Self::CanBeMerged,
+            "mergeable" => Self::Mergeable,
+            "cannot_be_merged" => Self::CannotBeMerged,
+            "conflict" => Self::Conflict,
+            "unchecked" => Self::Unchecked,
+            "checking" | "approvals_syncing" => Self::Checking,
+            "cannot_be_merged_recheck" => Self::CannotBeMergedRecheck,
+            "preparing" => Self::Preparing,
+            "not_approved"
+            | "ci_must_pass"
+            | "ci_still_running"
+            | "commits_status"
+            | "discussions_not_resolved"
+            | "draft_status"
+            | "jira_association_missing"
+            | "locked_lfs_files"
+            | "locked_paths"
+            | "merge_time"
+            | "need_rebase"
+            | "merge_request_blocked"
+            | "not_open"
+            | "requested_changes"
+            | "security_policy_pipeline_check"
+            | "security_policy_violations"
+            | "status_checks_must_pass"
+            | "title_regex" => Self::Finished,
+            _ => Self::Other,
+        }
+    }
+
+    fn is_pending(&self) -> bool {
+        matches!(
+            self,
+            Self::Unchecked
+                | Self::Checking
+                | Self::CannotBeMergedRecheck
+                | Self::Preparing
+                | Self::Other
+        )
+    }
+
+    fn conflict(&self, has_conflicts: Option<bool>) -> Option<bool> {
+        match self {
+            Self::Conflict => Some(true),
+            Self::CannotBeMerged | Self::CanBeMerged | Self::Mergeable | Self::Finished => {
+                has_conflicts
+            }
+            Self::Unchecked
+            | Self::Checking
+            | Self::CannotBeMergedRecheck
+            | Self::Preparing
+            | Self::Other => None,
+        }
+    }
+}
+
+fn gitlab_merge_status(
+    value: &Value,
+) -> Result<(Option<GitlabMergeStatus>, Option<GitlabMergeStatus>)> {
+    let detailed = match value.get("detailed_merge_status") {
+        Some(Value::String(status)) => Some(GitlabMergeStatus::parse(status)),
+        Some(Value::Null) | None => None,
+        Some(_) => return Err(wire::rejected("detailed_merge_status")),
+    };
+    let legacy = match value.get("merge_status") {
+        Some(Value::String(status)) => Some(GitlabMergeStatus::parse(status)),
+        Some(Value::Null) | None => None,
+        Some(_) => return Err(wire::rejected("merge_status")),
+    };
+    Ok((detailed, legacy))
+}
+
+fn gitlab_has_conflict(value: &Value) -> Result<Option<bool>> {
+    let has_conflicts = match value.get("has_conflicts") {
+        Some(Value::Bool(has_conflicts)) => Some(*has_conflicts),
+        Some(Value::Null) | None => None,
+        Some(_) => return Err(wire::rejected("has_conflicts")),
+    };
+    let (detailed, legacy) = gitlab_merge_status(value)?;
+    if detailed.as_ref().is_some_and(GitlabMergeStatus::is_pending)
+        || legacy.as_ref().is_some_and(GitlabMergeStatus::is_pending)
+    {
+        return Ok(None);
+    }
+    Ok(detailed.or(legacy).and_then(|status| status.conflict(has_conflicts)))
+}
 
 impl GitlabAdapter {
+    pub async fn pull_request_conflict(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u32,
+        full_database_id: FullDatabaseId,
+        head_oid: &str,
+        target_oid: Option<&str>,
+        target_branch: Option<&str>,
+    ) -> Result<Option<bool>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), number.to_string()]);
+        let value = self.client().get(&borrow_path(&path)).await?;
+        let target_id = RemoteRepositoryId::from_number(wire::count(&value, "target_project_id")?);
+        if &target_id != repository.remote_id()
+            || checked_pr_number(wire::count(&value, "iid")?)? != number
+            || FullDatabaseId::parse(wire::present(&value, "id")?)? != full_database_id
+        {
+            return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+        }
+        if wire::commit_oid_field(&value, "sha")? != head_oid {
+            return Ok(None);
+        }
+        let detail_target_oid = wire::optional_object(&value, "diff_refs")?
+            .map(|diff| wire::optional_commit_oid(diff, "start_sha"))
+            .transpose()?
+            .flatten();
+        let detail_target_branch = wire::optional_text(&value, "target_branch")?;
+        if target_oid.is_some_and(|expected| detail_target_oid.as_deref() != Some(expected))
+            || target_branch
+                .is_some_and(|expected| detail_target_branch.as_deref() != Some(expected))
+        {
+            return Ok(None);
+        }
+        gitlab_has_conflict(&value)
+    }
+
+    pub async fn pull_request_change_size(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u32,
+        head_oid: &str,
+        base_oid: Option<&str>,
+        cached_head_oid: Option<&str>,
+        cached_base_oid: Option<&str>,
+        cached_additions: Option<i64>,
+        cached_deletions: Option<i64>,
+    ) -> Result<GitlabChangeSize> {
+        let mut path = self.repository_path(repository)?;
+        if cached_head_oid == Some(head_oid)
+            && cached_base_oid == base_oid
+            && (cached_additions.is_some() == cached_deletions.is_some())
+        {
+            return Ok(GitlabChangeSize::Unchanged);
+        }
+        path.extend(["merge_requests".into(), number.to_string(), "diffs".into()]);
+        let query = page_query();
+        let mut cursor = PageCursor::First;
+        let mut pages = 0usize;
+        let mut bytes = 0usize;
+        let mut files = 0usize;
+        let mut additions = 0i64;
+        let mut deletions = 0i64;
+        loop {
+            if pages >= MAX_GITLAB_DIFF_PAGES {
+                return Ok(GitlabChangeSize::Absent);
+            }
+            let page = self.client().page(&borrow_path(&path), &query, cursor).await?;
+            pages += 1;
+            for file in &page.items {
+                files += 1;
+                if wire::optional_flag(file, "too_large")? == Some(true)
+                    || wire::optional_flag(file, "collapsed")? == Some(true)
+                {
+                    return Ok(GitlabChangeSize::Absent);
+                }
+                let diff =
+                    wire::present(file, "diff")?.as_str().ok_or_else(|| wire::rejected("diff"))?;
+                bytes = bytes.saturating_add(diff.len());
+                if bytes > MAX_GITLAB_DIFF_BYTES || diff.is_empty() {
+                    return Ok(GitlabChangeSize::Absent);
+                }
+                let mut in_hunk = false;
+                for line in diff.lines() {
+                    if line.starts_with("@@") {
+                        in_hunk = true;
+                    } else if in_hunk && line.starts_with('+') {
+                        additions = additions
+                            .checked_add(1)
+                            .ok_or_else(|| wire::rejected("diff.additions"))?;
+                    } else if in_hunk && line.starts_with('-') {
+                        deletions = deletions
+                            .checked_add(1)
+                            .ok_or_else(|| wire::rejected("diff.deletions"))?;
+                    }
+                }
+            }
+            match page.next {
+                Some(next) => cursor = PageCursor::Next(next),
+                None if files > 0 => {
+                    return Ok(GitlabChangeSize::Counted { additions, deletions });
+                }
+                None => return Err(wire::rejected("diffs")),
+            }
+        }
+    }
+
     pub async fn sync_pull_requests(
         &self,
         repository: &RepositoryIdentity,
@@ -181,6 +401,7 @@ pub(crate) fn parse_gitlab_item_for_project(
     if &target_id != repository_id {
         return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
     }
+    let source_id = RemoteRepositoryId::from_number(wire::count(value, "source_project_id")?);
     let full_database_id = FullDatabaseId::parse(wire::present(value, "id")?)?;
     let number = checked_pr_number(wire::count(value, "iid")?)?;
     let title_raw =
@@ -197,6 +418,10 @@ pub(crate) fn parse_gitlab_item_for_project(
     let base_oid = wire::optional_object(value, "diff_refs")?
         .map(|diff| wire::commit_oid_field(diff, "base_sha"))
         .transpose()?;
+    let conflict_target_oid = wire::optional_object(value, "diff_refs")?
+        .map(|diff| wire::optional_commit_oid(diff, "start_sha"))
+        .transpose()?
+        .flatten();
     let author = match value.get("author") {
         None | Some(Value::Null) => None,
         Some(author) => Some(wire::text(author, "username")?),
@@ -231,6 +456,76 @@ pub(crate) fn parse_gitlab_item_for_project(
         Some(_) => return Err(wire::rejected("labels")),
     };
     let reviewers = parse_gitlab_reviewers(value)?;
+    let assignees = match value.get("assignees") {
+        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => Some(
+            nodes.iter().map(|node| wire::text(node, "username")).collect::<Result<Vec<_>>>()?,
+        ),
+        None | Some(Value::Null) => None,
+        _ => return Err(wire::rejected("assignees")),
+    };
+    let ci_status = match value.get("head_pipeline") {
+        Some(pipeline @ Value::Object(_)) => {
+            let status = wire::text(pipeline, "status")?;
+            match status.as_str() {
+                "failed" => Some("failure".to_string()),
+                "created"
+                | "waiting_for_resource"
+                | "preparing"
+                | "pending"
+                | "running"
+                | "success"
+                | "canceled"
+                | "skipped"
+                | "manual"
+                | "scheduled" => Some(status),
+                _ => return Err(wire::rejected("head_pipeline.status")),
+            }
+        }
+        None | Some(Value::Null) => None,
+        _ => return Err(wire::rejected("head_pipeline")),
+    };
+    let has_conflict = gitlab_has_conflict(value)?;
+    let source_branch = wire::optional_text(value, "source_branch")?;
+    let facts = PullRequestSyncFacts {
+        presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
+            assignees: value.get("assignees").is_some(),
+            ci_status: value.get("head_pipeline").is_some(),
+            has_conflict: value.get("has_conflicts").is_some()
+                || value.get("detailed_merge_status").is_some()
+                || value.get("merge_status").is_some(),
+            is_stacked: false,
+            additions: false,
+            deletions: false,
+            changes_count: value.get("changes_count").is_some(),
+            head_ref_name: value.get("source_branch").is_some(),
+            base_ref_name: value.get("target_branch").is_some(),
+        },
+        assignees,
+        ci_status,
+        has_conflict,
+        conflict_target_oid,
+        conflict_attempt_head_oid: None,
+        conflict_retry_after: None,
+        is_stacked: None,
+        additions: None,
+        deletions: None,
+        change_size_head_oid: None,
+        change_size_base_oid: None,
+        changes_count: match value.get("changes_count") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) if raw.is_empty() || raw == GITLAB_CHANGE_COUNT_CAPPED => None,
+            Some(Value::String(raw)) => {
+                let count = raw.parse::<i64>().map_err(|_| wire::rejected("changes_count"))?;
+                if count < 0 {
+                    return Err(wire::rejected("changes_count"));
+                }
+                Some(count)
+            }
+            Some(_) => return Err(wire::rejected("changes_count")),
+        },
+        head_ref_name: if source_id == target_id { source_branch } else { None },
+        base_ref_name: wire::optional_text(value, "target_branch")?,
+    };
     let updated_at = Timestamp::from_field(value, "updated_at")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
         return Err(wire::rejected("updated_at"));
@@ -246,6 +541,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         review_decision,
         labels,
         reviewers,
+        facts,
         updated_at,
     })
 }

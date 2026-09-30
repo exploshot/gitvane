@@ -251,6 +251,22 @@ diesel::table! {
         labels_json -> Nullable<Text>,
         review_decision -> Nullable<Text>,
         provider_updated_at -> Nullable<BigInt>,
+        assignees_json -> Nullable<Text>,
+        ci_status -> Nullable<Text>,
+        has_conflict -> Nullable<Bool>,
+        conflict_target_oid -> Nullable<Text>,
+        conflict_attempt_head_oid -> Nullable<Text>,
+        conflict_retry_after -> Nullable<BigInt>,
+        is_stacked -> Nullable<Bool>,
+        provider_is_stacked -> Nullable<Bool>,
+        additions -> Nullable<BigInt>,
+        deletions -> Nullable<BigInt>,
+        change_size_head_oid -> Nullable<Text>,
+        change_size_base_oid -> Nullable<Text>,
+        changes_count -> Nullable<BigInt>,
+        facts_refreshed_at -> Nullable<BigInt>,
+        head_ref_name -> Nullable<Text>,
+        base_ref_name -> Nullable<Text>,
     }
 }
 
@@ -334,6 +350,7 @@ diesel::table! {
         failure_code -> Nullable<Text>,
         failure_status -> Nullable<Integer>,
         failure_message -> Nullable<Text>,
+        fact_refresh_pending -> Bool,
     }
 }
 

@@ -27,8 +27,6 @@ vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
   return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
 })
-vi.mock('@/composables/usePullRequestInboxAutoRefresh', () => ({ usePullRequestInboxAutoRefresh: vi.fn() }))
-
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
@@ -69,6 +67,22 @@ async function mountInbox(attachTo?: Element) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('renders cached CI and change size on an inbox row', async () => {
+    const measured = inboxRow(21, { ciStatus: 'failure', additions: 14, deletions: 3 })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [measured])))
+    const wrapper = await mountInbox()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="pr-inbox.ci"]').text()).toBe(PR_INBOX_COPY.ciStatus('failure'))
+    expect(wrapper.get('[data-ui="pr-inbox.change-size"]').text()).toBe(PR_INBOX_COPY.changeSize(14, 3))
+  })
+  it('shows GitLab file count when cached line counts are unknown', async () => {
+    const measured = inboxRow(22, { ciStatus: 'failure', changesCount: 7 })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [measured])))
+    const wrapper = await mountInbox()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="pr-inbox.file-count"]').text()).toBe(PR_INBOX_COPY.fileCount(7))
+    expect(wrapper.find('[data-ui="pr-inbox.change-size"]').exists()).toBe(false)
+  })
   it('contains no unused ranking helper after removing the score chip', () => {
     const source = readFileSync(resolve('src/components/organisms/GcPullRequestInbox.vue'), 'utf8')
     expect(source).not.toMatch(/function ranking\s*\(/)

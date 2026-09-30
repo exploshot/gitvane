@@ -7,7 +7,9 @@ import { defineComponent } from 'vue'
 
 import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { PR_INBOX_CHANGED_EVENT, PR_INBOX_COPY, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 
 type ChangedHandler = (event: { payload: unknown }) => void
 
@@ -184,6 +186,40 @@ describe('pull request inbox auto refresh', () => {
     emitChanged({ connectionIds: [7] })
     expect(load).toHaveBeenCalledTimes(1)
     expect(store.error).toBe(PR_INBOX_COPY.invalidPayload)
+  })
+
+  it('reloads the selected view and its match count when an inbox change arrives', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { pinia, load } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    const views = useSavedPrViewsStore(pinia)
+    views.providerAccountId = 'account-1'
+    dashboard.activeView = { accountId: 'account-1', filter: { state: 'open' } }
+    const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
+    const refreshMatchCounts = vi.spyOn(views, 'refreshMatchCounts').mockResolvedValue(undefined)
+
+    emitChanged({ connectionIds: ['github|account-1'] })
+
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads the selected view and count when a changed poll has no event listener', async () => {
+    const { pinia, load } = await setup()
+    const dashboard = usePullRequestDashboardStore(pinia)
+    const views = useSavedPrViewsStore(pinia)
+    views.providerAccountId = 'account-1'
+    dashboard.activeView = { accountId: 'account-1', filter: { state: 'open' } }
+    const reload = vi.spyOn(dashboard, 'reload').mockResolvedValue(undefined)
+    const refreshMatchCounts = vi.spyOn(views, 'refreshMatchCounts').mockResolvedValue(undefined)
+    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: true, nextPollAfterSeconds: SECONDS_BELOW_FLOOR }))
+
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(refreshMatchCounts).toHaveBeenCalledTimes(1)
   })
 
   it('reloads account status after an unchanged poll', async () => {

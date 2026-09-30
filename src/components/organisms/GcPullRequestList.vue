@@ -24,7 +24,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { NormalizedPullRequest } from '@/types/generated/bindings'
 
 const store = usePullRequestDashboardStore()
-const { displayItems, selectedIndex, emptyState, listError, repository, truncated, hasMore } = storeToRefs(store)
+const { displayItems, selectedIndex, emptyState, repository, viewRows, truncated, hasMore } = storeToRefs(store)
 
 const items = computed(() => displayItems.value)
 const { containerRef, visibleItems, range, totalHeightPx, onScroll, scrollTo } = useFixedRowVirtualizer(
@@ -52,7 +52,10 @@ function shortOid(oid: string): string {
 function openReview(pr: NormalizedPullRequest): void {
   const repo = repository.value
   if (repo === null) return
-  useWorkspaceStore().openReviewTab({ connectionId: repo.connectionId, remoteId: repo.remoteId, fullPath: repo.fullPath, number: pr.number }, `#${pr.number} ${pr.title}`)
+  const viewRow = viewRows.value.find(row => row.pullRequest.id === pr.id)
+  const remoteId = viewRow?.repositoryRemoteId ?? repo.remoteId
+  const fullPath = viewRow?.repositoryFullPath ?? repo.fullPath
+  useWorkspaceStore().openReviewTab({ connectionId: repo.connectionId, remoteId, fullPath, number: pr.number }, `#${pr.number} ${pr.title}`)
   useShellStore().navigate({ view: 'review', surface: useShellStore().repositorySurface })
 }
 
@@ -88,11 +91,10 @@ function onKeydown(event: KeyboardEvent): void {
 
 <template>
   <div class="pr-list" data-ui="pull-request-list">
-    <p v-if="listError !== null && displayItems.length > 0" role="alert" class="p-gc-14 text-gc-12 text-red">{{ listError }}</p>
     <GcEmptyState v-if="emptyState === 'syncUnsupported'" icon="warning" :line="PR_DASHBOARD_COPY.syncUnsupported" :detail="PR_DASHBOARD_COPY.syncUnsupportedDetail" />
     <GcEmptyState v-else-if="emptyState === 'offline'" icon="warning" :line="PR_DASHBOARD_COPY.offline" :detail="PR_DASHBOARD_COPY.offlineDetail" />
     <GcEmptyState v-else-if="emptyState === 'syncError'" icon="failed" :line="PR_DASHBOARD_COPY.syncError" :detail="PR_DASHBOARD_COPY.syncErrorDetail" />
-    <GcEmptyState v-else-if="emptyState === 'listError'" icon="failed" :line="listError ?? PR_DASHBOARD_COPY.listError" :detail="PR_DASHBOARD_COPY.listErrorDetail" />
+    <GcEmptyState v-else-if="emptyState === 'listError'" icon="failed" :line="PR_DASHBOARD_COPY.listError" :detail="PR_DASHBOARD_COPY.listErrorDetail" />
     <GcEmptyState v-else-if="emptyState === 'loading'" icon="spinner" :line="PR_DASHBOARD_COPY.loading" />
     <GcEmptyState v-else-if="emptyState === 'noOpenPrs'" icon="pullRequests" :line="PR_DASHBOARD_COPY.noOpenPrs" :detail="PR_DASHBOARD_COPY.noOpenPrsDetail" />
     <GcEmptyState v-else-if="emptyState === 'filteredOut'" icon="search" :line="PR_DASHBOARD_COPY.filteredOut" :detail="PR_DASHBOARD_COPY.filteredOutDetail" />

@@ -34,6 +34,10 @@ pub enum PrInboxBucket {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxRow {
     pub pull_request: NormalizedPullRequest,
+    pub ci_status: Option<String>,
+    pub additions: Option<i64>,
+    pub deletions: Option<i64>,
+    pub changes_count: Option<i64>,
     pub is_draft: bool,
     pub connection_id: String,
     pub provider_account_id: String,

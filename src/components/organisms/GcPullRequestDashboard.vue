@@ -24,7 +24,7 @@ import type { PrCacheFreshness, ProviderRepository } from '@/types/generated/bin
 const props = defineProps<{ repository: ProviderRepository }>()
 
 const store = usePullRequestDashboardStore()
-const { filter, sort, syncState, syncError, freshness, syncUnsupported, syncStatus } = storeToRefs(store)
+const { filter, activeView, sort, syncState, syncError, freshness, syncUnsupported, syncStatus } = storeToRefs(store)
 
 const searchDraft = ref('')
 const debouncedSearch = useDebouncedFn((value: string) => { store.setSearchQuery(value) }, PR_SEARCH_DEBOUNCE_MS)
@@ -32,7 +32,13 @@ const debouncedSearch = useDebouncedFn((value: string) => { store.setSearchQuery
 watch(() => props.repository, (repository) => { store.setRepository(repository) }, { immediate: true })
 
 onMounted(() => { searchDraft.value = store.searchQuery })
+watch(activeView, (view) => {
+  if (view === null) return
+  debouncedSearch.cancel()
+  searchDraft.value = ''
+}, { flush: 'sync' })
 watch(searchDraft, (value) => {
+  if (value === store.searchQuery) return
   debouncedSearch.run(value)
 })
 
@@ -63,6 +69,7 @@ function freshnessLabel(value: PrCacheFreshness | null): string | null {
 }
 
 const freshnessText = computed(() => freshnessLabel(freshness.value))
+const selectedPill = computed(() => activeView.value === null ? filter.value : null)
 </script>
 
 <template>
@@ -80,8 +87,8 @@ const freshnessText = computed(() => freshnessLabel(freshness.value))
           :key="pill.id"
           type="button"
           class="pr-pill"
-          :aria-pressed="filter === pill.id"
-          :class="filter === pill.id ? 'pr-pill-active' : ''"
+          :aria-pressed="selectedPill === pill.id"
+          :class="selectedPill === pill.id ? 'pr-pill-active' : ''"
           @click="selectFilter(pill.id)"
         >
           {{ pill.label }}

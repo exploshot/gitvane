@@ -1,6 +1,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use gitvane_core::pr_fact_refresh::{FactRefreshConnection, FactRefreshQueue};
+pub(crate) use gitvane_core::pr_fact_refresh::{
+    FactRefreshEmitter, PrFactRefreshEvent, PrFactRefreshOutcome,
+};
 use gitvane_core::provider_adapter::{
     account_registration, oauth_refresh_limiter, restore_adapter, review_permitted, scope_identity,
     submit_review, Adapter, AdapterCredential, RestoredAdapter, ReviewSubmission,
@@ -32,7 +36,7 @@ use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
     ResolveRemoteBranchReviewResolution, WorkspaceReview,
 };
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::error::IpcError;
 use crate::pull_request_inbox_commands::ReconnectAccount;
@@ -45,6 +49,13 @@ pub(crate) const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not
 pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
 const BROWSER_REVIEW_OPEN_FAILED: &str = "Could not open the pull request in your browser";
 const BROWSER_ISSUE_OPEN_FAILED: &str = "Could not open the issue in your browser";
+pub const PR_FACT_REFRESH_EVENT: &str = "pr-facts-refreshed";
+pub(crate) fn app_fact_refresh_emitter(app: AppHandle) -> FactRefreshEmitter {
+    Arc::new(move |event| {
+        app.emit(PR_FACT_REFRESH_EVENT, event)
+            .map_err(|_| invalid("PR fact refresh event could not be emitted"))
+    })
+}
 
 pub struct Connection {
     pub(crate) account: ProviderAccount,
@@ -70,6 +81,16 @@ impl Connection {
             self.adapter.scope().instance().kind(),
             self.session.as_ref().map(|session| session.scopes()),
         )
+    }
+}
+
+impl FactRefreshConnection for Connection {
+    fn account(&self) -> &ProviderAccount {
+        &self.account
+    }
+
+    fn adapter(&self) -> &Adapter {
+        &self.adapter
     }
 }
 
@@ -293,6 +314,7 @@ pub struct ProviderService {
     credentials: Arc<dyn ApiCredentialStore>,
     sessions: Arc<SessionDependencies>,
     state: tokio::sync::Mutex<ProviderConnections>,
+    fact_refresh: Arc<FactRefreshQueue<Connection>>,
 }
 
 impl ProviderService {
@@ -306,6 +328,7 @@ impl ProviderService {
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let fact_refresh = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
         let sessions = Arc::new(SessionDependencies {
             oauth_credentials: Arc::new(OsOAuthCredentialStore),
             metadata: Arc::new(ProfileMetadataSink { database: Arc::clone(&database) }),
@@ -322,6 +345,7 @@ impl ProviderService {
                 account_ids: HashMap::new(),
                 unavailable: Vec::new(),
             }),
+            fact_refresh,
         })
     }
 
@@ -340,6 +364,7 @@ impl ProviderService {
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
     ) -> Result<Self, Error> {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let fact_refresh = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
         let sessions = Arc::new(SessionDependencies {
             oauth_credentials,
             metadata: Arc::new(ProfileMetadataSink { database: Arc::clone(&database) }),
@@ -349,7 +374,14 @@ impl ProviderService {
         let loaded = store::list_provider_profiles(&database)?;
         let restored =
             restore_connections(loaded, credentials.as_ref(), &sessions, &HashMap::new())?;
-        Ok(Self { database, sql, credentials, sessions, state: tokio::sync::Mutex::new(restored) })
+        Ok(Self {
+            database,
+            sql,
+            credentials,
+            sessions,
+            state: tokio::sync::Mutex::new(restored),
+            fact_refresh,
+        })
     }
 
     pub async fn accounts(&self) -> Result<ProviderAccountListing, Error> {
@@ -402,6 +434,37 @@ impl ProviderService {
             }
         }
         self.accounts().await
+    }
+
+    pub(crate) async fn enqueue_fact_refresh_for_account(
+        self: &Arc<Self>,
+        provider_account_id: String,
+        emit: FactRefreshEmitter,
+    ) {
+        let connection = {
+            let state = self.state.lock().await;
+            state
+                .connections
+                .values()
+                .find(|connection| {
+                    state.account_ids.get(&connection.account.connection_id).map(String::as_str)
+                        == Some(provider_account_id.as_str())
+                })
+                .cloned()
+        };
+        match connection {
+            Some(connection) => {
+                self.fact_refresh.enqueue(provider_account_id, connection, emit).await;
+            }
+            None => {
+                if let Err(error) = emit(PrFactRefreshEvent {
+                    provider_account_id,
+                    outcome: PrFactRefreshOutcome::SyncFailed,
+                }) {
+                    eprintln!("PR fact refresh event failed: {error}");
+                }
+            }
+        }
     }
 
     pub(crate) async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
@@ -737,7 +800,9 @@ impl ProviderService {
         Ok(registered.map(|record| record.id))
     }
 
-    async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccountView, Error> {
+    fn connect_transport(
+        request: &ProviderConnectRequest,
+    ) -> Result<Arc<dyn HttpTransport>, Error> {
         let config = TransportConfig {
             proxy: request.proxy.clone(),
             trusted_root_pem: request
@@ -748,7 +813,7 @@ impl ProviderService {
             ..TransportConfig::default()
         };
         let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(config)?);
-        self.connect_with_transport(request, transport).await
+        Ok(transport)
     }
 
     async fn connect_with_transport(
@@ -1229,21 +1294,52 @@ fn restore_connections(
 #[specta::specta]
 pub async fn connect_provider(
     state: State<'_, Arc<ProviderService>>,
+    app: AppHandle,
     request: ProviderConnectRequest,
 ) -> Result<ProviderAccountView, IpcError> {
-    state.connect(request).await.map_err(IpcError::from)
+    let transport = ProviderService::connect_transport(&request).map_err(IpcError::from)?;
+    connect_provider_with_transport(
+        state.inner(),
+        request,
+        transport,
+        app_fact_refresh_emitter(app),
+    )
+    .await
+    .map_err(IpcError::from)
+}
+
+async fn connect_provider_with_transport(
+    service: &Arc<ProviderService>,
+    request: ProviderConnectRequest,
+    transport: Arc<dyn HttpTransport>,
+    emit: FactRefreshEmitter,
+) -> Result<ProviderAccountView, Error> {
+    let account = service.connect_with_transport(request, transport).await?;
+    service.enqueue_fact_refresh_for_account(account.provider_account_id.clone(), emit).await;
+    Ok(account)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn list_provider_accounts(
     state: State<'_, Arc<ProviderService>>,
+    app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
     credentials: State<'_, Arc<dyn crate::ipc::dispatch::RepositoryCredentials>>,
     service: State<'_, Arc<crate::review_repository::ReviewRepositoryService>>,
     queue: State<'_, Arc<workspace_runtime::review_precompute::ReviewPrecomputeQueue>>,
 ) -> Result<ProviderAccountListing, IpcError> {
     let listing = state.restore().await.map_err(IpcError::from)?;
+    let emit = app_fact_refresh_emitter(app);
+    for account in &listing.accounts {
+        state
+            .inner()
+            .enqueue_fact_refresh_for_account(
+                account.provider_account_id.clone(),
+                Arc::clone(&emit),
+            )
+            .await;
+    }
     let provider = Arc::clone(state.inner());
     let store = Arc::clone(store.inner());
     let credentials = Arc::clone(credentials.inner());
@@ -1449,6 +1545,10 @@ fn remote_branch_review_unavailable(
 #[cfg(test)]
 #[path = "../tests/unit/provider_durability.rs"]
 mod durability_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/provider_fact_refresh.rs"]
+mod fact_refresh_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/provider_oauth_sessions.rs"]

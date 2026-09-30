@@ -5,13 +5,12 @@ use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
-use ngg::error::IpcErrorCode;
 use providers::contract::time::Clock;
 use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::saved_pr_view_ipc::{
-    SavedPrViewInput, SavedPrViewOrigin, SavedPrViewPage, SavedPrViewRejectionReason,
-    SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
+    SavedPrViewInput, SavedPrViewOrigin, SavedPrViewPage, SAVED_PR_VIEW_LIST_LIMIT,
+    SAVED_PR_VIEW_MATCH_LIMIT,
 };
 use store::{
     open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
@@ -32,9 +31,6 @@ const ACCOUNT_LOGIN: &str = "octocat";
 const ACCOUNT_A_TITLE: &str = "account a change";
 const ACCOUNT_B_TITLE: &str = "account b change";
 const OVERFLOW_VIEW_NAME: &str = "written past the scoped bound";
-// see NGG-339: review-requested is the only default preset the schema can translate.
-const SUPPORTED_PRESET_COUNT: usize = 1;
-const UNSUPPORTED_PRESET_COUNT: usize = store::DEFAULT_PRESET_COUNT - SUPPORTED_PRESET_COUNT;
 
 struct TestClock(AtomicI64);
 
@@ -176,20 +172,10 @@ async fn a_first_listing_for_an_account_seeds_the_default_presets() {
         store::DEFAULT_PRESET_COUNT,
         "the first listing must seed exactly the default preset set"
     );
-    assert_eq!(page.views.len(), SUPPORTED_PRESET_COUNT);
-    assert_eq!(
-        page.rejected.len(),
-        UNSUPPORTED_PRESET_COUNT,
-        "every seeded preset but review-requested names a predicate without a column"
-    );
-    for rejection in &page.rejected {
-        assert_eq!(rejection.origin, SavedPrViewOrigin::Preset, "{}", rejection.name);
-        match &rejection.reason {
-            SavedPrViewRejectionReason::UnsupportedPredicate { predicate } => {
-                assert!(!predicate.is_empty(), "{}", rejection.name);
-            }
-            other => panic!("a seeded preset reported {other:?}"),
-        }
+    assert_eq!(page.views.len(), store::DEFAULT_PRESET_COUNT);
+    assert!(page.rejected.is_empty());
+    for view in &page.views {
+        assert_eq!(view.origin, SavedPrViewOrigin::Preset, "{}", view.name);
     }
     assert_eq!(page.limit, SAVED_PR_VIEW_LIST_LIMIT);
     assert!(!page.truncated);
@@ -203,9 +189,10 @@ async fn an_edited_preset_survives_a_later_listing() {
 
     let first =
         list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
-    assert_eq!(first.rejected.len(), UNSUPPORTED_PRESET_COUNT);
+    assert_eq!(first.views.len(), store::DEFAULT_PRESET_COUNT);
+    assert!(first.rejected.is_empty());
 
-    let preset_id = first.rejected[0].id.clone();
+    let preset_id = first.views[0].id.clone();
     let edited = SavedPrViewInput {
         id: Some(preset_id.clone()),
         name: "renamed preset".to_owned(),
@@ -495,8 +482,8 @@ async fn a_listing_then_a_reorder_of_every_owned_view_succeeds() {
 
     let seeded =
         list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
-    assert_eq!(seeded.views.len(), SUPPORTED_PRESET_COUNT);
-    assert_eq!(seeded.rejected.len(), UNSUPPORTED_PRESET_COUNT);
+    assert_eq!(seeded.views.len(), store::DEFAULT_PRESET_COUNT);
+    assert!(seeded.rejected.is_empty());
 
     let custom = upsert_saved_pr_view_impl(
         &fixture.store,
@@ -690,24 +677,22 @@ async fn seeding_at_the_account_bound_never_exceeds_the_listing_limit() {
 }
 
 #[tokio::test]
-async fn an_unsupported_predicate_is_refused_rather_than_counted_as_zero() {
+async fn a_cached_ci_predicate_is_evaluable_in_preview() {
     let fixture = fixture().await;
     insert_pull_request(&fixture.store, &fixture.repository_a, 1, ACCOUNT_A_TITLE).await;
 
-    let error = preview_saved_pr_view_matches_impl(
+    let preview = preview_saved_pr_view_matches_impl(
         &fixture.store,
         fixture.account_a.clone(),
         PrQuery::CiStatus(store::PRESET_FAILING_CI_VALUE.to_owned()),
     )
     .await
-    .expect_err("an unsupported predicate must not return an empty result");
-    let ipc = ngg::error::IpcError::from(&error);
-    assert_eq!(ipc.code, IpcErrorCode::Validation);
-    assert!(ipc.message.contains(store::UNSUPPORTED_PREDICATE_MESSAGE), "{}", ipc.message);
+    .expect("cached CI predicate is evaluable");
+    assert_eq!(preview.matched, 0);
 }
 
 #[tokio::test]
-async fn an_unsupported_predicate_is_refused_on_upsert() {
+async fn a_cached_conflict_predicate_can_be_saved() {
     let fixture = fixture().await;
     let clock = TestClock::new(BASE_TIMESTAMP);
 
@@ -717,10 +702,10 @@ async fn an_unsupported_predicate_is_refused_on_upsert() {
         filter: PrQuery::HasConflict(true),
         sort_order: 0,
     };
-    let error = upsert_saved_pr_view_impl(&fixture.store, fixture.account_a.clone(), input, &clock)
+    let saved = upsert_saved_pr_view_impl(&fixture.store, fixture.account_a.clone(), input, &clock)
         .await
-        .expect_err("an unsupported predicate must not be persisted");
-    assert!(error.to_string().contains(store::UNSUPPORTED_PREDICATE_MESSAGE), "{error}");
+        .expect("cached conflict predicate can be saved");
+    assert_eq!(saved.filter, PrQuery::HasConflict(true));
 }
 
 #[tokio::test]

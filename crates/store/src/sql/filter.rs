@@ -98,6 +98,7 @@ pub struct SavedPrViewFailure {
     pub id: String,
     pub name: String,
     pub sort_order: i32,
+    pub filter_json: Option<String>,
     pub defect: SavedPrViewDefect,
 }
 
@@ -223,10 +224,11 @@ pub fn unsupported_predicate(query: &PrQuery) -> Option<UnsupportedPredicate> {
         | PrQuery::TitleContains(_)
         | PrQuery::HeadOidEquals(_)
         | PrQuery::ReviewRequested(_) => None,
-        PrQuery::Assignee(_) => Some(UnsupportedPredicate::Assignee),
-        PrQuery::CiStatus(_) => Some(UnsupportedPredicate::CiStatus),
-        PrQuery::HasConflict(_) => Some(UnsupportedPredicate::HasConflict),
-        PrQuery::IsStacked(_) => Some(UnsupportedPredicate::IsStacked),
+        PrQuery::Assignee(_)
+        | PrQuery::CiStatus(_)
+        | PrQuery::HasConflict(_)
+        | PrQuery::IsStacked(_) => None,
+        PrQuery::StackedOnMyBranches(_) => None,
     }
 }
 

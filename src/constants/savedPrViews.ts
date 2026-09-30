@@ -1,4 +1,3 @@
-import type { PrFilterPillId } from '@/constants/pullRequestDashboard'
 import type { PrQueryState } from '@/types/generated/bindings'
 
 // see NGG-237
@@ -11,7 +10,14 @@ export type SavedPrViewClauseField =
   | 'label'
   | 'titleContains'
   | 'repoPattern'
+  | 'repoIdEquals'
   | 'headOidEquals'
+  | 'assignee'
+  | 'reviewRequested'
+  | 'ciStatus'
+  | 'hasConflict'
+  | 'isStacked'
+  | 'stackedOnMyBranches'
 
 export const SAVED_PR_VIEW_CLAUSE_FIELDS: readonly { id: SavedPrViewClauseField; label: string }[] = [
   { id: 'state', label: 'State' },
@@ -19,7 +25,14 @@ export const SAVED_PR_VIEW_CLAUSE_FIELDS: readonly { id: SavedPrViewClauseField;
   { id: 'label', label: 'Label' },
   { id: 'titleContains', label: 'Title contains' },
   { id: 'repoPattern', label: 'Repository name contains' },
+  { id: 'repoIdEquals', label: 'Repository ID' },
   { id: 'headOidEquals', label: 'Head commit' },
+  { id: 'assignee', label: 'Assignee' },
+  { id: 'reviewRequested', label: 'Review requested' },
+  { id: 'ciStatus', label: 'CI status' },
+  { id: 'hasConflict', label: 'Has conflict' },
+  { id: 'isStacked', label: 'Is stacked' },
+  { id: 'stackedOnMyBranches', label: 'Stacked on my branches' },
 ] as const
 
 export const SAVED_PR_VIEW_STATE_OPTIONS: readonly { id: PrQueryState; label: string }[] = [
@@ -32,13 +45,11 @@ export const SAVED_PR_VIEW_STATE_OPTIONS: readonly { id: PrQueryState; label: st
 export const SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD: SavedPrViewClauseField = 'state'
 export const SAVED_PR_VIEW_DEFAULT_STATE: PrQueryState = 'open'
 
-// see NGG-228: listCachedPullRequests filters by state only, and has no
-// 'locked' pill, so a locked view cannot drive the dashboard list.
-export const SAVED_PR_VIEW_PILL_FOR_STATE: Readonly<Partial<Record<PrQueryState, PrFilterPillId>>> = {
-  open: 'open',
-  merged: 'merged',
-  closed: 'closed',
-}
+export const SAVED_PR_VIEW_BOOLEAN_OPTIONS = [
+  { id: 'true', label: 'Yes' },
+  { id: 'false', label: 'No' },
+] as const
+export const SAVED_PR_VIEW_DEFAULT_BOOLEAN = 'true'
 
 // see NGG-324: the wire names an unsupported predicate by its stored key; an
 // unknown key is rendered generically rather than echoed into the UI.
@@ -69,19 +80,23 @@ export const SAVED_PR_VIEW_COPY = {
   moveUp: 'Move up',
   moveDown: 'Move down',
   reorderHint: 'Alt with the arrow keys reorders the focused view.',
-  notEvaluable: 'Not evaluable yet',
-  unsupported: (predicate: string) => `Needs ${predicate} support in the cache`,
-  undecodable: 'This view could not be read and needs to be recreated.',
+  invalidFilter: 'invalid filter — edit to fix',
+  invalidFilterDetail: (predicate: string) => `Invalid ${predicate} condition. Edit to fix.`,
+  invalidClause: 'Invalid condition — remove or replace it.',
+  undecodable: 'This filter could not be read. Edit to fix.',
   unknownPredicate: 'an unsupported condition',
   truncated: (limit: number) => `Only the first ${limit} views are shown. Reordering is off until the rest fit.`,
   countsTruncated: (budget: number) => `Match counts are shown for the first ${budget} views.`,
   matches: (matched: number) => `${matched} matching`,
   matchesTruncated: (limit: number) => `${limit}+ matching`,
-  partiallyApplied: 'This view filters more than the pull request list can apply. The count is exact; the list is not.',
-  notApplied: 'This view cannot drive the pull request list yet. The count is exact.',
   nameLabel: 'View name',
   namePlaceholder: 'My review queue',
   conditionsLabel: 'Conditions',
+  allConditions: 'Match all conditions',
+  anyCondition: 'Match any condition',
+  negateCondition: 'Exclude matches',
+  rawQueryLabel: 'Query JSON',
+  rawQueryHelp: 'Edit the complete saved view query.',
   addCondition: 'Add condition',
   removeCondition: 'Remove condition',
   conditionFieldLabel: 'Condition field',
@@ -93,6 +108,6 @@ export const SAVED_PR_VIEW_COPY = {
   previewPending: 'Counting matches…',
   previewFailed: 'Could not count matches.',
   previewEmpty: 'Add a condition to count matches.',
-  notEditable: 'This view uses conditions the rule builder cannot express. Editing it here would drop them.',
   operationFailed: 'The PR view operation failed.',
+  authenticationFailed: 'Sign in again to use PR views.',
 } as const

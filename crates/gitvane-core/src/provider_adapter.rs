@@ -14,7 +14,7 @@ use providers::contract::{
     time::Clock,
 };
 use providers::github::GithubAdapter;
-use providers::gitlab::GitlabAdapter;
+use providers::gitlab::{GitlabAdapter, GitlabChangeSize};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{OAuthMetadataSink, OAuthSession, OAuthSessionParts};
@@ -836,11 +836,25 @@ pub fn account_registration(
 pub struct AdapterPageSource<'a> {
     adapter: &'a Adapter,
     identity: identity::RepositoryIdentity,
+    store: &'a store::SqlStore,
+    clock: &'a dyn Clock,
+    repository_id: store::RecordId,
+    refresh_pending_conflicts: bool,
 }
 
+pub const GITLAB_CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
+const GITLAB_CONFLICT_RETRY_TIME_INVALID: &str = "GitLab conflict detail retry time overflowed";
+
 impl<'a> AdapterPageSource<'a> {
-    pub fn new(adapter: &'a Adapter, identity: identity::RepositoryIdentity) -> Self {
-        Self { adapter, identity }
+    pub fn new(
+        adapter: &'a Adapter,
+        identity: identity::RepositoryIdentity,
+        store: &'a store::SqlStore,
+        clock: &'a dyn Clock,
+        repository_id: store::RecordId,
+        refresh_pending_conflicts: bool,
+    ) -> Self {
+        Self { adapter, identity, store, clock, repository_id, refresh_pending_conflicts }
     }
 }
 
@@ -861,7 +875,146 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
         cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
         Box::pin(async move {
-            self.adapter.sync_pull_requests(&self.identity, cursor).await?.into_available()
+            let mut page =
+                self.adapter.sync_pull_requests(&self.identity, cursor).await?.into_available()?;
+            if let Adapter::GitLab(adapter) = self.adapter {
+                let now = self.clock.unix_seconds()?;
+                for item in &mut page.items {
+                    if item.state != providers::contract::sync::PullRequestSyncState::Open {
+                        continue;
+                    }
+                    let number = i32::try_from(item.number).map_err(|_| Error::Validation {
+                        reason: "pull request number exceeds the store range".to_owned(),
+                    })?;
+                    let cached = self
+                        .store
+                        .find_pull_request_by_provider_repository_and_number(
+                            self.repository_id.clone(),
+                            number,
+                        )
+                        .await?;
+                    let cached_target_matches = cached.as_ref().is_some_and(|record| {
+                        record.head_oid.as_str() == item.head_oid
+                            && record.base_oid.as_ref().map(store::CommitOid::as_str)
+                                == item.base_oid.as_deref()
+                            && record.facts.base_ref_name.as_deref()
+                                == item.facts.base_ref_name.as_deref()
+                            && item.facts.conflict_target_oid.is_some()
+                            && record
+                                .facts
+                                .conflict_target_oid
+                                .as_ref()
+                                .map(store::CommitOid::as_str)
+                                == item.facts.conflict_target_oid.as_deref()
+                    });
+                    if item.facts.presence.has_conflict && item.facts.has_conflict.is_none() {
+                        if let Some(record) = cached.as_ref().filter(|record| {
+                            cached_target_matches && record.facts.has_conflict.is_some()
+                        }) {
+                            item.facts.has_conflict = record.facts.has_conflict;
+                        }
+                    }
+                    if self.refresh_pending_conflicts
+                        && item.facts.presence.has_conflict
+                        && item.facts.has_conflict.is_none()
+                        && (!cached_target_matches
+                            || cached
+                                .as_ref()
+                                .and_then(|record| record.facts.conflict_attempt_head_oid.as_ref())
+                                .map(store::CommitOid::as_str)
+                                != Some(item.head_oid.as_str())
+                            || cached
+                                .as_ref()
+                                .and_then(|record| record.facts.conflict_retry_after)
+                                .is_some_and(|retry_after| retry_after <= now))
+                    {
+                        let conflict = match adapter
+                            .pull_request_conflict(
+                                &self.identity,
+                                item.number,
+                                item.full_database_id,
+                                &item.head_oid,
+                                item.facts.conflict_target_oid.as_deref(),
+                                item.facts.base_ref_name.as_deref(),
+                            )
+                            .await
+                        {
+                            Ok(conflict) => conflict,
+                            Err(error)
+                                if matches!(
+                                    &error,
+                                    Error::Provider { .. }
+                                        | Error::ProviderResponse { .. }
+                                        | Error::RateLimited { .. }
+                                        | Error::Transport { .. }
+                                ) =>
+                            {
+                                eprintln!("GitLab conflict detail request failed: {error}");
+                                None
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        item.facts.has_conflict = conflict;
+                        item.facts.presence.has_conflict = true;
+                        item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
+                        item.facts.conflict_retry_after = match conflict {
+                            Some(_) => None,
+                            None => Some(
+                                now.checked_add(GITLAB_CONFLICT_DETAIL_RETRY_SECONDS).ok_or_else(
+                                    || Error::Validation {
+                                        reason: GITLAB_CONFLICT_RETRY_TIME_INVALID.to_owned(),
+                                    },
+                                )?,
+                            ),
+                        };
+                    }
+                    let cached_head = cached
+                        .as_ref()
+                        .and_then(|record| record.facts.change_size_head_oid.as_ref())
+                        .map(|head| head.as_str());
+                    let cached_base = cached
+                        .as_ref()
+                        .and_then(|record| record.facts.change_size_base_oid.as_ref())
+                        .map(|base| base.as_str());
+                    match adapter
+                        .pull_request_change_size(
+                            &self.identity,
+                            item.number,
+                            &item.head_oid,
+                            item.base_oid.as_deref(),
+                            cached_head,
+                            cached_base,
+                            cached.as_ref().and_then(|record| record.facts.additions),
+                            cached.as_ref().and_then(|record| record.facts.deletions),
+                        )
+                        .await?
+                    {
+                        GitlabChangeSize::Counted { additions, deletions } => {
+                            item.facts.additions = Some(additions);
+                            item.facts.deletions = Some(deletions);
+                            item.facts.presence.additions = true;
+                            item.facts.presence.deletions = true;
+                            item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                            item.facts.change_size_base_oid = item.base_oid.clone();
+                        }
+                        GitlabChangeSize::Absent => {
+                            item.facts.presence.additions = true;
+                            item.facts.presence.deletions = true;
+                            item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                            item.facts.change_size_base_oid = item.base_oid.clone();
+                        }
+                        GitlabChangeSize::Unchanged => {}
+                    }
+                }
+            }
+            if self.refresh_pending_conflicts && matches!(self.adapter, Adapter::GitHub(_)) {
+                for item in &mut page.items {
+                    if item.facts.presence.has_conflict && item.facts.has_conflict.is_none() {
+                        item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
+                    }
+                }
+            }
+            Ok(page)
         })
     }
 }
@@ -947,6 +1100,42 @@ pub async fn sync_pull_requests_for_adapter(
         return Ok(PrSyncSummary::Unsupported);
     }
     let scope = resolve_sync_scope(store, adapter, account, repository).await?;
-    let source = AdapterPageSource::new(adapter, identity);
+    let source = AdapterPageSource::new(
+        adapter,
+        identity,
+        store,
+        clock,
+        scope.provider_repository_id.clone(),
+        false,
+    );
     sync_pull_requests_with_source(store, &scope, &source, &source, clock).await
+}
+
+pub async fn sync_pull_requests_for_adapter_full(
+    store: &store::SqlStore,
+    adapter: &Adapter,
+    account: &ProviderAccount,
+    repository: &ProviderRepository,
+    clock: &dyn Clock,
+) -> Result<PrSyncSummary, Error> {
+    let identity = repository_identity(adapter.scope(), repository)?;
+    if !adapter.capabilities().supports(Capability::ChangeRequestSync) {
+        return Ok(PrSyncSummary::Unsupported);
+    }
+    let scope = resolve_sync_scope(store, adapter, account, repository).await?;
+    let source = AdapterPageSource::new(
+        adapter,
+        identity,
+        store,
+        clock,
+        scope.provider_repository_id.clone(),
+        true,
+    );
+    let team_membership =
+        refresh_viewer_teams(store, &scope.provider_account_id, &source, clock.unix_seconds()?)
+            .await?;
+    let counting = CountingPageSource { inner: &source, pages_walked: AtomicUsize::new(0) };
+    let state = pull_request_sync::sync_pull_requests_full(store, &scope, &counting, clock).await?;
+    let pages_walked = counting.pages_walked.load(Ordering::SeqCst);
+    Ok(sync_pull_requests_impl(&scope, &state, pages_walked, team_membership))
 }

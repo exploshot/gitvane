@@ -9,9 +9,9 @@ use store::{
     open_migrated, sql_database_path, AnchorState, CommitOid, DraftCommentRecord,
     PullRequestObservation, PullRequestPage, PullRequestReviewDecision, PullRequestState,
     PullRequestSyncFailure, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
-    ReviewDraftRecord, ReviewDraftState, MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS,
-    MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES,
-    SQL_TABLE_NAMES,
+    ReviewDraftRecord, ReviewDraftState, StoredProviderKind, MAX_LABEL_BYTES,
+    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES,
+    MAX_TEXT_FIELD_BYTES, SQL_TABLE_NAMES,
 };
 
 use crate::sql_support::{
@@ -32,6 +32,8 @@ const OVERLAP_ITEMS: usize = MULTI_PAGE_FIRST_SLICE - MULTI_PAGE_SECOND_START;
 const ROLLBACK_INITIAL_ITEMS: usize = 3;
 const INDUCED_FAIL_KEY: &str = "fail-trigger-pr";
 const TIME_STEP_SECONDS: i64 = 10;
+const FUTURE_RETRY_TIMESTAMP: i64 = i64::MAX;
+const DUE_RETRY_TIMESTAMP: i64 = 0;
 const OVERSIZED_FIELD_LENGTH: usize = MAX_TEXT_FIELD_BYTES + 1;
 const OVERSIZED_PAGE_LENGTH: usize = MAX_PULL_REQUEST_PAGE_SIZE + 1;
 const SQLITE_FOREIGN_KEY_FAILURE: &str = "FOREIGN KEY constraint failed";
@@ -45,6 +47,7 @@ const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
 const SECONDARY_REPO_FULL_PATH: &str = "exploshot/secondary-repo";
 const PROVIDER_FAILURE_CODE: &str = "provider";
 const PROVIDER_FAILURE_MESSAGE: &str = "Provider request failed";
+const BEFORE_CONFLICT_ATTEMPT_MIGRATION: &str = "00000000000053";
 
 fn provider_failure() -> PullRequestSyncFailure {
     PullRequestSyncFailure::provider(PROVIDER_FAILURE_CODE, None, PROVIDER_FAILURE_MESSAGE)
@@ -83,6 +86,581 @@ fn primary_sync_scope() -> PullRequestSyncScope {
     }
 }
 
+#[test]
+fn changed_head_clears_cached_change_size_when_the_new_diff_is_absent() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let first_head = seeded_oid(FIRST_HEAD_SEED);
+    let second_head = seeded_oid(SECOND_HEAD_SEED);
+    seed_chain(&mut connection, &first_head);
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.additions = Some(12);
+    record.facts.deletions = Some(3);
+    record.facts.change_size_head_oid = Some(first_head.clone());
+    store::upsert_pull_request(&mut connection, &record).expect("cached change size stored");
+
+    record.head_oid = second_head;
+    record.facts.additions = None;
+    record.facts.deletions = None;
+    record.facts.change_size_head_oid = None;
+    store::upsert_pull_request(&mut connection, &record).expect("new head stored");
+    let stored = store::find_pull_request(&mut connection, &id)
+        .expect("updated pull request lookup")
+        .expect("updated pull request exists");
+    assert_eq!(stored.facts.additions, None);
+    assert_eq!(stored.facts.deletions, None);
+    assert_eq!(stored.facts.change_size_head_oid, Some(first_head));
+}
+
+#[test]
+fn changed_base_clears_old_size_and_stores_an_absent_diff_for_the_new_key() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    let first_base = seeded_oid(SECOND_HEAD_SEED);
+    let second_base = seeded_oid("cc");
+    seed_chain(&mut connection, &head);
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.base_oid = Some(first_base.clone());
+    record.facts.additions = Some(12);
+    record.facts.deletions = Some(3);
+    record.facts.change_size_head_oid = Some(head.clone());
+    record.facts.change_size_base_oid = Some(first_base);
+    record.facts.presence.additions = true;
+    record.facts.presence.deletions = true;
+    store::upsert_pull_request(&mut connection, &record).expect("first size");
+
+    record.base_oid = Some(second_base.clone());
+    record.facts.additions = None;
+    record.facts.deletions = None;
+    record.facts.change_size_base_oid = Some(second_base.clone());
+    store::upsert_pull_request(&mut connection, &record).expect("capped size");
+    let stored = store::find_pull_request(&mut connection, &id)
+        .expect("updated pull request lookup")
+        .expect("updated pull request exists");
+    assert_eq!(stored.facts.additions, None);
+    assert_eq!(stored.facts.deletions, None);
+    assert_eq!(stored.facts.change_size_head_oid, Some(head));
+    assert_eq!(stored.facts.change_size_base_oid, Some(second_base));
+}
+
+#[test]
+fn capped_gitlab_change_size_is_settled_for_the_recorded_head() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    let next_head = seeded_oid(SECOND_HEAD_SEED);
+    let base = seeded_oid("cc");
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.base_oid = Some(base.clone());
+    record.facts.has_conflict = Some(false);
+    record.facts.presence.has_conflict = true;
+    record.facts.presence.additions = true;
+    record.facts.presence.deletions = true;
+    record.facts.change_size_head_oid = Some(head.clone());
+    record.facts.change_size_base_oid = Some(base);
+    store::upsert_pull_request(&mut connection, &record).expect("capped size stored");
+
+    let targets =
+        store::list_pull_request_cache_targets(&mut connection, None).expect("cache targets");
+    assert_eq!(targets.targets.len(), 1);
+    assert!(!targets.targets[0].needs_fact_refresh);
+    let stored = store::find_pull_request(&mut connection, &id)
+        .expect("capped pull request lookup")
+        .expect("capped pull request exists");
+    assert_eq!(stored.facts.additions, None);
+    assert_eq!(stored.facts.deletions, None);
+    assert_eq!(stored.facts.change_size_head_oid, Some(head));
+
+    record.head_oid = next_head;
+    record.facts.change_size_head_oid = None;
+    record.facts.change_size_base_oid = None;
+    record.facts.presence.additions = false;
+    record.facts.presence.deletions = false;
+    store::upsert_pull_request(&mut connection, &record).expect("new head stored");
+    let changed = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("changed head targets");
+    assert_eq!(changed.targets.len(), targets.targets.len());
+    assert!(changed.targets[0].needs_fact_refresh);
+}
+
+#[test]
+fn unknown_gitlab_conflict_is_requeued_only_after_the_head_changes() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let first_head = seeded_oid(FIRST_HEAD_SEED);
+    let second_head = seeded_oid(SECOND_HEAD_SEED);
+    seed_chain(&mut connection, &first_head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    record.facts.change_size_head_oid = Some(first_head.clone());
+    record.facts.presence.additions = true;
+    record.facts.presence.deletions = true;
+    store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
+    let pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending cache targets");
+    assert_eq!(pending.targets.len(), 1);
+    assert!(pending.targets[0].needs_fact_refresh);
+
+    record.facts.conflict_attempt_head_oid = Some(first_head.clone());
+    store::upsert_pull_request(&mut connection, &record).expect("attempted conflict stored");
+    let attempted = store::find_pull_request(&mut connection, &id)
+        .expect("attempted pull request lookup")
+        .expect("attempted pull request exists");
+    assert_eq!(attempted.facts.has_conflict, None);
+    assert_eq!(attempted.facts.conflict_attempt_head_oid, Some(first_head));
+    let settled = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("settled cache targets");
+    assert_eq!(settled.targets.len(), pending.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+
+    record.head_oid = second_head.clone();
+    record.facts.change_size_head_oid = Some(second_head);
+    store::upsert_pull_request(&mut connection, &record).expect("new head stored");
+    let changed = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("changed cache targets");
+    assert_eq!(changed.targets.len(), pending.targets.len());
+    assert!(changed.targets[0].needs_fact_refresh);
+}
+
+#[test]
+fn pending_gitlab_conflict_refresh_is_due_only_after_retry_timestamp() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    record.facts.conflict_attempt_head_oid = Some(head.clone());
+    record.facts.conflict_retry_after = Some(FUTURE_RETRY_TIMESTAMP);
+    record.facts.change_size_head_oid = Some(head);
+    store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
+    let waiting = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("waiting cache targets");
+    assert_eq!(waiting.targets.len(), 1);
+    assert!(!waiting.targets[0].needs_fact_refresh);
+    let scope = primary_sync_scope();
+    let waiting_snapshot =
+        store::read_pull_request_cache(&mut connection, &scope, None).expect("waiting cache");
+    assert_eq!(waiting_snapshot.items.len(), 1);
+    assert!(!waiting_snapshot.needs_fact_refresh);
+
+    record.facts.conflict_retry_after = Some(DUE_RETRY_TIMESTAMP);
+    store::upsert_pull_request(&mut connection, &record).expect("due conflict stored");
+    let due =
+        store::list_pull_request_cache_targets(&mut connection, None).expect("due cache targets");
+    assert_eq!(due.targets.len(), waiting.targets.len());
+    assert!(due.targets[0].needs_fact_refresh);
+    let due_snapshot =
+        store::read_pull_request_cache(&mut connection, &scope, None).expect("due cache");
+    assert_eq!(due_snapshot.items.len(), waiting_snapshot.items.len());
+    assert!(due_snapshot.needs_fact_refresh);
+}
+
+#[test]
+fn changed_gitlab_target_clears_cached_conflict_without_a_new_detail_result() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    let first_base = seeded_oid(SECOND_HEAD_SEED);
+    let second_base = seeded_oid("cc");
+    let first_target = seeded_oid("dd");
+    let second_target = seeded_oid("ee");
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.base_oid = Some(first_base);
+    record.facts.base_ref_name = Some("main".to_owned());
+    record.facts.presence.base_ref_name = true;
+    record.facts.has_conflict = Some(true);
+    record.facts.conflict_target_oid = Some(first_target);
+    record.facts.presence.has_conflict = true;
+    record.facts.change_size_head_oid = Some(head);
+    store::upsert_pull_request(&mut connection, &record).expect("initial conflict stored");
+
+    record.base_oid = Some(second_base);
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = false;
+    store::upsert_pull_request(&mut connection, &record).expect("changed base stored");
+    let changed_base = store::find_pull_request(&mut connection, &id)
+        .expect("changed base lookup")
+        .expect("pull request exists");
+    assert_eq!(changed_base.facts.has_conflict, None);
+    let targets =
+        store::list_pull_request_cache_targets(&mut connection, None).expect("cache targets");
+    assert_eq!(targets.targets.len(), 1);
+    assert!(targets.targets[0].needs_fact_refresh);
+
+    record.facts.has_conflict = Some(false);
+    record.facts.presence.has_conflict = true;
+    store::upsert_pull_request(&mut connection, &record).expect("settled conflict stored");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = false;
+    record.facts.base_ref_name = Some("release".to_owned());
+    store::upsert_pull_request(&mut connection, &record).expect("changed branch stored");
+    let changed_branch = store::find_pull_request(&mut connection, &id)
+        .expect("changed branch lookup")
+        .expect("pull request exists");
+    assert_eq!(changed_branch.facts.has_conflict, None);
+    assert_eq!(changed_branch.facts.base_ref_name.as_deref(), Some("release"));
+    let pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending cache targets");
+    assert_eq!(pending.targets.len(), targets.targets.len());
+    assert!(pending.targets[0].needs_fact_refresh);
+
+    record.facts.has_conflict = Some(true);
+    record.facts.presence.has_conflict = true;
+    store::upsert_pull_request(&mut connection, &record).expect("branch conflict settled");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = false;
+    record.facts.conflict_target_oid = Some(second_target.clone());
+    store::upsert_pull_request(&mut connection, &record).expect("target commit stored");
+    let changed_target = store::find_pull_request(&mut connection, &id)
+        .expect("changed target lookup")
+        .expect("pull request exists");
+    assert_eq!(changed_target.facts.has_conflict, None);
+    assert_eq!(changed_target.facts.conflict_target_oid, Some(second_target));
+}
+
+#[test]
+fn gitlab_conflict_target_migration_requeues_preexisting_classifications() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = Some(true);
+    record.facts.presence.has_conflict = true;
+    record.facts.conflict_attempt_head_oid = Some(head.clone());
+    record.facts.conflict_retry_after = Some(FUTURE_RETRY_TIMESTAMP);
+    record.facts.change_size_head_oid = Some(head);
+    store::upsert_pull_request(&mut connection, &record).expect("old conflict stored");
+    revert_after(&mut connection, BEFORE_CONFLICT_ATTEMPT_MIGRATION);
+    drop(connection);
+
+    let mut migrated = open_in(directory.path());
+    let cached = store::find_pull_request(&mut migrated, &id)
+        .expect("migrated pull request lookup")
+        .expect("pull request exists");
+    assert_eq!(cached.facts.has_conflict, None);
+    assert_eq!(cached.facts.conflict_target_oid, None);
+    assert_eq!(cached.facts.conflict_attempt_head_oid, None);
+    assert_eq!(cached.facts.conflict_retry_after, None);
+    let targets =
+        store::list_pull_request_cache_targets(&mut migrated, None).expect("cache targets");
+    assert_eq!(targets.targets.len(), 1);
+    assert!(targets.targets[0].needs_fact_refresh);
+}
+
+#[test]
+fn failed_gitlab_conflict_refresh_keeps_the_unattempted_head_queued() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    record.facts.change_size_head_oid = Some(head.clone());
+    record.facts.presence.additions = true;
+    record.facts.presence.deletions = true;
+    store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
+    let scope = primary_sync_scope();
+    let started = store::begin_pull_request_full_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("full refresh started");
+    let failed = store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        started.generation,
+        started.revision,
+        provider_failure(),
+        BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    )
+    .expect("failed refresh stored");
+    assert_eq!(failed.status, PullRequestSyncStatus::Failed);
+    let still_pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending cache targets");
+    assert_eq!(still_pending.targets.len(), 1);
+    assert!(still_pending.targets[0].needs_fact_refresh);
+    let unchanged = store::find_pull_request(&mut connection, &id)
+        .expect("failed pull request lookup")
+        .expect("pull request exists");
+    assert_eq!(unchanged.facts.conflict_attempt_head_oid, None);
+
+    record.facts.conflict_attempt_head_oid = Some(head.clone());
+    store::upsert_pull_request(&mut connection, &record).expect("successful attempt stored");
+    let settled = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("settled cache targets");
+    assert_eq!(settled.targets.len(), still_pending.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+}
+
+#[test]
+fn unknown_github_conflict_is_requeued_only_after_the_head_changes() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let first_head = seeded_oid(FIRST_HEAD_SEED);
+    let second_head = seeded_oid(SECOND_HEAD_SEED);
+    seed_chain(&mut connection, &first_head);
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
+    let pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending cache targets");
+    assert_eq!(pending.targets.len(), 1);
+    assert!(pending.targets[0].needs_fact_refresh);
+
+    record.facts.conflict_attempt_head_oid = Some(first_head);
+    store::upsert_pull_request(&mut connection, &record).expect("attempted conflict stored");
+    let settled = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("settled cache targets");
+    assert_eq!(settled.targets.len(), pending.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+
+    record.head_oid = second_head;
+    store::upsert_pull_request(&mut connection, &record).expect("new head stored");
+    let changed = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("changed cache targets");
+    assert_eq!(changed.targets.len(), pending.targets.len());
+    assert!(changed.targets[0].needs_fact_refresh);
+}
+
+#[test]
+fn full_fact_refresh_restarts_at_the_first_page_after_a_saved_cursor() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+    let first = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("first refresh");
+    let old_item = observation_item("older-pr", 23, "Old", PullRequestState::Open, &head);
+    store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: first.generation,
+            expected_revision: first.revision,
+            items: vec![old_item],
+            next_cursor: Some("saved-first-page-cursor".to_string()),
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+        },
+    )
+    .expect("saved first page");
+
+    let full = store::begin_pull_request_full_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + TIME_STEP_SECONDS * 2,
+    )
+    .expect("full refresh");
+    assert_eq!(full.next_cursor, None);
+    let mut refreshed = observation_item("older-pr", 23, "Old", PullRequestState::Open, &head);
+    refreshed.facts.ci_status = Some("failure".to_string());
+    let first_page = store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: full.generation,
+            expected_revision: full.revision,
+            items: vec![refreshed],
+            next_cursor: Some("fresh-second-page-cursor".to_string()),
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 3,
+        },
+    )
+    .expect("refreshed first page");
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    diesel::update(pr_dsl::pull_request.find(seeded_id(PULL_REQUEST_ID_SEED)))
+        .set(pr_dsl::facts_refreshed_at.eq(Some(BASE_TIMESTAMP)))
+        .execute(&mut connection)
+        .expect("existing cached PR marked");
+    let pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending refresh targets");
+    let target_population = pending.targets.len();
+    assert!(target_population >= 1);
+    assert!(pending.targets.iter().any(|target| {
+        target.provider_repository_id == scope.provider_repository_id && target.needs_fact_refresh
+    }));
+    let complete = store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: full.generation,
+            expected_revision: first_page.state.revision,
+            items: vec![observation_item("newer-pr", 24, "New", PullRequestState::Open, &head)],
+            next_cursor: None,
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 4,
+        },
+    )
+    .expect("complete full refresh");
+    assert_eq!(complete.state.status, PullRequestSyncStatus::Complete);
+    let refreshed_targets = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("completed refresh targets");
+    assert!(refreshed_targets.targets.iter().any(|target| {
+        target.provider_repository_id == scope.provider_repository_id && !target.needs_fact_refresh
+    }));
+    let population: i64 = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+        .count()
+        .get_result(&mut connection)
+        .expect("PR population");
+    assert!(population >= 3);
+    let first_page_fact: Option<String> = pr_dsl::pull_request
+        .filter(pr_dsl::remote_pull_request_id.eq("older-pr"))
+        .select(pr_dsl::ci_status)
+        .first(&mut connection)
+        .expect("first page fact");
+    assert_eq!(first_page_fact.as_deref(), Some("failure"));
+}
+
+#[test]
+fn gitlab_stack_membership_uses_open_parent_branches_across_pages() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let scope = primary_sync_scope();
+    let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("begin sync");
+    let mut parent = observation_item("parent", 23, "Parent", PullRequestState::Open, &head);
+    parent.facts.head_ref_name = Some("feature-parent".to_string());
+    parent.facts.base_ref_name = Some("main".to_string());
+    let first = store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: started.generation,
+            expected_revision: started.revision,
+            items: vec![parent],
+            next_cursor: Some("second-page".to_string()),
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+        },
+    )
+    .expect("parent page");
+    let mut child = observation_item("child", 24, "Child", PullRequestState::Open, &head);
+    child.facts.head_ref_name = Some("feature-child".to_string());
+    child.facts.base_ref_name = Some("feature-parent".to_string());
+    let mut unrelated = observation_item("unrelated", 25, "Other", PullRequestState::Open, &head);
+    unrelated.facts.base_ref_name = Some("main".to_string());
+    store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: started.generation,
+            expected_revision: first.state.revision,
+            items: vec![child, unrelated],
+            next_cursor: None,
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 2,
+        },
+    )
+    .expect("complete page set");
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let rows: Vec<(String, Option<bool>)> = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+        .select((pr_dsl::remote_pull_request_id, pr_dsl::is_stacked))
+        .load(&mut connection)
+        .expect("stack rows");
+    let population = rows.len();
+    assert!(population >= 4);
+    assert_eq!(rows.iter().find(|row| row.0 == "parent").map(|row| row.1), Some(Some(false)));
+    assert_eq!(rows.iter().find(|row| row.0 == "child").map(|row| row.1), Some(Some(true)));
+    assert_eq!(rows.iter().find(|row| row.0 == "unrelated").map(|row| row.1), Some(Some(false)));
+
+    let restarted = store::begin_pull_request_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + TIME_STEP_SECONDS * 3,
+    )
+    .expect("next sync");
+    let mut closed_parent =
+        observation_item("parent", 23, "Parent", PullRequestState::Closed, &head);
+    closed_parent.facts.head_ref_name = Some("feature-parent".to_string());
+    closed_parent.facts.base_ref_name = Some("main".to_string());
+    store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: restarted.generation,
+            expected_revision: restarted.revision,
+            items: vec![closed_parent],
+            next_cursor: None,
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 4,
+        },
+    )
+    .expect("closed parent page");
+    let child_is_stacked: Option<bool> = pr_dsl::pull_request
+        .filter(pr_dsl::remote_pull_request_id.eq("child"))
+        .select(pr_dsl::is_stacked)
+        .first(&mut connection)
+        .expect("child stack membership");
+    assert_eq!(child_is_stacked, Some(false));
+}
+
 fn observation_item(
     key: &str,
     number: i32,
@@ -102,6 +680,7 @@ fn observation_item(
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     }
 }
 
@@ -214,8 +793,19 @@ fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() {
     assert_eq!(initial_state.status, PullRequestSyncStatus::Partial);
 
     let observed_at = BASE_TIMESTAMP + TIME_STEP_SECONDS;
-    let updated_obs =
+    let original_pr = store::find_pull_request(&mut connection, &seeded_id(PULL_REQUEST_ID_SEED))
+        .expect("original pull request lookup")
+        .expect("original pull request present");
+    assert!(original_pr.facts.assignees.is_none());
+    assert!(original_pr.facts.ci_status.is_none());
+    let mut updated_obs =
         observation_item("pr-22", 22, "updated title", PullRequestState::Open, &second_head);
+    updated_obs.facts.assignees = Some(vec!["octocat".to_string()]);
+    updated_obs.facts.ci_status = Some("failure".to_string());
+    updated_obs.facts.has_conflict = Some(true);
+    updated_obs.facts.is_stacked = Some(true);
+    updated_obs.facts.additions = Some(12);
+    updated_obs.facts.deletions = Some(3);
     let page = PullRequestPage {
         scope: scope.clone(),
         generation: 1,
@@ -254,6 +844,12 @@ fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() {
         .expect("pull request lookup")
         .expect("pull request present");
     assert_eq!(refreshed_pr.head_oid, second_head);
+    assert_eq!(refreshed_pr.facts.assignees, Some(vec!["octocat".to_string()]));
+    assert_eq!(refreshed_pr.facts.ci_status.as_deref(), Some("failure"));
+    assert_eq!(refreshed_pr.facts.has_conflict, Some(true));
+    assert_eq!(refreshed_pr.facts.is_stacked, Some(true));
+    assert_eq!(refreshed_pr.facts.additions, Some(12));
+    assert_eq!(refreshed_pr.facts.deletions, Some(3));
 
     let second_refresh_time = BASE_TIMESTAMP + TIME_STEP_SECONDS * 2;
     let gen2_state =
@@ -549,6 +1145,7 @@ fn all_or_nothing_rollback_on_induced_sql_failure_and_validation() {
                 review_decision: None,
                 provider_updated_at: None,
                 reviewers: None,
+                facts: Default::default(),
             },
         ],
         next_cursor: None,
@@ -2072,6 +2669,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2088,6 +2686,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2103,6 +2702,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2118,6 +2718,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2133,6 +2734,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2152,6 +2754,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2167,6 +2770,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2182,6 +2786,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: Some(-1),
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 

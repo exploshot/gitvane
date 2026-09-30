@@ -148,11 +148,13 @@ function repositoryRefusal(reason: unknown): IpcReviewRepositoryRefusal | null {
     : null
 }
 
-export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
+type ReviewAnalysisOperation = 'analysis' | 'read'
+
+export function reviewAnalysisMessage(reason: unknown, operation: ReviewAnalysisOperation = 'read'): ReviewAnalysisFailure {
   if (reason instanceof ReviewAnalysisLocalError) {
     return { message: reason.message, recovery: reason.kind === 'stale' ? 'syncAndRetry' : null }
   }
-  if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
+  if (operation === 'analysis' && reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
     return { message: REVIEW_REPOSITORY_UNAVAILABLE, recovery: 'linkLocalRepository' }
   }
   const preparationRefusal = repositoryRefusal(reason)
@@ -200,8 +202,8 @@ function clearToasts(review: WorkspaceReview): void {
   }
 }
 
-function failureToast(review: WorkspaceReview, reason: unknown, source: string): void {
-  const failure = reviewAnalysisMessage(reason)
+function failureToast(review: WorkspaceReview, reason: unknown, source: string, operation: ReviewAnalysisOperation = 'read'): void {
+  const failure = reviewAnalysisMessage(reason, operation)
   messageToast(review, failure.message, errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed), source)
 }
 
@@ -224,18 +226,18 @@ function clearToast(review: WorkspaceReview, source: string): void {
   useToastStore().remove(`${toastPrefix(review)}${source}`)
 }
 
-function fail(record: ReviewAnalysisRecord, reason: unknown): void {
-  const failure = reviewAnalysisMessage(reason)
+function fail(record: ReviewAnalysisRecord, reason: unknown, operation: ReviewAnalysisOperation = 'read'): void {
+  const failure = reviewAnalysisMessage(reason, operation)
   record.error = failure.message
   record.recovery = failure.recovery
   record.repositoryRefusal = repositoryRefusal(reason)
 }
 
-function failTarget(record: ReviewAnalysisRecord, reason: unknown): void {
+function failTarget(record: ReviewAnalysisRecord, reason: unknown, operation: ReviewAnalysisOperation = 'read'): void {
   record.phase = null
   record.analysis = null
   record.manifest = null
-  fail(record, reason)
+  fail(record, reason, operation)
 }
 
 function reviewKey(review: WorkspaceReview, headOid: string | null): string {
@@ -768,10 +770,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, generation)])
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
-          failTarget(pending, reason)
+          failTarget(pending, reason, 'analysis')
           pending.analyzing = false
           pending.phase = null
-          failureToast(review, reason, REVIEW_ANALYSIS_TOAST_SOURCE.analysis)
+          failureToast(review, reason, REVIEW_ANALYSIS_TOAST_SOURCE.analysis, 'analysis')
         }
       }
     },

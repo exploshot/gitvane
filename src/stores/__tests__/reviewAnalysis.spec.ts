@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
+import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
@@ -478,6 +479,34 @@ describe('review analysis store', () => {
     }])
     expect(useToastStore().sequence).toBe(1)
   })
+
+  it('reports a missing manifest as an analysis failure', async () => {
+    mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce({
+      status: 'error', error: { code: 'not_found', message: 'review analysis manifest is missing' },
+    })
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
+    expect(store.active.recovery).toBeNull()
+    expect(useToastStore().items).toMatchObject([{
+      kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed,
+      details: 'review analysis manifest is missing',
+    }])
+  })
+
+  it('directs a missing clone during repository resolution to linking', async () => {
+    mockCommands.analyzePullRequest.mockResolvedValueOnce({
+      status: 'error', error: { code: 'not_found', message: 'linked repository is missing' },
+    })
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(store.active.recovery).toBe('linkLocalRepository')
+    expect(useToastStore().items).toMatchObject([{
+      kind: 'error', message: REVIEW_REPOSITORY_UNAVAILABLE,
+      details: 'linked repository is missing',
+    }])
+  })
 })
 
 function captureRefusal(reason: string): ReviewAnalysisApiError {
@@ -780,6 +809,10 @@ it('requires re-analysis when the manifest disappears during a page read', async
   await store.load(review, headOid)
   expect(store.active.pageRecoveries[0]).toBe('reanalyze')
   expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
+  expect(useToastStore().items).toMatchObject([{
+    kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed,
+    details: 'review analysis manifest is missing',
+  }])
   await store.requestPage(0, true)
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
 })

@@ -10,6 +10,47 @@ use shared_types::{
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const PINNED_REF_FIELD: &str = "pinnedRef";
 const HISTORICAL_SEARCH_BYTES: usize = store::DURABLE_RECORD_BUDGET_BYTES + 1;
+const OVERSIZED_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES + 1;
+const LARGER_RECOVERY_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES * 3 / 4;
+const SMALLER_RECOVERY_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES / 2;
+const SHEDDABLE_STRING_FIELDS: [&str; 8] = [
+    "search",
+    "explorer_query",
+    "graph_seed_filter.hidden_refs",
+    "graph_seed_filter.solo_ref",
+    "graph_reveal.commit.sha",
+    "graph_reveal.worktree.path",
+    "inspection.path",
+    "pinned_ref",
+];
+
+fn oversize_field(state: &mut WorktreeViewState, field: &str, oversized: &str) {
+    match field {
+        "search" => state.search = oversized.into(),
+        "explorer_query" => state.explorer_query = oversized.into(),
+        "graph_seed_filter.hidden_refs" => {
+            state.graph_seed_filter = Some(shared_types::GraphSeedFilter {
+                hidden_refs: vec![oversized.into()],
+                solo_ref: None,
+            });
+        }
+        "graph_seed_filter.solo_ref" => {
+            state.graph_seed_filter = Some(shared_types::GraphSeedFilter {
+                hidden_refs: Vec::new(),
+                solo_ref: Some(oversized.into()),
+            });
+        }
+        "graph_reveal.commit.sha" => {
+            state.graph_reveal = Some(GraphRevealTarget::Commit { sha: oversized.into() });
+        }
+        "graph_reveal.worktree.path" => {
+            state.graph_reveal = Some(GraphRevealTarget::Worktree { path: oversized.into() });
+        }
+        "inspection.path" => state.inspection.as_mut().unwrap().path = oversized.into(),
+        "pinned_ref" => state.pinned_ref = Some(oversized.into()),
+        _ => panic!("missing oversized field case: {field}"),
+    }
+}
 
 fn view_state(path: &Path) -> WorktreeViewState {
     WorktreeViewState {
@@ -306,6 +347,139 @@ fn historical_record_above_durable_budget_recovers_on_get_and_load() {
         store::get_worktree_view_state(&reopened, &first).unwrap().state.unwrap().search,
         replacement.search
     );
+}
+
+#[test]
+fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_scroll() {
+    use std::collections::BTreeSet;
+
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("inventory");
+    std::fs::create_dir(&worktree).unwrap();
+    let baseline = view_state(&worktree);
+    let fields = serde_json::to_value(&baseline).unwrap();
+    let actual: BTreeSet<_> = fields.as_object().unwrap().keys().map(String::as_str).collect();
+    let expected = BTreeSet::from([
+        "graphSeedFilter",
+        "workingComparison",
+        "graphScrollTop",
+        "diffScrollTop",
+        "diffScrollLeft",
+        "worktreePath",
+        "surface",
+        "search",
+        "explorerQuery",
+        "graphReveal",
+        "selectedSha",
+        "workingPath",
+        "workingRowKey",
+        "inspection",
+        "pinnedRef",
+        "layout",
+    ]);
+    assert_eq!(actual, expected);
+    let inspection: BTreeSet<_> =
+        fields["inspection"].as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(inspection, BTreeSet::from(["path", "comparison", "selectedPath"]));
+    let filter = shared_types::GraphSeedFilter { hidden_refs: Vec::new(), solo_ref: None };
+    let filter = serde_json::to_value(filter).unwrap();
+    let filter_fields: BTreeSet<_> =
+        filter.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(filter_fields, BTreeSet::from(["hiddenRefs", "soloRef"]));
+    for field in SHEDDABLE_STRING_FIELDS {
+        let case_root = tempfile::tempdir().unwrap();
+        let case_worktree = case_root.path().join("checkout");
+        std::fs::create_dir(&case_worktree).unwrap();
+        let key = store::worktree_view_state_key(&case_worktree).unwrap();
+        let mut oversized = view_state(&case_worktree);
+        oversize_field(&mut oversized, field, &"x".repeat(OVERSIZED_FIELD_BYTES));
+        let payload = framed(&key, &oversized);
+        assert!(payload.len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, "{field}");
+        assert!(payload.len() < store::DURABLE_RECORD_BUDGET_BYTES, "{field}");
+        insert_raw(case_root.path(), &key, &payload);
+        let sql = sql_store(case_root.path());
+
+        let read = store::get_worktree_view_state(&sql, &case_worktree).unwrap();
+        let detail = match read.recovery {
+            Some(shared_errors::Error::ViewStateRecovery { detail, .. }) => detail,
+            other => panic!("{field}: expected typed recovery, got {other:?}"),
+        };
+        let expected_detail =
+            if field.starts_with("graph_reveal") { "graph_reveal" } else { field };
+        assert!(detail.contains(expected_detail), "{field}: {detail}");
+        let restored = read.state.unwrap();
+        assert_eq!(restored.layout.explorer_width, oversized.layout.explorer_width, "{field}");
+        assert_eq!(restored.selected_sha, oversized.selected_sha, "{field}");
+        assert_eq!(restored.working_path, oversized.working_path, "{field}");
+        assert_eq!(restored.working_row_key, oversized.working_row_key, "{field}");
+        assert_eq!(
+            restored.inspection.as_ref().unwrap().selected_path,
+            oversized.inspection.as_ref().unwrap().selected_path,
+            "{field}"
+        );
+        assert_eq!(restored.graph_scroll_top, oversized.graph_scroll_top, "{field}");
+        assert_eq!(restored.diff_scroll_top, oversized.diff_scroll_top, "{field}");
+        assert_eq!(restored.diff_scroll_left, oversized.diff_scroll_left, "{field}");
+        assert!(
+            store::get_worktree_view_state(&sql, &case_worktree).unwrap().recovery.is_none(),
+            "{field}"
+        );
+
+        let mut saved = view_state(&case_worktree);
+        saved.search = "later save".into();
+        store::put_worktree_view_state(&sql, &saved).unwrap();
+        drop(sql);
+        let reopened = sql_store(case_root.path());
+        let read = store::get_worktree_view_state(&reopened, &case_worktree).unwrap();
+        assert_eq!(read.state.unwrap().search, saved.search, "{field}");
+    }
+}
+
+#[test]
+fn oversized_inspection_path_recovers_during_bulk_load() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut oversized = view_state(&worktree);
+    oversized.inspection.as_mut().unwrap().path = "x".repeat(OVERSIZED_FIELD_BYTES);
+    insert_raw(root.path(), &key, &framed(&key, &oversized));
+    let sql = sql_store(root.path());
+
+    let loaded = store::load_worktree_view_states(&sql).unwrap();
+    assert_eq!(loaded.states.len(), 1);
+    assert_eq!(loaded.recoveries.len(), 1);
+    assert!(matches!(
+        &loaded.recoveries[0],
+        shared_errors::Error::ViewStateRecovery { detail, .. } if detail.contains("inspection.path")
+    ));
+    assert_eq!(loaded.states[0].inspection.as_ref().unwrap().path, "");
+    assert_eq!(loaded.states[0].layout.explorer_width, oversized.layout.explorer_width);
+    assert_eq!(loaded.states[0].selected_sha, oversized.selected_sha);
+    assert_eq!(loaded.states[0].graph_scroll_top, oversized.graph_scroll_top);
+    assert_eq!(store::load_worktree_view_states(&sql).unwrap().recoveries.len(), 0);
+}
+
+#[test]
+fn recovery_sheds_the_larger_field_and_keeps_the_smaller_one() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut oversized = view_state(&worktree);
+    oversized.inspection.as_mut().unwrap().path = "x".repeat(LARGER_RECOVERY_FIELD_BYTES);
+    oversized.search = "y".repeat(SMALLER_RECOVERY_FIELD_BYTES);
+    insert_raw(root.path(), &key, &framed(&key, &oversized));
+
+    let read = store::get_worktree_view_state(&sql_store(root.path()), &worktree).unwrap();
+    assert!(matches!(
+        read.recovery,
+        Some(shared_errors::Error::ViewStateRecovery { detail, .. })
+            if detail.contains("inspection.path") && !detail.contains("search")
+    ));
+    let state = read.state.unwrap();
+    assert_eq!(state.inspection.unwrap().path, "");
+    assert_eq!(state.search, oversized.search);
 }
 
 #[test]

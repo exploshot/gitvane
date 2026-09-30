@@ -210,6 +210,79 @@ async fn pending_gitlab_conflict_refreshes_from_the_single_merge_request_and_dri
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn capped_gitlab_change_size_stays_settled_for_the_same_head() {
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([gitlab_merge_request("can_be_merged", "mergeable", false)])),
+                response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n", "too_large": true}])),
+                response(json!([gitlab_merge_request("can_be_merged", "mergeable", false)])),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://gitlab.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let first = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(first.targets.len(), 1);
+    assert!(!first.targets[0].needs_fact_refresh);
+    let cached = sql
+        .find_pull_request_by_provider_repository_and_number(
+            first.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("capped merge request");
+    assert_eq!(cached.facts.additions, None);
+    assert_eq!(cached.facts.deletions, None);
+    assert_eq!(
+        cached.facts.change_size_head_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_HEAD)
+    );
+    assert_eq!(
+        cached.facts.change_size_base_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_BASE)
+    );
+
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let settled = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(settled.targets.len(), first.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].url().path(), "/api/v4/projects/42/merge_requests/7/diffs");
+    assert!(transport.replies.lock().unwrap().is_empty());
+}
+
 #[test]
 fn incomplete_or_unsupported_sync_is_not_reported_as_a_successful_fact_refresh() {
     let summary = |status| PrSyncSummary::Synced {

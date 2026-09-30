@@ -1742,7 +1742,7 @@ async fn gitlab_change_size_refetches_when_the_base_changes_or_diff_refs_are_abs
 }
 
 #[tokio::test]
-async fn capped_gitlab_diffs_refetch_with_the_same_head_and_base() {
+async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let files = json!([{ "diff": "@@ -1 +1 @@\n-old\n+new\n" }]);
@@ -1755,7 +1755,6 @@ async fn capped_gitlab_diffs_refetch_with_the_same_head_and_base() {
         replies.push(gitlab_ok_response(files.clone(), Some(&next), &[]));
     }
     replies.push(gitlab_ok_response(files.clone(), None, &[]));
-    replies.push(gitlab_ok_response(files.clone(), None, &[]));
     replies.push(gitlab_ok_response(files, None, &[]));
     let transport = ScriptedTransport::new(replies);
     let adapter =
@@ -1765,7 +1764,7 @@ async fn capped_gitlab_diffs_refetch_with_the_same_head_and_base() {
         .await
         .unwrap();
     assert_eq!(capped, GitlabChangeSize::Absent);
-    let recovered = adapter
+    let unchanged_capped = adapter
         .pull_request_change_size(
             &repo,
             7,
@@ -1778,7 +1777,12 @@ async fn capped_gitlab_diffs_refetch_with_the_same_head_and_base() {
         )
         .await
         .unwrap();
-    assert_eq!(recovered, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
+    assert_eq!(unchanged_capped, GitlabChangeSize::Unchanged);
+    let unchanged_without_base = adapter
+        .pull_request_change_size(&repo, 7, OID_A, None, Some(OID_A), None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(unchanged_without_base, GitlabChangeSize::Unchanged);
     let unchanged = adapter
         .pull_request_change_size(
             &repo,
@@ -1821,7 +1825,7 @@ async fn capped_gitlab_diffs_refetch_with_the_same_head_and_base() {
         .await
         .unwrap();
     assert!(matches!(new_head, GitlabChangeSize::Counted { .. }));
-    transport.assert_exhausted(MAX_GITLAB_DIFF_PAGES + 3);
+    transport.assert_exhausted(MAX_GITLAB_DIFF_PAGES + 2);
 }
 
 #[tokio::test]

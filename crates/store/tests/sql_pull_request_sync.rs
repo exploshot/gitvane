@@ -148,6 +148,55 @@ fn changed_base_clears_old_size_and_stores_an_absent_diff_for_the_new_key() {
 }
 
 #[test]
+fn capped_gitlab_change_size_is_settled_for_the_recorded_head() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    let next_head = seeded_oid(SECOND_HEAD_SEED);
+    let base = seeded_oid("cc");
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.base_oid = Some(base.clone());
+    record.facts.has_conflict = Some(false);
+    record.facts.presence.has_conflict = true;
+    record.facts.presence.additions = true;
+    record.facts.presence.deletions = true;
+    record.facts.change_size_head_oid = Some(head.clone());
+    record.facts.change_size_base_oid = Some(base);
+    store::upsert_pull_request(&mut connection, &record).expect("capped size stored");
+
+    let targets =
+        store::list_pull_request_cache_targets(&mut connection, None).expect("cache targets");
+    assert_eq!(targets.targets.len(), 1);
+    assert!(!targets.targets[0].needs_fact_refresh);
+    let stored = store::find_pull_request(&mut connection, &id)
+        .expect("capped pull request lookup")
+        .expect("capped pull request exists");
+    assert_eq!(stored.facts.additions, None);
+    assert_eq!(stored.facts.deletions, None);
+    assert_eq!(stored.facts.change_size_head_oid, Some(head));
+
+    record.head_oid = next_head;
+    record.facts.change_size_head_oid = None;
+    record.facts.change_size_base_oid = None;
+    record.facts.presence.additions = false;
+    record.facts.presence.deletions = false;
+    store::upsert_pull_request(&mut connection, &record).expect("new head stored");
+    let changed = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("changed head targets");
+    assert_eq!(changed.targets.len(), targets.targets.len());
+    assert!(changed.targets[0].needs_fact_refresh);
+}
+
+#[test]
 fn full_fact_refresh_restarts_at_the_first_page_after_a_saved_cursor() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

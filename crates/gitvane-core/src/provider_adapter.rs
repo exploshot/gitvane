@@ -938,14 +938,14 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             item.facts.deletions = Some(deletions);
                             item.facts.presence.additions = true;
                             item.facts.presence.deletions = true;
-                            if let Some(base) = item.base_oid.as_ref() {
-                                item.facts.change_size_head_oid = Some(item.head_oid.clone());
-                                item.facts.change_size_base_oid = Some(base.clone());
-                            }
+                            item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                            item.facts.change_size_base_oid = item.base_oid.clone();
                         }
                         Ok(GitlabChangeSize::Absent) => {
                             item.facts.presence.additions = true;
                             item.facts.presence.deletions = true;
+                            item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                            item.facts.change_size_base_oid = item.base_oid.clone();
                         }
                         Ok(GitlabChangeSize::Unchanged) => {}
                         Err(error) => {

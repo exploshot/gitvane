@@ -199,9 +199,9 @@ fn repository_needs_fact_refresh(
         StoredProviderKind::GitHub => query.filter(pr_dsl::facts_refreshed_at.is_null()),
         StoredProviderKind::GitLab => query.filter(
             pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state.eq(PullRequestState::Open).and(
-                pr_dsl::additions
+                pr_dsl::change_size_head_oid
                     .is_null()
-                    .or(pr_dsl::deletions.is_null())
+                    .or(pr_dsl::change_size_head_oid.ne(pr_dsl::head_oid))
                     .or(pr_dsl::has_conflict.is_null()),
             )),
         ),

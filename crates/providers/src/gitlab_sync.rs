@@ -173,11 +173,9 @@ impl GitlabAdapter {
         cached_deletions: Option<i64>,
     ) -> Result<GitlabChangeSize> {
         let mut path = self.repository_path(repository)?;
-        if base_oid.is_some()
-            && cached_head_oid == Some(head_oid)
+        if cached_head_oid == Some(head_oid)
             && cached_base_oid == base_oid
-            && cached_additions.is_some()
-            && cached_deletions.is_some()
+            && (cached_additions.is_some() == cached_deletions.is_some())
         {
             return Ok(GitlabChangeSize::Unchanged);
         }

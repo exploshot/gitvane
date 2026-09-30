@@ -1,17 +1,26 @@
 use shared_errors::Result;
-use shared_types::provider::{ProviderIssue, ProviderKind};
+use shared_types::provider::{ProviderIssue, ProviderKind, ProviderRequestState};
 use shared_types::{ConnectedIssue, IssueSource, TrackerConnection, TrackerIssuePreview};
 
 use crate::issue_tracker::ValidatedTrackerConnection;
 
 const OPEN_STATE: &str = "open";
+const CLOSED_STATE: &str = "closed";
+const MERGED_STATE: &str = "merged";
+const LOCKED_STATE: &str = "locked";
 const RESOLVED_STATE: &str = "resolved";
 
 pub fn provider(issue: &ProviderIssue) -> ConnectedIssue {
     ConnectedIssue {
         id: issue.id.clone(),
         title: issue.title.clone(),
-        state: OPEN_STATE.to_owned(),
+        state: match issue.state {
+            ProviderRequestState::Open => OPEN_STATE,
+            ProviderRequestState::Closed => CLOSED_STATE,
+            ProviderRequestState::Merged => MERGED_STATE,
+            ProviderRequestState::Locked => LOCKED_STATE,
+        }
+        .to_owned(),
         assignee: issue.assignee.clone(),
         labels: issue.labels.clone(),
         url: issue.web_url.clone(),

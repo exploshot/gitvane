@@ -1,3 +1,5 @@
+export const ISSUE_MENTION_LOOKUP_LIMIT = 100
+
 export const REPOSITORY_ISSUES_COPY = {
   navigation: 'Issues', title: 'Repository issues', loading: 'Loading repository issues…',
   empty: 'No open issues in this repository.', continue: 'More provider results may contain issues. Continue to the next page.',
@@ -13,13 +15,15 @@ export const REPOSITORY_ISSUES_COPY = {
   unverifiedCandidate: 'The remote repository could not be confirmed. Refresh provider repositories and try again.',
   connect: 'Connect account', ambiguous: 'More than one provider repository matches this checkout.',
   allSources: 'All sources', github: 'GitHub', gitlab: 'GitLab', youtrack: 'YouTrack',
-  allOpen: 'Open', assigned: 'Assigned to me', mentioned: 'Mentioned in branches',
+  allOpen: 'Open', closed: 'Closed', assigned: 'Assigned to me', mentioned: 'Mentioned in branches',
   source: 'Issue source', filter: 'Issue filter', startWork: 'Start work', branchCreated: 'Issue branch created.',
   branchFailed: 'Could not create the issue branch.', trackerFailed: 'Could not load YouTrack issues.',
   invalidIssueId: 'The issue ID cannot be used in a branch name.',
   signInRequired: 'Reconnect YouTrack in Settings.', permissionDenied: 'YouTrack denied access to this project.',
   network: 'YouTrack is unreachable.', rateLimited: 'YouTrack is limiting requests.',
   invalidResponse: 'YouTrack returned an invalid issue response.',
+  issueNotFound: 'A referenced issue was not found.',
+  mentionLimit: `Only the first ${ISSUE_MENTION_LOOKUP_LIMIT} referenced issues can be loaded at once.`,
   connectionUnavailable: 'The YouTrack connection is unavailable.',
   providerUnavailable: 'The Git provider is unavailable.',
 } as const

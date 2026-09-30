@@ -10,9 +10,9 @@ import { useToastStore } from '@/stores/toasts'
 
 const ipc = vi.hoisted(() => ({
   resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(),
-  listProviderIssues: vi.fn(), openProviderIssueInBrowser: vi.fn(), listAssignedIssueTrackerIssues: vi.fn(),
+  listProviderIssues: vi.fn(), getProviderIssue: vi.fn(), openProviderIssueInBrowser: vi.fn(), listAssignedIssueTrackerIssues: vi.fn(),
   listOpenIssueTrackerIssues: vi.fn(),
-  listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), openIssueTrackerIssue: vi.fn(),
+  listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(),
   listBranches: vi.fn(), createBranch: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
@@ -346,6 +346,114 @@ it('keeps a newly started issue visible under Mentioned in branches', async () =
   await flushPromises()
   expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
   expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/973-script-alert-1-script', startPoint: 'HEAD' })
+})
+
+it('looks up a closed GitHub issue mentioned by multiple branches without fetching it twice', async () => {
+  const closed = { ...issue, number: 978, id: '978', title: 'Closed GitHub issue', state: 'closed' }
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#978' }, { name: 'review/#978' }] })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: closed })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(ipc.getProviderIssue).toHaveBeenCalledTimes(1)
+  expect(ipc.getProviderIssue).toHaveBeenCalledWith(repository, 978)
+  expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
+  expect(wrapper.text()).toContain('Closed GitHub issue')
+  expect(wrapper.text()).toContain('closed')
+})
+
+it('looks up a closed GitLab issue mentioned by a branch', async () => {
+  const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+    login: 'reviewer', apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com', providerAccountId: 'provider_account:2' }
+  const gitlabLinked = { providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/project' }
+  const gitlabRepository = { ...repository, connectionId: gitlabAccount.connectionId, fullPath: gitlabLinked.fullPath,
+    webUrl: 'https://gitlab.com/group/project' }
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [gitlabAccount], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
+    resolution: { kind: 'resolved', repository: gitlabLinked }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: gitlabRepository })
+  ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [], nextCursor: null } })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'group/project#47' }] })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { ...issue, number: 47, id: '47', title: 'Closed GitLab issue',
+    state: 'closed', source: 'gitLab', webUrl: 'https://gitlab.com/group/project/-/issues/47' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/project' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(ipc.getProviderIssue).toHaveBeenCalledWith(gitlabRepository, 47)
+  expect(wrapper.findAll('[data-source="gitlab"]')).toHaveLength(1)
+  expect(wrapper.text()).toContain('Closed GitLab issue')
+  expect(wrapper.text()).toContain('closed')
+})
+
+it('looks up a resolved YouTrack issue mentioned by a branch', async () => {
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{
+    repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'],
+  }], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: {
+    kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
+  } })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/NGG-978' }] })
+  ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: {
+    connectionId: 'work', issueId: 'NGG-978', summary: 'Resolved YouTrack issue',
+    project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null,
+    state: { name: 'Done', color: null }, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: 1,
+  } } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/repos/next-git-gui', 'work', 'NGG-978')
+  expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
+  expect(wrapper.text()).toContain('Resolved YouTrack issue')
+  expect(wrapper.text()).toContain('Done')
+})
+
+it('toasts a failed mention lookup and keeps issues from another source visible', async () => {
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{
+    repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'],
+  }], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: {
+    kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
+  } })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#973-NGG-978' }] })
+  ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'private tracker error' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
+  expect(ipc.getProviderIssue).not.toHaveBeenCalled()
+  expect(wrapper.text()).not.toContain('private tracker error')
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.connectionUnavailable })])
+})
+
+it('keeps a mentioned YouTrack issue visible when a provider mention lookup fails', async () => {
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{
+    repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'],
+  }], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: {
+    kind: 'fresh', issues: [{ connectionId: 'work', issueId: 'NGG-978', summary: 'Tracker issue',
+      project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null, priority: null,
+      assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }],
+    records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
+  } })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#47-NGG-978' }] })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'private provider error' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(ipc.getProviderIssue).toHaveBeenCalledWith(repository, 47)
+  expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+  expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
+  expect(wrapper.text()).not.toContain('private provider error')
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.loadFailed, details: copy.providerUnavailable })])
 })
 
 it('loads the next YouTrack page and leaves the cursor retryable after a failure', async () => {

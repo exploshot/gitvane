@@ -134,6 +134,8 @@ fn closed_issue_outside_first_page_preserves_state_and_assignee() {
     assert_eq!(gitlab_issue.number, 973);
     assert_eq!(github_issue.state, shared_types::provider::ProviderRequestState::Closed);
     assert_eq!(gitlab_issue.state, shared_types::provider::ProviderRequestState::Closed);
+    assert_eq!(issue_sources::provider(&github_issue).state, "closed");
+    assert_eq!(issue_sources::provider(&gitlab_issue).state, "closed");
     assert_eq!(github_issue.assignee.as_deref(), Some("bob"));
     assert_eq!(gitlab_issue.assignee.as_deref(), Some("bob"));
 }

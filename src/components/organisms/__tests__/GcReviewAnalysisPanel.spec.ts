@@ -344,4 +344,28 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
     expect(wrapper.find('.review-analysis-stack-name').exists()).toBe(true)
   })
+
+  it('keeps progress increasing when file completion precedes stack totals', async () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+      analysis: null, density: '1x', analyzing: true, phase: 'analyzing',
+      progress: {
+        phase: 'analyzing', filesDone: 3145, filesTotal: 3145,
+        stacksDone: null, stacksTotal: null, stacksPersisted: 0,
+      },
+    } })
+    const filesFinished = Number(wrapper.get('progress').attributes('value'))
+    expect(filesFinished).toBeLessThan(1)
+    await wrapper.setProps({ progress: {
+      phase: 'analyzing', filesDone: 3145, filesTotal: 3145,
+      stacksDone: 0, stacksTotal: 8, stacksPersisted: 0,
+    } })
+    const stacksKnown = Number(wrapper.get('progress').attributes('value'))
+    expect(stacksKnown).toBeGreaterThanOrEqual(filesFinished)
+    await wrapper.setProps({ progress: {
+      phase: 'analyzing', filesDone: 3145, filesTotal: 3145,
+      stacksDone: 8, stacksTotal: 8, stacksPersisted: 8,
+    } })
+    expect(Number(wrapper.get('progress').attributes('value'))).toBeGreaterThan(stacksKnown)
+    expect(Number(wrapper.get('progress').attributes('value'))).toBeLessThan(1)
+  })
 })

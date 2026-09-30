@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,10 +7,80 @@ use shared_types::team_membership::PrTeamMembershipStatus;
 use shared_types::{ReviewRepositoryPhase, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, Notify};
 use workspace_runtime::review_precompute::{
-    complete_pr_sync_with_precompute, ReviewPrecomputeQueue, REVIEW_PRECOMPUTE_CAPACITY,
+    complete_pr_sync_with_precompute, enqueue_missing_review_precompute, ReviewPrecomputeQueue,
+    REVIEW_PRECOMPUTE_CAPACITY,
 };
 
 const TEST_DEADLINE: Duration = Duration::from_secs(2);
+
+#[tokio::test]
+async fn opening_during_running_precompute_attaches_without_starting_another_job() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    queue
+        .enqueue("account".into(), "review".into(), "head".into(), async move {
+            started.send(()).expect("running job starts");
+            std::future::pending().await
+        })
+        .expect("admit precompute");
+    tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("precompute starts");
+    let second_starts = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&second_starts);
+    enqueue_missing_review_precompute(
+        &queue,
+        "account".into(),
+        "review".into(),
+        "head".into(),
+        move |_| async move {
+            observed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+    )
+    .expect("attach to active job");
+    tokio::task::yield_now().await;
+    assert_eq!(second_starts.load(Ordering::SeqCst), 0);
+    assert!(queue.progress("review", "head").expect("active progress").is_some());
+    queue.cancel("review").expect("cancel running job");
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn opening_after_cancellation_enqueues_exactly_one_replacement() {
+    let queue = ReviewPrecomputeQueue::default();
+    queue
+        .enqueue("account".into(), "review".into(), "head".into(), std::future::pending())
+        .expect("admit original job");
+    assert!(queue.progress("review", "head").expect("opening observes running job").is_some());
+    queue.cancel("review").expect("cancel original job");
+    let starts = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(Notify::new());
+    for _ in 0..2 {
+        let observed = Arc::clone(&starts);
+        let wait = Arc::clone(&release);
+        enqueue_missing_review_precompute(
+            &queue,
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            move |_| async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                wait.notified().await;
+                Ok(())
+            },
+        )
+        .expect("enqueue missing manifest");
+    }
+    tokio::time::timeout(TEST_DEADLINE, async {
+        while starts.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("replacement starts");
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
+}
 
 #[tokio::test]
 async fn precompute_scheduling_failure_does_not_change_the_completed_sync_result() {

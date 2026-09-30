@@ -319,6 +319,20 @@ impl ReviewPrecomputeProgressSink {
     }
 }
 
+pub fn enqueue_missing_review_precompute<F, Fut>(
+    queue: &ReviewPrecomputeQueue,
+    account_id: String,
+    key: String,
+    head_oid: String,
+    work_for: F,
+) -> Result<()>
+where
+    F: FnOnce(ReviewPrecomputeProgressSink) -> Fut,
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
+    queue.enqueue_with_progress(account_id, key, head_oid, work_for)
+}
+
 pub async fn complete_pr_sync_with_precompute<F>(
     summary: PrSyncSummary,
     scheduling: F,

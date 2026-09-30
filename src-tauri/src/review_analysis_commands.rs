@@ -53,8 +53,9 @@ use workspace_runtime::review_inventory::{
     select_review_inventory, ReviewInventoryFence, ReviewInventorySelection,
     ReviewInventorySnapshot,
 };
-use workspace_runtime::review_precompute::ReviewPrecomputeProgressSink;
-use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
+use workspace_runtime::review_precompute::{
+    enqueue_missing_review_precompute, ReviewPrecomputeProgressSink, ReviewPrecomputeQueue,
+};
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
@@ -1122,7 +1123,7 @@ pub(crate) async fn review_precompute_work(
     analyze_pull_request_manifest_impl(review, &store, &provider, &credentials, &service, &progress)
         .await
         .map(|_| ())
-        .map_err(|error| Error::Ipc { detail: error.message })
+        .map_err(IpcError::into_shared_error)
 }
 
 pub(crate) fn published_scope_matches_capture(
@@ -1270,12 +1271,16 @@ pub async fn get_review_analysis_manifest(
         !running,
     )
     .await;
-    if !running && matches!(&result, Err(error) if error.code == IpcErrorCode::NotFound) {
+    if matches!(&result, Err(error) if error.code == IpcErrorCode::NotFound) {
         let key = target.pull_request.id.as_str().to_owned();
         let head_oid = target.pull_request.head_oid.as_str().to_owned();
         let account_id = target.account.id.as_str().to_owned();
-        let queued =
-            queue.enqueue_with_progress(account_id, key.clone(), head_oid.clone(), |sink| {
+        let queued = enqueue_missing_review_precompute(
+            &queue,
+            account_id,
+            key.clone(),
+            head_oid.clone(),
+            |sink| {
                 review_precompute_work(
                     review,
                     sink,
@@ -1284,7 +1289,8 @@ pub async fn get_review_analysis_manifest(
                     Arc::clone(&credentials),
                     Arc::clone(&service),
                 )
-            });
+            },
+        );
         if let Err(error) = queued {
             queue.record_failure(&key, &head_oid, error).map_err(IpcError::from)?;
             let failure =

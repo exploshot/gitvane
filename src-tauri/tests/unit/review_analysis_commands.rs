@@ -2095,6 +2095,54 @@ async fn offline_preparation_retains_link_local_recovery() {
     ));
 }
 
+#[tokio::test]
+async fn precompute_failure_retains_link_local_repository_refusal() {
+    const PRECOMPUTE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+    let fixture = ManagedCommandFixture::new(false, true).await;
+    let queue = ReviewPrecomputeQueue::default();
+    let key = fixture.target.pull_request.id.as_str().to_owned();
+    let head = fixture.target.pull_request.head_oid.as_str().to_owned();
+    queue
+        .enqueue_with_progress(
+            fixture.target.account.id.as_str().to_owned(),
+            key.clone(),
+            head.clone(),
+            |sink| {
+                review_precompute_work(
+                    workspace_review(),
+                    sink,
+                    Arc::clone(&fixture.store),
+                    Arc::new(fixture.provider),
+                    credentials(),
+                    Arc::new(fixture.service),
+                )
+            },
+        )
+        .expect("admit precompute");
+    let retained = tokio::time::timeout(PRECOMPUTE_DEADLINE, async {
+        loop {
+            if let Some(error) = queue.failure(&key, &head).expect("failure state") {
+                break error;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("precompute settles");
+    assert!(matches!(
+        &retained,
+        Error::ReviewPrecomputeFailed { source, .. }
+            if matches!(source.as_ref(), Error::ReviewRepository { reason: ReviewRepositoryRejection::Offline })
+    ));
+    let ipc = IpcError::from(retained);
+    assert!(matches!(
+        ipc.refusal,
+        Some(IpcRefusal::ReviewRepository {
+            reason: crate::error::refusal::IpcReviewRepositoryRefusal::Offline
+        })
+    ));
+}
+
 #[test]
 fn managed_identity_normalizes_default_https_port_before_validation() {
     let target = target();

@@ -30,7 +30,7 @@ use std::thread;
 use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 262_144;
-const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
+const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),tags(name),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);

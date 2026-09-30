@@ -11,6 +11,9 @@ import { useToastStore } from '@/stores/toasts'
 const ipc = vi.hoisted(() => ({
   resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(),
   listProviderIssues: vi.fn(), openProviderIssueInBrowser: vi.fn(), listAssignedIssueTrackerIssues: vi.fn(),
+  listOpenIssueTrackerIssues: vi.fn(),
+  listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), openIssueTrackerIssue: vi.fn(),
+  listBranches: vi.fn(), createBranch: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
 enableAutoUnmount(afterEach)
@@ -24,6 +27,7 @@ const linked = { providerAccountId: account.providerAccountId, host: 'github.com
 const repository = { connectionId: account.connectionId, remoteId: '42', fullPath: linked.fullPath,
   webUrl: 'https://github.com/exploshot/next-git-gui', canWrite: true }
 const issue = { number: 973, title: '<script>alert(1)</script>', author: 'exploshot',
+  id: '973', state: 'open', assignee: 'exploshot', labels: [], source: 'gitHub',
   webUrl: 'https://github.com/exploshot/next-git-gui/issues/973' }
 
 beforeEach(() => {
@@ -37,6 +41,11 @@ beforeEach(() => {
   ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: repository })
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [issue], nextCursor: null } })
   ipc.openProviderIssueInBrowser.mockResolvedValue({ status: 'ok', data: null })
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [] })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [] })
+  ipc.openIssueTrackerIssue.mockResolvedValue({ status: 'ok', data: null })
+  ipc.createBranch.mockResolvedValue({ status: 'ok', data: null })
 })
 
 it('loads the OAuth-connected remote provider issues without a tracker project key', async () => {
@@ -107,7 +116,8 @@ it('toasts repository mapping failures after resolving a connected account', asy
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
 
-  expect(wrapper.get('[role="alert"]').text()).toContain('Access expired')
+  expect(wrapper.get('[role="status"]').text()).toContain(copy.loadFailed)
+  expect(wrapper.text()).not.toContain('Access expired')
   expect(useToastStore().items).toEqual([expect.objectContaining({
     key: 'repository-issues:/repos/next-git-gui', kind: 'error',
     message: copy.loadFailed, details: 'Access expired',
@@ -121,7 +131,7 @@ it('toasts thrown repository resolution failures', async () => {
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
 
-  expect(wrapper.get('[role="alert"]').text()).toContain('Connection unavailable')
+  expect(wrapper.text()).not.toContain('Connection unavailable')
   expect(useToastStore().items).toEqual([expect.objectContaining({
     kind: 'error', message: copy.loadFailed, details: 'Connection unavailable',
   })])
@@ -140,7 +150,7 @@ it('pages provider issues and records a failed refresh in the existing task and 
   await flushPromises()
   expect(useBackgroundTasksStore().failures).toHaveLength(1)
   expect(useToastStore().items).toHaveLength(1)
-  expect(wrapper.get('[role="alert"]').text()).toContain('Denied')
+  expect(wrapper.text()).not.toContain('Denied')
   expect(wrapper.findAll('li')).toHaveLength(1)
 })
 
@@ -178,7 +188,7 @@ it('retains Previous after a failed request and restores the prior page on retry
   expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, null)
   expect(wrapper.text()).toContain('Later issue')
   expect(wrapper.get('.pages button:first-child').attributes('disabled')).toBeUndefined()
-  expect(wrapper.get('[role="alert"]').text()).toContain('Previous denied')
+  expect(wrapper.text()).not.toContain('Previous denied')
   expect(useToastStore().items).toEqual([expect.objectContaining({
     kind: 'error', message: copy.loadFailed, details: 'Previous denied',
   })])
@@ -189,4 +199,63 @@ it('retains Previous after a failed request and restores the prior page on retry
   expect(wrapper.text()).toContain(issue.title)
   expect(wrapper.text()).not.toContain('Later issue')
   expect(wrapper.get('.pages button:first-child').attributes('disabled')).toBeDefined()
+})
+
+it('loads GitHub and automatically resolved YouTrack issues together', async () => {
+  const trackerIssue = { connectionId: 'work', issueId: 'NGG-978', summary: 'Multi-source issues',
+    project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: { name: 'Open', color: null },
+    priority: null, assignees: [{ login: 'exploshot', name: 'ExploShot', avatar: null }], labels: [],
+    dueDateMillis: null, resolvedAtMillis: null }
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }] })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'fresh', issues: [trackerIssue], records: [], nextOffset: null, fetchedAtMillis: 1 } })
+  ipc.listAssignedIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'fresh', issues: [trackerIssue], records: [], nextOffset: null, fetchedAtMillis: 1 } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('li')).toHaveLength(2)
+  expect(wrapper.text()).toContain(copy.github)
+  expect(wrapper.text()).toContain(copy.youtrack)
+  expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledWith('/repos/next-git-gui', 'work', 'NGG', 0)
+  await wrapper.get('[aria-label="Issue filter"]').setValue('assigned')
+  await flushPromises()
+  expect(ipc.listAssignedIssueTrackerIssues).toHaveBeenCalledWith('/repos/next-git-gui', 'work', 'NGG', 0)
+  expect(wrapper.findAll('li')).toHaveLength(1)
+  expect(wrapper.text()).toContain('NGG-978')
+})
+
+it('keeps GitHub issues visible when the YouTrack source fails', async () => {
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }] })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'unavailable', reason: 'permissionDenied' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('li')).toHaveLength(1)
+  expect(wrapper.text()).toContain(issue.title)
+  expect(wrapper.text()).not.toContain(copy.permissionDenied)
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.permissionDenied })])
+})
+
+it('keeps YouTrack issues visible when the GitHub source fails', async () => {
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }] })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'fresh', issues: [{
+    connectionId: 'work', issueId: 'NGG-978', summary: 'Multi-source issues', project: { key: 'NGG', name: 'GitVane', icon: null },
+    issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+  }], records: [], nextOffset: null, fetchedAtMillis: 1 } })
+  ipc.listProviderIssues.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'GitHub unavailable' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
+  expect(wrapper.text()).toContain('NGG-978')
+  expect(wrapper.text()).not.toContain('GitHub unavailable')
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.loadFailed, details: 'GitHub unavailable' })])
+})
+
+it('starts an issue branch from HEAD and toasts a creation refusal', async () => {
+  ipc.createBranch.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Branch already exists' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('li button:last-child').trigger('click')
+  expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/github-973', startPoint: 'HEAD' })
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.branchFailed, details: 'Branch already exists' })])
 })

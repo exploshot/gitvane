@@ -6,6 +6,7 @@ import { useIssueTrackerAssets } from '@/composables/useIssueTrackerAssets'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
+import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
 import { IpcApiError } from '@/api/ipcResult'
@@ -26,6 +27,23 @@ const reviewing = computed(() => props.view === 'review' && workspace.activeTab?
 const reviewIdentity = computed(() => workspace.activeTab?.kind === 'review'
   ? JSON.stringify([workspace.activeTab.review, workspace.activeTab.localReview]) : null)
 watch(() => [workspace.activeTabId, props.view, reviewIdentity.value], () => { reviewRepository.value = null }, { flush: 'sync' })
+watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repositoryTabs.value.length], async () => {
+  const active = workspace.activeTab
+  if (props.view !== 'review' || active?.kind !== 'review') return
+  if (active.reviewSource === 'local') { reviewRepository.value = active.repoPath; return }
+  const identity = reviewIdentity.value
+  const results = await Promise.all(repositoryTabs.value.map(async tab => {
+    if (tab.repoPath === null) return null
+    try {
+      const link = await resolveRepositoryIssueProviderLink(tab.repoPath)
+      return link.kind === 'connected' && link.connectionId === active.review.connectionId
+        && link.repository.fullPath === active.review.fullPath ? tab.repoPath : null
+    } catch { return null }
+  }))
+  if (identity !== reviewIdentity.value || workspace.activeTabId !== active.id || reviewRepository.value !== null) return
+  const matches = results.filter((path): path is string => path !== null)
+  if (matches.length === 1) reviewRepository.value = matches[0]
+}, { immediate: true })
 const path = computed(() => {
   if (reviewing.value) {
     const selected = repositoryTabs.value.find(tab => tab.repoPath === reviewRepository.value)

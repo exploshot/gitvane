@@ -11,16 +11,17 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { useToastStore } from '@/stores/toasts'
+import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import type { ProviderReviewDetail, TrackerIssueOutcome } from '@/types/generated/bindings'
 const reviewDetailFixture: ProviderReviewDetail = {
   request: { id: '1', number: 7, title: 'Fixture review', body: '', state: 'open', draft: false, author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40), fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '' },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null }, checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
 }
-const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn() }))
+const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(), resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
-  vi.useFakeTimers(); setActivePinia(createPinia()); vi.resetAllMocks()
+  vi.useFakeTimers(); setActivePinia(createPinia()); vi.resetAllMocks(); resetProviderAccountsBootstrap()
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: [{ repositoryPath: repoPath, connectionId: 'work', prefixes: ['NGG'] }] }))
@@ -32,6 +33,24 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function render() { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text: 'Fix NGG-1 then NGG-2' }) } }) }
 describe('workspace issue integration', () => {
+  it('associates a provider review with its matching repository automatically', async () => {
+    ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [{
+      connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+      apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1',
+    }], unavailable: [] } })
+    ipc.resolveRepositoryProviderLink.mockImplementation((path: string) => Promise.resolve({ status: 'ok', data: {
+      resolution: path === '/one' ? { kind: 'resolved', repository: { providerAccountId: 'account-1', host: 'github.com', fullPath: 'owner/repo' } } : { kind: 'noRemote' },
+      unrecognizedRemotes: [], unconnectedHosts: [],
+    } }))
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+      review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
+    workspace.activeTabId = 'review1'
+    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
+    await flushPromises()
+    expect(useIssueTrackerStore().repoPath).toBe('/one')
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  })
   it('shows the typed preview error in the hovercard and the typed open error in a toast', async () => {
     ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Preview denied by tracker' } })
     const wrapper = render()

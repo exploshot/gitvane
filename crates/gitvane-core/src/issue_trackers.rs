@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,7 +7,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
-    self, PreviewCache, TrackerAssets, TrackerClient, TrackerIssueFetch, ValidatedTrackerConnection,
+    self, PreviewCache, TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerIssueQuery,
+    ValidatedTrackerConnection,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -27,8 +28,11 @@ const ISSUE_IMAGES_SIGN_IN: &str = "sign in to view issue images";
 const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
 const ISSUE_LIST_CACHE_AGE_SECONDS: u64 = 86_400;
 const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
+const MAX_DETECTED_PREFIXES: usize = 16;
+const MAX_PREFIX_BYTES: usize = 16;
+const MAX_ISSUE_DIGITS: usize = 10;
 
-type IssueListKey = (String, String, String, String, u32);
+type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
 
 #[derive(Clone)]
 struct CachedIssueList {
@@ -225,7 +229,89 @@ pub fn get_bindings_impl(
     store: &store::SqlStore,
     repo_path: &str,
 ) -> Result<Vec<RepositoryTrackerBinding>, Error> {
-    store::get_repository_tracker_bindings(store, Path::new(repo_path))
+    let configured = store::get_repository_tracker_bindings(store, Path::new(repo_path))?;
+    let connections = store::list_tracker_connections(store)?;
+    let branches = git_engine::list_branches(repo_path)?;
+    let snapshot = git_engine::capture_commit_graph_refs(repo_path)?;
+    let commits =
+        git_engine::get_initial_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
+    let texts = branches
+        .iter()
+        .map(|branch| branch.name.as_str())
+        .chain(commits.nodes.iter().map(|commit| commit.summary.as_str()));
+    let prefixes = detected_prefixes(texts);
+    Ok(resolve_bindings(repo_path, configured, &connections, &prefixes))
+}
+
+pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut prefixes = HashSet::new();
+    for text in texts {
+        for (start, _) in text.match_indices('-') {
+            let left = &text[..start];
+            let prefix = left
+                .rsplit(|character: char| {
+                    !character.is_ascii_uppercase()
+                        && !character.is_ascii_digit()
+                        && character != '_'
+                })
+                .next();
+            let Some(prefix) = prefix else { continue };
+            let digits = text[start + 1..].chars().take_while(char::is_ascii_digit).count();
+            let end = start + 1 + digits;
+            let bounded = start >= prefix.len() && end <= text.len();
+            let valid =
+                bounded
+                    && !prefix.is_empty()
+                    && prefix.len() <= MAX_PREFIX_BYTES
+                    && prefix.starts_with(|character: char| character.is_ascii_uppercase())
+                    && digits > 0
+                    && digits <= MAX_ISSUE_DIGITS
+                    && text[..start - prefix.len()].chars().next_back().is_none_or(|character| {
+                        !character.is_ascii_alphanumeric() && character != '_'
+                    })
+                    && text[end..].chars().next().is_none_or(|character| {
+                        !character.is_ascii_alphanumeric() && character != '_'
+                    });
+            if valid {
+                prefixes.insert(prefix.to_owned());
+            }
+        }
+    }
+    let mut prefixes: Vec<_> = prefixes.into_iter().collect();
+    prefixes.sort();
+    prefixes.truncate(MAX_DETECTED_PREFIXES);
+    prefixes
+}
+
+pub fn resolve_bindings(
+    repo_path: &str,
+    mut configured: Vec<RepositoryTrackerBinding>,
+    connections: &[TrackerConnection],
+    detected: &[String],
+) -> Vec<RepositoryTrackerBinding> {
+    if connections.len() != 1 {
+        return configured;
+    }
+    let connection = &connections[0];
+    if configured.iter().any(|binding| binding.connection_id == connection.connection_id) {
+        return configured;
+    }
+    let claimed: HashSet<_> =
+        configured.iter().flat_map(|binding| binding.prefixes.iter()).collect();
+    let automatic: Vec<_> = detected
+        .iter()
+        .filter(|prefix| !claimed.contains(prefix))
+        .take(MAX_DETECTED_PREFIXES.saturating_sub(claimed.len()))
+        .cloned()
+        .collect();
+    if !automatic.is_empty() {
+        configured.push(RepositoryTrackerBinding {
+            repository_path: repo_path.to_owned(),
+            connection_id: connection.connection_id.clone(),
+            prefixes: automatic,
+        });
+    }
+    configured
 }
 
 pub fn put_binding_impl(
@@ -316,13 +402,64 @@ where
     Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
     E: From<Error>,
 {
+    list_issues_admitted(
+        service,
+        repo_path,
+        connection_id,
+        project_key,
+        offset,
+        TrackerIssueQuery::Assigned,
+        admitted,
+    )
+    .await
+}
+
+pub async fn list_open_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    project_key: String,
+    offset: u32,
+    admitted: F,
+) -> Result<TrackerIssueListOutcome, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    list_issues_admitted(
+        service,
+        repo_path,
+        connection_id,
+        project_key,
+        offset,
+        TrackerIssueQuery::Open,
+        admitted,
+    )
+    .await
+}
+
+async fn list_issues_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    project_key: String,
+    offset: u32,
+    scope: TrackerIssueQuery,
+    admitted: F,
+) -> Result<TrackerIssueListOutcome, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
     issue_tracker::validate_prefix(&project_key)?;
     if offset > issue_tracker::ISSUE_MAX_OFFSET
         || !offset.is_multiple_of(issue_tracker::ISSUE_PAGE_SIZE as u32)
     {
         return Err(invalid("invalid issue tracker page offset").into());
     }
-    let (key, client, generation) = {
+    let (key, client, generation, connection) = {
         let _edit = service.edits.lock().await;
         let bindings = admitted(Arc::clone(&service.store), repo_path).await?;
         let Some(binding) = bindings.iter().find(|binding| {
@@ -338,10 +475,11 @@ where
             connection.connection_id.clone(),
             connection.base_url.clone(),
             project_key.clone(),
+            scope,
             offset,
         );
         let client = service.client(&connection)?;
-        (key, client, service.issue_list_generation.load(Ordering::SeqCst))
+        (key, client, service.issue_list_generation.load(Ordering::SeqCst), connection)
     };
     let Some(client) = client else {
         let mut lists = service.issue_lists.lock().await;
@@ -352,9 +490,16 @@ where
             reason: TrackerIssueListFailure::SignInRequired,
         });
     };
-    let fetched = client.assigned_open_issues(&project_key, offset).await?;
+    let fetched = match scope {
+        TrackerIssueQuery::Assigned => client.assigned_open_issues(&project_key, offset).await?,
+        TrackerIssueQuery::Open => client.open_issues(&project_key, offset).await?,
+    };
     match fetched {
         TrackerIssueFetch::Page { issues, has_more } => {
+            let records = issues
+                .iter()
+                .map(|issue| providers::issue_sources::youtrack(&connection, issue))
+                .collect::<Result<Vec<_>, Error>>()?;
             let next_offset = if has_more {
                 offset
                     .checked_add(issue_tracker::ISSUE_PAGE_SIZE as u32)
@@ -390,7 +535,7 @@ where
                 }
             }
             lists.insert(key, cached);
-            Ok(TrackerIssueListOutcome::Fresh { issues, next_offset, fetched_at_millis })
+            Ok(TrackerIssueListOutcome::Fresh { issues, records, next_offset, fetched_at_millis })
         }
         TrackerIssueFetch::Failed(reason) => {
             let mut lists = service.issue_lists.lock().await;
@@ -409,12 +554,20 @@ where
             match lists.get(&key).filter(|entry| {
                 entry.fetched_at.elapsed().as_secs() <= ISSUE_LIST_CACHE_AGE_SECONDS
             }) {
-                Some(entry) => Ok(TrackerIssueListOutcome::Stale {
-                    issues: entry.issues.clone(),
-                    next_offset: entry.next_offset,
-                    fetched_at_millis: entry.fetched_at_millis,
-                    reason,
-                }),
+                Some(entry) => {
+                    let records = entry
+                        .issues
+                        .iter()
+                        .map(|issue| providers::issue_sources::youtrack(&connection, issue))
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    Ok(TrackerIssueListOutcome::Stale {
+                        issues: entry.issues.clone(),
+                        records,
+                        next_offset: entry.next_offset,
+                        fetched_at_millis: entry.fetched_at_millis,
+                        reason,
+                    })
+                }
                 None => Ok(TrackerIssueListOutcome::Unavailable { reason }),
             }
         }

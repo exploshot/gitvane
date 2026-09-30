@@ -1211,7 +1211,9 @@ pub use feedback::{FeedbackDraft, FeedbackKind, FeedbackReceipt, FeedbackReporte
 mod youtrack;
 pub use youtrack::IssuePreviewDto;
 
+mod issue_source;
 mod issue_tracker;
+pub use issue_source::{ConnectedIssue, IssueSource};
 pub use issue_tracker::{
     RepositoryTrackerBinding, TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection,
     TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,

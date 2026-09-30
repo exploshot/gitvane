@@ -3,7 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { nextTick, ref } from 'vue'
+import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 
 import { clearGraphPins, graphPinFor, seedGraphPin } from '@/composables/graphPin'
 
@@ -45,6 +46,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const { useProvidersStore } = await import('@/stores/providers')
 const { useRepositoryStore } = await import('@/stores/repository')
+const { useIssueTrackerStore } = await import('@/stores/issueTracker')
 const { useWorkspaceStore } = await import('@/stores/workspace')
 const { useReviewTabsStore } = await import('@/stores/reviewTabs')
 const GcExplorerRefRow = (await import('@/components/molecules/GcExplorerRefRow.vue')).default
@@ -174,6 +176,21 @@ function mountRow(branch: BranchRef) {
   primeStore()
   return mount(GcExplorerRefRow, { props: { branch }, global: { stubs: { teleport: true } } })
 }
+
+it('shows a linked issue chip beside a branch with an automatically resolved key', () => {
+  primeStore()
+  const binding = { repositoryPath: REPO_PATH, connectionId: 'work', prefixes: ['NGG'] }
+  useIssueTrackerStore().bindings = [binding]
+  const enter = vi.fn()
+  const wrapper = mount(GcExplorerRefRow, { props: { branch: { ...localBranch, name: 'feature/NGG-978' } },
+    global: { stubs: { teleport: true }, provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
+      bindings: ref([binding]), id: 'issue-card', active: () => false, enter, leave: vi.fn(),
+      dismiss: vi.fn(), focusCard: vi.fn(),
+    } } },
+  })
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  expect(wrapper.get('.issue-pill').text()).toBe('NGG-978')
+})
 
 async function openMenu(branch: BranchRef, remoteUrl = 'https://github.com/group/repo.git') {
   const wrapper = mountRow(branch)

@@ -197,6 +197,26 @@ pub async fn list_assigned_issue_tracker_issues(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn list_open_issue_tracker_issues(
+    repo_path: String,
+    connection_id: String,
+    project_key: String,
+    offset: u32,
+    service: State<'_, Arc<TrackerService>>,
+) -> Result<TrackerIssueListOutcome, IpcError> {
+    issue_trackers::list_open_admitted(
+        &service,
+        repo_path,
+        connection_id,
+        project_key,
+        offset,
+        admitted_bindings,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn open_issue_tracker_issue(
     repo_path: String,
     connection_id: String,

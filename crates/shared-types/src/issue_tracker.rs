@@ -65,6 +65,7 @@ pub struct TrackerIssuePreview {
     pub state: Option<TrackerField>,
     pub priority: Option<TrackerField>,
     pub assignees: Vec<TrackerAssignee>,
+    pub labels: Vec<String>,
     pub due_date_millis: Option<i64>,
     pub resolved_at_millis: Option<i64>,
 }
@@ -127,6 +128,7 @@ pub enum TrackerIssueListFailure {
 pub enum TrackerIssueListOutcome {
     Fresh {
         issues: Vec<TrackerIssuePreview>,
+        records: Vec<crate::ConnectedIssue>,
         #[serde(rename = "nextOffset")]
         next_offset: Option<u32>,
         #[serde(rename = "fetchedAtMillis")]
@@ -134,6 +136,7 @@ pub enum TrackerIssueListOutcome {
     },
     Stale {
         issues: Vec<TrackerIssuePreview>,
+        records: Vec<crate::ConnectedIssue>,
         #[serde(rename = "nextOffset")]
         next_offset: Option<u32>,
         #[serde(rename = "fetchedAtMillis")]

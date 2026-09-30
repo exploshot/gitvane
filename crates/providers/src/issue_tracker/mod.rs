@@ -36,7 +36,7 @@ const MAX_RESPONSE_BYTES: usize = 262_144;
 const TIMEOUT_SECONDS: u64 = 15;
 const MAX_TRUST_ROOT_BYTES: usize = 1024 * 1024;
 const CONCURRENT_REQUEST_LIMIT: usize = 3;
-const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
+const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),tags(name),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
 pub const ISSUE_PAGE_SIZE: usize = 20;
 pub const ISSUE_MAX_OFFSET: u32 = 1_000;
 static REQUEST_LIMIT: Semaphore = Semaphore::const_new(CONCURRENT_REQUEST_LIMIT);
@@ -79,11 +79,40 @@ pub enum TrackerIssueFetch {
     Failed(TrackerIssueListFailure),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrackerIssueQuery {
+    Assigned,
+    Open,
+}
+
+impl TrackerIssueQuery {
+    pub fn search(self, project_key: &str) -> Result<String> {
+        validate_prefix(project_key)?;
+        Ok(match self {
+            Self::Assigned => format!("in: {project_key} for: me #Unresolved"),
+            Self::Open => format!("in: {project_key} #Unresolved"),
+        })
+    }
+}
+
 impl TrackerClient {
     pub async fn assigned_open_issues(
         &self,
         project_key: &str,
         offset: u32,
+    ) -> Result<TrackerIssueFetch> {
+        self.query_issues(project_key, offset, TrackerIssueQuery::Assigned).await
+    }
+
+    pub async fn open_issues(&self, project_key: &str, offset: u32) -> Result<TrackerIssueFetch> {
+        self.query_issues(project_key, offset, TrackerIssueQuery::Open).await
+    }
+
+    async fn query_issues(
+        &self,
+        project_key: &str,
+        offset: u32,
+        scope: TrackerIssueQuery,
     ) -> Result<TrackerIssueFetch> {
         validate_prefix(project_key)?;
         if offset > ISSUE_MAX_OFFSET || !offset.is_multiple_of(ISSUE_PAGE_SIZE as u32) {
@@ -94,7 +123,7 @@ impl TrackerClient {
             .await
             .map_err(|_| failure("issue tracker request capacity unavailable"))?;
         let url = self.connection.endpoint("api/issues")?;
-        let query = format!("in: {project_key} for: me #Unresolved");
+        let query = scope.search(project_key)?;
         let top = (ISSUE_PAGE_SIZE + 1).to_string();
         let skip = offset.to_string();
         let response = match self

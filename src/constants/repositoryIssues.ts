@@ -11,4 +11,18 @@ export const REPOSITORY_ISSUES_COPY = {
   unconnectedAccount: 'Connect the account for this repository to see its issues.',
   unverifiedCandidate: 'The remote repository could not be confirmed. Refresh provider repositories and try again.',
   connect: 'Connect account', ambiguous: 'More than one provider repository matches this checkout.',
+  allSources: 'All sources', github: 'GitHub', gitlab: 'GitLab', youtrack: 'YouTrack',
+  allOpen: 'Open', assigned: 'Assigned to me', mentioned: 'Mentioned in branches',
+  source: 'Issue source', filter: 'Issue filter', startWork: 'Start work', branchCreated: 'Issue branch created.',
+  branchFailed: 'Could not create the issue branch.', trackerFailed: 'Could not load YouTrack issues.',
+  signInRequired: 'Reconnect YouTrack in Settings.', permissionDenied: 'YouTrack denied access to this project.',
+  network: 'YouTrack is unreachable.', rateLimited: 'YouTrack is limiting requests.',
+  invalidResponse: 'YouTrack returned an invalid issue response.',
+  connectionUnavailable: 'The YouTrack connection is unavailable.',
 } as const
+
+export const ISSUE_SOURCE_IDS = { all: 'all', github: 'github', gitlab: 'gitlab', youtrack: 'youtrack' } as const
+export const ISSUE_FILTER_IDS = { open: 'open', assigned: 'assigned', mentioned: 'mentioned' } as const
+export const ISSUE_WORK_BRANCH_PREFIX = 'issue/'
+export const ISSUE_WORK_START_POINT = 'HEAD'
+export const ISSUE_BRANCH_REFERENCE_PATTERN = /\b[A-Z][A-Z0-9_]*-[0-9]+\b|#[0-9]+\b/g

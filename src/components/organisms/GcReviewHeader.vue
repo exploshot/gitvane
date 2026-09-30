@@ -56,7 +56,7 @@ const selectedIssueRepository = computed({
     <div class="review-identity">
       <h2 class="review-title">
         <span class="review-number">{{ identity }}</span>
-        <span class="review-title-text">{{ title }}</span>
+        <span class="review-title-text"><GcIssueText :text="title" /></span>
       </h2>
       <div class="review-header-actions">
         <GcReviewModeTabs v-if="detail" :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
@@ -71,7 +71,7 @@ const selectedIssueRepository = computed({
       </div>
     </div>
     <p v-if="detail" class="review-meta">
-      {{ detail.request.author }} · {{ detail.request.sourceBranch }} → {{ detail.request.targetBranch }}
+      {{ detail.request.author }} · <GcIssueText :text="detail.request.sourceBranch" /> → {{ detail.request.targetBranch }}
       <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
     </p>
     <p v-else-if="localRecord" class="review-meta">

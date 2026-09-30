@@ -52,6 +52,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             issue_tracker_commands::remove_issue_tracker_binding,
             issue_tracker_commands::get_issue_tracker_preview,
             issue_tracker_commands::list_assigned_issue_tracker_issues,
+            issue_tracker_commands::list_open_issue_tracker_issues,
             issue_tracker_commands::get_issue_tracker_asset,
             issue_tracker_commands::open_issue_tracker_issue,
             provider_commands::connect_provider,

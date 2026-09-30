@@ -144,8 +144,13 @@ pub struct ProviderRepository {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderIssue {
     pub number: u64,
+    pub id: String,
     pub title: String,
     pub author: String,
+    pub state: ProviderRequestState,
+    pub assignee: Option<String>,
+    pub labels: Vec<String>,
+    pub source: ProviderKind,
     pub web_url: String,
 }
 
@@ -153,6 +158,7 @@ pub struct ProviderIssue {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderIssuePage {
     pub items: Vec<ProviderIssue>,
+    pub records: Vec<crate::ConnectedIssue>,
     pub next_cursor: Option<String>,
 }
 

@@ -6,6 +6,8 @@ import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
+import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { issueReferences } from '@/composables/issueReferences'
 import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
@@ -16,6 +18,7 @@ import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import type { ExplorerTreeItemAttrs } from '@/composables/explorerTree'
 import type { ExplorerDivergence, ExplorerWorktree } from '@/composables/useExplorer'
@@ -36,6 +39,8 @@ const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string
 const props = withDefaults(defineProps<{ branch: BranchRef; label?: string | null; worktrees?: ExplorerWorktree[]; divergence?: ExplorerDivergence | null; treeItem?: ExplorerTreeItemAttrs | null }>(), { label: null, worktrees: () => [], divergence: null, treeItem: null })
 
 const repository = useRepositoryStore()
+const tracker = useIssueTrackerStore()
+const linkedIssues = computed(() => issueReferences(props.branch.name, tracker.bindings))
 const integration = useBranchIntegrationStore()
 const trackingDescription = computed(() => props.branch.kind !== 'localBranch'
   ? props.divergence === null ? props.branch.fullName
@@ -249,6 +254,7 @@ async function chooseContextAction(action: string): Promise<void> {
         <GcAheadBehind v-if="shownDivergence !== null" :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" />
       </GcExplorerAction>
       </GcTooltip>
+      <GcIssueText v-for="reference in linkedIssues" :key="reference.issueId" :text="reference.issueId" class="shrink-0" />
       <div v-if="worktrees.length > 0" class="flex shrink-0 gap-gc-2">
         <GcExplorerWorktreeBadge
           v-for="tree in worktrees"

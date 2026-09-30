@@ -213,7 +213,12 @@ pub async fn list_provider_issues_impl(
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
     let page = connection.issues(&identity, page_cursor(cursor)?).await?;
-    Ok(ProviderIssuePage { items: page.items, next_cursor: page.next.map(|url| url.to_string()) })
+    let records = page.items.iter().map(providers::issue_sources::provider).collect();
+    Ok(ProviderIssuePage {
+        items: page.items,
+        records,
+        next_cursor: page.next.map(|url| url.to_string()),
+    })
 }
 
 pub async fn provider_issue_browser_url_impl(

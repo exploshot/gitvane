@@ -350,15 +350,11 @@ describe('GcPrDiffViewer', () => {
     expect(wrapper.text()).toContain(REVIEW_DIFF_COPY.selectFile)
   })
 
-  it('shows a retry affordance for a files page error instead of a load-more control', async () => {
-    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesPageError: 'The page limit was reached.' } })
+  it('keeps truncated file state visible in the tree header without inline loading text', () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesTruncated: 145 } })
 
-    expect(wrapper.findAll('button').some(button => button.text() === 'Load more')).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain('The page limit was reached.')
-    const retry = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.retryFiles)!
-    await retry.trigger('click')
-
-    expect(wrapper.emitted('retryFiles')).toHaveLength(1)
+    expect(wrapper.text()).toContain('145 files not shown')
+    expect(wrapper.text()).not.toContain('Loading…')
     wrapper.unmount()
   })
 

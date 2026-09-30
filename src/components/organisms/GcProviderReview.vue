@@ -15,12 +15,12 @@ import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewTabSection } from '@/stores/reviewTabs'
 import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
-const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind;
+const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind | null;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
   section?: ReviewTabSection; selectedPath?: string | null; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean;
-  filesPageError?: string | null; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>;
+  filesTruncated?: number; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>;
   stackScope?: ReviewStackScope | null }>()
-const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; section: [value: ReviewTabSection]; selectedPath: [value: string | null]; retryFilesPage: []; clearStackScope: [] }>()
+const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; section: [value: ReviewTabSection]; selectedPath: [value: string | null]; clearStackScope: [] }>()
 const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.request.changedFiles,
   props.detail.files.items.length, props.detail.files.nextCursor !== null || props.filesAutoPaging === true))
 
@@ -151,8 +151,8 @@ function updateAction(event: Event): void {
         :base-oid="detail.request.baseOid" :head-oid="detail.request.headOid" :comments="detail.comments.items"
         :pr-author="detail.request.author" :selected-anchor="selectedAnchor" :local-analysis-mode="localAnalysisMode"
         :priority-by-path="priorityByPath" :stack-scope="stackScope"
-        :files-page-error="filesPageError" :files-auto-paging="filesAutoPaging"
-        @selected-path="selectedPath = $event" @retry-files="emit('retryFilesPage')"
+        :files-truncated="filesTruncated" :files-auto-paging="filesAutoPaging"
+        @selected-path="selectedPath = $event"
         @clear-stack-scope="emit('clearStackScope')" />
     </div>
     <div v-else-if="section === 'comments'" class="review-comments">

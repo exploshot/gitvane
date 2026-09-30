@@ -33,6 +33,8 @@ export const LOCAL_PULL_REQUEST_COPY = {
   noBranches: 'Load at least two local branches before creating a local pull request.',
   sameBranch: 'Choose different base and head branches.',
   operationFailed: 'The local pull request operation failed.',
+  refreshFailed: 'Could not refresh this pull request.',
+  retryReview: 'Retry review',
   missing: 'The local pull request no longer exists.',
   files: 'Files',
   comments: 'Comments',

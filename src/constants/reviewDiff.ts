@@ -55,7 +55,6 @@ export const REVIEW_DIFF_COPY = {
   collapsedHunks: (count: number): string => `${count} ${count === 1 ? 'hunk' : 'hunks'} · expand`,
   expandAllHunks: 'Expand all',
   collapseAllHunks: 'Collapse all',
-  retryFiles: 'Retry loading files',
 } as const
 
 export const REVIEW_SCOPED_DIFF_COPY = {

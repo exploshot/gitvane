@@ -192,12 +192,16 @@ describe('GcReviewWorkspaceView', () => {
     const detail = reviewWithFiles(analysis())
     const cached = { ...detail, request: { ...detail.request, changedFiles: 3145 } }
     reviews.records[id]!.detail = cached
+    reviews.records[id]!.filesTruncated = 145
     reviews.records[id]!.selectedPath = 'docs/request.md'
+    useProvidersStore().accounts = []
+    useProvidersStore().accountsLoading = true
     const wrapper = mountWorkspace()
     await flushPromises()
 
     expect(wrapper.text()).toContain('Review 7')
     expect(wrapper.text()).toContain('Files (3145)')
+    expect(wrapper.text()).toContain('145 files not shown')
     expect(wrapper.find('[data-file-index="1"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.text()).not.toContain('Loading...')
     expect(commands.getProviderReview).not.toHaveBeenCalled()

@@ -5,8 +5,10 @@ import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/s
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
-import type { ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFileSummary, ProviderChangedFile, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
+import { diffFilePath } from '@/composables/useDiffStats'
 
 import { errorMessage } from '@/utils/ipcError'
 
@@ -27,6 +29,7 @@ export interface ReviewTabState {
   section: ReviewTabSection
   selectedPath: string | null
   filesPageError: string | null
+  filesTruncated: number
   filesAutoPaging: boolean
   filesPagingGeneration: number | null
   filesTaskId: BackgroundTaskId | null
@@ -42,6 +45,46 @@ function taskIdentity(context: WorkspaceReview): string {
   const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
   return providerReviewTaskKey(context, account)
 }
+function providerFilesFromDiff(files: readonly DiffFileSummary[]): ProviderChangedFile[] {
+  const result: ProviderChangedFile[] = []
+  for (const file of files) {
+    const path = diffFilePath(file)
+    if (path === null) continue
+    result.push({ path,
+      previousPath: file.oldPath !== null && file.newPath !== null && file.oldPath !== file.newPath ? file.oldPath : null,
+      kind: file.status, additions: null, deletions: null, binary: null, patch: null })
+  }
+  return result
+}
+
+function reportCachedLoadFailure(record: ReviewTabState, message: string, retry: () => Promise<unknown>): void {
+  if (record.detail === null) {
+    record.error = message
+    return
+  }
+  record.error = null
+  useToastStore().show({
+    key: `provider-review-refresh:${record.identityKey ?? taskIdentity(record.context)}`,
+    kind: 'error',
+    message: REVIEW_TAB_COPY.refreshFailed,
+    details: message,
+    action: { label: REVIEW_TAB_COPY.retry, run: async () => { await retry() } },
+  })
+}
+
+function reportCachedOperationFailure(record: ReviewTabState, message: string): void {
+  if (record.detail === null) {
+    record.error = message
+    return
+  }
+  record.error = null
+  useToastStore().show({
+    key: `provider-review-operation:${record.identityKey ?? taskIdentity(record.context)}`,
+    kind: 'error',
+    message: PROVIDER_COPY.operationFailed,
+    details: message,
+  })
+}
 export const useReviewTabsStore = defineStore('reviewTabs', {
   state: () => ({ records: {} as Record<string, ReviewTabState>, sequence: 0 }),
   actions: {
@@ -50,7 +93,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       this.records[id] = { context: { ...context }, identityKey: account === null ? null : providerReviewTaskKey(context, account),
         detail: null, busy: false, submitting: false, error: null,
         generation: ++this.sequence, pages: 0, drafts: {}, receipt: null, section: 'files', selectedPath: null,
-        filesPageError: null, filesAutoPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null }
+        filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null }
     },
     invalidateTasks(record: ReviewTabState): void {
       if (record.identityKey !== null) useBackgroundTasksStore().abandonOwner(record.identityKey)
@@ -69,7 +112,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     async sync(id: string): Promise<boolean> {
       const record = this.records[id]
       if (!record || record.busy || record.submitting) return false
-      if (!this.available(record)) { record.error = REVIEW_TAB_COPY.unavailable; return false }
+      if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return false }
       record.identityKey ??= taskIdentity(record.context)
       const generation = ++this.sequence
       record.generation = generation
@@ -79,10 +122,10 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       try {
         const result = await commands.syncPullRequests(repository(record.context))
         if (!this.current(id, record, generation)) return false
-        if (result.status === 'error') { record.error = result.error.message; return false }
+        if (result.status === 'error') { reportCachedLoadFailure(record, result.error.message, () => this.sync(id)); return false }
         return true
       } catch (error) {
-        if (this.current(id, record, generation)) record.error = errorMessage(error, PROVIDER_COPY.operationFailed)
+        if (this.current(id, record, generation)) reportCachedLoadFailure(record, errorMessage(error, PROVIDER_COPY.operationFailed), () => this.sync(id))
         return false
       } finally { if (this.current(id, record, generation)) record.busy = false }
     },
@@ -114,7 +157,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const providers = useProvidersStore()
         if (!providers.accountsLoading) { providers.error = null; await providers.loadAccounts() }
         if (!this.current(id, record, generation)) return
-        if (!this.available(record)) { record.error = providers.error ?? REVIEW_TAB_COPY.unavailable; record.busy = false; return }
+        if (!this.available(record)) {
+          const message = providers.error ?? REVIEW_TAB_COPY.unavailable
+          reportCachedLoadFailure(record, message, () => this.load(id))
+          record.busy = false
+          return
+        }
       }
       record.identityKey = taskIdentity(record.context)
       record.busy = true
@@ -128,22 +176,23 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (!this.current(id, record, generation)) return
         if (!this.available(record)) {
           const message = REVIEW_TAB_COPY.unavailable
-          record.error = message
+          reportCachedLoadFailure(record, message, () => this.load(id))
           tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
           return
         }
         if (result.status === 'error') {
-          record.error = result.error.message
+          reportCachedLoadFailure(record, result.error.message, () => this.load(id))
           tasks.fail(taskId, result.error.message, retryAlways(() => { void this.load(id) }))
           return
         }
         if (record.detail?.request.headOid !== result.data.request.headOid) record.receipt = null
         record.detail = result.data
+        record.filesTruncated = 0
         record.pages = 1
       } catch (error) {
         if (this.current(id, record, generation)) {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
-          record.error = message
+          reportCachedLoadFailure(record, message, () => this.load(id))
           tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
         }
       }
@@ -157,13 +206,13 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     },
     setSectionError(record: ReviewTabState, section: ProviderReviewSection, value: string): void {
       if (section === 'files') record.filesPageError = value
-      else record.error = value
+      else reportCachedOperationFailure(record, value)
     },
     async more(id: string, section: ProviderReviewSection): Promise<boolean> {
       const record = this.records[id]
       const detail = record?.detail
       if (!record || !detail || record.busy || record.submitting) return false
-      if (!this.available(record)) { record.error = REVIEW_TAB_COPY.unavailable; return false }
+      if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return false }
       const cursor = detail[section].nextCursor
       if (cursor === null) return false
       if (record.pages >= PROVIDER_PAGE_LIMIT) { this.setSectionError(record, section, PROVIDER_COPY.pageLimit); return false }
@@ -172,7 +221,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       try {
         const result = await commands.loadProviderReviewPage(repository(record.context), record.context.number, detail.request.headOid, section, cursor)
         if (!this.current(id, record, generation) || record.detail !== detail) return false
-        if (!this.available(record)) { record.error = REVIEW_TAB_COPY.unavailable; return false }
+        if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return false }
         if (result.status === 'error') { this.setSectionError(record, section, result.error.message); return false }
         const page = result.data
         switch (page.kind) {
@@ -207,7 +256,26 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           const detail = record.detail
           const cursor = detail?.files.nextCursor ?? null
           if (cursor === null) {
-            tasks.settle(taskId)
+            const loadedCount = detail?.files.items.length ?? 0
+            if (total === null || loadedCount === total) {
+              tasks.report(taskId, loadedCount, total)
+              tasks.settle(taskId)
+              return
+            }
+            const recovered = await this.loadFilesFromLinkedRepository(id, record, generation)
+            if (!this.current(id, record, generation)) return
+            if (recovered) {
+              tasks.report(taskId, record.detail?.files.items.length ?? 0, total)
+              tasks.settle(taskId)
+              return
+            }
+            const missing = Math.max(0, total - (record.detail?.files.items.length ?? 0))
+            const github = useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
+            const warning = REVIEW_TAB_COPY.filesTruncated(missing, github)
+            record.filesTruncated = missing
+            tasks.fail(taskId, warning, null)
+            useToastStore().show({ key: `provider-review-files:${record.identityKey ?? taskIdentity(record.context)}`,
+              kind: 'warning', message: warning })
             return
           }
           const loaded = await this.more(id, 'files')
@@ -229,6 +297,27 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
       }
     },
+    async loadFilesFromLinkedRepository(id: string, record: ReviewTabState, generation: number): Promise<boolean> {
+      const detail = record.detail
+      if (detail?.request.baseOid === null || detail?.request.baseOid === undefined
+        || detail.request.changedFiles === null) return false
+      try {
+        const resolution = await commands.resolveReviewTabRepository(record.context.connectionId, record.context.remoteId)
+        if (!this.current(id, record, generation) || resolution.status === 'error') return false
+        const diff = await commands.listDiffFiles(resolution.data.repoPath, {
+          kind: 'treeToTree', oldSha: detail.request.baseOid, newSha: detail.request.headOid,
+        })
+        if (!this.current(id, record, generation) || diff.status === 'error') return false
+        const files = providerFilesFromDiff(diff.data)
+        if (files.length !== detail.request.changedFiles) return false
+        detail.files.items = files
+        detail.files.nextCursor = null
+        record.filesTruncated = 0
+        return true
+      } catch {
+        return false
+      }
+    },
     retryFilesAutoPage(id: string): void {
       const record = this.records[id]
       if (!record) return
@@ -239,9 +328,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const record = this.records[id]
       const detail = record?.detail
       if (!record || !detail || record.busy || record.submitting || (record.receipt !== null && !record.receipt.confirmed)) return
-      if (!this.available(record)) { record.error = REVIEW_TAB_COPY.unavailable; return }
+      if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return }
       const draft = { ...this.draft(id) }
-      if (!detail.actions.includes(draft.action)) { record.error = PROVIDER_COPY.reviewUnavailable; return }
+      if (!detail.actions.includes(draft.action)) { reportCachedOperationFailure(record, PROVIDER_COPY.reviewUnavailable); return }
       const head = detail.request.headOid
       const generation = record.generation
       record.submitting = true
@@ -250,12 +339,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const result = await commands.submitProviderReview({ repository: repository(record.context), number: record.context.number,
           expectedHead: head, action: draft.action, body: draft.body })
         if (!this.current(id, record, generation)) return
-        if (result.status === 'error') { record.error = result.error.message; return }
+        if (result.status === 'error') { reportCachedOperationFailure(record, result.error.message); return }
         record.receipt = result.data
         if (result.data.confirmed && record.drafts[head]?.revision === draft.revision) delete record.drafts[head]
       } catch (error) {
         if (!this.current(id, record, generation)) return
-        record.error = errorMessage(error, PROVIDER_COPY.operationFailed)
+        reportCachedOperationFailure(record, errorMessage(error, PROVIDER_COPY.operationFailed))
         record.receipt = { confirmed: false, receiptId: null, detail: PROVIDER_COPY.uncertain }
       } finally { if (this.current(id, record, generation)) record.submitting = false }
     },

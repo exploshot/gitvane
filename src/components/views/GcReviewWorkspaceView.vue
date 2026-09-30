@@ -101,7 +101,8 @@ const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
 const draftNotice = computed(() => drafts.isDurable(tab.value?.id ?? '') ? REVIEW_DRAFT_COPY.persisted : REVIEW_DRAFT_COPY.unavailable)
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
-const canAnalyze = computed(() => analysis.active.analysis === null && !analysis.active.loading && !analysis.active.analyzing)
+const canAnalyze = computed(() => account.value !== null && analysis.active.analysis === null
+  && !analysis.active.loading && !analysis.active.analyzing)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
 const localAnalysisMode = computed(() => analysis.selectedAnchor !== null)
 const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
@@ -321,7 +322,7 @@ onMounted(() => {
 })
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {
   if (providers.accountsLoading || !record.value || !providerTab.value) return
-  if (!account.value || (!record.value.detail && !record.value.busy)) load()
+  if (!record.value.detail && !record.value.busy) load()
 }, { immediate: true })
 watch(() => localTab.value?.id, () => {
   if (localTab.value && localReview.value?.record === null && !localReview.value.loading) load()
@@ -370,7 +371,7 @@ watch(mode, (next) => {
       class="review-content"
     >
       <template v-if="localTab && localReview">
-        <GcCard v-if="localReview.error" class="recovery" role="alert">
+        <GcCard v-if="localReview.error && localReview.record === null" class="recovery" role="alert">
           <p>{{ localReview.error }}</p>
           <GcButton @click="back">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton>
           <GcButton :disabled="localReview.loading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton>
@@ -390,7 +391,7 @@ watch(mode, (next) => {
       </template>
       <template v-else-if="record && providerTab">
       <GcCard
-        v-if="!account || record.error"
+        v-if="record.detail === null && (!account || record.error)"
         class="recovery"
         role="alert"
       >
@@ -407,7 +408,7 @@ watch(mode, (next) => {
           {{ REVIEW_TAB_COPY.retry }}
         </GcButton>
       </GcCard>
-      <template v-if="record.detail && account">
+      <template v-if="record.detail">
         <GcReviewHeader
           :detail="record.detail"
           :mode="mode"
@@ -434,10 +435,10 @@ watch(mode, (next) => {
             :id="providerTab.id"
             :key="providerTab.id"
             :detail="record.detail"
-            :kind="account.kind"
+            :kind="account?.kind ?? null"
             :draft="draft.body"
             :action="draft.action"
-            :busy="record.busy"
+            :busy="record.busy || account === null"
             :submitting="record.submitting"
             :receipt="record.receipt"
             :section="record.section"
@@ -445,7 +446,7 @@ watch(mode, (next) => {
             :selected-anchor="selectedAnchor"
             :local-analysis-mode="localAnalysisMode"
             :priority-by-path="priorityByPath"
-            :files-page-error="record.filesPageError"
+            :files-truncated="record.filesTruncated"
             :files-auto-paging="record.filesAutoPaging"
             :stack-scope="stackScope"
             @section="record.section = $event"
@@ -454,7 +455,6 @@ watch(mode, (next) => {
             @action="reviews.setDraft(providerTab.id, { action: $event })"
             @more="reviews.more(providerTab.id, $event)"
             @submit="reviews.submit(providerTab.id)"
-            @retry-files-page="reviews.retryFilesAutoPage(providerTab.id)"
             @clear-stack-scope="selectStack(null)"
           >
             <template #stack-navigation>

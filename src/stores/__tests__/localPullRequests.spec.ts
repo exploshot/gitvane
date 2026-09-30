@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
+import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import type { DiffFile, LocalPullRequestRecord } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -121,6 +123,28 @@ describe('local pull requests', () => {
       id: record.id,
       expected_revision_oid: record.revision_oid,
     })
+  })
+
+  it('preserves a cached local review and offers retry through a toast after refresh failure', async () => {
+    const store = useLocalPullRequestsStore()
+    const tasks = useBackgroundTasksStore()
+    store.registerReview('cached-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const cached = store.reviews['cached-tab']
+    if (cached === undefined) throw new Error('local review state is missing')
+    cached.record = record
+    cached.files = [file]
+    commands.openLocalPullRequest.mockResolvedValueOnce({
+      status: 'error', error: { code: 'provider', message: 'Unavailable' },
+    })
+
+    await store.loadReview('cached-tab')
+
+    expect(cached.record).toBe(record)
+    expect(cached.files).toEqual([file])
+    expect(cached.error).toBeNull()
+    const toast = useToastStore().items.find(item => item.message === LOCAL_PULL_REQUEST_COPY.refreshFailed)
+    expect(toast?.action?.label).toBe(LOCAL_PULL_REQUEST_COPY.retryReview)
+    expect(tasks.failures.some(task => task.kind === 'pr-load')).toBe(true)
   })
 
   it('abandons local review tasks and retries when the tab closes', async () => {

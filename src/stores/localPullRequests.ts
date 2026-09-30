@@ -3,6 +3,7 @@ import { markRaw } from 'vue'
 
 import { errorMessage } from '@/utils/ipcError'
 import { retryAlways, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 import {
   LOCAL_PULL_REQUEST_COPY,
   LOCAL_PULL_REQUEST_ID_PREFIX,
@@ -33,6 +34,21 @@ export interface LocalPullRequestIdentity {
 
 function reviewTaskKey(tabId: string, identity: LocalPullRequestIdentity): string {
   return JSON.stringify(['local', tabId, identity.repoPath, identity.localPullRequestId])
+}
+
+function reportCachedLoadFailure(tabId: string, review: LocalReviewState, message: string, retry: () => Promise<unknown>): void {
+  if (review.record === null) {
+    review.error = message
+    return
+  }
+  review.error = null
+  useToastStore().show({
+    key: `local-review-refresh:${reviewTaskKey(tabId, review.identity)}`,
+    kind: 'error',
+    message: LOCAL_PULL_REQUEST_COPY.refreshFailed,
+    details: message,
+    action: { label: LOCAL_PULL_REQUEST_COPY.retryReview, run: async () => { await retry() } },
+  })
 }
 
 export interface LocalPullRequestCreateInput {
@@ -221,19 +237,19 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
         if (opened.status === 'error') {
           const message = opened.error.message
-          review.error = message
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
           tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
         if (opened.data.kind === 'Missing') {
           const message = LOCAL_PULL_REQUEST_COPY.missing
-          review.error = message
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
           tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
         if (opened.data.kind === 'Refused') {
           const message = localPullRequestReadRefusal(opened.data.data.reason)
-          review.error = message
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
           tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
@@ -245,13 +261,13 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
         if (diff.status === 'error') {
           const message = diff.error.message
-          review.error = message
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
           tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
         if (diff.data.kind === 'Refused') {
           const message = localPullRequestDiffRefusal(diff.data.data.reason)
-          review.error = message
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
           tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
           return false
         }
@@ -272,7 +288,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       } catch (reason: unknown) {
         if (this.reviews[tabId] === review && review.generation === generation) {
           const message = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
-          review.error = message
+          reportCachedLoadFailure(tabId, review, message, () => this.loadReview(tabId))
           tasks.fail(taskId, message, retryAlways(() => { void this.loadReview(tabId) }))
         }
         return false

@@ -29,6 +29,7 @@ import {
   reviewDiffKindLabel, reviewOpenHunkCount, truncateMiddlePath,
 } from '@/constants/reviewDiff'
 import { REVIEW_FILE_TREE_COPY } from '@/constants/reviewFileTree'
+import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
@@ -38,9 +39,9 @@ import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, Re
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
   reviewTabId?: string | null; baseOid?: string | null; headOid?: string | null
   comments?: readonly ProviderReviewComment[]; prAuthor?: string; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean;
-  filesPageError?: string | null; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>
+  filesTruncated?: number; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>
   stackScope?: ReviewStackScope | null }>()
-const emit = defineEmits<{ selectedPath: [value: string | null]; retryFiles: []; clearStackScope: [] }>()
+const emit = defineEmits<{ selectedPath: [value: string | null]; clearStackScope: [] }>()
 
 const preferences = useReviewDiffPreferencesStore()
 const { mode } = storeToRefs(preferences)
@@ -411,6 +412,9 @@ function downloadPatch(): void {
     </div>
     <div class="diff-layout">
       <GcIsland class="diff-file-list">
+        <p v-if="filesTruncated" class="diff-file-scope" role="status">
+          {{ REVIEW_TAB_COPY.filesTruncatedMarker(filesTruncated) }}
+        </p>
         <p
           v-if="stackScope"
           class="diff-file-scope"
@@ -480,20 +484,6 @@ function downloadPatch(): void {
           class="p-gc-12 text-gc-13 text-tx3"
         >
           {{ stackScope && files.length > 0 ? REVIEW_FILE_TREE_COPY.emptyScope : REVIEW_DIFF_COPY.noFiles }}
-        </p>
-        <p
-          v-if="filesPageError"
-          role="alert"
-          class="diff-file-list-status diff-file-list-error"
-        >
-          {{ filesPageError }}
-          <button
-            type="button"
-            class="diff-file-retry"
-            @click="emit('retryFiles')"
-          >
-            {{ REVIEW_DIFF_COPY.retryFiles }}
-          </button>
         </p>
       </GcIsland>
       <GcIsland

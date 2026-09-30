@@ -32,6 +32,15 @@ const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
 const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
 const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
+pub const MAX_GITLAB_DIFF_PAGES: usize = 4;
+pub const MAX_GITLAB_DIFF_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitlabChangeSize {
+    Unchanged,
+    Absent,
+    Counted { additions: i64, deletions: i64 },
+}
 
 enum GitlabMergeStatus {
     CanBeMerged,
@@ -42,6 +51,7 @@ enum GitlabMergeStatus {
     Checking,
     CannotBeMergedRecheck,
     Preparing,
+    Finished,
     Other,
 }
 
@@ -53,17 +63,37 @@ impl GitlabMergeStatus {
             "cannot_be_merged" => Self::CannotBeMerged,
             "conflict" => Self::Conflict,
             "unchecked" => Self::Unchecked,
-            "checking" => Self::Checking,
+            "checking" | "approvals_syncing" => Self::Checking,
             "cannot_be_merged_recheck" => Self::CannotBeMergedRecheck,
             "preparing" => Self::Preparing,
+            "not_approved"
+            | "ci_must_pass"
+            | "ci_still_running"
+            | "commits_status"
+            | "discussions_not_resolved"
+            | "draft_status"
+            | "jira_association_missing"
+            | "locked_lfs_files"
+            | "locked_paths"
+            | "merge_time"
+            | "need_rebase"
+            | "merge_request_blocked"
+            | "not_open"
+            | "requested_changes"
+            | "security_policy_pipeline_check"
+            | "security_policy_violations"
+            | "status_checks_must_pass"
+            | "title_regex" => Self::Finished,
             _ => Self::Other,
         }
     }
 
-    fn conflict(&self) -> Option<bool> {
+    fn conflict(&self, has_conflicts: Option<bool>) -> Option<bool> {
         match self {
-            Self::CannotBeMerged | Self::Conflict => Some(true),
-            Self::CanBeMerged | Self::Mergeable => Some(false),
+            Self::Conflict => Some(true),
+            Self::CannotBeMerged | Self::CanBeMerged | Self::Mergeable | Self::Finished => {
+                has_conflicts
+            }
             Self::Unchecked
             | Self::Checking
             | Self::CannotBeMergedRecheck
@@ -94,13 +124,72 @@ fn gitlab_has_conflict(value: &Value) -> Result<Option<bool>> {
         Some(_) => return Err(wire::rejected("has_conflicts")),
     };
     let status = gitlab_merge_status(value)?;
-    if has_conflicts == Some(true) {
-        return Ok(Some(true));
-    }
-    Ok(status.and_then(|status| status.conflict()))
+    Ok(status.and_then(|status| status.conflict(has_conflicts)))
 }
 
 impl GitlabAdapter {
+    pub async fn pull_request_change_size(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u32,
+        head_oid: &str,
+        cached_head_oid: Option<&str>,
+    ) -> Result<GitlabChangeSize> {
+        let mut path = self.repository_path(repository)?;
+        if cached_head_oid == Some(head_oid) {
+            return Ok(GitlabChangeSize::Unchanged);
+        }
+        path.extend(["merge_requests".into(), number.to_string(), "diffs".into()]);
+        let mut cursor = PageCursor::First;
+        let mut pages = 0usize;
+        let mut bytes = 0usize;
+        let mut files = 0usize;
+        let mut additions = 0i64;
+        let mut deletions = 0i64;
+        loop {
+            if pages >= MAX_GITLAB_DIFF_PAGES {
+                return Ok(GitlabChangeSize::Absent);
+            }
+            let page = self.client().page(&borrow_path(&path), &[], cursor).await?;
+            pages += 1;
+            for file in &page.items {
+                files += 1;
+                if wire::optional_flag(file, "too_large")? == Some(true)
+                    || wire::optional_flag(file, "collapsed")? == Some(true)
+                {
+                    return Ok(GitlabChangeSize::Absent);
+                }
+                let diff =
+                    wire::present(file, "diff")?.as_str().ok_or_else(|| wire::rejected("diff"))?;
+                bytes = bytes.saturating_add(diff.len());
+                if bytes > MAX_GITLAB_DIFF_BYTES || diff.is_empty() {
+                    return Ok(GitlabChangeSize::Absent);
+                }
+                let mut in_hunk = false;
+                for line in diff.lines() {
+                    if line.starts_with("@@") {
+                        in_hunk = true;
+                    } else if in_hunk && line.starts_with('+') {
+                        additions = additions
+                            .checked_add(1)
+                            .ok_or_else(|| wire::rejected("diff.additions"))?;
+                    } else if in_hunk && line.starts_with('-') {
+                        deletions = deletions
+                            .checked_add(1)
+                            .ok_or_else(|| wire::rejected("diff.deletions"))?;
+                    }
+                }
+            }
+            match page.next {
+                Some(next) => cursor = PageCursor::Next(next),
+                None if files > 0 => {
+                    return Ok(GitlabChangeSize::Counted { additions, deletions });
+                }
+                None => return Err(wire::rejected("diffs")),
+            }
+        }
+    }
+
     pub async fn sync_pull_requests(
         &self,
         repository: &RepositoryIdentity,
@@ -351,6 +440,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         is_stacked: None,
         additions: None,
         deletions: None,
+        change_size_head_oid: None,
         changes_count: match value.get("changes_count") {
             None | Some(Value::Null) => None,
             Some(Value::String(raw)) if raw.is_empty() || raw == GITLAB_CHANGE_COUNT_CAPPED => None,

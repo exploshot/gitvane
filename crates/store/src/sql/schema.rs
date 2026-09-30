@@ -258,6 +258,7 @@ diesel::table! {
         provider_is_stacked -> Nullable<Bool>,
         additions -> Nullable<BigInt>,
         deletions -> Nullable<BigInt>,
+        change_size_head_oid -> Nullable<Text>,
         changes_count -> Nullable<BigInt>,
         facts_refreshed_at -> Nullable<BigInt>,
         head_ref_name -> Nullable<Text>,

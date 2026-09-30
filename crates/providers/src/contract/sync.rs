@@ -217,6 +217,7 @@ pub struct PullRequestSyncFacts {
     pub is_stacked: Option<bool>,
     pub additions: Option<i64>,
     pub deletions: Option<i64>,
+    pub change_size_head_oid: Option<String>,
     pub changes_count: Option<i64>,
     pub head_ref_name: Option<String>,
     pub base_ref_name: Option<String>,

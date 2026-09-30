@@ -14,7 +14,7 @@ use providers::contract::{
     time::Clock,
 };
 use providers::github::GithubAdapter;
-use providers::gitlab::GitlabAdapter;
+use providers::gitlab::{GitlabAdapter, GitlabChangeSize};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{OAuthMetadataSink, OAuthSession, OAuthSessionParts};
@@ -814,11 +814,18 @@ pub fn account_registration(
 pub struct AdapterPageSource<'a> {
     adapter: &'a Adapter,
     identity: identity::RepositoryIdentity,
+    store: &'a store::SqlStore,
+    repository_id: store::RecordId,
 }
 
 impl<'a> AdapterPageSource<'a> {
-    pub fn new(adapter: &'a Adapter, identity: identity::RepositoryIdentity) -> Self {
-        Self { adapter, identity }
+    pub fn new(
+        adapter: &'a Adapter,
+        identity: identity::RepositoryIdentity,
+        store: &'a store::SqlStore,
+        repository_id: store::RecordId,
+    ) -> Self {
+        Self { adapter, identity, store, repository_id }
     }
 }
 
@@ -839,7 +846,57 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
         cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
         Box::pin(async move {
-            self.adapter.sync_pull_requests(&self.identity, cursor).await?.into_available()
+            let mut page =
+                self.adapter.sync_pull_requests(&self.identity, cursor).await?.into_available()?;
+            if let Adapter::GitLab(adapter) = self.adapter {
+                for item in &mut page.items {
+                    if item.state != providers::contract::sync::PullRequestSyncState::Open {
+                        continue;
+                    }
+                    let number = i32::try_from(item.number).map_err(|_| Error::Validation {
+                        reason: "pull request number exceeds the store range".to_owned(),
+                    })?;
+                    let cached = self
+                        .store
+                        .find_pull_request_by_provider_repository_and_number(
+                            self.repository_id.clone(),
+                            number,
+                        )
+                        .await?;
+                    let cached_head = cached
+                        .as_ref()
+                        .and_then(|record| record.facts.change_size_head_oid.as_ref())
+                        .map(|head| head.as_str());
+                    match adapter
+                        .pull_request_change_size(
+                            &self.identity,
+                            item.number,
+                            &item.head_oid,
+                            cached_head,
+                        )
+                        .await
+                    {
+                        Ok(GitlabChangeSize::Counted { additions, deletions }) => {
+                            item.facts.additions = Some(additions);
+                            item.facts.deletions = Some(deletions);
+                            item.facts.presence.additions = true;
+                            item.facts.presence.deletions = true;
+                            item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                        }
+                        Ok(GitlabChangeSize::Absent) => {
+                            item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                        }
+                        Ok(GitlabChangeSize::Unchanged) => {}
+                        Err(error) => {
+                            eprintln!(
+                                "GitLab merge request {} change size fact failed: {error}",
+                                item.number
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(page)
         })
     }
 }
@@ -925,7 +982,8 @@ pub async fn sync_pull_requests_for_adapter(
         return Ok(PrSyncSummary::Unsupported);
     }
     let scope = resolve_sync_scope(store, adapter, account, repository).await?;
-    let source = AdapterPageSource::new(adapter, identity);
+    let source =
+        AdapterPageSource::new(adapter, identity, store, scope.provider_repository_id.clone());
     sync_pull_requests_with_source(store, &scope, &source, &source, clock).await
 }
 
@@ -941,7 +999,8 @@ pub async fn sync_pull_requests_for_adapter_full(
         return Ok(PrSyncSummary::Unsupported);
     }
     let scope = resolve_sync_scope(store, adapter, account, repository).await?;
-    let source = AdapterPageSource::new(adapter, identity);
+    let source =
+        AdapterPageSource::new(adapter, identity, store, scope.provider_repository_id.clone());
     let team_membership =
         refresh_viewer_teams(store, &scope.provider_account_id, &source, clock.unix_seconds()?)
             .await?;

@@ -109,13 +109,26 @@ impl PullRequestRepository {
         } else {
             previous.as_ref().and_then(|stored| stored.provider_is_stacked)
         };
+        let repository_changed = previous
+            .as_ref()
+            .is_some_and(|stored| stored.provider_repository_id != record.provider_repository_id);
+        let change_size_head_oid = if repository_changed {
+            record.facts.change_size_head_oid.clone()
+        } else {
+            record.facts.change_size_head_oid.clone().or_else(|| {
+                previous.as_ref().and_then(|stored| stored.change_size_head_oid.clone())
+            })
+        };
+        let change_size_changed = record.facts.change_size_head_oid.is_some()
+            || previous.as_ref().is_some_and(|stored| stored.head_oid != record.head_oid)
+            || repository_changed;
         let additions = merged_fact(
-            presence.additions,
+            presence.additions || change_size_changed,
             record.facts.additions,
             previous.as_ref().and_then(|stored| stored.additions),
         );
         let deletions = merged_fact(
-            presence.deletions,
+            presence.deletions || change_size_changed,
             record.facts.deletions,
             previous.as_ref().and_then(|stored| stored.deletions),
         );
@@ -160,6 +173,7 @@ impl PullRequestRepository {
                 pull_request_dsl::provider_is_stacked.eq(provider_is_stacked),
                 pull_request_dsl::additions.eq(additions),
                 pull_request_dsl::deletions.eq(deletions),
+                pull_request_dsl::change_size_head_oid.eq(&change_size_head_oid),
                 pull_request_dsl::changes_count.eq(changes_count),
                 pull_request_dsl::facts_refreshed_at.eq(facts_refreshed_at),
                 pull_request_dsl::head_ref_name.eq(&head_ref_name),
@@ -183,6 +197,7 @@ impl PullRequestRepository {
                     || stored.provider_is_stacked != provider_is_stacked
                     || stored.additions != additions
                     || stored.deletions != deletions
+                    || stored.change_size_head_oid != change_size_head_oid
                     || stored.changes_count != changes_count
                     || stored.head_ref_name != head_ref_name
                     || stored.base_ref_name != base_ref_name

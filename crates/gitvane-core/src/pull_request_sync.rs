@@ -97,6 +97,12 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
         is_stacked: item.facts.is_stacked,
         additions: item.facts.additions,
         deletions: item.facts.deletions,
+        change_size_head_oid: item
+            .facts
+            .change_size_head_oid
+            .as_deref()
+            .map(CommitOid::parse)
+            .transpose()?,
         changes_count: item.facts.changes_count,
         head_ref_name: item.facts.head_ref_name,
         base_ref_name: item.facts.base_ref_name,

@@ -258,6 +258,7 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         is_stacked,
         additions,
         deletions,
+        change_size_head_oid: None,
         changes_count: None,
         head_ref_name: wire::optional_text(value, "headRefName")?,
         base_ref_name: wire::optional_text(value, "baseRefName")?,

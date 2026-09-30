@@ -1,9 +1,25 @@
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 INVALID = '__INVALID_DAGGER_VAR__'
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')
+
+
+def env_files(files):
+    try:
+        result = subprocess.run(
+            ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+            capture_output=True, text=True, check=False)
+    except (OSError, UnicodeError):
+        return [INVALID]
+    if result.returncode != 0:
+        return [INVALID]
+    common_dir = Path(result.stdout.strip())
+    if not common_dir.is_absolute() or common_dir.name != '.git' or not common_dir.is_dir():
+        return [INVALID]
+    return [common_dir.parent / file for file in files] + files
 
 
 def read_variable(name, files):
@@ -40,4 +56,5 @@ def read_variable(name, files):
 
 
 if __name__ == '__main__':
-    print(read_variable(sys.argv[1], sys.argv[2:]))
+    files = env_files(sys.argv[2:])
+    print(INVALID if files == [INVALID] else read_variable(sys.argv[1], files))

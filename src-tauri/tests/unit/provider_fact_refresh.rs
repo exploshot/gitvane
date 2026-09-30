@@ -18,7 +18,7 @@ const BASE_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
 const INBOX_BUCKETS: [&str; 2] = ["authored", "review_requested"];
-const PULL_REQUEST_NUMBER: u32 = 7;
+const PULL_REQUEST_NUMBER: i32 = 7;
 
 struct NoopInboxSink;
 

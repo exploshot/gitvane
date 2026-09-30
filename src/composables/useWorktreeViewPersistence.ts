@@ -20,6 +20,7 @@ interface ViewAdapter {
   ready: Readonly<Ref<boolean>>
   capture: () => WorktreeViewState
   restore: (state: NormalizedWorktreeViewState, current: () => boolean) => Promise<string | null>
+  restoreExplorerSections: (sections: Record<string, boolean>) => void
 }
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const stringOrNull = (value: unknown): boolean => value === null || typeof value === 'string'
@@ -103,7 +104,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   let latest: WorktreeViewState | null = null
-  let pendingInteraction: { key: string | null; path: string | null; state: WorktreeViewState; latest?: WorktreeViewState } | null = null
+  let pendingInteraction: { key: string | null; path: string | null; state: WorktreeViewState; restore: boolean; latest?: WorktreeViewState } | null = null
   let dirty = false
   let disposed = false
   const snapshot = computed(() => {
@@ -189,15 +190,18 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
         loadedExplorerSections = normalized.explorerSections
         seedGraphPin(path, normalized.pinnedRef ?? null)
         seedGraphFilter(path, normalized.graphSeedFilter ?? null)
-        const restoreState = retainedInteraction?.latest === undefined
-          ? normalized
-          : { ...normalized, explorerSections: mergeExplorerExpansionChanges(
+        const mergedSections = retainedInteraction === null
+          ? normalized.explorerSections
+          : mergeExplorerExpansionChanges(
             normalized.explorerSections,
             retainedInteraction.state.explorerSections,
-            retainedInteraction.latest.explorerSections,
-          ) }
-        const restoredNotice = await adapter.restore(restoreState, current)
-        if (current()) notice.value = restoredNotice
+            (retainedInteraction.latest ?? retainedInteraction.state).explorerSections,
+          )
+        if (retainedInteraction?.restore === false) adapter.restoreExplorerSections(mergedSections)
+        else {
+          const restoredNotice = await adapter.restore({ ...normalized, explorerSections: mergedSections }, current)
+          if (current()) notice.value = restoredNotice
+        }
       } else {
         seedGraphPin(path, null)
         seedGraphFilter(path, null)
@@ -235,17 +239,17 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     )
     if (expansionToggle) {
       if (pendingInteraction === null || pendingInteraction.key !== adapter.key.value || pendingInteraction.path !== adapter.path.value) {
-        pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value) }
+        pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value), restore: true }
       }
       return
     }
     if (!adapter.ready.value) {
-      pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value) }
+      pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value), restore: false }
       return
     }
-    generation += 1
-    restoring.value = false
-    loaded = true
+    if (pendingInteraction === null || pendingInteraction.key !== adapter.key.value || pendingInteraction.path !== adapter.path.value) {
+      pendingInteraction = { key: adapter.key.value, path: adapter.path.value, state: clone(snapshot.value), restore: false }
+    } else pendingInteraction.restore = false
   }
   function clearNotice(): void { notice.value = null }
   watch(snapshot, capture, { deep: true, flush: 'sync' })

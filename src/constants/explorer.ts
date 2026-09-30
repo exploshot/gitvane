@@ -72,6 +72,7 @@ export const EXPLORER_FETCH_DOWNLOAD_TAGS = true
 export const EXPLORER_SECTION_IDS = [
   'remote-host', 'local', 'remotes', 'tags', 'stashes', 'worktrees', 'submodules', 'subtrees',
 ] as const
+export const WORKTREE_VIEW_SEARCH_MAX_LENGTH = 40 * 1024
 export type ExplorerSectionId = typeof EXPLORER_SECTION_IDS[number]
 export const EXPLORER_PR_VIEWS_EXPANSION_KEY = 'section:pr-views'
 export const EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES = 16 * 1024

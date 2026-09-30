@@ -24,7 +24,8 @@ function setup(initiallyReady = true) {
   const state = ref(fixture())
   const restore = vi.fn(async (saved: WorktreeViewState): Promise<string | null> => { state.value = saved; return null })
   const scope = effectScope(); scopes.push(scope)
-  const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
+  const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore,
+    restoreExplorerSections: sections => { state.value.explorerSections = sections } }))!
   return { key, path, ready, state, restore, persistence, scope }
 }
 async function settle() { await Promise.resolve(); await Promise.resolve(); await nextTick(); await Promise.resolve() }
@@ -106,6 +107,31 @@ describe('worktree view persistence', () => {
     await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
     expect(saveWorktreeViewState).toHaveBeenLastCalledWith(expect.objectContaining({
       explorerSections: { 'section:tags': false, 'section:stashes': false },
+    }))
+  })
+  it('keeps saved sections when a later search focus follows a sidebar collapse during loading', async () => {
+    let resolve!: (value: unknown) => void
+    getWorktreeViewState.mockImplementation(() => new Promise(done => { resolve = done }))
+    const { state, persistence } = setup()
+    await settle()
+    const stashes = document.createElement('button')
+    stashes.dataset.ui = 'explorer-stashes.toggle'
+    stashes.addEventListener('click', persistence.interact)
+    stashes.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    state.value.explorerSections = { 'section:stashes': false }
+    const search = document.createElement('input')
+    search.type = 'search'
+    search.addEventListener('focus', persistence.interact)
+    search.dispatchEvent(new FocusEvent('focus', { bubbles: true }))
+    state.value.search = 'release'
+    const saved = { ...fixture(), explorerSections: { 'section:tags': false } }
+    resolve({ status: 'ok', data: { state: saved, recovery: null } })
+    await settle()
+    expect(state.value.explorerSections).toEqual({ 'section:tags': false, 'section:stashes': false })
+    expect(state.value.search).toBe('release')
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(saveWorktreeViewState).toHaveBeenLastCalledWith(expect.objectContaining({
+      explorerSections: { 'section:tags': false, 'section:stashes': false }, search: 'release',
     }))
   })
   it('debounces rapid layout/query changes into the latest complete snapshot', async () => {
@@ -299,7 +325,8 @@ describe('remote worktree view persistence', () => {
     const state = ref(fixture(endpoint))
     const restore = vi.fn(async (saved: WorktreeViewState): Promise<string | null> => { state.value = saved; return null })
     const scope = effectScope(); scopes.push(scope)
-    const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
+    const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore,
+      restoreExplorerSections: sections => { state.value.explorerSections = sections } }))!
     return { key, path, state, restore, persistence, scope }
   }
 

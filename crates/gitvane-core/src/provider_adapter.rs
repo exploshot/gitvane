@@ -838,6 +838,7 @@ pub struct AdapterPageSource<'a> {
     identity: identity::RepositoryIdentity,
     store: &'a store::SqlStore,
     repository_id: store::RecordId,
+    refresh_pending_conflicts: bool,
 }
 
 impl<'a> AdapterPageSource<'a> {
@@ -846,8 +847,9 @@ impl<'a> AdapterPageSource<'a> {
         identity: identity::RepositoryIdentity,
         store: &'a store::SqlStore,
         repository_id: store::RecordId,
+        refresh_pending_conflicts: bool,
     ) -> Self {
-        Self { adapter, identity, store, repository_id }
+        Self { adapter, identity, store, repository_id, refresh_pending_conflicts }
     }
 }
 
@@ -885,6 +887,31 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             number,
                         )
                         .await?;
+                    if self.refresh_pending_conflicts
+                        && item.facts.presence.has_conflict
+                        && item.facts.has_conflict.is_none()
+                    {
+                        match adapter
+                            .pull_request_conflict(
+                                &self.identity,
+                                item.number,
+                                item.full_database_id,
+                            )
+                            .await
+                        {
+                            Ok(conflict) => {
+                                item.facts.has_conflict = conflict;
+                                item.facts.presence.has_conflict = true;
+                            }
+                            Err(error) => {
+                                eprintln!(
+                                    "GitLab merge request {} conflict fact failed: {error}",
+                                    item.number
+                                );
+                                item.facts.presence.has_conflict = true;
+                            }
+                        }
+                    }
                     let cached_head = cached
                         .as_ref()
                         .and_then(|record| record.facts.change_size_head_oid.as_ref())
@@ -1016,8 +1043,13 @@ pub async fn sync_pull_requests_for_adapter(
         return Ok(PrSyncSummary::Unsupported);
     }
     let scope = resolve_sync_scope(store, adapter, account, repository).await?;
-    let source =
-        AdapterPageSource::new(adapter, identity, store, scope.provider_repository_id.clone());
+    let source = AdapterPageSource::new(
+        adapter,
+        identity,
+        store,
+        scope.provider_repository_id.clone(),
+        false,
+    );
     sync_pull_requests_with_source(store, &scope, &source, &source, clock).await
 }
 
@@ -1033,8 +1065,13 @@ pub async fn sync_pull_requests_for_adapter_full(
         return Ok(PrSyncSummary::Unsupported);
     }
     let scope = resolve_sync_scope(store, adapter, account, repository).await?;
-    let source =
-        AdapterPageSource::new(adapter, identity, store, scope.provider_repository_id.clone());
+    let source = AdapterPageSource::new(
+        adapter,
+        identity,
+        store,
+        scope.provider_repository_id.clone(),
+        true,
+    );
     let team_membership =
         refresh_viewer_teams(store, &scope.provider_account_id, &source, clock.unix_seconds()?)
             .await?;

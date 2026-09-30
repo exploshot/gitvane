@@ -184,9 +184,10 @@ impl PullRequestRepository {
             record.facts.base_ref_name.clone(),
             previous.as_ref().and_then(|stored| stored.base_ref_name.clone()),
         );
-        let facts_refreshed_at = record.facts.has_refresh_evidence().then_some(record.fetched_at);
+        let pending_conflict = record.facts.has_pending_conflict();
+        let facts_refreshed_at = record.facts.refresh_marker_at(record.fetched_at);
         let facts_refreshed_at = merged_fact(
-            facts_refreshed_at.is_some(),
+            pending_conflict || facts_refreshed_at.is_some(),
             facts_refreshed_at,
             previous.as_ref().and_then(|stored| stored.facts_refreshed_at),
         );

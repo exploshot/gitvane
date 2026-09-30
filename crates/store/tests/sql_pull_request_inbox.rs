@@ -248,6 +248,115 @@ fn gitlab_inbox_size_gap_remains_a_fact_refresh_target() {
 }
 
 #[test]
+fn pending_gitlab_conflict_stays_unknown_and_queued_until_settled() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(&account))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+
+    let mut item = observe(&open_item("pending-conflict", 1, NEWER_UPDATED_AT));
+    item.pull_request.facts.presence.has_conflict = true;
+    item.pull_request.facts.presence.additions = true;
+    item.pull_request.facts.presence.deletions = true;
+    item.pull_request.facts.additions = Some(2);
+    item.pull_request.facts.deletions = Some(1);
+    let mut cached = item.clone();
+    cached.pull_request.facts.has_conflict = Some(false);
+    let seeded = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP - STEP,
+    )
+    .expect("cached inbox sweep");
+    store::apply_pull_request_inbox_page(
+        &mut connection,
+        &seeded,
+        &[cached],
+        BASE_TIMESTAMP - STEP,
+    )
+    .expect("cached conflict stored");
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &seeded,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP - STEP,
+    )
+    .expect("cached inbox sweep finished");
+    let first = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP,
+    )
+    .expect("first inbox sweep");
+    store::apply_pull_request_inbox_page(&mut connection, &first, &[item.clone()], BASE_TIMESTAMP)
+        .expect("pending conflict stored");
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &first,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    )
+    .expect("first inbox sweep finished");
+
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let rows: Vec<(Option<bool>, Option<i64>)> = pr_dsl::pull_request
+        .select((pr_dsl::has_conflict, pr_dsl::facts_refreshed_at))
+        .load(&mut connection)
+        .expect("pending conflict rows");
+    let population = rows.len();
+    assert_eq!(population, 1);
+    assert_eq!(rows[0], (None, None));
+    let targets = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending refresh targets");
+    let target_population = targets.targets.len();
+    assert!(target_population >= 1);
+    assert!(targets.targets.iter().any(|target| target.needs_fact_refresh));
+    let false_matches =
+        store::list_pull_requests_matching_filter(&mut connection, &PrQuery::HasConflict(false))
+            .expect("clean merge requests");
+    assert!(false_matches.pull_requests.is_empty());
+
+    item.pull_request.facts.has_conflict = Some(true);
+    let second = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second inbox sweep");
+    store::apply_pull_request_inbox_page(&mut connection, &second, &[item], BASE_TIMESTAMP + STEP)
+        .expect("settled conflict stored");
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &second,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second inbox sweep finished");
+
+    let settled_rows: Vec<(Option<bool>, Option<i64>)> = pr_dsl::pull_request
+        .select((pr_dsl::has_conflict, pr_dsl::facts_refreshed_at))
+        .load(&mut connection)
+        .expect("settled conflict rows");
+    assert_eq!(settled_rows.len(), population);
+    assert_eq!(settled_rows[0], (Some(true), Some(BASE_TIMESTAMP + STEP)));
+    let matches =
+        store::list_pull_requests_matching_filter(&mut connection, &PrQuery::HasConflict(true))
+            .expect("conflicting merge requests");
+    assert_eq!(matches.pull_requests.len(), 1);
+    let settled_targets = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("settled refresh targets");
+    assert_eq!(settled_targets.targets.len(), target_population);
+    assert!(settled_targets.targets.iter().all(|target| !target.needs_fact_refresh));
+}
+
+#[test]
 fn gitlab_inbox_page_derives_stack_membership_without_repository_sync() {
     let directory = scratch();
     let mut connection = open_with_accounts(directory.path());

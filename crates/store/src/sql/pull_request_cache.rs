@@ -198,9 +198,12 @@ fn repository_needs_fact_refresh(
     query = match provider_kind {
         StoredProviderKind::GitHub => query.filter(pr_dsl::facts_refreshed_at.is_null()),
         StoredProviderKind::GitLab => query.filter(
-            pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state
-                .eq(PullRequestState::Open)
-                .and(pr_dsl::additions.is_null().or(pr_dsl::deletions.is_null()))),
+            pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state.eq(PullRequestState::Open).and(
+                pr_dsl::additions
+                    .is_null()
+                    .or(pr_dsl::deletions.is_null())
+                    .or(pr_dsl::has_conflict.is_null()),
+            )),
         ),
     };
     diesel::select(diesel::dsl::exists(query)).get_result(conn)

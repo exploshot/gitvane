@@ -1,23 +1,85 @@
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::pr_fact_refresh::{
     FactRefreshConnection, FactRefreshEmitter, FactRefreshQueue, PrFactRefreshOutcome,
 };
-use gitvane_core::provider_adapter::Adapter;
+use gitvane_core::provider_adapter::{
+    sync_pull_requests_for_adapter, sync_pull_requests_for_adapter_full, Adapter,
+};
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
+use providers::contract::time::Clock;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::{ApiClient, HttpResponse, HttpTransport, ResponseFuture};
+use providers::transport::{
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+};
+use reqwest::{header::HeaderMap, Request, StatusCode};
+use serde_json::{json, Value};
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind as SharedProviderKind,
+    ProviderAccount, ProviderDeployment, ProviderKind as SharedProviderKind, ProviderRepository,
 };
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
+use shared_types::PrQuery;
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
+const TEST_TIMESTAMP: i64 = 1_700_000_000;
+const TEST_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const TEST_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+struct FixedClock;
+
+impl Clock for FixedClock {
+    fn unix_seconds(&self) -> shared_errors::Result<i64> {
+        Ok(TEST_TIMESTAMP)
+    }
+}
+
+struct ScriptedTransport {
+    replies: Mutex<VecDeque<TransportResult>>,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl HttpTransport for ScriptedTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            self.requests.lock().unwrap().push(request);
+            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
+}
+
+fn response(value: Value) -> TransportResult {
+    Ok(HttpResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(&value).unwrap(),
+    })
+}
+
+fn gitlab_merge_request(merge_status: &str, detailed_status: &str, has_conflicts: bool) -> Value {
+    json!({
+        "id": 900,
+        "iid": 7,
+        "title": "Pending merge request",
+        "state": "opened",
+        "target_project_id": 42,
+        "source_project_id": 42,
+        "sha": TEST_HEAD,
+        "diff_refs": {"head_sha": TEST_HEAD, "base_sha": TEST_BASE, "start_sha": TEST_BASE},
+        "author": {"username": "author"},
+        "labels": [],
+        "created_at": "2026-09-06T12:00:00Z",
+        "updated_at": "2026-09-06T12:00:00Z",
+        "merge_status": merge_status,
+        "detailed_merge_status": detailed_status,
+        "has_conflicts": has_conflicts,
+    })
+}
 
 struct UnusedTransport;
 
@@ -48,7 +110,7 @@ impl FactRefreshConnection for RefreshConnection {
     }
 }
 
-fn connection() -> RefreshConnection {
+fn connection_with_transport(transport: Arc<dyn HttpTransport>) -> RefreshConnection {
     let instance = ProviderInstance::new(
         ProviderKind::GitLab,
         Deployment::Cloud,
@@ -76,10 +138,76 @@ fn connection() -> RefreshConnection {
         },
         adapter: Adapter::for_kind(
             ProviderKind::GitLab,
-            ApiClient::new(credential, Arc::new(UnusedTransport)).unwrap(),
+            ApiClient::new(credential, transport).unwrap(),
         )
         .unwrap(),
     }
+}
+
+fn connection() -> RefreshConnection {
+    connection_with_transport(Arc::new(UnusedTransport))
+}
+
+#[tokio::test]
+async fn pending_gitlab_conflict_refreshes_from_the_single_merge_request_and_drives_the_view() {
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([gitlab_merge_request("checking", "checking", false)])),
+                response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(json!([gitlab_merge_request("checking", "checking", false)])),
+                response(gitlab_merge_request("cannot_be_merged", "conflict", true)),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://gitlab.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let pending = sql.list_pull_request_cache_targets(None).await.unwrap();
+    let population = pending.targets.len();
+    assert_eq!(population, 1);
+    assert!(pending.targets[0].needs_fact_refresh);
+    let before = sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
+    assert!(before.pull_requests.is_empty());
+
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let after = sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
+    assert_eq!(after.pull_requests.len(), 1);
+    assert_eq!(after.pull_requests[0].facts.has_conflict, Some(true));
+    let settled = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(settled.targets.len(), population);
+    assert!(!settled.targets[0].needs_fact_refresh);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[3].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert!(transport.replies.lock().unwrap().is_empty());
 }
 
 #[test]

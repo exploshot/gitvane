@@ -88,6 +88,13 @@ impl GitlabMergeStatus {
         }
     }
 
+    fn is_pending(&self) -> bool {
+        matches!(
+            self,
+            Self::Unchecked | Self::Checking | Self::CannotBeMergedRecheck | Self::Preparing
+        )
+    }
+
     fn conflict(&self, has_conflicts: Option<bool>) -> Option<bool> {
         match self {
             Self::Conflict => Some(true),
@@ -103,7 +110,9 @@ impl GitlabMergeStatus {
     }
 }
 
-fn gitlab_merge_status(value: &Value) -> Result<Option<GitlabMergeStatus>> {
+fn gitlab_merge_status(
+    value: &Value,
+) -> Result<(Option<GitlabMergeStatus>, Option<GitlabMergeStatus>)> {
     let detailed = match value.get("detailed_merge_status") {
         Some(Value::String(status)) => Some(GitlabMergeStatus::parse(status)),
         Some(Value::Null) | None => None,
@@ -114,7 +123,7 @@ fn gitlab_merge_status(value: &Value) -> Result<Option<GitlabMergeStatus>> {
         Some(Value::Null) | None => None,
         Some(_) => return Err(wire::rejected("merge_status")),
     };
-    Ok(detailed.or(legacy))
+    Ok((detailed, legacy))
 }
 
 fn gitlab_has_conflict(value: &Value) -> Result<Option<bool>> {
@@ -123,11 +132,35 @@ fn gitlab_has_conflict(value: &Value) -> Result<Option<bool>> {
         Some(Value::Null) | None => None,
         Some(_) => return Err(wire::rejected("has_conflicts")),
     };
-    let status = gitlab_merge_status(value)?;
-    Ok(status.and_then(|status| status.conflict(has_conflicts)))
+    let (detailed, legacy) = gitlab_merge_status(value)?;
+    if detailed.as_ref().is_some_and(GitlabMergeStatus::is_pending)
+        || legacy.as_ref().is_some_and(GitlabMergeStatus::is_pending)
+    {
+        return Ok(None);
+    }
+    Ok(detailed.or(legacy).and_then(|status| status.conflict(has_conflicts)))
 }
 
 impl GitlabAdapter {
+    pub async fn pull_request_conflict(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u32,
+        full_database_id: FullDatabaseId,
+    ) -> Result<Option<bool>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), number.to_string()]);
+        let value = self.client().get(&borrow_path(&path)).await?;
+        let target_id = RemoteRepositoryId::from_number(wire::count(&value, "target_project_id")?);
+        if &target_id != repository.remote_id()
+            || checked_pr_number(wire::count(&value, "iid")?)? != number
+            || FullDatabaseId::parse(wire::present(&value, "id")?)? != full_database_id
+        {
+            return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+        }
+        gitlab_has_conflict(&value)
+    }
+
     pub async fn pull_request_change_size(
         &self,
         repository: &RepositoryIdentity,

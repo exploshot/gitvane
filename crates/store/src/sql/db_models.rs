@@ -523,7 +523,7 @@ impl DbPullRequest {
             change_size_head_oid: record.facts.change_size_head_oid.clone(),
             change_size_base_oid: record.facts.change_size_base_oid.clone(),
             changes_count: record.facts.changes_count,
-            facts_refreshed_at: record.facts.has_refresh_evidence().then_some(record.fetched_at),
+            facts_refreshed_at: record.facts.refresh_marker_at(record.fetched_at),
             head_ref_name: record.facts.head_ref_name.clone(),
             base_ref_name: record.facts.base_ref_name.clone(),
         })

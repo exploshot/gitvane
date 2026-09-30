@@ -138,6 +138,14 @@ pub struct PullRequestFacts {
 }
 
 impl PullRequestFacts {
+    pub fn has_pending_conflict(&self) -> bool {
+        self.presence.has_conflict && self.has_conflict.is_none()
+    }
+
+    pub fn refresh_marker_at(&self, fetched_at: i64) -> Option<i64> {
+        (self.has_refresh_evidence() && !self.has_pending_conflict()).then_some(fetched_at)
+    }
+
     pub fn has_refresh_evidence(&self) -> bool {
         self.presence.any()
             || self.assignees.is_some()

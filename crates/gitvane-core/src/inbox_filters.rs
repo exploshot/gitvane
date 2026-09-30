@@ -89,16 +89,6 @@ pub async fn delete_saved_pr_inbox_filter_impl(
     store.delete_saved_pr_inbox_filter(store::RecordId::parse(&filter_id)?).await
 }
 
-pub async fn reorder_saved_pr_inbox_filters_impl(
-    store: &store::SqlStore,
-    ordered_ids: Vec<String>,
-    clock: &dyn Clock,
-) -> Result<(), Error> {
-    let ordered =
-        ordered_ids.iter().map(|raw| store::RecordId::parse(raw)).collect::<Result<Vec<_>, _>>()?;
-    store.reorder_saved_pr_inbox_filters(ordered, clock.unix_seconds()?).await
-}
-
 pub async fn get_pr_inbox_last_used_filter_impl(
     store: &store::SqlStore,
 ) -> Result<Option<PrInboxLastUsedFilter>, Error> {

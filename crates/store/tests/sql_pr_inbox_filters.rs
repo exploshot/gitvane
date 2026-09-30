@@ -1,7 +1,7 @@
 // see NGG-329
 
 use diesel::prelude::*;
-use shared_errors::{Error, SavedPrViewRejection};
+use shared_errors::Error;
 use shared_types::{
     ConditionalValidatorRecord, PrInboxFilter, PrQuery, PrQueryState, MAX_CONDITIONAL_VALIDATORS,
 };
@@ -166,51 +166,6 @@ fn undecodable_or_unsupported_saved_inbox_filters_are_reported_not_dropped() {
             seeded_id(UNSUPPORTED_FILTER_SEED).as_str()
         ]
     );
-}
-
-#[test]
-fn reordering_saved_inbox_filters_requires_every_distinct_id() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let first = needle_filter(FIRST_FILTER_SEED, FIRST_FILTER_NAME, 0);
-    let second = unfiltered(SECOND_FILTER_SEED, SECOND_FILTER_NAME, 1);
-    store::upsert_saved_pr_inbox_filter(&mut connection, &first).expect("first saved");
-    store::upsert_saved_pr_inbox_filter(&mut connection, &second).expect("second saved");
-    assert_eq!(saved_ids(&mut connection), vec![first.id.clone(), second.id.clone()]);
-
-    store::reorder_saved_pr_inbox_filters(
-        &mut connection,
-        &[second.id.clone(), first.id.clone()],
-        BASE_TIMESTAMP + 1,
-    )
-    .expect("reordered");
-    let reordered = saved_ids(&mut connection);
-    assert_eq!(reordered.len(), 2);
-    assert_eq!(reordered, vec![second.id.clone(), first.id.clone()]);
-
-    assert!(matches!(
-        store::reorder_saved_pr_inbox_filters(
-            &mut connection,
-            &[first.id.clone(), first.id.clone()],
-            BASE_TIMESTAMP
-        ),
-        Err(Error::SavedPrView { reason: SavedPrViewRejection::DuplicateInOrder { .. } })
-    ));
-    assert!(matches!(
-        store::reorder_saved_pr_inbox_filters(
-            &mut connection,
-            std::slice::from_ref(&first.id),
-            BASE_TIMESTAMP,
-        ),
-        Err(Error::SavedPrView { reason: SavedPrViewRejection::OrderIncomplete { .. } })
-    ));
-    assert!(store::reorder_saved_pr_inbox_filters(
-        &mut connection,
-        &[first.id.clone(), seeded_id(MISSING_FILTER_SEED)],
-        BASE_TIMESTAMP
-    )
-    .is_err());
-    assert_eq!(saved_ids(&mut connection), vec![second.id, first.id]);
 }
 
 #[test]

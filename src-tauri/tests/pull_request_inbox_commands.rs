@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, get_pr_inbox_last_used_filter_impl,
-    list_saved_pr_inbox_filters_impl, reorder_saved_pr_inbox_filters_impl,
-    set_pr_inbox_last_used_filter_impl, upsert_saved_pr_inbox_filter_impl,
+    list_saved_pr_inbox_filters_impl, set_pr_inbox_last_used_filter_impl,
+    upsert_saved_pr_inbox_filter_impl,
 };
 use gitvane_core::pull_request_teams::TeamMembershipSource;
 use ngg::provider_commands::ProviderService;
@@ -830,13 +830,6 @@ async fn saved_filters_round_trip_and_last_used_filter_is_restored() {
     assert_eq!(listed.filters.len(), expected_filters);
     assert!(listed.rejected.is_empty());
     assert_eq!(i64::from(listed.limit), store::SAVED_PR_INBOX_FILTER_LIST_LIMIT);
-
-    reorder_saved_pr_inbox_filters_impl(&store, vec![drafts.id.clone(), mine.id.clone()], &clock)
-        .await
-        .unwrap();
-    let reordered = list_saved_pr_inbox_filters_impl(&store).await.unwrap();
-    assert_eq!(reordered.filters.len(), expected_filters);
-    assert_eq!(reordered.filters[0].id, drafts.id);
 
     delete_saved_pr_inbox_filter_impl(&store, mine.id.clone()).await.unwrap();
     let remaining = list_saved_pr_inbox_filters_impl(&store).await.unwrap();

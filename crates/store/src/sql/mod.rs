@@ -98,11 +98,10 @@ pub use pull_request_inbox::{
 };
 pub use pull_request_inbox_filters::{
     delete_saved_pr_inbox_filter, get_pr_inbox_last_used_filter, load_saved_pr_inbox_filters,
-    reorder_saved_pr_inbox_filters, set_pr_inbox_last_used_filter, upsert_saved_pr_inbox_filter,
-    PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
-    DELETE_SAVED_INBOX_FILTER_OPERATION, GET_LAST_USED_INBOX_FILTER_OPERATION,
-    LAST_USED_INBOX_FILTER_SLOT, LOAD_SAVED_INBOX_FILTERS_OPERATION,
-    REORDER_SAVED_INBOX_FILTERS_OPERATION, SET_LAST_USED_INBOX_FILTER_OPERATION,
+    set_pr_inbox_last_used_filter, upsert_saved_pr_inbox_filter, PrInboxLastUsedFilterRecord,
+    SavedPrInboxFilterLoad, SavedPrInboxFilterRecord, DELETE_SAVED_INBOX_FILTER_OPERATION,
+    GET_LAST_USED_INBOX_FILTER_OPERATION, LAST_USED_INBOX_FILTER_SLOT,
+    LOAD_SAVED_INBOX_FILTERS_OPERATION, SET_LAST_USED_INBOX_FILTER_OPERATION,
     UPSERT_SAVED_INBOX_FILTER_OPERATION,
 };
 pub use pull_request_sync::{

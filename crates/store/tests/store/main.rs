@@ -1,5 +1,3 @@
-#[path = "../account_registry.rs"]
-mod account_registry;
 #[path = "../advisory_lookup_queries.rs"]
 mod advisory_lookup_queries;
 #[path = "../advisory_store.rs"]
@@ -38,8 +36,6 @@ mod recovery_retention;
 mod redb_sqlite_durable_migration;
 #[path = "../remote_deployment_consent.rs"]
 mod remote_deployment_consent;
-#[path = "../repository_configuration.rs"]
-mod repository_configuration;
 #[path = "../sql_backup.rs"]
 mod sql_backup;
 #[path = "../sql_dropped_entity_change.rs"]

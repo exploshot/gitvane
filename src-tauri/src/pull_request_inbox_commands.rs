@@ -658,7 +658,7 @@ pub async fn list_pull_request_inbox_with(
             connections.get(&row.provider_account_id).ok_or_else(|| Error::Validation {
                 reason: format!("{UNLISTED_INBOX_ACCOUNT}: {}", row.provider_account_id.as_str()),
             })?;
-        let change_size_too_large = is_gitlab_change_size_too_large(
+        let change_size_too_large = gitvane_core::pull_requests::is_gitlab_change_size_too_large(
             row.provider_kind,
             &row.pull_request.facts,
             &row.pull_request.head_oid,
@@ -695,19 +695,6 @@ pub async fn list_pull_request_inbox_with(
         truncated: listing.truncated,
         accounts,
     })
-}
-
-pub(crate) fn is_gitlab_change_size_too_large(
-    provider_kind: store::StoredProviderKind,
-    facts: &store::PullRequestFacts,
-    head_oid: &store::CommitOid,
-    base_oid: Option<&store::CommitOid>,
-) -> bool {
-    provider_kind == store::StoredProviderKind::GitLab
-        && facts.change_size_status
-            == Some(shared_types::pull_request_change_size::ChangeSizeStatus::TooLarge)
-        && facts.change_size_head_oid.as_ref() == Some(head_oid)
-        && facts.change_size_base_oid.as_ref() == base_oid
 }
 
 fn connected_ids(

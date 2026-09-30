@@ -518,7 +518,9 @@ pub async fn resolve_review_tab_repository_impl(
     let existing_link = store
         .find_repository_provider_link_by_provider_repository(provider_repository.id.clone())
         .await?;
+    let mut ungranted_link = None;
     let link = if let Some(link) = existing_link {
+        let mut missing_grant = false;
         let local = store.find_repository(link.local_repository_id.clone()).await?;
         let valid = if let Some(local) = local {
             let git_dir = Path::new(local.canonical_git_dir.as_str());
@@ -544,9 +546,8 @@ pub async fn resolve_review_tab_repository_impl(
                             }
                         }
                         Ok(None) => {
-                            return Err(Error::RepositoryNotInSession {
-                                path: Some(git_dir.to_path_buf()),
-                            });
+                            missing_grant = true;
+                            false
                         }
                         Err(Error::Repo { .. }) => false,
                         Err(error) => return Err(error),
@@ -562,6 +563,9 @@ pub async fn resolve_review_tab_repository_impl(
         };
         if valid {
             Some(link)
+        } else if missing_grant {
+            ungranted_link = Some(link);
+            None
         } else {
             let removed = store
                 .remove_repository_provider_link(
@@ -626,6 +630,21 @@ pub async fn resolve_review_tab_repository_impl(
             let git_dir = match matching.len() {
                 1 => matching.remove(0),
                 0 => {
+                    if let Some(link) = ungranted_link {
+                        let repository = store
+                            .find_repository(link.local_repository_id)
+                            .await?
+                            .ok_or_else(|| Error::Store {
+                                operation: REVIEW_TAB_RESOLUTION_OPERATION,
+                                table: store::REPOSITORY_TABLE.to_string(),
+                                detail: REVIEW_TAB_DANGLING_LINK.to_string(),
+                            })?;
+                        return Err(Error::RepositoryNotInSession {
+                            path: Some(
+                                Path::new(repository.canonical_git_dir.as_str()).to_path_buf(),
+                            ),
+                        });
+                    }
                     if healthy_count == 0 && !recoveries.is_empty() {
                         return Err(recoveries.remove(0));
                     }
@@ -653,13 +672,24 @@ pub async fn resolve_review_tab_repository_impl(
                 }
             };
             let repository = local_repository_record(store, &git_dir, &provider_repository).await?;
-            let outcome = store
-                .persist_repository_provider_link(
-                    repository.clone(),
-                    provider_repository,
-                    now_unix_seconds()?,
-                )
-                .await?;
+            let outcome = if let Some(expected_link) = ungranted_link {
+                store
+                    .relink_repository_provider_link_if_current(
+                        repository.clone(),
+                        provider_repository,
+                        now_unix_seconds()?,
+                        expected_link,
+                    )
+                    .await?
+            } else {
+                store
+                    .persist_repository_provider_link(
+                        repository.clone(),
+                        provider_repository,
+                        now_unix_seconds()?,
+                    )
+                    .await?
+            };
             let link = match outcome {
                 store::RepositoryProviderLinkOutcome::Linked(link) => link,
                 store::RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(link)

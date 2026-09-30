@@ -17,10 +17,10 @@ use store::{
 use crate::sql_support::{
     created_table_names, draft_comment, insert_provider_account_before_login,
     insert_provider_repository_before_full_path, open_before_durable, open_in, provider_account,
-    provider_repository, repository, revert_through, review_draft, scratch, seed_chain, seeded_id,
-    seeded_oid, user_table_names, worktree, BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED,
-    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED, PULL_REQUEST_ID_SEED,
-    REVIEW_DRAFT_ID_SEED,
+    provider_repository, pull_request, repository, revert_through, review_draft, scratch,
+    seed_chain, seeded_id, seeded_oid, user_table_names, worktree, BASE_TIMESTAMP,
+    DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
 };
 
 const FIRST_HEAD_SEED: &str = "aa";
@@ -129,6 +129,46 @@ fn observation_item_rich(
         provider_updated_at: rich.provider_updated_at,
         ..observation_item(key, number, title, state, head)
     }
+}
+
+#[test]
+fn review_identity_insert_during_page_fetch_preserves_sync_revision() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    store::upsert_provider_account(&mut connection, &provider_account()).expect("account stored");
+    store::upsert_provider_repository(&mut connection, &provider_repository())
+        .expect("provider repository stored");
+    let scope = primary_sync_scope();
+    let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("refresh started");
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: started.revision,
+        items: vec![observation_item("pr-22", 22, "synced title", PullRequestState::Open, &head)],
+        next_cursor: None,
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    let review_identity = pull_request(&head);
+    let resolved_id =
+        store::insert_review_pull_request_if_missing(&mut connection, &review_identity)
+            .expect("review identity inserted during page fetch");
+    assert_eq!(resolved_id, review_identity.id);
+    let in_flight = store::find_pull_request_sync_state(&mut connection, &scope)
+        .expect("sync state lookup")
+        .expect("sync state");
+    assert_eq!(in_flight.revision, page.expected_revision);
+
+    let outcome = store::ingest_pull_request_page(&mut connection, &page)
+        .expect("fetched page ingested after review identity insert");
+    assert_eq!(outcome.state.status, PullRequestSyncStatus::Complete);
+    assert_eq!(outcome.state.revision, page.expected_revision + 1);
+    let stored = store::find_pull_request(&mut connection, &resolved_id)
+        .expect("pull request lookup")
+        .expect("pull request retained");
+    assert_eq!(stored.id, resolved_id);
+    assert_eq!(stored.title, "synced title");
 }
 
 #[test]

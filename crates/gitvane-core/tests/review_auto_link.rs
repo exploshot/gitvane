@@ -594,6 +594,135 @@ async fn linked_clone_without_live_grant_keeps_link_until_grant_returns() {
 }
 
 #[tokio::test]
+async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let old_id = known_clone(&store, &root, "old", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "old").await;
+    let original_link = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
+    let old_git_dir =
+        git_engine::repository_identity(root.path().join("old").to_str().expect("old clone path"))
+            .expect("old clone identity");
+    let pull_request_id = RecordId::generate().expect("pull request id");
+    let head_oid = CommitOid::parse(HEAD_OID).expect("head oid");
+    store
+        .upsert_pull_request(PullRequestRecord {
+            id: pull_request_id.clone(),
+            provider_repository_id: provider_id.clone(),
+            remote_pull_request_id: "pr-14".to_string(),
+            number: 14,
+            title: "ungranted clone draft".to_string(),
+            state: PullRequestState::Open,
+            head_oid: head_oid.clone(),
+            fetched_at: 1,
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+        })
+        .await
+        .expect("pull request stored");
+    let draft_id = RecordId::generate().expect("draft id");
+    store
+        .save_review_draft(
+            ReviewDraftRecord {
+                id: draft_id.clone(),
+                pull_request_id,
+                local_repository_id: old_id,
+                worktree_id: None,
+                base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
+                head_oid,
+                state: ReviewDraftState::Drafting,
+                verdict: ReviewDraftVerdict::Pending,
+                body: "saved comment".to_string(),
+                updated_at: 1,
+            },
+            Vec::new(),
+        )
+        .await
+        .expect("draft stored");
+
+    let (resolved, _, _) =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |git_dir| {
+            if git_dir == old_git_dir.as_path() {
+                Ok(None)
+            } else {
+                granted_worktree(git_dir)
+            }
+        })
+        .await
+        .expect("live replacement linked");
+
+    assert_eq!(resolved, replacement_id);
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("replacement link lookup")
+        .expect("replacement link");
+    assert_eq!(link.id, original_link.id);
+    assert_eq!(link.local_repository_id, replacement_id);
+    let draft = store.find_review_draft(draft_id).await.expect("draft lookup").expect("draft");
+    assert_eq!(draft.local_repository_id, replacement_id);
+    assert_eq!(draft.body, "saved comment");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ungranted_auto_relink_preserves_concurrent_manual_selection() {
+    let (root, store, identity, provider_id) = fixture().await;
+    known_clone(&store, &root, "old", FULL_PATH, true).await;
+    known_clone(&store, &root, "automatic", FULL_PATH, true).await;
+    let selected_id = known_clone(&store, &root, "selected", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "old").await;
+    let old_git_dir =
+        git_engine::repository_identity(root.path().join("old").to_str().expect("old clone path"))
+            .expect("old clone identity");
+    let selected = root.path().join("selected");
+    let selected_git_dir =
+        git_engine::repository_identity(selected.to_str().expect("selected path"))
+            .expect("selected identity");
+    let selected_discovery =
+        repository_link_discovery(&selected, &selected_git_dir).expect("selected remotes");
+    let automatic_git_dir = git_engine::repository_identity(
+        root.path().join("automatic").to_str().expect("automatic path"),
+    )
+    .expect("automatic identity");
+
+    let error =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |git_dir| {
+            if git_dir == old_git_dir.as_path() || git_dir == selected_git_dir.as_path() {
+                return Ok(None);
+            }
+            if git_dir == automatic_git_dir.as_path() {
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(link_review_tab_repository_impl(
+                        &store,
+                        &identity,
+                        "connection",
+                        REMOTE_ID,
+                        selected_discovery.clone(),
+                    ))
+                })?;
+            }
+            granted_worktree(git_dir)
+        })
+        .await
+        .expect_err("concurrent manual selection retained");
+
+    assert!(error.to_string().contains("repository provider link changed during automatic relink"));
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .expect("manual link retained");
+    assert_eq!(link.local_repository_id, selected_id);
+}
+
+#[tokio::test]
 async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
     let (root, store, identity, provider_id) = fixture().await;
     let old_id = known_clone(&store, &root, "old", FULL_PATH, true).await;

@@ -60,6 +60,8 @@ const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_reposi
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
 const REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_remove_repository_provider_link";
 const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
+const EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED: &str =
+    "repository provider link changed during automatic relink";
 const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
 const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
@@ -554,7 +556,14 @@ pub fn persist_repository_provider_link(
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
-    write_repository_provider_link(connection, repository, provider_repository, updated_at, false)
+    write_repository_provider_link(
+        connection,
+        repository,
+        provider_repository,
+        updated_at,
+        false,
+        None,
+    )
 }
 
 pub fn relink_repository_provider_link(
@@ -563,7 +572,31 @@ pub fn relink_repository_provider_link(
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
-    write_repository_provider_link(connection, repository, provider_repository, updated_at, true)
+    write_repository_provider_link(
+        connection,
+        repository,
+        provider_repository,
+        updated_at,
+        true,
+        None,
+    )
+}
+
+pub fn relink_repository_provider_link_if_current(
+    connection: &mut SqliteConnection,
+    repository: &RepositoryRecord,
+    provider_repository: &ProviderRepositoryRecord,
+    updated_at: i64,
+    expected_link: &RepositoryProviderLinkRecord,
+) -> Result<RepositoryProviderLinkOutcome> {
+    write_repository_provider_link(
+        connection,
+        repository,
+        provider_repository,
+        updated_at,
+        true,
+        Some(expected_link),
+    )
 }
 
 fn write_repository_provider_link(
@@ -572,6 +605,7 @@ fn write_repository_provider_link(
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
     replace_existing: bool,
+    expected_link: Option<&RepositoryProviderLinkRecord>,
 ) -> Result<RepositoryProviderLinkOutcome> {
     let operation = if replace_existing {
         RELINK_REPOSITORY_PROVIDER_LINK_OPERATION
@@ -583,6 +617,23 @@ fn write_repository_provider_link(
         REPOSITORY_PROVIDER_LINK_TABLE,
         connection.transaction::<RepositoryProviderLinkOutcome, SqlTransactionError, _>(
             |connection| {
+                if let Some(expected) = expected_link {
+                    let current = RepositoryProviderLinkRepository::find_by_provider_repository(
+                        connection,
+                        &provider_repository.id,
+                    )?;
+                    if !current.is_some_and(|link| {
+                        link.id == expected.id
+                            && link.local_repository_id == expected.local_repository_id
+                    }) {
+                        return Err(Error::Store {
+                            operation,
+                            table: REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
+                            detail: EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED.to_string(),
+                        }
+                        .into());
+                    }
+                }
                 // see NGG-344: ownership is decided before any row is written,
                 // so a refused link leaves no repository behind.
                 let existing_link = RepositoryProviderLinkRepository::find_by_local_repository(
@@ -729,10 +780,6 @@ pub fn insert_review_pull_request_if_missing(
                     &id,
                     &record.head_oid,
                     record.fetched_at,
-                )?;
-                pull_request_sync::advance_cache_revision(
-                    connection,
-                    &record.provider_repository_id,
                 )?;
             }
             Ok(id)

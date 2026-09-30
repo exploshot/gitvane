@@ -377,6 +377,40 @@ describe('review analysis store', () => {
     expect(store.active.analysis).not.toBeNull()
   })
 
+  it('dismisses a closed review toast and guards its retained Retry action', async () => {
+    mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    const toast = useToastStore().items[0]
+    expect(toast).toBeDefined()
+    expect(toast?.action).toBeDefined()
+    expect(useToastStore().items).toHaveLength(1)
+
+    store.closeReview(review)
+    expect(useToastStore().items).toHaveLength(0)
+    expect(store.activeReview).toBeNull()
+    await toast?.action?.run()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+  })
+
+  it('dismisses the previous review toast and guards its retained Retry action on a PR switch', async () => {
+    mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    const toast = useToastStore().items[0]
+    expect(toast).toBeDefined()
+    expect(toast?.action).toBeDefined()
+    expect(useToastStore().items).toHaveLength(1)
+
+    const nextReview = { ...review, number: review.number + 1 }
+    await store.load(nextReview, headOid)
+    expect(useToastStore().items).toHaveLength(0)
+    await toast?.action?.run()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.activeReview).toEqual(nextReview)
+  })
+
   it('offers a sync recovery when a saved plan belongs to an earlier head', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('9'.repeat(40))))
     const store = useReviewAnalysisStore()
@@ -682,7 +716,8 @@ it('requires re-analysis when a stored stack page fails validation', async () =>
   const store = useReviewAnalysisStore()
   await store.load(review, headOid)
   expect(store.active.pageRecoveries[0]).toBe('reanalyze')
-  expect(store.active.pageErrors[0]).toBe('review analysis stack page is missing')
+  expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
+  expect(useToastStore().items[0]?.details).toBe('review analysis stack page is missing')
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
   await store.requestPage(0, true)
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
@@ -698,9 +733,39 @@ it('requires re-analysis when the manifest disappears during a page read', async
   const store = useReviewAnalysisStore()
   await store.load(review, headOid)
   expect(store.active.pageRecoveries[0]).toBe('reanalyze')
-  expect(store.active.pageErrors[0]).toBe('review analysis manifest is missing')
+  expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
+  expect(useToastStore().items[0]?.details).toBe('review analysis manifest is missing')
   await store.requestPage(0, true)
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
+})
+
+it('keeps Retry from starting a second analysis while another page is pending', async () => {
+  const plan = analysis()
+  plan.stacks = [
+    reviewStack({ id: 'first', title: 'First', explanation: '', fileIds: [] }),
+    reviewStack({ id: 'second', title: 'Second', explanation: '', fileIds: [] }),
+  ]
+  mockCommands.analyzePullRequest.mockResolvedValue(ok(paged(plan)))
+  let finishPage!: (value: unknown) => void
+  mockCommands.getReviewAnalysisPage.mockImplementation((_review, ordinal: number) => ordinal === 0
+    ? Promise.resolve({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
+    : new Promise(resolve => { finishPage = resolve }))
+
+  const store = useReviewAnalysisStore()
+  const running = store.analyze(review, headOid)
+  await vi.waitFor(() => expect(useToastStore().items).toHaveLength(1))
+  expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(2)
+  expect(store.active.analyzing).toBe(true)
+  expect(useToastStore().items[0]?.action).toBeDefined()
+  await useToastStore().items[0]?.action?.run()
+  expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+
+  const secondPage = pages[1]
+  if (secondPage === undefined) throw new Error('Second page fixture is missing')
+  finishPage(ok(secondPage))
+  await running
+  expect(store.active.analyzing).toBe(false)
+  expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
 })
 
 it('serializes visible diffs, drops superseded pending files and shares selection requests', async () => {

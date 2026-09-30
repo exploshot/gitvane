@@ -25,6 +25,7 @@ import {
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
   REVIEW_CAPTURE_SYNC_REFUSALS,
+  REVIEW_FAILURE_TOAST_PREFIX,
   REVIEW_PAGE_WINDOW_RADIUS,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
@@ -47,7 +48,6 @@ import type {
 
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
-const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
 
@@ -180,7 +180,14 @@ function notifyFailure(review: WorkspaceReview, reason: unknown, retry: () => Pr
     kind: 'error',
     message,
     details: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed),
-    action: { label: REVIEW_ANALYSIS_COPY.retry, run: retry },
+    action: {
+      label: REVIEW_ANALYSIS_COPY.retry,
+      run: async () => {
+        const activeReview = useReviewAnalysisStore().activeReview
+        if (activeReview === null || !sameReview(activeReview, review)) return
+        await retry()
+      },
+    },
   })
 }
 
@@ -492,6 +499,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       delete this.records[key]
     },
     closeReview(review: WorkspaceReview): void {
+      useToastStore().remove(failureToastKey(review))
       for (const [key, record] of Object.entries(this.records)) {
         if (record.review !== null && sameReview(record.review, review)) this.evictRecord(key)
       }
@@ -623,8 +631,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async load(review: WorkspaceReview, headOid: string | null, reload = false): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading && !reload)) return
+      if (this.activeKey === key && (this.active.loading || this.active.analyzing && !reload || this.active.preferencesLoading && !reload)) return
       const generation = ++this.requestGeneration
+      if (this.activeReview !== null && !sameReview(this.activeReview, review)) {
+        useToastStore().remove(failureToastKey(this.activeReview))
+      }
       this.activeKey = key
       this.activeReview = review
       this.clearSelectedDiff()
@@ -681,6 +692,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const key = reviewKey(review, headOid)
       if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
+      if (this.activeReview !== null && !sameReview(this.activeReview, review)) {
+        useToastStore().remove(failureToastKey(this.activeReview))
+      }
       this.activeKey = key
       this.activeReview = review
       this.clearSelectedDiff()
@@ -715,8 +729,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.analysis = assembledAnalysis(record)
         record.error = null
         record.recovery = null
-        record.analyzing = false
-        await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, generation)])
+        try {
+          await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, generation)])
+        } finally {
+          record.analyzing = false
+        }
         if (this.isCurrent(key, generation) && record.error === null && Object.keys(record.pageErrors).length === 0) {
           useToastStore().remove(failureToastKey(review))
         }

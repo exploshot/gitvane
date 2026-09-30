@@ -13,6 +13,7 @@ import type {
 export type ReviewKindGroup = 'code' | 'support' | 'noise'
 
 export const REVIEW_UNKNOWN_COUNT = '—'
+export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
 
 export function reviewCountLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`

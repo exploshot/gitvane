@@ -19,6 +19,7 @@ interface SettingsStoreState {
   identityError: string | null
   sessionReadError: string | null
   sessionError: string | null
+  savedWorkspaceTabCount: number | null
 }
 
 let persistChain: Promise<unknown> = Promise.resolve()
@@ -51,6 +52,7 @@ export const useSettingsStore = defineStore('settings', {
     identityError: null,
     sessionReadError: null,
     sessionError: null,
+    savedWorkspaceTabCount: null,
   }),
   getters: {
     density(state): SurfaceDensity {
@@ -115,6 +117,7 @@ export const useSettingsStore = defineStore('settings', {
           this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
           toasts.show({ key: SETTINGS_TOAST_KEYS.sessionRead, kind: 'error', message: SETTINGS_COPY.sessionLoadFailed })
         } else {
+          this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
           this.sessionReadError = null
           toasts.remove(SETTINGS_TOAST_KEYS.sessionRead)
         }
@@ -173,6 +176,9 @@ export const useSettingsStore = defineStore('settings', {
     },
     setRestoreSessionOnLaunch(restoreSessionOnLaunch: boolean): Promise<boolean> {
       return this.persist((current) => ({ ...current, general: { ...current.general, restoreSessionOnLaunch } }))
+    },
+    setSavedWorkspaceTabCount(count: number): void {
+      this.savedWorkspaceTabCount = count
     },
     setBranchIntegrationDefault(defaultOperation: BranchIntegrationDefault): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, defaultOperation } }))

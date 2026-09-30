@@ -51,8 +51,9 @@ export function sessionSnapshot(): WorkspaceSession {
 
 async function writeSession(): Promise<boolean> {
   const settings = useSettingsStore()
+  const snapshot = sessionSnapshot()
   try {
-    const result = await commands.saveWorkspaceSession(sessionSnapshot())
+    const result = await commands.saveWorkspaceSession(snapshot)
     if (result.status === 'error') {
       settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
       return false
@@ -61,6 +62,7 @@ async function writeSession(): Promise<boolean> {
     settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
     return false
   }
+  settings.setSavedWorkspaceTabCount(snapshot.tabs.length)
   settings.clearSessionError()
   return true
 }

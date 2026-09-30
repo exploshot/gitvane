@@ -8,18 +8,17 @@ import type { SettingsSection } from '@/constants/settings'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
-import { useWorkspaceStore } from '@/stores/workspace'
 
 defineProps<{ section: SettingsSection }>()
-const { density, restoreSessionOnLaunch, store, application, loaded } = storeToRefs(useSettingsStore())
+const { density, restoreSessionOnLaunch, savedWorkspaceTabCount, store, application, loaded } = storeToRefs(useSettingsStore())
 const repository = useRepositoryStore()
-const workspace = useWorkspaceStore()
 const providers = useProvidersStore()
 const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
 const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_ENGINE_COPY.detached)
 const sessionEffect = computed(() => {
   if (!restoreSessionOnLaunch.value) return SETTINGS_DETAIL_COPY.sessionOffEffect
-  return SETTINGS_DETAIL_COPY.sessionTabsEffect(workspace.tabs.length)
+  if (savedWorkspaceTabCount.value === null) return SETTINGS_DETAIL_COPY.sessionEffect
+  return SETTINGS_DETAIL_COPY.sessionTabsEffect(savedWorkspaceTabCount.value)
 })
 </script>
 

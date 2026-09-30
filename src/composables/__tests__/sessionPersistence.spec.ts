@@ -168,6 +168,7 @@ describe('session persistence', () => {
     expect(snapshot.tabs.map((tab) => tab.repositoryPath)).toEqual([PRESENT_REPO])
     expect(snapshot.activeTabId).toBe(first)
     expect(commands.saveWorkspaceSession).toHaveBeenCalledWith(snapshot)
+    expect(useSettingsStore().savedWorkspaceTabCount).toBe(1)
   })
 
   it('surfaces a failed write instead of reporting a saved session', async () => {

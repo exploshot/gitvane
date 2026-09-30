@@ -158,18 +158,28 @@ describe('GcSettingsView', () => {
     expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.storeSessionRows)
   })
 
-  it('updates the restore count when tabs change while Settings stays open', async () => {
+  it('counts the saved session when restore is enabled without opening a tab', async () => {
+    const { wrapper } = await panel()
+
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionOffEffect)
+    await wrapper.get('#restore-session').setValue(true)
+    await flushPromises()
+
+    expect(useWorkspaceStore().tabs).toHaveLength(0)
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
+  })
+
+  it('updates the restore count when the saved session changes while Settings stays open', async () => {
     commands.getAppSettings.mockResolvedValueOnce({
       status: 'ok',
       data: { ...structuredClone(defaults), general: { restoreSessionOnLaunch: true } },
     })
     commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'ok', data: { tabs: [], activeTabId: null } })
     const { wrapper } = await panel()
-    const workspace = useWorkspaceStore()
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(0))
-    const tab = workspace.openRepositoryTab('/repo')
+    useSettingsStore().setSavedWorkspaceTabCount(1)
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
-    workspace.closeTab(tab)
+    useSettingsStore().setSavedWorkspaceTabCount(0)
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(0))
   })
 

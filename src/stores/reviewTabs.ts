@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { commands } from '@/types/generated/bindings'
@@ -28,6 +29,9 @@ export interface ReviewTabState {
 }
 function repository(context: WorkspaceReview): ProviderRepository {
   return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }
+}
+function taskSubject(context: WorkspaceReview): string {
+  return `${context.fullPath}#${context.number}`
 }
 export const useReviewTabsStore = defineStore('reviewTabs', {
   state: () => ({ records: {} as Record<string, ReviewTabState>, sequence: 0 }),
@@ -92,16 +96,36 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       }
       record.busy = true
       record.error = null
+      const tasks = useBackgroundTasksStore()
+      const taskId = tasks.begin({ kind: 'pr-load', subject: taskSubject(record.context) })
       try {
         const result = await commands.getProviderReview(repository(record.context), record.context.number)
         if (!this.current(id, record, generation)) return
-        if (!this.available(record)) { record.error = REVIEW_TAB_COPY.unavailable; return }
-        if (result.status === 'error') { record.error = result.error.message; return }
+        if (!this.available(record)) {
+          const message = REVIEW_TAB_COPY.unavailable
+          record.error = message
+          tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
+          return
+        }
+        if (result.status === 'error') {
+          record.error = result.error.message
+          tasks.fail(taskId, result.error.message, retryAlways(() => { void this.load(id) }))
+          return
+        }
         if (record.detail?.request.headOid !== result.data.request.headOid) record.receipt = null
         record.detail = result.data
         record.pages = 1
-      } catch (error) { if (this.current(id, record, generation)) record.error = errorMessage(error, PROVIDER_COPY.operationFailed) }
-      finally { if (this.current(id, record, generation)) record.busy = false }
+      } catch (error) {
+        if (this.current(id, record, generation)) {
+          const message = errorMessage(error, PROVIDER_COPY.operationFailed)
+          record.error = message
+          tasks.fail(taskId, message, retryAlways(() => { void this.load(id) }))
+        }
+      }
+      finally {
+        if (this.current(id, record, generation)) record.busy = false
+        if (tasks.tasks.some(task => task.id === taskId)) tasks.settle(taskId)
+      }
     },
     setSectionError(record: ReviewTabState, section: ProviderReviewSection, value: string): void {
       if (section === 'files') record.filesPageError = value
@@ -142,13 +166,30 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const generation = record.generation
       record.filesAutoPaging = true
       record.filesPageError = null
+      const tasks = useBackgroundTasksStore()
+      const total = record.detail?.request.changedFiles ?? null
+      const taskId = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context) })
+      tasks.report(taskId, record.detail?.files.items.length ?? 0, total)
       try {
         while (this.current(id, record, generation)) {
-          const cursor = record.detail?.files.nextCursor ?? null
-          if (cursor === null) return
-          if (!await this.more(id, 'files')) return
+          const detail = record.detail
+          const cursor = detail?.files.nextCursor ?? null
+          if (cursor === null) {
+            tasks.settle(taskId)
+            return
+          }
+          if (!await this.more(id, 'files')) {
+            if (record.filesPageError !== null) {
+              tasks.fail(taskId, record.filesPageError, retryAlways(() => { void this.retryFilesAutoPage(id) }))
+            } else tasks.abandon(taskId)
+            return
+          }
+          tasks.report(taskId, detail?.files.items.length ?? 0, total)
         }
-      } finally { if (this.records[id] === record) record.filesAutoPaging = false }
+      } finally {
+        if (this.records[id] === record) record.filesAutoPaging = false
+        if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
+      }
     },
     retryFilesAutoPage(id: string): void {
       const record = this.records[id]

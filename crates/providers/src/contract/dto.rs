@@ -35,6 +35,7 @@ pub struct ChangeRequest {
     pub from_fork: bool,
     pub head_oid: String,
     pub base_oid: Option<String>,
+    pub changed_files: Option<u64>,
     pub web_url: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

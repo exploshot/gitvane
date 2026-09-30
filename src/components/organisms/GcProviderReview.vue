@@ -21,7 +21,8 @@ const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: str
   filesPageError?: string | null; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>;
   stackScope?: ReviewStackScope | null }>()
 const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; section: [value: ReviewTabSection]; selectedPath: [value: string | null]; retryFilesPage: []; clearStackScope: [] }>()
-const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.files.items.length, props.detail.files.nextCursor !== null || props.filesAutoPaging === true))
+const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.request.changedFiles,
+  props.detail.files.items.length, props.detail.files.nextCursor !== null || props.filesAutoPaging === true))
 
 const drafts = useReviewDraftsStore()
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))

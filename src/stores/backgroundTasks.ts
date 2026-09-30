@@ -10,7 +10,7 @@ export type BackgroundFailureId = number
 
 export interface BackgroundTaskStart {
   kind: BackgroundTaskKind
-  repoPath: string
+  repoPath?: string | null
   subject?: string | null
   detail?: string | null
   cancel?: (() => void) | null
@@ -24,7 +24,7 @@ export interface BackgroundTaskProgress {
 export interface BackgroundTask {
   id: BackgroundTaskId
   kind: BackgroundTaskKind
-  repoPath: string
+  repoPath: string | null
   subject: string | null
   detail: string | null
   startedAt: number
@@ -37,7 +37,7 @@ export interface BackgroundTask {
 export interface BackgroundTaskFailure {
   id: BackgroundFailureId
   kind: BackgroundTaskKind
-  repoPath: string
+  repoPath: string | null
   subject: string | null
   detail: string | null
   message: string
@@ -68,7 +68,7 @@ export function taskFailed(message: string): BackgroundTaskOutcome {
   return { kind: 'failed', message }
 }
 
-function sameSource(left: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }, right: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }): boolean {
+function sameSource(left: { kind: BackgroundTaskKind; repoPath: string | null; subject: string | null }, right: { kind: BackgroundTaskKind; repoPath: string | null; subject: string | null }): boolean {
   return left.kind === right.kind && left.repoPath === right.repoPath && left.subject === right.subject
 }
 
@@ -96,7 +96,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
     const id = ++nextId
     tasks.value = [...tasks.value, {
-      id, kind: start.kind, repoPath: start.repoPath, subject: start.subject ?? null, detail: start.detail ?? null,
+      id, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null, detail: start.detail ?? null,
       startedAt: Date.now(), revealed: false, progress: null, cancel: start.cancel ?? null, cancelling: false,
     }]
     revealTimers.set(id, setTimeout(() => {
@@ -112,7 +112,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined) task.progress = { completed, total }
   }
 
-  function clearFailures(source: { kind: BackgroundTaskKind; repoPath: string; subject: string | null }): void {
+  function clearFailures(source: { kind: BackgroundTaskKind; repoPath: string | null; subject: string | null }): void {
     if (failures.value.some(failure => sameSource(failure, source))) {
       failures.value = failures.value.filter(failure => !sameSource(failure, source))
     }
@@ -129,7 +129,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function recordFailure(start: BackgroundTaskStart, message: string, retry: BackgroundTaskRetry | null): BackgroundFailureId {
     const failure: BackgroundTaskFailure = {
-      id: ++nextId, kind: start.kind, repoPath: start.repoPath, subject: start.subject ?? null, detail: start.detail ?? null,
+      id: ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null, detail: start.detail ?? null,
       message, failedAt: Date.now(), retry,
     }
     failures.value = [failure, ...failures.value.filter(existing => !sameSource(existing, failure))]

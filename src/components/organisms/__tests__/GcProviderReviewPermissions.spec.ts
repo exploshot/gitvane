@@ -9,7 +9,7 @@ import type { ProviderReviewDetail } from '@/types/generated/bindings'
 const detail: ProviderReviewDetail = {
   request: { id: '1', number: 1, title: 'Fixture review', body: '', state: 'open', draft: false,
     author: 'reviewer', sourceBranch: 'topic', targetBranch: 'main', headOid: 'a'.repeat(40), baseOid: null,
-    fromFork: false, webUrl: 'https://gitlab.com/group/project/-/merge_requests/1', updatedAt: '' },
+    fromFork: false, webUrl: 'https://gitlab.com/group/project/-/merge_requests/1', updatedAt: '', changedFiles: null },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
   checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
 }

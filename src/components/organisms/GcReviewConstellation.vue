@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
 import GcReviewCanvasMinimap from '@/components/molecules/GcReviewCanvasMinimap.vue'
@@ -29,7 +28,6 @@ import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_ICONS,
   REVIEW_CANVAS_NODE_COPY as nodeCopy,
@@ -202,9 +200,6 @@ const stepTotal = computed(() => steps.value.length)
 const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepIndex.value + 1, stepTotal.value)))
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
 const busy = computed(() => props.loading || props.analyzing)
-const busyLabel = computed(() => props.phase === null
-  ? (props.analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading)
-  : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
 const currentStepId = computed(() => selectedId.value)
 const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])
 const stackNumber = computed(() => {
@@ -855,24 +850,14 @@ defineExpose({
           {{ actionLabel }}
         </GcButton>
       </div>
-      <div
-        v-if="busy"
-        class="review-constellation-busy"
-        role="status"
-      >
-        <p>
-          {{ busyLabel }}
-        </p>
-        <GcSkeleton :lines="4" />
-      </div>
-      <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
+      <div v-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty" role="status">
-        <p>{{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] ?? copy.pageLoading }}</p>
+        <p v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">{{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] }}</p>
         <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
         <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
       </div>
       <div
-        v-else-if="layout.nodes.length === 0"
+        v-else-if="layout.nodes.length === 0 && !busy"
         class="review-constellation-empty"
       >
         <GcEmptyState
@@ -1255,7 +1240,6 @@ defineExpose({
   line-height: var(--gc-line-body);
 }
 .review-constellation-error-message { flex: 1; min-width: 0; }
-.review-constellation-busy { padding: var(--gc-size-24); }
 .review-constellation-empty {
   display: flex;
   height: 100%;

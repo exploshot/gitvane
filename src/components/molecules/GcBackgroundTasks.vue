@@ -195,7 +195,8 @@ onBeforeUnmount(() => {
               >{{ task.cancelling ? copy.cancelling : copy.cancel }}</button>
             </div>
             <span v-if="task.detail !== null" class="truncate font-mono text-gc-11 text-tx2" :title="task.detail" data-ui="background-tasks.detail">{{ task.detail }}</span>
-            <span class="truncate text-gc-11 text-tx3" :title="repositoryDisplay(task.repoPath).displayPath" data-ui="background-tasks.repository">{{ repositoryTabLabel(task.repoPath) }}</span>
+            <span v-if="task.repoPath !== null" class="truncate text-gc-11 text-tx3" :title="repositoryDisplay(task.repoPath).displayPath" data-ui="background-tasks.repository">{{ repositoryTabLabel(task.repoPath) }}</span>
+            <span v-else-if="task.subject !== null" class="truncate text-gc-11 text-tx3" data-ui="background-tasks.repository">{{ task.subject }}</span>
             <span
               v-if="percent(task) !== null" role="progressbar" :aria-label="copy.progress(label(task))"
               :aria-valuemin="0" :aria-valuemax="BACKGROUND_TASK_PERCENT" :aria-valuenow="percent(task) ?? undefined"
@@ -228,7 +229,8 @@ onBeforeUnmount(() => {
                 ><GcIcon name="close" size="tiny" aria-hidden="true" /></button>
               </div>
               <span v-if="failure.detail !== null" class="truncate font-mono text-gc-11 text-tx2" :title="failure.detail">{{ failure.detail }}</span>
-              <span class="truncate text-gc-11 text-tx3" :title="repositoryDisplay(failure.repoPath).displayPath">{{ repositoryTabLabel(failure.repoPath) }}</span>
+              <span v-if="failure.repoPath !== null" class="truncate text-gc-11 text-tx3" :title="repositoryDisplay(failure.repoPath).displayPath">{{ repositoryTabLabel(failure.repoPath) }}</span>
+              <span v-else-if="failure.subject !== null" class="truncate text-gc-11 text-tx3">{{ failure.subject }}</span>
               <p class="whitespace-normal break-words text-red" data-ui="background-tasks.failure-message">{{ failure.message }}</p>
             </li>
           </ul>

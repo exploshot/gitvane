@@ -32,7 +32,6 @@ export const LOCAL_PULL_REQUEST_COPY = {
   noRepository: 'Open a repository to view local pull requests.',
   noBranches: 'Load at least two local branches before creating a local pull request.',
   sameBranch: 'Choose different base and head branches.',
-  loading: 'Loading local pull requests…',
   operationFailed: 'The local pull request operation failed.',
   missing: 'The local pull request no longer exists.',
   files: 'Files',

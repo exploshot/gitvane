@@ -482,13 +482,6 @@ function downloadPatch(): void {
           {{ stackScope && files.length > 0 ? REVIEW_FILE_TREE_COPY.emptyScope : REVIEW_DIFF_COPY.noFiles }}
         </p>
         <p
-          v-if="filesAutoPaging"
-          role="status"
-          class="diff-file-list-status"
-        >
-          {{ REVIEW_DIFF_COPY.loadingFiles }}
-        </p>
-        <p
           v-if="filesPageError"
           role="alert"
           class="diff-file-list-status diff-file-list-error"

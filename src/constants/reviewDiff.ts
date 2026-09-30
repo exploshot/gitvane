@@ -21,7 +21,8 @@ export function truncateMiddlePath(path: string, maxLength: number): string {
   return `${path.slice(0, headLength)}…${path.slice(path.length - tailLength)}`
 }
 
-export function reviewFilesCountLabel(loaded: number, hasMore: boolean): string {
+export function reviewFilesCountLabel(total: number | null, loaded: number, hasMore: boolean): string {
+  if (total !== null) return `${total}`
   return hasMore ? `${loaded}+` : `${loaded}`
 }
 
@@ -55,7 +56,6 @@ export const REVIEW_DIFF_COPY = {
   expandAllHunks: 'Expand all',
   collapseAllHunks: 'Collapse all',
   retryFiles: 'Retry loading files',
-  loadingFiles: 'Loading more files…',
 } as const
 
 export const REVIEW_SCOPED_DIFF_COPY = {

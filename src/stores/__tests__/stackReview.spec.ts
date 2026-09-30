@@ -25,7 +25,7 @@ function stack() {
 function detail(number: number): ProviderReviewDetail {
   return { request: { id: String(number), number, title: `Review ${number}`, body: '', state: 'open', draft: false,
     author: 'author', sourceBranch: branches[number - 1], targetBranch: 'main', headOid: String(number).repeat(40),
-    baseOid: null, fromFork: false, webUrl: `https://github.com/group/repo/pull/${number}`, updatedAt: '' },
+    baseOid: null, fromFork: false, webUrl: `https://github.com/group/repo/pull/${number}`, updatedAt: '', changedFiles: null },
   files: { items: [{ path: `${number}.ts`, previousPath: null, kind: 'modified', additions: 1, deletions: 0,
     binary: false, patch: `+layer${number}` }], nextCursor: null }, comments: { items: [], nextCursor: null },
   checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: ['comment'], diagnostics: [] }

@@ -8,6 +8,7 @@ import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
+import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { useProvidersStore } from '@/stores/providers'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
@@ -16,6 +17,7 @@ import { useStackReviewStore } from '@/stores/stackReview'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
@@ -53,7 +55,7 @@ const repository: ProviderRepository = { connectionId: account.connectionId, rem
 function request(): ProviderChangeRequest {
   return { id: '7', number: 7, title: 'Review 7', body: 'Description', state: 'open', draft: false, author: 'author',
     sourceBranch: 'topic', targetBranch: 'main', headOid: HEAD, baseOid: null, fromFork: false,
-    webUrl: 'https://github.com/group/project/pull/7', updatedAt: '2026-09-06T12:00:00Z' }
+    webUrl: 'https://github.com/group/project/pull/7', updatedAt: '2026-09-06T12:00:00Z', changedFiles: null }
 }
 function review(): ProviderReviewDetail {
   return { request: request(), files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
@@ -184,6 +186,43 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('renders an already-open PR from cached detail without an inline loading state', async () => {
+    const id = openReviewWorkspace()
+    const reviews = useReviewTabsStore()
+    const detail = reviewWithFiles(analysis())
+    const cached = { ...detail, request: { ...detail.request, changedFiles: 3145 } }
+    reviews.records[id]!.detail = cached
+    reviews.records[id]!.selectedPath = 'docs/request.md'
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Review 7')
+    expect(wrapper.text()).toContain('Files (3145)')
+    expect(wrapper.find('[data-file-index="1"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.text()).not.toContain('Loading...')
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('reports review analysis start and failure in the background task footer store', async () => {
+    const id = openReviewWorkspace()
+    useReviewTabsStore().records[id]!.detail = review()
+    let finish!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    const action = wrapper.findAll('button').find(button => button.text() === REVIEW_ANALYSIS_COPY.analyze)!
+    await action.trigger('click')
+    await flushPromises()
+    expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(true)
+
+    finish({ status: 'error', error: { code: 'transport', message: 'Analysis unavailable' } })
+    await flushPromises()
+    expect(useBackgroundTasksStore().failures.some(failure => failure.kind === 'review-analysis')).toBe(true)
+    wrapper.unmount()
+  })
+
   it('refetches a mismatched page while the first preference read is pending', async () => {
     fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
     let finishRead!: (value: { status: 'ok'; data: '1x' }) => void

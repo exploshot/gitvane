@@ -22,7 +22,7 @@ const repository: ProviderRepository = { connectionId: account.connectionId, rem
 function request(number = 7, head = HEAD): ProviderChangeRequest {
   return { id: String(number), number, title: `Review ${number}`, body: 'Description', state: 'open', draft: false, author: 'author',
     sourceBranch: 'topic', targetBranch: 'main', headOid: head, baseOid: null, fromFork: false,
-    webUrl: `https://github.com/group/project/pull/${number}`, updatedAt: '2026-09-06T12:00:00Z' }
+    webUrl: `https://github.com/group/project/pull/${number}`, updatedAt: '2026-09-06T12:00:00Z', changedFiles: null }
 }
 function review(number = 7, head = HEAD): ProviderReviewDetail {
   return { request: request(number, head), files: { items: [{ path: 'first.ts', previousPath: null, kind: 'modified', additions: 2, deletions: 1, binary: false, patch: '+code' }], nextCursor: 'files-next' }, comments: { items: [{ id: 'c1', author: 'reviewer', body: 'Please clarify', createdAt: 'today', path: 'first.ts', line: 1, headOid: head, threadId: 'thread', resolved: false }], nextCursor: 'comments-next' },

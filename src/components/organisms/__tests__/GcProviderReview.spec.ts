@@ -25,7 +25,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const baseDetail: ProviderReviewDetail = {
   request: { id: '1', number: 7, title: 'Fixture review', body: '', state: 'open', draft: false,
     author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40),
-    fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '' },
+    fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '', changedFiles: 0 },
   files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
   checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
 }

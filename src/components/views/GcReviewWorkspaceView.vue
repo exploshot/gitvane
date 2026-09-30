@@ -22,11 +22,12 @@ import { useShellStore } from '@/stores/shell'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
-import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { PROVIDER_COPY } from '@/constants/providers'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
 import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
@@ -38,11 +39,13 @@ const drafts = useReviewDraftsStore()
 const shell = useShellStore()
 const analysis = useReviewAnalysisStore()
 const localPullRequests = useLocalPullRequestsStore()
+const backgroundTasks = useBackgroundTasksStore()
 const marks = useReviewMarksStore()
 const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
 const scopedStackId = ref<string | null>(null)
 const recovering = ref(false)
+const analysisTaskId = ref<number | null>(null)
 const dependencyPaneOpen = ref(false)
 const dependencyReturnFocus = ref<HTMLElement | null>(null)
 const detailReturnFocus = ref<HTMLElement | null>(null)
@@ -97,14 +100,34 @@ function load(): void {
   if (providerTab.value) void reviews.load(providerTab.value.id)
   else if (localTab.value) void localPullRequests.loadReview(localTab.value.id)
 }
+async function trackAnalysis(run: () => Promise<void>, retry: () => void): Promise<void> {
+  const current = providerTab.value
+  if (current === null || analysisTaskId.value !== null) return
+  const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${current.review.fullPath}#${current.review.number}` })
+  analysisTaskId.value = taskId
+  try {
+    await run()
+    const message = analysis.active.error
+    if (message !== null) backgroundTasks.fail(taskId, message, retryAlways(retry))
+    else backgroundTasks.settle(taskId)
+  } finally {
+    if (analysisTaskId.value === taskId) analysisTaskId.value = null
+    if (backgroundTasks.tasks.some(task => task.id === taskId)) backgroundTasks.settle(taskId)
+  }
+}
 function loadAnalysis(): void {
-  if (!providerTab.value) return
-  void analysis.load(providerTab.value.review, record.value?.detail?.request.headOid ?? null)
+  const current = providerTab.value
+  if (current === null) return
+  void trackAnalysis(
+    () => analysis.load(current.review, record.value?.detail?.request.headOid ?? null),
+    loadAnalysis,
+  )
 }
 function analyze(): void {
-  const review = providerTab.value?.review
+  const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid
-  if (review && headOid) void analysis.analyze(review, headOid)
+  if (current === null || headOid === undefined) return
+  void trackAnalysis(() => analysis.analyze(current.review, headOid), analyze)
 }
 async function recover(): Promise<void> {
   const current = providerTab.value
@@ -114,7 +137,10 @@ async function recover(): Promise<void> {
     if (!await reviews.sync(current.id)) return
     await reviews.load(current.id)
     const headOid = reviews.records[current.id]?.detail?.request.headOid
-    if (headOid !== undefined) await analysis.analyze(current.review, headOid)
+    if (headOid !== undefined) await trackAnalysis(
+      () => analysis.analyze(current.review, headOid),
+      analyze,
+    )
   } finally { recovering.value = false }
 }
 function setMode(next: ReviewMode): void {
@@ -320,7 +346,6 @@ watch(mode, (next) => {
           <GcButton @click="back">{{ LOCAL_PULL_REQUEST_COPY.back }}</GcButton>
           <GcButton :disabled="localReview.loading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton>
         </GcCard>
-        <p v-if="localReview.loading" role="status">{{ LOCAL_PULL_REQUEST_COPY.loading }}</p>
         <template v-if="localReview.record">
           <GcReviewHeader
             :local-record="localReview.record"
@@ -353,12 +378,6 @@ watch(mode, (next) => {
           {{ REVIEW_TAB_COPY.retry }}
         </GcButton>
       </GcCard>
-      <p
-        v-if="record.busy || providers.accountsLoading"
-        role="status"
-      >
-        {{ PROVIDER_COPY.loading }}
-      </p>
       <template v-if="record.detail && account">
         <GcReviewHeader
           :detail="record.detail"

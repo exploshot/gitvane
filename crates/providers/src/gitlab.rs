@@ -579,6 +579,7 @@ pub fn parse_change_request(
         },
         head_oid,
         base_oid,
+        changed_files: None,
         web_url: web_url_within(&wire::text(value, "web_url")?, instance.web_origin(), "web_url")?,
         created_at: Timestamp::from_field(value, "created_at")?,
         updated_at: Timestamp::from_field(value, "updated_at")?,

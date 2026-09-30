@@ -362,10 +362,10 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
-  it('shows a subtle loading indicator while auto-paging without a load-more control', () => {
+  it('keeps file auto-paging out of the inline PR view', () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesAutoPaging: true } })
 
-    expect(wrapper.get('[role="status"]').text()).toBe(REVIEW_DIFF_COPY.loadingFiles)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('button').some(button => button.text() === 'Load more')).toBe(false)
     wrapper.unmount()
   })

@@ -840,7 +840,11 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             stack.file_ids.iter().map(move |file_id| (file_id.as_str(), stack.id.as_str()))
         })
         .collect::<BTreeMap<_, _>>();
-    let mut relations_by_stack = BTreeMap::<String, Vec<_>>::new();
+    let mut relations_by_stack = analysis
+        .stacks
+        .iter()
+        .map(|stack| (stack.id.clone(), Vec::new()))
+        .collect::<BTreeMap<_, Vec<_>>>();
     for relation in &graph.relations {
         let file_id = match &relation.from_node_id {
             ReviewNodeId::File { file_id } | ReviewNodeId::Section { file_id, .. } => file_id,
@@ -848,7 +852,10 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         let stack_id = file_stacks
             .get(file_id.as_str())
             .ok_or_else(|| invalid("review relation file is outside the stack partition"))?;
-        relations_by_stack.entry((*stack_id).to_owned()).or_default().push(relation.clone());
+        relations_by_stack
+            .get_mut(*stack_id)
+            .ok_or_else(|| invalid("review relation stack is unavailable"))?
+            .push(relation.clone());
     }
     for (position, group) in groups.iter().enumerate() {
         let stack = analysis
@@ -898,10 +905,9 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
                 ),
             });
         }
-        let relations = match relations_by_stack.remove(&stack.id) {
-            Some(relations) => relations,
-            None => Vec::new(),
-        };
+        let relations = relations_by_stack
+            .remove(&stack.id)
+            .ok_or_else(|| invalid("review stack relations are unavailable"))?;
         let ordinal = u32::try_from(position)
             .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
         let next_ordinal =

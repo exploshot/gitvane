@@ -285,7 +285,7 @@ impl ReviewPrecomputeQueue {
         while let Some(index) =
             state.pending.iter().position(|job| !state.running_accounts.contains(&job.account_id))
         {
-            let job = state.pending.remove(index).ok_or_else(|| queue_lock_error())?;
+            let job = state.pending.remove(index).ok_or_else(queue_lock_error)?;
             state.running_accounts.insert(job.account_id.clone());
             let queue = self.clone();
             tokio::spawn(async move {

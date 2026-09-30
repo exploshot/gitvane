@@ -28,14 +28,15 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
                 Some(count) => count.to_string(),
                 None => "—".to_owned(),
             };
-            let worktree = match entry.worktree_paths.is_empty() {
-                true => "-".to_owned(),
-                false => entry
+            let worktree = if entry.worktree_paths.is_empty() {
+                "-".to_owned()
+            } else {
+                entry
                     .worktree_paths
                     .iter()
                     .map(|path| sanitize(path))
                     .collect::<Vec<_>>()
-                    .join(", "),
+                    .join(", ")
             };
             let dirty = match entry.worktree_dirty {
                 Some(true) => "yes",

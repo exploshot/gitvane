@@ -281,7 +281,7 @@ fn squashed_branch_is_landed_by_tree_equivalence() {
     assert_eq!(evidence.matched.len(), 1);
     assert_eq!(evidence.matched[0].branch_commit_oid, branch_tip.to_string());
     assert_eq!(evidence.matched[0].upstream_commit_oid, base_tip.to_string());
-    assert_eq!(entry(&report, WIP_BRANCH).commits_since_fork, Some(2));
+    assert_eq!(entry.commits_since_fork, Some(2));
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn branch_whose_work_is_undone_contributes_nothing_and_is_landed() {
     assert_eq!(evidence.equivalence, BranchContentEquivalence::TreeEquivalence);
     assert_eq!(evidence.base_tip_oid, base_tip.to_string());
     assert!(evidence.matched.is_empty());
-    assert_eq!(entry(&report, WIP_BRANCH).commits_since_fork, Some(2));
+    assert_eq!(entry.commits_since_fork, Some(2));
 }
 
 #[test]

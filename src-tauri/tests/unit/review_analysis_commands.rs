@@ -753,6 +753,8 @@ async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_ro
             provider: &provider,
             prefer_local: false,
         },
+        &Channel::new(|_| Ok(())),
+        None,
     )
     .await;
     match result {

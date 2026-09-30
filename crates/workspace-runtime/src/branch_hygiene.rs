@@ -49,7 +49,7 @@ pub enum BranchCleanupDecision {
     Remove {
         branch_name: String,
         tip_oid: String,
-        verdict: BranchHygieneVerdict,
+        verdict: Box<BranchHygieneVerdict>,
         worktree_path: Option<String>,
     },
     Skip {
@@ -129,7 +129,7 @@ where
                     condition: BranchCleanupCondition::Hygiene {
                         base_ref: report.base_ref.clone(),
                         base_tip_oid: report.base_tip_oid.clone(),
-                        verdict: Box::new(verdict),
+                        verdict,
                     },
                 };
                 match mutate(operation).await {
@@ -197,7 +197,7 @@ fn cleanup_decision(entry: &BranchHygieneEntry, base_ref_name: &str) -> BranchCl
         Some(tip_oid) => BranchCleanupDecision::Remove {
             branch_name: entry.branch_name.clone(),
             tip_oid: tip_oid.clone(),
-            verdict: entry.verdict.clone(),
+            verdict: Box::new(entry.verdict.clone()),
             worktree_path: entry.worktrees.first().map(|worktree| worktree.path.clone()),
         },
         None => BranchCleanupDecision::Skip {

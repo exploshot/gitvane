@@ -1939,9 +1939,12 @@ async fn gitlab_collapsed_diff_without_patch_fetches_raw_changes() {
         ),
         gitlab_ok_response(
             json!({
-                "changes_count": "1",
+                "changes_count": "2",
                 "overflow": false,
-                "changes": [{ "diff": "@@ -1 +1 @@\n-old\n+new\n" }]
+                "changes": [
+                    { "diff": "@@ -1 +1 @@\n-old\n+new\n" },
+                    { "diff": "" }
+                ]
             }),
             None,
             &[],
@@ -1961,32 +1964,31 @@ async fn gitlab_collapsed_diff_without_patch_fetches_raw_changes() {
 }
 
 #[tokio::test]
-async fn gitlab_empty_file_patch_without_overflow_stays_pending() {
+async fn gitlab_empty_file_patch_with_complete_coverage_counts_zero_lines() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let files = json!([{ "diff": "", "collapsed": false, "too_large": false }]);
-    let replies = (0..=MAX_GITLAB_DIFF_READINESS_RETRIES)
-        .flat_map(|_| {
-            [
-                gitlab_ok_response(files.clone(), None, &[]),
-                gitlab_ok_response(
-                    json!({ "changes_count": "1", "changes": [], "overflow": false }),
-                    None,
-                    &[],
-                ),
-            ]
-        })
-        .collect();
-    let transport = ScriptedTransport::new(replies);
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(files, None, &[]),
+        gitlab_ok_response(
+            json!({
+                "changes_count": "1",
+                "changes": [{ "diff": "" }],
+                "overflow": false
+            }),
+            None,
+            &[],
+        ),
+    ]);
     let sleeper = TestSleeper::new();
     let adapter = test_gitlab_adapter(scope, transport.clone(), TestClock::new(), sleeper.clone());
     let size = adapter
         .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
         .await
         .unwrap();
-    assert_eq!(size, GitlabChangeSize::Pending);
-    transport.assert_exhausted((MAX_GITLAB_DIFF_READINESS_RETRIES as usize + 1) * 2);
-    assert_eq!(sleeper.sleeps().len(), MAX_GITLAB_DIFF_READINESS_RETRIES as usize);
+    assert_eq!(size, GitlabChangeSize::Counted { additions: 0, deletions: 0 });
+    transport.assert_exhausted(2);
+    assert!(sleeper.sleeps().is_empty());
 }
 
 #[tokio::test]

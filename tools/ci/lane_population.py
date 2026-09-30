@@ -50,7 +50,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core': 'b6f139b04f9f44e09b10ba01423bbe810c9934217b8be047e7ac47de9e0cfb80',
     'store': 'ecaa4b393e047205dea7cb8aa4f6027505dceadf978ca6d3900febd3929029d9',
     'ngg': 'af4582ebf29c8617dbbea553f82cc6ca7e0cafdb8f889cdb7541a1bf6bf6e139',
-    'providers': 'f69d59070de3feae7e0f7d03d95327cbaa8d4615a37c99473e09ee92222aa950',
+    'providers': '0eb44b55f71ca3db606104b593fe9f609e73512e6a32e00b0c96744471f498c9',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',
     'workspace-runtime': '8591965f5130cea179140250434f4710188bf18c4ab749b40e167eff630c8c58',
     'workspace-runtime+lease-test-support': '67c58fa6ea658bf9a68d8e4a302e2fe97f991369d8348caf7a919a4ab651b46c',

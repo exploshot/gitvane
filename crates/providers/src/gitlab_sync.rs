@@ -257,13 +257,6 @@ impl GitlabAdapter {
                 if bytes > MAX_GITLAB_DIFF_BYTES {
                     return Ok(GitlabChangeSize::TooLarge);
                 }
-                if diff.is_empty() {
-                    if self.pull_request_changes_overflow(&changes_path).await? {
-                        return Ok(GitlabChangeSize::TooLarge);
-                    }
-                    pending_page = true;
-                    break;
-                }
                 count_gitlab_diff_lines(diff, &mut additions, &mut deletions)?;
             }
             let coverage = if pending_page {
@@ -292,11 +285,6 @@ impl GitlabAdapter {
             additions = 0;
             deletions = 0;
         }
-    }
-
-    async fn pull_request_changes_overflow(&self, changes_path: &[String]) -> Result<bool> {
-        Ok(self.pull_request_changes_coverage(changes_path, 0).await?
-            == GitlabDiffCoverage::TooLarge)
     }
 
     async fn pull_request_changes_coverage(
@@ -353,9 +341,6 @@ impl GitlabAdapter {
             bytes = bytes.saturating_add(diff.len());
             if bytes > MAX_GITLAB_DIFF_BYTES {
                 return Ok(GitlabChangeSize::TooLarge);
-            }
-            if diff.is_empty() {
-                return Ok(GitlabChangeSize::Pending);
             }
             count_gitlab_diff_lines(diff, &mut additions, &mut deletions)?;
         }

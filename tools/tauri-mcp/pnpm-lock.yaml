@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@hypothesi/tauri-mcp-server@0.13.0': add5522c5adc02e91715c9cd0f4842253e22fefbb3a8a32bec62c38baef05911
+  '@hypothesi/tauri-mcp-server@0.13.0': 9fff87028cbd08ef787ddf5bc8e5dbc2dbf0bd8a7ad40a169e8b0fdf14521357
 
 importers:
 
@@ -13,7 +13,7 @@ importers:
     dependencies:
       '@hypothesi/tauri-mcp-server':
         specifier: 0.13.0
-        version: 0.13.0(patch_hash=add5522c5adc02e91715c9cd0f4842253e22fefbb3a8a32bec62c38baef05911)
+        version: 0.13.0(patch_hash=9fff87028cbd08ef787ddf5bc8e5dbc2dbf0bd8a7ad40a169e8b0fdf14521357)
 
 packages:
 

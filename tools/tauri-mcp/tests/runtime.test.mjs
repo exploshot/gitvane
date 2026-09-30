@@ -1,11 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, chmodSync, statSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { rotateTokenAtPath, tokenAtPath, serverEnvironment, repositoryDirectory, toolDirectory } from '../runtime.mjs';
+import {
+  rotateTokenAtPath,
+  serverEnvironment,
+  tokenAtPath,
+  repositoryDirectory,
+  toolDirectory,
+} from '../runtime.mjs';
 import { findPortHolder, isStaleOrphanOfThisTool, portIsFree } from '../port-guard.mjs';
 import { findTauriAncestor } from '../vite-dev.mjs';
 
@@ -14,6 +21,7 @@ const portHolderFixture = resolve(toolDirectory, 'tests/port-holder-fixture.mjs'
 const loopbackHost = '127.0.0.1';
 const teardownTimeoutMs = 5000;
 const recheckMs = 25;
+const bridgePort = 19323;
 
 test('token is private, stable, and rejects malformed or exposed files and symlinks', () => {
   const directory = mkdtempSync(join(tmpdir(), 'gitvane-mcp-auth-'));
@@ -47,6 +55,95 @@ test('new development launch rotates the token while retaining private file mode
     assert.equal(statSync(path).mode & 0o777, 0o600);
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('driver session authenticates with a rotated token without restarting stdio server', { timeout: 15000 }, async () => {
+  const fixtureGit = mkdtempSync(join(tmpdir(), 'gitvane-mcp-session-'));
+  execFileSync('git', ['init', '--bare', fixtureGit], { stdio: 'ignore' });
+  const tokenPath = join(fixtureGit, 'gitvane-mcp.token');
+  const staleToken = tokenAtPath(tokenPath);
+  const authorization = [];
+  const bridge = createServer();
+  bridge.on('upgrade', (request, socket) => {
+    const token = request.headers.authorization?.replace(/^Bearer /, '');
+    authorization.push(token);
+    if (token !== tokenAtPath(tokenPath)) {
+      socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const accept = createHash('sha1')
+      .update(`${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+  });
+  const child = spawn(process.execPath, [resolve(toolDirectory, 'server.mjs')], {
+    cwd: repositoryDirectory,
+    env: { ...process.env, GIT_DIR: fixtureGit },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const childExited = new Promise(resolveExit => child.once('exit', resolveExit));
+  let stdout = '';
+  let stderr = '';
+  let buffer = '';
+  const responses = new Map();
+  let bridgeListening = false;
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', chunk => {
+    stdout += chunk;
+    buffer += chunk;
+    while (buffer.includes('\n')) {
+      const position = buffer.indexOf('\n');
+      const line = buffer.slice(0, position);
+      buffer = buffer.slice(position + 1);
+      const message = JSON.parse(line);
+      responses.get(message.id)?.(message);
+    }
+  });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const request = (id, method, params) => new Promise((resolveRequest, rejectRequest) => {
+    const timer = setTimeout(() => rejectRequest(new Error(`MCP ${method} timed out`)), 8000);
+    responses.set(id, message => { clearTimeout(timer); resolveRequest(message); });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+  try {
+    await new Promise((resolveBridge, rejectBridge) => {
+      bridge.once('error', rejectBridge);
+      bridge.listen(bridgePort, loopbackHost, () => {
+        bridgeListening = true;
+        resolveBridge();
+      });
+    });
+    const init = await request(1, 'initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'gitvane-rotation-fixture', version: '1' },
+    });
+    assert.equal(init.result.serverInfo.version, '0.13.0');
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+    const rotatedToken = rotateTokenAtPath(tokenPath);
+    assert.notEqual(rotatedToken, staleToken);
+    assert.equal(statSync(tokenPath).mode & 0o777, 0o600);
+    const response = await request(2, 'tools/call', {
+      name: 'driver_session',
+      arguments: { action: 'start', host: loopbackHost, port: bridgePort },
+    });
+    assert.equal(response.error, undefined);
+    assert.equal(response.result.isError, false);
+    assert.ok(authorization.length >= 1, 'driver session must open an authenticated bridge connection');
+    assert.ok(authorization.every(token => token === rotatedToken), 'bridge must receive only the current token');
+    assert.equal(stdout.includes(staleToken) || stdout.includes(rotatedToken), false);
+    assert.equal(stderr.includes(staleToken) || stderr.includes(rotatedToken), false);
+  } finally {
+    if (child.exitCode === null) child.kill('SIGTERM');
+    await childExited;
+    if (bridgeListening) {
+      await new Promise((resolveClose, rejectClose) => bridge.close(error => error ? rejectClose(error) : resolveClose()));
+    }
+    rmSync(fixtureGit, { recursive: true, force: true });
   }
 });
 

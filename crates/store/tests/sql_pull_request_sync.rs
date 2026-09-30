@@ -113,6 +113,41 @@ fn changed_head_clears_cached_change_size_when_the_new_diff_is_absent() {
 }
 
 #[test]
+fn changed_base_clears_old_size_and_stores_an_absent_diff_for_the_new_key() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    let first_base = seeded_oid(SECOND_HEAD_SEED);
+    let second_base = seeded_oid("cc");
+    seed_chain(&mut connection, &head);
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.base_oid = Some(first_base.clone());
+    record.facts.additions = Some(12);
+    record.facts.deletions = Some(3);
+    record.facts.change_size_head_oid = Some(head.clone());
+    record.facts.change_size_base_oid = Some(first_base);
+    record.facts.presence.additions = true;
+    record.facts.presence.deletions = true;
+    store::upsert_pull_request(&mut connection, &record).expect("first size");
+
+    record.base_oid = Some(second_base.clone());
+    record.facts.additions = None;
+    record.facts.deletions = None;
+    record.facts.change_size_base_oid = Some(second_base.clone());
+    store::upsert_pull_request(&mut connection, &record).expect("capped size");
+    let stored = store::find_pull_request(&mut connection, &id)
+        .expect("updated pull request lookup")
+        .expect("updated pull request exists");
+    assert_eq!(stored.facts.additions, None);
+    assert_eq!(stored.facts.deletions, None);
+    assert_eq!(stored.facts.change_size_head_oid, Some(head));
+    assert_eq!(stored.facts.change_size_base_oid, Some(second_base));
+}
+
+#[test]
 fn full_fact_refresh_restarts_at_the_first_page_after_a_saved_cursor() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

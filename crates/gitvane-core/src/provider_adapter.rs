@@ -867,12 +867,18 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                         .as_ref()
                         .and_then(|record| record.facts.change_size_head_oid.as_ref())
                         .map(|head| head.as_str());
+                    let cached_base = cached
+                        .as_ref()
+                        .and_then(|record| record.facts.change_size_base_oid.as_ref())
+                        .map(|base| base.as_str());
                     match adapter
                         .pull_request_change_size(
                             &self.identity,
                             item.number,
                             &item.head_oid,
+                            item.base_oid.as_deref(),
                             cached_head,
+                            cached_base,
                         )
                         .await
                     {
@@ -881,10 +887,18 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             item.facts.deletions = Some(deletions);
                             item.facts.presence.additions = true;
                             item.facts.presence.deletions = true;
-                            item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                            if let Some(base) = item.base_oid.as_ref() {
+                                item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                                item.facts.change_size_base_oid = Some(base.clone());
+                            }
                         }
                         Ok(GitlabChangeSize::Absent) => {
-                            item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                            item.facts.presence.additions = true;
+                            item.facts.presence.deletions = true;
+                            if let Some(base) = item.base_oid.as_ref() {
+                                item.facts.change_size_head_oid = Some(item.head_oid.clone());
+                                item.facts.change_size_base_oid = Some(base.clone());
+                            }
                         }
                         Ok(GitlabChangeSize::Unchanged) => {}
                         Err(error) => {

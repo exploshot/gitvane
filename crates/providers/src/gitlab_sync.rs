@@ -133,10 +133,12 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u32,
         head_oid: &str,
+        base_oid: Option<&str>,
         cached_head_oid: Option<&str>,
+        cached_base_oid: Option<&str>,
     ) -> Result<GitlabChangeSize> {
         let mut path = self.repository_path(repository)?;
-        if cached_head_oid == Some(head_oid) {
+        if base_oid.is_some() && cached_head_oid == Some(head_oid) && cached_base_oid == base_oid {
             return Ok(GitlabChangeSize::Unchanged);
         }
         path.extend(["merge_requests".into(), number.to_string(), "diffs".into()]);
@@ -441,6 +443,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         additions: None,
         deletions: None,
         change_size_head_oid: None,
+        change_size_base_oid: None,
         changes_count: match value.get("changes_count") {
             None | Some(Value::Null) => None,
             Some(Value::String(raw)) if raw.is_empty() || raw == GITLAB_CHANGE_COUNT_CAPPED => None,

@@ -259,6 +259,7 @@ diesel::table! {
         additions -> Nullable<BigInt>,
         deletions -> Nullable<BigInt>,
         change_size_head_oid -> Nullable<Text>,
+        change_size_base_oid -> Nullable<Text>,
         changes_count -> Nullable<BigInt>,
         facts_refreshed_at -> Nullable<BigInt>,
         head_ref_name -> Nullable<Text>,

@@ -131,6 +131,7 @@ pub struct PullRequestFacts {
     pub additions: Option<i64>,
     pub deletions: Option<i64>,
     pub change_size_head_oid: Option<CommitOid>,
+    pub change_size_base_oid: Option<CommitOid>,
     pub changes_count: Option<i64>,
     pub head_ref_name: Option<String>,
     pub base_ref_name: Option<String>,
@@ -146,6 +147,7 @@ impl PullRequestFacts {
             || self.additions.is_some()
             || self.deletions.is_some()
             || self.change_size_head_oid.is_some()
+            || self.change_size_base_oid.is_some()
             || self.changes_count.is_some()
             || self.head_ref_name.is_some()
             || self.base_ref_name.is_some()

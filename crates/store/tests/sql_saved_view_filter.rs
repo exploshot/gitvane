@@ -1163,7 +1163,7 @@ fn current_account_presets_follow_a_renamed_login_after_reconnect() {
 }
 
 #[test]
-fn migration_rewrites_untouched_identity_presets_to_the_current_account_symbol() {
+fn migration_rewrites_legacy_account_identifiers_to_the_current_account_symbol() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, "00000000000047");
@@ -1171,8 +1171,11 @@ fn migration_rewrites_untouched_identity_presets_to_the_current_account_symbol()
     let account = provider_account();
     let old = [
         (PRESET_ASSIGNED_TO_ME_SLOT, PrQuery::Assignee(account.remote_account_id.clone())),
-        (PRESET_REVIEW_REQUESTED_SLOT, PrQuery::ReviewRequested("old-login".to_string())),
-        (PRESET_STACKED_ON_MY_BRANCHES_SLOT, PrQuery::StackedOnMyBranches("old-login".to_string())),
+        (PRESET_REVIEW_REQUESTED_SLOT, PrQuery::ReviewRequested(account.remote_account_id.clone())),
+        (
+            PRESET_STACKED_ON_MY_BRANCHES_SLOT,
+            PrQuery::StackedOnMyBranches(account.remote_account_id.clone()),
+        ),
     ];
     for (slot, predicate) in old {
         let mut record = saved_pr_view(Some(&account.id));
@@ -1201,6 +1204,92 @@ fn migration_rewrites_untouched_identity_presets_to_the_current_account_symbol()
             .expect("filter")
             .contains(CURRENT_ACCOUNT_IDENTITY));
     }
+}
+
+#[test]
+fn reordered_default_views_migrate_legacy_identities_without_rewriting_user_filters() {
+    const USER_VIEW_SEED: &str = "f5";
+    const USER_CHOSEN_LOGIN: &str = "chosen-reviewer";
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, "00000000000047");
+    seed_provider(&mut connection);
+    let account = provider_account();
+    let defaults = [
+        (PRESET_ASSIGNED_TO_ME_SLOT, PRESET_ASSIGNED_TO_ME_NAME),
+        (PRESET_REVIEW_REQUESTED_SLOT, store::PRESET_REVIEW_REQUESTED_NAME),
+        (PRESET_STACKED_ON_MY_BRANCHES_SLOT, store::PRESET_STACKED_ON_MY_BRANCHES_NAME),
+    ];
+    let mut ids = Vec::new();
+    for (slot, name) in defaults {
+        let mut view = saved_pr_view(Some(&account.id));
+        view.id = preset_id(&account.id, slot).expect("default id");
+        view.name = name.to_string();
+        let identity = match slot {
+            PRESET_ASSIGNED_TO_ME_SLOT => PrQuery::Assignee(account.remote_account_id.clone()),
+            PRESET_REVIEW_REQUESTED_SLOT => {
+                PrQuery::ReviewRequested(account.remote_account_id.clone())
+            }
+            PRESET_STACKED_ON_MY_BRANCHES_SLOT => {
+                PrQuery::StackedOnMyBranches(account.remote_account_id.clone())
+            }
+            _ => unreachable!(),
+        };
+        view.filter = PrQuery::And(vec![PrQuery::State(PrQueryState::Open), identity]);
+        store::upsert_saved_pr_view(&mut connection, &view).expect("legacy default");
+        ids.push(view.id);
+    }
+    let mut edited = saved_pr_view(Some(&account.id));
+    edited.id = seeded_id(USER_VIEW_SEED);
+    edited.name = "Personal review".to_string();
+    edited.filter = PrQuery::And(vec![
+        PrQuery::State(PrQueryState::Open),
+        PrQuery::ReviewRequested(USER_CHOSEN_LOGIN.to_string()),
+    ]);
+    store::upsert_saved_pr_view(&mut connection, &edited).expect("user filter");
+    ids.push(edited.id.clone());
+    ids.reverse();
+    store::reorder_saved_pr_views(&mut connection, &account.id, &ids, BASE_TIMESTAMP)
+        .expect("reordered defaults");
+    connection.run_next_migration(store::MIGRATIONS).expect("identity migration");
+    let loaded = store::load_saved_pr_views_for_account(&mut connection, &account.id)
+        .expect("migrated views");
+    assert_eq!(loaded.views.len(), 4);
+    assert!(loaded.rejected.is_empty());
+    for id in &ids {
+        let view = loaded.views.iter().find(|view| &view.id == id).expect("view");
+        let actual = view.filter.to_validated_json().expect("validated filter");
+        if *id == edited.id {
+            assert!(actual.contains(USER_CHOSEN_LOGIN));
+        } else {
+            assert!(actual.contains(CURRENT_ACCOUNT_IDENTITY));
+            assert!(!actual.contains(&account.remote_account_id));
+        }
+    }
+}
+
+#[test]
+fn migration_preserves_a_user_edited_seeded_identity_value() {
+    const USER_CHOSEN_LOGIN: &str = "chosen-assignee";
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, "00000000000047");
+    seed_provider(&mut connection);
+    let account = provider_account();
+    let mut view = saved_pr_view(Some(&account.id));
+    view.id = preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("default id");
+    view.name = PRESET_ASSIGNED_TO_ME_NAME.to_string();
+    view.updated_at = BASE_TIMESTAMP;
+    view.filter = PrQuery::And(vec![
+        PrQuery::State(PrQueryState::Open),
+        PrQuery::Assignee(USER_CHOSEN_LOGIN.to_string()),
+    ]);
+    store::upsert_saved_pr_view(&mut connection, &view).expect("edited view");
+    connection.run_next_migration(store::MIGRATIONS).expect("identity migration");
+    let loaded = store::find_saved_pr_view(&mut connection, &view.id)
+        .expect("view lookup")
+        .expect("edited view exists");
+    assert_eq!(loaded.filter, view.filter);
 }
 
 #[test]

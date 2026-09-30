@@ -132,7 +132,7 @@ pub mod review_analysis;
 pub mod review_anchor;
 pub mod review_order;
 pub mod review_repository;
-pub use review_repository::{ReviewRepositoryPhase, ReviewRepositoryProgress};
+pub use review_repository::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRepositoryProgress};
 
 pub use dependency_insights::{
     default_enabled_ecosystems, AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding,
@@ -164,7 +164,7 @@ pub use review_analysis::{
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
     ReviewInventoryFile, ReviewInventoryTruncationReason, ReviewLineUnavailableReason,
     ReviewNoTextualChangeReason, ReviewNodeId, ReviewPriority, ReviewSection, ReviewSectionTree,
-    ReviewStack, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
+    ReviewStack, ReviewStackSummary, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
     SetReviewNodeExpandedRequest, INBOX_RANKING_POLICY_VERSION, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
     MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_ANCHOR_SPAN_LINES, MAX_REVIEW_EXPLANATION_BYTES,
     MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES, MAX_REVIEW_TITLE_BYTES,

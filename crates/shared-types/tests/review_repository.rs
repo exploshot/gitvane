@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::json;
-use shared_types::{ReviewRepositoryPhase, ReviewRepositoryProgress};
+use shared_types::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRepositoryProgress};
 
 const MIN_PHASES: usize = 4;
 const MIN_REFUSALS: usize = 16;
@@ -32,7 +32,15 @@ fn preparation_phases_round_trip_without_ready_failure() {
     assert_eq!(phases.variants.len(), cases.len());
     let mut observed = BTreeSet::new();
     for (phase, wire) in cases {
-        let progress = ReviewRepositoryProgress { phase };
+        let progress = ReviewRepositoryProgress {
+            phase,
+            stage: None,
+            files_done: None,
+            files_total: None,
+            stacks_done: None,
+            stacks_total: None,
+            stacks_persisted: None,
+        };
         let value = serde_json::to_value(progress).expect("serializable phase");
         assert_eq!(value, json!({ "phase": wire }));
         assert_eq!(
@@ -45,6 +53,38 @@ fn preparation_phases_round_trip_without_ready_failure() {
     for wire in ["failed", "offline", "unknown", "ready", "interrupted"] {
         serde_json::from_value::<ReviewRepositoryProgress>(json!({ "phase": wire }))
             .expect_err("failures and unknown phases cannot be progress");
+    }
+    let measured = ReviewRepositoryProgress {
+        phase: ReviewRepositoryPhase::Analyzing,
+        stage: None,
+        files_done: Some(1200),
+        files_total: Some(3145),
+        stacks_done: Some(2),
+        stacks_total: Some(8),
+        stacks_persisted: Some(1),
+    };
+    let measured_wire = serde_json::to_value(measured).expect("measured progress serializes");
+    assert_eq!(measured_wire["filesDone"], 1200);
+    assert_eq!(measured_wire["filesTotal"], 3145);
+    assert_eq!(measured_wire["stacksPersisted"], 1);
+    assert_eq!(
+        serde_json::from_value::<ReviewRepositoryProgress>(measured_wire)
+            .expect("measured progress round trip"),
+        measured
+    );
+    for (stage, wire) in [
+        (ReviewAnalysisStage::ProcessingFiles, "processingFiles"),
+        (ReviewAnalysisStage::Grouping, "grouping"),
+        (ReviewAnalysisStage::BuildingStacks, "buildingStacks"),
+        (ReviewAnalysisStage::Saving, "saving"),
+    ] {
+        let update = ReviewRepositoryProgress { stage: Some(stage), ..measured };
+        let value = serde_json::to_value(update).expect("stage serializes");
+        assert_eq!(value["stage"], wire);
+        assert_eq!(
+            serde_json::from_value::<ReviewRepositoryProgress>(value).expect("stage round trip"),
+            update
+        );
     }
     serde_json::from_value::<ReviewRepositoryProgress>(json!({
         "phase": "complete", "error": "offline"

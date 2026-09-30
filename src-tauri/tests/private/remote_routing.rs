@@ -512,6 +512,7 @@ fn unknown_outcome() -> IpcError {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     }
 }
 fn unknown_phase() -> JobPhase {
@@ -561,6 +562,7 @@ fn assert_capacity<T: std::fmt::Debug>(result: Result<T, IpcError>) {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     };
     let expected = [transport_error(SLOTS_EXHAUSTED), transport_error(BYTES_EXHAUSTED), busy];
     assert!(expected.contains(&error), "expected a capacity refusal, got {error:?}");
@@ -725,6 +727,7 @@ async fn remote_mutations_preserve_typed_refusals_and_unknown_outcomes() {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     };
     assert_eq!(error, unknown);
     let job = Some(job_id(MUTATION_KEY, 1));
@@ -1322,6 +1325,7 @@ fn host_credential_refusals_become_a_static_credential_error() {
         remote_connect: None,
         remote_clone: None,
         refusal: None,
+        source: None,
     };
     assert_eq!(error, expected);
     assert!(!error.message.contains(HOST_SECRET));
@@ -1479,6 +1483,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("repository_lease_generation_exhausted", IpcErrorCode::RepositoryLeaseGenerationExhausted),
         ("repository_lease_random_unavailable", IpcErrorCode::RepositoryLeaseRandomUnavailable),
         ("git_exit", IpcErrorCode::Git),
+        ("review_precompute_failed", IpcErrorCode::ReviewPrecomputeFailed),
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];
     assert!(cases.len() >= shared_errors::ERROR_CODES.len());

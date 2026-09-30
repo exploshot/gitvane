@@ -2,6 +2,8 @@ import type { IconName } from '@/constants/shell'
 import type {
   IpcReviewRepositoryRefusal,
   ReviewRepositoryPhase,
+  ReviewRepositoryProgress,
+  ReviewAnalysisStage,
   ReviewChangeKind,
   ReviewDensity,
   ReviewFileLineCoverage,
@@ -35,6 +37,13 @@ export const REVIEW_ANALYSIS_COPY = {
   retry: 'Retry analysis',
   linkLocalRepository: 'Link a local repository',
   analyzing: 'Preparing review plan…',
+  progressFiles: (done: number, total: number) => `${done} / ${total} files`,
+  progressStacks: (done: number, total: number) => `${done} / ${total} stacks`,
+  progressPersisted: (done: number) => `${reviewCountLabel(done, 'stack', 'stacks')} saved`,
+  progressPartition: 'Grouping changed files…',
+  progressDetail: 'Building review stacks…',
+  progressPublishing: 'Saving review stacks…',
+  pendingStack: (count: number) => `${reviewCountLabel(count, 'file', 'files')} · preparing`,
   loading: 'Loading review plan…',
   invalidPayload: 'Review data could not be read.',
   loadFailed: 'Review plan could not be loaded.',
@@ -113,6 +122,7 @@ export const REVIEW_CONSTELLATION_COPY = {
   atFirstFile: 'This is the first file.',
   noSteps: 'This plan has no reviewable step yet.',
   pageLoading: 'Loading review stack…',
+  pagePreparing: 'Preparing review stack…',
   pageLoad: 'Load this stack',
   pageRetry: 'Retry this stack',
   pageUnavailable: 'This stack could not be loaded.',
@@ -196,6 +206,38 @@ export const REVIEW_ANALYSIS_ICONS = { noPlan: 'search', allFolded: 'file', diff
 
 export const REVIEW_SKELETON_LINES = { panel: 5, diff: 12 } as const
 export const REVIEW_PAGE_WINDOW_RADIUS = 1
+export const REVIEW_PRECOMPUTE_POLL_MS = 500
+export const REVIEW_PROGRESS_MAX = 1
+export const REVIEW_PROGRESS_STAGE_WEIGHTS = {
+  resolving: 0.1,
+  preparingRepository: 0.2,
+  files: 0.3,
+  stacks: 0.2,
+  persistedStacks: 0.15,
+  complete: 0.05,
+} as const
+export const REVIEW_PROGRESS_STAGE_FRACTION: Record<ReviewRepositoryPhase, number> = {
+  resolving: 0,
+  preparingRepository: REVIEW_PROGRESS_STAGE_WEIGHTS.resolving,
+  analyzing: REVIEW_PROGRESS_STAGE_WEIGHTS.resolving + REVIEW_PROGRESS_STAGE_WEIGHTS.preparingRepository,
+  complete: 1,
+}
+
+function reviewProgressPart(done: number | null, total: number | null): number {
+  return total !== null && total > 0 && done !== null
+    ? Math.min(REVIEW_PROGRESS_MAX, done / total)
+    : 0
+}
+
+export function reviewProgressFraction(progress: ReviewRepositoryProgress | null, phase: ReviewRepositoryPhase | null): number {
+  if (phase === null) return 0
+  const stage = REVIEW_PROGRESS_STAGE_FRACTION[phase]
+  if (phase !== 'analyzing' || progress === null) return stage
+  return stage
+    + REVIEW_PROGRESS_STAGE_WEIGHTS.files * reviewProgressPart(progress.filesDone, progress.filesTotal)
+    + REVIEW_PROGRESS_STAGE_WEIGHTS.stacks * reviewProgressPart(progress.stacksDone, progress.stacksTotal)
+    + REVIEW_PROGRESS_STAGE_WEIGHTS.persistedStacks * reviewProgressPart(progress.stacksPersisted, progress.stacksTotal)
+}
 export const REVIEW_STACK_ROW_HEIGHT_PX = 88
 export const REVIEW_STACK_WINDOW_OVERSCAN = 4
 export const REVIEW_STACK_WINDOW_THRESHOLD = 40
@@ -307,6 +349,23 @@ export const REVIEW_REPOSITORY_PHASE_COPY: Record<ReviewRepositoryPhase, string>
   preparingRepository: 'Preparing repository',
   analyzing: REVIEW_ANALYSIS_COPY.analyzing,
   complete: REVIEW_ANALYSIS_COPY.loading,
+}
+
+export const REVIEW_ANALYSIS_STAGE_COPY: Record<ReviewAnalysisStage, string> = {
+  processingFiles: 'Processing changed files…',
+  grouping: REVIEW_ANALYSIS_COPY.progressPartition,
+  buildingStacks: REVIEW_ANALYSIS_COPY.progressDetail,
+  saving: REVIEW_ANALYSIS_COPY.progressPublishing,
+}
+
+export function reviewProgressLabel(
+  phase: ReviewRepositoryPhase | null,
+  progress: ReviewRepositoryProgress | null,
+  analyzing: boolean,
+): string {
+  if (phase === null) return analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading
+  if (phase === 'analyzing' && progress?.stage != null) return REVIEW_ANALYSIS_STAGE_COPY[progress.stage]
+  return REVIEW_REPOSITORY_PHASE_COPY[phase]
 }
 
 export const REVIEW_REPOSITORY_REFUSAL_COPY: Record<IpcReviewRepositoryRefusal['kind'], string> = {

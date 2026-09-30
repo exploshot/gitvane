@@ -149,6 +149,7 @@ pub use stack_records::{
 };
 pub use store::{
     advance_pull_request_head, append_draft_comment, begin_pull_request_refresh,
+    begin_review_analysis_publication, complete_review_analysis_publication,
     confirm_review_draft_submission, count_draft_comments,
     count_pull_requests_matching_filter_for_accounts, current_review_analysis_scope,
     delete_draft_comment, delete_local_pull_request_projection,
@@ -171,13 +172,13 @@ pub use store::{
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
     list_worktrees, load_review_node_expansions, load_saved_pr_views,
     load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
-    persist_repository_provider_link, publish_review_analysis, relocate_draft_comment,
-    reopen_unconfirmed_review_draft, reorder_saved_pr_views, replace_configured_review_teammates,
-    replace_current_review_comparison, review_density, save_review_analysis, save_review_draft,
-    seed_default_presets, seed_default_presets_once, set_review_density, set_review_node_expanded,
-    snapshot_review_publication, transition_review_draft_state,
-    upsert_local_pull_request_projection, upsert_provider_account, upsert_pull_request,
-    upsert_saved_pr_view, upsert_saved_pr_view_for_account, upsert_worktree,
+    persist_repository_provider_link, publish_review_analysis, publish_review_analysis_stack,
+    relocate_draft_comment, reopen_unconfirmed_review_draft, reorder_saved_pr_views,
+    replace_configured_review_teammates, replace_current_review_comparison, review_density,
+    save_review_analysis, save_review_draft, seed_default_presets, seed_default_presets_once,
+    set_review_density, set_review_node_expanded, snapshot_review_publication,
+    transition_review_draft_state, upsert_local_pull_request_projection, upsert_provider_account,
+    upsert_pull_request, upsert_saved_pr_view, upsert_saved_pr_view_for_account, upsert_worktree,
 };
 #[cfg(feature = "test-fixtures")]
 pub use store::{upsert_provider_repository, upsert_repository};

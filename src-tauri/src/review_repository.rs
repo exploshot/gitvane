@@ -73,7 +73,15 @@ pub(crate) fn progress(
     phase: ReviewRepositoryPhase,
 ) -> Result<(), IpcError> {
     channel
-        .send(ReviewRepositoryProgress { phase })
+        .send(ReviewRepositoryProgress {
+            phase,
+            stage: None,
+            files_done: None,
+            files_total: None,
+            stacks_done: None,
+            stacks_total: None,
+            stacks_persisted: None,
+        })
         .map_err(|_| IpcError::from(refused(ReviewRepositoryRejection::Interrupted)))
 }
 

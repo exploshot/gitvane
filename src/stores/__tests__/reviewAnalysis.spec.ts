@@ -13,6 +13,7 @@ import {
   REVIEW_CAPTURE_SYNC_REFUSALS,
   REVIEW_FIRST_PAGE_ORDINAL,
   REVIEW_SECOND_PAGE_ORDINAL,
+  REVIEW_PRECOMPUTE_POLL_MS,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
@@ -31,6 +32,7 @@ const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
   fixtureAnalysis: vi.fn(),
   getReviewAnalysisManifest: vi.fn(),
+  getReviewPrecomputeProgress: vi.fn(),
   getReviewAnalysisPage: vi.fn(),
   getReviewDensity: vi.fn(),
   setReviewDensity: vi.fn(),
@@ -74,7 +76,9 @@ function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
     confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
     orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
     stackIds: stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
+    stackSummaries: stacks.map(stack => ({ id: stack.id, title: stack.title, fileCount: stack.fileIds.length })),
     fileTreeStackIds: stacks.map(stack => stack.id),
+    pendingStackIds: [], complete: true,
   }
 }
 
@@ -147,6 +151,7 @@ beforeEach(() => {
   mockCommands.getReviewDensity.mockResolvedValue(ok('1x'))
   mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
   mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
+  mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok(null))
   pages = []
   mockCommands.getReviewAnalysisManifest.mockImplementation(async (...args) => {
     const result = await mockCommands.fixtureAnalysis(...args)
@@ -307,6 +312,134 @@ describe('review analysis store', () => {
     await store.load(nextReview, headOid)
     expect(update).toHaveBeenCalledWith({ kind: 'switch', review: nextReview })
     expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('renders committed stack pages while publication continues', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const plan = visibleDiffAnalysis()
+      plan.stacks = [
+        reviewStack({ id: 'first-stack', title: 'First', explanation: '', fileIds: ['a'] }),
+        reviewStack({ id: 'second-stack', title: 'Second', explanation: '', fileIds: ['b', 'c'] }),
+      ]
+      plan.fileTree = plan.stacks.map(stack => ({ stackId: stack.id, tree: { branches: [] } }))
+      const complete = paged(plan)
+      const snapshots = [
+        { ...complete, pendingStackIds: [...complete.stackIds], complete: false },
+        { ...complete, pendingStackIds: [complete.stackIds[1]!], complete: false },
+        complete,
+      ]
+      let reads = 0
+      mockCommands.getReviewAnalysisManifest.mockImplementation(async () => ok(snapshots[Math.min(reads++, snapshots.length - 1)]))
+      mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
+      mockCommands.getReviewPrecomputeProgress.mockImplementation(async () => ok(reads >= snapshots.length - 1 ? null : {
+        phase: 'analyzing', filesDone: 3, filesTotal: 3,
+        stacksDone: 2, stacksTotal: 2, stacksPersisted: 1,
+      }))
+      const store = useReviewAnalysisStore()
+      await store.load(review, headOid)
+      expect(store.active.analysis?.stacks).toHaveLength(0)
+      expect(store.active.analyzing).toBe(true)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await flushPromises()
+      expect(store.active.analysis?.stacks.map(stack => stack.id)).toEqual(['first-stack'])
+      expect(store.active.analyzing).toBe(true)
+      expect(store.active.progress?.stacksPersisted).toBe(1)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await flushPromises()
+      expect(store.active.analysis?.stacks.map(stack => stack.id)).toEqual(['first-stack', 'second-stack'])
+      expect(store.active.analyzing).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits for a running precompute and then reads the persisted manifest', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+      mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce({
+        status: 'error', error: { code: 'not_found', message: 'review analysis manifest is pending' },
+      })
+      mockCommands.getReviewPrecomputeProgress.mockResolvedValueOnce(ok({
+        phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
+        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
+      })).mockResolvedValue(ok(null))
+      const store = useReviewAnalysisStore()
+      const loading = store.load(review, headOid)
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(store.active.loading).toBe(true)
+      expect(store.active.progress?.filesDone).toBe(1200)
+      expect(mockCommands.getReviewPrecomputeProgress).toHaveBeenCalledWith(review, headOid)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await loading
+      expect(store.active.manifest?.scope.headOid).toBe(headOid)
+      expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('subscribes retry to a sync job while the automatic manifest load is in flight', async () => {
+    let releaseLoad!: (value: unknown) => void
+    mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(resolve => { releaseLoad = resolve }))
+    mockCommands.analyzePullRequest.mockRejectedValue(captureRefusal('headMoved'))
+    const store = useReviewAnalysisStore()
+    const opening = store.load(review, headOid)
+    expect(store.active.loading).toBe(true)
+    await store.analyze(review, headOid)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBe(REVIEW_CAPTURE_COPY.headMoved)
+    expect(store.active.recovery).toBe('syncAndRetry')
+    releaseLoad(ok(paged(analysis())))
+    await opening
+    expect(store.active.error).toBe(REVIEW_CAPTURE_COPY.headMoved)
+  })
+
+  it('keeps analyzing progress monotonic when a manifest poll reports resolving', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      mockCommands.getReviewAnalysisManifest.mockImplementation(async (_review, channel) => {
+        channel.onmessage({ phase: 'resolving' })
+        channel.onmessage({
+          phase: 'analyzing', filesDone: 1, filesTotal: 10,
+          stacksDone: 0, stacksTotal: 3, stacksPersisted: 0,
+        })
+        return { status: 'error', error: { code: 'not_found', message: 'pending' } }
+      })
+      mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
+        phase: 'analyzing', filesDone: 7, filesTotal: 10,
+        stacksDone: 1, stacksTotal: 3, stacksPersisted: 0,
+      }))
+      const store = useReviewAnalysisStore()
+      const loading = store.load(review, headOid)
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(store.active.progress?.filesDone).toBe(7)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      expect(store.active.phase).toBe('analyzing')
+      expect(store.active.progress?.filesDone).toBe(7)
+      store.closeReview(review)
+      await loading
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports the precompute diagnostic when its progress query fails', async () => {
+    mockCommands.getReviewAnalysisManifest.mockResolvedValue({
+      status: 'error', error: { code: 'not_found', message: 'pending' },
+    })
+    mockCommands.getReviewPrecomputeProgress.mockResolvedValue({
+      status: 'error', error: { code: 'validation', message: 'authoritative diff failed' },
+    })
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(store.active.error).toContain('authoritative diff failed')
+    expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
   })
 
   it('restores persisted density and expansion overrides from the returned local scope', async () => {
@@ -770,6 +903,26 @@ function visibleDiffAnalysis(): ReviewAnalysis {
   }))
   return plan
 }
+
+it('renders a persisted stack before its neighboring page finishes loading', async () => {
+  const plan = visibleDiffAnalysis()
+  plan.stacks = [
+    reviewStack({ id: 'first', title: 'First', explanation: 'First stack', fileIds: ['a', 'b'] }),
+    reviewStack({ id: 'second', title: 'Second', explanation: 'Second stack', fileIds: ['c'] }),
+  ]
+  plan.fileTree = plan.stacks.map(stack => ({ stackId: stack.id, tree: { branches: [] } }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  let finishSecond!: (value: unknown) => void
+  mockCommands.getReviewAnalysisPage.mockImplementation((_review, ordinal: number) =>
+    ordinal === 1 ? new Promise(resolve => { finishSecond = resolve }) : Promise.resolve(ok(pages[ordinal])))
+  const store = useReviewAnalysisStore()
+  const loading = store.load(review, headOid)
+  await vi.waitFor(() => expect(store.active.analysis?.stacks.map(stack => stack.id)).toEqual(['first']))
+  expect(store.active.pageLoading[1]).toBe(true)
+  finishSecond(ok(pages[1]))
+  await loading
+  expect(store.active.analysis?.stacks.map(stack => stack.id)).toEqual(['first', 'second'])
+})
 
 it('bounds resident scopes and releases a closed review tab', async () => {
   const scopeCount = REVIEW_RECORD_LIMIT + 2

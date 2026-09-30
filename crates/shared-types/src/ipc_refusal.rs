@@ -1035,6 +1035,7 @@ impl From<&shared_errors::BranchIntegrationRejection> for IpcBranchIntegrationRe
 pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
         shared_errors::Error::Dispatch { source, .. } => refusal(source),
+        shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {
             Some(IpcRefusal::SavedPrView { reason: reason.into() })
         }

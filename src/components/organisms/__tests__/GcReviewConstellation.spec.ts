@@ -14,6 +14,7 @@ import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtur
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
+  REVIEW_ANALYSIS_STAGE_COPY,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_NODE_COPY,
   REVIEW_CONSTELLATION_COPY,
@@ -584,6 +585,37 @@ describe('GcReviewConstellation', () => {
     expect(failed.text()).not.toContain(raw)
     expect(failed.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
     expect(failed.find('.review-constellation-empty button').exists()).toBe(false)
+  })
+
+  it('keeps loaded cards visible while later stacks are still being saved', () => {
+    const wrapper = mount(GcReviewConstellation, { props: {
+      analysis: analysis(), density: '1x', analyzing: true, phase: 'analyzing',
+      progress: {
+        phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
+        stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
+      },
+    } })
+    expect(wrapper.get('[role="status"]').text()).toContain('1200 / 3145 files')
+    expect(wrapper.find('.review-canvas-stage').exists()).toBe(true)
+    expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
+  })
+
+  it('names each running analysis stage from progress while keeping counts visible', () => {
+    for (const stage of ['processingFiles', 'grouping', 'buildingStacks', 'saving'] as const) {
+      const wrapper = mount(GcReviewConstellation, { props: {
+        analysis: null, density: '1x', analyzing: true, phase: 'analyzing',
+        progress: {
+          phase: 'analyzing', stage, filesDone: 1200, filesTotal: 3145,
+          stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
+        },
+      } })
+      const status = wrapper.get('[role="status"]').text()
+      expect(status).toContain(REVIEW_ANALYSIS_STAGE_COPY[stage])
+      expect(status).toContain('1200 / 3145 files')
+      expect(status).toContain('2 / 8 stacks')
+      expect(status).toContain('1 stack saved')
+      wrapper.unmount()
+    }
   })
 
   it('gives the empty state a primary action that analyzes the pull request', async () => {

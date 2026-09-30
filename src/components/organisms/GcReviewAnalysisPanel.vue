@@ -14,16 +14,19 @@ import { useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_REPOSITORY_PHASE_COPY,
+  reviewProgressLabel,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_SKELETON_LINES,
   REVIEW_TREE_INDENT_PX,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_OVERSCAN,
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
+  reviewProgressFraction,
+  REVIEW_PROGRESS_MAX,
 } from '@/constants/reviewAnalysis'
 import type {
   ReviewRepositoryPhase,
+  ReviewRepositoryProgress,
   ReviewAnalysis,
   ReviewAnalysisManifest,
   ReviewAnchor,
@@ -53,6 +56,7 @@ const props = withDefaults(defineProps<{
   recovery?: ReviewAnalysisRecovery | null
   loading?: boolean
   phase?: ReviewRepositoryPhase | null
+  progress?: ReviewRepositoryProgress | null
   analyzing?: boolean
 }>(), {
   expandedNodes: () => [],
@@ -64,6 +68,7 @@ const props = withDefaults(defineProps<{
   loading: false,
   analyzing: false,
   phase: null,
+  progress: null,
   manifest: null,
   pageErrors: () => ({}),
   pageRecoveries: () => ({}),
@@ -110,9 +115,8 @@ const confidence = computed(() => props.analysis?.confidence === null || props.a
   : `${Math.round(props.analysis.confidence * 100)}%`)
 const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
 const busy = computed(() => props.loading || props.analyzing)
-const busyLabel = computed(() => props.phase === null
-  ? (props.analyzing ? copy.analyzing : copy.loading)
-  : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
+const busyLabel = computed(() => reviewProgressLabel(props.phase, props.progress, props.analyzing))
+const progressValue = computed(() => reviewProgressFraction(props.progress, props.phase))
 const actionLabel = computed(() => {
   if (props.error !== null) return props.recovery === 'linkLocalRepository' ? copy.linkLocalRepository : copy.retry
   return props.analysis === null ? copy.analyze : copy.reanalyze
@@ -282,8 +286,11 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </div>
     <div v-if="busy" class="review-analysis-busy" role="status" :aria-label="busyLabel">
       <p class="review-analysis-busy-line">{{ busyLabel }}</p>
-      <progress class="review-analysis-progress" />
-      <GcSkeleton :lines="REVIEW_SKELETON_LINES.panel" />
+      <p v-if="progress?.filesTotal !== null && progress?.filesTotal !== undefined" class="review-analysis-busy-line">{{ copy.progressFiles(progress.filesDone ?? 0, progress.filesTotal) }}</p>
+      <p v-if="progress?.stacksTotal !== null && progress?.stacksTotal !== undefined" class="review-analysis-busy-line">{{ copy.progressStacks(progress.stacksDone ?? 0, progress.stacksTotal) }}</p>
+      <p v-if="progress?.stacksPersisted !== null && progress?.stacksPersisted !== undefined" class="review-analysis-busy-line">{{ copy.progressPersisted(progress.stacksPersisted) }}</p>
+      <progress class="review-analysis-progress" :value="progressValue" :max="REVIEW_PROGRESS_MAX" />
+      <GcSkeleton v-if="analysis === null" :lines="REVIEW_SKELETON_LINES.panel" />
     </div>
     <GcEmptyState
       v-else-if="analysis === null"
@@ -291,7 +298,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       :line="error === null ? copy.noPlanTitle : copy.unavailableTitle"
       :detail="error === null ? copy.noPlanBody : copy.unavailableBody"
     />
-    <template v-if="!busy && analysis !== null">
+    <template v-if="analysis !== null">
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>

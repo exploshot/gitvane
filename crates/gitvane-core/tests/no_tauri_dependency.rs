@@ -68,3 +68,13 @@ fn resolved_core_dependency_closure_excludes_tauri() {
     assert!(visited.len() > 1, "resolved core dependency closure is empty");
     assert!(offenders.is_empty(), "resolved core closure contains Tauri: {offenders:?}");
 }
+
+#[test]
+fn cli_pr_sync_finishes_without_starting_a_background_review_precompute() {
+    let cli_sync = include_str!("../../cli/src/commands/pr.rs");
+    let shared_sync = include_str!("../src/cli_provider.rs");
+    assert!(cli_sync.contains("block_on(linked.sync(&sql, &connection))"));
+    assert!(shared_sync.contains("provider_adapter::sync_pull_requests_for_adapter("));
+    assert!(!cli_sync.contains("review_precompute"));
+    assert!(!shared_sync.contains("review_precompute"));
+}

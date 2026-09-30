@@ -83,6 +83,7 @@ pub enum IpcErrorCode {
     JobCancelled,
     JobNotFound,
     SchedulerSaturated,
+    ReviewPrecomputeFailed,
     RemoteRequestCapacityBusy,
     ViewStateRecovery,
     WorkingFileStale,
@@ -242,8 +243,10 @@ define_ipc_error_codes! {
     shared_errors::Error::WorkdirFileReplaced { .. } => WorkdirFileReplaced,
     shared_errors::Error::GraphCursorRejected { .. } => GraphCursor,
     shared_errors::Error::JobCancelled { .. } => JobCancelled,
+    shared_errors::Error::ReviewAnalysisCancelled => JobCancelled,
     shared_errors::Error::JobNotFound { .. } => JobNotFound,
     shared_errors::Error::SchedulerSaturated { .. } => SchedulerSaturated,
+    shared_errors::Error::ReviewPrecomputeFailed { .. } => ReviewPrecomputeFailed,
     shared_errors::Error::RemoteRequestCapacityBusy => RemoteRequestCapacityBusy,
     shared_errors::Error::ViewStateRecovery { .. } => ViewStateRecovery,
     shared_errors::Error::WorkingFileStale { .. } => WorkingFileStale,
@@ -297,7 +300,7 @@ define_ipc_error_codes! {
     shared_errors::Error::SubtreeRollbackFailed { .. } => SubtreeRollbackFailed,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct IpcError {
     pub code: IpcErrorCode,
@@ -308,7 +311,22 @@ pub struct IpcError {
     pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_clone: Option<shared_types::remote_clone::RemoteCloneFailure>,
+    #[serde(skip)]
+    #[specta(skip)]
+    pub source: Option<Box<shared_errors::Error>>,
 }
+
+impl PartialEq for IpcError {
+    fn eq(&self, other: &Self) -> bool {
+        self.code == other.code
+            && self.message == other.message
+            && self.refusal == other.refusal
+            && self.remote_connect == other.remote_connect
+            && self.remote_clone == other.remote_clone
+    }
+}
+
+impl Eq for IpcError {}
 
 impl IpcError {
     pub fn not_found(message: impl Into<String>) -> Self {
@@ -318,13 +336,23 @@ impl IpcError {
             refusal: None,
             remote_connect: None,
             remote_clone: None,
+            source: None,
+        }
+    }
+
+    pub fn into_shared_error(self) -> shared_errors::Error {
+        match self.source {
+            Some(source) => *source,
+            None => shared_errors::Error::Ipc { detail: self.message },
         }
     }
 }
 
 impl From<shared_errors::Error> for IpcError {
     fn from(err: shared_errors::Error) -> Self {
-        Self::from(&err)
+        let mut ipc = Self::from(&err);
+        ipc.source = Some(Box::new(err));
+        ipc
     }
 }
 
@@ -351,6 +379,6 @@ impl From<&shared_errors::Error> for IpcError {
             _ => None,
         };
         let code = ipc_error_code(err);
-        Self { code, message, refusal, remote_connect: None, remote_clone }
+        Self { code, message, refusal, remote_connect: None, remote_clone, source: None }
     }
 }

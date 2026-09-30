@@ -29,12 +29,13 @@ import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_REPOSITORY_PHASE_COPY,
+  reviewProgressLabel,
+  reviewProgressFraction,
+  REVIEW_PROGRESS_MAX,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_ICONS,
   REVIEW_CANVAS_NODE_COPY as nodeCopy,
   REVIEW_CONSTELLATION_COPY as copy,
-  REVIEW_RECOVERY_COPY,
 } from '@/constants/reviewAnalysis'
 import {
   REVIEW_CANVAS_CULL_MARGIN_PX,
@@ -63,6 +64,7 @@ import type {
   DiffFile,
   ProviderReviewComment,
   ReviewRepositoryPhase,
+  ReviewRepositoryProgress,
   ReviewAnalysis,
   ReviewAnalysisManifest,
   ReviewAnchor,
@@ -101,6 +103,7 @@ const props = withDefaults(defineProps<{
   selectedStackId?: string | null
   loading?: boolean
   phase?: ReviewRepositoryPhase | null
+  progress?: ReviewRepositoryProgress | null
   analyzing?: boolean
   error?: string | null
   canRecover?: boolean
@@ -119,6 +122,7 @@ const props = withDefaults(defineProps<{
   loading: false,
   analyzing: false,
   phase: null,
+  progress: null,
   error: null,
   canRecover: false,
   recovering: false,
@@ -202,9 +206,8 @@ const stepTotal = computed(() => steps.value.length)
 const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepIndex.value + 1, stepTotal.value)))
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
 const busy = computed(() => props.loading || props.analyzing)
-const busyLabel = computed(() => props.phase === null
-  ? (props.analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading)
-  : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
+const busyLabel = computed(() => reviewProgressLabel(props.phase, props.progress, props.analyzing))
+const progressValue = computed(() => reviewProgressFraction(props.progress, props.phase))
 const currentStepId = computed(() => selectedId.value)
 const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])
 const stackNumber = computed(() => {
@@ -223,20 +226,18 @@ const simplified = computed(() => viewport.zoom.value < REVIEW_CANVAS_SIMPLIFY_Z
 const detailedEdges = computed(() => viewport.zoom.value >= REVIEW_CANVAS_EDGE_DETAIL_ZOOM)
 
 const actionLabel = computed(() => {
-  if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
 const emptyLine = computed(() => props.analysis === null
-  ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : REVIEW_ANALYSIS_COPY.unavailableTitle)
+  ? REVIEW_ANALYSIS_COPY.noPlanTitle
   : copy.noSteps)
 const emptyDetail = computed(() => props.analysis === null
-  ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanBody : REVIEW_ANALYSIS_COPY.unavailableBody)
+  ? REVIEW_ANALYSIS_COPY.noPlanBody
   : undefined)
 
 function primaryAction(): void {
-  if (props.canRecover) emit('recover')
-  else emit('analyze')
+  emit('analyze')
 }
 
 const pathByFileId = computed(() => {
@@ -824,8 +825,6 @@ defineExpose({
         class="review-rail-stacks"
         :analysis="analysis"
         :manifest="manifest"
-        :page-errors="pageErrors"
-        :page-recoveries="pageRecoveries"
         :page-loading="pageLoading"
         :selected-stack-id="selectedStackId ?? (currentStepId === null ? null : stackForStep(currentStepId)?.id ?? null)"
         :selected-file-id="selectedFileId"
@@ -842,21 +841,30 @@ defineExpose({
       <p v-if="manifest && manifest.stackIds.length > stacks.length && selectedStackId === null" role="status" class="review-constellation-page-status">
         {{ copy.partialStacks(stacks.length, manifest.stackIds.length) }}
       </p>
+      <div v-if="busy && analysis !== null" class="review-constellation-page-status" role="status">
+        <p>{{ busyLabel }}</p>
+        <p v-if="progress?.filesTotal !== null && progress?.filesTotal !== undefined">{{ REVIEW_ANALYSIS_COPY.progressFiles(progress.filesDone ?? 0, progress.filesTotal) }}</p>
+        <p v-if="progress?.stacksTotal !== null && progress?.stacksTotal !== undefined">{{ REVIEW_ANALYSIS_COPY.progressStacks(progress.stacksDone ?? 0, progress.stacksTotal) }}</p>
+        <p v-if="progress?.stacksPersisted !== null && progress?.stacksPersisted !== undefined">{{ REVIEW_ANALYSIS_COPY.progressPersisted(progress.stacksPersisted) }}</p>
+        <progress :value="progressValue" :max="REVIEW_PROGRESS_MAX" />
+      </div>
       <div
-        v-if="busy"
+        v-if="busy && analysis === null"
         class="review-constellation-busy"
         role="status"
       >
         <p>
           {{ busyLabel }}
         </p>
+        <p v-if="progress?.filesTotal !== null && progress?.filesTotal !== undefined">{{ REVIEW_ANALYSIS_COPY.progressFiles(progress.filesDone ?? 0, progress.filesTotal) }}</p>
+        <p v-if="progress?.stacksTotal !== null && progress?.stacksTotal !== undefined">{{ REVIEW_ANALYSIS_COPY.progressStacks(progress.stacksDone ?? 0, progress.stacksTotal) }}</p>
+        <p v-if="progress?.stacksPersisted !== null && progress?.stacksPersisted !== undefined">{{ REVIEW_ANALYSIS_COPY.progressPersisted(progress.stacksPersisted) }}</p>
+        <progress :value="progressValue" :max="REVIEW_PROGRESS_MAX" />
         <GcSkeleton :lines="4" />
       </div>
       <div v-else-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty" role="status">
-        <p>{{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] ?? copy.pageLoading }}</p>
-        <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
-        <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
+        <p>{{ copy.pageLoading }}</p>
       </div>
       <div
         v-else-if="layout.nodes.length === 0"
@@ -868,7 +876,6 @@ defineExpose({
           :detail="emptyDetail"
         />
         <GcButton
-          v-if="error === null || canRecover"
           variant="ghost"
           :disabled="actionDisabled"
           @click="primaryAction"
@@ -987,7 +994,6 @@ defineExpose({
                 :step-number="steps.indexOf(placed.node.id) + 1"
                 :diff="diffFor(placed.card.fileId)"
                 :diff-loading="props.fileDiffs[placed.card.fileId]?.loading ?? false"
-                :diff-error="props.fileDiffs[placed.card.fileId]?.error ?? null"
                 :file-id="placed.card.fileId"
                 :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
                 :active="placed.node.id === currentStepId"
@@ -1007,11 +1013,8 @@ defineExpose({
                     class="review-canvas-node-diff"
                     data-review-canvas-diff
                   >
-                    <p v-if="props.fileDiffs[placed.card.fileId]?.error">
-                      {{ nodeCopy.diffUnavailable }}
-                    </p>
                     <p
-                      v-else-if="diffFor(placed.card.fileId) === null"
+                      v-if="diffFor(placed.card.fileId) === null"
                       role="status"
                     >
                       {{ nodeCopy.diffLoading }}
@@ -1040,9 +1043,6 @@ defineExpose({
                     </div>
                     <p v-else-if="diffFor(placed.card.fileId) !== null">
                       {{ nodeCopy.diffEmpty }}
-                    </p>
-                    <p v-else>
-                      {{ nodeCopy.diffUnavailable }}
                     </p>
                   </div>
                 </template>

@@ -451,6 +451,11 @@ impl ProviderService {
         ))
     }
 
+    pub(crate) async fn connected_account_id(&self, connection_id: &str) -> Option<String> {
+        let state = self.state.lock().await;
+        state.account_ids.get(connection_id).cloned()
+    }
+
     pub(crate) async fn require_registered_provider_account(
         &self,
         provider_account_id: &str,
@@ -1233,8 +1238,12 @@ pub async fn list_provider_accounts(
 #[specta::specta]
 pub async fn disconnect_provider(
     state: State<'_, Arc<ProviderService>>,
+    queue: State<'_, Arc<workspace_runtime::review_precompute::ReviewPrecomputeQueue>>,
     connection_id: String,
 ) -> Result<(), IpcError> {
+    if let Some(account_id) = state.connected_account_id(&connection_id).await {
+        queue.cancel_account(&account_id).map_err(IpcError::from)?;
+    }
     state.disconnect(&connection_id).await.map_err(IpcError::from)
 }
 

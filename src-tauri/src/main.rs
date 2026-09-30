@@ -231,6 +231,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     app.manage(Arc::new(ngg::review_repository::ReviewRepositoryService::new(
         app_data_dir.clone(),
     )));
+    app.manage(Arc::new(workspace_runtime::review_precompute::ReviewPrecomputeQueue::default()));
     let event_app = app.handle().clone();
     app.manage(std::sync::Arc::new(ngg::repository_watch::RepositoryWatchService::new(
         move |event| {
@@ -303,6 +304,20 @@ fn handle_run_event(
             let drained = Arc::clone(drained);
             let exiting = Arc::clone(exiting);
             tauri::async_runtime::spawn(async move {
+                let precompute = Arc::clone(
+                    app.state::<Arc<workspace_runtime::review_precompute::ReviewPrecomputeQueue>>()
+                        .inner(),
+                );
+                match tokio::time::timeout(
+                    REMOTE_CONNECTION_SHUTDOWN_DEADLINE,
+                    precompute.shutdown_and_drain(),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => eprintln!("review precompute shutdown failed: {error}"),
+                    Err(error) => eprintln!("review precompute shutdown timed out: {error}"),
+                }
                 if let Err(error) = ngg::ipc::dispatch::shutdown_jobs() {
                     eprintln!("Git job cancellation failed: {}", error.message);
                 }

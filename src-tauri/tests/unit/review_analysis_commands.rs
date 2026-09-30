@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
+
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     dto::{ChangedFile, FileChangeKind},
@@ -61,6 +62,22 @@ const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 
+async fn analyze_pull_request_manifest_impl(
+    review: WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    credentials: &Arc<dyn RepositoryCredentials>,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<ReviewAnalysisManifest, IpcError> {
+    let scope =
+        run_review_analysis(review, store, provider, credentials, service, progress, None).await?;
+    store
+        .get_review_analysis_manifest(scope)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
+}
 async fn load_analysis(
     store: &store::SqlStore,
     scope: ReviewAnalysisScope,
@@ -1838,15 +1855,27 @@ async fn no_link_analysis_and_cached_lookup_use_sandbox() {
 async fn manifest_and_page_lookup_read_published_chunks() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let analysis = fixture.analyze().await.unwrap();
-    let manifest = get_review_analysis_manifest_impl(
+    let phases = Arc::new(Mutex::new(Vec::new()));
+    let captured_phases = Arc::clone(&phases);
+    let progress = Channel::new(move |body| {
+        let update: ReviewRepositoryProgress = match body {
+            tauri::ipc::InvokeResponseBody::Json(json) => serde_json::from_str(&json)?,
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => serde_json::from_slice(&bytes)?,
+        };
+        captured_phases.lock().unwrap().push(update.phase);
+        Ok(())
+    });
+    let manifest = get_review_analysis_manifest_with_progress(
         workspace_review(),
         &fixture.store,
         &fixture.provider,
         &fixture.service,
-        &Channel::new(|_| Ok(())),
+        &progress,
+        false,
     )
     .await
     .unwrap();
+    assert_eq!(*phases.lock().unwrap(), vec![ReviewRepositoryPhase::Complete]);
     assert!(!analysis.stacks.is_empty());
     assert_eq!(manifest.stack_ids.len(), analysis.stacks.len());
     assert_eq!(manifest.scope, analysis.scope);
@@ -2083,6 +2112,183 @@ async fn offline_preparation_retains_link_local_recovery() {
         resolved.repository_access.unwrap().as_ref(),
         ResolvedReviewRepository::Linked { .. }
     ));
+}
+
+#[tokio::test]
+async fn precompute_failure_retains_link_local_repository_refusal() {
+    const PRECOMPUTE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+    let fixture = ManagedCommandFixture::new(false, true).await;
+    let queue = ReviewPrecomputeQueue::default();
+    let key = fixture.target.pull_request.id.as_str().to_owned();
+    let head = fixture.target.pull_request.head_oid.as_str().to_owned();
+    queue
+        .enqueue_with_progress(
+            fixture.target.account.id.as_str().to_owned(),
+            key.clone(),
+            head.clone(),
+            "fixture-order-rules".to_owned(),
+            |sink, cancellation| {
+                review_precompute_work(
+                    workspace_review(),
+                    sink,
+                    cancellation,
+                    Arc::clone(&fixture.store),
+                    Arc::new(fixture.provider),
+                    credentials(),
+                    Arc::new(fixture.service),
+                )
+            },
+        )
+        .expect("admit precompute");
+    let retained = tokio::time::timeout(PRECOMPUTE_DEADLINE, async {
+        loop {
+            if let Some(error) = queue.failure(&key, &head).expect("failure state") {
+                break error;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("precompute settles");
+    assert!(matches!(
+        &retained,
+        Error::ReviewPrecomputeFailed { source, .. }
+            if matches!(source.as_ref(), Error::ReviewRepository { reason: ReviewRepositoryRejection::Offline })
+    ));
+    let ipc = IpcError::from(retained);
+    assert!(matches!(
+        ipc.refusal,
+        Some(IpcRefusal::ReviewRepository {
+            reason: crate::error::refusal::IpcReviewRepositoryRefusal::Offline
+        })
+    ));
+}
+
+#[tokio::test]
+async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+    let directory = tempfile::tempdir().expect("temporary store");
+    let store = store::open_app_sql_store(&directory.path().join("app")).expect("open store");
+    let mut target = target();
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let stale_head = target.pull_request.head_oid.as_str().to_owned();
+    let new_head = TARGET_TIP_OID.to_owned();
+    let key = target.pull_request.id.as_str().to_owned();
+    let account_id = target.account.id.as_str().to_owned();
+    let digest = ReviewOrderRuleTable::default().digest();
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait = Arc::clone(&release);
+    queue
+        .with_sync_admission(async {
+            target.pull_request.head_oid = CommitOid::parse(&new_head).expect("new head");
+            store.upsert_pull_request(target.pull_request.clone()).await.expect("sync new head");
+            queue
+                .enqueue_with_progress(
+                    account_id.clone(),
+                    key.clone(),
+                    new_head.clone(),
+                    digest.clone(),
+                    move |_, _| async move {
+                        started.send(()).expect("new job starts");
+                        wait.notified().await;
+                        Ok(())
+                    },
+                )
+                .expect("schedule new head");
+        })
+        .await;
+    tokio::time::timeout(DEADLINE, received.recv()).await.expect("new job starts");
+    let stale_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = Arc::clone(&stale_started);
+    let joined = queue
+        .enqueue_current_with_subscription(
+            &store,
+            account_id,
+            key.clone(),
+            stale_head.clone(),
+            digest.clone(),
+            move |_, _| async move {
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect("stale request is ignored")
+        .expect("joins new job");
+    assert!(!stale_started.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(matches!(&*joined.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    assert!(queue.has_job(&key, &new_head, &digest).expect("new job retained"));
+    assert!(!queue.has_job(&key, &stale_head, &digest).expect("old job absent"));
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn stale_manifest_digest_joins_new_rules_job_without_replacing_it() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+    let directory = tempfile::tempdir().expect("temporary store");
+    let store = store::open_app_sql_store(&directory.path().join("app")).expect("open store");
+    let target = target();
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let head = target.pull_request.head_oid.as_str().to_owned();
+    let key = target.pull_request.id.as_str().to_owned();
+    let account_id = target.account.id.as_str().to_owned();
+    let old_digest = ReviewOrderRuleTable::default().digest();
+    let changed = settings_with_global_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 1);
+    let new_digest = changed.review_order.global.digest();
+    assert_ne!(old_digest, new_digest);
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait = Arc::clone(&release);
+    queue
+        .with_sync_admission(async {
+            store::put_app_settings(&store, &changed).expect("change order rules");
+            queue
+                .enqueue_with_progress(
+                    account_id.clone(),
+                    key.clone(),
+                    head.clone(),
+                    new_digest.clone(),
+                    move |_, _| async move {
+                        started.send(()).expect("new job starts");
+                        wait.notified().await;
+                        Ok(())
+                    },
+                )
+                .expect("schedule new rules");
+        })
+        .await;
+    tokio::time::timeout(DEADLINE, received.recv()).await.expect("new job starts");
+    let stale_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = Arc::clone(&stale_started);
+    let joined = queue
+        .enqueue_current_with_subscription(
+            &store,
+            account_id,
+            key.clone(),
+            head.clone(),
+            old_digest.clone(),
+            move |_, _| async move {
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect("stale digest is ignored")
+        .expect("joins new rules job");
+    assert!(!stale_started.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(matches!(&*joined.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    assert!(queue.has_job(&key, &head, &new_digest).expect("new job retained"));
+    assert!(!queue.has_job(&key, &head, &old_digest).expect("old job absent"));
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
 }
 
 #[test]

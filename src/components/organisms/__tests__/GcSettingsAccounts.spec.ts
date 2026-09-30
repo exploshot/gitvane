@@ -13,7 +13,7 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
-const account = { connectionId: 'conn-1', kind: 'gitHub', login: 'octocat', webOrigin: 'https://github.com' }
+const account = { connectionId: 'conn-1', kind: 'gitHub', login: 'octocat', webOrigin: 'https://github.com:443' }
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -33,10 +33,26 @@ describe('GcSettingsAccounts', () => {
     const rows = wrapper.findAll('[data-settings-accounts-account]')
     expect(rows).toHaveLength(1)
     expect(rows[0]!.text()).toContain(account.login)
+    expect(rows[0]!.text()).toContain('https://github.com')
+    expect(rows[0]!.text()).not.toContain(':443')
+    expect(rows[0]!.find('[aria-label="GitHub"]').exists()).toBe(true)
     commands.disconnectProvider.mockResolvedValue({ status: 'ok', data: null })
     await rows[0]!.get('button').trigger('click')
     await flushPromises()
     expect(commands.disconnectProvider).toHaveBeenCalledWith(account.connectionId)
+  })
+
+  it('preserves a self-hosted account path while removing its default port', async () => {
+    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [
+      { ...account, kind: 'gitLab', webOrigin: 'https://gitlab.example:443/forge/' },
+    ], unavailable: [] } })
+    const wrapper = mountAccounts()
+    await flushPromises()
+    const row = wrapper.get('[data-settings-accounts-account]')
+
+    expect(row.text()).toContain('https://gitlab.example/forge')
+    expect(row.text()).not.toContain(':443')
+    expect(row.find('[aria-label="GitLab"]').exists()).toBe(true)
   })
 
   it('shows the connection form directly when no account is connected yet', async () => {

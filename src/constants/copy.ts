@@ -64,7 +64,6 @@ export const SHELL_COPY = {
   agents: 'Agents',
   search: 'Search repos, branches, PRs…',
   shortcut: '⌘K',
-  searchUnavailable: 'Search arrives with repository indexing',
   settingsUnavailable: 'Settings are not available yet',
   identityUnavailable: 'No user identity connected',
   anonymousInitials: '–',

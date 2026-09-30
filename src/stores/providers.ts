@@ -1,7 +1,10 @@
 import { defineStore } from 'pinia'
 
 import { errorMessage } from '@/utils/ipcError'
-import { PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL } from '@/constants/providers'
+import {
+  PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
+} from '@/constants/providers'
+import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type {
   ProviderAccountView, ProviderConnectRequest, ProviderAccountUnavailable,
@@ -63,14 +66,26 @@ export const useProvidersStore = defineStore('providers', {
     async loadAccounts(): Promise<void> {
       const request = ++this.accountLoadGeneration
       this.accountsLoading = true
+      const toasts = useToastStore()
       try {
         const result = await commands.listProviderAccounts()
         if (request !== this.accountLoadGeneration) return
-        if (result.status === 'error') { this.error = result.error.message; return }
+        if (result.status === 'error') {
+          const message = PROVIDER_COPY.operationFailed
+          this.error = message
+          toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
+          return
+        }
         this.accounts = result.data.accounts
         this.unavailable = result.data.unavailable
-      } catch (reason: unknown) {
-        if (request === this.accountLoadGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
+        this.error = null
+        toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
+      } catch {
+        if (request === this.accountLoadGeneration) {
+          const message = PROVIDER_COPY.operationFailed
+          this.error = message
+          toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
+        }
       } finally {
         if (request === this.accountLoadGeneration) this.accountsLoading = false
       }

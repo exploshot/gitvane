@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
+import GcProviderIcon from '@/components/atoms/GcProviderIcon.vue'
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
@@ -37,9 +38,12 @@ function toggleConnect(): void {
       </div>
     </template>
     <div v-for="account in providers.accounts" :key="account.connectionId" class="gc-settings-row" data-settings-accounts-account>
-      <div>
-        <h4 class="gc-settings-label">{{ account.login }}</h4>
-        <p class="gc-settings-description">{{ account.webOrigin }}</p>
+      <div class="flex min-w-0 items-center gap-gc-10">
+        <GcProviderIcon :kind="account.kind" />
+        <div class="min-w-0">
+          <h4 class="gc-settings-label">{{ account.login }}</h4>
+          <p class="gc-settings-description">{{ copy.accountWebOrigin(account.webOrigin) }}</p>
+        </div>
       </div>
       <button type="button" class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(account.connectionId)">{{ copy.disconnect }}</button>
     </div>

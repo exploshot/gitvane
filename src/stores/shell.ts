@@ -4,6 +4,8 @@ import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import { NAVIGATION_HISTORY_LIMIT } from '@/constants/shell'
 import type { ShellView } from '@/constants/shell'
+import { DEFAULT_SETTINGS_SECTION } from '@/constants/settings'
+import type { SettingsSectionId } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 
@@ -23,6 +25,7 @@ interface ShellStoreState extends ShellTabState {
   activeView: ShellView
   repositoryPickerOpen: boolean
   shortcutsModalOpen: boolean
+  settingsSection: SettingsSectionId
   activeTabId: TabId | null
   tabStates: Record<TabId, ShellTabState>
 }
@@ -49,6 +52,7 @@ export const useShellStore = defineStore('shell', {
     activeView: 'home',
     repositoryPickerOpen: false,
     shortcutsModalOpen: false,
+    settingsSection: DEFAULT_SETTINGS_SECTION,
     ...initialTabState(),
     activeTabId: null,
     tabStates: {},
@@ -103,7 +107,8 @@ export const useShellStore = defineStore('shell', {
       if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
       this.future = []
     },
-    openSettings(): void {
+    openSettings(section: SettingsSectionId = this.settingsSection): void {
+      this.settingsSection = section
       if (this.activeView === 'settings') return
       this.navigate({ view: 'settings', surface: this.repositorySurface })
     },

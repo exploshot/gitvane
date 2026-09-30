@@ -5,7 +5,14 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { rotateTokenAtPath, tokenAtPath, serverEnvironment, repositoryDirectory, toolDirectory } from '../runtime.mjs';
+import {
+  refreshPrivateToken,
+  rotateTokenAtPath,
+  serverEnvironment,
+  tokenAtPath,
+  repositoryDirectory,
+  toolDirectory,
+} from '../runtime.mjs';
 import { findPortHolder, isStaleOrphanOfThisTool, portIsFree } from '../port-guard.mjs';
 import { findTauriAncestor } from '../vite-dev.mjs';
 
@@ -46,6 +53,30 @@ test('new development launch rotates the token while retaining private file mode
     assert.equal(tokenAtPath(path), newToken);
     assert.equal(statSync(path).mode & 0o777, 0o600);
   } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('next bridge session reads a rotated token without restarting the MCP server', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'gitvane-mcp-session-'));
+  const previousGitDirectory = process.env.GIT_DIR;
+  const previousToken = process.env.GITVANE_MCP_TOKEN;
+  try {
+    execFileSync('git', ['init', '--bare', directory], { stdio: 'ignore' });
+    process.env.GIT_DIR = directory;
+    const path = join(directory, 'gitvane-mcp.token');
+    const staleToken = tokenAtPath(path);
+    process.env.GITVANE_MCP_TOKEN = staleToken;
+    const rotatedToken = rotateTokenAtPath(path);
+    assert.notEqual(rotatedToken, staleToken);
+    assert.equal(refreshPrivateToken(), rotatedToken);
+    assert.equal(process.env.GITVANE_MCP_TOKEN, rotatedToken);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+  } finally {
+    if (previousGitDirectory === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = previousGitDirectory;
+    if (previousToken === undefined) delete process.env.GITVANE_MCP_TOKEN;
+    else process.env.GITVANE_MCP_TOKEN = previousToken;
     rmSync(directory, { recursive: true, force: true });
   }
 });

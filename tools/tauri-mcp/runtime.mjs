@@ -16,6 +16,12 @@ export function privateToken() {
   return tokenAtPath(privateTokenPath());
 }
 
+export function refreshPrivateToken() {
+  const token = privateToken();
+  process.env.GITVANE_MCP_TOKEN = token;
+  return token;
+}
+
 function privateTokenPath() {
   return execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'gitvane-mcp.token'], {
     cwd: repositoryDirectory,

@@ -5,7 +5,8 @@
                  return;
              }
 -            this._ws = new WebSocket(this._url);
-+            const token = process.env.GITVANE_MCP_TOKEN;
++            const refreshToken = globalThis[Symbol.for('gitvane.mcp.refreshToken')];
++            const token = refreshToken ? refreshToken() : process.env.GITVANE_MCP_TOKEN;
 +            if (this._host !== '127.0.0.1' || this._port !== 19323 || !/^[0-9a-f]{64}$/.test(token ?? '')) {
 +                reject(new Error('GitVane MCP requires its authenticated local development endpoint.'));
 +                return;

@@ -42,6 +42,14 @@ pub enum GitlabChangeSize {
     Counted { additions: i64, deletions: i64 },
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct GitlabChangeSizeCache<'a> {
+    pub head_oid: Option<&'a str>,
+    pub base_oid: Option<&'a str>,
+    pub additions: Option<i64>,
+    pub deletions: Option<i64>,
+}
+
 enum GitlabMergeStatus {
     CanBeMerged,
     Mergeable,
@@ -188,15 +196,12 @@ impl GitlabAdapter {
         number: u32,
         head_oid: &str,
         base_oid: Option<&str>,
-        cached_head_oid: Option<&str>,
-        cached_base_oid: Option<&str>,
-        cached_additions: Option<i64>,
-        cached_deletions: Option<i64>,
+        cached: GitlabChangeSizeCache<'_>,
     ) -> Result<GitlabChangeSize> {
         let mut path = self.repository_path(repository)?;
-        if cached_head_oid == Some(head_oid)
-            && cached_base_oid == base_oid
-            && (cached_additions.is_some() == cached_deletions.is_some())
+        if cached.head_oid == Some(head_oid)
+            && cached.base_oid == base_oid
+            && (cached.additions.is_some() == cached.deletions.is_some())
         {
             return Ok(GitlabChangeSize::Unchanged);
         }

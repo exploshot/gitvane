@@ -18,7 +18,9 @@ use crate::transport::{
 };
 use crate::wire;
 
-pub use crate::gitlab_sync::{GitlabChangeSize, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES};
+pub use crate::gitlab_sync::{
+    GitlabChangeSize, GitlabChangeSizeCache, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES,
+};
 
 pub const MINIMUM_GITLAB_VERSION: [u32; 2] = [18, 0];
 

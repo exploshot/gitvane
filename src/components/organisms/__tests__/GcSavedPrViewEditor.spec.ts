@@ -71,7 +71,7 @@ describe('GcSavedPrViewEditor', () => {
 
   it('shows the authentication message when the preview session expires', async () => {
     mockCommands.previewSavedPrViewMatches.mockResolvedValue({
-      status: 'error', error: { code: 'authentication', message: 'credential expired' },
+      status: 'error', error: { code: 'credential', message: 'credential expired' },
     })
     const { wrapper } = mountEditor(null)
     await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)

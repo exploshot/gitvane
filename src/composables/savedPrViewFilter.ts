@@ -118,8 +118,8 @@ function recordOf(value: unknown): Record<string, unknown> | null {
     ? value as Record<string, unknown> : null
 }
 
-function repairClause(value: unknown, rejectedField: string | null): SavedPrViewDraftClause | null {
-  const outer = recordOf(value)
+function repairClause(input: unknown, rejectedField: string | null): SavedPrViewDraftClause | null {
+  const outer = recordOf(input)
   if (outer === null) return null
   const negated = Object.keys(outer).length === 1 && 'not' in outer
   const clause = negated ? recordOf(outer.not) : outer

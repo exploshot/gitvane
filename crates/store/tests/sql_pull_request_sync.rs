@@ -17,8 +17,8 @@ use store::{
 use crate::sql_support::{
     created_table_names, draft_comment, insert_provider_account_before_login,
     insert_provider_repository_before_full_path, open_before_durable, open_in, provider_account,
-    provider_repository, pull_request, repository, revert_through, review_draft, scratch,
-    seed_chain, seeded_id, seeded_oid, user_table_names, worktree, BASE_TIMESTAMP,
+    provider_repository, pull_request, repository, revert_after, revert_through, review_draft,
+    scratch, seed_chain, seeded_id, seeded_oid, user_table_names, worktree, BASE_TIMESTAMP,
     DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
     PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
 };

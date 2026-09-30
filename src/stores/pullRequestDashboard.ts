@@ -32,7 +32,7 @@ const PR_SYNC_ERROR_TOAST_KEY = 'pull-request-sync-error'
 
 function mappedListFailure(reason: unknown): string {
   if (reason instanceof IpcApiError || reason instanceof PullRequestApiError) {
-    if (reason.ipcError.code === 'authentication') return PR_DASHBOARD_COPY.listAuthenticationError
+    if (reason.ipcError.code === 'credential') return PR_DASHBOARD_COPY.listAuthenticationError
     if (reason.ipcError.code === 'validation') return PR_DASHBOARD_COPY.listValidationError
   }
   return PR_DASHBOARD_COPY.listError
@@ -68,7 +68,7 @@ const FILTER_TO_STATE: Record<PrFilterPillId, PrQueryState> = {
 
 function mappedSyncFailure(reason: unknown): string {
   if (reason instanceof IpcApiError || reason instanceof PullRequestApiError) {
-    if (reason.ipcError.code === 'authentication') return PR_DASHBOARD_COPY.syncAuthenticationError
+    if (reason.ipcError.code === 'credential') return PR_DASHBOARD_COPY.syncAuthenticationError
     if (reason.ipcError.code === 'validation') return PR_DASHBOARD_COPY.syncValidationError
   }
   return PR_DASHBOARD_COPY.syncError

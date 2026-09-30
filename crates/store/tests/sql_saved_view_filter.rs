@@ -44,6 +44,17 @@ fn seed_provider(connection: &mut SqliteConnection) {
         .expect("provider repository written");
 }
 
+fn owned_view_count(connection: &mut SqliteConnection, account_id: &RecordId) -> usize {
+    use store::sql_schema::saved_pr_view::dsl as saved_pr_view_dsl;
+
+    let count: i64 = saved_pr_view_dsl::saved_pr_view
+        .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str()))
+        .count()
+        .get_result(connection)
+        .expect("count owned views");
+    usize::try_from(count).expect("owned view count as usize")
+}
+
 fn second_repository() -> ProviderRepositoryRecord {
     let mut record = provider_repository();
     record.id = seeded_id(SECOND_REPOSITORY_SEED);

@@ -18,7 +18,8 @@ import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { useLocalCloneWindow } from '@/composables/useLocalCloneWindow'
 import { useCredentialWarnings } from '@/composables/useCredentialWarnings'
-import { useProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
+import { usePullRequestFactRefresh } from '@/composables/usePullRequestFactRefresh'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
@@ -31,7 +32,7 @@ useRemoteConnectionsWindow()
 useLocalCloneWindow()
 useCredentialWarnings()
 useSessionPersistence()
-useProviderAccountsBootstrap()
+const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const settings = useSettingsStore()
 const { activeView, shortcutsModalOpen } = storeToRefs(shell)
@@ -73,6 +74,8 @@ function onContextMenu(event: MouseEvent): void {
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('contextmenu', onContextMenu)
+  await factRefreshReady
+  void bootstrapProviderAccounts()
   if (await settings.load()) await restoreSession()
 })
 

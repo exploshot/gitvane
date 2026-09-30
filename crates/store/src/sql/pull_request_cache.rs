@@ -160,6 +160,8 @@ pub struct PullRequestCacheTarget {
     pub remote_account_id: String,
     pub remote_repository_id: String,
     pub display_name: String,
+    pub full_path: String,
+    pub needs_fact_refresh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -524,6 +526,7 @@ pub fn list_pull_request_cache_targets(
         connection.transaction::<PullRequestCacheTargets, SqlTransactionError, _>(|conn| {
             use crate::sql::schema::provider_account::dsl as account_dsl;
             use crate::sql::schema::provider_repository::dsl as repo_dsl;
+            use crate::sql::schema::pull_request::dsl as pr_dsl;
 
             let page_rows = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT).map_err(|_| {
                 SqlTransactionError::Domain(Error::Validation {
@@ -563,17 +566,27 @@ pub fn list_pull_request_cache_targets(
 
             let targets = rows
                 .into_iter()
-                .map(|(repo, account)| PullRequestCacheTarget {
-                    provider_account_id: account.id,
-                    provider_repository_id: repo.id,
-                    provider_kind: account.provider_kind,
-                    deployment: account.deployment,
-                    host: account.host,
-                    remote_account_id: account.remote_account_id,
-                    remote_repository_id: repo.remote_repository_id,
-                    display_name: repo.display_name,
+                .map(|(repo, account)| {
+                    let needs_fact_refresh: bool = diesel::select(diesel::dsl::exists(
+                        pr_dsl::pull_request
+                            .filter(pr_dsl::provider_repository_id.eq(&repo.id))
+                            .filter(pr_dsl::facts_refreshed_at.is_null()),
+                    ))
+                    .get_result(conn)?;
+                    Ok(PullRequestCacheTarget {
+                        provider_account_id: account.id,
+                        provider_repository_id: repo.id,
+                        provider_kind: account.provider_kind,
+                        deployment: account.deployment,
+                        host: account.host,
+                        remote_account_id: account.remote_account_id,
+                        remote_repository_id: repo.remote_repository_id,
+                        display_name: repo.display_name,
+                        full_path: repo.full_path,
+                        needs_fact_refresh,
+                    })
                 })
-                .collect();
+                .collect::<std::result::Result<Vec<_>, diesel::result::Error>>()?;
 
             Ok(PullRequestCacheTargets { targets, next_cursor })
         }),

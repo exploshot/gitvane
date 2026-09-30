@@ -123,6 +123,7 @@ pub struct PullRequestRecord {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestFacts {
+    pub presence: shared_types::pull_request_fact_presence::PullRequestFactPresence,
     pub assignees: Option<Vec<String>>,
     pub ci_status: Option<String>,
     pub has_conflict: Option<bool>,
@@ -136,7 +137,8 @@ pub struct PullRequestFacts {
 
 impl PullRequestFacts {
     pub fn has_refresh_evidence(&self) -> bool {
-        self.assignees.is_some()
+        self.presence.any()
+            || self.assignees.is_some()
             || self.ci_status.is_some()
             || self.has_conflict.is_some()
             || self.is_stacked.is_some()

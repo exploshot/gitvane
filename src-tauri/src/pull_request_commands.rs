@@ -10,10 +10,12 @@ use shared_errors::Error;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::error::IpcError;
-use crate::provider_commands::{Connection, ProviderService};
+use crate::provider_commands::{
+    Connection, PrFactRefreshEvent, ProviderService, PR_FACT_REFRESH_EVENT,
+};
 
 pub async fn sync_pull_requests_with_clock(
     provider: &ProviderService,
@@ -69,11 +71,27 @@ pub async fn list_cached_pull_requests_for_provider(
 pub async fn sync_pull_requests(
     provider: State<'_, Arc<ProviderService>>,
     store: State<'_, Arc<store::SqlStore>>,
+    app: AppHandle,
     repository: ProviderRepository,
 ) -> Result<PrSyncSummary, IpcError> {
-    sync_pull_requests_with_clock(&provider, &store, repository, &SystemClock)
+    let summary = sync_pull_requests_with_clock(&provider, &store, repository, &SystemClock)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    if let PrSyncSummary::Synced { provider_account_id, .. } = &summary {
+        app.emit(
+            PR_FACT_REFRESH_EVENT,
+            PrFactRefreshEvent {
+                provider_account_id: provider_account_id.clone(),
+                succeeded: true,
+            },
+        )
+        .map_err(|_| {
+            IpcError::from(Error::Validation {
+                reason: "PR fact refresh event could not be emitted".to_string(),
+            })
+        })?;
+    }
+    Ok(summary)
 }
 
 #[tauri::command]

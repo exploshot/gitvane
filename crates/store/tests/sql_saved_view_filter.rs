@@ -924,7 +924,12 @@ fn each_default_preset_count_equals_its_list_length() {
     let mut assigned = pull_request_for("a1", 1, None, None, PullRequestState::Open, &repo.id);
     assigned.facts.assignees = Some(vec!["octocat".to_string()]);
     assigned.facts.ci_status = Some("failure".to_string());
+    assigned.facts.has_conflict = Some(true);
     assigned.facts.is_stacked = Some(true);
+    assigned.facts.additions = Some(12);
+    assigned.facts.deletions = Some(3);
+    assigned.facts.changes_count = Some(2);
+    assigned.facts.head_ref_name = Some("my-head".to_string());
     assigned.facts.base_ref_name = Some("my-base".to_string());
     write(&mut connection, &assigned);
     let mut parent =
@@ -967,6 +972,42 @@ fn each_default_preset_count_equals_its_list_length() {
         assert_eq!(count.matched, i64::try_from(listed.pull_requests.len()).expect("length"));
         assert_eq!(count.truncated, listed.truncated);
     }
+    let failing = PrQuery::And(vec![
+        PrQuery::State(PrQueryState::Open),
+        PrQuery::CiStatus("failure".to_string()),
+    ]);
+    let before = matching(&mut connection, &failing);
+    assert_eq!(before.len(), 1);
+    assigned.facts.ci_status = None;
+    assigned.facts.assignees = None;
+    assigned.facts.has_conflict = None;
+    assigned.facts.is_stacked = None;
+    assigned.facts.additions = None;
+    assigned.facts.deletions = None;
+    assigned.facts.changes_count = None;
+    assigned.facts.head_ref_name = None;
+    assigned.facts.base_ref_name = None;
+    assigned.facts.presence = shared_types::pull_request_fact_presence::PullRequestFactPresence {
+        assignees: true,
+        ci_status: true,
+        has_conflict: true,
+        is_stacked: true,
+        additions: true,
+        deletions: true,
+        changes_count: true,
+        head_ref_name: true,
+        base_ref_name: true,
+    };
+    write(&mut connection, &assigned);
+    let after = matching(&mut connection, &failing);
+    assert_eq!(after.len(), 0);
+    let stored = store::find_pull_request(&mut connection, &assigned.id)
+        .expect("cleared pull request lookup")
+        .expect("cleared pull request");
+    assert_eq!(stored.facts.ci_status, None);
+    let mut expected_facts = assigned.facts.clone();
+    expected_facts.presence = Default::default();
+    assert_eq!(stored.facts, expected_facts);
 }
 
 #[test]
@@ -976,9 +1017,16 @@ fn migrating_an_existing_pr_marks_its_facts_for_refresh() {
     let mut connection = open_in(directory.path());
     seed_provider(&mut connection);
     let repo = provider_repository();
+    let untouched_repository = second_repository();
+    store::upsert_provider_repository(&mut connection, &untouched_repository)
+        .expect("untouched repository");
     let mut record = pull_request_for("a3", 3, None, None, PullRequestState::Open, &repo.id);
     record.facts.ci_status = Some("failure".to_string());
     write(&mut connection, &record);
+    let mut untouched =
+        pull_request_for("a6", 6, None, None, PullRequestState::Open, &untouched_repository.id);
+    untouched.facts.assignees = Some(vec!["octocat".to_string()]);
+    write(&mut connection, &untouched);
     use store::sql_schema::saved_pr_view::dsl as view_dsl;
     diesel::insert_into(view_dsl::saved_pr_view)
         .values((
@@ -1010,7 +1058,11 @@ fn migrating_an_existing_pr_marks_its_facts_for_refresh() {
     use store::sql_schema::pull_request::dsl as pr_dsl;
     let population: i64 =
         pr_dsl::pull_request.count().get_result(&mut upgraded).expect("population");
-    assert!(population >= 1);
+    assert!(population >= 2);
+    let pending =
+        store::list_pull_request_cache_targets(&mut upgraded, None).expect("pending repositories");
+    assert_eq!(pending.targets.len(), 2);
+    assert_eq!(pending.targets.iter().filter(|target| target.needs_fact_refresh).count(), 2);
     let marker: Option<i64> = pr_dsl::pull_request
         .find(&record.id)
         .select(pr_dsl::facts_refreshed_at)
@@ -1040,6 +1092,16 @@ fn migrating_an_existing_pr_marks_its_facts_for_refresh() {
     let refreshed =
         store::read_pull_request_cache(&mut upgraded, &scope, None).expect("refreshed cache");
     assert!(!refreshed.needs_fact_refresh);
+    let remaining = store::list_pull_request_cache_targets(&mut upgraded, None)
+        .expect("remaining pending repositories");
+    assert_eq!(remaining.targets.len(), 2);
+    let pending_ids: Vec<_> = remaining
+        .targets
+        .into_iter()
+        .filter(|target| target.needs_fact_refresh)
+        .map(|target| target.provider_repository_id)
+        .collect();
+    assert_eq!(pending_ids, vec![untouched_repository.id]);
 }
 
 #[test]

@@ -232,13 +232,26 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     };
     let additions = value
         .get("additions")
+        .filter(|field| !field.is_null())
         .map(|_| wire::count(value, "additions").map(i64::from))
         .transpose()?;
     let deletions = value
         .get("deletions")
+        .filter(|field| !field.is_null())
         .map(|_| wire::count(value, "deletions").map(i64::from))
         .transpose()?;
     let facts = PullRequestSyncFacts {
+        presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
+            assignees: value.get("assignees").is_some(),
+            ci_status: value.get("statusCheckRollup").is_some(),
+            has_conflict: value.get("mergeable").is_some(),
+            is_stacked: value.get("stackEntry").is_some(),
+            additions: value.get("additions").is_some(),
+            deletions: value.get("deletions").is_some(),
+            changes_count: false,
+            head_ref_name: value.get("headRefName").is_some(),
+            base_ref_name: value.get("baseRefName").is_some(),
+        },
         assignees,
         ci_status,
         has_conflict,

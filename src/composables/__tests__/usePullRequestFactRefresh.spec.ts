@@ -1,0 +1,79 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, h } from 'vue'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { PR_FACT_REFRESH_EVENT, usePullRequestFactRefresh } from '@/composables/usePullRequestFactRefresh'
+import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useToastStore } from '@/stores/toasts'
+import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
+import type { NormalizedPullRequest } from '@/types/generated/bindings'
+
+const event = vi.hoisted(() => ({ listen: vi.fn(), callback: null as null | ((value: { payload: unknown }) => void) }))
+const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn(), previewSavedPrViewMatches: vi.fn() }))
+
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: event.listen }))
+vi.mock('@/api/savedPrViews', () => savedViewApi)
+
+const accountId = 'account-1'
+const untouchedRepositoryId = '77'
+const pullRequest: NormalizedPullRequest = {
+  id: 'pr-1', providerRepositoryId: 'repo-untouched', remotePullRequestId: '1', number: 1,
+  title: 'Fix checks', state: 'open', headOid: 'a'.repeat(40), fetchedAt: 1_700_000_000,
+  baseOid: 'b'.repeat(40), author: 'octocat', labels: [], reviewDecision: null,
+  providerUpdatedAt: 1_700_000_000,
+}
+
+const Host = defineComponent({
+  setup() { usePullRequestFactRefresh(); return () => h('div') },
+})
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  event.callback = null
+  event.listen.mockImplementation((name: string, callback: (value: { payload: unknown }) => void) => {
+    expect(name).toBe(PR_FACT_REFRESH_EVENT)
+    event.callback = callback
+    return Promise.resolve(() => {})
+  })
+  savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
+  savedViewApi.previewSavedPrViewMatches.mockResolvedValue(matchPreview({ matched: 1 }))
+})
+
+describe('PR fact refresh completion', () => {
+  it('reloads a selected view from an untouched repository before the dashboard mounts', async () => {
+    const dashboard = usePullRequestDashboardStore()
+    const views = useSavedPrViewsStore()
+    views.providerAccountId = accountId
+    views.views = [customView({ filter: { assignee: 'octocat' } })]
+    dashboard.setSavedView(accountId, views.views[0]!.filter)
+    await flushPromises()
+    expect(dashboard.items).toHaveLength(0)
+    expect(dashboard.repository).toBeNull()
+    const host = mount(Host)
+    await flushPromises()
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({
+      rows: [{ pullRequest, repositoryRemoteId: untouchedRepositoryId, repositoryFullPath: 'team/untouched' }],
+      truncated: false,
+    })
+    event.callback?.({ payload: { providerAccountId: accountId, succeeded: true } })
+    await flushPromises()
+    expect(dashboard.items).toHaveLength(1)
+    expect(dashboard.viewRows[0]?.repositoryRemoteId).toBe(untouchedRepositoryId)
+    expect(views.matchCounts[views.views[0]!.id]?.matched).toBe(dashboard.items.length)
+    host.unmount()
+  })
+
+  it('maps an automatic refresh failure to a toast', async () => {
+    const host = mount(Host)
+    await flushPromises()
+    event.callback?.({ payload: { providerAccountId: accountId, succeeded: false } })
+    await flushPromises()
+    expect(useToastStore().items.at(-1)?.message).toBe(PR_DASHBOARD_COPY.syncError)
+    host.unmount()
+  })
+})

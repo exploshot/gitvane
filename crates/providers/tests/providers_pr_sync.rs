@@ -387,6 +387,9 @@ async fn test_cloud_github_sync_two_pages_120_items() {
             &["feature", "frontend"],
         );
         node["fullDatabaseId"] = json!(id.to_string());
+        if i == 101 {
+            node.as_object_mut().expect("pull request fixture").remove("statusCheckRollup");
+        }
         page2_nodes.push(node);
     }
 
@@ -464,6 +467,10 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert_eq!(page1.items[0].labels[0].as_str(), "bug");
     assert_eq!(page1.items[0].facts.assignees, Some(vec!["octocat".to_string()]));
     assert_eq!(page1.items[0].facts.ci_status.as_deref(), Some("failure"));
+    assert!(page1.items[0].facts.presence.ci_status);
+    assert_eq!(page1.items[1].facts.ci_status, None);
+    assert!(page1.items[1].facts.presence.ci_status);
+    assert!(!page2.items[0].facts.presence.ci_status);
     assert_eq!(page1.items[0].facts.has_conflict, Some(true));
     assert_eq!(page1.items[0].facts.is_stacked, Some(true));
     assert_eq!(page1.items[0].facts.additions, Some(12));

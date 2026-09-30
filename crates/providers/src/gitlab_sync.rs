@@ -276,6 +276,17 @@ pub(crate) fn parse_gitlab_item_for_project(
         _ => return Err(wire::rejected("merge_status")),
     };
     let facts = PullRequestSyncFacts {
+        presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
+            assignees: value.get("assignees").is_some(),
+            ci_status: value.get("head_pipeline").is_some(),
+            has_conflict: value.get("merge_status").is_some(),
+            is_stacked: false,
+            additions: false,
+            deletions: false,
+            changes_count: value.get("changes_count").is_some(),
+            head_ref_name: value.get("source_branch").is_some(),
+            base_ref_name: value.get("target_branch").is_some(),
+        },
         assignees,
         ci_status,
         has_conflict,

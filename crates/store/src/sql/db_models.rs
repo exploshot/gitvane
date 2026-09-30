@@ -465,6 +465,7 @@ impl DbPullRequest {
             review_decision: self.review_decision,
             provider_updated_at: self.provider_updated_at,
             facts: crate::sql::records::PullRequestFacts {
+                presence: Default::default(),
                 assignees: self.assignees_json.map(|raw| deserialize_labels(&raw)).transpose()?,
                 ci_status: self.ci_status,
                 has_conflict: self.has_conflict,

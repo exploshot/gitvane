@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use gitvane_core::provider_adapter::{
@@ -32,7 +33,7 @@ use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
     ResolveRemoteBranchReviewResolution, WorkspaceReview,
 };
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::error::IpcError;
 use crate::pull_request_inbox_commands::ReconnectAccount;
@@ -44,6 +45,14 @@ const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account r
 pub(crate) const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not connected";
 pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
 const BROWSER_REVIEW_OPEN_FAILED: &str = "Could not open the pull request in your browser";
+pub const PR_FACT_REFRESH_EVENT: &str = "pr-facts-refreshed";
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PrFactRefreshEvent {
+    pub(crate) provider_account_id: String,
+    pub(crate) succeeded: bool,
+}
 
 pub struct Connection {
     pub(crate) account: ProviderAccount,
@@ -276,6 +285,7 @@ pub struct ProviderService {
     credentials: Arc<dyn ApiCredentialStore>,
     sessions: Arc<SessionDependencies>,
     state: tokio::sync::Mutex<ProviderConnections>,
+    fact_refresh_running: AtomicBool,
 }
 
 impl ProviderService {
@@ -305,6 +315,7 @@ impl ProviderService {
                 account_ids: HashMap::new(),
                 unavailable: Vec::new(),
             }),
+            fact_refresh_running: AtomicBool::new(false),
         })
     }
 
@@ -332,7 +343,14 @@ impl ProviderService {
         let loaded = store::list_provider_profiles(&database)?;
         let restored =
             restore_connections(loaded, credentials.as_ref(), &sessions, &HashMap::new())?;
-        Ok(Self { database, sql, credentials, sessions, state: tokio::sync::Mutex::new(restored) })
+        Ok(Self {
+            database,
+            sql,
+            credentials,
+            sessions,
+            state: tokio::sync::Mutex::new(restored),
+            fact_refresh_running: AtomicBool::new(false),
+        })
     }
 
     pub async fn accounts(&self) -> Result<ProviderAccountListing, Error> {
@@ -385,6 +403,75 @@ impl ProviderService {
             }
         }
         self.accounts().await
+    }
+
+    pub fn enqueue_pending_fact_refresh(self: &Arc<Self>, app: AppHandle) {
+        if self.fact_refresh_running.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let service = Arc::clone(self);
+        tokio::spawn(async move {
+            let result = service.refresh_pending_facts(&app).await;
+            service.fact_refresh_running.store(false, Ordering::Release);
+            if let Err(error) = result {
+                eprintln!("PR fact refresh failed: {error}");
+            }
+        });
+    }
+
+    async fn refresh_pending_facts(&self, app: &AppHandle) -> Result<(), Error> {
+        let mut cursor = None;
+        loop {
+            let page = self.sql.list_pull_request_cache_targets(cursor).await?;
+            for target in page.targets {
+                if !target.needs_fact_refresh {
+                    continue;
+                }
+                let connection = {
+                    let state = self.state.lock().await;
+                    state
+                        .connections
+                        .values()
+                        .find(|connection| {
+                            state
+                                .account_ids
+                                .get(&connection.account.connection_id)
+                                .map(String::as_str)
+                                == Some(target.provider_account_id.as_str())
+                        })
+                        .cloned()
+                };
+                let Some(connection) = connection else { continue };
+                let repository = ProviderRepository {
+                    connection_id: connection.account.connection_id.clone(),
+                    remote_id: target.remote_repository_id,
+                    full_path: target.full_path,
+                    web_url: connection.account.web_origin.clone(),
+                    can_write: false,
+                };
+                let succeeded = gitvane_core::provider_adapter::sync_pull_requests_for_adapter(
+                    &self.sql,
+                    &connection.adapter,
+                    &connection.account,
+                    &repository,
+                    &SystemClock,
+                )
+                .await
+                .is_ok();
+                app.emit(
+                    PR_FACT_REFRESH_EVENT,
+                    PrFactRefreshEvent {
+                        provider_account_id: target.provider_account_id.as_str().to_owned(),
+                        succeeded,
+                    },
+                )
+                .map_err(|_| invalid("PR fact refresh event could not be emitted"))?;
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => return Ok(()),
+            }
+        }
     }
 
     pub(crate) async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
@@ -1216,8 +1303,11 @@ pub async fn connect_provider(
 #[specta::specta]
 pub async fn list_provider_accounts(
     state: State<'_, Arc<ProviderService>>,
+    app: AppHandle,
 ) -> Result<ProviderAccountListing, IpcError> {
-    state.restore().await.map_err(IpcError::from)
+    let accounts = state.restore().await.map_err(IpcError::from)?;
+    state.inner().enqueue_pending_fact_refresh(app);
+    Ok(accounts)
 }
 
 #[tauri::command]

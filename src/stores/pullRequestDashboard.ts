@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { PullRequestApiError, listCachedPullRequests, syncPullRequests } from '@/api/pullRequests'
 import { IpcApiError } from '@/api/ipcResult'
 import { listSavedPrViewMatches } from '@/api/savedPrViews'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import {
   DEFAULT_PR_FILTER,
   DEFAULT_PR_SORT,
@@ -27,6 +28,7 @@ import type {
 type PrListLoadState = 'idle' | 'loading' | 'ready' | 'error'
 type PrSyncState = 'idle' | 'syncing' | 'error'
 const PR_LIST_ERROR_TOAST_KEY = 'pull-request-list-error'
+const PR_SYNC_ERROR_TOAST_KEY = 'pull-request-sync-error'
 
 function mappedListFailure(reason: unknown): string {
   if (reason instanceof IpcApiError || reason instanceof PullRequestApiError) {
@@ -55,7 +57,6 @@ export interface PullRequestDashboardState {
   lastSyncSummary: PrSyncSummary | null
   selectedIndex: number
   generation: number
-  factRefreshQueued: boolean
 }
 
 const FILTER_TO_STATE: Record<PrFilterPillId, PrQueryState> = {
@@ -64,10 +65,12 @@ const FILTER_TO_STATE: Record<PrFilterPillId, PrQueryState> = {
   merged: 'merged',
 }
 
-function failureMessage(reason: unknown): string {
-  if (reason instanceof PullRequestApiError) return reason.ipcError.message
-  if (reason instanceof Error) return reason.message
-  return PR_DASHBOARD_COPY.operationFailed
+function mappedSyncFailure(reason: unknown): string {
+  if (reason instanceof IpcApiError || reason instanceof PullRequestApiError) {
+    if (reason.ipcError.code === 'authentication') return PR_DASHBOARD_COPY.syncAuthenticationError
+    if (reason.ipcError.code === 'validation') return PR_DASHBOARD_COPY.syncValidationError
+  }
+  return PR_DASHBOARD_COPY.syncError
 }
 
 function sortItems(items: NormalizedPullRequest[], sort: PrSortOptionId): NormalizedPullRequest[] {
@@ -104,7 +107,6 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     lastSyncSummary: null,
     selectedIndex: 0,
     generation: 0,
-    factRefreshQueued: false,
   }),
   getters: {
     displayItems(state): NormalizedPullRequest[] {
@@ -147,7 +149,6 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       this.syncState = 'idle'
       this.syncError = null
       this.lastSyncSummary = null
-      this.factRefreshQueued = false
       void this.reload()
     },
     setFilter(filter: PrFilterPillId): void {
@@ -183,7 +184,6 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       this.listError = null
       this.selectedIndex = 0
       void this.reload()
-      void this.ensureFactsRefreshed()
     },
     setSort(sort: PrSortOptionId): void {
       if (this.sort === sort) return
@@ -196,22 +196,9 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       this.selectedIndex = 0
       if (query.length > 0) void this.loadSearchResults()
     },
-    async ensureFactsRefreshed(): Promise<void> {
-      const repository = this.repository
-      if (repository === null || this.factRefreshQueued) return
-      try {
-        const response = await listCachedPullRequests(repository, FILTER_TO_STATE[this.filter], 0, PR_PAGE_SIZE)
-        if (this.repository !== repository || !response.needsFactRefresh || this.factRefreshQueued) return
-        this.factRefreshQueued = true
-        await this.refresh()
-      } catch (reason: unknown) {
-        if (this.repository !== repository) return
-        useToastStore().show({ key: PR_LIST_ERROR_TOAST_KEY, kind: 'error', message: mappedListFailure(reason) })
-      }
-    },
     async loadPage(page: number): Promise<void> {
       const repository = this.repository
-      if (repository === null) return
+      if (repository === null && this.activeView === null) return
       if (page === 0) this.generation++
       const generation = this.generation
       this.loadState = 'loading'
@@ -230,6 +217,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
           this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.displayItems.length - 1))
           return
         }
+        if (repository === null) return
         const response = await listCachedPullRequests(repository, FILTER_TO_STATE[this.filter], page, PR_PAGE_SIZE)
         if (generation !== this.generation) return
         this.items = page === 0 ? response.items : [...this.items, ...response.items]
@@ -239,10 +227,6 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
         this.page = page
         this.loadState = 'ready'
         this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.displayItems.length - 1))
-        if (page === 0 && response.needsFactRefresh && !this.factRefreshQueued) {
-          this.factRefreshQueued = true
-          void this.refresh()
-        }
       } catch (reason: unknown) {
         if (generation !== this.generation) return
         this.loadState = 'error'
@@ -284,10 +268,10 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       } catch (reason: unknown) {
         if (generation !== this.generation) return
         this.syncState = 'error'
-        this.syncError = failureMessage(reason)
-        return
+        this.syncError = mappedSyncFailure(reason)
+        useToastStore().show({ key: PR_SYNC_ERROR_TOAST_KEY, kind: 'error', message: this.syncError })
       }
-      await this.reload()
+      await Promise.all([this.reload(), useSavedPrViewsStore().refreshMatchCounts()])
     },
     selectNext(): void {
       const count = this.displayItems.length

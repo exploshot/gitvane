@@ -2,11 +2,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useToastStore } from '@/stores/toasts'
 import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
+import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
 import type { IpcError, NormalizedPullRequest, PrPageResponse, PrQuery, ProviderRepository } from '@/types/generated/bindings'
 
-const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn() }))
+const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn(), previewSavedPrViewMatches: vi.fn() }))
 vi.mock('@/api/savedPrViews', () => savedViewApi)
 
 const api = vi.hoisted(() => {
@@ -72,16 +74,18 @@ beforeEach(() => {
 })
 
 describe('pull request dashboard store', () => {
-  it('refreshes migrated cached PR facts when a repository opens', async () => {
-    api.listCachedPullRequests
-      .mockResolvedValueOnce(page({ items: [pr()], returned: 1, needsFactRefresh: true }))
-      .mockResolvedValueOnce(page({ items: [pr()], returned: 1, needsFactRefresh: false }))
-    api.syncPullRequests.mockResolvedValue({ kind: 'synced', status: 'complete' })
+  it('loads an account-wide saved view before a repository mounts', async () => {
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({
+      rows: [{ pullRequest: pr(), repositoryRemoteId: otherRepository.remoteId, repositoryFullPath: otherRepository.fullPath }],
+      truncated: false,
+    })
     const store = usePullRequestDashboardStore()
-    store.setRepository(repository)
-    await vi.waitFor(() => expect(api.syncPullRequests).toHaveBeenCalledWith(repository))
-    await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledTimes(2))
-    expect(store.factRefreshQueued).toBe(true)
+    store.setSavedView(ACCOUNT_ID, { assignee: 'octocat' })
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    expect(store.items).toHaveLength(1)
+    expect(store.viewRows[0]?.repositoryRemoteId).toBe(otherRepository.remoteId)
+    expect(api.listCachedPullRequests).not.toHaveBeenCalled()
+    expect(api.syncPullRequests).not.toHaveBeenCalled()
   })
 
   it('maps a saved view query failure to a toast without exposing the IPC message', async () => {
@@ -227,7 +231,9 @@ describe('pull request dashboard store', () => {
     await store.refresh()
 
     expect(store.syncState).toBe('error')
-    expect(store.syncError).toBe('No network connection.')
+    expect(store.syncError).toBe(PR_DASHBOARD_COPY.syncError)
+    expect(useToastStore().items.at(-1)?.message).toBe(PR_DASHBOARD_COPY.syncError)
+    expect(JSON.stringify(useToastStore().items)).not.toContain('No network connection.')
     expect(store.emptyState).toBe('none')
     expect(store.items).toHaveLength(1)
   })
@@ -247,6 +253,23 @@ describe('pull request dashboard store', () => {
     await refreshing
 
     expect(store.syncState).toBe('idle')
+  })
+
+  it('reloads saved view counts with the list after a PR sync', async () => {
+    const views = useSavedPrViewsStore()
+    views.providerAccountId = ACCOUNT_ID
+    views.views = [customView()]
+    views.matchCounts = { 'custom-1': matchPreview({ matched: 1 }) }
+    savedViewApi.previewSavedPrViewMatches.mockResolvedValue(matchPreview({ matched: 2 }))
+    api.listCachedPullRequests.mockResolvedValue(page({ items: [pr(), pr({ id: 'pr-2', number: 2 })], returned: 2 }))
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    await store.refresh()
+    expect(store.items).toHaveLength(2)
+    expect(views.matchCounts['custom-1']?.matched).toBe(store.items.length)
+    expect(savedViewApi.previewSavedPrViewMatches).toHaveBeenCalledWith(ACCOUNT_ID, views.views[0]?.filter)
   })
 
   it('drops an out-of-order cache read after the repository changes', async () => {

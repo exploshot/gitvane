@@ -34,12 +34,16 @@ import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
+import { commands } from '@/types/generated/bindings'
 import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
   reviewTabId?: string | null; baseOid?: string | null; headOid?: string | null
+  linkedRepositoryPath?: string | null
+  linkedMergeBaseOid?: string | null
   comments?: readonly ProviderReviewComment[]; prAuthor?: string; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean;
   filesTruncated?: number; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>
+  expectedFileCount?: number | null
   stackScope?: ReviewStackScope | null }>()
 const emit = defineEmits<{ selectedPath: [value: string | null]; clearStackScope: [] }>()
 
@@ -114,7 +118,46 @@ const resolvedIndex = computed(() => {
   return scopedFiles.value.length > 0 ? 0 : -1
 })
 const selectedFile = computed<ProviderChangedFile | null>(() => resolvedIndex.value >= 0 ? scopedFiles.value[resolvedIndex.value] ?? null : null)
-const hunks = computed(() => parseProviderPatch(selectedFile.value?.patch ?? null))
+const localDiff = ref<{ path: string; hunks: DiffHunk[] } | null>(null)
+const localDiffFailedPath = ref<string | null>(null)
+const localDiffLoading = ref(false)
+let localDiffGeneration = 0
+watch(
+  [selectedFile, () => props.linkedRepositoryPath, () => props.linkedMergeBaseOid, () => props.headOid],
+  async ([file, repoPath, mergeBaseOid, headOid]) => {
+    const generation = ++localDiffGeneration
+    localDiff.value = null
+    localDiffFailedPath.value = null
+    if (file?.patch !== null || file === null || repoPath === null || repoPath === undefined
+      || mergeBaseOid === null || mergeBaseOid === undefined || headOid === null || headOid === undefined) {
+      localDiffLoading.value = false
+      return
+    }
+    localDiffLoading.value = true
+    try {
+      const result = await commands.getDiffFile(
+        repoPath,
+        { kind: 'treeToTree', oldSha: mergeBaseOid, newSha: headOid },
+        file.path,
+      )
+      if (generation === localDiffGeneration && result.status === 'ok') {
+        localDiff.value = { path: file.path, hunks: result.data.hunks }
+      } else if (generation === localDiffGeneration) localDiffFailedPath.value = file.path
+    } catch {
+      if (generation === localDiffGeneration) localDiffFailedPath.value = file.path
+    } finally {
+      if (generation === localDiffGeneration) localDiffLoading.value = false
+    }
+  },
+  { immediate: true },
+)
+const hunks = computed(() => {
+  const file = selectedFile.value
+  const recovered = localDiff.value
+  if (file === null) return []
+  if (file.patch === null && recovered?.path === file.path) return recovered.hunks
+  return parseProviderPatch(file.patch)
+})
 const dependencyContext = computed<DependencyDiffContext>(() => ({
   repoPath: null, reviewTabId: props.reviewTabId ?? null,
   headRevision: props.headOid ?? null, baseRevision: props.baseOid ?? null,
@@ -480,7 +523,8 @@ function downloadPatch(): void {
           </div>
         </div>
         <p
-          v-if="scopedFiles.length === 0"
+          v-if="scopedFiles.length === 0 && (files.length > 0 || expectedFileCount === null
+            || expectedFileCount === undefined || expectedFileCount === 0)"
           class="p-gc-12 text-gc-13 text-tx3"
         >
           {{ stackScope && files.length > 0 ? REVIEW_FILE_TREE_COPY.emptyScope : REVIEW_DIFF_COPY.noFiles }}
@@ -531,13 +575,14 @@ function downloadPatch(): void {
             {{ REVIEW_DIFF_COPY.binary }}
           </p>
           <p
-            v-else-if="selectedFile.patch === null"
+            v-else-if="selectedFile.patch === null && localDiff?.path !== selectedFile.path && !localDiffLoading"
             class="p-gc-12 text-gc-13 text-tx3"
           >
-            {{ REVIEW_DIFF_COPY.patchUnavailable }}
+            {{ linkedRepositoryPath && localDiffFailedPath === selectedFile.path
+              ? REVIEW_DIFF_COPY.localPatchUnavailable : REVIEW_DIFF_COPY.patchUnavailable }}
           </p>
           <p
-            v-else-if="hunks.length === 0"
+            v-else-if="hunks.length === 0 && !localDiffLoading"
             class="p-gc-12 text-gc-13 text-tx3"
           >
             {{ REVIEW_DIFF_COPY.noHunks }}

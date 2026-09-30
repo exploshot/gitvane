@@ -164,6 +164,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::drop_stash,
             ipc::get_worktree_wip_diff,
             ipc::list_diff_files,
+            ipc::resolve_merge_base,
             ipc::get_diff_file,
             ipc::get_diff_file_stats,
             ipc::get_diff_context,

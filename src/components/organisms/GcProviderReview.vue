@@ -19,7 +19,7 @@ const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: str
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
   section?: ReviewTabSection; selectedPath?: string | null; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean;
   filesTruncated?: number; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>;
-  stackScope?: ReviewStackScope | null }>()
+  stackScope?: ReviewStackScope | null; linkedRepositoryPath?: string | null; linkedMergeBaseOid?: string | null }>()
 const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; section: [value: ReviewTabSection]; selectedPath: [value: string | null]; clearStackScope: [] }>()
 const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.request.changedFiles,
   props.detail.files.items.length, props.detail.files.nextCursor !== null || props.filesAutoPaging === true))
@@ -151,6 +151,9 @@ function updateAction(event: Event): void {
         :base-oid="detail.request.baseOid" :head-oid="detail.request.headOid" :comments="detail.comments.items"
         :pr-author="detail.request.author" :selected-anchor="selectedAnchor" :local-analysis-mode="localAnalysisMode"
         :priority-by-path="priorityByPath" :stack-scope="stackScope"
+        :linked-repository-path="linkedRepositoryPath"
+        :linked-merge-base-oid="linkedMergeBaseOid"
+        :expected-file-count="detail.request.changedFiles"
         :files-truncated="filesTruncated" :files-auto-paging="filesAutoPaging"
         @selected-path="selectedPath = $event"
         @clear-stack-scope="emit('clearStackScope')" />

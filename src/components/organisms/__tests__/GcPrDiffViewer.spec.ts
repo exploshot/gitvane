@@ -22,6 +22,7 @@ const commands = vi.hoisted(() => ({
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
+  getDiffFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -254,6 +255,37 @@ describe('GcPrDiffViewer', () => {
     firstDetails.element.open = true
     await firstDetails.trigger('toggle')
     expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('loads a missing provider patch from the linked repository diff', async () => {
+    const localFile = {
+      context: null,
+      contextUnavailableReason: null,
+      oldPath: 'src/local.ts',
+      newPath: 'src/local.ts',
+      status: 'modified',
+      binary: false,
+      hunks: [{ selection: null, header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1, newStart: 1, newLines: 1,
+        lines: [
+          { origin: 'deletion', oldLineno: 1, newLineno: null, content: 'old', rawContent: [] },
+          { origin: 'addition', oldLineno: null, newLineno: 1, content: 'new', rawContent: [] },
+        ] }],
+    }
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: localFile })
+    const wrapper = mount(GcPrDiffViewer, { props: {
+      files: [{ path: 'src/local.ts', previousPath: null, kind: 'modified', additions: null, deletions: null, binary: null, patch: null }],
+      selectedPath: 'src/local.ts', linkedRepositoryPath: '/linked', linkedMergeBaseOid: 'c'.repeat(40),
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40),
+    } })
+
+    await flushPromises()
+
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/linked', {
+      kind: 'treeToTree', oldSha: 'c'.repeat(40), newSha: 'b'.repeat(40),
+    }, 'src/local.ts')
+    expect(wrapper.findComponent(GcDiffHunk).exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(REVIEW_DIFF_COPY.patchUnavailable)
     wrapper.unmount()
   })
 

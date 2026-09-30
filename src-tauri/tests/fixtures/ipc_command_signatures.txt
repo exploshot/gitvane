@@ -118,6 +118,7 @@ async popStash(repoPath: string, request: StashPopRequest) : Promise<Result<Stas
 async dropStash(repoPath: string, request: StashDropRequest) : Promise<Result<StashListing, IpcError>> {
 async getWorktreeWipDiff(repoPath: string, targetRef: string) : Promise<Result<DiffFile[], IpcError>> {
 async listDiffFiles(repoPath: string, target: DiffTarget) : Promise<Result<DiffFileSummary[], IpcError>> {
+async resolveMergeBase(repoPath: string, baseSha: string, headSha: string) : Promise<Result<string, IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string) : Promise<Result<DiffFile, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {
 async getDiffContext(repoPath: string, request: DiffContextRequest) : Promise<Result<DiffLine[], IpcError>> {

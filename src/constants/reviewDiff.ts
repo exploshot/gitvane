@@ -47,6 +47,7 @@ export const REVIEW_DIFF_COPY = {
   selectFile: 'Select a file to view its diff.',
   binary: 'Binary file — diff unavailable.',
   patchUnavailable: 'This provider did not return a patch for this file.',
+  localPatchUnavailable: 'The local diff is unavailable for this file.',
   noHunks: 'No text hunks for this file.',
   hunkSummary: (index: number, total: number): string => `Hunk ${index} of ${total}`,
   addCommentGlyph: '+',

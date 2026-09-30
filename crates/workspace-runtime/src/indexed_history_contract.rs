@@ -55,6 +55,7 @@ impl ReadOperation {
                         .is_none_or(|value| crate::graph_layout::valid_pinned_sha(value))
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
+            Self::ResolveMergeBase { base_sha, head_sha } => sha(base_sha) && sha(head_sha),
             Self::Remotes { .. }
             | Self::RemoteShow { .. }
             | Self::ConfiguredFetchRefspecs { .. }
@@ -159,6 +160,7 @@ impl ReadResult {
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
+            (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
             (
                 Self::Remotes(_)
                 | Self::RemoteShow(_)

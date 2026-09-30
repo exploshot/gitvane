@@ -16,7 +16,7 @@ import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn() }))
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const HEAD = 'a'.repeat(40)
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
@@ -42,6 +42,7 @@ beforeEach(() => {
   commands.getProviderReview.mockImplementation((_repository, number) => Promise.resolve({ status: 'ok', data: review(number) }))
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'second' }], unavailable: [] } })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
+  commands.resolveMergeBase.mockImplementation((_path, baseOid) => Promise.resolve({ status: 'ok', data: baseOid }))
 })
 describe('independent provider review tabs', () => {
   it('deduplicates by account/repository/number and closes into the correct repository or review surface', () => {
@@ -239,6 +240,25 @@ describe('independent provider review tabs', () => {
     wrapper.unmount()
   })
 
+  it('switches back to the retained PR tab without requesting a blocking view state', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const first = open(), second = open(8)
+    await reviews.load(first)
+    await reviews.load(second)
+    reviews.records[first]!.section = 'files'
+    reviews.records[first]!.selectedPath = 'first.ts'
+    workspace.activateTab(second)
+    workspace.activateTab(first)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+
+    expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
+    expect(wrapper.findComponent(GcProviderReview).props('detail').files.items[0]?.path).toBe('first.ts')
+    expect(wrapper.text()).not.toContain('Loading…')
+    wrapper.unmount()
+  })
+
   it('shows the persisted-drafts notice once the tab resolves a durable draft record', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore(), drafts = useReviewDraftsStore()
     const first = open()
@@ -363,13 +383,13 @@ describe('auto-paging the files section', () => {
     const detail = review()
     detail.request.baseOid = 'b'.repeat(40)
     detail.request.changedFiles = 3145
-    detail.files.items = Array.from({ length: 3000 }, (_, index) => changedFile(`provider-${index}.ts`))
+    detail.files.items = Array.from({ length: 3000 }, (_, index) => ({ ...changedFile(`provider-${index}.ts`), patch: `provider-patch-${index}` }))
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
     await reviews.load(id)
     const pending = deferred<unknown>()
     commands.loadProviderReviewPage.mockReturnValueOnce(pending.promise)
     commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: Array.from({ length: 3145 }, (_, index) => ({
-      oldPath: null, newPath: `local-${index}.ts`, status: 'added',
+      oldPath: null, newPath: index < 3000 ? `provider-${index}.ts` : `local-${index}.ts`, status: 'added',
     })) })
 
     const paging = reviews.autoPageFiles(id)
@@ -382,10 +402,65 @@ describe('auto-paging the files section', () => {
     expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', {
       kind: 'treeToTree', oldSha: detail.request.baseOid, newSha: detail.request.headOid,
     })
+    expect(commands.resolveMergeBase).toHaveBeenCalledWith('/repo', detail.request.baseOid, detail.request.headOid)
     expect(reviews.records[id]?.detail?.files.items).toHaveLength(3145)
+    expect(reviews.records[id]?.detail?.files.items.slice(0, 3000).every(file => file.patch?.startsWith('provider-patch-'))).toBe(true)
+    expect(reviews.records[id]?.detail?.files.items.slice(3000).every(file => file.patch === null)).toBe(true)
+    expect(reviews.records[id]?.linkedRepositoryPath).toBe('/repo')
+    expect(reviews.records[id]?.linkedMergeBaseOid).toBe(detail.request.baseOid)
     expect(reviews.records[id]?.filesTruncated).toBe(0)
     expect(tasks.tasks.some(candidate => candidate.id === task?.id)).toBe(false)
     expect(tasks.failures).toHaveLength(0)
+  })
+
+  it('fails the footer file task when the first file page diagnostic accompanies a known nonzero total', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    const detail = review()
+    detail.request.changedFiles = 3145
+    detail.files.items = []
+    detail.files.nextCursor = null
+    detail.diagnostics = ['Files: Provider file listing failed.']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+
+    await reviews.load(id)
+
+    expect(tasks.failures).toContainEqual(expect.objectContaining({ kind: 'pr-files', message: 'Provider file listing failed.' }))
+    expect(tasks.failures.find(failure => failure.kind === 'pr-files')?.retry).not.toBeNull()
+    expect(reviews.records[id]?.detail?.request.changedFiles).toBe(3145)
+    expect(reviews.records[id]?.filesPageError).toBe('Provider file listing failed.')
+    expect(commands.loadProviderReviewPage).not.toHaveBeenCalled()
+    expect(useToastStore().items.some(toast => toast.details === 'Provider file listing failed.')).toBe(true)
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [getActivePinia()!] } })
+    expect(wrapper.text()).not.toContain('No changed files.')
+    wrapper.unmount()
+  })
+
+  it('rejects same-count local recovery when the local path set differs from provider metadata', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    const detail = review()
+    detail.request.baseOid = 'b'.repeat(40)
+    detail.request.changedFiles = 2
+    detail.files.items = [changedFile('provider-a.ts')]
+    detail.files.nextCursor = 'files-next'
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    commands.resolveMergeBase.mockResolvedValueOnce({ status: 'ok', data: 'a'.repeat(40) })
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: { items: [], nextCursor: null } } })
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [
+      { oldPath: null, newPath: 'different-a.ts', status: 'added' },
+      { oldPath: null, newPath: 'different-b.ts', status: 'added' },
+    ] })
+
+    await reviews.load(id)
+    await reviews.autoPageFiles(id)
+
+    expect(reviews.records[id]?.detail?.files.items.map(file => file.path)).toEqual(['provider-a.ts'])
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', {
+      kind: 'treeToTree', oldSha: 'a'.repeat(40), newSha: detail.request.headOid,
+    })
+    expect(reviews.records[id]?.filesTruncated).toBe(1)
+    expect(tasks.failures.some(failure => failure.kind === 'pr-files')).toBe(true)
   })
 
   it('marks missing files and warns when the linked repository cannot recover the provider limit', async () => {

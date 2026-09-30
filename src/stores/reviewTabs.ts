@@ -34,6 +34,8 @@ export interface ReviewTabState {
   filesPagingGeneration: number | null
   filesTaskId: BackgroundTaskId | null
   loadTaskId: BackgroundTaskId | null
+  linkedRepositoryPath: string | null
+  linkedMergeBaseOid: string | null
 }
 function repository(context: WorkspaceReview): ProviderRepository {
   return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }
@@ -93,7 +95,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       this.records[id] = { context: { ...context }, identityKey: account === null ? null : providerReviewTaskKey(context, account),
         detail: null, busy: false, submitting: false, error: null,
         generation: ++this.sequence, pages: 0, drafts: {}, receipt: null, section: 'files', selectedPath: null,
-        filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null }
+        filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
+        linkedRepositoryPath: null, linkedMergeBaseOid: null }
     },
     invalidateTasks(record: ReviewTabState): void {
       if (record.identityKey !== null) useBackgroundTasksStore().abandonOwner(record.identityKey)
@@ -167,6 +170,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       record.identityKey = taskIdentity(record.context)
       record.busy = true
       record.error = null
+      record.filesPageError = null
       const tasks = useBackgroundTasksStore()
       const identityKey = record.identityKey ?? taskIdentity(record.context)
       const taskId = tasks.begin({ kind: 'pr-load', subject: taskSubject(record.context), identityKey })
@@ -185,10 +189,28 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           tasks.fail(taskId, result.error.message, retryAlways(() => { void this.load(id) }))
           return
         }
-        if (record.detail?.request.headOid !== result.data.request.headOid) record.receipt = null
+        if (record.detail?.request.headOid !== result.data.request.headOid) {
+          record.receipt = null
+          record.linkedRepositoryPath = null
+          record.linkedMergeBaseOid = null
+        }
         record.detail = result.data
         record.filesTruncated = 0
         record.pages = 1
+        if (result.data.request.changedFiles !== null && result.data.request.changedFiles > 0
+          && result.data.files.items.length === 0 && result.data.files.nextCursor === null) {
+          const diagnostic = result.data.diagnostics.find(value => value.startsWith('Files:'))
+          if (diagnostic !== undefined) {
+            const message = diagnostic.slice('Files:'.length).trim()
+            record.filesPageError = message
+            record.detail.diagnostics = record.detail.diagnostics.filter(value => value !== diagnostic)
+            const fileTask = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context), identityKey })
+            tasks.report(fileTask, 0, result.data.request.changedFiles)
+            tasks.fail(fileTask, message, retryAlways(() => { void this.load(id) }))
+            useToastStore().show({ key: `provider-review-files:${identityKey}`, kind: 'error', message: REVIEW_TAB_COPY.refreshFailed,
+              details: message, action: { label: REVIEW_TAB_COPY.retry, run: async () => { await this.load(id) } } })
+          }
+        }
       } catch (error) {
         if (this.current(id, record, generation)) {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
@@ -304,14 +326,32 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       try {
         const resolution = await commands.resolveReviewTabRepository(record.context.connectionId, record.context.remoteId)
         if (!this.current(id, record, generation) || resolution.status === 'error') return false
+        const mergeBase = await commands.resolveMergeBase(
+          resolution.data.repoPath,
+          detail.request.baseOid,
+          detail.request.headOid,
+        )
+        if (!this.current(id, record, generation) || mergeBase.status === 'error') return false
         const diff = await commands.listDiffFiles(resolution.data.repoPath, {
-          kind: 'treeToTree', oldSha: detail.request.baseOid, newSha: detail.request.headOid,
+          kind: 'treeToTree', oldSha: mergeBase.data, newSha: detail.request.headOid,
         })
         if (!this.current(id, record, generation) || diff.status === 'error') return false
         const files = providerFilesFromDiff(diff.data)
-        if (files.length !== detail.request.changedFiles) return false
-        detail.files.items = files
+        const providerPaths = new Set(detail.files.items.flatMap(file => (
+          [file.path, file.previousPath].filter((path): path is string => path !== null)
+        )))
+        const localPaths = new Set(files.flatMap(file => (
+          [file.path, file.previousPath].filter((path): path is string => path !== null)
+        )))
+        if ([...providerPaths].some(path => !localPaths.has(path))) return false
+        const providerEntries = new Set(detail.files.items.map(file => file.path))
+        const appended = files.filter(file => !providerEntries.has(file.path))
+        const combinedCount = detail.files.items.length + appended.length
+        if (combinedCount !== detail.request.changedFiles) return false
+        detail.files.items.push(...appended)
         detail.files.nextCursor = null
+        record.linkedRepositoryPath = resolution.data.repoPath
+        record.linkedMergeBaseOid = mergeBase.data
         record.filesTruncated = 0
         return true
       } catch {

@@ -35,18 +35,22 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
   pendingAction.value = action
   actionError.value = null
   try {
-    const failure = await dashboard.checkPath(path)
-    if (failure !== null) {
-      const message = errorMessage(failure, DASHBOARD_ATTENTION_COPY.refreshFailed)
-      actionError.value = message
-      toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
-      return
-    }
     await openPath(path, null, { deferNavigation: true })
-    if (repoPath.value !== path || loadState.value !== 'ready' || repository.status === null || repository.stagingError !== null) {
-      const message = errorMessage(repository.stagingError, DASHBOARD_ATTENTION_COPY.openFailed)
+    if (repoPath.value !== path || loadState.value !== 'ready') {
+      const message = errorMessage(repository.error ?? repository.graphLoadError ?? repository.stagingError,
+        DASHBOARD_ATTENTION_COPY.openFailed)
       actionError.value = message
       toasts.show({ key: `dashboard-attention-open:${path}`, kind: 'error', message })
+      return
+    }
+    const refreshed = await repository.refreshRepository()
+    if (!refreshed || repoPath.value !== path || loadState.value !== 'ready' || repository.status === null
+      || repository.error !== null || repository.stagingError !== null || repository.graphLoadError !== null
+      || repository.branchLoadError !== null || !repository.branchesLoaded) {
+      const message = errorMessage(repository.refreshError ?? repository.branchLoadError ?? repository.graphLoadError
+        ?? repository.stagingError ?? repository.error, DASHBOARD_ATTENTION_COPY.refreshFailed)
+      actionError.value = message
+      toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
       return
     }
     if (stale) {

@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
+import { commitSha, makeBranch, parentSha } from '@/components/molecules/__tests__/repositoryFixtures'
 import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { currentRecentRepositoriesKey } from '@/constants/shell'
@@ -27,6 +28,19 @@ function attention(entries: StatusEntry[] = [], path = '/repo') {
   useRecentRepositories(pinia).recordRepository(path, 1)
   repository.$patch({ repoPath: path, loadState: 'ready', status: { head: 'main', headSha: null, detached: false, entries } })
   vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: null, detached: false, entries } })
+  vi.spyOn(commands, 'listBranches').mockResolvedValue({ status: 'ok', data: [makeBranch('main', commitSha)] })
+  vi.spyOn(repository, 'refreshRepository').mockImplementation(async () => {
+    const [status, branches] = await Promise.all([commands.getRepositoryStatus(path), commands.listBranches(path)])
+    if (status.status === 'error' || branches.status === 'error') {
+      repository.refreshError = status.status === 'error' ? status.error : branches.status === 'error' ? branches.error : null
+      return false
+    }
+    repository.status = status.data
+    repository.branches = branches.data
+    repository.stagingError = null
+    repository.branchesLoaded = true
+    return true
+  })
   const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
   return { wrapper, repository, shell: useShellStore(pinia), dashboard: useDashboardRepositoriesStore(pinia), toasts: useToastStore(pinia) }
 }
@@ -157,6 +171,47 @@ describe('Dashboard attention', () => {
     expect(shell.repositorySurface).toBe('graph')
   })
 
+  it('refreshes branches changed outside GitVane before opening a ready repository', async () => {
+    const { wrapper, repository, shell } = attention([changed])
+    repository.branches = [makeBranch('main', commitSha)]
+    vi.mocked(commands.listBranches).mockResolvedValue({ status: 'ok', data: [makeBranch('feature', parentSha)] })
+
+    await wrapper.get('li button').trigger('click')
+    await flushPromises()
+
+    expect(repository.refreshRepository).toHaveBeenCalledTimes(1)
+    expect(commands.listBranches).toHaveBeenCalledWith('/repo')
+    expect(repository.branches.map(branch => branch.name)).toEqual(['feature'])
+    expect(shell.activeView).toBe('repository')
+  })
+
+  it('shows the branch error and stays on Dashboard when View branches has no branches', async () => {
+    const path = '/unopened-branches'
+    const pinia = createPinia()
+    useRecentRepositories(pinia).recordRepository(path, 1)
+    useDashboardRepositoriesStore(pinia).snapshots[path] = { phase: 'ready',
+      status: { head: null, headSha: commitSha, detached: true, entries: [] },
+      branches: null, checkedAt: 1, message: null, detail: null }
+    const repository = useRepositoryStore(pinia)
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
+      repository.$patch({ repoPath: path, loadState: 'ready', status: { head: null, headSha: commitSha, detached: true, entries: [] },
+        branchLoadError: { code: 'ipc', message: 'Branches unreadable' } })
+    })
+    vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
+    const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
+    const shell = useShellStore(pinia)
+    const toasts = useToastStore(pinia)
+
+    await wrapper.get('li button').trigger('click')
+    await flushPromises()
+
+    expect(repository.loadRepository).toHaveBeenCalledWith(path, expect.any(String))
+    expect(shell.activeView).toBe('home')
+    expect(wrapper.get('[role="alert"]').text()).toBe('Branches unreadable')
+    expect(toasts.items[0]?.message).toBe('Branches unreadable')
+    expect(toasts.items[0]?.kind).toBe('error')
+  })
+
   it('keeps the dashboard open and shows the status error when checking again fails', async () => {
     const { wrapper, repository, shell, toasts } = attention([conflict])
     repository.stagingError = { code: 'ipc', message: 'Disk unavailable' }
@@ -192,7 +247,7 @@ describe('Dashboard attention', () => {
     expect(toasts.items[0]?.message).toBe('Status read failed')
   })
 
-  it('stays on the dashboard when opening fails after a successful status check', async () => {
+  it('stays on the dashboard when opening fails', async () => {
     const path = '/unopened'
     const pinia = createPinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
@@ -231,6 +286,7 @@ describe('Dashboard attention', () => {
     vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
       repository.$patch({ repoPath: path, loadState: 'ready', stagingError: { code: 'ipc', message: 'Working tree unreadable' } })
     })
+    vi.spyOn(repository, 'refreshRepository').mockResolvedValue(false)
     vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({
       status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [changed] },
     })

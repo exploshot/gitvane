@@ -18,8 +18,8 @@ import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const HEAD = 'a'.repeat(40)
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
@@ -42,11 +42,29 @@ beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()
   useProvidersStore().accounts = [account, { ...account, connectionId: 'second' }]
   commands.getProviderReview.mockImplementation((_repository, number) => Promise.resolve({ status: 'ok', data: review(number) }))
+  commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pr-1' })
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'second' }], unavailable: [] } })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
   commands.resolveMergeBase.mockImplementation((_path, baseOid) => Promise.resolve({ status: 'ok', data: baseOid }))
 })
 describe('independent provider review tabs', () => {
+  it('retries the durable PR ID when provider review detail finishes loading', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path', grantRecoveryCount: 0 } })
+    commands.resolveReviewPullRequestId
+      .mockResolvedValueOnce({ status: 'error', error: { message: 'sync won the first lookup' } })
+      .mockResolvedValue({ status: 'ok', data: 'synced-pr-id' })
+    const id = open()
+    await flushPromises()
+    const drafts = useReviewDraftsStore()
+    expect(drafts.records[id]?.pullRequestId).toBeNull()
+
+    await useReviewTabsStore().load(id)
+
+    expect(drafts.records[id]?.pullRequestId).toBe('synced-pr-id')
+    expect(drafts.isDurable(id)).toBe(true)
+    expect(commands.resolveReviewPullRequestId).toHaveBeenCalledTimes(2)
+  })
+
   it('deduplicates by account/repository/number and closes into the correct repository or review surface', () => {
     const workspace = useWorkspaceStore(), navigation = useRepositoryNavigation(), shell = useShellStore()
     const repo = workspace.openRepositoryTab('/repo')

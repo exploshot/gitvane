@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "4dd409f76fea9d669af20580fb0429d442de9d09",
-  "commandCount": 238,
+  "commandCount": 241,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -46,6 +46,7 @@
     "submit_review_draft",
     "compute_anchor_context_hash",
     "analyze_pull_request",
+    "resolve_review_pull_request_id",
     "get_review_analysis_manifest",
     "get_review_analysis_page",
     "set_review_density",
@@ -126,6 +127,7 @@
     "drop_stash",
     "get_worktree_wip_diff",
     "list_diff_files",
+    "resolve_merge_base",
     "get_diff_file",
     "get_diff_file_stats",
     "get_diff_context",
@@ -176,6 +178,7 @@
     "list_repository_grants",
     "revoke_repository_grant",
     "resolve_repository_provider_link",
+    "link_review_tab_repository",
     "resolve_local_repository_for_provider_remote",
     "resolve_local_repository_id",
     "resolve_remote_branch_review",

@@ -3,7 +3,7 @@ import { markRaw, toRaw } from 'vue'
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { unwrapIpc } from '@/api/ipcResult'
-import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
 import { useToastStore } from '@/stores/toasts'
@@ -189,7 +189,8 @@ function repositoryRefusal(reason: unknown): IpcReviewRepositoryRefusal | null {
 }
 
 export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
-  if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
+  if (reason instanceof ReviewAnalysisApiError && (reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND
+    || reason.ipcError.code === REVIEW_REPOSITORY_NOT_IN_SESSION)) {
     return { message: REVIEW_REPOSITORY_UNAVAILABLE, recovery: 'linkLocalRepository' }
   }
   const preparationRefusal = repositoryRefusal(reason)

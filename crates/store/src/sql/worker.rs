@@ -996,6 +996,59 @@ impl SqlStore {
         .await
     }
 
+    pub async fn relink_repository_provider_link(
+        &self,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        updated_at: i64,
+    ) -> Result<RepositoryProviderLinkOutcome> {
+        self.call(move |connection| {
+            store::relink_repository_provider_link(
+                connection,
+                &repository,
+                &provider_repository,
+                updated_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn relink_repository_provider_link_if_current(
+        &self,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        updated_at: i64,
+        expected_link: RepositoryProviderLinkRecord,
+    ) -> Result<RepositoryProviderLinkOutcome> {
+        self.call(move |connection| {
+            store::relink_repository_provider_link_if_current(
+                connection,
+                &repository,
+                &provider_repository,
+                updated_at,
+                &expected_link,
+            )
+        })
+        .await
+    }
+
+    pub async fn remove_repository_provider_link(
+        &self,
+        provider_repository_id: RecordId,
+        link_id: RecordId,
+        local_repository_id: RecordId,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            store::remove_repository_provider_link(
+                connection,
+                &provider_repository_id,
+                &link_id,
+                &local_repository_id,
+            )
+        })
+        .await
+    }
+
     #[cfg(feature = "test-support")]
     pub async fn test_delete_repository_provider_link(
         &self,
@@ -1012,6 +1065,16 @@ impl SqlStore {
         record: PullRequestRecord,
     ) -> Result<HeadReconciliation> {
         self.call(move |connection| store::upsert_pull_request(connection, &record)).await
+    }
+
+    pub async fn insert_review_pull_request_if_missing(
+        &self,
+        record: PullRequestRecord,
+    ) -> Result<RecordId> {
+        self.call(move |connection| {
+            store::insert_review_pull_request_if_missing(connection, &record)
+        })
+        .await
     }
 
     pub async fn advance_pull_request_head(

@@ -7,8 +7,8 @@ use store::{
 };
 
 use crate::sql_support::{
-    draft_comment, open_in, provider_account, provider_repository, repository, review_draft,
-    saved_pr_view, scratch, seed_chain, seeded_id, seeded_oid, BASE_TIMESTAMP,
+    draft_comment, open_in, provider_account, provider_repository, pull_request, repository,
+    review_draft, saved_pr_view, scratch, seed_chain, seeded_id, seeded_oid, BASE_TIMESTAMP,
     DRAFT_COMMENT_ID_SEED, PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
 };
 
@@ -38,6 +38,44 @@ const NEGATIVE_LINK_TIMESTAMP: i64 = -1;
 fn indexed_id(index: usize) -> RecordId {
     RecordId::parse(&format!("{index:0width$x}", index = index, width = RECORD_ID_HEX_WIDTH))
         .expect("indexed record id")
+}
+
+#[test]
+fn review_pull_request_insert_returns_the_id_stored_by_concurrent_sync() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
+    store::upsert_provider_repository(&mut connection, &provider_repository())
+        .expect("repository written");
+    let synced = pull_request(&head);
+    let missing = store::find_pull_request_by_provider_repository_and_number(
+        &mut connection,
+        &synced.provider_repository_id,
+        synced.number,
+    )
+    .expect("initial review lookup");
+    assert!(missing.is_none());
+
+    store::upsert_pull_request(&mut connection, &synced)
+        .expect("concurrent sync stored pull request");
+    let mut fetched = synced.clone();
+    fetched.id = seeded_id("f9");
+    fetched.title = "older provider response".to_string();
+    let resolved = store::insert_review_pull_request_if_missing(&mut connection, &fetched)
+        .expect("review insert resolved existing identity");
+
+    assert_eq!(resolved, synced.id);
+    let stored = store::find_pull_request(&mut connection, &synced.id)
+        .expect("stored pull request lookup")
+        .expect("synced pull request retained");
+    assert_eq!(stored.title, synced.title);
+    assert_eq!(
+        store::list_pull_requests(&mut connection, &synced.provider_repository_id)
+            .expect("pull request listing")
+            .len(),
+        1
+    );
 }
 
 #[test]

@@ -41,6 +41,7 @@ async reopenUnconfirmedReviewDraft(reviewDraftId: string) : Promise<Result<null,
 async submitReviewDraft(request: SubmitReviewDraftRequest) : Promise<Result<SubmitReviewDraftReceipt, IpcError>> {
 async computeAnchorContextHash(request: AnchorContextHashRequest) : Promise<Result<string, IpcError>> {
 async analyzePullRequest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
+async resolveReviewPullRequestId(review: WorkspaceReview) : Promise<Result<string, IpcError>> {
 async getReviewAnalysisManifest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
 async getReviewAnalysisPage(review: WorkspaceReview, ordinal: number, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisPage, IpcError>> {
 async setReviewDensity(request: SetReviewDensityRequest) : Promise<Result<ReviewDensity, IpcError>> {
@@ -172,6 +173,7 @@ async probeRepositoryPath(path: string) : Promise<Result<boolean, IpcError>> {
 async listRepositoryGrants() : Promise<Result<RepositoryGrantList, IpcError>> {
 async revokeRepositoryGrant(identity: string) : Promise<Result<boolean, IpcError>> {
 async resolveRepositoryProviderLink(repoPath: string) : Promise<Result<ForwardRepositoryLinkOutcome, IpcError>> {
+async linkReviewTabRepository(repoPath: string, connectionId: string, remoteId: string) : Promise<Result<null, IpcError>> {
 async resolveLocalRepositoryForProviderRemote(remoteUrl: string) : Promise<Result<ReverseRepositoryLinkResolution, IpcError>> {
 async resolveLocalRepositoryId(localRepositoryId: string) : Promise<Result<string, IpcError>> {
 async resolveRemoteBranchReview(request: ResolveRemoteBranchReviewRequest) : Promise<Result<ResolveRemoteBranchReviewResolution, IpcError>> {

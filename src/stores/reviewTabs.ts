@@ -7,6 +7,7 @@ import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useToastStore } from '@/stores/toasts'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { commands } from '@/types/generated/bindings'
 import type { DiffFileSummary, ProviderChangedFile, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
@@ -142,6 +143,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const result = await commands.syncPullRequests(repository(record.context))
         if (!this.current(id, record, generation)) return false
         if (result.status === 'error') { reportCachedLoadFailure(record, result.error.message, () => this.sync(id)); return false }
+        await useReviewDraftsStore().refreshRepository(id)
         return true
       } catch (error) {
         if (this.current(id, record, generation)) reportCachedLoadFailure(record, errorMessage(error, PROVIDER_COPY.operationFailed), () => this.sync(id))
@@ -245,6 +247,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           tasks.settle(resolvedTask)
         }
         record.detail.diagnostics = []
+        await useReviewDraftsStore().retryPullRequestIdAfterLoad(id)
       } catch (error) {
         if (this.current(id, record, generation)) {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)

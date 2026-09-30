@@ -399,7 +399,7 @@ export const REVIEW_REPOSITORY_REFUSAL_COPY: Record<IpcReviewRepositoryRefusal['
   overBudget: 'Repository preparation exceeded its resource budget.',
 }
 
-export const REVIEW_REPOSITORY_RECOVERY_COPY = 'Link a local repository, then retry.'
+export const REVIEW_REPOSITORY_RECOVERY_COPY = 'Link a local repository to continue.'
 
 export const REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY =
   'Close other active reviews and retry so unused sandboxes can be removed, or link a local repository.'

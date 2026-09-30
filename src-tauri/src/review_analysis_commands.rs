@@ -63,6 +63,7 @@ const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the loca
 const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
     "Review repository path does not match the cached provider repository";
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
+const REVIEW_NUMBER_MISMATCH: &str = "Fetched pull request number does not match the review";
 const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
     "Review analysis scope does not match the stored pull request";
 const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the current analysis";
@@ -172,6 +173,35 @@ async fn resolve_review_target(
     store: &store::SqlStore,
     provider: &ProviderService,
 ) -> Result<ResolvedReviewTarget, IpcError> {
+    let (account, repository, pull_request) =
+        resolve_review_record(review, store, provider).await?;
+    let repository_access = linked_repository(store, &repository.id).await?.map(Arc::new);
+    Ok(ResolvedReviewTarget { account, repository, pull_request, repository_access })
+}
+
+async fn resolve_review_record(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<
+    (store::ProviderAccountRecord, store::ProviderRepositoryRecord, store::PullRequestRecord),
+    IpcError,
+> {
+    let (account, repository, number) =
+        resolve_review_repository_record(review, store, provider).await?;
+    let pull_request = store
+        .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
+    Ok((account, repository, pull_request))
+}
+
+async fn resolve_review_repository_record(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<(store::ProviderAccountRecord, store::ProviderRepositoryRecord, i32), IpcError> {
     let number = i32::try_from(review.number)
         .map_err(|_| IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)))?;
     if number <= 0 {
@@ -197,13 +227,74 @@ async fn resolve_review_target(
     if !repository.full_path.eq_ignore_ascii_case(&review.full_path) {
         return Err(IpcError::from(invalid(REVIEW_REPOSITORY_PATH_MISMATCH)));
     }
-    let pull_request = store
+    Ok((account, repository, number))
+}
+
+pub(crate) async fn resolve_review_pull_request_id_impl(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<String, IpcError> {
+    let (_, repository, number) = resolve_review_repository_record(review, store, provider).await?;
+    if let Some(pull_request) = store
         .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
         .await
         .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
-    let repository_access = linked_repository(store, &repository.id).await?.map(Arc::new);
-    Ok(ResolvedReviewTarget { account, repository, pull_request, repository_access })
+    {
+        return Ok(pull_request.id.as_str().to_string());
+    }
+
+    let connection = provider.connection(&review.connection_id).await.map_err(IpcError::from)?;
+    let repository_identity = identity::RepositoryIdentity::new(
+        connection.adapter.scope().clone(),
+        identity::RemoteRepositoryId::new(&review.remote_id).map_err(IpcError::from)?,
+        identity::RepositoryLocator::parse(&repository.full_path).map_err(IpcError::from)?,
+    );
+    let request = connection
+        .adapter
+        .request(&repository_identity, review.number)
+        .await
+        .map_err(IpcError::from)?;
+    if request.number != review.number {
+        return Err(IpcError::from(invalid(REVIEW_NUMBER_MISMATCH)));
+    }
+    let record = store::PullRequestRecord {
+        id: store::RecordId::generate().map_err(IpcError::from)?,
+        provider_repository_id: repository.id,
+        remote_pull_request_id: request.id,
+        number,
+        title: request.title,
+        state: match request.state {
+            providers::contract::dto::ChangeRequestState::Open => store::PullRequestState::Open,
+            providers::contract::dto::ChangeRequestState::Merged => store::PullRequestState::Merged,
+            providers::contract::dto::ChangeRequestState::Closed => store::PullRequestState::Closed,
+            providers::contract::dto::ChangeRequestState::Locked => store::PullRequestState::Locked,
+        },
+        head_oid: store::CommitOid::parse(&request.head_oid).map_err(IpcError::from)?,
+        fetched_at: current_time().map_err(IpcError::from)?,
+        base_oid: request
+            .base_oid
+            .as_deref()
+            .map(store::CommitOid::parse)
+            .transpose()
+            .map_err(IpcError::from)?,
+        author: Some(request.author),
+        labels: None,
+        review_decision: None,
+        provider_updated_at: Some(request.updated_at.epoch_seconds()),
+    };
+    let id = store.insert_review_pull_request_if_missing(record).await.map_err(IpcError::from)?;
+    Ok(id.as_str().to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_review_pull_request_id(
+    review: WorkspaceReview,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<String, IpcError> {
+    resolve_review_pull_request_id_impl(&review, store.inner(), &provider).await
 }
 
 pub(crate) async fn validate_review_mark_scope(

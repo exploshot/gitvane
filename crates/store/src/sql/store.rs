@@ -59,6 +59,10 @@ const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
 #[cfg(feature = "test-fixtures")]
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
+const REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_remove_repository_provider_link";
+const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
+const EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED: &str =
+    "repository provider link changed during automatic relink";
 const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
 const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
@@ -589,11 +593,94 @@ pub fn persist_repository_provider_link(
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
+    write_repository_provider_link(
+        connection,
+        repository,
+        provider_repository,
+        updated_at,
+        false,
+        None,
+    )
+}
+
+pub fn relink_repository_provider_link(
+    connection: &mut SqliteConnection,
+    repository: &RepositoryRecord,
+    provider_repository: &ProviderRepositoryRecord,
+    updated_at: i64,
+) -> Result<RepositoryProviderLinkOutcome> {
+    write_repository_provider_link(
+        connection,
+        repository,
+        provider_repository,
+        updated_at,
+        true,
+        None,
+    )
+}
+
+pub fn relink_repository_provider_link_if_current(
+    connection: &mut SqliteConnection,
+    repository: &RepositoryRecord,
+    provider_repository: &ProviderRepositoryRecord,
+    updated_at: i64,
+    expected_link: &RepositoryProviderLinkRecord,
+) -> Result<RepositoryProviderLinkOutcome> {
+    write_repository_provider_link(
+        connection,
+        repository,
+        provider_repository,
+        updated_at,
+        true,
+        Some(expected_link),
+    )
+}
+
+fn write_repository_provider_link(
+    connection: &mut SqliteConnection,
+    repository: &RepositoryRecord,
+    provider_repository: &ProviderRepositoryRecord,
+    updated_at: i64,
+    replace_existing: bool,
+    expected_link: Option<&RepositoryProviderLinkRecord>,
+) -> Result<RepositoryProviderLinkOutcome> {
+    let operation = if replace_existing {
+        RELINK_REPOSITORY_PROVIDER_LINK_OPERATION
+    } else {
+        PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION
+    };
     unwrap_transaction(
-        PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION,
+        operation,
         REPOSITORY_PROVIDER_LINK_TABLE,
         connection.transaction::<RepositoryProviderLinkOutcome, SqlTransactionError, _>(
             |connection| {
+                if let Some(expected) = expected_link {
+                    let current = RepositoryProviderLinkRepository::find_by_provider_repository(
+                        connection,
+                        &provider_repository.id,
+                    )?;
+                    if !current.is_some_and(|link| {
+                        link.id == expected.id
+                            && link.local_repository_id == expected.local_repository_id
+                    }) {
+                        return Err(Error::Store {
+                            operation,
+                            table: REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
+                            detail: EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED.to_string(),
+                        }
+                        .into());
+                    }
+                }
+                let mut repository = repository.clone();
+                if let Some(existing) = RepositoryRepository::find_by_canonical_git_dir(
+                    connection,
+                    &repository.canonical_git_dir,
+                )? {
+                    repository.id = existing.id;
+                    repository.canonical_git_dir = existing.canonical_git_dir;
+                    repository.last_opened_at = existing.last_opened_at;
+                    repository.pinned_rank = existing.pinned_rank;
+                }
                 // see NGG-344: ownership is decided before any row is written,
                 // so a refused link leaves no repository behind.
                 let existing_link = RepositoryProviderLinkRepository::find_by_local_repository(
@@ -611,18 +698,22 @@ pub fn persist_repository_provider_link(
                                 connection,
                                 &provider_repository.id,
                             )?;
-                        if let Some(owner) = provider_owner {
-                            return Ok(
-                                RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(
-                                    owner,
-                                ),
-                            );
+                        match provider_owner {
+                            Some(owner) if replace_existing => Some(owner.id),
+                            Some(owner) => {
+                                return Ok(
+                                    RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(
+                                        owner,
+                                    ),
+                                );
+                            }
+                            None => None,
                         }
-                        None
                     }
                 };
 
-                RepositoryRepository::upsert(connection, repository)?;
+                RepositoryRepository::insert_if_absent(connection, &repository)?;
+                RepositoryRepository::upsert(connection, &repository)?;
                 ProviderRepositoryRepository::upsert(connection, provider_repository)?;
                 let id = match reused_link_id {
                     Some(existing_id) => existing_id,
@@ -635,9 +726,35 @@ pub fn persist_repository_provider_link(
                     updated_at,
                 };
                 RepositoryProviderLinkRepository::upsert(connection, &record)?;
+                ReviewDraftRepository::rebind_for_provider_repository(
+                    connection,
+                    &provider_repository.id,
+                    &repository.id,
+                )?;
                 Ok(RepositoryProviderLinkOutcome::Linked(record))
             },
         ),
+    )
+}
+
+pub fn remove_repository_provider_link(
+    connection: &mut SqliteConnection,
+    provider_repository_id: &RecordId,
+    link_id: &RecordId,
+    local_repository_id: &RecordId,
+) -> Result<usize> {
+    write_transaction(
+        connection,
+        REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION,
+        REPOSITORY_PROVIDER_LINK_TABLE,
+        |connection| {
+            RepositoryProviderLinkRepository::delete_by_provider_repository(
+                connection,
+                provider_repository_id,
+                link_id,
+                local_repository_id,
+            )
+        },
     )
 }
 
@@ -682,6 +799,38 @@ pub fn upsert_pull_request(
                 record.fetched_at,
             )?;
             Ok(reconciliation)
+        }),
+    )
+}
+
+pub fn insert_review_pull_request_if_missing(
+    connection: &mut SqliteConnection,
+    record: &PullRequestRecord,
+) -> Result<RecordId> {
+    unwrap_transaction(
+        UPSERT_PULL_REQUEST_OPERATION,
+        PULL_REQUEST_TABLE,
+        connection.immediate_transaction::<RecordId, SqlTransactionError, _>(|connection| {
+            if let Some(existing) = PullRequestRepository::find_by_provider_repository_and_number(
+                connection,
+                &record.provider_repository_id,
+                record.number,
+            )? {
+                return Ok(existing.id);
+            }
+            let id = PullRequestRepository::insert_for_review_identity(connection, record)?;
+            if id == record.id {
+                review_analysis::register_review_publication_for_pull_request(
+                    connection, &id, true,
+                )?;
+                PullRequestRepository::reconcile_head(
+                    connection,
+                    &id,
+                    &record.head_oid,
+                    record.fetched_at,
+                )?;
+            }
+            Ok(id)
         }),
     )
 }

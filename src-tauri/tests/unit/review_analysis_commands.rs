@@ -359,6 +359,55 @@ fn target_with_head(head_oid: String) -> ResolvedReviewTarget {
 }
 
 #[tokio::test]
+async fn live_review_without_cached_pull_request_persists_durable_draft_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
+    let target = target();
+    store.upsert_provider_account(target.account.clone()).await.unwrap();
+    store.upsert_provider_repository(target.repository.clone()).await.unwrap();
+    assert!(store
+        .find_pull_request_by_provider_repository_and_number(
+            target.repository.id.clone(),
+            PULL_REQUEST_NUMBER,
+        )
+        .await
+        .unwrap()
+        .is_none());
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(github_pull_for_capture(HEAD_OID, 1)),
+    ]);
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&scope(), Arc::clone(&transport)),
+    )
+    .await;
+
+    let first_id =
+        resolve_review_pull_request_id_impl(&workspace_review(), &store, &provider).await.unwrap();
+    let stored = store
+        .find_pull_request_by_provider_repository_and_number(
+            target.repository.id.clone(),
+            PULL_REQUEST_NUMBER,
+        )
+        .await
+        .unwrap()
+        .expect("live review persisted");
+    assert_eq!(first_id, stored.id.as_str());
+    assert_eq!(stored.remote_pull_request_id, REMOTE_PULL_REQUEST_ID);
+    assert_eq!(stored.head_oid.as_str(), HEAD_OID);
+    assert_eq!(stored.base_oid.as_ref().map(CommitOid::as_str), Some(TARGET_TIP_OID));
+    let second_id =
+        resolve_review_pull_request_id_impl(&workspace_review(), &store, &provider).await.unwrap();
+    assert_eq!(second_id, first_id);
+    transport.assert_paths(&[
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+    ]);
+}
+
+#[tokio::test]
 async fn dependency_review_rejects_abbreviated_revisions_as_invalid() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());

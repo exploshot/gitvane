@@ -13,7 +13,7 @@ import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { reviewCanvasRectIntersects, useReviewCanvasViewport } from '@/composables/useReviewCanvasViewport'
 import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout, reviewSelectionFallback } from '@/composables/useReviewConstellationLayout'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
+import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { REVIEW_CONSTELLATION_DESIGN_COPY as designCopy } from '@/constants/reviewConstellation'
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import type {
@@ -28,6 +28,7 @@ import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
+  REVIEW_RECOVERY_COPY,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_ICONS,
   REVIEW_CANVAS_NODE_COPY as nodeCopy,
@@ -101,6 +102,7 @@ const props = withDefaults(defineProps<{
   progress?: ReviewRepositoryProgress | null
   analyzing?: boolean
   error?: string | null
+  recovery?: ReviewAnalysisRecovery | null
   canRecover?: boolean
   recovering?: boolean
   fileDiffs?: Readonly<Record<string, ReviewFileDiffState>>
@@ -119,6 +121,7 @@ const props = withDefaults(defineProps<{
   phase: null,
   progress: null,
   error: null,
+  recovery: null,
   canRecover: false,
   recovering: false,
   fileDiffs: () => ({}),
@@ -144,6 +147,7 @@ const emit = defineEmits<{
   selectStack: [stack: ReviewStack | null]
   analyze: []
   recover: []
+  linkRepository: []
   requestOrdinal: [ordinal: number]
 }>()
 
@@ -218,18 +222,24 @@ const simplified = computed(() => viewport.zoom.value < REVIEW_CANVAS_SIMPLIFY_Z
 const detailedEdges = computed(() => viewport.zoom.value >= REVIEW_CANVAS_EDGE_DETAIL_ZOOM)
 
 const actionLabel = computed(() => {
+  if (props.recovery === 'linkLocalRepository') return REVIEW_ANALYSIS_COPY.linkLocalRepository
+  if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
+  if (props.error !== null) return REVIEW_ANALYSIS_COPY.retry
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
 const emptyLine = computed(() => props.analysis === null
-  ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : REVIEW_ANALYSIS_COPY.unavailableTitle)
+  ? (props.error === null || props.recovery === 'linkLocalRepository' ? REVIEW_ANALYSIS_COPY.noPlanTitle : REVIEW_ANALYSIS_COPY.unavailableTitle)
   : copy.noSteps)
-const emptyDetail = computed(() => props.analysis === null
+const emptyDetail = computed(() => props.recovery === 'linkLocalRepository' ? props.error ?? undefined
+  : props.analysis === null
   ? (props.error === null ? REVIEW_ANALYSIS_COPY.noPlanBody : REVIEW_ANALYSIS_COPY.unavailableBody)
   : undefined)
 
 function primaryAction(): void {
-  emit('analyze')
+  if (props.recovery === 'linkLocalRepository') emit('linkRepository')
+  else if (props.canRecover) emit('recover')
+  else emit('analyze')
 }
 
 const pathByFileId = computed(() => {
@@ -833,6 +843,7 @@ defineExpose({
     >
       <div v-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">
+        <p v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">{{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] }}</p>
         <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
         <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
       </div>
@@ -846,7 +857,7 @@ defineExpose({
           :detail="emptyDetail"
         />
         <GcButton
-          v-if="error === null"
+          v-if="error === null || recovery === 'linkLocalRepository' || canRecover"
           variant="ghost"
           :disabled="actionDisabled"
           @click="primaryAction"

@@ -16,12 +16,14 @@ const mockTabs = vi.hoisted(() => ({ records: {}, available: vi.fn(() => true) }
 vi.mock('@/stores/reviewTabs', () => ({ useReviewTabsStore: () => mockTabs }))
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
 vi.mock('@/types/generated/bindings', () => ({
+  PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 },
   commands: {
     analyzePullRequest: vi.fn(),
     getReviewAnalysisManifest: vi.fn(),
     getReviewDensity: vi.fn(),
     getReviewNodeExpansions: vi.fn(),
     resolveReviewTabRepository: vi.fn(),
+    resolveReviewPullRequestId: vi.fn(),
     listStacksForRepository: vi.fn(),
   },
 }))
@@ -53,6 +55,7 @@ function progressChannel(index: number): Channel<ReviewRepositoryProgress> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(commands.resolveReviewPullRequestId).mockResolvedValue({ status: 'ok', data: 'request-id' })
   setActivePinia(createPinia())
   mockTabs.records = {}
 })

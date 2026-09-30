@@ -12,15 +12,47 @@ const SAVE_OPERATION: &str = "review_draft_save";
 const LIST_OPERATION: &str = "review_draft_list";
 const FIND_OPERATION: &str = "review_draft_find";
 const SWEEP_OPERATION: &str = "review_draft_sweep_interrupted_submissions";
+const REBIND_OPERATION: &str = "review_draft_rebind_repository";
 const HEAD_CONFLICT: &str =
     "review draft head may only advance through the pull request head reconcile path";
 const STATE_CONFLICT: &str = "review draft is not in the expected state for this transition";
 const CONTENT_SAVE_STATE_CONFLICT: &str =
     "review draft content can only be saved while the draft is drafting";
+const REPOSITORY_CONFLICT: &str =
+    "review draft repository changed; refresh the linked repository before saving";
 
 pub(crate) struct ReviewDraftRepository;
 
 impl ReviewDraftRepository {
+    pub(crate) fn rebind_for_provider_repository(
+        conn: &mut SqliteConnection,
+        provider_repository_id: &RecordId,
+        local_repository_id: &RecordId,
+    ) -> Result<usize> {
+        use crate::sql::schema::pull_request::dsl as pull_request_dsl;
+        use crate::sql::schema::review_draft::dsl as review_draft_dsl;
+
+        diesel::update(
+            review_draft_dsl::review_draft
+                .filter(review_draft_dsl::local_repository_id.ne(local_repository_id))
+                .filter(
+                    review_draft_dsl::pull_request_id.eq_any(
+                        pull_request_dsl::pull_request
+                            .filter(
+                                pull_request_dsl::provider_repository_id.eq(provider_repository_id),
+                            )
+                            .select(pull_request_dsl::id),
+                    ),
+                ),
+        )
+        .set((
+            review_draft_dsl::local_repository_id.eq(local_repository_id),
+            review_draft_dsl::worktree_id.eq(None::<RecordId>),
+        ))
+        .execute(conn)
+        .map_err(|error| map_backend_error(REBIND_OPERATION, REVIEW_DRAFT_TABLE, error))
+    }
+
     pub(crate) fn save_metadata(
         conn: &mut SqliteConnection,
         record: &ReviewDraftRecord,
@@ -29,7 +61,7 @@ impl ReviewDraftRepository {
 
         record.validated()?;
         let stored = Self::find_head_and_state(conn, &record.id)?;
-        if let Some((head, state)) = stored {
+        if let Some((head, state, local_repository_id)) = stored {
             if head != record.head_oid {
                 return Err(Error::Validation {
                     reason: format!("{HEAD_CONFLICT}: {}", record.id),
@@ -38,6 +70,11 @@ impl ReviewDraftRepository {
             if state != ReviewDraftState::Drafting {
                 return Err(Error::Validation {
                     reason: format!("{CONTENT_SAVE_STATE_CONFLICT}: {}", record.id),
+                });
+            }
+            if local_repository_id != record.local_repository_id {
+                return Err(Error::Validation {
+                    reason: format!("{REPOSITORY_CONFLICT}: {}", record.id),
                 });
             }
             // NGG-343: state is lifecycle-owned; a content save never writes
@@ -108,12 +145,16 @@ impl ReviewDraftRepository {
     fn find_head_and_state(
         conn: &mut SqliteConnection,
         id: &RecordId,
-    ) -> Result<Option<(CommitOid, ReviewDraftState)>> {
+    ) -> Result<Option<(CommitOid, ReviewDraftState, RecordId)>> {
         use crate::sql::schema::review_draft::dsl as review_draft_dsl;
 
         review_draft_dsl::review_draft
             .find(id)
-            .select((review_draft_dsl::head_oid, review_draft_dsl::state))
+            .select((
+                review_draft_dsl::head_oid,
+                review_draft_dsl::state,
+                review_draft_dsl::local_repository_id,
+            ))
             .first(conn)
             .optional()
             .map_err(|error| map_backend_error(FIND_OPERATION, REVIEW_DRAFT_TABLE, error))

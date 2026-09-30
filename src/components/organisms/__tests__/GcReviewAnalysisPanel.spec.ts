@@ -372,7 +372,9 @@ describe('GcReviewAnalysisPanel', () => {
       analysis: null, density: '1x', error: 'Link a local repository.', recovery: 'linkLocalRepository',
     } })
     expect(linked.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
-    await linked.get('.review-analysis-actions button').trigger('click')
+    expect(linked.find('[role="alert"]').exists()).toBe(false)
+    expect(linked.get('.review-analysis-panel').text()).toContain('Link a local repository.')
+    await linked.get('.review-analysis-empty button').trigger('click')
     expect(linked.emitted('linkRepository')).toHaveLength(1)
     expect(linked.emitted('analyze')).toBeUndefined()
     const refused = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: 'Invalid review data.' } })

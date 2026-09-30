@@ -166,7 +166,7 @@ async fn silently_links_an_open_clone_recorded_only_as_a_repository_grant() {
         1
     );
 
-    let (resolved, path) = resolve_review_tab_repository_impl(
+    let (resolved, path, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",
@@ -192,7 +192,7 @@ async fn silently_links_the_only_known_clone_with_a_matching_remote() {
     let local_id = known_clone(&store, &root, "matching", FULL_PATH, true).await;
     assert_eq!(store.list_repositories().await.expect("known clones").len(), 2);
 
-    let (resolved, _) = resolve_review_tab_repository_impl(
+    let (resolved, _, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",
@@ -211,10 +211,43 @@ async fn silently_links_the_only_known_clone_with_a_matching_remote() {
 }
 
 #[tokio::test]
+async fn corrupt_saved_grant_does_not_hide_a_healthy_matching_clone() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let local_id = known_clone(&store, &root, "matching", FULL_PATH, true).await;
+    let database = root.path().join("state").join(store::SQL_DATABASE_FILE_NAME);
+    let connection = rusqlite::Connection::open(database).expect("fixture database");
+    connection
+        .execute(
+            "INSERT INTO durable_authorized_repositories (grantee, record_key, payload) VALUES (?1, ?2, ?3)",
+            rusqlite::params!["gui", "0-corrupt-grant", vec![0xff_u8]],
+        )
+        .expect("corrupt grant inserted");
+
+    let (resolved, _, recoveries) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("healthy clone linked despite corrupt grant");
+
+    assert_eq!(resolved, local_id);
+    assert_eq!(recoveries.len(), 1);
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .expect("link persisted");
+    assert_eq!(link.local_repository_id, local_id);
+}
+
+#[tokio::test]
 async fn mixed_case_cached_path_matches_lowercase_remote_for_auto_and_manual_links() {
     let (root, store, identity, provider_id) = fixture_with_path(MIXED_CASE_FULL_PATH).await;
     let local_id = known_clone(&store, &root, "automatic", FULL_PATH, true).await;
-    let (resolved, _) = resolve_review_tab_repository_impl(
+    let (resolved, _, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",
@@ -257,7 +290,7 @@ async fn links_a_known_clone_without_a_stored_worktree_record() {
     assert_eq!(store.list_repositories().await.expect("known repositories").len(), 1);
     assert_eq!(store.list_worktrees(local_id.clone()).await.expect("known worktrees").len(), 0);
 
-    let (resolved, _) = resolve_review_tab_repository_impl(
+    let (resolved, _, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",
@@ -288,7 +321,7 @@ async fn skips_a_worktree_less_known_repository_and_links_the_matching_known_clo
     let local_id = known_clone(&store, &root, "matching", FULL_PATH, true).await;
     assert_eq!(store.list_repositories().await.expect("known repositories").len(), 2);
 
-    let (resolved, _) = resolve_review_tab_repository_impl(
+    let (resolved, _, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",
@@ -443,7 +476,7 @@ async fn leaves_multiple_matching_clones_for_manual_selection() {
     link_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, discovery)
         .await
         .expect("manual resolution");
-    let (resolved, _) = resolve_review_tab_repository_impl(
+    let (resolved, _, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",
@@ -469,7 +502,7 @@ async fn deleted_linked_clone_is_replaced_by_a_new_matching_open_clone() {
     std::fs::remove_dir_all(root.path().join("deleted")).expect("old clone removed");
     let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
 
-    let (resolved, _) = resolve_review_tab_repository_impl(
+    let (resolved, _, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",
@@ -498,7 +531,7 @@ async fn linked_clone_with_changed_remote_is_replaced_by_matching_clone() {
         .expect("remote changed");
     let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
 
-    let (resolved, _) = resolve_review_tab_repository_impl(
+    let (resolved, _, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",
@@ -542,7 +575,7 @@ async fn linked_clone_without_live_grant_keeps_link_until_grant_returns() {
         .expect("link retained");
     assert_eq!(retained.id, original.id);
 
-    let (resolved, _) = resolve_review_tab_repository_impl(
+    let (resolved, _, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",
@@ -604,7 +637,7 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
     std::fs::remove_dir_all(root.path().join("old")).expect("old clone removed");
     let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
 
-    let (resolved, _) = resolve_review_tab_repository_impl(
+    let (resolved, _, _) = resolve_review_tab_repository_impl(
         &store,
         &identity,
         "connection",

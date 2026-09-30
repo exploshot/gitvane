@@ -5,6 +5,7 @@ import { errorMessage } from '@/utils/ipcError'
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
+import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/types/generated/bindings'
 import type {
@@ -93,6 +94,7 @@ async function resolveLocalRepositoryId(context: WorkspaceReview): Promise<{ id:
         || resolution.error.code === REVIEW_REPOSITORY_NOT_IN_SESSION
         ? REVIEW_REPOSITORY_UNAVAILABLE : resolution.error.message, repoPath: null }
     }
+    reportReviewRepositoryGrantRecoveries(resolution.data.grantRecoveryCount)
     return { id: resolution.data.localRepositoryId, error: null, repoPath: resolution.data.repoPath }
   } catch (err) {
     return { id: null, error: errorMessage(err, REVIEW_DRAFT_COPY.saveFailed), repoPath: null }
@@ -170,6 +172,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     records: {} as Record<string, ReviewDraftTabState>,
     timers: {} as Record<string, ReturnType<typeof setTimeout> | undefined>,
     refreshGenerations: {} as Record<string, number>,
+    pullRequestRetryStates: {} as Record<string, 'waiting' | 'attempted'>,
     composerBodies: {} as Record<string, Record<string, ComposerDraft>>,
   }),
   actions: {
@@ -200,6 +203,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     },
     async register(id: string, context: WorkspaceReview): Promise<void> {
       this.refreshGenerations[id] = 0
+      delete this.pullRequestRetryStates[id]
       this.records[id] = {
         context: { ...context },
         localRepositoryId: null,
@@ -232,7 +236,21 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           record.syncState = 'unavailable'
           record.error = repoError ?? pullRequestError ?? REVIEW_DRAFT_COPY.unavailable
         }
+        if (this.pullRequestRetryStates[id] === 'waiting' && record.pullRequestId === null) {
+          void this.retryPullRequestIdAfterLoad(id)
+        }
       }
+    },
+    async retryPullRequestIdAfterLoad(id: string): Promise<void> {
+      const record = this.records[id]
+      if (record === undefined || record.pullRequestId !== null
+        || this.pullRequestRetryStates[id] === 'attempted') return
+      if (record.syncState === 'resolving') {
+        this.pullRequestRetryStates[id] = 'waiting'
+        return
+      }
+      this.pullRequestRetryStates[id] = 'attempted'
+      await this.refreshRepository(id)
     },
     async refreshRepository(id: string): Promise<void> {
       const record = this.records[id]
@@ -272,6 +290,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       if (this.records[id] !== record) return
       delete this.records[id]
       delete this.refreshGenerations[id]
+      delete this.pullRequestRetryStates[id]
       delete this.composerBodies[id]
     },
     ensureDraft(id: string, baseOid: string, headOid: string): ReviewDraftDto | null {

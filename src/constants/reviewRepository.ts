@@ -10,3 +10,8 @@ export const REVIEW_REPOSITORY_LINK_COPY = {
   noMatch: 'This local repository does not match the pull request. Choose a matching clone.',
   failed: 'The local repository could not be linked.',
 } as const
+
+export const REVIEW_REPOSITORY_GRANT_RECOVERY_COPY = {
+  toastKey: 'review-repository-grant-recovery',
+  message: (count: number): string => `${count} saved repository access ${count === 1 ? 'record is' : 'records are'} unreadable. The matching local clone was linked.`,
+} as const

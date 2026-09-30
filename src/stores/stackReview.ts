@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { isStackList, isStackNavigationView } from '@/composables/useStackPlan'
+import { reportReviewRepositoryGrantRecoveries } from '@/composables/reportReviewRepositoryGrantRecoveries'
 import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -63,6 +64,7 @@ export const useStackReviewStore = defineStore('stackReview', {
           state.error = state.repositoryUnavailable ? REVIEW_REPOSITORY_UNAVAILABLE : resolution.error.message
           return
         }
+        reportReviewRepositoryGrantRecoveries(resolution.data.grantRecoveryCount)
         const listing = await commands.listStacksForRepository(resolution.data.repoPath)
         if (!current()) return
         if (listing.status === 'error') throw new Error(listing.error.message)

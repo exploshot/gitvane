@@ -704,6 +704,42 @@ pub fn upsert_pull_request(
     )
 }
 
+pub fn insert_review_pull_request_if_missing(
+    connection: &mut SqliteConnection,
+    record: &PullRequestRecord,
+) -> Result<RecordId> {
+    unwrap_transaction(
+        UPSERT_PULL_REQUEST_OPERATION,
+        PULL_REQUEST_TABLE,
+        connection.immediate_transaction::<RecordId, SqlTransactionError, _>(|connection| {
+            if let Some(existing) = PullRequestRepository::find_by_provider_repository_and_number(
+                connection,
+                &record.provider_repository_id,
+                record.number,
+            )? {
+                return Ok(existing.id);
+            }
+            let id = PullRequestRepository::insert_for_review_identity(connection, record)?;
+            if id == record.id {
+                review_analysis::register_review_publication_for_pull_request(
+                    connection, &id, true,
+                )?;
+                PullRequestRepository::reconcile_head(
+                    connection,
+                    &id,
+                    &record.head_oid,
+                    record.fetched_at,
+                )?;
+                pull_request_sync::advance_cache_revision(
+                    connection,
+                    &record.provider_repository_id,
+                )?;
+            }
+            Ok(id)
+        }),
+    )
+}
+
 pub fn advance_pull_request_head(
     connection: &mut SqliteConnection,
     pull_request_id: &RecordId,

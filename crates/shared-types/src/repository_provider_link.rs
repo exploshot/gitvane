@@ -71,6 +71,7 @@ pub enum ReverseRepositoryLinkResolution {
 pub struct ReviewTabRepositoryResolution {
     pub local_repository_id: String,
     pub repo_path: String,
+    pub grant_recovery_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

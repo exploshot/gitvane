@@ -368,11 +368,11 @@ pub async fn resolve_review_tab_repository_impl(
         .connected_account_identity_from_connection(&connection_id)
         .await
         .map_err(IpcError::from)?;
-    let (local_repository_id, canonical_git_dir) =
+    let (local_repository_id, canonical_git_dir, recoveries) =
         resolve_review_tab_store(store, &identity, &connection_id, &remote_id, |git_dir| {
             match admitted_worktree_for_common_directory(git_dir) {
                 Ok(path) => repository_path_str(&path).map(|path| Some(path.to_string())),
-                Err(Error::RepositoryNotInSession { .. } | Error::Repo { .. }) => Ok(None),
+                Err(Error::RepositoryNotInSession { .. }) => Ok(None),
                 Err(error) => Err(error),
             }
         })
@@ -387,6 +387,7 @@ pub async fn resolve_review_tab_repository_impl(
     Ok(ReviewTabRepositoryResolution {
         local_repository_id: local_repository_id.as_str().to_string(),
         repo_path: repo_path.to_string(),
+        grant_recovery_count: recoveries.len(),
     })
 }
 

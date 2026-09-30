@@ -4,6 +4,7 @@ import { effectScope, nextTick, watchEffect } from 'vue'
 
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useToastStore } from '@/stores/toasts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { DraftCommentDto, ReviewDraftDto, SaveReviewDraftRequest, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -179,6 +180,50 @@ describe('useReviewDraftsStore register', () => {
     expect(store.records[TAB_ID]?.pullRequestId).toBe('pull-request-42')
     expect(commands.resolveReviewPullRequestId).toHaveBeenCalledWith(context())
     expect(store.isDurable(TAB_ID)).toBe(true)
+  })
+
+  it('retries a missing durable PR ID once after the review finishes loading', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path', grantRecoveryCount: 0 } })
+    commands.resolveReviewPullRequestId
+      .mockResolvedValueOnce({ status: 'error', error: { message: 'sync stored the PR first' } })
+      .mockResolvedValue({ status: 'ok', data: 'synced-pr-id' })
+    const store = useReviewDraftsStore()
+    await store.register(TAB_ID, context())
+    expect(store.isDurable(TAB_ID)).toBe(false)
+
+    await store.retryPullRequestIdAfterLoad(TAB_ID)
+    await store.retryPullRequestIdAfterLoad(TAB_ID)
+
+    expect(store.records[TAB_ID]?.pullRequestId).toBe('synced-pr-id')
+    expect(store.isDurable(TAB_ID)).toBe(true)
+    expect(commands.resolveReviewPullRequestId).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the one retry when review detail loads before initial ID resolution finishes', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path', grantRecoveryCount: 0 } })
+    let failInitial: (value: { status: 'error'; error: { message: string } }) => void = () => {}
+    commands.resolveReviewPullRequestId
+      .mockImplementationOnce(() => new Promise((resolve) => { failInitial = resolve }))
+      .mockResolvedValue({ status: 'ok', data: 'synced-pr-id' })
+    const store = useReviewDraftsStore()
+    const registration = store.register(TAB_ID, context())
+    await store.retryPullRequestIdAfterLoad(TAB_ID)
+    failInitial({ status: 'error', error: { message: 'sync won the first lookup' } })
+    await registration
+
+    await vi.waitFor(() => expect(store.records[TAB_ID]?.pullRequestId).toBe('synced-pr-id'))
+    expect(commands.resolveReviewPullRequestId).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports damaged saved grants once while using a healthy linked clone', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path', grantRecoveryCount: 2 } })
+    const store = useReviewDraftsStore()
+
+    await store.register(TAB_ID, context())
+
+    expect(store.isDurable(TAB_ID)).toBe(true)
+    expect(useToastStore().items).toMatchObject([{ kind: 'warning' }])
+    expect(useToastStore().items[0]?.message).toContain('2 saved repository access records')
   })
 
   it('keeps a saved draft state when sync resolves the same repository again', async () => {

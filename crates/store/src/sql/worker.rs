@@ -1021,6 +1021,16 @@ impl SqlStore {
         self.call(move |connection| store::upsert_pull_request(connection, &record)).await
     }
 
+    pub async fn insert_review_pull_request_if_missing(
+        &self,
+        record: PullRequestRecord,
+    ) -> Result<RecordId> {
+        self.call(move |connection| {
+            store::insert_review_pull_request_if_missing(connection, &record)
+        })
+        .await
+    }
+
     pub async fn advance_pull_request_head(
         &self,
         pull_request_id: RecordId,

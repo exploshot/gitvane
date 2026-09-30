@@ -41,6 +41,23 @@ beforeEach(() => {
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'second' }], unavailable: [] } })
 })
 describe('independent provider review tabs', () => {
+  it('retries the durable PR ID when provider review detail finishes loading', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path', grantRecoveryCount: 0 } })
+    commands.resolveReviewPullRequestId
+      .mockResolvedValueOnce({ status: 'error', error: { message: 'sync won the first lookup' } })
+      .mockResolvedValue({ status: 'ok', data: 'synced-pr-id' })
+    const id = open()
+    await flushPromises()
+    const drafts = useReviewDraftsStore()
+    expect(drafts.records[id]?.pullRequestId).toBeNull()
+
+    await useReviewTabsStore().load(id)
+
+    expect(drafts.records[id]?.pullRequestId).toBe('synced-pr-id')
+    expect(drafts.isDurable(id)).toBe(true)
+    expect(commands.resolveReviewPullRequestId).toHaveBeenCalledTimes(2)
+  })
+
   it('deduplicates by account/repository/number and closes into the correct repository or review surface', () => {
     const workspace = useWorkspaceStore(), navigation = useRepositoryNavigation(), shell = useShellStore()
     const repo = workspace.openRepositoryTab('/repo')

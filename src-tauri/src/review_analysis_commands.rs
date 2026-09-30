@@ -257,8 +257,7 @@ pub(crate) async fn resolve_review_pull_request_id_impl(
         review_decision: None,
         provider_updated_at: Some(request.updated_at.epoch_seconds()),
     };
-    let id = record.id.clone();
-    store.upsert_pull_request(record).await.map_err(IpcError::from)?;
+    let id = store.insert_review_pull_request_if_missing(record).await.map_err(IpcError::from)?;
     Ok(id.as_str().to_string())
 }
 

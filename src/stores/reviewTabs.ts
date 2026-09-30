@@ -102,6 +102,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (record.detail?.request.headOid !== result.data.request.headOid) record.receipt = null
         record.detail = result.data
         record.pages = 1
+        await useReviewDraftsStore().retryPullRequestIdAfterLoad(id)
       } catch (error) { if (this.current(id, record, generation)) record.error = errorMessage(error, PROVIDER_COPY.operationFailed) }
       finally { if (this.current(id, record, generation)) record.busy = false }
     },

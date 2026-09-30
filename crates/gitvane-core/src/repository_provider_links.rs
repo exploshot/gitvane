@@ -490,7 +490,7 @@ pub async fn resolve_review_tab_repository_impl(
     connection_id: &str,
     remote_id: &str,
     admitted_worktree: impl Fn(&Path) -> Result<Option<String>, Error>,
-) -> Result<(store::RecordId, String), Error> {
+) -> Result<(store::RecordId, String, Vec<Error>), Error> {
     let account = store
         .find_provider_account_by_natural_key(
             identity.provider_kind,
@@ -582,27 +582,37 @@ pub async fn resolve_review_tab_repository_impl(
     } else {
         None
     };
-    let link = match link {
-        Some(link) => link,
+    let (link, recoveries) = match link {
+        Some(link) => (link, Vec::new()),
         None => {
             let grants = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?;
-            if let Some(error) = grants.recoveries.into_iter().next() {
-                return Err(error);
-            }
+            let mut recoveries = grants.recoveries;
             let mut candidates = BTreeMap::new();
             for grant in grants.grants {
-                if let Some(path) = admitted_worktree(Path::new(&grant.identity))? {
-                    candidates.insert(grant.identity, path);
+                match admitted_worktree(Path::new(&grant.identity)) {
+                    Ok(Some(path)) => {
+                        candidates.insert(grant.identity, path);
+                    }
+                    Ok(None) => {}
+                    Err(error) => recoveries.push(error),
                 }
             }
             let candidate_count = candidates.len();
+            let mut healthy_count = 0;
             let mut matching = Vec::new();
             for (git_dir, repo_path) in candidates {
                 let path = Path::new(&repo_path);
                 if !path.exists() {
                     continue;
                 }
-                let discovery = repository_link_discovery(path, Path::new(&git_dir))?;
+                let discovery = match repository_link_discovery(path, Path::new(&git_dir)) {
+                    Ok(discovery) => discovery,
+                    Err(error) => {
+                        recoveries.push(error);
+                        continue;
+                    }
+                };
+                healthy_count += 1;
                 if discovery.identities.iter().any(|remote| {
                     remote_matches_repository(
                         remote,
@@ -616,6 +626,9 @@ pub async fn resolve_review_tab_repository_impl(
             let git_dir = match matching.len() {
                 1 => matching.remove(0),
                 0 => {
+                    if healthy_count == 0 && !recoveries.is_empty() {
+                        return Err(recoveries.remove(0));
+                    }
                     let reason = if candidate_count == 0 {
                         REVIEW_TAB_NO_LOCAL_LINK
                     } else {
@@ -647,7 +660,7 @@ pub async fn resolve_review_tab_repository_impl(
                     now_unix_seconds()?,
                 )
                 .await?;
-            match outcome {
+            let link = match outcome {
                 store::RepositoryProviderLinkOutcome::Linked(link) => link,
                 store::RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(link)
                     if link.local_repository_id == repository.id =>
@@ -663,7 +676,8 @@ pub async fn resolve_review_tab_repository_impl(
                         ),
                     });
                 }
-            }
+            };
+            (link, recoveries)
         }
     };
     let local_repository_id = link.local_repository_id.clone();
@@ -673,7 +687,7 @@ pub async fn resolve_review_tab_repository_impl(
             table: store::REPOSITORY_TABLE.to_string(),
             detail: format!("{REVIEW_TAB_DANGLING_LINK}: {local_repository_id}"),
         })?;
-    Ok((local_repository_id, repository.canonical_git_dir.as_str().to_string()))
+    Ok((local_repository_id, repository.canonical_git_dir.as_str().to_string(), recoveries))
 }
 
 pub async fn link_review_tab_repository_impl(

@@ -315,7 +315,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
     "compare_dependencies",
     "get_dependency_insight",
     "scan_dependencies_online",
-    "save_worktree_view_state",
+    "patch_worktree_view_state",
     "continue_rebase_plan",
     "abort_rebase",
     "resolve_merge_conflicts",

@@ -858,6 +858,70 @@ pub struct RepositoryPaneLayout {
     pub diff_closed: bool,
 }
 
+const EXPLORER_SECTIONS_MAX_ENTRIES: usize = 4096;
+const EXPLORER_SECTION_KEY_MAX_BYTES: usize = 1024;
+const EXPLORER_SECTIONS_MAX_SERIALIZED_BYTES: usize = 32 * 1024;
+const EXPLORER_SECTIONS_JSON_FRAMING_BYTES: usize = 2;
+const EXPLORER_SECTIONS_JSON_SEPARATOR_BYTES: usize = 1;
+const EXPLORER_SECTIONS_JSON_TRUE_BYTES: usize = 4;
+const EXPLORER_SECTIONS_JSON_FALSE_BYTES: usize = 5;
+
+fn deserialize_explorer_sections<'de, D>(
+    deserializer: D,
+) -> Result<std::collections::BTreeMap<String, bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct ExplorerSectionsVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for ExplorerSectionsVisitor {
+        type Value = std::collections::BTreeMap<String, bool>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a bounded explorer section map")
+        }
+
+        fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+        where
+            M: serde::de::MapAccess<'de>,
+        {
+            let mut entries = std::collections::BTreeMap::new();
+            let mut count = 0;
+            let mut serialized_bytes = EXPLORER_SECTIONS_JSON_FRAMING_BYTES;
+            while let Some((key, expanded)) = map.next_entry::<String, bool>()? {
+                if key.is_empty() || key.len() > EXPLORER_SECTION_KEY_MAX_BYTES {
+                    return Err(serde::de::Error::custom("invalid explorer section key length"));
+                }
+                let serialized_key_bytes =
+                    serde_json::to_vec(&key).map_err(serde::de::Error::custom)?.len();
+                let value_bytes = if expanded {
+                    EXPLORER_SECTIONS_JSON_TRUE_BYTES
+                } else {
+                    EXPLORER_SECTIONS_JSON_FALSE_BYTES
+                };
+                let entry_bytes = serialized_key_bytes
+                    + EXPLORER_SECTIONS_JSON_SEPARATOR_BYTES
+                    + value_bytes
+                    + if count > 0 { EXPLORER_SECTIONS_JSON_SEPARATOR_BYTES } else { 0 };
+                serialized_bytes += entry_bytes;
+                if serialized_bytes > EXPLORER_SECTIONS_MAX_SERIALIZED_BYTES {
+                    return Err(serde::de::Error::custom(
+                        "explorer section map exceeds size limit",
+                    ));
+                }
+                count += 1;
+                if count > EXPLORER_SECTIONS_MAX_ENTRIES {
+                    return Err(serde::de::Error::custom("too many explorer sections"));
+                }
+                entries.insert(key, expanded);
+            }
+            Ok(entries)
+        }
+    }
+
+    deserializer.deserialize_map(ExplorerSectionsVisitor)
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeViewState {
@@ -881,7 +945,16 @@ pub struct WorktreeViewState {
     pub inspection: Option<WorktreeInspectionState>,
     #[serde(default)]
     pub pinned_ref: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_explorer_sections")]
+    pub explorer_sections: std::collections::BTreeMap<String, bool>,
     pub layout: RepositoryPaneLayout,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorktreeViewPatch {
+    pub worktree_path: String,
+    pub changes: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

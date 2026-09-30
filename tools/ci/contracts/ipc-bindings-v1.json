@@ -167,7 +167,7 @@
     "get_worktree_state",
     "get_worktree_states",
     "get_worktree_view_state",
-    "save_worktree_view_state",
+    "patch_worktree_view_state",
     "get_app_settings",
     "save_app_settings",
     "get_workspace_session",

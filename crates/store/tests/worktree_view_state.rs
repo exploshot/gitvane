@@ -4,11 +4,13 @@ use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
 use shared_types::{
     GraphRevealTarget, RepositoryPaneLayout, RepositorySurfaceTab, WorktreeInspectionComparison,
-    WorktreeInspectionState, WorktreeViewState,
+    WorktreeInspectionState, WorktreeViewPatch, WorktreeViewState,
 };
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const PINNED_REF_FIELD: &str = "pinnedRef";
+const HISTORY_SEARCH_LIMIT_BYTES: usize = 40 * 1024;
+const EXPLORER_FILTER_TEST_BYTES: usize = 16 * 1024;
 
 fn view_state(path: &Path) -> WorktreeViewState {
     WorktreeViewState {
@@ -31,6 +33,8 @@ fn view_state(path: &Path) -> WorktreeViewState {
             selected_path: Some("src/lib.rs".into()),
         }),
         pinned_ref: Some("refs/heads/main".into()),
+        explorer_sections: [("section:tags".into(), false), ("local:folder:topic/".into(), true)]
+            .into(),
         layout: RepositoryPaneLayout {
             explorer_width: 280,
             inspector_width: 360,
@@ -44,6 +48,52 @@ fn view_state(path: &Path) -> WorktreeViewState {
 
 fn sql_store(root: &Path) -> store::SqlStore {
     store::open_app_sql_store(root).unwrap()
+}
+
+#[test]
+fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let sql = sql_store(root.path());
+    store::put_worktree_view_state(&sql, &view_state(&worktree)).unwrap();
+    let patch = WorktreeViewPatch {
+        worktree_path: worktree.to_string_lossy().into_owned(),
+        changes: [
+            ("search".into(), serde_json::json!("edited search")),
+            ("layout".into(), serde_json::json!({ "inspectorWidth": 410 })),
+            ("explorerSections".into(), serde_json::json!({ "section:stashes": false })),
+        ]
+        .into(),
+    };
+    store::patch_worktree_view_state(&sql, &patch).unwrap();
+    let saved = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(saved.search, "edited search");
+    assert_eq!(saved.explorer_query, "src/");
+    assert_eq!(saved.layout.explorer_width, 280);
+    assert_eq!(saved.layout.inspector_width, 410);
+    assert_eq!(saved.explorer_sections.get("section:tags"), Some(&false));
+    assert_eq!(saved.explorer_sections.get("section:stashes"), Some(&false));
+
+    let invalid = WorktreeViewPatch {
+        worktree_path: patch.worktree_path,
+        changes: [("explorerSections".into(), serde_json::json!({ "": true }))].into(),
+    };
+    assert!(store::patch_worktree_view_state(&sql, &invalid).is_err());
+    let retained = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(retained.search, "edited search");
+    assert_eq!(retained.explorer_sections.get("section:stashes"), Some(&false));
+
+    let new_worktree = root.path().join("new-checkout");
+    std::fs::create_dir(&new_worktree).unwrap();
+    let initial = WorktreeViewPatch {
+        worktree_path: new_worktree.to_string_lossy().into_owned(),
+        changes: [("explorerSections".into(), serde_json::json!({ "section:tags": false }))].into(),
+    };
+    store::patch_worktree_view_state(&sql, &initial).unwrap();
+    let created = store::get_worktree_view_state(&sql, &new_worktree).unwrap().state.unwrap();
+    assert_eq!(created.explorer_sections.get("section:tags"), Some(&false));
+    assert_eq!(created.layout.explorer_width, 220);
 }
 
 fn insert_raw(root: &Path, key: &str, payload: &[u8]) {
@@ -105,12 +155,17 @@ fn sqlite_round_trip_keeps_the_canonical_worktree_identity() {
         saved.inspection.as_ref().unwrap().selected_path
     );
     assert_eq!(restored.pinned_ref, saved.pinned_ref);
+    assert_eq!(restored.explorer_sections, saved.explorer_sections);
     assert_eq!(restored.layout.explorer_width, saved.layout.explorer_width);
     assert_eq!(restored.layout.inspector_width, saved.layout.inspector_width);
     assert_eq!(restored.layout.diff_height, saved.layout.diff_height);
     assert_eq!(restored.layout.explorer_collapsed, saved.layout.explorer_collapsed);
     assert_eq!(restored.layout.inspector_collapsed, saved.layout.inspector_collapsed);
     assert_eq!(restored.layout.diff_closed, saved.layout.diff_closed);
+    let mut legacy = serde_json::to_value(&saved).unwrap();
+    legacy.as_object_mut().unwrap().remove("explorerSections");
+    let restored_legacy: WorktreeViewState = serde_json::from_value(legacy).unwrap();
+    assert!(restored_legacy.explorer_sections.is_empty());
 }
 
 #[cfg(unix)]
@@ -214,6 +269,63 @@ fn copied_or_oversized_state_recovers_without_replacing_saved_state() {
     assert!(read.state.is_none());
     assert!(read.recovery.is_some());
     assert!(store::get_worktree_view_state(&sql, &source).unwrap().state.is_some());
+}
+
+#[test]
+fn patch_rejects_oversized_merged_state_without_replacing_saved_record() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let sql = sql_store(root.path());
+    let saved = view_state(&worktree);
+    store::put_worktree_view_state(&sql, &saved).unwrap();
+    let mut oversized_sections: std::collections::BTreeMap<String, bool> = (0..10)
+        .map(|index| (format!("remote:origin:{index}:{}", "x".repeat(900)), false))
+        .collect();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    oversized_sections.insert("section:tags".to_string(), true);
+    let mut merged = saved.clone();
+    merged.search = "s".repeat(HISTORY_SEARCH_LIMIT_BYTES);
+    merged.explorer_query = "q".repeat(EXPLORER_FILTER_TEST_BYTES);
+    merged.explorer_sections = oversized_sections.clone();
+    assert!(framed(&key, &merged).len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    let patch = WorktreeViewPatch {
+        worktree_path: worktree.to_string_lossy().into_owned(),
+        changes: [
+            ("search".to_string(), serde_json::json!(merged.search)),
+            ("explorerQuery".to_string(), serde_json::json!(merged.explorer_query)),
+            ("explorerSections".to_string(), serde_json::to_value(oversized_sections).unwrap()),
+        ]
+        .into(),
+    };
+
+    let error = store::patch_worktree_view_state(&sql, &patch).unwrap_err();
+    assert!(matches!(error, shared_errors::Error::Store { operation: "view_state_oversized", .. }));
+    let restored = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(restored.search, saved.search);
+    assert_eq!(restored.explorer_sections, saved.explorer_sections);
+}
+
+#[test]
+fn oversized_view_without_explorer_sections_keeps_the_previous_row() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let sql = sql_store(root.path());
+    let saved = view_state(&worktree);
+    store::put_worktree_view_state(&sql, &saved).unwrap();
+    let mut oversized = saved.clone();
+    oversized.search = "s".repeat(store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut without_sections = oversized.clone();
+    without_sections.explorer_sections.clear();
+    assert!(framed(&key, &without_sections).len() > store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+
+    let error = store::put_worktree_view_state(&sql, &oversized).unwrap_err();
+    assert!(matches!(error, shared_errors::Error::Store { operation: "view_state_oversized", .. }));
+    let restored = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(restored.search, saved.search);
+    assert_eq!(restored.explorer_sections, saved.explorer_sections);
 }
 
 #[test]

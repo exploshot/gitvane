@@ -96,9 +96,9 @@ pub use schema::{
     WORKTREE_VIEW_STATE_TABLE,
 };
 pub use view_state::{
-    get_worktree_view_state, load_worktree_view_states, put_worktree_view_state,
-    WorktreeViewStateLoad, WorktreeViewStateRead, WORKTREE_VIEW_STATE_ROW_LIMIT,
-    WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES,
+    get_worktree_view_state, load_worktree_view_states, patch_worktree_view_state,
+    put_worktree_view_state, WorktreeViewStateLoad, WorktreeViewStateRead,
+    WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES,
 };
 
 pub use provider_profiles::{

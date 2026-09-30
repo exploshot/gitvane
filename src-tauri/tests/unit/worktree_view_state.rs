@@ -19,6 +19,7 @@ fn view(path: &Path) -> WorktreeViewState {
         working_row_key: None,
         inspection: None,
         pinned_ref: None,
+        explorer_sections: [("section:tags".into(), false)].into(),
         graph_scroll_top: 840,
         diff_scroll_top: 128,
         diff_scroll_left: 24,
@@ -46,5 +47,7 @@ fn validated_alias_round_trip_returns_requested_spelling() {
     store::put_worktree_view_state(&sql_store, &view(&alias)).unwrap();
     let restored = read_worktree_view_state(alias.to_str().unwrap(), &sql_store).unwrap();
 
-    assert_eq!(restored.state.unwrap().worktree_path, alias.to_string_lossy());
+    let state = restored.state.unwrap();
+    assert_eq!(state.worktree_path, alias.to_string_lossy());
+    assert_eq!(state.explorer_sections.get("section:tags"), Some(&false));
 }

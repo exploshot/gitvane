@@ -45,6 +45,10 @@ const COMPARE_BUFFER_BYTES: usize = 8192;
 const READ_ONLY_CHECKOUT: &str = "linked worktree contains a read-only directory";
 const IMMUTABLE_CHECKOUT: &str = "linked worktree contains an immutable path";
 const UNSUPPORTED_CHECKOUT_ENTRY: &str = "linked worktree contains an unsupported file type";
+const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
+const ADMIN_SNAPSHOT: &str = "admin";
+const PARTIAL_ADMIN: &str = "partial-admin";
+const READ_ONLY_ADMIN: &str = "linked worktree registration cannot be removed";
 #[cfg(unix)]
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 
@@ -472,7 +476,17 @@ fn restore_recovery_checkout(
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
-fn prune_missing_worktree(repo: &Repository, path: &str, branch_name: &str) -> Result<(), Error> {
+struct PruneRecovery {
+    registration: git2::Worktree,
+    admin: std::path::PathBuf,
+    snapshot: tempfile::TempDir,
+}
+
+fn registered_worktree(
+    repo: &Repository,
+    path: &str,
+    branch_name: &str,
+) -> Result<git2::Worktree, Error> {
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
         let name = name
@@ -482,19 +496,110 @@ fn prune_missing_worktree(repo: &Repository, path: &str, branch_name: &str) -> R
         if registration.path().to_str() != Some(path) {
             continue;
         }
-        if registration.is_locked().map_err(|error| git_err(OPERATION, error))?
-            != WorktreeLockStatus::Unlocked
-        {
-            return Err(Error::WorktreeRemoveLocked { worktree_path: path.to_owned() });
-        }
-        if !registration.is_prunable(None).map_err(|error| git_err(OPERATION, error))? {
-            return Err(refused(branch_name, OPERATION_ACTIVE));
-        }
-        return registration
-            .prune(None)
-            .map_err(|error| partial_failure(path, branch_name, error.to_string()));
+        return Ok(registration);
     }
     Err(refused(branch_name, OPERATION_ACTIVE))
+}
+
+fn preflight_admin_directory(admin: &std::path::Path, branch_name: &str) -> Result<(), Error> {
+    let parent = admin.parent().ok_or_else(|| refused(branch_name, OPERATION_ACTIVE))?;
+    let mut directories = vec![parent.to_path_buf(), admin.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        let metadata = std::fs::symlink_metadata(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+        if !metadata.is_dir() || metadata.permissions().readonly() || path_is_immutable(&metadata) {
+            return Err(refused(branch_name, READ_ONLY_ADMIN));
+        }
+        if directory == parent {
+            continue;
+        }
+        for entry in std::fs::read_dir(&directory)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?
+        {
+            let entry = entry
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            let metadata = std::fs::symlink_metadata(entry.path())
+                .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+            if path_is_immutable(&metadata) {
+                return Err(refused(branch_name, READ_ONLY_ADMIN));
+            }
+            if metadata.is_dir() {
+                directories.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn prepare_prune_recovery(
+    repo: &Repository,
+    registration: git2::Worktree,
+    path: &str,
+    branch_name: &str,
+) -> Result<PruneRecovery, Error> {
+    if registration.is_locked().map_err(|error| git_err(OPERATION, error))?
+        != WorktreeLockStatus::Unlocked
+    {
+        return Err(Error::WorktreeRemoveLocked { worktree_path: path.to_owned() });
+    }
+    let name = registration
+        .name()
+        .map_err(|error| git_err(OPERATION, error))?
+        .ok_or_else(|| refused(branch_name, OPERATION_ACTIVE))?;
+    if std::path::Path::new(name).components().count() != 1
+        || !matches!(
+            std::path::Path::new(name).components().next(),
+            Some(std::path::Component::Normal(_))
+        )
+    {
+        return Err(refused(branch_name, OPERATION_ACTIVE));
+    }
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(name);
+    preflight_admin_directory(&admin, branch_name)?;
+    let snapshot = tempfile::Builder::new()
+        .prefix(STAGING_PREFIX)
+        .tempdir_in(repo.commondir())
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    copy_checkout(&admin, &snapshot.path().join(ADMIN_SNAPSHOT))?;
+    Ok(PruneRecovery { registration, admin, snapshot })
+}
+
+fn restore_pruned_admin(recovery: &PruneRecovery) -> Result<(), Error> {
+    let partial = recovery.snapshot.path().join(PARTIAL_ADMIN);
+    match std::fs::symlink_metadata(&recovery.admin) {
+        Ok(_) => std::fs::rename(&recovery.admin, &partial)
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
+        }
+    }
+    copy_checkout(&recovery.snapshot.path().join(ADMIN_SNAPSHOT), &recovery.admin)?;
+    Ok(())
+}
+
+fn recreate_branch(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    branch_ref: &str,
+    tip: Oid,
+) -> Result<(), Error> {
+    let output = command(repo, environment)?
+        .arg(UPDATE_REF)
+        .arg(NO_DEREF)
+        .arg(branch_ref)
+        .arg(tip.to_string())
+        .arg(Oid::zero().to_string())
+        .output()
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(Error::Git {
+            operation: OPERATION,
+            detail: bounded_failure_detail(&output.stdout, &output.stderr),
+        })
+    }
 }
 
 pub fn validate_merge_cleanup_branch(
@@ -717,18 +822,20 @@ pub fn cleanup_branch(
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
     let mut delete = command(&repo, environment)?;
-    let staged = if let Some((path, false)) = &bound {
+    let mut prune_recovery = if let Some((path, missing)) = &bound {
         if reference_transaction_hook_exists(&repo, environment)? {
             return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
         }
-        let linked = open_repository(path)?;
-        let registration = git2::Worktree::open_from_repository(&linked)
-            .map_err(|error| git_err(OPERATION, error))?;
-        if registration.is_locked().map_err(|error| git_err(OPERATION, error))?
-            != WorktreeLockStatus::Unlocked
-        {
-            return Err(Error::WorktreeRemoveLocked { worktree_path: path.to_owned() });
+        let registration = registered_worktree(&repo, path, &candidate.branch_name)?;
+        if *missing && !registration.is_prunable(None).map_err(|error| git_err(OPERATION, error))? {
+            return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
         }
+        Some(prepare_prune_recovery(&repo, registration, path, &candidate.branch_name)?)
+    } else {
+        None
+    };
+    let staged = if let Some((path, false)) = &bound {
+        let linked = open_repository(path)?;
         let staging = stage_linked_worktree(path, &candidate.branch_name)?;
         let preparation = (|| -> Result<(), Error> {
             linked.set_workdir(&staging, false).map_err(|error| git_err(OPERATION, error))?;
@@ -852,7 +959,7 @@ pub fn cleanup_branch(
                 ),
             ));
         }
-        Some((linked, registration, backup))
+        Some((linked, backup))
     } else {
         None
     };
@@ -885,7 +992,7 @@ pub fn cleanup_branch(
             }
         });
     if let Err(error) = deletion {
-        if let (Some((path, false)), Some((linked, _, backup))) = (&bound, &staged) {
+        if let (Some((path, false)), Some((linked, backup))) = (&bound, &staged) {
             restore_recovery_checkout(linked, path, backup, &branch_ref).map_err(
                 |restore_error| {
                     partial_failure(
@@ -898,36 +1005,73 @@ pub fn cleanup_branch(
         }
         return Err(error);
     }
-    if let Some((path, missing)) = &bound {
-        if *missing {
-            prune_missing_worktree(&repo, path, &candidate.branch_name).map_err(|error| {
-                partial_failure(path, &candidate.branch_name, error.to_string())
-            })?;
-        } else if let Some((_, registration, backup)) = &staged {
-            let appeared = match std::fs::symlink_metadata(path) {
-                Ok(_) => true,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-                Err(error) => {
-                    return Err(partial_failure(
-                        path,
-                        &candidate.branch_name,
-                        format!("{error}; checkout retained at {}", backup.display()),
+    if let (Some((path, missing)), Some(recovery)) = (&bound, &prune_recovery) {
+        let mut prune_attempted = false;
+        let pruning = (|| -> Result<(), Error> {
+            if !missing {
+                match std::fs::symlink_metadata(path) {
+                    Ok(_) => return Err(refused(&candidate.branch_name, OPERATION_ACTIVE)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
+                    }
+                }
+            }
+            if recovery.registration.is_locked().map_err(|error| git_err(OPERATION, error))?
+                != WorktreeLockStatus::Unlocked
+            {
+                return Err(Error::WorktreeRemoveLocked { worktree_path: path.to_owned() });
+            }
+            if !recovery
+                .registration
+                .is_prunable(None)
+                .map_err(|error| git_err(OPERATION, error))?
+            {
+                return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
+            }
+            prune_attempted = true;
+            recovery.registration.prune(None).map_err(|error| git_err(OPERATION, error))
+        })();
+        if let Err(error) = pruning {
+            let mut restoration_errors = Vec::new();
+            if prune_attempted {
+                if let Err(restore_error) = restore_pruned_admin(recovery) {
+                    restoration_errors
+                        .push(format!("registration restoration failed: {restore_error}"));
+                }
+            }
+            if let Err(restore_error) = recreate_branch(&repo, environment, &branch_ref, tip) {
+                restoration_errors.push(format!("branch restoration failed: {restore_error}"));
+            }
+            if let Some((linked, backup)) = &staged {
+                if let Err(restore_error) =
+                    restore_recovery_checkout(linked, path, backup, &branch_ref)
+                {
+                    restoration_errors.push(format!(
+                        "checkout restoration failed: {restore_error}; backup at {}",
+                        backup.display()
                     ));
                 }
-            };
-            if appeared {
+            }
+            if !restoration_errors.is_empty() {
+                let snapshot = prune_recovery
+                    .take()
+                    .ok_or_else(|| refused(&candidate.branch_name, OPERATION_ACTIVE))?
+                    .snapshot
+                    .keep();
                 return Err(partial_failure(
                     path,
                     &candidate.branch_name,
                     format!(
-                        "new files appeared at the original path; checkout retained at {}",
-                        backup.display()
+                        "{error}; {}; registration snapshot at {}",
+                        restoration_errors.join("; "),
+                        snapshot.display()
                     ),
                 ));
             }
-            registration.prune(None).map_err(|error| {
-                partial_failure(path, &candidate.branch_name, error.to_string())
-            })?;
+            return Err(error);
+        }
+        if let Some((_, backup)) = &staged {
             remove_backup_checkout(backup).map_err(|error| {
                 partial_failure(
                     path,

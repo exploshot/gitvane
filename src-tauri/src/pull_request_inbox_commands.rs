@@ -9,6 +9,7 @@ use gitvane_core::inbox_filters::{
     list_saved_pr_inbox_filters_impl, set_pr_inbox_last_used_filter_impl,
     upsert_saved_pr_inbox_filter_impl, validated_query,
 };
+use gitvane_core::pr_fact_refresh::FactRefreshEmitter;
 use providers::contract::{
     capability::CapabilityOutcome,
     identity::{AccountScope, ProviderKind},
@@ -613,23 +614,6 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
     Ok(PrInboxPollOutcome { changed, next_poll_after_seconds })
 }
 
-pub async fn poll_pull_request_inbox_with_refresh<
-    S: PullRequestInboxSource,
-    K: PrInboxChangeSink,
-    F: Future<Output = ()>,
->(
-    store: &store::SqlStore,
-    gate: &PullRequestInboxGate,
-    accounts: &[InboxAccount<S>],
-    sink: &K,
-    clock: &dyn Clock,
-    refresh: F,
-) -> Result<PrInboxPollOutcome, Error> {
-    let outcome = poll_pull_request_inbox_with(store, gate, accounts, sink, clock).await?;
-    refresh.await;
-    Ok(outcome)
-}
-
 pub async fn list_pull_request_inbox_with(
     store: &store::SqlStore,
     connected: &[InboxAccountId],
@@ -717,26 +701,44 @@ async fn connected_accounts(
     Ok(accounts)
 }
 
-async fn enqueue_gitlab_fact_refreshes(
+fn fact_refresh_account_ids<S>(accounts: &[InboxAccount<S>]) -> Vec<String> {
+    accounts
+        .iter()
+        .filter(|account| account.source.is_ok())
+        .map(|account| account.id.provider_account_id.as_str().to_owned())
+        .collect()
+}
+
+async fn enqueue_fact_refreshes(
     provider: &Arc<ProviderService>,
     accounts: &[InboxAccount<ConnectionInboxSource>],
-    app: AppHandle,
+    emit: FactRefreshEmitter,
 ) {
-    let emit = app_fact_refresh_emitter(app);
-    for account in accounts {
-        if account
-            .source
-            .as_ref()
-            .is_ok_and(|source| source.scope().instance().kind() == ProviderKind::GitLab)
-        {
-            provider
-                .enqueue_fact_refresh_for_account(
-                    account.id.provider_account_id.as_str().to_owned(),
-                    Arc::clone(&emit),
-                )
-                .await;
-        }
+    enqueue_fact_refresh_account_ids(provider, fact_refresh_account_ids(accounts), emit).await;
+}
+
+async fn enqueue_fact_refresh_account_ids(
+    provider: &Arc<ProviderService>,
+    provider_account_ids: Vec<String>,
+    emit: FactRefreshEmitter,
+) {
+    for provider_account_id in provider_account_ids {
+        provider.enqueue_fact_refresh_for_account(provider_account_id, Arc::clone(&emit)).await;
     }
+}
+
+pub(crate) async fn poll_pull_request_inbox_with_service<K: PrInboxChangeSink>(
+    provider: &Arc<ProviderService>,
+    store: &store::SqlStore,
+    gate: &PullRequestInboxGate,
+    sink: &K,
+    clock: &dyn Clock,
+    emit: FactRefreshEmitter,
+) -> Result<PrInboxPollOutcome, Error> {
+    let accounts = connected_accounts(provider).await?;
+    let outcome = poll_pull_request_inbox_with(store, gate, &accounts, sink, clock).await?;
+    enqueue_fact_refreshes(provider, &accounts, emit).await;
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -752,7 +754,7 @@ pub async fn sweep_pull_request_inbox(
     let summary = sweep_pull_request_inbox_with(&store, &gate, &accounts, &reconnect, &SystemClock)
         .await
         .map_err(IpcError::from)?;
-    enqueue_gitlab_fact_refreshes(provider.inner(), &accounts, app).await;
+    enqueue_fact_refreshes(provider.inner(), &accounts, app_fact_refresh_emitter(app)).await;
     Ok(summary)
 }
 
@@ -764,14 +766,14 @@ pub async fn poll_pull_request_inbox(
     store: State<'_, Arc<store::SqlStore>>,
     gate: State<'_, Arc<PullRequestInboxGate>>,
 ) -> Result<PrInboxPollOutcome, IpcError> {
-    let accounts = connected_accounts(&provider).await?;
-    let outcome = poll_pull_request_inbox_with_refresh(
+    let emit = app_fact_refresh_emitter(app.clone());
+    let outcome = poll_pull_request_inbox_with_service(
+        provider.inner(),
         &store,
         &gate,
-        &accounts,
         &app,
         &SystemClock,
-        enqueue_gitlab_fact_refreshes(provider.inner(), &accounts, app.clone()),
+        emit,
     )
     .await
     .map_err(IpcError::from)?;

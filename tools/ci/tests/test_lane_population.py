@@ -20,13 +20,27 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1853))
         self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1852)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 15))
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 596))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'cdc351f82659f9703974400e35d19fe3e73f9fbc04ca90c0d3ef52c99631f2ea')
-        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 595))
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 598))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], 'db9c17d199c2f67534848a5f7eb05961075d67a5fcd08ae392e3241a21b0a56d')
+        self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 597))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 15)
-        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 393))
+        self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 392))
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 611))
+
+    def test_consolidated_population_uses_only_the_approved_targets(self):
+        with mock.patch.object(module, 'assert_discovered') as discovered:
+            module.consolidated()
+        self.assertEqual(discovered.call_count, 11)
+        self.assertEqual(
+            discovered.call_args_list[0].args,
+            ('git-engine', 'git_engine_integration', 1853),
+        )
+        code = module.assert_discovered.__code__
+        self.assertEqual(
+            code.co_varnames[:code.co_argcount],
+            ('package', 'target', 'expected', 'features', 'skip', 'launcher'),
+        )
 
     def test_reduced_inventory_without_commit_row_actions_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):

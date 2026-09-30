@@ -739,7 +739,9 @@ impl ProviderService {
         if state.connections.remove(connection_id).is_none() {
             return Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED));
         }
-        state.account_ids.remove(connection_id);
+        if let Some(account_id) = state.account_ids.remove(connection_id) {
+            self.fact_refresh.cancel(&account_id).await;
+        }
         Ok(())
     }
 
@@ -1027,12 +1029,16 @@ impl ProviderService {
 
     pub async fn disconnect(&self, id: &str) -> Result<(), Error> {
         let mut state = self.state.lock().await;
+        let provider_account_id = state.account_ids.get(id).cloned();
         self.sql.delete_conditional_validators_for_scope(id.to_string()).await?;
         if let Some(connection) = state.connections.get(id) {
             if let Some(session) = &connection.session {
                 if let Err(error) = session.disconnect().await {
                     state.connections.remove(id);
                     state.account_ids.remove(id);
+                    if let Some(account_id) = &provider_account_id {
+                        self.fact_refresh.cancel(account_id).await;
+                    }
                     state.unavailable.retain(|entry| entry.connection_id != id);
                     state.unavailable.push(ProviderAccountUnavailable {
                         connection_id: id.to_owned(),
@@ -1067,6 +1073,9 @@ impl ProviderService {
         .map_err(|_| invalid("Provider disconnect task failed; retry to inspect saved state"))?;
         state.connections.remove(id);
         state.account_ids.remove(id);
+        if let Some(account_id) = &provider_account_id {
+            self.fact_refresh.cancel(account_id).await;
+        }
         state.unavailable.retain(|entry| entry.connection_id != id);
         if let Err(error) = result {
             state.unavailable.push(ProviderAccountUnavailable {

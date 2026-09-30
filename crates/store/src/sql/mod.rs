@@ -82,11 +82,11 @@ pub use provider_account_teams::{
     find_provider_account_team_refresh, replace_provider_account_teams, ProviderAccountTeamRefresh,
 };
 pub use pull_request_cache::{
-    list_pull_request_cache_targets, read_pull_request_cache, rebind_pull_request_cache_account,
-    register_provider_account, register_pull_request_cache, ProviderAccountRegistration,
-    PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
-    PullRequestCacheTarget, PullRequestCacheTargetCursor, PullRequestCacheTargets,
-    RegisteredPullRequestCache,
+    list_pull_request_cache_targets, next_conflict_retry_after, read_pull_request_cache,
+    rebind_pull_request_cache_account, register_provider_account, register_pull_request_cache,
+    ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
+    PullRequestCacheSnapshot, PullRequestCacheTarget, PullRequestCacheTargetCursor,
+    PullRequestCacheTargets, RegisteredPullRequestCache,
 };
 pub use pull_request_inbox::{
     apply_pull_request_inbox_page, begin_pull_request_inbox_sweep, finish_pull_request_inbox_sweep,

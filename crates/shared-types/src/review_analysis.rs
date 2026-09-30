@@ -317,6 +317,13 @@ pub struct SetReviewNodeExpandedRequest {
     pub expanded: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewNodeExpansion {
+    pub node_id: ReviewNodeId,
+    pub expanded: bool,
+}
+
 #[derive(
     Debug,
     Clone,

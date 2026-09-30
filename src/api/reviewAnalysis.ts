@@ -10,6 +10,7 @@ import type {
   ReviewAnalysisScope,
   ReviewRepositoryProgress,
   ReviewDensity,
+  ReviewNodeExpansion,
   ReviewNodeId,
   SetReviewDensityRequest,
   SetReviewNodeExpandedRequest,
@@ -112,13 +113,14 @@ export async function setReviewDensity(request: SetReviewDensityRequest): Promis
   return validated(unwrapIpc(await commands.setReviewDensity(request), ReviewAnalysisApiError), density)
 }
 
-export async function getReviewNodeExpansions(scope: ReviewAnalysisScope): Promise<ReviewNodeId[] | null> {
-  const value = unwrapIpc(await commands.getReviewNodeExpansions(scope), ReviewAnalysisApiError)
+export async function getReviewNodeExpansions(scope: ReviewAnalysisScope, ordinal: number): Promise<ReviewNodeId[] | null> {
+  const value = unwrapIpc(await commands.getReviewNodeExpansions(scope, ordinal), ReviewAnalysisApiError)
   return value === null ? null : validated(value, (candidate): candidate is ReviewNodeId[] => Array.isArray(candidate) && candidate.every(node))
 }
 
-export async function setReviewNodeExpanded(request: SetReviewNodeExpandedRequest): Promise<ReviewNodeId[]> {
-  return validated(unwrapIpc(await commands.setReviewNodeExpanded(request), ReviewAnalysisApiError), (candidate): candidate is ReviewNodeId[] => Array.isArray(candidate) && candidate.every(node))
+export async function setReviewNodeExpanded(request: SetReviewNodeExpandedRequest): Promise<ReviewNodeExpansion> {
+  return validated(unwrapIpc(await commands.setReviewNodeExpanded(request), ReviewAnalysisApiError),
+    (candidate): candidate is ReviewNodeExpansion => fields(candidate) && node(candidate.nodeId) && typeof candidate.expanded === 'boolean')
 }
 
 export async function rankPullRequestInbox(): Promise<InboxRanking> {

@@ -19,6 +19,7 @@ pub const LOCAL_CHECK_RUNS_TABLE: &str = "local_check_runs";
 pub const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 pub const REVIEW_ANALYSIS_CHUNK_TABLE: &str = "review_analysis_chunk";
 pub const REVIEW_ANALYSIS_FILE_INDEX_TABLE: &str = "review_analysis_file_index";
+pub const REVIEW_ANALYSIS_SECTIONS_TABLE: &str = "review_analysis_sections";
 pub const REVIEW_MARK_TABLE: &str = "review_mark";
 pub const REVIEW_MARK_HEAD_TABLE: &str = "review_mark_head";
 pub const REVIEW_ANALYSIS_NODE_EXPANSION_TABLE: &str = "review_analysis_node_expansion";
@@ -59,7 +60,7 @@ pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
-pub const SQL_TABLE_NAMES: [&str; 58] = [
+pub const SQL_TABLE_NAMES: [&str; 59] = [
     DROPPED_ENTITY_CHANGE_TABLE,
     DURABLE_APP_SETTINGS_TABLE,
     DURABLE_WORKSPACE_SESSION_TABLE,
@@ -90,6 +91,7 @@ pub const SQL_TABLE_NAMES: [&str; 58] = [
     REVIEW_ANALYSIS_TABLE,
     REVIEW_ANALYSIS_CHUNK_TABLE,
     REVIEW_ANALYSIS_FILE_INDEX_TABLE,
+    REVIEW_ANALYSIS_SECTIONS_TABLE,
     REVIEW_MARK_TABLE,
     REVIEW_MARK_HEAD_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,

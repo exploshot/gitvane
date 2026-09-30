@@ -27,8 +27,8 @@ use serde_json::{json, Value};
 use shared_errors::{Error, ReviewCaptureRejection};
 use shared_types::{
     provider::{ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind},
-    AppSettings, InboxSignalValue, ReviewAnalysisScope, ReviewDensity, ReviewNodeId,
-    ReviewOrderRuleOverride, ReviewOrderRuleTable, SetReviewDensityRequest,
+    AppSettings, InboxSignalValue, ReviewAnalysisScope, ReviewDensity, ReviewNodeExpansion,
+    ReviewNodeId, ReviewOrderRuleOverride, ReviewOrderRuleTable, SetReviewDensityRequest,
     SetReviewNodeExpandedRequest, DEFAULT_MAX_SYMBOL_FANOUT,
 };
 use store::{
@@ -1185,17 +1185,19 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         )
         .await
         .unwrap(),
-        vec![node.clone()]
+        ReviewNodeExpansion { node_id: node.clone(), expanded: true }
     );
     assert_eq!(
-        get_review_node_expansions_impl(analysis.scope.clone(), &store, &provider).await.unwrap(),
+        get_review_node_expansions_impl(analysis.scope.clone(), 0, &store, &provider)
+            .await
+            .unwrap(),
         Some(vec![node.clone()])
     );
     assert_eq!(
         set_review_node_expanded_impl(
             SetReviewNodeExpandedRequest {
                 scope: analysis.scope.clone(),
-                node_id: node,
+                node_id: node.clone(),
                 expanded: false
             },
             &store,
@@ -1203,7 +1205,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         )
         .await
         .unwrap(),
-        Vec::<ReviewNodeId>::new()
+        ReviewNodeExpansion { node_id: node, expanded: false }
     );
     assert!(get_review_file_diff_impl(
         analysis.scope.clone(),
@@ -1434,7 +1436,7 @@ async fn inactive_account_is_refused_before_preference_persistence() {
         base_oid: BASE_OID.to_owned(),
         head_oid: HEAD_OID.to_owned(),
     };
-    let expansions = get_review_node_expansions_impl(scope, &store, &provider).await;
+    let expansions = get_review_node_expansions_impl(scope, 0, &store, &provider).await;
     match expansions {
         Err(error) => assert!(error.message.contains("not connected")),
         Ok(_) => panic!("inactive account must not read expansions"),

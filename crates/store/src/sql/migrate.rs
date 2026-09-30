@@ -5,7 +5,9 @@ use shared_errors::{Error, Result};
 
 use crate::sql::error::{sql_err, sql_failure};
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
-use crate::sql::repositories::review_analysis::backfill_review_analysis_file_index;
+use crate::sql::repositories::review_analysis::{
+    backfill_review_analysis_file_index, backfill_review_analysis_sections,
+};
 use crate::sql::sqlite_catalog::sqlite_master;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 
@@ -50,6 +52,7 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
         return Err(Error::Migration { version_found: applied, version_expected: embedded });
     }
     backfill_review_analysis_file_index(connection)?;
+    backfill_review_analysis_sections(connection)?;
     ProviderAccountRepository::verify_host_conformance(connection)
 }
 

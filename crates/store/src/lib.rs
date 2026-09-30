@@ -139,8 +139,6 @@ pub use sql::review_marks::{
     MAX_REVIEW_MARKS_PER_PR, MAX_REVIEW_MARK_NODE_ID_BYTES, RETAINED_REVIEW_MARK_HEADS,
 };
 pub use sql::schema as sql_schema;
-#[cfg(feature = "test-fixtures")]
-pub use sql::take_review_analysis_page_decode_count;
 pub use sql::{
     advance_pull_request_head, append_draft_comment, apply_pull_request_inbox_page,
     begin_pull_request_inbox_sweep, begin_pull_request_refresh, begin_review_analysis_publication,
@@ -271,6 +269,11 @@ pub use sql::{
     STACK_OPERATION_RESTORE_EDGE_TABLE, STACK_OPERATION_RETENTION_LIMIT,
     STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE, STACK_PROVIDER_BINDING_TABLE, STACK_TABLE,
     SUBMISSION_STACK_STEP_ACTION_VERSION, TRANSITION_STACK_OPERATION, WRITE_STACK_OPERATION,
+};
+#[cfg(feature = "test-fixtures")]
+pub use sql::{
+    backfill_review_analysis_file_index, backfill_review_analysis_sections,
+    take_review_analysis_page_decode_count,
 };
 #[cfg(feature = "test-fixtures")]
 pub use sql::{upsert_provider_repository, upsert_repository};

@@ -325,5 +325,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::ReviewAnalysis>()
         .typ::<shared_types::SetReviewDensityRequest>()
         .typ::<shared_types::SetReviewNodeExpandedRequest>()
+        .typ::<shared_types::ReviewNodeExpansion>()
         .typ::<shared_types::InboxRanking>()
 }

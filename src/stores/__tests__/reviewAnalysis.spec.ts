@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
+import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
@@ -19,8 +20,8 @@ import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
 import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
-import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useToastStore } from '@/stores/toasts'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
@@ -88,6 +89,16 @@ function analysis(head: string = headOid): ReviewAnalysis {
     intent: 'Review request handling.', summary: 'Inspect the changed request path.', confidence: null,
     stacks: [], files: [], fileTree: [],
   })
+}
+
+function analysisWithFile(): ReviewAnalysis {
+  const plan = analysis()
+  plan.files = [reviewFile({
+    id: 'request', path: 'src/request.ts', previousPath: null,
+    reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+    lineCoverage: { kind: 'complete' }, sectionTree: null,
+  })]
+  return plan
 }
 
 function anchor(overrides: Partial<ReviewAnchor> = {}): ReviewAnchor {
@@ -443,16 +454,16 @@ describe('review analysis store', () => {
   })
 
   it('restores persisted density and expansion overrides from the returned local scope', async () => {
-    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
     mockCommands.getReviewDensity.mockResolvedValue(ok('10x'))
     mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([{ kind: 'file', fileId: 'request' }]))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledWith(review, expect.objectContaining({ onmessage: expect.any(Function) }))
     expect(mockCommands.getReviewDensity).toHaveBeenCalledWith('account-1')
-    expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledWith(analysis().scope)
+    expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledWith(analysis().scope, 0)
     expect(store.active.density).toBe('10x')
-    expect(store.active.expandedNodes).toEqual([{ kind: 'file', fileId: 'request' }])
+    expect(store.active.pageExpansions[0]?.has(expansionNodeKey({ kind: 'file', fileId: 'request' }))).toBe(true)
   })
 
   it('blocks density changes until the persisted preference has loaded', async () => {
@@ -530,13 +541,116 @@ describe('review analysis store', () => {
     expect(store.active.density).toBe('0.1x')
   })
 
-  it('uses the stored expansion list after false removes an override', async () => {
-    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
-    mockCommands.setReviewNodeExpanded.mockResolvedValue(ok([]))
+  it('collapses a section by updating only its page expansion Set', async () => {
+    const expandedSectionCount = 256
+    const plan = analysisWithFile()
+    const file = plan.files[0]
+    if (file === undefined) throw new Error('review file fixture is missing')
+    file.sectionTree = {
+      sections: Array.from({ length: expandedSectionCount }, (_, ordinal) => ({
+        id: `section-${ordinal}`, title: `Section ${ordinal}`, reviewPriority: 'primary' as const,
+        changeKind: 'runtime' as const, explanation: '', changedLineRanges: [],
+      })),
+      branches: [],
+    }
+    const expandedSections = Array.from({ length: expandedSectionCount }, (_, ordinal) => ({
+      kind: 'section' as const, fileId: 'request', sectionId: `section-${ordinal}`,
+    }))
+    const nodeId = expandedSections[0]
+    if (nodeId === undefined) throw new Error('expanded section fixture is missing')
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.getReviewNodeExpansions.mockResolvedValue(ok(expandedSections))
+    mockCommands.setReviewNodeExpanded.mockResolvedValue(ok({ nodeId, expanded: false }))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
-    await store.updateNodeExpanded({ scope: analysis().scope, nodeId: { kind: 'file', fileId: 'request' }, expanded: false })
-    expect(store.active.expandedNodes).toEqual([])
+    const pageExpansions = store.active.pageExpansions[0]
+    expect(pageExpansions).toBeInstanceOf(Set)
+    expect(pageExpansions?.size).toBe(expandedSectionCount)
+    expect('expandedNodes' in store.active).toBe(false)
+    const reads = mockCommands.getReviewNodeExpansions.mock.calls.length
+    await store.updateNodeExpanded({ scope: plan.scope, nodeId, expanded: false })
+    expect(store.active.pageExpansions[0]).toBe(pageExpansions)
+    expect(pageExpansions?.size).toBe(expandedSectionCount - 1)
+    expect(pageExpansions?.has(expansionNodeKey(nodeId))).toBe(false)
+    expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledTimes(reads)
+  })
+
+  it('toggles a section without scanning a large loaded stack', async () => {
+    const fileCount = 3_145
+    const plan = analysis()
+    plan.files = Array.from({ length: fileCount }, (_, ordinal) => reviewFile({
+      id: `file-${ordinal}`, path: `src/file-${ordinal}.ts`, previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: ordinal === fileCount - 1 ? {
+        sections: [{ id: 'section-main', title: 'Main', reviewPriority: 'primary',
+          changeKind: 'runtime', explanation: '', changedLineRanges: [] }], branches: [],
+      } : null,
+    }))
+    plan.stacks = [reviewStack({ id: 'stack-main', title: 'Main', explanation: '', fileIds: plan.files.map(file => file.id) })]
+    const nodeId = { kind: 'section' as const, fileId: `file-${fileCount - 1}`, sectionId: 'section-main' }
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([nodeId]))
+    mockCommands.setReviewNodeExpanded.mockResolvedValue(ok({ nodeId, expanded: false }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const page = store.active.pages[0]
+    if (page === undefined) throw new Error('review page fixture is missing')
+    expect(page.stack.fileIds).toHaveLength(fileCount)
+    const includes = vi.spyOn(page.stack.fileIds, 'includes')
+    await store.updateNodeExpanded({ scope: plan.scope, nodeId, expanded: false })
+    expect(includes).not.toHaveBeenCalled()
+    expect(store.active.pageExpansions[0]?.has(expansionNodeKey(nodeId))).toBe(false)
+  })
+
+  it('keeps a failed expansion write out of record errors and shows a mapped toast', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
+    mockCommands.setReviewNodeExpanded.mockRejectedValue(new Error('storage unavailable'))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+
+    await store.updateNodeExpanded({ scope: analysis().scope, nodeId: { kind: 'file', fileId: 'request' }, expanded: true })
+
+    expect(store.active.pageExpansions[0]?.size).toBe(0)
+    expect(store.active.error).toBeNull()
+    expect(useToastStore().items).toEqual([expect.objectContaining({
+      kind: 'error', message: expect.stringContaining('storage unavailable'),
+    })])
+  })
+
+  it('reads expansion overrides by loaded stack and drops evicted stack overrides', async () => {
+    const stackCount = REVIEW_PAGE_WINDOW_RADIUS * 2 + 3
+    const plan = analysis()
+    plan.files = Array.from({ length: stackCount }, (_, ordinal) => reviewFile({
+      id: `file-${ordinal}`, path: `src/file-${ordinal}.ts`, previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null,
+    }))
+    plan.stacks = plan.files.map((file, ordinal) => reviewStack({
+      id: `stack-${ordinal}`, title: `Stack ${ordinal}`, explanation: '', fileIds: [file.id],
+    }))
+    expect(plan.stacks.length).toBeGreaterThan(REVIEW_PAGE_WINDOW_RADIUS * 2 + 1)
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.getReviewNodeExpansions.mockImplementation(async (_scope, ordinal: number) =>
+      ok([{ kind: 'file', fileId: `file-${ordinal}` }]))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(mockCommands.getReviewNodeExpansions.mock.calls.map(([, ordinal]) => ordinal)).toEqual([0, 1])
+    expect(Object.values(store.active.pageExpansions).flatMap(nodes => [...nodes]).sort())
+      .toEqual(['file-0', 'file-1'].map(fileId => expansionNodeKey({ kind: 'file', fileId })).sort())
+
+    await store.focusStack(stackCount - 1)
+    expect(Object.keys(store.active.pageExpansions).map(Number).sort()).toEqual([stackCount - 2, stackCount - 1])
+    expect(Object.values(store.active.pageExpansions).flatMap(nodes => [...nodes]).sort())
+      .toEqual([stackCount - 2, stackCount - 1].map(ordinal => expansionNodeKey({ kind: 'file', fileId: `file-${ordinal}` })).sort())
+
+    const reads = mockCommands.getReviewNodeExpansions.mock.calls.length
+    const nodeId = { kind: 'file' as const, fileId: `file-${stackCount - 1}` }
+    mockCommands.setReviewNodeExpanded.mockResolvedValue(ok({ nodeId, expanded: false }))
+    await store.updateNodeExpanded({ scope: plan.scope, nodeId, expanded: false })
+    expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledTimes(reads)
+    expect(Object.values(store.active.pageExpansions).flatMap(nodes => [...nodes]))
+      .toEqual([expansionNodeKey({ kind: 'file', fileId: `file-${stackCount - 2}` })])
   })
 
   it('drops a late response for a previous review head', async () => {

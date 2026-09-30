@@ -6,6 +6,7 @@ import { unwrapIpc } from '@/api/ipcResult'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
+import { useToastStore } from '@/stores/toasts'
 import {
   analyzePullRequest,
   getReviewDensity,
@@ -15,7 +16,6 @@ import {
   setReviewNodeExpanded,
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
-import { useToastStore } from '@/stores/toasts'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_REPOSITORY_REFUSAL_COPY,
@@ -54,8 +54,8 @@ const REVIEW_FAILURE_SOURCE = {
   preferences: 'preferences',
   density: 'density',
   fileDiff: 'fileDiff',
-  expansion: 'expansion',
 } as const
+const REVIEW_EXPANSION_TOAST_KEY = 'review-expansion'
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
 const REVIEW_PROGRESS_PHASES: readonly ReviewRepositoryPhase[] = [
@@ -119,12 +119,13 @@ export interface ReviewAnalysisRecord {
   pageErrorDetails: Record<number, string>
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
+  pageExpansions: Record<number, Set<string>>
+  nodePages: Map<string, { ordinal: number; fileId: string }>
   activeOrdinal: number
   pinnedOrdinals: number[]
   density: ReviewDensity
   savedDensity: ReviewDensity
   preferencesLoading: boolean
-  expandedNodes: ReviewNodeId[]
   loading: boolean
   analyzing: boolean
   phase: ReviewRepositoryPhase | null
@@ -278,6 +279,15 @@ export function reviewAnalysisScopeKey(scope: ReviewAnalysisScope): string {
   ])
 }
 
+function sameReviewNode(left: ReviewNodeId, right: ReviewNodeId): boolean {
+  return left.kind === right.kind && left.fileId === right.fileId
+    && (left.kind === 'file' || right.kind === 'section' && left.sectionId === right.sectionId)
+}
+
+function reviewNodeKey(node: ReviewNodeId): string {
+  return JSON.stringify(node.kind === 'file' ? [node.kind, node.fileId] : [node.kind, node.fileId, node.sectionId])
+}
+
 function emptyRecord(): ReviewAnalysisRecord {
   return {
     review: null,
@@ -289,12 +299,13 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageErrorDetails: {},
     pageRecoveries: {},
     pageLoading: {},
+    pageExpansions: {},
+    nodePages: markRaw(new Map()),
     activeOrdinal: 0,
     pinnedOrdinals: [],
     density: REVIEW_DEFAULT_DENSITY,
     savedDensity: REVIEW_DEFAULT_DENSITY,
     preferencesLoading: false,
-    expandedNodes: [],
     loading: false,
     analyzing: false,
     phase: null,
@@ -659,6 +670,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pageErrorDetails = {}
       record.pageRecoveries = {}
       record.pageLoading = {}
+      record.pageExpansions = {}
+      record.nodePages.clear()
       record.pinnedOrdinals = []
       pageGenerationReloads.delete(record)
       delete this.records[key]
@@ -731,6 +744,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       delete record.pageRecoveries[ordinal]
       this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
       try {
+        const pendingExpansionWrite = expansionWrites.get(toRaw(this))
+        if (pendingExpansionWrite !== undefined) await pendingExpansionWrite
         const progress = new Channel<ReviewRepositoryProgress>()
         progress.onmessage = () => {}
         const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
@@ -747,7 +762,20 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (page === null || !validPage(manifest, ordinal, page)) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }
+        const pageNodes = await getReviewNodeExpansions(manifest.scope, ordinal)
+        if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
+        const pageFileIds = new Set(page.stack.fileIds)
+        if (pageNodes === null || pageNodes.some(node => !pageFileIds.has(node.fileId))) {
+          throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+        }
         record.pages[ordinal] = markRaw(page)
+        record.pageExpansions[ordinal] = new Set(pageNodes.map(reviewNodeKey))
+        for (const file of page.files) {
+          record.nodePages.set(reviewNodeKey({ kind: 'file', fileId: file.id }), { ordinal, fileId: file.id })
+          for (const section of file.sectionTree?.sections ?? []) {
+            record.nodePages.set(reviewNodeKey({ kind: 'section', fileId: file.id, sectionId: section.id }), { ordinal, fileId: file.id })
+          }
+        }
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
         this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
@@ -768,8 +796,15 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       for (const ordinal of Object.keys(record.pages).map(Number)) {
         if (Math.abs(ordinal - record.activeOrdinal) > REVIEW_PAGE_WINDOW_RADIUS && !pinned.has(ordinal)) {
           const page = record.pages[ordinal]
-          if (page !== undefined) for (const file of page.files) delete record.fileDiffs[file.id]
+          if (page !== undefined) for (const file of page.files) {
+            delete record.fileDiffs[file.id]
+            record.nodePages.delete(reviewNodeKey({ kind: 'file', fileId: file.id }))
+            for (const section of file.sectionTree?.sections ?? []) {
+              record.nodePages.delete(reviewNodeKey({ kind: 'section', fileId: file.id, sectionId: section.id }))
+            }
+          }
           delete record.pages[ordinal]
+          delete record.pageExpansions[ordinal]
         }
       }
     },
@@ -796,16 +831,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const record = this.activate(scope)
       record.preferencesLoading = true
       try {
-        const [density, expandedNodes] = await Promise.all([
-          getReviewDensity(scope.providerAccountId),
-          getReviewNodeExpansions(scope),
-        ])
+        const density = await getReviewDensity(scope.providerAccountId)
         if (!this.isCurrent(key, generation) || this.activeScopeKey !== reviewAnalysisScopeKey(scope)) return
         if (density !== null) {
           record.density = density
           record.savedDensity = density
         }
-        record.expandedNodes = expandedNodes ?? []
         if (clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.preferences)) && record.review !== null) {
           this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
         }
@@ -868,6 +899,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
+        record.pageExpansions = {}
+        record.nodePages.clear()
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
@@ -966,6 +999,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageErrorDetails = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
+        record.pageExpansions = {}
+        record.nodePages.clear()
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = 0
@@ -1027,21 +1062,30 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = this.activeScopeKey
       const record = this.active
       if (scopeKey === null || record.analysis === null || reviewAnalysisScopeKey(request.scope) !== scopeKey) return
-      const source = failureSource(REVIEW_FAILURE_SOURCE.expansion, JSON.stringify(request.nodeId))
       const write = async (): Promise<void> => {
         try {
-          const expandedNodes = await setReviewNodeExpanded(request)
-          if (this.activeScopeKey === scopeKey) {
-            record.expandedNodes = expandedNodes
-            if (clearFailure(record, source) && record.review !== null) {
-              this.updateFailureToast({ kind: 'success', review: record.review, headOid: request.scope.headOid })
+          const delta = await setReviewNodeExpanded(request)
+          if (!sameReviewNode(delta.nodeId, request.nodeId) || delta.expanded !== request.expanded) {
+            throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+          }
+          if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
+            const location = record.nodePages.get(reviewNodeKey(delta.nodeId))
+            if (location !== undefined) {
+              const nodes = record.pageExpansions[location.ordinal]
+              if (nodes === undefined) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+              const key = reviewNodeKey(delta.nodeId)
+              const currentlyExpanded = nodes.has(key)
+              if (delta.expanded && !currentlyExpanded) {
+                nodes.add(key)
+              } else if (!delta.expanded && currentlyExpanded) {
+                nodes.delete(key)
+              }
             }
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey) {
-            fail(record, reason, source)
-            const review = record.review
-            if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid: request.scope.headOid })
+            const failure = reviewAnalysisMessage(reason)
+            useToastStore().show({ key: REVIEW_EXPANSION_TOAST_KEY, kind: 'error', message: failure.message })
           }
         }
       }
@@ -1056,7 +1100,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (analysis === null) return
       const scope = analysis.scope
       const scopeKey = reviewAnalysisScopeKey(scope)
-      const ordinal = Object.values(record.pages).find(page => page.stack.fileIds.includes(fileId))?.ordinal
+      const ordinal = record.nodePages.get(reviewNodeKey({ kind: 'file', fileId }))?.ordinal
       if (this.selectedDiffOrdinal !== null && this.selectedDiffOrdinal !== ordinal) this.pinPage(this.selectedDiffOrdinal, false)
       this.selectedDiffOrdinal = ordinal ?? null
       if (ordinal !== undefined) this.pinPage(ordinal, true)

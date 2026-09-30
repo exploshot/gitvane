@@ -7,6 +7,7 @@ import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
 import GcReviewNodeCard from '@/components/molecules/GcReviewNodeCard.vue'
 import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
+import { expansionNodeKey } from '@/composables/useReviewDensity'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
@@ -23,7 +24,6 @@ import type {
   ReviewSection,
   SetReviewNodeExpandedRequest,
 } from '@/types/generated/bindings'
-
 interface OrderedSection {
   section: ReviewSection
   level: number
@@ -36,11 +36,11 @@ const props = withDefaults(defineProps<{
   scope: ReviewAnalysisScope
   sections: readonly ReviewSection[]
   foldGroups?: readonly ReviewFoldGroup[]
-  expandedNodes?: readonly ReviewNodeId[]
+  expandedNodeKeys?: ReadonlySet<string>
   selectedAnchor?: ReviewAnchor | null
   showSections?: boolean
   sectionsOnly?: boolean
-}>(), { foldGroups: () => [], expandedNodes: () => [], selectedAnchor: null, showSections: true, sectionsOnly: false })
+}>(), { foldGroups: () => [], expandedNodeKeys: () => new Set(), selectedAnchor: null, showSections: true, sectionsOnly: false })
 
 const emit = defineEmits<{
   selectAnchor: [anchor: ReviewAnchor]
@@ -49,13 +49,7 @@ const emit = defineEmits<{
 }>()
 
 function nodeIsExpanded(nodeId: ReviewNodeId): boolean {
-  if (nodeId.kind === 'file') {
-    return props.expandedNodes.some((candidate) => candidate.kind === 'file'
-      && candidate.fileId === nodeId.fileId)
-  }
-  return props.expandedNodes.some((candidate) => candidate.kind === 'section'
-    && candidate.fileId === nodeId.fileId
-    && candidate.sectionId === nodeId.sectionId)
+  return props.expandedNodeKeys.has(expansionNodeKey(nodeId))
 }
 
 const fileNode = computed<ReviewNodeId>(() => ({ kind: 'file', fileId: props.file.id }))

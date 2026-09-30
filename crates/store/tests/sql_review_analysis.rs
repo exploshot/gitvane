@@ -1,5 +1,6 @@
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
 use shared_types::provider::ProviderKind;
 use shared_types::{
     DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewAnchor,
@@ -52,6 +53,7 @@ use crate::sql_support::{
 };
 
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SECTION_INDEX_MIGRATION_VERSION: &str = "00000000000046";
 const STALE_CAPTURE_REASON: &str = "review analysis comparison capture is stale";
 const UNKNOWN_OWNERSHIP_REASON: &str = "review analysis scope does not name an owned pull request";
 const RETENTION_DAY_SECONDS: i64 = 86_400;
@@ -377,6 +379,100 @@ fn stack_publication_exposes_each_committed_chunk_before_completion() {
             .expect("complete manifest exists")
             .complete
     );
+}
+
+#[test]
+fn streamed_section_page_populates_the_section_index() {
+    use store::sql_schema::review_analysis_sections;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let analysis = section_analysis();
+    let inventory = section_inventory();
+    let baseline = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("publication baseline");
+    let manifest = begin_review_analysis_publication(
+        &mut connection,
+        &baseline,
+        &analysis,
+        &inventory,
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("begin section publication");
+    let before: i64 = review_analysis_sections::table
+        .count()
+        .get_result(&mut connection)
+        .expect("section count before publication");
+    assert_eq!(before, 0);
+    let page =
+        analysis.pages(&manifest.generation).next().expect("section page").expect("valid page");
+    publish_review_analysis_stack(&mut connection, &scope(), &page)
+        .expect("section page published");
+    let after: i64 = review_analysis_sections::table
+        .count()
+        .get_result(&mut connection)
+        .expect("section count after publication");
+    assert_eq!(after, 1);
+    let node_id = ReviewNodeId::Section {
+        file_id: "file-section".to_string(),
+        section_id: "section-main".to_string(),
+    };
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest { scope: scope(), node_id: node_id.clone(), expanded: true },
+    )
+    .expect("published section expands");
+    assert_eq!(
+        load_review_node_expansions(&mut connection, &scope(), 0)
+            .expect("section expansion loaded")
+            .expect("analysis exists"),
+        vec![node_id]
+    );
+    complete_review_analysis_publication(&mut connection, &scope(), &manifest.generation)
+        .expect("section publication complete");
+}
+
+#[test]
+fn sections_migration_preserves_pending_publication() {
+    use store::sql_schema::review_analysis_sections;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let analysis = section_analysis();
+    let baseline = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("publication baseline");
+    let manifest = begin_review_analysis_publication(
+        &mut connection,
+        &baseline,
+        &analysis,
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("begin publication");
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    connection.batch_execute("PRAGMA user_version = 0").expect("reset backfill marker");
+    drop(connection);
+    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
+        .expect("upgrade pending publication");
+    let restored = get_review_analysis_manifest(&mut connection, &scope())
+        .expect("pending manifest loaded")
+        .expect("pending manifest exists");
+    assert_eq!(restored, manifest);
+    let page =
+        analysis.pages(&manifest.generation).next().expect("section page").expect("valid page");
+    publish_review_analysis_stack(&mut connection, &scope(), &page)
+        .expect("section page published after upgrade");
+    let sections: i64 = review_analysis_sections::table
+        .count()
+        .get_result(&mut connection)
+        .expect("section count after upgrade");
+    assert_eq!(sections, 1);
 }
 
 #[test]
@@ -964,11 +1060,30 @@ fn node_expansions_skip_unrelated_analysis_pages() {
         &SetReviewNodeExpandedRequest { scope: scope(), node_id: node_id.clone(), expanded: true },
     )
     .expect("file expansion does not read unrelated page");
+    let other_node = ReviewNodeId::File {
+        file_id: analysis.files.last().expect("large analysis has files").id.clone(),
+    };
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest {
+            scope: scope(),
+            node_id: other_node.clone(),
+            expanded: true,
+        },
+    )
+    .expect("other page file expansion saved");
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("expansions load without pages")
             .expect("analysis exists"),
         vec![node_id]
+    );
+    let last_ordinal = u32::try_from(analysis.stacks.len() - 1).expect("stack ordinal fits");
+    assert_eq!(
+        load_review_node_expansions(&mut connection, &scope(), last_ordinal)
+            .expect("last page expansions load")
+            .expect("analysis exists"),
+        vec![other_node]
     );
 }
 
@@ -1142,7 +1257,7 @@ fn complete_unavailable_inventory_round_trips_and_same_head_retarget_stales_it()
     )
     .expect("file expansion saved");
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("current expansion load")
             .expect("current analysis expansion load"),
         vec![ReviewNodeId::File { file_id: "file-unavailable".to_string() }]
@@ -1160,7 +1275,7 @@ fn complete_unavailable_inventory_round_trips_and_same_head_retarget_stales_it()
         "same-head target ref changes must not serve the prior analysis"
     );
     assert!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("stale expansion lookup succeeds")
             .is_none(),
         "same-head target ref changes must not serve prior expansion overrides"
@@ -1327,7 +1442,7 @@ fn reopened_store_reads_untouched_review_preferences() {
             .expect("fresh density lookup"),
         None
     );
-    assert!(load_review_node_expansions(&mut connection, &scope())
+    assert!(load_review_node_expansions(&mut connection, &scope(), 0)
         .expect("fresh expansion lookup")
         .is_none());
     drop(connection);
@@ -1337,7 +1452,7 @@ fn reopened_store_reads_untouched_review_preferences() {
             .expect("reopened density lookup"),
         None
     );
-    assert!(load_review_node_expansions(&mut reopened, &scope())
+    assert!(load_review_node_expansions(&mut reopened, &scope(), 0)
         .expect("reopened expansion lookup")
         .is_none());
 }
@@ -1859,7 +1974,7 @@ fn publication_post_replacement_failure_leaves_rows_and_overrides_unchanged() {
         before_analysis
     );
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("overrides after failed publication")
             .expect("current overrides after failed publication"),
         vec![ReviewNodeId::File { file_id: "file-unavailable".to_string() }]
@@ -1962,7 +2077,7 @@ fn provider_page_close_with_same_head_invalidates_current_analysis_and_retains_o
     .expect("provider page ingested");
     assert!(get_review_analysis(&mut connection, &scope()).expect("closed lookup").is_none());
     assert!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("closed expansion lookup")
             .is_none(),
         "closed pull request must not serve expansion overrides"
@@ -2044,7 +2159,7 @@ fn inbox_close_with_same_head_invalidates_current_analysis_and_retains_override(
     .expect("inbox page applied");
     assert!(get_review_analysis(&mut connection, &scope()).expect("closed lookup").is_none());
     assert!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("closed expansion lookup")
             .is_none(),
         "closed pull request must not serve expansion overrides"
@@ -2238,7 +2353,7 @@ fn account_scopes_with_identical_remote_values_keep_every_a_review_artifact_unch
     let a_analysis = get_review_analysis(&mut connection, &scope())
         .expect("account A analysis read")
         .expect("account A analysis current");
-    let a_expansions = load_review_node_expansions(&mut connection, &scope())
+    let a_expansions = load_review_node_expansions(&mut connection, &scope(), 0)
         .expect("account A expansion read")
         .expect("account A expansions current");
     let a_density = review_density(&mut connection, &scope().provider_account_id)
@@ -2298,7 +2413,7 @@ fn account_scopes_with_identical_remote_values_keep_every_a_review_artifact_unch
     )
     .expect("account B expansion saved");
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope_b)
+        load_review_node_expansions(&mut connection, &scope_b, 0)
             .expect("account B expansion load")
             .expect("account B current expansions"),
         vec![ReviewNodeId::File { file_id: "file-unavailable".to_string() }]
@@ -2369,7 +2484,7 @@ fn account_scopes_with_identical_remote_values_keep_every_a_review_artifact_unch
         a_analysis
     );
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("account A expansions after B mutations")
             .expect("account A expansions remain current"),
         a_expansions
@@ -2435,7 +2550,7 @@ fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
     drop(connection);
     let mut reopened = store::open_migrated(&path).expect("store reopened");
     assert_eq!(
-        load_review_node_expansions(&mut reopened, &scope())
+        load_review_node_expansions(&mut reopened, &scope(), 0)
             .expect("reopened expansion load")
             .expect("reopened current expansions")
             .len(),
@@ -2451,7 +2566,7 @@ fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
     )
     .expect("file expansion removed");
     assert_eq!(
-        load_review_node_expansions(&mut reopened, &scope())
+        load_review_node_expansions(&mut reopened, &scope(), 0)
             .expect("expansion load after removal")
             .expect("current section expansion")
             .len(),
@@ -2464,11 +2579,11 @@ fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
         BASE_TIMESTAMP + 1,
     )
     .expect("head advanced");
-    assert!(load_review_node_expansions(&mut reopened, &scope()).is_err());
+    assert!(load_review_node_expansions(&mut reopened, &scope(), 0).is_err());
 }
 
 #[test]
-fn last_stack_section_expansion_decodes_only_its_indexed_page() {
+fn last_stack_section_expansion_uses_index_without_decoding_any_page() {
     use store::sql_schema::review_analysis_chunk;
 
     const FILE_COUNT: usize = 6;
@@ -2500,29 +2615,268 @@ fn last_stack_section_expansion_decodes_only_its_indexed_page() {
     save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
         .expect("analysis saved");
     let last_ordinal = i32::try_from(STACK_COUNT - 1).expect("last ordinal fits");
-    let corrupted = diesel::update(
-        review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.ne(last_ordinal)),
-    )
-    .set((
-        review_analysis_chunk::payload.eq(vec![b'{', b'}']),
-        review_analysis_chunk::payload_bytes.eq(2),
-    ))
-    .execute(&mut connection)
-    .expect("corrupt preceding chunks");
-    assert_eq!(corrupted, STACK_COUNT - 1);
+    let corrupted = diesel::update(review_analysis_chunk::table)
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("corrupt all chunks");
+    assert_eq!(corrupted, STACK_COUNT);
     store::take_review_analysis_page_decode_count();
     set_review_node_expanded(
         &mut connection,
         &SetReviewNodeExpandedRequest { scope: scope(), node_id: node_id.clone(), expanded: true },
     )
     .expect("last stack section expanded");
-    assert_eq!(store::take_review_analysis_page_decode_count(), 1);
+    assert_eq!(store::take_review_analysis_page_decode_count(), 0);
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
-            .expect("expansions read")
-            .expect("analysis exists"),
+        load_review_node_expansions(
+            &mut connection,
+            &scope(),
+            u32::try_from(last_ordinal).expect("ordinal fits")
+        )
+        .expect("expansions read")
+        .expect("analysis exists"),
         vec![node_id]
     );
+    assert_eq!(store::take_review_analysis_page_decode_count(), 0);
+}
+
+#[test]
+fn section_toggle_validates_by_index_with_an_unreadable_page() {
+    use store::sql_schema::review_analysis_chunk;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &section_analysis(),
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    let corrupted = diesel::update(review_analysis_chunk::table)
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("corrupt indexed page");
+    assert_eq!(corrupted, 1);
+    store::take_review_analysis_page_decode_count();
+    let valid = ReviewNodeId::Section {
+        file_id: "file-section".to_string(),
+        section_id: "section-main".to_string(),
+    };
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest { scope: scope(), node_id: valid.clone(), expanded: true },
+    )
+    .expect("indexed section toggle succeeds");
+    let unknown = ReviewNodeId::Section {
+        file_id: "file-section".to_string(),
+        section_id: "section-unknown".to_string(),
+    };
+    assert!(set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest { scope: scope(), node_id: unknown, expanded: true },
+    )
+    .is_err());
+    assert_eq!(store::take_review_analysis_page_decode_count(), 0);
+    assert_eq!(
+        load_review_node_expansions(&mut connection, &scope(), 0)
+            .expect("indexed expansions read")
+            .expect("current analysis exists"),
+        vec![valid]
+    );
+}
+
+#[test]
+fn sections_migration_preserves_analysis_and_expansion_choices() {
+    use store::sql_schema::{review_analysis, review_analysis_chunk, review_analysis_sections};
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &section_analysis(),
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    let indexed: i64 = review_analysis_sections::table
+        .count()
+        .get_result(&mut connection)
+        .expect("section index count");
+    assert_eq!(indexed, 1);
+    let expansions = [
+        ReviewNodeId::File { file_id: "file-section".to_string() },
+        ReviewNodeId::Section {
+            file_id: "file-section".to_string(),
+            section_id: "section-main".to_string(),
+        },
+    ];
+    for node_id in &expansions {
+        set_review_node_expanded(
+            &mut connection,
+            &SetReviewNodeExpandedRequest {
+                scope: scope(),
+                node_id: node_id.clone(),
+                expanded: true,
+            },
+        )
+        .expect("expansion saved before upgrade");
+    }
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let prior: i64 =
+        review_analysis::table.count().get_result(&mut connection).expect("prior analysis count");
+    assert_eq!(prior, 1);
+    drop(connection);
+    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
+        .expect("upgrade backfills sections");
+    let remaining: i64 = review_analysis::table
+        .count()
+        .get_result(&mut connection)
+        .expect("remaining analysis count");
+    let chunks: i64 = review_analysis_chunk::table
+        .count()
+        .get_result(&mut connection)
+        .expect("remaining chunk count");
+    let sections: i64 = review_analysis_sections::table
+        .count()
+        .get_result(&mut connection)
+        .expect("remaining section count");
+    assert_eq!((remaining, chunks, sections), (1, 1, 1));
+    let loaded = load_review_node_expansions(&mut connection, &scope(), 0)
+        .expect("expansions load after upgrade")
+        .expect("analysis preserved after upgrade");
+    assert_eq!(loaded.len(), expansions.len());
+    for node_id in &expansions {
+        assert!(loaded.contains(node_id));
+    }
+}
+
+#[test]
+fn sections_migration_removes_analysis_with_unreadable_page() {
+    use store::sql_schema::{
+        review_analysis, review_analysis_chunk, review_analysis_node_expansion,
+    };
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &section_analysis(),
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest {
+            scope: scope(),
+            node_id: ReviewNodeId::Section {
+                file_id: "file-section".to_string(),
+                section_id: "section-main".to_string(),
+            },
+            expanded: true,
+        },
+    )
+    .expect("section expanded");
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let changed = diesel::update(review_analysis_chunk::table)
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("corrupt stored page");
+    assert_eq!(changed, 1);
+    drop(connection);
+    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
+        .expect("upgrade removes corrupt analysis");
+    let analyses: i64 =
+        review_analysis::table.count().get_result(&mut connection).expect("analyses");
+    let expansions: i64 = review_analysis_node_expansion::table
+        .count()
+        .get_result(&mut connection)
+        .expect("expansions");
+    assert_eq!((analyses, expansions), (0, 0));
+}
+
+#[test]
+fn sections_backfill_is_idempotent_after_interruption() {
+    use store::sql_schema::review_analysis_sections;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &section_analysis(),
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("apply sections migration");
+    assert_eq!(applied.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    store::backfill_review_analysis_sections(&mut connection).expect("first backfill");
+    connection.batch_execute("PRAGMA user_version = 0").expect("simulate interrupted marker");
+    store::backfill_review_analysis_sections(&mut connection).expect("repeated backfill");
+    let sections: i64 =
+        review_analysis_sections::table.count().get_result(&mut connection).expect("section count");
+    assert_eq!(sections, 1);
+}
+
+#[test]
+fn sections_backfill_does_not_rescan_analysis_without_sections() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("analysis without sections saved");
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("apply sections migration");
+    assert_eq!(applied.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    store::take_review_analysis_page_decode_count();
+    store::backfill_review_analysis_sections(&mut connection).expect("first backfill");
+    assert_eq!(store::take_review_analysis_page_decode_count(), 1);
+    store::backfill_review_analysis_sections(&mut connection).expect("completed backfill");
     assert_eq!(store::take_review_analysis_page_decode_count(), 0);
 }
 
@@ -2797,7 +3151,7 @@ fn valid_open_analysis_retains_exactly_ninety_days_then_cascades_after_boundary(
         "the unchanged open scope must still serve at the exact ninety-day boundary"
     );
     assert_eq!(
-        load_review_node_expansions(&mut connection, &review_scope)
+        load_review_node_expansions(&mut connection, &review_scope, 0)
             .expect("exact valid-retention expansion lookup")
             .expect("exact valid-retention expansions"),
         vec![ReviewNodeId::File { file_id: "file-unavailable".to_string() }]
@@ -2848,7 +3202,7 @@ fn valid_open_analysis_retains_exactly_ninety_days_then_cascades_after_boundary(
         "the unchanged open scope must stop serving only after valid-row collection"
     );
     assert!(
-        load_review_node_expansions(&mut connection, &review_scope)
+        load_review_node_expansions(&mut connection, &review_scope, 0)
             .expect("post-boundary valid-retention expansion lookup")
             .is_none(),
         "the unchanged open scope must lose expansions only after the row cascade"

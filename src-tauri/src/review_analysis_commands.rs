@@ -24,8 +24,8 @@ use shared_types::{
     DiffFile, InboxRanking, JobId, PrInboxBucket, PrInboxRow, ReviewAnalysis,
     ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnalysisStage,
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules,
-    ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
+    ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleTable,
+    ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
     SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
 };
 use tauri::{ipc::Channel, State};
@@ -1771,15 +1771,12 @@ pub(crate) async fn set_review_node_expanded_impl(
     request: SetReviewNodeExpandedRequest,
     store: &store::SqlStore,
     provider: &ProviderService,
-) -> Result<Vec<ReviewNodeId>, IpcError> {
+) -> Result<ReviewNodeExpansion, IpcError> {
     require_scope_account(provider, &request.scope).await?;
-    let scope = request.scope.clone();
+    let delta =
+        ReviewNodeExpansion { node_id: request.node_id.clone(), expanded: request.expanded };
     store.set_review_node_expanded(request).await.map_err(IpcError::from)?;
-    store
-        .load_review_node_expansions(scope)
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::not_found("Review analysis is missing after expansion storage"))
+    Ok(delta)
 }
 
 #[tauri::command]
@@ -1788,27 +1785,29 @@ pub async fn set_review_node_expanded(
     request: SetReviewNodeExpandedRequest,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
-) -> Result<Vec<ReviewNodeId>, IpcError> {
+) -> Result<ReviewNodeExpansion, IpcError> {
     set_review_node_expanded_impl(request, &store, &provider).await
 }
 
 pub(crate) async fn get_review_node_expansions_impl(
     scope: ReviewAnalysisScope,
+    ordinal: u32,
     store: &store::SqlStore,
     provider: &ProviderService,
 ) -> Result<Option<Vec<ReviewNodeId>>, IpcError> {
     require_scope_account(provider, &scope).await?;
-    store.load_review_node_expansions(scope).await.map_err(IpcError::from)
+    store.load_review_node_expansions(scope, ordinal).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_review_node_expansions(
     scope: ReviewAnalysisScope,
+    ordinal: u32,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
 ) -> Result<Option<Vec<ReviewNodeId>>, IpcError> {
-    get_review_node_expansions_impl(scope, &store, &provider).await
+    get_review_node_expansions_impl(scope, ordinal, &store, &provider).await
 }
 
 fn inbox_identity(row: &PrInboxRow) -> (String, String, String) {

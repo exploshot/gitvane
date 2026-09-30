@@ -254,7 +254,7 @@ async function chooseContextAction(action: string): Promise<void> {
         <GcAheadBehind v-if="shownDivergence !== null" :ahead="shownDivergence.ahead" :behind="shownDivergence.behind" aria-hidden="true" />
       </GcExplorerAction>
       </GcTooltip>
-      <GcIssueText v-for="reference in linkedIssues" :key="reference.issueId" :text="reference.issueId" class="shrink-0" />
+      <GcIssueText v-for="reference in linkedIssues" :key="`${reference.start}:${reference.end}`" :text="branch.name.slice(reference.start, reference.end)" class="shrink-0" />
       <div v-if="worktrees.length > 0" class="flex shrink-0 gap-gc-2">
         <GcExplorerWorktreeBadge
           v-for="tree in worktrees"

@@ -242,19 +242,33 @@ impl TrackerService {
             if pending.is_empty() {
                 continue;
             }
-            let connection = self
-                .connection_for_id(&connection_id)
-                .await?
-                .ok_or_else(|| invalid(CONNECTION_NOT_CONFIGURED))?;
-            let projects = self
-                .project_lists
-                .get_or_fetch(&connection.connection_id, &pending, refresh_on_miss, || async {
-                    match self.client(&connection)? {
-                        Some(client) => client.list_project_short_names().await,
-                        None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
-                    }
-                })
-                .await?;
+            let projects = match self.connection_for_id(&connection_id).await? {
+                Some(connection) => {
+                    self.project_lists
+                        .get_or_fetch(
+                            &connection.connection_id,
+                            &pending,
+                            refresh_on_miss,
+                            || async {
+                                let result = match self.client(&connection) {
+                                    Ok(Some(client)) => client.list_project_short_names().await,
+                                    Ok(None) => Ok(Err(TrackerIssueListFailure::SignInRequired)),
+                                    Err(_) => {
+                                        Ok(Err(TrackerIssueListFailure::ConnectionUnavailable))
+                                    }
+                                };
+                                match result {
+                                    Ok(projects) => Ok(projects),
+                                    Err(_) => {
+                                        Ok(Err(TrackerIssueListFailure::ConnectionUnavailable))
+                                    }
+                                }
+                            },
+                        )
+                        .await?
+                }
+                None => Err(TrackerIssueListFailure::ConnectionUnavailable),
+            };
             let matched = match projects {
                 Ok(projects) => matched_projects(pending, &projects),
                 Err(reason) => {

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::thread;
 use std::time::Duration;
 
@@ -11,26 +11,62 @@ use gitvane_core::issue_trackers::{
     connect_impl, detected_prefixes, get_bindings_impl, limit_verified_bindings, matched_projects,
     resolve_bindings, ProjectListCache, TrackerService,
 };
-use keyring::credential::{Credential, CredentialBuilderApi};
+use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
+use providers::issue_tracker::{TrackerClient, ValidatedTrackerConnection};
 use shared_errors::Error;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure};
 
-struct MissingTrackerCredential;
+static TRACKER_CREDENTIALS: Once = Once::new();
+const LOCKED_CONNECTION_ID: &str = "locked-tracker";
+const LOCKED_BASE_URL: &str = "https://locked.example/";
+const HEALTHY_CONNECTION_ID: &str = "healthy-tracker";
+const HEALTHY_BASE_URL: &str = "https://healthy.example/";
+const HEALTHY_TOKEN: &[u8] = b"healthy-token";
 
-impl CredentialBuilderApi for MissingTrackerCredential {
+struct TrackerCredentialFixture;
+
+impl CredentialBuilderApi for TrackerCredentialFixture {
     fn build(
         &self,
         _target: Option<&str>,
         _service: &str,
-        _user: &str,
+        user: &str,
     ) -> keyring::Result<Box<Credential>> {
-        Ok(Box::new(MockCredential::default()))
+        let locked = TrackerConnection {
+            connection_id: LOCKED_CONNECTION_ID.to_owned(),
+            base_url: LOCKED_BASE_URL.to_owned(),
+            label: "Locked".to_owned(),
+        };
+        let healthy = TrackerConnection {
+            connection_id: HEALTHY_CONNECTION_ID.to_owned(),
+            base_url: HEALTHY_BASE_URL.to_owned(),
+            label: "Healthy".to_owned(),
+        };
+        let locked_account = ValidatedTrackerConnection::new(&locked).unwrap().credential_account();
+        let healthy_account =
+            ValidatedTrackerConnection::new(&healthy).unwrap().credential_account();
+        let credential = MockCredential::default();
+        if user == locked_account {
+            credential.set_error(keyring::Error::Invalid(
+                "credential locked".to_owned(),
+                "credential locked".to_owned(),
+            ));
+        } else if user == healthy_account {
+            credential.set_secret(HEALTHY_TOKEN)?;
+        }
+        Ok(Box::new(credential))
     }
 
     fn as_any(&self) -> &dyn Any {
         self
     }
+}
+
+fn install_tracker_credentials() {
+    TRACKER_CREDENTIALS.call_once(|| {
+        keyring::set_default_credential_builder(Box::new(TrackerCredentialFixture));
+    });
 }
 
 #[tokio::test]
@@ -335,7 +371,7 @@ async fn explicit_issues_refresh_discovers_project_created_after_initial_lookup(
 
 #[tokio::test]
 async fn failed_detected_project_lookup_reports_connection_without_a_manual_binding() {
-    keyring::set_default_credential_builder(Box::new(MissingTrackerCredential));
+    install_tracker_credentials();
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
     let connection = TrackerConnection {
@@ -359,4 +395,50 @@ async fn failed_detected_project_lookup_reports_connection_without_a_manual_bind
     assert_eq!(verified.lookup_failures[0].connection_id, connection.connection_id);
     assert_eq!(verified.lookup_failures[0].project_key, "NGG");
     assert_eq!(verified.lookup_failures[0].reason, TrackerIssueListFailure::SignInRequired);
+}
+
+#[tokio::test]
+async fn locked_tracker_credential_keeps_healthy_tracker_binding() {
+    install_tracker_credentials();
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let repo_path = root.path().to_str().unwrap().to_owned();
+    let locked = TrackerConnection {
+        connection_id: LOCKED_CONNECTION_ID.to_owned(),
+        base_url: LOCKED_BASE_URL.to_owned(),
+        label: "Locked".to_owned(),
+    };
+    let healthy = TrackerConnection {
+        connection_id: HEALTHY_CONNECTION_ID.to_owned(),
+        base_url: HEALTHY_BASE_URL.to_owned(),
+        label: "Healthy".to_owned(),
+    };
+    assert!(TrackerClient::from_keychain(&healthy).unwrap().is_some());
+    store::put_tracker_connection(&store, &locked).unwrap();
+    store::put_tracker_connection(&store, &healthy).unwrap();
+    let healthy_binding = RepositoryTrackerBinding {
+        repository_path: repo_path.clone(),
+        connection_id: healthy.connection_id.clone(),
+        prefixes: vec!["HEALTHY".to_owned()],
+    };
+    store::put_repository_tracker_binding(&store, &healthy_binding).unwrap();
+    let candidates = [locked, healthy].map(|connection| RepositoryTrackerBinding {
+        repository_path: repo_path.clone(),
+        prefixes: vec![if connection.connection_id == LOCKED_CONNECTION_ID {
+            "NGG".to_owned()
+        } else {
+            "HEALTHY".to_owned()
+        }],
+        connection_id: connection.connection_id,
+    });
+    assert_eq!(candidates.len(), 2);
+    let outcome = TrackerService::new(store)
+        .verify_detected_bindings(&repo_path, candidates.to_vec(), false)
+        .await
+        .unwrap();
+    assert_eq!(outcome.bindings, vec![healthy_binding]);
+    assert_eq!(outcome.lookup_failures.len(), 1);
+    assert_eq!(outcome.lookup_failures[0].connection_id, LOCKED_CONNECTION_ID);
+    assert_eq!(outcome.lookup_failures[0].project_key, "NGG");
+    assert_eq!(outcome.lookup_failures[0].reason, TrackerIssueListFailure::ConnectionUnavailable);
 }

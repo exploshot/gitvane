@@ -5,9 +5,12 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import { SUBMODULE_COPY as copy } from '@/constants/submodules'
+import { useToastStore } from '@/stores/toasts'
 
 const props = defineProps<{ oid: string }>()
-const feedback = ref<'idle' | 'copied' | 'failed'>('idle')
+const feedback = ref<'idle' | 'copied'>('idle')
+const toasts = useToastStore()
+const COPY_FAILURE_TOAST_KEY = 'oid-copy-failure'
 let copyRequest = 0
 watch(() => props.oid, () => { copyRequest++; feedback.value = 'idle' }, { flush: 'sync' })
 onBeforeUnmount(() => { copyRequest++ })
@@ -19,7 +22,7 @@ async function copyOid(): Promise<void> {
     await navigator.clipboard.writeText(props.oid)
     if (request === copyRequest) feedback.value = 'copied'
   } catch {
-    if (request === copyRequest) feedback.value = 'failed'
+    if (request === copyRequest) toasts.show({ key: COPY_FAILURE_TOAST_KEY, kind: 'error', message: copy.copyFailed })
   }
 }
 </script>
@@ -39,6 +42,6 @@ async function copyOid(): Promise<void> {
         <GcIcon :name="feedback === 'copied' ? 'check' : 'copy'" size="branch" />
       </button>
     </GcTooltip>
-    <span role="status" class="text-gc-10" :class="feedback === 'failed' ? 'text-red' : 'text-green'">{{ feedback === 'idle' ? '' : feedback === 'copied' ? copy.copied : copy.copyFailed }}</span>
+    <span role="status" class="text-gc-10 text-green">{{ feedback === 'copied' ? copy.copied : '' }}</span>
   </span>
 </template>

@@ -35,12 +35,19 @@ export function reviewDiffKindLabel(kind: string): string {
 }
 
 export const REVIEW_DIFF_COPY = {
+  actions: 'More pull request actions',
+  stackActions: 'Local stack actions',
   viewMode: 'View mode',
   downloadPatch: 'Download patch',
   previousFile: 'Previous file',
   nextFile: 'Next file',
   previousHunk: 'Previous hunk',
   nextHunk: 'Next hunk',
+  previousFileShortcut: '[',
+  nextFileShortcut: ']',
+  previousHunkShortcut: 'Alt+[',
+  nextHunkShortcut: 'Alt+]',
+  navigationTooltip: (label: string, shortcut: string): string => `${label} · ${shortcut}`,
   files: 'Files',
   noFiles: 'No changed files.',
   selectFile: 'Select a file to view its diff.',

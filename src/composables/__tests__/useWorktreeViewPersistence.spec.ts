@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
-import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES, WORKTREE_VIEW_STATE_FRAMING_BYTES, WORKTREE_VIEW_STATE_IDENTITY_HEADROOM_BYTES, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES } from '@/constants/explorer'
+import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES, WORKTREE_VIEW_STATE_CANONICAL_PATH_MAX_BYTES, WORKTREE_VIEW_STATE_FRAMING_BYTES, WORKTREE_VIEW_STATE_IDENTITY_HEADROOM_BYTES, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES } from '@/constants/explorer'
 import { VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 
@@ -89,6 +89,25 @@ describe('worktree view persistence', () => {
     await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
     expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ explorerSections: { 'section:tags': false } }))
   })
+  it('merges section changes made during loading over saved sections and persists both', async () => {
+    let resolve!: (value: unknown) => void
+    getWorktreeViewState.mockImplementation(() => new Promise(done => { resolve = done }))
+    const { ready, state, persistence } = setup(false)
+    await settle()
+    persistence.interact()
+    ready.value = true
+    await settle()
+    state.value.explorerSections = { 'section:stashes': false }
+    await settle()
+    const saved = { ...fixture(), explorerSections: { 'section:tags': false } }
+    resolve({ status: 'ok', data: { state: saved, recovery: null } })
+    await settle()
+    expect(state.value.explorerSections).toEqual({ 'section:tags': false, 'section:stashes': false })
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(saveWorktreeViewState).toHaveBeenLastCalledWith(expect.objectContaining({
+      explorerSections: { 'section:tags': false, 'section:stashes': false },
+    }))
+  })
   it('debounces rapid layout/query changes into the latest complete snapshot', async () => {
     const { state } = setup(); await settle()
     state.value.search = 'f'
@@ -117,12 +136,21 @@ describe('worktree view persistence', () => {
     expect(new TextEncoder().encode(JSON.stringify(saved.explorerSections)).length).toBeLessThanOrEqual(EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES)
     expect(encodedBytes(saved)).toBeLessThanOrEqual(WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES)
   })
-  it('reserves canonical path headroom when fitting expansions for a symlinked worktree', async () => {
+  it('reserves worst-case escaped canonical path headroom at the path limit', async () => {
     const displayedPath = '/repo'
-    const canonicalPath = `/${'c'.repeat(WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES - 1)}`
+    const pathComponentMaxBytes = 255
+    let remainingPathBytes = WORKTREE_VIEW_STATE_CANONICAL_PATH_MAX_BYTES - 2
+    const pathComponents: string[] = []
+    while (remainingPathBytes > 0) {
+      const componentBytes = Math.min(pathComponentMaxBytes, remainingPathBytes)
+      pathComponents.push('\u0001'.repeat(componentBytes))
+      remainingPathBytes -= componentBytes
+      if (remainingPathBytes > 0) remainingPathBytes -= 1
+    }
+    const canonicalPath = `/${pathComponents.join('/')}`
     const { state } = setup(); await settle()
     state.value.worktreePath = displayedPath
-    state.value.search = 's'.repeat(55 * 1024)
+    state.value.search = 's'.repeat(20 * 1024)
     state.value.explorerSections = Object.fromEntries(Array.from({ length: 31 }, (_, index) => {
       const prefix = `remote:origin:${index}:`
       return [`${prefix}${'x'.repeat(EXPLORER_EXPANSION_MAX_KEY_BYTES - prefix.length)}`, true]
@@ -134,6 +162,9 @@ describe('worktree view persistence', () => {
     const encodedBytes = WORKTREE_VIEW_STATE_FRAMING_BYTES
       + new TextEncoder().encode(JSON.stringify([identity, canonicalState])).length
     expect(saved.worktreePath).toBe(displayedPath)
+    expect(new TextEncoder().encode(canonicalPath).length).toBe(WORKTREE_VIEW_STATE_CANONICAL_PATH_MAX_BYTES - 1)
+    expect(new TextEncoder().encode(JSON.stringify(canonicalPath)).length - canonicalPath.length)
+      .toBeLessThanOrEqual(WORKTREE_VIEW_STATE_CANONICAL_PATH_HEADROOM_BYTES)
     expect(encodedBytes).toBeLessThanOrEqual(WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES)
   })
   it('accepts legacy states and validates bounded explorer section state', () => {

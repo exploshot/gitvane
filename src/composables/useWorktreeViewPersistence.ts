@@ -65,6 +65,23 @@ function fitExplorerSections(state: WorktreeViewState): WorktreeViewState {
     Math.min(EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, Math.max(emptySectionsBytes, availableBytes))) }
 }
 
+function mergeExplorerExpansionChanges(
+  saved: Record<string, boolean>,
+  initial: Record<string, boolean>,
+  interim: Record<string, boolean>,
+): Record<string, boolean> {
+  const merged = Object.assign(Object.create(null) as Record<string, boolean>, saved)
+  const keys = new Set([...Object.keys(initial), ...Object.keys(interim)])
+  for (const key of keys) {
+    const hadInitial = Object.hasOwn(initial, key)
+    const hasInterim = Object.hasOwn(interim, key)
+    if (hadInitial === hasInterim && initial[key] === interim[key]) continue
+    if (hasInterim) merged[key] = interim[key]!
+    else delete merged[key]
+  }
+  return normalizeExplorerExpansions(merged)
+}
+
 function failureDetail(reason: unknown): string {
   if (typeof reason === 'string' && reason.trim()) return reason.trim()
   if (object(reason)) {
@@ -180,11 +197,13 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
         loadedExplorerSections = normalized.explorerSections
         seedGraphPin(path, normalized.pinnedRef ?? null)
         seedGraphFilter(path, normalized.graphSeedFilter ?? null)
-        const interactionChangedSections = retainedInteraction?.latest !== undefined
-          && JSON.stringify(retainedInteraction.state.explorerSections) !== JSON.stringify(retainedInteraction.latest.explorerSections)
-        const restoreState = interactionChangedSections
-          ? { ...normalized, explorerSections: retainedInteraction.latest?.explorerSections ?? normalized.explorerSections }
-          : normalized
+        const restoreState = retainedInteraction?.latest === undefined
+          ? normalized
+          : { ...normalized, explorerSections: mergeExplorerExpansionChanges(
+            normalized.explorerSections,
+            retainedInteraction.state.explorerSections,
+            retainedInteraction.latest.explorerSections,
+          ) }
         const restoredNotice = await adapter.restore(restoreState, current)
         if (current()) notice.value = restoredNotice
       } else {
@@ -194,11 +213,15 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
       if (!current()) return
       loaded = true
       latest = clone(snapshot.value)
-      const interactionChangedSections = retainedInteraction?.latest !== undefined
-        && JSON.stringify(retainedInteraction.state.explorerSections) !== JSON.stringify(retainedInteraction.latest.explorerSections)
-      if (retainedInteraction !== null && interactionChangedSections) {
+      if (retainedInteraction?.latest !== undefined) {
         const saved = loadedExplorerSections ?? retainedInteraction.state.explorerSections
-        if (JSON.stringify(latest.explorerSections) !== JSON.stringify(saved)) {
+        const merged = mergeExplorerExpansionChanges(
+          saved,
+          retainedInteraction.state.explorerSections,
+          retainedInteraction.latest.explorerSections,
+        )
+        if (JSON.stringify(latest.explorerSections) !== JSON.stringify(saved)
+          || JSON.stringify(merged) !== JSON.stringify(saved)) {
           pendingInteraction = null
           dirty = true
           clearTimer()

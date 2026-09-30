@@ -316,18 +316,18 @@ async fn local_repository_record(
     match existing_repository {
         Some(mut record) => {
             record.display_name = provider_repository.display_name.clone();
-            record
+            Ok(record)
         }
         None => {
             let id = store::RecordId::generate()?;
             let last_opened_at = now_unix_seconds()?;
-            store::RepositoryRecord {
+            Ok(store::RepositoryRecord {
                 id,
                 canonical_git_dir: local_directory,
                 display_name: provider_repository.display_name.clone(),
                 last_opened_at,
                 pinned_rank: None,
-            }
+            })
         }
     }
 }

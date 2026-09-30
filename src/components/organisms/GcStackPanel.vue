@@ -603,7 +603,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <GcButton v-if="canCleanUp" data-stack-cleanup :disabled="state.operationBusy" @click="abortOperation">
                 {{ state.operationBusy ? STACK_COPY.cleaningUp : STACK_COPY.cleanUp }}
               </GcButton>
-              <p v-if="state.operationError" role="alert" data-stack-operation-error class="text-gc-12 text-red">
+              <p v-if="operation?.kind === 'restack' && state.operationError" role="alert" data-stack-operation-error class="text-gc-12 text-red">
                 {{ errorMessage(state.operationError) }}
               </p>
 
@@ -659,7 +659,6 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <p>{{ entry.stackId }}</p>
               <p v-if="entry.kind === 'submit' && entry.steps.some((step) => step.state === 'uncertain')">{{ STACK_VIEW_COPY.uncertainSubmissionGuidance }}</p>
               <GcButton v-if="canRecoverSubmission(entry)" :data-stack-recover="entry.id" :disabled="mutationBusy" @click="recoverSubmission(entry)">{{ state.operationBusy && operation?.id === entry.id ? STACK_VIEW_COPY.recoveringSubmission : STACK_VIEW_COPY.recoverSubmission }}</GcButton>
-              <p v-if="operation?.id === entry.id && state.operationError" role="alert" data-stack-recover-error>{{ STACK_VIEW_COPY.recoverSubmissionFailed }} {{ errorMessage(state.operationError) }}</p>
               <GcButton v-if="entry.kind === 'restack' && entry.state.kind === 'completed' && state.restoresByStack[entry.stackId]?.operationId !== entry.id" :disabled="mutationBusy" @click="prepareTimelineUndo(entry)">{{ STACK_COPY.undo }}</GcButton>
               <time>{{ new Date(entry.updatedAtUnixMs).toLocaleString(UI_LOCALE) }}</time>
             </li>

@@ -623,7 +623,6 @@ export const useStacksStore = defineStore('stacks', {
       try {
         const result = await commands.recoverUncertainStackSubmission(repoPath, operationId)
         if (result.status === 'error') {
-          state.operationError = result.error
           toasts.show({
             key: toastKey,
             kind: 'error',
@@ -632,15 +631,13 @@ export const useStacksStore = defineStore('stacks', {
           return false
         }
         if (!isStackOperation(result.data) || result.data.id !== operationId) {
-          state.operationError = malformedPayloadError()
           toasts.show({ key: toastKey, kind: 'error', message: STACK_VIEW_COPY.recoverSubmissionFailed })
           return false
         }
         this.recordOperation(repoPath, result.data)
         await this.loadRecoveries(repoPath)
         return true
-      } catch (reason: unknown) {
-        state.operationError = toIpcError(reason, STACK_COPY.ipcFailed)
+      } catch {
         toasts.show({ key: toastKey, kind: 'error', message: STACK_VIEW_COPY.recoverSubmissionFailed })
         return false
       } finally {

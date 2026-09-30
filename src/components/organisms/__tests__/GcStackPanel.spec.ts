@@ -296,7 +296,7 @@ it('shows a mapped error toast when a repository lease holder blocks recovery', 
   mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([uncertain]))
   mockCommands.recoverUncertainStackSubmission.mockResolvedValue({
-    status: 'error', error: { code: 'worktree_occupied_by_agent', message: 'private lease detail' },
+    status: 'error', error: { code: 'worktree_occupied_by_agent', message: 'worktree /private/path owned by agent agent-private for task task-private' },
   })
 
   const { wrapper, toasts } = panel(liveTips([stack]))
@@ -307,7 +307,12 @@ it('shows a mapped error toast when a repository lease holder blocks recovery', 
   expect(toasts.items).toMatchObject([{
     kind: 'error', message: STACK_VIEW_COPY.recoverSubmissionLeaseHeld,
   }])
-  expect(toasts.items[0]?.message).not.toContain('private lease detail')
+  expect(toasts.items[0]?.message).not.toContain('/private/path')
+  expect(wrapper.text()).not.toContain('agent-private')
+  expect(wrapper.text()).not.toContain('task-private')
+  expect(wrapper.text()).not.toContain('worktree /private/path owned by agent agent-private for task task-private')
+  expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
+  expect(wrapper.find('[data-stack-recover-error]').exists()).toBe(false)
 })
 
 beforeEach(() => {

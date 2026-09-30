@@ -79,6 +79,16 @@ describe('GcDashboardConnections', () => {
     expect(inbox.savedFilterId).toBeNull()
   })
 
+  it('opens the all-buckets inbox from the dashboard all selection', async () => {
+    const { wrapper, inbox, shell } = mountConnections()
+    inbox.restored = true
+    inbox.bucket = 'authored'
+    await wrapper.findAll('button').find(button => button.text() === DASHBOARD_PR_COPY.viewAll)!.trigger('click')
+    await flushPromises()
+    expect(shell.activeView).toBe('pullRequests')
+    expect(inbox.bucket).toBeNull()
+  })
+
   it('surfaces an account requiring reconnection without presenting its cache as complete', async () => {
     const { wrapper, store } = mountConnections()
     store.pages.authored = inboxPage('authored', [], [inboxAccountStatus({ state: { kind: 'reconnectRequired' } })])

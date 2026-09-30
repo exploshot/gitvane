@@ -533,6 +533,8 @@ fn inbox_row(account: &str, remote_pull_request_id: &str) -> PrInboxRow {
         is_draft: false,
         connection_id: "connection-1".to_owned(),
         provider_account_id: account.to_owned(),
+        provider_kind: ProviderKind::GitHub,
+        provider_host: "github.com".to_owned(),
         repository_remote_id: "remote-1".to_owned(),
         repository_full_path: "owner/repository".to_owned(),
     }

@@ -22,6 +22,7 @@ use crate::sql::repositories::pr_query::{translate, FilterPredicate};
 use crate::sql::repositories::pull_request::PullRequestRepository;
 use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
 use crate::sql::repositories::review_analysis;
+use crate::sql::schema::provider_account::dsl as account_dsl;
 use crate::sql::schema::provider_repository::dsl as repository_dsl;
 use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 use crate::sql::schema::pull_request_inbox_entry::dsl as entry_dsl;
@@ -31,8 +32,8 @@ use crate::sql::tables::{
     PULL_REQUEST_TABLE,
 };
 use crate::sql::types::{
-    PullRequestInboxBucket, PullRequestInboxStatus, PullRequestState, PullRequestSyncFailure,
-    RecordId,
+    ProviderHost, PullRequestInboxBucket, PullRequestInboxStatus, PullRequestState,
+    PullRequestSyncFailure, RecordId, StoredProviderKind,
 };
 
 pub const BEGIN_INBOX_SWEEP_OPERATION: &str = "pull_request_inbox_begin_sweep";
@@ -128,6 +129,8 @@ pub struct PullRequestInboxSweepFinish {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestInboxRow {
     pub provider_account_id: RecordId,
+    pub provider_kind: StoredProviderKind,
+    pub provider_host: ProviderHost,
     pub bucket: PullRequestInboxBucket,
     pub is_draft: bool,
     pub repository_remote_id: String,
@@ -693,10 +696,16 @@ fn count_bucket(
     filter: &PrInboxFilter,
 ) -> Result<u32> {
     let predicate = inbox_predicate(accounts, bucket, filter)?;
-    let identities: Vec<(String, String, i32)> = pull_request_dsl::pull_request
+    let identities: Vec<(String, String, String, String, i32)> = pull_request_dsl::pull_request
         .inner_join(repository_dsl::provider_repository)
+        .inner_join(
+            account_dsl::provider_account
+                .on(account_dsl::id.eq(repository_dsl::provider_account_id)),
+        )
         .filter(predicate)
         .select((
+            account_dsl::provider_kind,
+            account_dsl::host,
             repository_dsl::remote_repository_id,
             repository_dsl::full_path,
             pull_request_dsl::number,
@@ -718,21 +727,33 @@ fn list_inbox(
     let page = usize::try_from(limit)
         .map_err(|_| Error::Validation { reason: LIMIT_UNREPRESENTABLE.to_string() })?;
     let predicate = inbox_predicate(accounts, bucket, filter)?;
-    let mut matched: Vec<(DbPullRequest, RecordId, String, String)> =
-        pull_request_dsl::pull_request
-            .inner_join(repository_dsl::provider_repository)
-            .filter(predicate)
-            .select((
-                DbPullRequest::as_select(),
-                repository_dsl::provider_account_id,
-                repository_dsl::remote_repository_id,
-                repository_dsl::full_path,
-            ))
-            .order(pull_request_dsl::provider_updated_at.desc())
-            .then_order_by(pull_request_dsl::id.desc())
-            .limit(i64::from(limit) + 1)
-            .load(conn)
-            .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_TABLE, error))?;
+    let mut matched: Vec<(
+        DbPullRequest,
+        RecordId,
+        StoredProviderKind,
+        ProviderHost,
+        String,
+        String,
+    )> = pull_request_dsl::pull_request
+        .inner_join(repository_dsl::provider_repository)
+        .inner_join(
+            account_dsl::provider_account
+                .on(account_dsl::id.eq(repository_dsl::provider_account_id)),
+        )
+        .filter(predicate)
+        .select((
+            DbPullRequest::as_select(),
+            repository_dsl::provider_account_id,
+            account_dsl::provider_kind,
+            account_dsl::host,
+            repository_dsl::remote_repository_id,
+            repository_dsl::full_path,
+        ))
+        .order(pull_request_dsl::provider_updated_at.desc())
+        .then_order_by(pull_request_dsl::id.desc())
+        .limit(i64::from(limit) + 1)
+        .load(conn)
+        .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_TABLE, error))?;
 
     let truncated = matched.len() > page;
     if truncated {
@@ -740,7 +761,7 @@ fn list_inbox(
     }
 
     let pull_request_ids: Vec<String> =
-        matched.iter().map(|(row, _, _, _)| row.id.as_str().to_string()).collect();
+        matched.iter().map(|(row, _, _, _, _, _)| row.id.as_str().to_string()).collect();
     let entries: Vec<(RecordId, RecordId, bool)> = entry_dsl::pull_request_inbox_entry
         .filter(entry_dsl::pull_request_id.eq_any(pull_request_ids))
         .filter(entry_dsl::bucket.eq(bucket))
@@ -756,13 +777,23 @@ fn list_inbox(
         .collect();
 
     let mut rows = Vec::with_capacity(matched.len());
-    for (row, provider_account_id, repository_remote_id, repository_full_path) in matched {
+    for (
+        row,
+        provider_account_id,
+        provider_kind,
+        provider_host,
+        repository_remote_id,
+        repository_full_path,
+    ) in matched
+    {
         let key = (row.id.clone(), provider_account_id.clone());
         let is_draft = *drafts
             .get(&key)
             .ok_or_else(|| Error::Validation { reason: format!("{ENTRY_MISSING}: {}", row.id) })?;
         rows.push(PullRequestInboxRow {
             provider_account_id,
+            provider_kind,
+            provider_host,
             bucket,
             is_draft,
             repository_remote_id,

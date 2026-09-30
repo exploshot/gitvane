@@ -70,7 +70,10 @@ const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
-  status.bucket === bucket.value && status.teamMembership !== null && status.teamMembership !== undefined))
+  (bucket.value === null || status.bucket === bucket.value) && status.teamMembership !== null && status.teamMembership !== undefined))
+const pageTruncated = computed(() => bucket.value === null
+  ? store.pages.authored?.truncated || store.pages.reviewRequested?.truncated
+  : page.value?.truncated)
 const gitLabAccounts = computed(() => accounts.value.filter((account) => account.kind === 'gitLab'))
 
 function accountLabel(connectionId: string): string | undefined {
@@ -153,6 +156,17 @@ async function saveFilter(): Promise<void> {
       <span class="pr-inbox-title" aria-hidden="true">{{ copy.tabs }}</span>
       <div role="tablist" :aria-label="copy.tabs" class="pr-inbox-tabs" @keydown="onTablistKeydown">
         <button
+          type="button"
+          role="tab"
+          data-ui="pr-inbox.bucket"
+          data-bucket="all"
+          :aria-selected="bucket === null"
+          :tabindex="bucket === null ? 0 : -1"
+          class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
+          :class="bucket === null ? 'bg-acbg' : ''"
+          @click="store.selectBucket(null)"
+        >{{ copy.allBuckets }}</button>
+        <button
           v-for="entry in PR_INBOX_BUCKETS"
           :key="entry"
           type="button"
@@ -210,7 +224,7 @@ async function saveFilter(): Promise<void> {
     <p v-for="status in teamStatuses" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
     <p v-for="account in gitLabAccounts" :key="account.connectionId" role="status" class="pr-inbox-note" data-ui="pr-inbox.gitlab-verdict">{{ account.login }}: {{ copy.gitLabVerdictUnavailable }}</p>
     <p v-if="accountTruncated" role="status" class="pr-inbox-note">{{ copy.accountTruncated }}</p>
-    <p v-if="page?.truncated" role="status" class="pr-inbox-note" data-ui="pr-inbox.truncated">{{ copy.truncated }}</p>
+    <p v-if="pageTruncated" role="status" class="pr-inbox-note" data-ui="pr-inbox.truncated">{{ copy.truncated }}</p>
 
     <div v-if="activeFilterChips.length > 0" class="pr-inbox-active-filters" data-ui="pr-inbox.active-filters" :aria-label="copy.filters">
       <button

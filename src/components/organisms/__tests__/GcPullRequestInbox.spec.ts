@@ -95,11 +95,11 @@ describe('GcPullRequestInbox', () => {
     expect(notices[0]?.text()).toBe(`gitlab-reviewer: ${PR_INBOX_COPY.gitLabVerdictUnavailable}`)
   })
 
-  it('renders both buckets and tags every row with its source repository', async () => {
+  it('renders all and both buckets and tags every row with its source repository', async () => {
     const wrapper = await mountInbox()
     const tabs = wrapper.findAll('[data-ui="pr-inbox.bucket"]')
-    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length)
-    expect(tabs.map((tab) => tab.attributes('data-bucket'))).toEqual(['authored', 'reviewRequested'])
+    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length + 1)
+    expect(tabs.map((tab) => tab.attributes('data-bucket'))).toEqual(['all', 'authored', 'reviewRequested'])
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)
     expect(wrapper.findAll('[data-ui="pr-inbox.repository"]').map((label) => label.text())).toEqual(['acme/widgets', 'acme/gadgets', 'group/sub/tools'])
   })
@@ -107,20 +107,20 @@ describe('GcPullRequestInbox', () => {
   it('selects and focuses each inbox bucket with arrow keys', async () => {
     const wrapper = await mountInbox(document.body)
     const tabs = wrapper.findAll<HTMLElement>('[data-ui="pr-inbox.bucket"]')
-    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length)
-    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['0', '-1'])
-    tabs[0]!.element.focus()
+    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length + 1)
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0', '-1'])
+    tabs[1]!.element.focus()
 
-    await tabs[0]!.trigger('keydown', { key: 'ArrowRight' })
+    await tabs[1]!.trigger('keydown', { key: 'ArrowRight' })
+    await flushPromises()
+    expect(document.activeElement).toBe(tabs[2]!.element)
+    expect(tabs[2]!.attributes('aria-selected')).toBe('true')
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '-1', '0'])
+
+    await tabs[2]!.trigger('keydown', { key: 'ArrowLeft' })
     await flushPromises()
     expect(document.activeElement).toBe(tabs[1]!.element)
     expect(tabs[1]!.attributes('aria-selected')).toBe('true')
-    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0'])
-
-    await tabs[1]!.trigger('keydown', { key: 'ArrowLeft' })
-    await flushPromises()
-    expect(document.activeElement).toBe(tabs[0]!.element)
-    expect(tabs[0]!.attributes('aria-selected')).toBe('true')
   })
 
   it('does not expose the raw rank score', async () => {

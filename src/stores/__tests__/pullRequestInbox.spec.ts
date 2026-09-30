@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PR_INBOX_COPY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT } from '@/constants/pullRequestInbox'
+import { PR_INBOX_COPY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import { useDashboardPullRequestsStore } from '@/stores/dashboardPullRequests'
 import { prInboxFieldsFromFilter, prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
@@ -129,8 +129,20 @@ describe('pull request inbox store', () => {
     expect(store.syncing).toBe(false)
   })
 
+  it('shows a keyed toast for manual sweep failures until a successful sweep', async () => {
+    mockCommands.sweepPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Sweep rejected' } })
+    const store = usePullRequestInboxStore()
+    await store.sweep()
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)?.message).toBe(PR_INBOX_COPY.operationFailed)
+    await store.sweep()
+    expect(useToastStore().items.filter(toast => toast.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)).toHaveLength(1)
+    mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: false }))
+    await store.sweep()
+    expect(useToastStore().items.find(toast => toast.key === PR_INBOX_SYNC_ERROR_TOAST_KEY)).toBeUndefined()
+  })
+
   it('uses backend deduplicated counts for the inbox and hidden filter message', async () => {
-    const duplicate = inboxRow(1, { connectionId: 'gitlab|account-2', providerAccountId: 'provider_account:2' })
+    const duplicate = inboxRow(1, { connectionId: 'github|account-2', providerAccountId: 'provider_account:2' })
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested'; filter: { query: unknown } }) =>
       ok(request.bucket === 'reviewRequested' && request.filter.query === null
         ? { ...inboxPage('reviewRequested', [inboxRow(1), duplicate]), reviewRequestedCount: 1 }
@@ -299,13 +311,50 @@ describe('pull request inbox store', () => {
   })
 
   it('drops a duplicate row reported by two accounts for the same repository and number', async () => {
-    const duplicate = inboxRow(1, { connectionId: 'gitlab|account-2', providerAccountId: 'provider_account:2' })
+    const duplicate = inboxRow(1, { connectionId: 'github|account-2', providerAccountId: 'provider_account:2' })
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1), duplicate, inboxRow(3)])))
     const store = usePullRequestInboxStore()
     await store.load()
     expect(store.page?.items).toHaveLength(3)
     expect(store.rows).toHaveLength(2)
     expect(store.rows.map((row) => row.connectionId)).toEqual(['github|account-1', 'github|account-1'])
+  })
+
+  it('keeps matching repository ids, paths and numbers from separate providers and hosts', async () => {
+    const github = inboxRow(1, { connectionId: 'github|https://github.com:443|account-1' })
+    const gitlab = inboxRow(1, {
+      connectionId: 'gitlab|https://gitlab.com:443|account-2', providerAccountId: 'provider_account:2',
+      providerKind: 'gitLab', providerHost: 'gitlab.com',
+    })
+    const otherHost = inboxRow(1, {
+      connectionId: 'github|https://github.example.com:443|account-3', providerAccountId: 'provider_account:3',
+      providerHost: 'github.example.com',
+    })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [github, gitlab, otherHost])))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.page?.items).toHaveLength(3)
+    expect(store.rows.map(row => row.connectionId)).toEqual([
+      github.connectionId, gitlab.connectionId, otherHost.connectionId,
+    ])
+  })
+
+  it('opens both buckets when the dashboard shows all pull requests', async () => {
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok({ ...inboxPage(request.bucket, [inboxRow(1), inboxRow(2)]), authoredCount: 2, reviewRequestedCount: 2 }))
+    const store = usePullRequestInboxStore()
+    await store.selectBucket('reviewRequested')
+    const before = mockCommands.listPullRequestInbox.mock.calls.length
+    await store.selectDashboardBucket(null)
+    expect(store.bucket).toBeNull()
+    expect(mockCommands.listPullRequestInbox.mock.calls.slice(before).map(([request]) => request.bucket))
+      .toEqual(['authored', 'reviewRequested'])
+    expect(store.rows).toHaveLength(2)
+    expect(store.counts).toEqual({ authored: 2, reviewRequested: 2 })
+    expect(store.restored).toBe(true)
+    await store.initialize()
+    expect(store.bucket).toBeNull()
+    expect(mockCommands.getPrInboxLastUsedFilter).toHaveBeenCalledTimes(0)
   })
 
   it('reports one reconnect row per restored but disconnected account', async () => {

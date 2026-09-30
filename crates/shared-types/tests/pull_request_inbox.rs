@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::{
     PrInboxChangedEvent, PrInboxProviderFailure, PrInboxStaleReason, PR_INBOX_CHANGED_EVENT,
 };
@@ -37,6 +38,8 @@ fn sample_row(number: i32) -> PrInboxRow {
         is_draft: number % 2 == 0,
         connection_id: CONNECTION_ID.to_string(),
         provider_account_id: PROVIDER_ACCOUNT_ID.to_string(),
+        provider_kind: ProviderKind::GitHub,
+        provider_host: "github.com".to_string(),
         repository_remote_id: "1296269".to_string(),
         repository_full_path: "octocat/hello-world".to_string(),
     }

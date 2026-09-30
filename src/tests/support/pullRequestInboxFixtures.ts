@@ -10,6 +10,8 @@ export function inboxRow(number: number, overrides: Partial<Omit<PrInboxRow, 'pu
     isDraft: false,
     connectionId: 'github|account-1',
     providerAccountId: 'provider_account:1',
+    providerKind: 'gitHub',
+    providerHost: 'github.com',
     repositoryRemoteId: 'remote-repository-1',
     repositoryFullPath: 'acme/widgets',
     ...overrides,

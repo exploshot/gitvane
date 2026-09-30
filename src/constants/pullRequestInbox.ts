@@ -19,6 +19,7 @@ export const PR_INBOX_SORT_ORDER_STEP = 1
 export const PR_INBOX_DEFAULT_BUCKET: PrInboxBucket = 'authored'
 export const PR_INBOX_COUNT_ERROR_TOAST_KEY = 'pr-inbox-hidden-count'
 export const PR_INBOX_LOAD_ERROR_TOAST_KEY = 'pr-inbox-load'
+export const PR_INBOX_SYNC_ERROR_TOAST_KEY = 'pr-inbox-sync'
 export const PR_INBOX_BUCKETS: readonly PrInboxBucket[] = ['authored', 'reviewRequested']
 
 export const PR_INBOX_POLL = {
@@ -51,6 +52,7 @@ export function providerFailureCopy(failure: PrInboxProviderFailure): string {
 
 export const PR_INBOX_COPY = {
   tabs: 'Pull request inbox',
+  allBuckets: 'All pull requests',
   draft: 'Draft',
   loading: 'Loading pull requests…',
   syncing: 'Syncing pull requests…',

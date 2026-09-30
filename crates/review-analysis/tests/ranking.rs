@@ -2,6 +2,7 @@ use review_analysis::{
     rank_pull_request_inbox, InboxCiUrgency, InboxRankingContext, InboxRankingInput,
     InboxRankingWeights,
 };
+use shared_types::provider::ProviderKind;
 use shared_types::{InboxSignalValue, NormalizedPullRequest, PrInboxRow, PrQueryState};
 
 const EVALUATED_AT: i64 = 2_000_000;
@@ -32,6 +33,8 @@ fn row(
         is_draft: draft,
         connection_id: format!("connection-{account}"),
         provider_account_id: account.to_string(),
+        provider_kind: ProviderKind::GitHub,
+        provider_host: "github.com".to_string(),
         repository_remote_id: "repository".to_string(),
         repository_full_path: "owner/repository".to_string(),
     }

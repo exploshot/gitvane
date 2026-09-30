@@ -65,7 +65,7 @@ describe('GcPullRequestsView', () => {
     expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(true)
     expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
     expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
-    expect(wrapper.findAll('[data-ui="pr-inbox.bucket"]')).toHaveLength(PR_INBOX_BUCKETS.length)
+    expect(wrapper.findAll('[data-ui="pr-inbox.bucket"]')).toHaveLength(PR_INBOX_BUCKETS.length + 1)
     const selects = wrapper.findAll('select')
     expect(selects).toHaveLength(1)
     expect(selects.at(0)?.attributes('data-ui')).toBe('pr-inbox.saved-filters')

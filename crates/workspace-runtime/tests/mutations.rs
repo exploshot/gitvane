@@ -273,7 +273,7 @@ fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
         git_engine::BranchHygieneLimits::standard(),
     )
     .unwrap();
-    assert!(report.entries.len() >= 1);
+    assert!(!report.entries.is_empty());
     let finished = report.entries.iter().find(|entry| entry.branch_name == "finished").unwrap();
     assert!(matches!(finished.verdict, shared_types::BranchHygieneVerdict::Landed { .. }));
     let hygiene_condition = git_engine::BranchCleanupCondition::Hygiene {

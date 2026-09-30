@@ -740,22 +740,22 @@ async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_ro
     )
     .unwrap();
     let review = workspace_review();
-    let result = publish_captured_review(
-        &target,
+    let result = publish_captured_review(CapturedReviewPublication {
+        target: &target,
         baseline,
-        connection(&scope()),
-        foreign,
-        &ReviewOrderRuleTable::default(),
-        &shared_errors::ReviewOrderRuleSource::Global,
-        ReviewPublicationContext {
+        connection: connection(&scope()),
+        captured: foreign,
+        table: &ReviewOrderRuleTable::default(),
+        table_source: &shared_errors::ReviewOrderRuleSource::Global,
+        publication: ReviewPublicationContext {
             review: &review,
             store: &store,
             provider: &provider,
             prefer_local: false,
         },
-        &Channel::new(|_| Ok(())),
-        None,
-    )
+        progress: &Channel::new(|_| Ok(())),
+        cancellation: None,
+    })
     .await;
     match result {
         Err(error) => {
@@ -1920,12 +1920,13 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
     let analysis = fixture.analyze().await.unwrap();
     let review = workspace_review();
     let progress = Channel::new(|_| Ok(()));
-    let manifest = get_review_analysis_manifest_impl(
+    let manifest = get_review_analysis_manifest_with_progress(
         review.clone(),
         &fixture.store,
         &fixture.provider,
         &fixture.service,
         &progress,
+        true,
     )
     .await
     .unwrap();
@@ -1934,12 +1935,13 @@ async fn changed_review_rules_reject_manifest_and_page_lookups() {
     let changed = settings_with_global_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 1);
     assert_ne!(changed.review_order.global.digest(), manifest.order_rule_digest);
     store::put_app_settings(&fixture.store, &changed).unwrap();
-    let manifest_error = get_review_analysis_manifest_impl(
+    let manifest_error = get_review_analysis_manifest_with_progress(
         review.clone(),
         &fixture.store,
         &fixture.provider,
         &fixture.service,
         &progress,
+        true,
     )
     .await
     .expect_err("changed rules reject the manifest");
@@ -2574,12 +2576,13 @@ async fn manifest_and_pages_cover_large_published_inventory() {
     assert!(analysis.files.len() > 3_000);
     assert!(analysis.stacks.len() > 256);
     let initial_loads = fixture.store.review_analysis_load_count();
-    let manifest = get_review_analysis_manifest_impl(
+    let manifest = get_review_analysis_manifest_with_progress(
         workspace_review(),
         &fixture.store,
         &fixture.provider,
         &fixture.service,
         &Channel::new(|_| Ok(())),
+        true,
     )
     .await
     .unwrap();

@@ -425,9 +425,7 @@ async fn changed_order_rules_replace_running_same_head_job() {
             move |_, cancellation| async move {
                 old_started.send("original").expect("original starts");
                 loop {
-                    if let Err(error) = cancellation.checkpoint() {
-                        return Err(error);
-                    }
+                    cancellation.checkpoint()?;
                     tokio::task::yield_now().await;
                 }
             },

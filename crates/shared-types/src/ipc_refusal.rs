@@ -30,11 +30,11 @@ pub enum IpcRefusal {
     },
     StackCheckoutRefreshFailed {
         #[serde(rename = "completedPaths")]
-        completed_paths: Vec<String>,
+        completed_paths: Box<Vec<String>>,
         #[serde(rename = "failedPath")]
-        failed_path: String,
+        failed_path: Box<String>,
         #[serde(rename = "untouchedPaths")]
-        untouched_paths: Vec<String>,
+        untouched_paths: Box<Vec<String>>,
     },
     BranchHygiene {
         reason: IpcBranchHygieneRefusal,
@@ -1088,9 +1088,9 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
             untouched_paths,
             ..
         } => Some(IpcRefusal::StackCheckoutRefreshFailed {
-            completed_paths: completed_paths.clone(),
-            failed_path: path.clone(),
-            untouched_paths: untouched_paths.clone(),
+            completed_paths: Box::new(completed_paths.clone()),
+            failed_path: Box::new(path.clone()),
+            untouched_paths: Box::new(untouched_paths.clone()),
         }),
         shared_errors::Error::BranchHygiene { reason } => {
             Some(IpcRefusal::BranchHygiene { reason: reason.into() })

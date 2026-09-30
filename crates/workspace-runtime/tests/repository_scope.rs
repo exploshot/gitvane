@@ -105,7 +105,7 @@ fn local_pull_request_reads_use_the_admitted_workdir_for_main_and_linked_checkou
             .unwrap();
         assert!(matches!(
             listed,
-            git_engine::ListLocalPullRequestsOutcome::Listed(ref records) if records.len() >= 1
+            git_engine::ListLocalPullRequestsOutcome::Listed(ref records) if !records.is_empty()
         ));
         population += 1;
     }

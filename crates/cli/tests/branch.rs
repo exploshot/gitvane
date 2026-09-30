@@ -340,7 +340,7 @@ fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state
     assert_eq!(dry_exit, 0, "{dry_reply}");
     let dry = &dry_reply["result"];
     let planned = dry["planned"].as_array().unwrap();
-    assert!(planned.len() >= 1);
+    assert!(!planned.is_empty());
     assert!(planned
         .iter()
         .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean"));
@@ -357,9 +357,9 @@ fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state
     let removed = result["removed"].as_array().unwrap();
     let skipped = result["skipped"].as_array().unwrap();
     let report = result["report"]["entries"].as_array().unwrap();
-    assert!(removed.len() >= 1);
-    assert!(skipped.len() >= 1);
-    assert!(report.len() >= 1);
+    assert!(!removed.is_empty());
+    assert!(!skipped.is_empty());
+    assert!(!report.is_empty());
     assert!(removed
         .iter()
         .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean"));

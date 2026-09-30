@@ -255,7 +255,7 @@ fn classification_enriches_branch_with_linked_dirty_worktree() {
     std::fs::write(worktree_path.join("untracked.txt"), "dirty\n").unwrap();
 
     let report = classify(repository_path_text, "main").unwrap();
-    assert!(report.entries.len() >= 1);
+    assert!(!report.entries.is_empty());
     let topic = report.entries.iter().find(|entry| entry.branch_name == "topic").unwrap();
     assert_eq!(topic.worktree_path.as_deref(), Some(worktree_path_text));
     assert_eq!(topic.worktree_dirty, Some(true));
@@ -292,12 +292,12 @@ fn cleanup_plan_includes_a_missing_registered_worktree() {
     std::fs::remove_dir_all(&worktree_path).unwrap();
 
     let report = classify(repository_path_text, "main").unwrap();
-    assert!(report.entries.len() >= 1);
+    assert!(!report.entries.is_empty());
     let topic = report.entries.iter().find(|entry| entry.branch_name == "topic").unwrap();
     assert_eq!(topic.worktrees.len(), 1);
     assert!(topic.worktrees[0].prunable);
     let plan = cleanup_plan(&report);
-    assert!(plan.len() >= 1);
+    assert!(!plan.is_empty());
     assert!(plan.iter().any(|decision| matches!(decision, BranchCleanupDecision::Remove { branch_name, worktree_path: Some(path), .. } if branch_name == "topic" && path == worktree_path_text)));
 }
 
@@ -379,13 +379,13 @@ async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
     std::fs::write(&ignored_path, "secret\n").unwrap();
 
     let report = classify(repository_path_text, "main").unwrap();
-    assert!(report.entries.len() >= 1);
+    assert!(!report.entries.is_empty());
     let topic = report.entries.iter().find(|entry| entry.branch_name == "topic").unwrap();
     assert_eq!(topic.worktree_dirty, Some(true));
     assert_eq!(topic.worktrees.len(), 1);
     assert_eq!(topic.worktrees[0].cleanliness, BranchWorktreeCleanliness::Ignored);
     let plan = cleanup_plan(&report);
-    assert!(plan.len() >= 1);
+    assert!(!plan.is_empty());
     assert!(plan.contains(&BranchCleanupDecision::Skip {
         branch_name: "topic".to_owned(),
         reason: BranchCleanupSkipReason::Ignored,
@@ -398,7 +398,7 @@ async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
     )
     .await;
     assert!(dry.error.is_none());
-    assert!(dry.actions.len() >= 1);
+    assert!(!dry.actions.is_empty());
     assert!(dry.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "topic" && reason == &BranchCleanupSkipReason::Ignored)));
     assert!(ignored_path.is_file());
     assert!(repository.find_branch("topic", git2::BranchType::Local).is_ok());

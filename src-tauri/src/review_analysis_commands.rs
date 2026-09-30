@@ -666,17 +666,32 @@ struct ReviewPublicationContext<'a> {
     prefer_local: bool,
 }
 
-async fn publish_captured_review(
-    target: &ResolvedReviewTarget,
+struct CapturedReviewPublication<'a> {
+    target: &'a ResolvedReviewTarget,
     baseline: store::ReviewPublicationBaseline,
     connection: Arc<crate::provider_commands::Connection>,
     captured: CapturedReview,
-    table: &ReviewOrderRuleTable,
-    table_source: &ReviewOrderRuleSource,
-    publication: ReviewPublicationContext<'_>,
-    progress: &Channel<ReviewRepositoryProgress>,
-    cancellation: Option<&ReviewPrecomputeCancellation>,
+    table: &'a ReviewOrderRuleTable,
+    table_source: &'a ReviewOrderRuleSource,
+    publication: ReviewPublicationContext<'a>,
+    progress: &'a Channel<ReviewRepositoryProgress>,
+    cancellation: Option<&'a ReviewPrecomputeCancellation>,
+}
+
+async fn publish_captured_review(
+    request: CapturedReviewPublication<'_>,
 ) -> Result<ReviewAnalysisScope, IpcError> {
+    let CapturedReviewPublication {
+        target,
+        baseline,
+        connection,
+        captured,
+        table,
+        table_source,
+        publication,
+        progress,
+        cancellation,
+    } = request;
     let (capture, comparison) =
         captured_review(target, &connection, captured, publication.prefer_local)
             .map_err(IpcError::from)?;
@@ -1167,17 +1182,17 @@ async fn run_review_analysis(
     }
     let baseline =
         store.snapshot_review_publication(selector(&target)).await.map_err(IpcError::from)?;
-    let scope = publish_captured_review(
-        &target,
+    let scope = publish_captured_review(CapturedReviewPublication {
+        target: &target,
         baseline,
         connection,
         captured,
-        &table,
-        &table_source,
-        ReviewPublicationContext { review: &review, store, provider, prefer_local },
+        table: &table,
+        table_source: &table_source,
+        publication: ReviewPublicationContext { review: &review, store, provider, prefer_local },
         progress,
         cancellation,
-    )
+    })
     .await?;
     repository_access(&target)?.analyzed().await?;
     if let Some(cancellation) = cancellation {
@@ -1367,17 +1382,6 @@ async fn load_review_analysis_manifest(
         .await
         .map_err(IpcError::from)?
         .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
-}
-
-pub(crate) async fn get_review_analysis_manifest_impl(
-    review: WorkspaceReview,
-    store: &Arc<store::SqlStore>,
-    provider: &ProviderService,
-    service: &ReviewRepositoryService,
-    progress: &Channel<ReviewRepositoryProgress>,
-) -> Result<ReviewAnalysisManifest, IpcError> {
-    get_review_analysis_manifest_with_progress(review, store, provider, service, progress, true)
-        .await
 }
 
 async fn get_review_analysis_manifest_with_progress(

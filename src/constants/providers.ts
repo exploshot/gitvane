@@ -1,5 +1,6 @@
 export const PROVIDER_COPY = {
   unavailableAccount: 'Saved account unavailable',
+  accountRestoreFailed: 'Could not restore this saved account.',
   retryAccounts: 'Retry saved accounts',
   restoringAccounts: 'Restoring saved accounts…',
   title: 'Pull requests', connectTitle: 'Connect an account', connect: 'Connect account',

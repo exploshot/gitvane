@@ -118,6 +118,65 @@ describe('GcPullRequestsView', () => {
     ]))
   })
 
+  it('toasts each credential restoration failure and keeps its diagnostic out of the page', async () => {
+    const details = 'credential keychain entry is unavailable'
+    const secondDetails = 'stored token was rejected'
+    const secondConnectionId = 'gitlab|https://gitlab.com:443/api/v4|2'
+    mockCommands.listProviderAccounts.mockResolvedValue(ok({
+      accounts: [],
+      unavailable: [
+        { connectionId: account.connectionId, detail: details, canDisconnect: true },
+        { connectionId: secondConnectionId, detail: secondDetails, canDisconnect: true },
+      ],
+    }))
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(PROVIDER_COPY.accountRestoreFailed)
+    expect(wrapper.text()).not.toContain(details)
+    expect(wrapper.text()).not.toContain(secondDetails)
+    const restoreToasts = useToastStore().items.filter((toast) =>
+      toast.key.startsWith(`${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:`))
+    expect(restoreToasts).toHaveLength(2)
+    expect(restoreToasts).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        key: `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`,
+        kind: 'error',
+        message: PULL_REQUEST_ERROR_COPY.providerAccountRestore,
+        details,
+      }),
+      expect.objectContaining({
+        key: `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${secondConnectionId}`,
+        kind: 'error',
+        message: PULL_REQUEST_ERROR_COPY.providerAccountRestore,
+        details: secondDetails,
+      }),
+    ]))
+  })
+
+  it('toasts local pull request load failures and shows mapped retry copy', async () => {
+    const details = 'local metadata could not be read'
+    mockCommands.listLocalPullRequests.mockResolvedValue({
+      status: 'error', error: { code: 'store', message: details },
+    })
+    const repository = useRepositoryStore()
+    repository.repoPath = '/work/repository'
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(PULL_REQUEST_ERROR_COPY.localLoad)
+    expect(wrapper.text()).not.toContain(details)
+    expect(wrapper.find('.local-pr-error').exists()).toBe(false)
+    expect(useToastStore().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        key: `${PULL_REQUEST_ERROR_TOAST_KEYS.localLoad}:/work/repository`,
+        kind: 'error',
+        message: PULL_REQUEST_ERROR_COPY.localLoad,
+        details,
+      }),
+    ]))
+  })
+
   it('toasts local pull request creation failures with mapped copy and the backend diagnostic in details', async () => {
     const details = 'local metadata could not be written'
     mockCommands.createLocalPullRequest.mockResolvedValue({

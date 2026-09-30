@@ -24,6 +24,17 @@ watch(() => providers.error, (details) => {
   providers.error = null
 }, { immediate: true })
 
+watch(() => providers.unavailable, (accounts) => {
+  for (const account of accounts) {
+    toasts.show({
+      key: `${PULL_REQUEST_ERROR_TOAST_KEYS.providerAccountRestore}:${account.connectionId}`,
+      kind: 'error',
+      message: PULL_REQUEST_ERROR_COPY.providerAccountRestore,
+      details: account.detail,
+    })
+  }
+})
+
 onMounted(() => { void providers.loadAccounts() })
 </script>
 
@@ -33,10 +44,10 @@ onMounted(() => { void providers.loadAccounts() })
     <div class="provider-content" data-ui="provider.content" style="overflow: hidden;">
       <GcLocalPullRequests />
       <p v-if="providers.accountsLoading" class="provider-loading" role="status" data-ui="provider.accounts-loading">{{ copy.restoringAccounts }}</p>
-      <section v-if="providers.unavailable.length" class="provider-unavailable" role="alert">
+      <section v-if="providers.unavailable.length" class="provider-unavailable" role="status">
         <h2>{{ copy.unavailableAccount }}</h2>
         <div v-for="entry in providers.unavailable" :key="entry.connectionId">
-          <p>{{ entry.connectionId }}: {{ entry.detail }}</p>
+          <p>{{ entry.connectionId }}: {{ copy.accountRestoreFailed }}</p>
         </div>
         <GcButton :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
       </section>

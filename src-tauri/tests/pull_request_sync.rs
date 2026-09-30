@@ -1418,12 +1418,22 @@ async fn a_gitlab_page_and_a_github_page_produce_the_same_store_observations() {
     assert!(gitlab_req.url().query_pairs().any(|(k, v)| k == "state" && v == "all"));
 
     let github_obs_0 = map_observation(github_item_0).unwrap();
-    let gitlab_obs_0 = map_observation(gitlab_item_0).unwrap();
+    let mut gitlab_obs_0 = map_observation(gitlab_item_0).unwrap();
+    assert_eq!(
+        gitlab_obs_0.facts.conflict_target_oid.as_ref().map(|oid| oid.as_str()),
+        Some(OID_B)
+    );
+    gitlab_obs_0.facts.conflict_target_oid = None;
     assert_eq!(github_obs_0, gitlab_obs_0);
     assert_eq!(github_obs_0.state, PullRequestState::Open);
 
     let github_obs_1 = map_observation(github_item_1).unwrap();
-    let gitlab_obs_1 = map_observation(gitlab_item_1).unwrap();
+    let mut gitlab_obs_1 = map_observation(gitlab_item_1).unwrap();
+    assert_eq!(
+        gitlab_obs_1.facts.conflict_target_oid.as_ref().map(|oid| oid.as_str()),
+        Some(OID_B)
+    );
+    gitlab_obs_1.facts.conflict_target_oid = None;
     assert_eq!(github_obs_1, gitlab_obs_1);
     assert_eq!(github_obs_1.state, PullRequestState::Merged);
 }

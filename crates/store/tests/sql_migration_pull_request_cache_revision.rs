@@ -1,6 +1,6 @@
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
-use store::{read_pull_request_cache, PullRequestSyncScope, MIGRATIONS};
+use store::{PullRequestSyncScope, MIGRATIONS};
 
 use crate::sql_support::{
     open_in, revert_after, scratch, seed_chain, seeded_id, seeded_oid, user_table_names,
@@ -36,9 +36,11 @@ fn existing_pull_requests_gain_a_revision_row_and_the_migration_reverts() {
         .first(&mut connection)
         .expect("backfilled revision");
     assert_eq!(revision, 0);
-    let snapshot = read_pull_request_cache(&mut connection, &scope, None).expect("cache read");
-    assert!(snapshot.state.is_none());
-    assert!(!snapshot.items.is_empty());
+    let pull_request_count: i64 = store::sql_schema::pull_request::table
+        .count()
+        .get_result(&mut connection)
+        .expect("pull requests survive cache revision migration");
+    assert!(pull_request_count > 0);
 
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert cache revision");
     assert_eq!(reverted.to_string(), VERSION);

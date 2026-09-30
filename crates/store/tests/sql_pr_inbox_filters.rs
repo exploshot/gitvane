@@ -21,7 +21,7 @@ const FIRST_FILTER_NAME: &str = "open needles";
 const SECOND_FILTER_NAME: &str = "everything";
 const RENAMED_FILTER_NAME: &str = "renamed";
 const UNDECODABLE_JSON: &str = "not json";
-const UNSUPPORTED_JSON: &str = r#"{"assignee":"octocat"}"#;
+const UNSUPPORTED_JSON: &str = r#"{"unsupported":"octocat"}"#;
 const RAW_SAVED_FILTER_INSERT: &str = "INSERT INTO saved_pr_inbox_filter \
      (id, name, validated_filter_json, include_drafts, sort_order, updated_at) \
      VALUES ($1, $2, $3, 0, $4, 0)";

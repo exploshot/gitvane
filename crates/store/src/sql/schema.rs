@@ -1,4 +1,3 @@
-// Hand-maintained: STRICT forbids BIGINT, so print-schema narrows i64 to i32.
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
@@ -254,19 +253,19 @@ diesel::table! {
         assignees_json -> Nullable<Text>,
         ci_status -> Nullable<Text>,
         has_conflict -> Nullable<Bool>,
-        conflict_target_oid -> Nullable<Text>,
-        conflict_attempt_head_oid -> Nullable<Text>,
-        conflict_retry_after -> Nullable<BigInt>,
         is_stacked -> Nullable<Bool>,
-        provider_is_stacked -> Nullable<Bool>,
         additions -> Nullable<BigInt>,
         deletions -> Nullable<BigInt>,
-        change_size_head_oid -> Nullable<Text>,
-        change_size_base_oid -> Nullable<Text>,
         changes_count -> Nullable<BigInt>,
         facts_refreshed_at -> Nullable<BigInt>,
         head_ref_name -> Nullable<Text>,
         base_ref_name -> Nullable<Text>,
+        provider_is_stacked -> Nullable<Bool>,
+        change_size_head_oid -> Nullable<Text>,
+        change_size_base_oid -> Nullable<Text>,
+        conflict_attempt_head_oid -> Nullable<Text>,
+        conflict_retry_after -> Nullable<BigInt>,
+        conflict_target_oid -> Nullable<Text>,
     }
 }
 

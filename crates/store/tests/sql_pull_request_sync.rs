@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{
     open_migrated, sql_database_path, AnchorState, CommitOid, DraftCommentRecord,
@@ -448,7 +449,7 @@ fn failed_gitlab_conflict_refresh_keeps_the_unattempted_head_queued() {
     let settled = store::list_pull_request_cache_targets(&mut connection, None)
         .expect("settled cache targets");
     assert_eq!(settled.targets.len(), still_pending.targets.len());
-    assert!(!settled.targets[0].needs_fact_refresh);
+    assert!(settled.targets[0].needs_fact_refresh);
 }
 
 #[test]
@@ -806,6 +807,12 @@ fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() {
     updated_obs.facts.is_stacked = Some(true);
     updated_obs.facts.additions = Some(12);
     updated_obs.facts.deletions = Some(3);
+    updated_obs.facts.presence.assignees = true;
+    updated_obs.facts.presence.ci_status = true;
+    updated_obs.facts.presence.has_conflict = true;
+    updated_obs.facts.presence.is_stacked = true;
+    updated_obs.facts.presence.additions = true;
+    updated_obs.facts.presence.deletions = true;
     let page = PullRequestPage {
         scope: scope.clone(),
         generation: 1,
@@ -1760,6 +1767,7 @@ fn old_populated_schema_migration_preserving_drafts_and_comments() {
     let mut upgraded = open_migrated(&path).expect("migrated to latest schema");
     let post_tables = user_table_names(&mut upgraded);
     assert_eq!(sorted_table_names(&post_tables), expected_post_tables);
+    upgraded.run_pending_migrations(store::MIGRATIONS).expect("current migrations");
     assert!(post_tables.iter().any(|name| name == PULL_REQUEST_SYNC_STATE_TABLE));
 
     let repos = store::list_repositories(&mut upgraded).expect("repos listed");

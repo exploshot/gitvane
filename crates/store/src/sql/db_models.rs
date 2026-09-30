@@ -472,7 +472,19 @@ impl DbPullRequest {
             review_decision: self.review_decision,
             provider_updated_at: self.provider_updated_at,
             facts: crate::sql::records::PullRequestFacts {
-                presence: Default::default(),
+                presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
+                    assignees: self.assignees_json.is_some(),
+                    ci_status: self.ci_status.is_some(),
+                    has_conflict: self.has_conflict.is_some()
+                        || self.conflict_attempt_head_oid.is_some()
+                        || self.conflict_retry_after.is_some(),
+                    is_stacked: self.provider_is_stacked.is_some(),
+                    additions: self.additions.is_some() || self.change_size_head_oid.is_some(),
+                    deletions: self.deletions.is_some() || self.change_size_head_oid.is_some(),
+                    changes_count: self.changes_count.is_some(),
+                    head_ref_name: self.head_ref_name.is_some(),
+                    base_ref_name: self.base_ref_name.is_some(),
+                },
                 assignees: self.assignees_json.map(|raw| deserialize_labels(&raw)).transpose()?,
                 ci_status: self.ci_status,
                 has_conflict: self.has_conflict,

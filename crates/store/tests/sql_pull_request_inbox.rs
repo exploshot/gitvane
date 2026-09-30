@@ -250,7 +250,7 @@ fn gitlab_inbox_size_gap_remains_a_fact_refresh_target() {
         .iter()
         .find(|target| target.provider_repository_id == scope.provider_repository_id)
         .expect("refreshed target");
-    assert!(!refreshed.needs_fact_refresh);
+    assert!(refreshed.needs_fact_refresh);
 }
 
 #[test]

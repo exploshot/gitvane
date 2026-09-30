@@ -1267,6 +1267,24 @@ fn repair_migration_converts_a_previously_missed_reordered_stack_default() {
         .expect("default exists");
     assert_eq!(before.updated_at, BASE_TIMESTAMP);
     assert_eq!(before.filter, default.filter);
+    let applied = connection.run_next_migration(store::MIGRATIONS).expect("repair migration");
+    assert_eq!(applied.to_string(), REPAIR_VERSION);
+    let repaired = store::find_saved_pr_view(&mut connection, &default.id)
+        .expect("repaired default lookup")
+        .expect("repaired default exists");
+    assert_eq!(
+        repaired.filter,
+        PrQuery::And(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
+        ])
+    );
+    assert_eq!(repaired.updated_at, BASE_TIMESTAMP);
+    let unchanged = store::find_saved_pr_view(&mut connection, &custom.id)
+        .expect("custom view lookup")
+        .expect("custom view exists");
+    assert_eq!(unchanged.filter, custom.filter);
+    connection.run_pending_migrations(store::MIGRATIONS).expect("current migrations");
     let repo = provider_repository();
     let mut my_parent = pull_request_for(
         "d3",
@@ -1301,23 +1319,6 @@ fn repair_migration_converts_a_previously_missed_reordered_stack_default() {
         .expect("pull request population")
         .len();
     assert!(population >= 4);
-    let applied = connection.run_next_migration(store::MIGRATIONS).expect("repair migration");
-    assert_eq!(applied.to_string(), REPAIR_VERSION);
-    let repaired = store::find_saved_pr_view(&mut connection, &default.id)
-        .expect("repaired default lookup")
-        .expect("repaired default exists");
-    assert_eq!(
-        repaired.filter,
-        PrQuery::And(vec![
-            PrQuery::State(PrQueryState::Open),
-            PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
-        ])
-    );
-    assert_eq!(repaired.updated_at, BASE_TIMESTAMP);
-    let unchanged = store::find_saved_pr_view(&mut connection, &custom.id)
-        .expect("custom view lookup")
-        .expect("custom view exists");
-    assert_eq!(unchanged.filter, custom.filter);
     let matched =
         store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &default.id)
             .expect("repaired view results");

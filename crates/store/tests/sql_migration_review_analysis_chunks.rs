@@ -6,8 +6,7 @@ use serde_json::{json, Value};
 use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
 use store::{
     backfill_review_analysis_file_index, get_review_analysis_file, get_review_analysis_manifest,
-    get_review_analysis_page, open_migrated, replace_current_review_comparison, sql_database_path,
-    RecordId, MIGRATIONS,
+    get_review_analysis_page, open_migrated, sql_database_path, RecordId, MIGRATIONS,
 };
 
 use crate::sql_review_analysis::{
@@ -22,6 +21,26 @@ const GENERATION_MIGRATION_VERSION: &str = "00000000000044";
 const FILE_INDEX_MIGRATION_VERSION: &str = "00000000000045";
 const LARGE_MIGRATION_FILE_COUNT: usize = 5_001;
 const LARGE_MIGRATION_STACK_COUNT: usize = 300;
+const INSERT_COMPARISON: &str = "INSERT INTO pull_request_review_comparison (pull_request_id, provider_account_id, provider_repository_id, target_provider_repository_id, target_ref, target_tip_oid, head_oid, effective_base_oid, reconciliation_digest, candidate_metadata, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+fn seed_current_comparison(connection: &mut SqliteConnection) {
+    let selector = scope();
+    let comparison = capture("main");
+    diesel::sql_query(INSERT_COMPARISON)
+        .bind::<Text, _>(&selector.pull_request_id)
+        .bind::<Text, _>(&selector.provider_account_id)
+        .bind::<Text, _>(&selector.provider_repository_id)
+        .bind::<Text, _>(&comparison.target_provider_repository_id)
+        .bind::<Text, _>(&comparison.target_ref)
+        .bind::<Text, _>(&comparison.target_tip_oid)
+        .bind::<Text, _>(&comparison.head_oid)
+        .bind::<Text, _>(&comparison.effective_base_oid)
+        .bind::<Text, _>(&comparison.reconciliation_digest)
+        .bind::<Text, _>(&comparison.candidate_metadata)
+        .bind::<diesel::sql_types::BigInt, _>(comparison.captured_at)
+        .execute(connection)
+        .expect("historical comparison saved");
+}
 
 fn open_in(directory: &std::path::Path) -> SqliteConnection {
     let database = sql_database_path(directory);
@@ -273,7 +292,8 @@ fn assert_reopen_indexed(
             .expect("indexed generation");
         assert_eq!(generation, "test-generation");
         drop(connection);
-        connection = open_in(directory);
+        connection =
+            open_migrated(&sql_database_path(directory)).expect("current database reopens");
     }
 }
 
@@ -443,8 +463,7 @@ fn file_index_migration_backfills_valid_analysis_for_point_lookup() {
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
     assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
     seed_chain(&mut connection, &seeded_oid("b2"));
-    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
-        .expect("comparison saved");
+    seed_current_comparison(&mut connection);
     preindex_analysis(&mut connection, &page_payload());
     assert_eq!(count(&mut connection, "review_analysis"), 1);
     assert_eq!(count(&mut connection, "review_analysis_chunk"), 1);
@@ -453,6 +472,7 @@ fn file_index_migration_backfills_valid_analysis_for_point_lookup() {
     assert_eq!(count(&mut connection, "review_analysis"), 1);
     assert_eq!(count(&mut connection, "review_analysis_chunk"), 1);
     assert_eq!(count(&mut connection, "review_analysis_file_index"), 1);
+    connection.run_pending_migrations(MIGRATIONS).expect("current migrations");
     assert_eq!(
         get_review_analysis_file(&mut connection, &scope(), &analysis().files[0].id)
             .expect("indexed file lookup"),
@@ -620,8 +640,7 @@ fn file_index_migration_round_trips_generated_large_analyses() {
         let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert file index");
         assert_eq!(reverted.to_string(), FILE_INDEX_MIGRATION_VERSION);
         seed_chain(&mut connection, &seeded_oid("b2"));
-        replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
-            .expect("comparison saved");
+        seed_current_comparison(&mut connection);
         let (analysis, inventory) = large_analysis_and_inventory_for(file_count, stack_count);
         analysis.validated_against(&inventory).expect("generated analysis validates");
         let (manifest, pages) =
@@ -641,6 +660,7 @@ fn file_index_migration_round_trips_generated_large_analyses() {
         assert_eq!(count(&mut connection, "review_analysis"), 1);
         assert_eq!(count(&mut connection, "review_analysis_chunk"), stack_count as i64);
         assert_eq!(count(&mut connection, "review_analysis_file_index"), file_count as i64);
+        connection.run_pending_migrations(MIGRATIONS).expect("current migrations");
         let loaded_manifest = get_review_analysis_manifest(&mut connection, &scope())
             .expect("manifest read")
             .expect("manifest exists");

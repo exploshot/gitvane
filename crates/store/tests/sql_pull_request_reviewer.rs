@@ -503,7 +503,7 @@ fn the_seeded_review_requested_preset_matches_a_request_for_the_account_login() 
         review.filter,
         PrQuery::And(vec![
             PrQuery::State(PrQueryState::Open),
-            PrQuery::ReviewRequested(ACCOUNT_LOGIN.to_string()),
+            PrQuery::ReviewRequested(store::CURRENT_ACCOUNT_IDENTITY.to_string()),
         ])
     );
 

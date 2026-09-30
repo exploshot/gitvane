@@ -1,0 +1,35 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+
+MODULE_PATH = Path(__file__).resolve().parents[2] / 'agent-queue/agentq_gate.py'
+SPEC = importlib.util.spec_from_file_location('agentq_gate', MODULE_PATH)
+assert SPEC is not None
+assert SPEC.loader is not None
+module = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(module)
+
+
+class AgentqGateTests(unittest.TestCase):
+    def test_tauri_wdio_spec_failures_are_gate_red_with_named_evidence(self):
+        output = '\n'.join((
+            '[0-0] ✖ stages the selected hunk',
+            '[0-0] 1) repository workflow stages the selected hunk',
+            '[0-0] FAILED in tauri - file:///src/tools/tauri-wdio/tests/repository.e2e.mjs',
+        ))
+
+        result = module.classify_failure(output)
+
+        self.assertEqual(result['failure_class'], 'gate_red')
+        self.assertGreaterEqual(len(result['failures']), 3)
+        self.assertIn('[0-0] ✖ stages the selected hunk', result['failures'])
+        self.assertIn('[0-0] 1) repository workflow stages the selected hunk', result['failures'])
+        self.assertIn(
+            '[0-0] FAILED in tauri - file:///src/tools/tauri-wdio/tests/repository.e2e.mjs',
+            result['failures'],
+        )
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -299,8 +299,11 @@ export const useWorkspaceStore = defineStore('workspace', {
     setExplorerExpansion(id: TabId, key: string, expanded: boolean): boolean {
       if (this.tabFor(id) === null) return false
       if (!isExplorerExpansionKey(key)) return false
-      const expansions = this.explorerExpansions[id] ?? {}
-      const normalized = normalizeExplorerExpansions({ ...expansions, [key]: expanded })
+      const expansions = Object.fromEntries([
+        ...Object.entries(this.explorerExpansions[id] ?? {}).filter(([existingKey]) => existingKey !== key),
+        [key, expanded],
+      ])
+      const normalized = normalizeExplorerExpansions(expansions, key)
       if (!Object.prototype.hasOwnProperty.call(normalized, key)) return false
       this.explorerExpansions[id] = normalized
       return true

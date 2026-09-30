@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
-import { EXPLORER_EXPANSION_MAX_KEY_BYTES } from '@/constants/explorer'
+import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, WORKTREE_VIEW_STATE_FRAMING_BYTES, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES } from '@/constants/explorer'
 import { VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 
@@ -88,6 +88,23 @@ describe('worktree view persistence', () => {
     await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
     expect(saveWorktreeViewState).toHaveBeenCalledTimes(1)
     expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ search: 'fix', explorerSections: { 'section:tags': false }, layout: expect.objectContaining({ explorerWidth: 280 }) }))
+  })
+  it.each([33 * 1024, 50 * 1024])('fits expansion state beside a %i-byte search before saving the complete view', async searchBytes => {
+    const { state } = setup(); await settle()
+    state.value.search = 's'.repeat(searchBytes)
+    state.value.explorerSections = Object.fromEntries(Array.from({ length: 31 }, (_, index) => {
+      const prefix = `remote:origin:${index}:`
+      return [`${prefix}${'x'.repeat(EXPLORER_EXPANSION_MAX_KEY_BYTES - prefix.length)}`, true]
+    }))
+    const withoutSections = { ...state.value, explorerSections: {} }
+    const encodedBytes = (view: WorktreeViewState) => WORKTREE_VIEW_STATE_FRAMING_BYTES
+      + new TextEncoder().encode(JSON.stringify([view.worktreePath, view])).length
+    expect(encodedBytes(withoutSections)).toBeLessThan(WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES)
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    const saved = saveWorktreeViewState.mock.lastCall?.[0] as WorktreeViewState
+    expect(saved.search).toBe(state.value.search)
+    expect(new TextEncoder().encode(JSON.stringify(saved.explorerSections)).length).toBeLessThanOrEqual(EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES)
+    expect(encodedBytes(saved)).toBeLessThanOrEqual(WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES)
   })
   it('accepts legacy states and validates bounded explorer section state', () => {
     const legacy = fixture() as Omit<WorktreeViewState, 'explorerSections'> & { explorerSections?: Record<string, boolean> }

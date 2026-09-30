@@ -5,6 +5,7 @@ import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/compo
 import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
+import { EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, WORKTREE_VIEW_STATE_FRAMING_BYTES, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES } from '@/constants/explorer'
 import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/types/generated/bindings'
 import type { WorktreeViewState } from '@/types/generated/bindings'
@@ -52,6 +53,15 @@ export function normalizeWorktreeViewState(value: unknown): NormalizedWorktreeVi
   return { ...normalized, graphScrollTop: normalized.graphScrollTop ?? 0, diffScrollTop: normalized.diffScrollTop ?? 0, diffScrollLeft: normalized.diffScrollLeft ?? 0 }
 }
 function clone(state: WorktreeViewState): WorktreeViewState { return JSON.parse(JSON.stringify(state)) as WorktreeViewState }
+const viewStateEncoder = new TextEncoder()
+function fitExplorerSections(state: WorktreeViewState): WorktreeViewState {
+  const emptySections = {}
+  const bodyWithoutSections = viewStateEncoder.encode(JSON.stringify([state.worktreePath, { ...state, explorerSections: emptySections }])).length
+  const emptySectionsBytes = viewStateEncoder.encode(JSON.stringify(emptySections)).length
+  const availableBytes = WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES - WORKTREE_VIEW_STATE_FRAMING_BYTES - bodyWithoutSections + emptySectionsBytes
+  return { ...state, explorerSections: normalizeExplorerExpansions(state.explorerSections, undefined,
+    Math.min(EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES, Math.max(emptySectionsBytes, availableBytes))) }
+}
 
 function failureDetail(reason: unknown): string {
   if (typeof reason === 'string' && reason.trim()) return reason.trim()
@@ -89,7 +99,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   let latest: WorktreeViewState | null = null
   let dirty = false
   let disposed = false
-  const snapshot = computed(() => withGraphSeedFilter(withGraphPin(adapter.capture())))
+  const snapshot = computed(() => fitExplorerSections(withGraphSeedFilter(withGraphPin(adapter.capture()))))
   function clearTimer(): void { if (timer !== null) clearTimeout(timer); timer = null }
   function enqueue(state: WorktreeViewState): Promise<void> {
     if (isRemoteRepository(state.worktreePath)) {

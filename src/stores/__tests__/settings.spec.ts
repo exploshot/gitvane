@@ -74,6 +74,20 @@ describe('settings store', () => {
     expect(settings.identityError).not.toContain('no bundle')
   })
 
+  it('keeps a session write count when an older session read resolves afterward', async () => {
+    let resolveSession: (result: unknown) => void = () => undefined
+    commands.getWorkspaceSession.mockReturnValueOnce(new Promise(resolve => { resolveSession = resolve }))
+    const settings = useSettingsStore()
+    const reading = settings.loadIdentities()
+    await vi.waitFor(() => expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(1))
+
+    settings.setSavedWorkspaceTabCount(1)
+    resolveSession({ status: 'ok', data: { tabs: [], activeTabId: null } })
+    await reading
+
+    expect(settings.savedWorkspaceTabCount).toBe(1)
+  })
+
   it('recreates dismissed save and session failure toasts for repeated failures', async () => {
     const settings = useSettingsStore()
     const toasts = useToastStore()

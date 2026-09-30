@@ -55,6 +55,7 @@ export const SETTINGS_ICON: IconName = 'settings'
 export const SETTINGS_SHORTCUT_KEY = ','
 
 export const FIRST_PERSIST_GENERATION = 0
+export const FIRST_SESSION_COUNT_SEQUENCE = 0
 
 export const SETTINGS_COPY = {
   title: 'Settings',

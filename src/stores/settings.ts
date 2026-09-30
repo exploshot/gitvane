@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
-import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
+import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import type { AppSettings, ApplicationIdentity, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/types/generated/bindings'
 import { useToastStore } from '@/stores/toasts'
@@ -20,6 +20,7 @@ interface SettingsStoreState {
   sessionReadError: string | null
   sessionError: string | null
   savedWorkspaceTabCount: number | null
+  savedWorkspaceTabSequence: number
 }
 
 let persistChain: Promise<unknown> = Promise.resolve()
@@ -53,6 +54,7 @@ export const useSettingsStore = defineStore('settings', {
     sessionReadError: null,
     sessionError: null,
     savedWorkspaceTabCount: null,
+    savedWorkspaceTabSequence: FIRST_SESSION_COUNT_SEQUENCE,
   }),
   getters: {
     density(state): SurfaceDensity {
@@ -111,13 +113,16 @@ export const useSettingsStore = defineStore('settings', {
       if (identityErrors.length > 0) this.identityError = identityErrors.join(' ')
       if (this.identityError === null) toasts.remove(SETTINGS_TOAST_KEYS.identityRead)
       else toasts.show({ key: SETTINGS_TOAST_KEYS.identityRead, kind: 'error', message: this.identityError })
+      const sessionSequence = ++this.savedWorkspaceTabSequence
       try {
         const session = await commands.getWorkspaceSession()
         if (session.status === 'error') {
           this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
           toasts.show({ key: SETTINGS_TOAST_KEYS.sessionRead, kind: 'error', message: SETTINGS_COPY.sessionLoadFailed })
         } else {
-          this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
+          if (sessionSequence === this.savedWorkspaceTabSequence) {
+            this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
+          }
           this.sessionReadError = null
           toasts.remove(SETTINGS_TOAST_KEYS.sessionRead)
         }
@@ -178,6 +183,7 @@ export const useSettingsStore = defineStore('settings', {
       return this.persist((current) => ({ ...current, general: { ...current.general, restoreSessionOnLaunch } }))
     },
     setSavedWorkspaceTabCount(count: number): void {
+      this.savedWorkspaceTabSequence += 1
       this.savedWorkspaceTabCount = count
     },
     setBranchIntegrationDefault(defaultOperation: BranchIntegrationDefault): Promise<boolean> {

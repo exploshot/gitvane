@@ -138,11 +138,23 @@ describe('GcSettingsView', () => {
     expect(wrapper.get('.gc-settings-detail').text()).toContain(String(identity.schemaVersion))
   })
 
-  it('renders dependency insights as a preference card with the shared switch control', async () => {
+  it('renders dependency insights inside a preference card', async () => {
+    const { wrapper } = await panel()
+    expect(wrapper.get('[data-dependency-online-toggle]').element.closest('.gc-settings-group')).not.toBeNull()
+  })
+
+  it('uses the shared switch control for dependency insights', async () => {
     const { wrapper } = await panel()
     expect(wrapper.get('[data-dependency-online-toggle]').attributes('role')).toBe('switch')
-    expect(wrapper.get('[data-dependency-online-toggle]').element.closest('.gc-settings-group')).not.toBeNull()
+  })
+
+  it('omits the stray icon from the dependency insights card', async () => {
+    const { wrapper } = await panel()
     expect(wrapper.get('.gc-settings-group[aria-label="Dependency insights"]').find('svg').exists()).toBe(false)
+  })
+
+  it('shows one persistence notice and keeps it out of the live effect', async () => {
+    const { wrapper } = await panel()
     expect(wrapper.text().split(SETTINGS_COPY.persistedNote)).toHaveLength(2)
     expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.persistedNote)
   })

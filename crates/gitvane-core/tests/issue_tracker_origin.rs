@@ -1,14 +1,14 @@
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::net::TcpListener;
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    connect_impl, detected_prefixes, get_bindings_impl, limit_verified_bindings, matched_projects,
-    resolve_bindings, ProjectListCache, TrackerService,
+    ProjectListCache, TrackerService, connect_impl, detected_prefixes, get_bindings_impl,
+    limit_verified_bindings, matched_projects, resolve_bindings,
 };
 use shared_errors::Error;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure};
@@ -78,7 +78,7 @@ fn connected_tracker_resolves_detected_keys_without_persisted_mapping() {
 }
 
 #[test]
-fn explicit_owner_wins_over_automatic_resolution() {
+fn explicit_owner_keeps_its_prefix_and_adds_unclaimed_detection() {
     let connections = vec![TrackerConnection {
         connection_id: "work".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
@@ -96,7 +96,28 @@ fn explicit_owner_wins_over_automatic_resolution() {
         &connections,
         &["NGG".to_owned(), "OTHER".to_owned()],
     );
-    assert_eq!(bindings, vec![override_binding]);
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned(), "OTHER".to_owned()]);
+    assert_eq!(bindings[0].connection_id, override_binding.connection_id);
+}
+
+#[test]
+fn manual_old_binding_keeps_new_detected_project_on_the_same_connection() {
+    let connections = vec![TrackerConnection {
+        connection_id: "work".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    }];
+    let manual = RepositoryTrackerBinding {
+        repository_path: "/repo".to_owned(),
+        connection_id: "work".to_owned(),
+        prefixes: vec!["OLD".to_owned()],
+    };
+    let detected = detected_prefixes(["feature/NGG-978"]);
+    let bindings = resolve_bindings("/repo", vec![manual], &connections, &detected);
+    assert_eq!(detected, vec!["NGG".to_owned()]);
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, vec!["OLD".to_owned(), "NGG".to_owned()]);
 }
 
 #[test]
@@ -109,9 +130,9 @@ fn detected_project_is_considered_on_each_connected_tracker() {
     let bindings = resolve_bindings("/repo", Vec::new(), &connections, &["NGG".to_owned()]);
     assert_eq!(connections.len(), 2);
     assert_eq!(bindings.len(), 2);
-    assert!(bindings
-        .iter()
-        .all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG"));
+    assert!(
+        bindings.iter().all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG")
+    );
 }
 
 #[test]
@@ -208,7 +229,7 @@ async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
     for connection_id in ["work", "personal"] {
         for key in &keys {
             let available = cache
-                .get_or_fetch(connection_id, || {
+                .get_or_fetch(connection_id, &keys, false, || {
                     calls += 1;
                     std::future::ready(Ok(Ok(projects.clone())))
                 })
@@ -225,11 +246,69 @@ async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
     assert_eq!(calls, 2);
     cache.invalidate("work").await;
     let _ = cache
-        .get_or_fetch("work", || {
+        .get_or_fetch("work", &keys, false, || {
             calls += 1;
             std::future::ready(Ok(Err(TrackerIssueListFailure::Network)))
         })
         .await
         .unwrap();
     assert_eq!(calls, 3);
+}
+
+#[tokio::test]
+async fn newly_created_project_refreshes_cached_connection_once_for_all_missing_keys() {
+    let cache = ProjectListCache::new();
+    let mut calls = 0;
+    let old = HashSet::from(["OLD".to_owned()]);
+    let initial = cache
+        .get_or_fetch("work", &["OLD".to_owned()], true, || {
+            calls += 1;
+            std::future::ready(Ok(Ok(old)))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(initial.contains("OLD"));
+    let created = HashSet::from(["OLD".to_owned(), "NGG".to_owned(), "NEW".to_owned()]);
+    let detected = ["NGG".to_owned(), "NEW".to_owned()];
+    let refreshed = cache
+        .get_or_fetch("work", &detected, true, || {
+            calls += 1;
+            std::future::ready(Ok(Ok(created)))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(matched_projects(detected.clone(), &refreshed), detected.to_vec());
+    let retained = cache
+        .get_or_fetch("work", &["NGG".to_owned()], false, || {
+            calls += 1;
+            std::future::ready(Ok(Err(TrackerIssueListFailure::Network)))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(retained.contains("NGG"));
+    assert_eq!(calls, 2);
+}
+
+#[tokio::test]
+async fn explicit_issues_refresh_discovers_project_created_after_initial_lookup() {
+    let cache = ProjectListCache::new();
+    let old = HashSet::from(["OLD".to_owned()]);
+    let first = cache
+        .get_or_fetch("work", &["NGG".to_owned()], false, || std::future::ready(Ok(Ok(old))))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!first.contains("NGG"));
+    cache.invalidate_all(["work"]).await;
+    let refreshed = cache
+        .get_or_fetch("work", &["NGG".to_owned()], false, || {
+            std::future::ready(Ok(Ok(HashSet::from(["OLD".to_owned(), "NGG".to_owned()]))))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(refreshed.contains("NGG"));
 }

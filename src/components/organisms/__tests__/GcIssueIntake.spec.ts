@@ -148,6 +148,8 @@ it('pages provider issues and records a failed refresh in the existing task and 
   ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Denied' } })
   await wrapper.get('button').trigger('click')
   await flushPromises()
+  expect(ipc.getIssueTrackerBindings).toHaveBeenNthCalledWith(1, '/repos/next-git-gui', false)
+  expect(ipc.getIssueTrackerBindings).toHaveBeenNthCalledWith(2, '/repos/next-git-gui', true)
   expect(useBackgroundTasksStore().failures).toHaveLength(1)
   expect(useToastStore().items).toHaveLength(1)
   expect(wrapper.text()).not.toContain('Denied')

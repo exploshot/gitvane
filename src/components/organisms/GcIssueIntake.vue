@@ -65,14 +65,14 @@ function trackerFailure(path: string, connectionId: string, reason?: TrackerIssu
     details: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
 }
 
-async function loadTrackers(path: string, owner: number, more = false): Promise<void> {
+async function loadTrackers(path: string, owner: number, more = false, refresh = false): Promise<void> {
   const requestId = ++trackerRequest
   const assigned = filter.value === ISSUE_FILTER_IDS.assigned
   trackerLoading.value = true
   if (!more) { trackerIssues.value = []; trackerOffsets.value = new Map() }
   try {
     const [connections, bindings] = await Promise.all([
-      commands.listIssueTrackerConnections(), commands.getIssueTrackerBindings(path),
+      commands.listIssueTrackerConnections(), commands.getIssueTrackerBindings(path, refresh),
     ])
     if (owner !== generation || requestId !== trackerRequest) return
     if (connections.status === 'error') { trackerFailure(path, 'connections'); return }
@@ -227,7 +227,7 @@ async function resolve(path: string | null): Promise<void> {
 
 function refresh(): void {
   if (loading.value) return
-  if (props.repoPath !== null) void loadTrackers(props.repoPath, generation)
+  if (props.repoPath !== null) void loadTrackers(props.repoPath, generation, false, true)
   void loadPage(null, generation, 'refresh')
 }
 

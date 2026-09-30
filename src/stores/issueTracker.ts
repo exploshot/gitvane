@@ -32,7 +32,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     try {
       const [listed, configured] = await Promise.all([
         commands.listIssueTrackerConnections(),
-        path === null ? Promise.resolve(null) : commands.getIssueTrackerBindings(path),
+        path === null ? Promise.resolve(null) : commands.getIssueTrackerBindings(path, false),
       ])
       if (token !== request) return
       if (listed.status === 'error') { error.value = message(listed.error); return }

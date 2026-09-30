@@ -8,7 +8,7 @@ use shared_types::{
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
+use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
 
 pub use gitvane_core::issue_trackers::TrackerService;
 
@@ -115,11 +115,17 @@ pub async fn disconnect_issue_tracker(
 #[specta::specta]
 pub async fn get_issue_tracker_bindings(
     repo_path: String,
+    refresh: bool,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<Vec<RepositoryTrackerBinding>, IpcError> {
     let candidates = admitted_bindings(service.store(), repo_path.clone()).await?;
-    let verified =
-        service.verify_detected_bindings(&repo_path, candidates).await.map_err(IpcError::from)?;
+    if refresh {
+        service.refresh_project_lists(&candidates).await;
+    }
+    let verified = service
+        .verify_detected_bindings(&repo_path, candidates, !refresh)
+        .await
+        .map_err(IpcError::from)?;
     Ok(verified.bindings)
 }
 

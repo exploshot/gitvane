@@ -1,7 +1,7 @@
 async listIssueTrackerConnections() : Promise<Result<TrackerConnection[], IpcError>> {
 async connectIssueTracker(connection: TrackerConnection, accessToken: string) : Promise<Result<TrackerConnectOutcome, IpcError>> {
 async disconnectIssueTracker(connection: TrackerConnection) : Promise<Result<null, IpcError>> {
-async getIssueTrackerBindings(repoPath: string) : Promise<Result<RepositoryTrackerBinding[], IpcError>> {
+async getIssueTrackerBindings(repoPath: string, refresh: boolean) : Promise<Result<RepositoryTrackerBinding[], IpcError>> {
 async putIssueTrackerBinding(binding: RepositoryTrackerBinding) : Promise<Result<null, IpcError>> {
 async removeIssueTrackerBinding(repoPath: string, connectionId: string) : Promise<Result<null, IpcError>> {
 async getIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {

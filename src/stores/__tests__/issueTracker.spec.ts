@@ -61,7 +61,7 @@ describe('issue tracker configuration', () => {
     finish(success([{ repositoryPath: '/old', connectionId: 'work', prefixes: ['OLD'] }]))
     await flushPromises()
     expect(store.repoPath).toBe('/new'); expect(store.bindings).toEqual([])
-    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old'], ['/new']])
+    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old', false], ['/new', false]])
   })
   it('releases the mutation guard on repository switch without letting the old request finish the new mutation', async () => {
     type BindingOutcome = ReturnType<typeof success<null>> | { status: 'error'; error: { code: string; message: string } }
@@ -85,13 +85,13 @@ describe('issue tracker configuration', () => {
     await oldMutation
     expect(store.pending).toBe(true)
     expect(store.error).toBeNull()
-    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old'], ['/new']])
+    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old', false], ['/new', false]])
 
     finishNew(success(null))
     await newMutation
     expect(store.pending).toBe(false)
     expect(store.notice).toBe(ISSUE_TRACKER_COPY.bound)
-    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old'], ['/new'], ['/new']])
+    expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old', false], ['/new', false], ['/new', false]])
   })
   it('keeps partial setup recoverable without claiming success or storing tokens', async () => {
     const partial = { kind: 'partial', connection, credentials: 'cleanupUncertain', metadataError: { code: 'store', message: 'Disk full' }, cleanupError: { code: 'provider', message: 'Keychain unavailable' } }

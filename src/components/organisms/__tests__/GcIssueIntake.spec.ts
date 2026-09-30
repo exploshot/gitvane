@@ -335,7 +335,7 @@ it('starts an issue branch from HEAD and toasts a creation refusal', async () =>
 
 it('keeps a newly started issue visible under Mentioned in branches', async () => {
   ipc.createBranch.mockImplementation(async (_path: string, options: { branchName: string }) => {
-    ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: options.branchName }] })
+    ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: options.branchName, kind: 'localBranch' }] })
     return { status: 'ok', data: null }
   })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
@@ -350,7 +350,7 @@ it('keeps a newly started issue visible under Mentioned in branches', async () =
 
 it('looks up a closed GitHub issue mentioned by multiple branches without fetching it twice', async () => {
   const closed = { ...issue, number: 978, id: '978', title: 'Closed GitHub issue', state: 'closed' }
-  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#978' }, { name: 'review/#978' }] })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#978', kind: 'localBranch' }, { name: 'review/#978', kind: 'remoteBranch' }] })
   ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: closed })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
@@ -375,7 +375,7 @@ it('looks up a closed GitLab issue mentioned by a branch', async () => {
   } })
   ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: gitlabRepository })
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [], nextCursor: null } })
-  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'group/project#47' }] })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'group/project#47', kind: 'localBranch' }] })
   ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { ...issue, number: 47, id: '47', title: 'Closed GitLab issue',
     state: 'closed', source: 'gitLab', webUrl: 'https://gitlab.com/group/project/-/issues/47' } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/project' } })
@@ -396,7 +396,7 @@ it('looks up a resolved YouTrack issue mentioned by a branch', async () => {
   ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: {
     kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
   } })
-  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/NGG-978' }] })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/NGG-978', kind: 'localBranch' }] })
   ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'ok', data: { kind: 'found', issue: {
     connectionId: 'work', issueId: 'NGG-978', summary: 'Resolved YouTrack issue',
     project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null,
@@ -412,6 +412,23 @@ it('looks up a resolved YouTrack issue mentioned by a branch', async () => {
   expect(wrapper.text()).toContain('Done')
 })
 
+it('does not count a tag as a branch mention', async () => {
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'release/NGG-978', kind: 'tag' }] })
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{
+    repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'],
+  }], lookupFailures: [] } })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: {
+    kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
+  } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(0)
+  expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+})
+
 it('toasts a failed mention lookup and keeps issues from another source visible', async () => {
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [{
@@ -420,7 +437,7 @@ it('toasts a failed mention lookup and keeps issues from another source visible'
   ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: {
     kind: 'fresh', issues: [], records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
   } })
-  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#973-NGG-978' }] })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#973-NGG-978', kind: 'localBranch' }] })
   ipc.getIssueTrackerPreview.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'private tracker error' } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
@@ -443,7 +460,7 @@ it('keeps a mentioned YouTrack issue visible when a provider mention lookup fail
       assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null }],
     records: [], lookupFailures: [], nextOffset: null, fetchedAtMillis: 1,
   } })
-  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#47-NGG-978' }] })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#47-NGG-978', kind: 'localBranch' }] })
   ipc.getProviderIssue.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'private provider error' } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
@@ -509,7 +526,7 @@ it('lists matching projects from two tracker hosts with distinct source labels',
 })
 
 it('does not count another repository’s qualified issue as a mention of this repository', async () => {
-  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/other/repo#973' }] })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/other/repo#973', kind: 'localBranch' }] })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()
   await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
@@ -518,7 +535,7 @@ it('does not count another repository’s qualified issue as a mention of this r
 })
 
 it('does not treat numeric release branch segments as mentioned provider issues', async () => {
-  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'release/2026/09' }] })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'release/2026/09', kind: 'localBranch' }] })
   ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [{ ...issue, number: 2026 }, { ...issue, number: 9 }], nextCursor: null } })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()

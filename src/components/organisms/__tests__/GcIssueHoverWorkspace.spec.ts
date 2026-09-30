@@ -283,3 +283,34 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
     details: REPOSITORY_ISSUES_COPY.providerUnavailable })])
   expect(JSON.stringify(useToastStore().items)).not.toContain('private provider error')
 })
+
+it('resolves a PR issue through its connected account with no repository tab', async () => {
+  const account = { connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1' }
+  const repository = { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', webUrl: 'https://github.com/owner/repo', canWrite: true }
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: repository })
+  ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: { number: 973, id: '973', title: 'PR repository issue', author: 'author',
+    state: 'open', assignee: 'reviewer', assignees: ['reviewer'], labels: [], source: 'gitHub', webUrl: 'https://github.com/owner/repo/issues/973' } })
+  ipc.openProviderIssueInBrowser.mockResolvedValue({ status: 'ok', data: null })
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'review', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+    review: { connectionId: 'github', remoteId: '1', fullPath: 'owner/repo', number: 1 } }]
+  workspace.activeTabId = 'review'
+  const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: {
+    default: () => h(GcIssueText, { text: 'Fix #973' }),
+  } })
+  await flushPromises()
+  expect(useIssueTrackerStore().repoPath).toBeNull()
+  expect(ipc.resolveRepositoryProviderLink).not.toHaveBeenCalled()
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  await wrapper.get('.issue-pill').trigger('focus')
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  await flushPromises()
+  expect(ipc.getProviderIssue).toHaveBeenCalledWith(repository, 973)
+  expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('PR repository issue')
+  document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')?.click()
+  await flushPromises()
+  expect(ipc.openProviderIssueInBrowser).toHaveBeenCalledWith(repository, 973)
+})

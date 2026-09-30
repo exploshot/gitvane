@@ -195,6 +195,19 @@ it('shows one branch issue chip when two trackers resolve the same key', async (
   expect(enter).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'NGG-978', connectionIds: ['work', 'personal'] }), expect.any(HTMLElement))
 })
 
+it('does not show a branch issue chip on a tag', () => {
+  const binding = { repositoryPath: REPO_PATH, connectionId: 'work', prefixes: ['NGG'] }
+  primeStore()
+  useIssueTrackerStore().bindings = [binding]
+  const wrapper = mount(GcExplorerRefRow, { props: { branch: { ...localBranch, name: 'release/NGG-978', kind: 'tag' } },
+    global: { stubs: { teleport: true }, provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
+      bindings: ref([binding]), provider: ref(null), id: 'issue-card', active: () => false, enter: vi.fn(), leave: vi.fn(),
+      dismiss: vi.fn(), focusCard: vi.fn(),
+    } } },
+  })
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
+})
+
 it('keeps a qualified branch issue in its repository without linking the current repository', async () => {
   primeStore()
   const enter = vi.fn()

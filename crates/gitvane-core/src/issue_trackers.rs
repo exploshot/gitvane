@@ -436,6 +436,12 @@ pub fn get_bindings_impl(
     let commits = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
     let texts = branches
         .iter()
+        .filter(|branch| {
+            matches!(
+                branch.kind,
+                shared_types::RefKind::LocalBranch | shared_types::RefKind::RemoteBranch
+            )
+        })
         .map(|branch| branch.name.as_str())
         .chain(commits.nodes.iter().map(|commit| commit.summary.as_str()));
     if commits.nodes.len() > ISSUE_PREFIX_COMMIT_WINDOW {

@@ -40,7 +40,9 @@ const props = withDefaults(defineProps<{ branch: BranchRef; label?: string | nul
 
 const repository = useRepositoryStore()
 const tracker = useIssueTrackerStore()
-const linkedIssues = computed(() => parseIssueReferences(props.branch.name).filter(reference => reference.kind !== 'mergeRequest' && (reference.kind === 'provider' || tracker.bindings.some(binding => binding.prefixes.includes(reference.issueId.split('-')[0])))))
+const linkedIssues = computed(() => props.branch.kind === 'localBranch' || props.branch.kind === 'remoteBranch'
+  ? parseIssueReferences(props.branch.name).filter(reference => reference.kind !== 'mergeRequest' && (reference.kind === 'provider' || tracker.bindings.some(binding => binding.prefixes.includes(reference.issueId.split('-')[0]))))
+  : [])
 const integration = useBranchIntegrationStore()
 const trackingDescription = computed(() => props.branch.kind !== 'localBranch'
   ? props.divergence === null ? props.branch.fullName

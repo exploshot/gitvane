@@ -120,6 +120,35 @@ fn detects_project_keys_in_branches_and_commit_subjects() {
 }
 
 #[test]
+fn detects_project_keys_in_branch_refs_without_tag_refs() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let commit_id = repo
+        .commit(Some("refs/heads/main"), &signature, &signature, "Routine change", &tree, &[])
+        .unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    repo.reference("refs/heads/feature/NGG-978", commit_id, false, "fixture").unwrap();
+    repo.tag_lightweight("release/OTHER-123", &repo.find_commit(commit_id).unwrap(), false)
+        .unwrap();
+    let store = store::open_app_sql_store(root.path()).unwrap();
+    store::put_tracker_connection(
+        &store,
+        &TrackerConnection {
+            connection_id: "work".to_owned(),
+            base_url: "https://tracker.example/".to_owned(),
+            label: "Work".to_owned(),
+        },
+    )
+    .unwrap();
+    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned()]);
+}
+
+#[test]
 fn connected_tracker_resolves_detected_keys_without_persisted_mapping() {
     let connections = vec![TrackerConnection {
         connection_id: "work".to_owned(),

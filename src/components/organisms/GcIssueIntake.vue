@@ -237,6 +237,7 @@ async function loadMentions(path: string, owner: number): Promise<void> {
     if (branches.status === 'error') { failure(path); return }
     const references = new Set<string>()
     for (const branch of branches.data) {
+      if (branch.kind !== 'localBranch' && branch.kind !== 'remoteBranch') continue
       for (const reference of parseIssueReferences(branch.name)) {
         if (reference.kind === 'mergeRequest') continue
         references.add(reference.repository === null ? reference.issueId : `${reference.repository.toLowerCase()}${reference.issueId}`)

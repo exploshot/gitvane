@@ -331,6 +331,12 @@ fn make_pr_node(
         "updatedAt": "2026-09-12T12:00:00Z",
         "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "assignees": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "statusCheckRollup": null,
+        "mergeable": "UNKNOWN",
+        "stackEntry": null,
+        "additions": 0,
+        "deletions": 0,
         "labels": {
             "nodes": label_nodes,
             "pageInfo": { "hasNextPage": false }
@@ -357,6 +363,14 @@ async fn test_cloud_github_sync_two_pages_120_items() {
             &["bug"],
         );
         node["fullDatabaseId"] = id_val;
+        if i == 1 {
+            node["assignees"]["nodes"] = json!([{ "login": "octocat" }]);
+            node["statusCheckRollup"] = json!({ "state": "FAILURE" });
+            node["mergeable"] = json!("CONFLICTING");
+            node["stackEntry"] = json!({ "__typename": "PullRequestStackEntry" });
+            node["additions"] = json!(12);
+            node["deletions"] = json!(3);
+        }
         page1_nodes.push(node);
     }
 
@@ -448,6 +462,12 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert_eq!(page1.items[0].author.as_deref(), Some("octocat"));
     assert_eq!(page1.items[0].labels.len(), 1);
     assert_eq!(page1.items[0].labels[0].as_str(), "bug");
+    assert_eq!(page1.items[0].facts.assignees, Some(vec!["octocat".to_string()]));
+    assert_eq!(page1.items[0].facts.ci_status.as_deref(), Some("failure"));
+    assert_eq!(page1.items[0].facts.has_conflict, Some(true));
+    assert_eq!(page1.items[0].facts.is_stacked, Some(true));
+    assert_eq!(page1.items[0].facts.additions, Some(12));
+    assert_eq!(page1.items[0].facts.deletions, Some(3));
     assert_eq!(page2.items[0].full_database_id.as_i64(), 9_223_372_036_854_775_101);
     assert_eq!(page2.items[0].state, PullRequestSyncState::Merged);
     assert_eq!(page2.items[0].number, 101);
@@ -1326,8 +1346,11 @@ async fn test_read_query_retry_on_503_vs_mutation_no_retry() {
 async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
-    let items =
-        json!([make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", Some("author1"), &["bug"])]);
+    let mut mr = make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", Some("author1"), &["bug"]);
+    mr["assignees"] = json!([{ "username": "octocat" }]);
+    mr["head_pipeline"] = json!({ "status": "failed" });
+    mr["merge_status"] = json!("cannot_be_merged");
+    let items = json!([mr]);
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
     let clock = TestClock::new();
     let sleeper = TestSleeper::new();
@@ -1348,6 +1371,12 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     assert_eq!(item.base_oid.as_deref(), Some(OID_B));
     assert_eq!(item.author.as_deref(), Some("author1"));
     assert_eq!(item.labels, vec![PullRequestLabel::new("bug").unwrap()]);
+    assert_eq!(item.facts.assignees, Some(vec!["octocat".to_string()]));
+    assert_eq!(item.facts.ci_status.as_deref(), Some("failure"));
+    assert_eq!(item.facts.has_conflict, Some(true));
+    assert!(item.facts.is_stacked.is_none());
+    assert!(item.facts.additions.is_none());
+    assert!(item.facts.deletions.is_none());
     assert!(page.next.is_none());
     transport.assert_exhausted(1);
 }

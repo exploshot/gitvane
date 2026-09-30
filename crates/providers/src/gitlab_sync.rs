@@ -10,8 +10,9 @@ use crate::contract::{
     sync::{
         bounded_title, checked_labels, checked_pr_number, checked_reviewers, FullDatabaseId,
         PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
-        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncItem, PullRequestSyncPage,
-        PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
+        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
+        PullRequestSyncPage, PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS,
+        MAX_SYNC_REVIEWERS,
     },
     time::{Timestamp, MIN_EPOCH_SECONDS},
 };
@@ -231,6 +232,56 @@ pub(crate) fn parse_gitlab_item_for_project(
         Some(_) => return Err(wire::rejected("labels")),
     };
     let reviewers = parse_gitlab_reviewers(value)?;
+    let assignees = match value.get("assignees") {
+        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => Some(
+            nodes.iter().map(|node| wire::text(node, "username")).collect::<Result<Vec<_>>>()?,
+        ),
+        None | Some(Value::Null) => None,
+        _ => return Err(wire::rejected("assignees")),
+    };
+    let ci_status = match value.get("head_pipeline") {
+        Some(pipeline @ Value::Object(_)) => {
+            let status = wire::text(pipeline, "status")?;
+            match status.as_str() {
+                "failed" => Some("failure".to_string()),
+                "created"
+                | "waiting_for_resource"
+                | "preparing"
+                | "pending"
+                | "running"
+                | "success"
+                | "canceled"
+                | "skipped"
+                | "manual"
+                | "scheduled" => Some(status),
+                _ => return Err(wire::rejected("head_pipeline.status")),
+            }
+        }
+        None | Some(Value::Null) => None,
+        _ => return Err(wire::rejected("head_pipeline")),
+    };
+    let has_conflict = match value.get("merge_status") {
+        Some(Value::String(status)) if status == "cannot_be_merged" => Some(true),
+        Some(Value::String(status)) if status == "can_be_merged" => Some(false),
+        Some(Value::String(status))
+            if matches!(
+                status.as_str(),
+                "unchecked" | "checking" | "preparing" | "cannot_be_merged_recheck"
+            ) =>
+        {
+            None
+        }
+        None | Some(Value::Null) => None,
+        _ => return Err(wire::rejected("merge_status")),
+    };
+    let facts = PullRequestSyncFacts {
+        assignees,
+        ci_status,
+        has_conflict,
+        is_stacked: None,
+        additions: None,
+        deletions: None,
+    };
     let updated_at = Timestamp::from_field(value, "updated_at")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
         return Err(wire::rejected("updated_at"));
@@ -246,6 +297,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         review_decision,
         labels,
         reviewers,
+        facts,
         updated_at,
     })
 }

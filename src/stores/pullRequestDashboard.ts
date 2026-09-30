@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { PullRequestApiError, listCachedPullRequests, syncPullRequests } from '@/api/pullRequests'
+import { listSavedPrViewMatches } from '@/api/savedPrViews'
 import {
   DEFAULT_PR_FILTER,
   DEFAULT_PR_SORT,
@@ -17,6 +18,8 @@ import type {
   PrSyncStatus,
   PrSyncSummary,
   ProviderRepository,
+  PrQuery,
+  SavedPrViewResultRow,
 } from '@/types/generated/bindings'
 
 type PrListLoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -28,6 +31,8 @@ export interface PullRequestDashboardState {
   sort: PrSortOptionId
   searchQuery: string
   items: NormalizedPullRequest[]
+  viewRows: SavedPrViewResultRow[]
+  activeView: { accountId: string; filter: PrQuery } | null
   freshness: PrCacheFreshness | null
   truncated: boolean
   page: number
@@ -74,6 +79,8 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     sort: DEFAULT_PR_SORT,
     searchQuery: '',
     items: [],
+    viewRows: [],
+    activeView: null,
     freshness: null,
     truncated: false,
     page: 0,
@@ -115,6 +122,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     setRepository(repository: ProviderRepository): void {
       this.generation++
       this.repository = repository
+      this.viewRows = []
       this.items = []
       this.page = 0
       this.hasMore = false
@@ -129,10 +137,32 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       void this.reload()
     },
     setFilter(filter: PrFilterPillId): void {
-      if (this.filter === filter) return
+      if (this.filter === filter && this.activeView === null) return
       this.generation++
       this.filter = filter
+      this.activeView = null
+      this.viewRows = []
       this.items = []
+      this.page = 0
+      this.hasMore = false
+      this.truncated = false
+      this.listError = null
+      this.selectedIndex = 0
+      void this.reload()
+    },
+    clearSavedView(): void {
+      if (this.activeView === null) return
+      this.generation++
+      this.activeView = null
+      this.viewRows = []
+      this.items = []
+    },
+    setSavedView(accountId: string, filter: PrQuery): void {
+      this.generation++
+      this.activeView = { accountId, filter }
+      this.searchQuery = ''
+      this.items = []
+      this.viewRows = []
       this.page = 0
       this.hasMore = false
       this.truncated = false
@@ -159,6 +189,19 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       this.loadState = 'loading'
       this.listError = null
       try {
+        if (this.activeView !== null) {
+          const response = await listSavedPrViewMatches(this.activeView.accountId, this.activeView.filter)
+          if (generation !== this.generation) return
+          this.items = response.rows.map(row => row.pullRequest)
+          this.viewRows = response.rows
+          this.freshness = null
+          this.truncated = response.truncated
+          this.hasMore = false
+          this.page = 0
+          this.loadState = 'ready'
+          this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.displayItems.length - 1))
+          return
+        }
         const response = await listCachedPullRequests(repository, FILTER_TO_STATE[this.filter], page, PR_PAGE_SIZE)
         if (generation !== this.generation) return
         this.items = page === 0 ? response.items : [...this.items, ...response.items]

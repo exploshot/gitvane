@@ -515,6 +515,9 @@ fn validation_rejects_untrusted_anchor_scope_and_false_line_coverage() {
 
 fn inbox_row(account: &str, remote_pull_request_id: &str) -> PrInboxRow {
     PrInboxRow {
+        ci_status: None,
+        additions: None,
+        deletions: None,
         pull_request: NormalizedPullRequest {
             id: format!("row-{remote_pull_request_id}"),
             provider_repository_id: "repository-1".to_owned(),

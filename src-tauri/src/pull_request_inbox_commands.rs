@@ -642,6 +642,9 @@ pub async fn list_pull_request_inbox_with(
                 reason: format!("{UNLISTED_INBOX_ACCOUNT}: {}", row.provider_account_id.as_str()),
             })?;
         items.push(PrInboxRow {
+            ci_status: row.pull_request.facts.ci_status.clone(),
+            additions: row.pull_request.facts.additions,
+            deletions: row.pull_request.facts.deletions,
             connection_id: (*connection_id).to_string(),
             provider_account_id: row.provider_account_id.as_str().to_string(),
             is_draft: row.is_draft,

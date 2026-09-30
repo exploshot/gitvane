@@ -1,4 +1,3 @@
-import type { PrFilterPillId } from '@/constants/pullRequestDashboard'
 import type { PrQueryState } from '@/types/generated/bindings'
 
 // see NGG-237
@@ -12,6 +11,11 @@ export type SavedPrViewClauseField =
   | 'titleContains'
   | 'repoPattern'
   | 'headOidEquals'
+  | 'assignee'
+  | 'reviewRequested'
+  | 'ciStatus'
+  | 'hasConflict'
+  | 'isStacked'
 
 export const SAVED_PR_VIEW_CLAUSE_FIELDS: readonly { id: SavedPrViewClauseField; label: string }[] = [
   { id: 'state', label: 'State' },
@@ -20,6 +24,11 @@ export const SAVED_PR_VIEW_CLAUSE_FIELDS: readonly { id: SavedPrViewClauseField;
   { id: 'titleContains', label: 'Title contains' },
   { id: 'repoPattern', label: 'Repository name contains' },
   { id: 'headOidEquals', label: 'Head commit' },
+  { id: 'assignee', label: 'Assignee' },
+  { id: 'reviewRequested', label: 'Review requested' },
+  { id: 'ciStatus', label: 'CI status' },
+  { id: 'hasConflict', label: 'Has conflict' },
+  { id: 'isStacked', label: 'Is stacked' },
 ] as const
 
 export const SAVED_PR_VIEW_STATE_OPTIONS: readonly { id: PrQueryState; label: string }[] = [
@@ -32,13 +41,11 @@ export const SAVED_PR_VIEW_STATE_OPTIONS: readonly { id: PrQueryState; label: st
 export const SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD: SavedPrViewClauseField = 'state'
 export const SAVED_PR_VIEW_DEFAULT_STATE: PrQueryState = 'open'
 
-// see NGG-228: listCachedPullRequests filters by state only, and has no
-// 'locked' pill, so a locked view cannot drive the dashboard list.
-export const SAVED_PR_VIEW_PILL_FOR_STATE: Readonly<Partial<Record<PrQueryState, PrFilterPillId>>> = {
-  open: 'open',
-  merged: 'merged',
-  closed: 'closed',
-}
+export const SAVED_PR_VIEW_BOOLEAN_OPTIONS = [
+  { id: 'true', label: 'Yes' },
+  { id: 'false', label: 'No' },
+] as const
+export const SAVED_PR_VIEW_DEFAULT_BOOLEAN = 'true'
 
 // see NGG-324: the wire names an unsupported predicate by its stored key; an
 // unknown key is rendered generically rather than echoed into the UI.
@@ -78,8 +85,6 @@ export const SAVED_PR_VIEW_COPY = {
   countsTruncated: (budget: number) => `Match counts are shown for the first ${budget} views.`,
   matches: (matched: number) => `${matched} matching`,
   matchesTruncated: (limit: number) => `${limit}+ matching`,
-  partiallyApplied: 'This view filters more than the pull request list can apply. The count is exact; the list is not.',
-  notApplied: 'This view cannot drive the pull request list yet. The count is exact.',
   nameLabel: 'View name',
   namePlaceholder: 'My review queue',
   conditionsLabel: 'Conditions',

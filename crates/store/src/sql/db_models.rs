@@ -148,6 +148,12 @@ pub(crate) struct DbPullRequest {
     pub(crate) labels_json: Option<String>,
     pub(crate) review_decision: Option<PullRequestReviewDecision>,
     pub(crate) provider_updated_at: Option<i64>,
+    pub(crate) assignees_json: Option<String>,
+    pub(crate) ci_status: Option<String>,
+    pub(crate) has_conflict: Option<bool>,
+    pub(crate) is_stacked: Option<bool>,
+    pub(crate) additions: Option<i64>,
+    pub(crate) deletions: Option<i64>,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -454,6 +460,14 @@ impl DbPullRequest {
             labels,
             review_decision: self.review_decision,
             provider_updated_at: self.provider_updated_at,
+            facts: crate::sql::records::PullRequestFacts {
+                assignees: self.assignees_json.map(|raw| deserialize_labels(&raw)).transpose()?,
+                ci_status: self.ci_status,
+                has_conflict: self.has_conflict,
+                is_stacked: self.is_stacked,
+                additions: self.additions,
+                deletions: self.deletions,
+            },
         };
         record.validated()?;
         Ok(record)
@@ -480,6 +494,17 @@ impl DbPullRequest {
             labels_json,
             review_decision: record.review_decision,
             provider_updated_at: record.provider_updated_at,
+            assignees_json: record
+                .facts
+                .assignees
+                .as_ref()
+                .map(|names| serialize_labels(names))
+                .transpose()?,
+            ci_status: record.facts.ci_status.clone(),
+            has_conflict: record.facts.has_conflict,
+            is_stacked: record.facts.is_stacked,
+            additions: record.facts.additions,
+            deletions: record.facts.deletions,
         })
     }
 }

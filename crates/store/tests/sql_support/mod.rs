@@ -262,6 +262,7 @@ pub fn pull_request(head: &CommitOid) -> PullRequestRecord {
         labels: None,
         review_decision: None,
         provider_updated_at: None,
+        facts: Default::default(),
     }
 }
 
@@ -310,6 +311,21 @@ pub fn saved_pr_view(scope: Option<&RecordId>) -> SavedPrViewRecord {
 }
 
 pub fn seed_chain(connection: &mut SqliteConnection, head: &CommitOid) {
+    #[derive(diesel::QueryableByName)]
+    struct ColumnCount {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        count: i64,
+    }
+
+    let columns: ColumnCount = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM pragma_table_info('pull_request') WHERE name = 'assignees_json'",
+    )
+    .get_result(connection)
+    .expect("pull request schema inspected");
+    if columns.count == 0 {
+        seed_chain_before_review_publication(connection, head);
+        return;
+    }
     store::upsert_repository(connection, &repository()).expect("repository written");
     store::upsert_worktree(connection, &worktree()).expect("worktree written");
     store::upsert_provider_account(connection, &provider_account()).expect("account written");

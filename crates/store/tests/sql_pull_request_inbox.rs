@@ -107,6 +107,7 @@ fn observe(item: &Item<'_>) -> PullRequestInboxObservation {
             review_decision: None,
             provider_updated_at: item.updated_at,
             reviewers: None,
+            facts: Default::default(),
         },
     }
 }

@@ -204,7 +204,18 @@ pub struct PullRequestSyncItem {
     pub review_decision: Option<PullRequestReviewDecision>,
     pub labels: Vec<PullRequestLabel>,
     pub reviewers: Option<Vec<PullRequestReviewer>>,
+    pub facts: PullRequestSyncFacts,
     pub updated_at: Timestamp,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestSyncFacts {
+    pub assignees: Option<Vec<String>>,
+    pub ci_status: Option<String>,
+    pub has_conflict: Option<bool>,
+    pub is_stacked: Option<bool>,
+    pub additions: Option<i64>,
+    pub deletions: Option<i64>,
 }
 
 // see NGG-226: bound to exact account scope and remote repository ID.

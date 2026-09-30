@@ -111,12 +111,14 @@ pub use pull_request_sync::{
 };
 pub use records::{
     validate_body_field, validate_text_field, DraftCommentRecord, LocalPullRequestProjectionRecord,
-    ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestReviewer, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
-    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord, MAX_BODY_BYTES,
-    MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER,
+    ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestFacts,
+    PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkOutcome,
+    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
+    WorktreeRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER,
 };
-pub use repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
+pub use repositories::pr_query::{
+    SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRepository,
+};
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
 #[cfg(feature = "test-fixtures")]

@@ -223,10 +223,10 @@ pub fn unsupported_predicate(query: &PrQuery) -> Option<UnsupportedPredicate> {
         | PrQuery::TitleContains(_)
         | PrQuery::HeadOidEquals(_)
         | PrQuery::ReviewRequested(_) => None,
-        PrQuery::Assignee(_) => Some(UnsupportedPredicate::Assignee),
-        PrQuery::CiStatus(_) => Some(UnsupportedPredicate::CiStatus),
-        PrQuery::HasConflict(_) => Some(UnsupportedPredicate::HasConflict),
-        PrQuery::IsStacked(_) => Some(UnsupportedPredicate::IsStacked),
+        PrQuery::Assignee(_)
+        | PrQuery::CiStatus(_)
+        | PrQuery::HasConflict(_)
+        | PrQuery::IsStacked(_) => None,
     }
 }
 

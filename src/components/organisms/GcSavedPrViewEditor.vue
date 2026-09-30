@@ -9,8 +9,10 @@ import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
 import type { SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
 import {
   SAVED_PR_VIEW_CLAUSE_FIELDS,
+  SAVED_PR_VIEW_BOOLEAN_OPTIONS,
   SAVED_PR_VIEW_COPY,
   SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD,
+  SAVED_PR_VIEW_DEFAULT_BOOLEAN,
   SAVED_PR_VIEW_DEFAULT_STATE,
   SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS,
   SAVED_PR_VIEW_STATE_OPTIONS,
@@ -121,7 +123,8 @@ function removeClause(index: number): void {
 function setField(index: number, field: SavedPrViewClauseField): void {
   clauses.value = clauses.value.map((clause, position) => (
     position === index
-      ? { field, value: field === 'state' ? SAVED_PR_VIEW_DEFAULT_STATE : '' }
+      ? { field, value: field === 'state' ? SAVED_PR_VIEW_DEFAULT_STATE
+        : field === 'hasConflict' || field === 'isStacked' ? SAVED_PR_VIEW_DEFAULT_BOOLEAN : '' }
       : clause
   ))
 }
@@ -185,6 +188,9 @@ function submit(): void {
             <span class="sr-only">{{ clause.field === 'state' ? SAVED_PR_VIEW_COPY.conditionStateLabel : SAVED_PR_VIEW_COPY.conditionValueLabel }}</span>
             <select v-if="clause.field === 'state'" :data-ui="`${namespace}.clause.state`" :value="clause.value" @change="onValueChange(index, $event)">
               <option v-for="option in SAVED_PR_VIEW_STATE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
+            </select>
+            <select v-else-if="clause.field === 'hasConflict' || clause.field === 'isStacked'" :data-ui="`${namespace}.clause.boolean`" :value="clause.value" @change="onValueChange(index, $event)">
+              <option v-for="option in SAVED_PR_VIEW_BOOLEAN_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
             </select>
             <input
               v-else

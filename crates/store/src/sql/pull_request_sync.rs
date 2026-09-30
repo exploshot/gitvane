@@ -94,6 +94,7 @@ pub struct PullRequestObservation {
     pub review_decision: Option<PullRequestReviewDecision>,
     pub provider_updated_at: Option<i64>,
     pub reviewers: Option<Vec<PullRequestReviewer>>,
+    pub facts: crate::sql::records::PullRequestFacts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +147,7 @@ impl PullRequestObservation {
         if let Some(reviewers) = &self.reviewers {
             validate_reviewers(reviewers)?;
         }
+        self.facts.validated()?;
         validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)
     }
 }
@@ -385,6 +387,7 @@ pub(crate) fn ingest_page(
             labels: item.labels.clone(),
             review_decision: item.review_decision,
             provider_updated_at: item.provider_updated_at,
+            facts: item.facts.clone(),
         };
 
         let metadata_change = PullRequestRepository::upsert_metadata(conn, &record, false)?;

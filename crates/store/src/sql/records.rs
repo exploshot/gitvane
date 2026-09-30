@@ -118,6 +118,39 @@ pub struct PullRequestRecord {
     pub labels: Option<Vec<String>>,
     pub review_decision: Option<PullRequestReviewDecision>,
     pub provider_updated_at: Option<i64>,
+    pub facts: PullRequestFacts,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestFacts {
+    pub assignees: Option<Vec<String>>,
+    pub ci_status: Option<String>,
+    pub has_conflict: Option<bool>,
+    pub is_stacked: Option<bool>,
+    pub additions: Option<i64>,
+    pub deletions: Option<i64>,
+}
+
+impl PullRequestFacts {
+    pub fn validated(&self) -> Result<()> {
+        if let Some(assignees) = &self.assignees {
+            validate_labels(assignees)?;
+            for login in assignees {
+                validate_login(login)?;
+            }
+        }
+        if let Some(status) = &self.ci_status {
+            validate_text_field(status, MAX_TEXT_FIELD_BYTES)?;
+        }
+        for size in [self.additions, self.deletions].into_iter().flatten() {
+            if size < 0 {
+                return Err(Error::Validation {
+                    reason: "pull request change size is negative".to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -306,7 +339,8 @@ impl PullRequestRecord {
     pub fn validated(&self) -> Result<()> {
         validate_text_field(&self.remote_pull_request_id, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.title, MAX_TEXT_FIELD_BYTES)?;
-        validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)
+        validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)?;
+        self.facts.validated()
     }
 }
 

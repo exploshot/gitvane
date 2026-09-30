@@ -251,6 +251,12 @@ diesel::table! {
         labels_json -> Nullable<Text>,
         review_decision -> Nullable<Text>,
         provider_updated_at -> Nullable<BigInt>,
+        assignees_json -> Nullable<Text>,
+        ci_status -> Nullable<Text>,
+        has_conflict -> Nullable<Bool>,
+        is_stacked -> Nullable<Bool>,
+        additions -> Nullable<BigInt>,
+        deletions -> Nullable<BigInt>,
     }
 }
 

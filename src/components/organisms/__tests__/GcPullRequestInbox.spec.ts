@@ -75,6 +75,14 @@ async function mountInbox(attachTo?: Element) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('renders cached CI and change size on an inbox row', async () => {
+    const measured = inboxRow(21, { ciStatus: 'failure', additions: 14, deletions: 3 })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [measured])))
+    const wrapper = await mountInbox()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="pr-inbox.ci"]').text()).toBe(PR_INBOX_COPY.ciStatus('failure'))
+    expect(wrapper.get('[data-ui="pr-inbox.change-size"]').text()).toBe(PR_INBOX_COPY.changeSize(14, 3))
+  })
   it.each([
     [{ kind: 'current', teams: 2, refreshedAt: 1_700_000_000 }, PR_INBOX_COPY.teamCurrent(2)],
     [{ kind: 'refreshFailed', detail: 'offline' }, PR_INBOX_COPY.teamRefreshFailed],

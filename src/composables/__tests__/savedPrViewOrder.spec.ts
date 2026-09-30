@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import type { PrQuery } from '@/types/generated/bindings'
 
 import {
-  projectSavedPrViewToList,
   savedPrViewDraftToQuery,
   savedPrViewPredicateLabel,
   savedPrViewQueryToDraft,
@@ -66,19 +66,19 @@ describe('savedPrViewOrder', () => {
 })
 
 describe('savedPrViewFilter', () => {
-  it('projects a single state clause onto the dashboard pill exactly', () => {
-    expect(projectSavedPrViewToList({ state: 'merged' })).toEqual({ pill: 'merged', exact: true })
-    expect(projectSavedPrViewToList({ and: [{ state: 'closed' }] })).toEqual({ pill: 'closed', exact: true })
-  })
-
-  it('reports a partial projection when the filter carries more than the state', () => {
-    const projection = projectSavedPrViewToList({ and: [{ state: 'open' }, { author: 'ada' }] })
-    expect(projection).toEqual({ pill: 'open', exact: false })
-  })
-
-  it('reports no projection for a state the pull request list cannot express', () => {
-    expect(projectSavedPrViewToList({ state: 'locked' })).toEqual({ pill: null, exact: false })
-    expect(projectSavedPrViewToList({ author: 'ada' })).toEqual({ pill: null, exact: false })
+  it('round-trips every shipped default predicate', () => {
+    const defaults: PrQuery[] = [
+      { and: [{ state: 'open' }, { assignee: 'octocat' }] },
+      { and: [{ state: 'open' }, { reviewRequested: 'octocat' }] },
+      { and: [{ state: 'open' }, { ciStatus: 'failure' }] },
+      { and: [{ state: 'open' }, { isStacked: true }] },
+    ]
+    expect(defaults.length).toBe(4)
+    for (const filter of defaults) {
+      const draft = savedPrViewQueryToDraft(filter)
+      expect(draft).not.toBeNull()
+      expect(savedPrViewDraftToQuery(draft ?? [])).toEqual(filter)
+    }
   })
 
   it('round-trips a builder draft through the wire filter', () => {
@@ -95,7 +95,7 @@ describe('savedPrViewFilter', () => {
     expect(savedPrViewDraftToQuery([{ field: 'author', value: '  ' }])).toBeNull()
     expect(savedPrViewDraftToQuery([])).toBeNull()
     expect(savedPrViewQueryToDraft({ not: { state: 'open' } })).toBeNull()
-    expect(savedPrViewQueryToDraft({ assignee: 'ada' })).toBeNull()
+    expect(savedPrViewQueryToDraft({ assignee: 'ada' })).toEqual([{ field: 'assignee', value: 'ada' }])
   })
 
   it('renders only predicate names it knows and never echoes an unknown one', () => {

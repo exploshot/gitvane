@@ -19,7 +19,7 @@ const store = useSavedPrViewsStore()
 const {
   providerAccountId, entries, limit, truncated, loadState, loadError, countError,
   selectedViewId, matchCounts, mutationPending, mutationError,
-  reorderable, countsTruncated, nextSortOrder, selectedApplication,
+  reorderable, countsTruncated, nextSortOrder,
 } = storeToRefs(store)
 const { listRef, activeIndex, activate, onKeydown, reorder } = useSavedPrViewPanel(() => props.accountId)
 
@@ -137,8 +137,6 @@ async function confirmRemoval(id: string): Promise<void> {
           />
         </ul>
         <p :data-ui="`${NAMESPACE}.reorder-hint`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.reorderHint }}</p>
-        <p v-if="selectedApplication === 'partial'" role="status" :data-ui="`${NAMESPACE}.partially-applied`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.partiallyApplied }}</p>
-        <p v-else-if="selectedViewId !== null && selectedApplication === 'none'" role="status" :data-ui="`${NAMESPACE}.not-applied`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.notApplied }}</p>
       </template>
       <p v-if="mutationError !== null" role="alert" :data-ui="`${NAMESPACE}.mutation-error`" class="saved-view-panel-note">{{ mutationError }}</p>
     </div>

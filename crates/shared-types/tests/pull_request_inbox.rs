@@ -19,6 +19,9 @@ const PROVIDER_FAILURE_STATUS: u16 = 503;
 
 fn sample_row(number: i32) -> PrInboxRow {
     PrInboxRow {
+        ci_status: None,
+        additions: None,
+        deletions: None,
         pull_request: NormalizedPullRequest {
             id: format!("pr-{number}"),
             provider_repository_id: "fedcba9876543210fedcba9876543210".to_string(),

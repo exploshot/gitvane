@@ -8,7 +8,6 @@ import {
   reorderSavedPrViews,
   upsertSavedPrView,
 } from '@/api/savedPrViews'
-import { projectSavedPrViewToList } from '@/composables/savedPrViewFilter'
 import {
   mergeSavedPrViewEntries,
   moveSavedPrViewId,
@@ -17,6 +16,7 @@ import {
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_COUNT_BUDGET } from '@/constants/savedPrViews'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { useShellStore } from '@/stores/shell'
 import { errorMessage } from '@/utils/ipcError'
 import type {
   PrQuery,
@@ -27,8 +27,6 @@ import type {
 } from '@/types/generated/bindings'
 
 export type SavedPrViewLoadState = 'idle' | 'loading' | 'ready' | 'error'
-
-export type SavedPrViewApplication = 'exact' | 'partial' | 'none'
 
 export interface SavedPrViewsState {
   providerAccountId: string | null
@@ -94,17 +92,11 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       const orders = this.entries.map(entry => entry.sortOrder)
       return orders.length === 0 ? 0 : Math.max(...orders) + 1
     },
-    selectedApplication(): SavedPrViewApplication {
-      const entry = this.selectedEntry
-      if (entry === null || entry.kind !== 'evaluable') return 'none'
-      const projection = projectSavedPrViewToList(entry.view.filter)
-      if (projection.exact) return 'exact'
-      return projection.pill === null ? 'none' : 'partial'
-    },
   },
   actions: {
     setAccount(providerAccountId: string | null): void {
       if (this.providerAccountId === providerAccountId) return
+      usePullRequestDashboardStore().clearSavedView()
       this.generation++
       this.providerAccountId = providerAccountId
       this.views = []
@@ -178,8 +170,10 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       if (entry === undefined) return
       this.selectedViewId = id
       if (entry.kind !== 'evaluable') return
-      const projection = projectSavedPrViewToList(entry.view.filter)
-      if (projection.pill !== null) usePullRequestDashboardStore().setFilter(projection.pill)
+      if (this.providerAccountId !== null) {
+        usePullRequestDashboardStore().setSavedView(this.providerAccountId, entry.view.filter)
+        useShellStore().navigate({ view: 'repository', surface: 'pullRequests' })
+      }
     },
     async runMutation<T>(operation: (accountId: string) => Promise<T>, apply?: (result: T) => void): Promise<boolean> {
       const accountId = this.providerAccountId

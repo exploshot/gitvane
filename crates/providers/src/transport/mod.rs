@@ -311,6 +311,15 @@ const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: St
         headRefOid
         baseRefOid
         author { login }
+        assignees(first: $reviewerSize) {
+          nodes { login }
+          pageInfo { hasNextPage }
+        }
+        additions
+        deletions
+        mergeable
+        statusCheckRollup { state }
+        stackEntry { __typename }
         reviewDecision
         updatedAt
         labels(first: $labelSize) {

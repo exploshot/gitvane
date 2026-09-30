@@ -24,7 +24,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { NormalizedPullRequest } from '@/types/generated/bindings'
 
 const store = usePullRequestDashboardStore()
-const { displayItems, selectedIndex, emptyState, listError, repository, truncated, hasMore } = storeToRefs(store)
+const { displayItems, selectedIndex, emptyState, listError, repository, viewRows, truncated, hasMore } = storeToRefs(store)
 
 const items = computed(() => displayItems.value)
 const { containerRef, visibleItems, range, totalHeightPx, onScroll, scrollTo } = useFixedRowVirtualizer(
@@ -52,7 +52,10 @@ function shortOid(oid: string): string {
 function openReview(pr: NormalizedPullRequest): void {
   const repo = repository.value
   if (repo === null) return
-  useWorkspaceStore().openReviewTab({ connectionId: repo.connectionId, remoteId: repo.remoteId, fullPath: repo.fullPath, number: pr.number }, `#${pr.number} ${pr.title}`)
+  const viewRow = viewRows.value.find(row => row.pullRequest.id === pr.id)
+  const remoteId = viewRow?.repositoryRemoteId ?? repo.remoteId
+  const fullPath = viewRow?.repositoryFullPath ?? repo.fullPath
+  useWorkspaceStore().openReviewTab({ connectionId: repo.connectionId, remoteId, fullPath, number: pr.number }, `#${pr.number} ${pr.title}`)
   useShellStore().navigate({ view: 'review', surface: useShellStore().repositorySurface })
 }
 

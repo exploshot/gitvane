@@ -9,8 +9,9 @@ use crate::contract::{
     sync::{
         bounded_title, checked_labels, checked_pr_number, checked_reviewers, FullDatabaseId,
         PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
-        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncItem, PullRequestSyncPage,
-        PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
+        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
+        PullRequestSyncPage, PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS,
+        MAX_SYNC_REVIEWERS,
     },
     time::{Timestamp, MIN_EPOCH_SECONDS},
 };
@@ -148,6 +149,19 @@ fn parse_reviewers(value: &Value) -> Result<Vec<PullRequestReviewer>> {
     checked_reviewers(reviewers)
 }
 
+fn parse_ci_status(value: &Value) -> Result<Option<String>> {
+    let rollup = match value.get("statusCheckRollup") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(rollup) => rollup,
+    };
+    let state = wire::text(rollup, "state")?;
+    match state.as_str() {
+        "ERROR" => Ok(Some("failure".to_string())),
+        "SUCCESS" | "FAILURE" | "PENDING" | "EXPECTED" => Ok(Some(state.to_ascii_lowercase())),
+        _ => Err(wire::rejected("statusCheckRollup.state")),
+    }
+}
+
 pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     if !value.is_object() {
         return Err(wire::rejected("pullRequests.nodes.item"));
@@ -193,6 +207,45 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         .collect::<Result<Vec<_>>>()?;
     let labels = checked_labels(labels)?;
     let reviewers = Some(parse_reviewers(value)?);
+    let assignees = match value.get("assignees") {
+        Some(_) => Some(
+            bounded_connection_nodes(value, "assignees", MAX_SYNC_REVIEWERS)?
+                .iter()
+                .map(|node| wire::text(node, "login"))
+                .collect::<Result<Vec<_>>>()?,
+        ),
+        None => None,
+    };
+    let ci_status = parse_ci_status(value)?;
+    let has_conflict = match value.get("mergeable") {
+        Some(Value::String(state)) if state == "CONFLICTING" => Some(true),
+        Some(Value::String(state)) if state == "MERGEABLE" => Some(false),
+        Some(Value::String(state)) if state == "UNKNOWN" => None,
+        None | Some(Value::Null) => None,
+        _ => return Err(wire::rejected("mergeable")),
+    };
+    let is_stacked = match value.get("stackEntry") {
+        Some(Value::Object(_)) => Some(true),
+        Some(Value::Null) => Some(false),
+        None => None,
+        _ => return Err(wire::rejected("stackEntry")),
+    };
+    let additions = value
+        .get("additions")
+        .map(|_| wire::count(value, "additions").map(i64::from))
+        .transpose()?;
+    let deletions = value
+        .get("deletions")
+        .map(|_| wire::count(value, "deletions").map(i64::from))
+        .transpose()?;
+    let facts = PullRequestSyncFacts {
+        assignees,
+        ci_status,
+        has_conflict,
+        is_stacked,
+        additions,
+        deletions,
+    };
     let updated_at = Timestamp::from_field(value, "updatedAt")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
         return Err(wire::rejected("updatedAt"));
@@ -208,6 +261,7 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         review_decision,
         labels,
         reviewers,
+        facts,
         updated_at,
     })
 }

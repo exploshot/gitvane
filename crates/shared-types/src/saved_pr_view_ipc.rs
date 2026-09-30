@@ -1,6 +1,7 @@
 use specta::Type;
 
 use crate::pr_query::PrQuery;
+use crate::pull_request_ipc::NormalizedPullRequest;
 use crate::pull_request_ipc::PULL_REQUEST_LIST_LIMIT;
 
 pub const SAVED_PR_VIEW_LIST_LIMIT: u32 = 256;
@@ -70,4 +71,19 @@ pub struct SavedPrViewMatchPreview {
     // see NGG-324: more rows match than the shared page bound can return
     pub truncated: bool,
     pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SavedPrViewResultRow {
+    pub pull_request: NormalizedPullRequest,
+    pub repository_remote_id: String,
+    pub repository_full_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SavedPrViewResults {
+    pub rows: Vec<SavedPrViewResultRow>,
+    pub truncated: bool,
 }

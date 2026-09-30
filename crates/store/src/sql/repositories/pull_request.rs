@@ -64,19 +64,19 @@ impl PullRequestRepository {
             Some(labels) => Some(crate::sql::records::serialize_labels(labels)?),
             None => None,
         };
+        let assignees_json = record
+            .facts
+            .assignees
+            .as_ref()
+            .map(|names| crate::sql::records::serialize_labels(names))
+            .transpose()?;
 
-        let previous: Option<(PullRequestState, Option<CommitOid>, Option<i64>, RecordId)> =
-            pull_request_dsl::pull_request
-                .find(&record.id)
-                .select((
-                    pull_request_dsl::state,
-                    pull_request_dsl::base_oid,
-                    pull_request_dsl::provider_updated_at,
-                    pull_request_dsl::provider_repository_id,
-                ))
-                .first(conn)
-                .optional()
-                .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
+        let previous: Option<DbPullRequest> = pull_request_dsl::pull_request
+            .find(&record.id)
+            .select(DbPullRequest::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
         let updated = diesel::update(pull_request_dsl::pull_request.find(&record.id))
             .set((
                 pull_request_dsl::provider_repository_id.eq(&record.provider_repository_id),
@@ -90,6 +90,12 @@ impl PullRequestRepository {
                 pull_request_dsl::labels_json.eq(&labels_json),
                 pull_request_dsl::review_decision.eq(record.review_decision),
                 pull_request_dsl::provider_updated_at.eq(record.provider_updated_at),
+                pull_request_dsl::assignees_json.eq(&assignees_json),
+                pull_request_dsl::ci_status.eq(&record.facts.ci_status),
+                pull_request_dsl::has_conflict.eq(record.facts.has_conflict),
+                pull_request_dsl::is_stacked.eq(record.facts.is_stacked),
+                pull_request_dsl::additions.eq(record.facts.additions),
+                pull_request_dsl::deletions.eq(record.facts.deletions),
             ))
             .execute(conn)
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
@@ -100,20 +106,26 @@ impl PullRequestRepository {
                 .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
         }
         if advance_cache_revision
-            && previous.as_ref().is_none_or(|(_, _, updated_at, repository_id)| {
-                *updated_at != record.provider_updated_at
-                    || repository_id != &record.provider_repository_id
+            && previous.as_ref().is_none_or(|stored| {
+                stored.provider_updated_at != record.provider_updated_at
+                    || stored.provider_repository_id != record.provider_repository_id
+                    || stored.assignees_json != assignees_json
+                    || stored.ci_status != record.facts.ci_status
+                    || stored.has_conflict != record.facts.has_conflict
+                    || stored.is_stacked != record.facts.is_stacked
+                    || stored.additions != record.facts.additions
+                    || stored.deletions != record.facts.deletions
             })
         {
             crate::sql::pull_request_sync::advance_cache_revision(
                 conn,
                 &record.provider_repository_id,
             )?;
-            if let Some((_, _, _, previous_repository_id)) = &previous {
-                if previous_repository_id != &record.provider_repository_id {
+            if let Some(stored) = &previous {
+                if stored.provider_repository_id != record.provider_repository_id {
                     crate::sql::pull_request_sync::advance_cache_revision(
                         conn,
-                        previous_repository_id,
+                        &stored.provider_repository_id,
                     )?;
                 }
             }
@@ -122,11 +134,11 @@ impl PullRequestRepository {
             inserted: previous.is_none(),
             closed_changed: previous
                 .as_ref()
-                .is_some_and(|(state, _, _, _)| state == &PullRequestState::Open)
+                .is_some_and(|stored| stored.state == PullRequestState::Open)
                 && record.state != PullRequestState::Open,
             base_changed: previous
                 .as_ref()
-                .is_some_and(|(_, base_oid, _, _)| base_oid.as_ref() != record.base_oid.as_ref()),
+                .is_some_and(|stored| stored.base_oid.as_ref() != record.base_oid.as_ref()),
         })
     }
 

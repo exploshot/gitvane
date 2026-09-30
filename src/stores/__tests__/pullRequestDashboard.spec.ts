@@ -2,7 +2,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
-import type { IpcError, NormalizedPullRequest, PrPageResponse, ProviderRepository } from '@/types/generated/bindings'
+import type { IpcError, NormalizedPullRequest, PrPageResponse, PrQuery, ProviderRepository } from '@/types/generated/bindings'
+
+const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn() }))
+vi.mock('@/api/savedPrViews', () => savedViewApi)
 
 const api = vi.hoisted(() => {
   class PullRequestApiError extends Error {
@@ -66,6 +69,24 @@ beforeEach(() => {
 })
 
 describe('pull request dashboard store', () => {
+  it.each([
+    { and: [{ state: 'open' }, { assignee: 'octocat' }] },
+    { and: [{ state: 'open' }, { reviewRequested: 'octocat' }] },
+    { and: [{ state: 'open' }, { ciStatus: 'failure' }] },
+    { and: [{ state: 'open' }, { isStacked: true }] },
+  ] as PrQuery[])('uses the full default view query for %j', async (filter) => {
+    const matches = [pr({ id: 'view-1', number: 1 }), pr({ id: 'view-2', number: 2 })]
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({
+      rows: matches.map(pullRequest => ({ pullRequest, repositoryRemoteId: repository.remoteId, repositoryFullPath: repository.fullPath })),
+      truncated: false,
+    })
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    store.setSavedView(ACCOUNT_ID, filter)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledWith(ACCOUNT_ID, filter)
+    expect(store.displayItems.length).toBe(matches.length)
+  })
   it('loads the default open filter page and exposes the returned items', async () => {
     const items = [pr({ number: 3 }), pr({ number: 1 }), pr({ number: 2 })]
     api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))

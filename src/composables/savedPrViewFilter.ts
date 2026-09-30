@@ -1,6 +1,4 @@
-import type { PrFilterPillId } from '@/constants/pullRequestDashboard'
 import {
-  SAVED_PR_VIEW_PILL_FOR_STATE,
   SAVED_PR_VIEW_PREDICATE_COPY,
   SAVED_PR_VIEW_STATE_OPTIONS,
 } from '@/constants/savedPrViews'
@@ -12,27 +10,12 @@ export interface SavedPrViewDraftClause {
   value: string
 }
 
-export interface SavedPrViewListProjection {
-  pill: PrFilterPillId | null
-  exact: boolean
-}
-
 function clausesOf(filter: PrQuery): readonly PrQuery[] {
   return 'and' in filter ? filter.and : [filter]
 }
 
 export function isPrQueryState(value: string): value is PrQueryState {
   return SAVED_PR_VIEW_STATE_OPTIONS.some(option => option.id === value)
-}
-
-// see NGG-228: listCachedPullRequests takes a single state, so only a view
-// whose one clause is a state drives the list exactly.
-export function projectSavedPrViewToList(filter: PrQuery): SavedPrViewListProjection {
-  const clauses = clausesOf(filter)
-  const states = clauses.flatMap(clause => ('state' in clause ? [clause.state] : []))
-  const only = states.length === 1 ? states.at(0) : undefined
-  const pill = only === undefined ? null : SAVED_PR_VIEW_PILL_FOR_STATE[only] ?? null
-  return { pill, exact: pill !== null && clauses.length === 1 }
 }
 
 export function savedPrViewClauseToQuery(clause: SavedPrViewDraftClause): PrQuery | null {
@@ -51,6 +34,11 @@ export function savedPrViewClauseToQuery(clause: SavedPrViewDraftClause): PrQuer
       return { repoPattern: value }
     case 'headOidEquals':
       return { headOidEquals: value }
+    case 'assignee': return { assignee: value }
+    case 'reviewRequested': return { reviewRequested: value }
+    case 'ciStatus': return { ciStatus: value }
+    case 'hasConflict': return value === 'true' || value === 'false' ? { hasConflict: value === 'true' } : null
+    case 'isStacked': return value === 'true' || value === 'false' ? { isStacked: value === 'true' } : null
   }
 }
 
@@ -75,6 +63,11 @@ function draftClauseOf(clause: PrQuery): SavedPrViewDraftClause | null {
   if ('titleContains' in clause) return { field: 'titleContains', value: clause.titleContains }
   if ('repoPattern' in clause) return { field: 'repoPattern', value: clause.repoPattern }
   if ('headOidEquals' in clause) return { field: 'headOidEquals', value: clause.headOidEquals }
+  if ('assignee' in clause) return { field: 'assignee', value: clause.assignee }
+  if ('reviewRequested' in clause) return { field: 'reviewRequested', value: clause.reviewRequested }
+  if ('ciStatus' in clause) return { field: 'ciStatus', value: clause.ciStatus }
+  if ('hasConflict' in clause) return { field: 'hasConflict', value: String(clause.hasConflict) }
+  if ('isStacked' in clause) return { field: 'isStacked', value: String(clause.isStacked) }
   return null
 }
 

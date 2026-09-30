@@ -30,6 +30,7 @@ async upsertSavedPrView(providerAccountId: string, view: SavedPrViewInput) : Pro
 async deleteSavedPrView(providerAccountId: string, viewId: string) : Promise<Result<null, IpcError>> {
 async reorderSavedPrViews(providerAccountId: string, orderedIds: string[]) : Promise<Result<null, IpcError>> {
 async previewSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewMatchPreview, IpcError>> {
+async listSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewResults, IpcError>> {
 async saveReviewDraft(draft: SaveReviewDraftRequest) : Promise<Result<ReviewDraftDto, IpcError>> {
 async deleteDraftComment(commentId: string) : Promise<Result<boolean, IpcError>> {
 async discardReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {

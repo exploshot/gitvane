@@ -89,6 +89,14 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
     let labels = Some(item.labels.into_iter().map(|l| l.as_str().to_owned()).collect());
     let reviewers = item.reviewers.map(|set| set.into_iter().map(map_reviewer).collect::<Vec<_>>());
     let provider_updated_at = Some(item.updated_at.epoch_seconds());
+    let facts = store::PullRequestFacts {
+        assignees: item.facts.assignees,
+        ci_status: item.facts.ci_status,
+        has_conflict: item.facts.has_conflict,
+        is_stacked: item.facts.is_stacked,
+        additions: item.facts.additions,
+        deletions: item.facts.deletions,
+    };
     let observation = PullRequestObservation {
         remote_pull_request_id: item.full_database_id.to_canonical_decimal(),
         number,
@@ -101,6 +109,7 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
         review_decision,
         provider_updated_at,
         reviewers,
+        facts,
     };
     observation.validated()?;
     Ok(observation)

@@ -159,11 +159,10 @@ describe('savedPrViews store', () => {
     store.select('custom-1')
 
     expect(store.selectedViewId).toBe('custom-1')
-    expect(store.selectedApplication).toBe('exact')
-    expect(dashboard.filter).toBe('merged')
+    expect(dashboard.activeView).toEqual({ accountId: SAVED_PR_VIEW_ACCOUNT_ID, filter: { state: 'merged' } })
   })
 
-  it('marks a selected view as only partially applied when the list cannot express it', async () => {
+  it('passes every clause of a selected view to the list', async () => {
     mockCommands.listSavedPrViews.mockResolvedValue({
       status: 'ok',
       data: savedPrViewPage({
@@ -175,8 +174,10 @@ describe('savedPrViews store', () => {
 
     store.select('custom-1')
 
-    expect(store.selectedApplication).toBe('partial')
-    expect(usePullRequestDashboardStore().filter).toBe('open')
+    expect(usePullRequestDashboardStore().activeView).toEqual({
+      accountId: SAVED_PR_VIEW_ACCOUNT_ID,
+      filter: { and: [{ state: 'open' }, { author: 'ada' }] },
+    })
   })
 
   it('reloads after a save and after a delete', async () => {

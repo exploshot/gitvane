@@ -68,6 +68,8 @@ export const PR_INBOX_COPY = {
   failed: (reason: string) => `Some pull requests could not be refreshed: ${reason}.`,
   accountTruncated: 'An account returned more pull requests than one sync covers.',
   unknownAuthor: 'Unknown author',
+  ciStatus: (status: string) => `CI: ${status}`,
+  changeSize: (additions: number, deletions: number) => `+${additions} −${deletions}`,
   filterTitle: 'Title contains',
   filterRepository: 'Repository contains',
   includeDrafts: 'Include drafts',

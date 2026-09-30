@@ -6,6 +6,7 @@ import type {
   SavedPrViewInput,
   SavedPrViewMatchPreview,
   SavedPrViewPage,
+  SavedPrViewResults,
 } from '@/types/generated/bindings'
 
 // see NGG-237: single seam for saved PR view IPC so vitest mocks this module
@@ -39,4 +40,11 @@ export async function previewSavedPrViewMatches(
   filter: PrQuery,
 ): Promise<SavedPrViewMatchPreview> {
   return unwrapIpc(await commands.previewSavedPrViewMatches(providerAccountId, filter), SavedPrViewApiError)
+}
+
+export async function listSavedPrViewMatches(
+  providerAccountId: string,
+  filter: PrQuery,
+): Promise<SavedPrViewResults> {
+  return unwrapIpc(await commands.listSavedPrViewMatches(providerAccountId, filter), SavedPrViewApiError)
 }

@@ -36,6 +36,7 @@ fn item(number: u32) -> PullRequestInboxItem {
             labels: Vec::new(),
             reviewers: None,
             updated_at: Timestamp::from_epoch_seconds(1_700_000_000).unwrap(),
+            facts: Default::default(),
         },
         is_draft: false,
     }

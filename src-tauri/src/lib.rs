@@ -76,6 +76,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             saved_pr_view_commands::delete_saved_pr_view,
             saved_pr_view_commands::reorder_saved_pr_views,
             saved_pr_view_commands::preview_saved_pr_view_matches,
+            saved_pr_view_commands::list_saved_pr_view_matches,
             review_draft_commands::save_review_draft,
             review_draft_commands::delete_draft_comment,
             review_draft_commands::discard_review_draft,

@@ -545,6 +545,7 @@ fn apply_item(
             labels: observation.labels.clone(),
             review_decision: observation.review_decision,
             provider_updated_at: observation.provider_updated_at,
+            facts: observation.facts.clone(),
         };
         let metadata_change = PullRequestRepository::upsert_metadata(conn, &record, true)?;
         review_analysis::register_review_publication_for_pull_request(

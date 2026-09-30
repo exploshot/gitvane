@@ -102,6 +102,7 @@ fn observation_item(
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     }
 }
 
@@ -174,8 +175,19 @@ fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() {
     assert_eq!(initial_state.status, PullRequestSyncStatus::Partial);
 
     let observed_at = BASE_TIMESTAMP + TIME_STEP_SECONDS;
-    let updated_obs =
+    let original_pr = store::find_pull_request(&mut connection, &seeded_id(PULL_REQUEST_ID_SEED))
+        .expect("original pull request lookup")
+        .expect("original pull request present");
+    assert!(original_pr.facts.assignees.is_none());
+    assert!(original_pr.facts.ci_status.is_none());
+    let mut updated_obs =
         observation_item("pr-22", 22, "updated title", PullRequestState::Open, &second_head);
+    updated_obs.facts.assignees = Some(vec!["octocat".to_string()]);
+    updated_obs.facts.ci_status = Some("failure".to_string());
+    updated_obs.facts.has_conflict = Some(true);
+    updated_obs.facts.is_stacked = Some(true);
+    updated_obs.facts.additions = Some(12);
+    updated_obs.facts.deletions = Some(3);
     let page = PullRequestPage {
         scope: scope.clone(),
         generation: 1,
@@ -214,6 +226,12 @@ fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() {
         .expect("pull request lookup")
         .expect("pull request present");
     assert_eq!(refreshed_pr.head_oid, second_head);
+    assert_eq!(refreshed_pr.facts.assignees, Some(vec!["octocat".to_string()]));
+    assert_eq!(refreshed_pr.facts.ci_status.as_deref(), Some("failure"));
+    assert_eq!(refreshed_pr.facts.has_conflict, Some(true));
+    assert_eq!(refreshed_pr.facts.is_stacked, Some(true));
+    assert_eq!(refreshed_pr.facts.additions, Some(12));
+    assert_eq!(refreshed_pr.facts.deletions, Some(3));
 
     let second_refresh_time = BASE_TIMESTAMP + TIME_STEP_SECONDS * 2;
     let gen2_state =
@@ -509,6 +527,7 @@ fn all_or_nothing_rollback_on_induced_sql_failure_and_validation() {
                 review_decision: None,
                 provider_updated_at: None,
                 reviewers: None,
+                facts: Default::default(),
             },
         ],
         next_cursor: None,
@@ -2032,6 +2051,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2048,6 +2068,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2063,6 +2084,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2078,6 +2100,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2093,6 +2116,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2112,6 +2136,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2127,6 +2152,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: None,
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2142,6 +2168,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         review_decision: None,
         provider_updated_at: Some(-1),
         reviewers: None,
+        facts: Default::default(),
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 

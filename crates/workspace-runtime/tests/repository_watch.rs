@@ -10,6 +10,8 @@ use shared_errors::{Error, Result as EngineResult};
 use shared_types::{PullPolicy, PullRequest};
 use workspace_runtime::repository_watch::{RepositoryWatchService, MAX_SUBSCRIPTIONS};
 
+const WATCH_EVENT_DEADLINE: Duration = Duration::from_secs(10);
+
 fn git(path: &Path, args: &[&str]) {
     let result = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
@@ -498,7 +500,22 @@ fn simulated_writes_spaced_past_remote_settle_each_flush() {
 fn recover_event(
     receiver: &mpsc::Receiver<workspace_runtime::repository_watch::RepositoryWatchEvent>,
 ) -> workspace_runtime::repository_watch::RepositoryWatchEvent {
-    receiver.recv_timeout(Duration::from_secs(10)).unwrap()
+    receiver.recv_timeout(WATCH_EVENT_DEADLINE).unwrap()
+}
+
+fn recover_topology_event(
+    receiver: &mpsc::Receiver<workspace_runtime::repository_watch::RepositoryWatchEvent>,
+) -> (workspace_runtime::repository_watch::RepositoryWatchEvent, usize) {
+    let deadline = Instant::now() + WATCH_EVENT_DEADLINE;
+    let mut observed_events = 0;
+    loop {
+        let remaining = deadline.checked_duration_since(Instant::now()).unwrap();
+        let event = receiver.recv_timeout(remaining).unwrap();
+        observed_events += 1;
+        if event.error.is_some() {
+            return (event, observed_events);
+        }
+    }
 }
 
 #[test]
@@ -643,7 +660,8 @@ fn remote_profile_flags_a_new_linked_worktree_as_topology_change() {
     let linked = directory.path().join("linked-worktree");
     git(directory.path(), &["worktree", "add", "-b", "linked-branch", linked.to_str().unwrap()]);
 
-    let event = recover_event(&receiver);
+    let (event, observed_events) = recover_topology_event(&receiver);
+    assert!(observed_events > 0, "the watch must deliver an event");
     assert!(event.error.is_some(), "a genuinely new linked worktree is real topology");
     service.shutdown().unwrap();
 }

@@ -152,10 +152,10 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       void this.reload()
     },
     setFilter(filter: PrFilterPillId): void {
-      if (this.filter === filter && this.activeView === null) return
+      if (this.filter === filter && this.activeView === null && useSavedPrViewsStore().selectedViewId === null) return
+      this.clearSavedView()
       this.generation++
       this.filter = filter
-      this.activeView = null
       this.viewRows = []
       this.items = []
       this.page = 0
@@ -165,15 +165,22 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       this.selectedIndex = 0
       void this.reload()
     },
-    clearSavedView(): void {
+    clearSavedView(reload = false): void {
+      useSavedPrViewsStore().selectedViewId = null
       if (this.activeView === null) return
       this.generation++
       this.activeView = null
       this.viewRows = []
       this.items = []
+      this.page = 0
+      this.hasMore = false
+      this.truncated = false
+      this.selectedIndex = 0
+      if (reload) void this.reload()
     },
-    setSavedView(accountId: string, filter: PrQuery): void {
+    setSavedView(accountId: string, filter: PrQuery, viewId: string | null = null): void {
       this.generation++
+      useSavedPrViewsStore().selectedViewId = viewId
       this.activeView = { accountId, filter }
       this.searchQuery = ''
       this.items = []

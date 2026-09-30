@@ -16,30 +16,6 @@ const HEAD_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[test]
-fn incomplete_or_unsupported_sync_is_not_reported_as_a_successful_fact_refresh() {
-    let summary = |status| PrSyncSummary::Synced {
-        pages_walked: 1,
-        status,
-        provider_account_id: ACCOUNT_ID.to_owned(),
-        team_membership: shared_types::PrTeamMembershipStatus::Refreshed { teams: 0 },
-    };
-    assert_eq!(
-        PrFactRefreshOutcome::from_sync_summary(&summary(PrSyncStatus::Complete)),
-        PrFactRefreshOutcome::Succeeded
-    );
-    for status in [PrSyncStatus::Partial, PrSyncStatus::Failed] {
-        assert_eq!(
-            PrFactRefreshOutcome::from_sync_summary(&summary(status)),
-            PrFactRefreshOutcome::SyncFailed
-        );
-    }
-    assert_eq!(
-        PrFactRefreshOutcome::from_sync_summary(&PrSyncSummary::Unsupported),
-        PrFactRefreshOutcome::SyncFailed
-    );
-}
-
 struct ReconnectCredentials;
 
 impl ApiCredentialStore for ReconnectCredentials {

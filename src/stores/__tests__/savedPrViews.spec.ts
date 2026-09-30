@@ -197,6 +197,42 @@ describe('savedPrViews store', () => {
     expect(mockCommands.listSavedPrViews).toHaveBeenCalledTimes(3)
   })
 
+  it('reapplies an edited selected view and clears a deleted selected view', async () => {
+    const store = await loadedStore()
+    const dashboard = usePullRequestDashboardStore()
+    store.select('custom-1')
+    const edited = customView({ filter: { state: 'closed' } })
+    mockCommands.upsertSavedPrView.mockResolvedValueOnce({ status: 'ok', data: edited })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok', data: savedPrViewPage({ views: [edited, customView({ id: 'custom-2' })], rejected: [] }),
+    })
+
+    expect(await store.save({ id: edited.id, name: edited.name, filter: edited.filter, sortOrder: edited.sortOrder })).toBe(true)
+    expect(store.selectedViewId).toBe(edited.id)
+    expect(dashboard.activeView?.filter).toEqual(edited.filter)
+
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok', data: savedPrViewPage({ views: [customView({ id: 'custom-2' })], rejected: [] }),
+    })
+    expect(await store.remove(edited.id)).toBe(true)
+    expect(store.selectedViewId).toBeNull()
+    expect(dashboard.activeView).toBeNull()
+  })
+
+  it('reconciles an externally changed selected view on reload', async () => {
+    const store = await loadedStore()
+    const dashboard = usePullRequestDashboardStore()
+    store.select('custom-1')
+    const changed = customView({ filter: { ciStatus: 'failure' } })
+    mockCommands.listSavedPrViews.mockResolvedValueOnce({
+      status: 'ok', data: savedPrViewPage({ views: [changed], rejected: [] }),
+    })
+
+    expect(await store.load()).toBe(true)
+    expect(store.selectedViewId).toBe(changed.id)
+    expect(dashboard.activeView?.filter).toEqual(changed.filter)
+  })
+
   it('reloads after a save when a same-account load finishes during the save', async () => {
     const pendingSave = deferred<unknown>()
     mockCommands.upsertSavedPrView.mockReturnValueOnce(pendingSave.promise)

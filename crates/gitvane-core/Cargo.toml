@@ -19,5 +19,6 @@ workspace-runtime = { workspace = true }
 [dev-dependencies]
 openssl = { workspace = true }
 reqwest = { workspace = true }
+rusqlite = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

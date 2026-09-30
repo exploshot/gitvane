@@ -10,7 +10,6 @@ use crate::sql::records::ProviderAccountRecord;
 use crate::sql::repositories::preset_seed::PresetSeedRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
-use crate::sql::tables::SAVED_PR_VIEW_TABLE;
 use crate::sql::types::RecordId;
 
 pub const DEFAULT_PRESET_COUNT: usize = 4;
@@ -34,9 +33,9 @@ const PRESET_SORT_ORDER_FAILING_CI: i32 = 2;
 const PRESET_SORT_ORDER_STACKED: i32 = 3;
 const DEFAULT_PRESET_TIMESTAMP: i64 = 0;
 const FIND_OPERATION: &str = "saved_pr_view_find";
-const REPAIR_OPERATION: &str = "saved_pr_view_repair_default";
 const PRESET_LIMIT_UNREPRESENTABLE: &str = "saved view list limit is unrepresentable as usize";
 pub const PRESET_LOGIN_ABSENT: &str = "provider account has no stored login to seed presets from";
+pub const CURRENT_ACCOUNT_IDENTITY: &str = "@me";
 const HASH_PAYLOAD_PREFIX: &[u8] = b"saved_pr_view:preset:";
 const PRESET_HASH_BYTES_TAKEN: usize = 8;
 
@@ -65,13 +64,10 @@ pub enum PresetSeedOutcome {
     AlreadySeeded,
 }
 
-// see NGG-339: every identity preset names the authenticated login, never the
-// numeric remote_account_id, which no reviewer or assignee column ever holds.
 pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrViewRecord>> {
-    let login = account
-        .login
-        .clone()
-        .ok_or_else(|| Error::Validation { reason: PRESET_LOGIN_ABSENT.to_string() })?;
+    if account.login.is_none() {
+        return Err(Error::Validation { reason: PRESET_LOGIN_ABSENT.to_string() });
+    }
     let assigned_id = preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT)?;
     let review_id = preset_id(&account.id, PRESET_REVIEW_REQUESTED_SLOT)?;
     let ci_id = preset_id(&account.id, PRESET_FAILING_CI_SLOT)?;
@@ -83,7 +79,7 @@ pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrVie
         name: PRESET_ASSIGNED_TO_ME_NAME.to_string(),
         filter: PrQuery::And(vec![
             PrQuery::State(PrQueryState::Open),
-            PrQuery::Assignee(login.clone()),
+            PrQuery::Assignee(CURRENT_ACCOUNT_IDENTITY.to_string()),
         ]),
         sort_order: PRESET_SORT_ORDER_ASSIGNED,
         updated_at: DEFAULT_PRESET_TIMESTAMP,
@@ -95,7 +91,7 @@ pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrVie
         name: PRESET_REVIEW_REQUESTED_NAME.to_string(),
         filter: PrQuery::And(vec![
             PrQuery::State(PrQueryState::Open),
-            PrQuery::ReviewRequested(login.clone()),
+            PrQuery::ReviewRequested(CURRENT_ACCOUNT_IDENTITY.to_string()),
         ]),
         sort_order: PRESET_SORT_ORDER_REVIEW,
         updated_at: DEFAULT_PRESET_TIMESTAMP,
@@ -119,7 +115,7 @@ pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrVie
         name: PRESET_STACKED_ON_MY_BRANCHES_NAME.to_string(),
         filter: PrQuery::And(vec![
             PrQuery::State(PrQueryState::Open),
-            PrQuery::StackedOnMyBranches(login),
+            PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
         ]),
         sort_order: PRESET_SORT_ORDER_STACKED,
         updated_at: DEFAULT_PRESET_TIMESTAMP,
@@ -141,7 +137,6 @@ pub fn seed_default_presets_once(
     account: &ProviderAccountRecord,
     seeded_at: i64,
 ) -> Result<PresetSeedOutcome> {
-    repair_legacy_presets(conn, account)?;
     if PresetSeedRepository::is_recorded(conn, &account.id)? {
         return Ok(PresetSeedOutcome::AlreadySeeded);
     }
@@ -151,49 +146,6 @@ pub fn seed_default_presets_once(
     }
     PresetSeedRepository::record(conn, &account.id, seeded_at)?;
     Ok(PresetSeedOutcome::Performed(seed))
-}
-
-fn repair_legacy_presets(
-    conn: &mut diesel::SqliteConnection,
-    account: &ProviderAccountRecord,
-) -> Result<()> {
-    if account.login.is_none() {
-        return Ok(());
-    }
-    let current = default_presets(account)?;
-    let legacy = [
-        PrQuery::And(vec![
-            PrQuery::State(PrQueryState::Open),
-            PrQuery::Assignee(account.remote_account_id.clone()),
-        ]),
-        PrQuery::And(vec![
-            PrQuery::State(PrQueryState::Open),
-            PrQuery::ReviewRequested(account.remote_account_id.clone()),
-        ]),
-        PrQuery::And(vec![
-            PrQuery::State(PrQueryState::Open),
-            PrQuery::CiStatus(PRESET_FAILING_CI_VALUE.to_string()),
-        ]),
-        PrQuery::And(vec![PrQuery::State(PrQueryState::Open), PrQuery::IsStacked(true)]),
-    ];
-    for (replacement, old_filter) in current.into_iter().zip(legacy) {
-        let old_json = old_filter.to_validated_json()?;
-        let new_json = replacement.filter.to_validated_json()?;
-        if old_json == new_json {
-            continue;
-        }
-        diesel::update(
-            saved_pr_view_dsl::saved_pr_view
-                .find(&replacement.id)
-                .filter(saved_pr_view_dsl::name.eq(&replacement.name))
-                .filter(saved_pr_view_dsl::updated_at.eq(DEFAULT_PRESET_TIMESTAMP))
-                .filter(saved_pr_view_dsl::validated_filter_json.eq(old_json)),
-        )
-        .set(saved_pr_view_dsl::validated_filter_json.eq(new_json))
-        .execute(conn)
-        .map_err(|error| map_backend_error(REPAIR_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
-    }
-    Ok(())
 }
 
 fn seed_default_presets_within_limit(

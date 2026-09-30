@@ -52,10 +52,10 @@ async function mountPanel() {
 describe('GcSavedPrViewPanel', () => {
   it('renders four evaluable defaults with editing and no partial-apply copy', async () => {
     const defaults = [
-      customView({ id: 'assigned', name: 'Assigned to me', sortOrder: 0, origin: 'preset', filter: { and: [{ state: 'open' }, { assignee: 'octocat' }] } }),
-      customView({ id: 'review', name: 'Review requested', sortOrder: 1, origin: 'preset', filter: { and: [{ state: 'open' }, { reviewRequested: 'octocat' }] } }),
+      customView({ id: 'assigned', name: 'Assigned to me', sortOrder: 0, origin: 'preset', filter: { and: [{ state: 'open' }, { assignee: '@me' }] } }),
+      customView({ id: 'review', name: 'Review requested', sortOrder: 1, origin: 'preset', filter: { and: [{ state: 'open' }, { reviewRequested: '@me' }] } }),
       customView({ id: 'ci', name: 'Failing CI', sortOrder: 2, origin: 'preset', filter: { and: [{ state: 'open' }, { ciStatus: 'failure' }] } }),
-      customView({ id: 'stacked', name: 'Stacked on my branches', sortOrder: 3, origin: 'preset', filter: { and: [{ state: 'open' }, { stackedOnMyBranches: 'octocat' }] } }),
+      customView({ id: 'stacked', name: 'Stacked on my branches', sortOrder: 3, origin: 'preset', filter: { and: [{ state: 'open' }, { stackedOnMyBranches: '@me' }] } }),
     ]
     expect(defaults.length).toBe(4)
     mockCommands.listSavedPrViews.mockResolvedValue({ status: 'ok', data: savedPrViewPage({ views: defaults, rejected: [] }) })

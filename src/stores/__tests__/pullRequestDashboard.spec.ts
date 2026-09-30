@@ -103,10 +103,10 @@ describe('pull request dashboard store', () => {
     expect(toasts.map(toast => toast.message).join(' ')).not.toContain(rawMessage)
   })
   it.each([
-    { and: [{ state: 'open' }, { assignee: 'octocat' }] },
-    { and: [{ state: 'open' }, { reviewRequested: 'octocat' }] },
+    { and: [{ state: 'open' }, { assignee: '@me' }] },
+    { and: [{ state: 'open' }, { reviewRequested: '@me' }] },
     { and: [{ state: 'open' }, { ciStatus: 'failure' }] },
-    { and: [{ state: 'open' }, { stackedOnMyBranches: 'octocat' }] },
+    { and: [{ state: 'open' }, { stackedOnMyBranches: '@me' }] },
   ] as PrQuery[])('uses the full default view query for %j', async (filter) => {
     const matches = [pr({ id: 'view-1', number: 1 }), pr({ id: 'view-2', number: 2 })]
     savedViewApi.listSavedPrViewMatches.mockResolvedValue({
@@ -143,6 +143,22 @@ describe('pull request dashboard store', () => {
     store.setFilter('closed')
     await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50))
     expect(store.filter).toBe('closed')
+  })
+
+  it('clears the highlighted view and its list predicate together when a pill is selected', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
+    const store = usePullRequestDashboardStore()
+    const views = useSavedPrViewsStore()
+    store.setRepository(repository)
+    store.setSavedView(ACCOUNT_ID, { reviewRequested: '@me' }, 'review-view')
+    expect(views.selectedViewId).toBe('review-view')
+    expect(store.activeView?.filter).toEqual({ reviewRequested: '@me' })
+
+    store.setFilter('closed')
+    await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50))
+    expect(views.selectedViewId).toBeNull()
+    expect(store.activeView).toBeNull()
   })
 
   it('reports an unsupported sync instead of a silent idle state', async () => {

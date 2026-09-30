@@ -10,6 +10,7 @@ use crate::sql::db_models::DbPullRequest;
 use crate::sql::error::map_backend_error;
 use crate::sql::filter::stored_pull_request_state;
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
+use crate::sql::presets::CURRENT_ACCOUNT_IDENTITY;
 use crate::sql::records::{fold_login, PullRequestRecord};
 use crate::sql::schema::provider_account::dsl as provider_account_dsl;
 use crate::sql::schema::provider_account_team::dsl as provider_account_team_dsl;
@@ -25,6 +26,9 @@ const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresent
 const FULL_PATH_SEPARATOR: &str = "/";
 const FULL_PATH_PREFIX_POSITION: i32 = 1;
 const STACKED_ON_MY_BRANCHES_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND (EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = ? AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id) OR EXISTS (SELECT 1 FROM stack_node AS node JOIN stack AS local_stack ON local_stack.id = node.stack_id JOIN repository AS local_repo ON local_repo.canonical_git_dir = local_stack.repository_identity JOIN repository_provider_link AS link ON link.local_repository_id = local_repo.id WHERE link.provider_repository_id = pull_request.provider_repository_id AND node.branch_name = pull_request.base_ref_name))";
+const ASSIGNED_TO_ME_SQL: &str = "pull_request.assignees_json IS NOT NULL AND instr(lower(pull_request.assignees_json), json_quote((SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id))) > 0";
+const REVIEW_REQUESTED_ME_SQL: &str = "(EXISTS (SELECT 1 FROM pull_request_reviewer AS reviewer WHERE reviewer.pull_request_id = pull_request.id AND reviewer.reviewer_kind = 'user' AND reviewer.review_state IN ('requested', 'pending') AND reviewer.reviewer_login = (SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id)) OR EXISTS (SELECT 1 FROM pull_request_reviewer AS reviewer JOIN provider_account_team AS team ON team.team_slug = reviewer.reviewer_login WHERE reviewer.pull_request_id = pull_request.id AND reviewer.reviewer_kind = 'team' AND reviewer.review_state IN ('requested', 'pending') AND team.provider_account_id = provider_repository.provider_account_id AND instr(lower(provider_repository.full_path), team.organization_login || '/') = 1))";
+const STACKED_ON_MY_BRANCHES_ME_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND (EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = (SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id) AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id) OR EXISTS (SELECT 1 FROM stack_node AS node JOIN stack AS local_stack ON local_stack.id = node.stack_id JOIN repository AS local_repo ON local_repo.canonical_git_dir = local_stack.repository_identity JOIN repository_provider_link AS link ON link.provider_repository_id = pull_request.provider_repository_id WHERE node.branch_name = pull_request.base_ref_name AND link.local_repository_id = local_repo.id))";
 
 diesel::define_sql_function! {
     #[sql_name = "lower"]
@@ -186,6 +190,9 @@ pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
             Ok(Box::new(predicate))
         }
         PrQuery::ReviewRequested(login) => {
+            if login == CURRENT_ACCOUNT_IDENTITY {
+                return Ok(Box::new(diesel::dsl::sql::<Bool>(REVIEW_REQUESTED_ME_SQL)));
+            }
             // see NGG-339: the request must still be outstanding, or an
             // answered review keeps reading as work the reviewer has yet to do.
             let outstanding = || {
@@ -230,6 +237,9 @@ pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
             Ok(Box::new(predicate))
         }
         PrQuery::Assignee(login) => {
+            if login == CURRENT_ACCOUNT_IDENTITY {
+                return Ok(Box::new(diesel::dsl::sql::<Bool>(ASSIGNED_TO_ME_SQL)));
+            }
             let needle = label_needle(&fold_login(login))?;
             let matched =
                 instr(ascii_lower(pull_request_dsl::assignees_json.assume_not_null()), needle)
@@ -250,6 +260,9 @@ pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
             Ok(Box::new(pull_request_dsl::is_stacked.is_not_null().and(matched)))
         }
         PrQuery::StackedOnMyBranches(login) => {
+            if login == CURRENT_ACCOUNT_IDENTITY {
+                return Ok(Box::new(diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_ME_SQL)));
+            }
             let predicate = diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_SQL)
                 .bind::<diesel::sql_types::Text, _>(fold_login(login));
             Ok(Box::new(predicate))

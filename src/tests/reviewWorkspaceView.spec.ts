@@ -201,11 +201,14 @@ describe('GcReviewWorkspaceView', () => {
       await wrapper.vm.$nextTick()
       expect(store.active.loading).toBe(false)
       expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.connectionFailed)
-      expect(useToastStore().items).toMatchObject([{
+      const toasts = useToastStore().items
+      expect(toasts).toHaveLength(1)
+      const [toast] = toasts
+      expect(toast).toMatchObject({
         kind: 'error',
         message: REVIEW_ANALYSIS_COPY.connectionFailed,
-        details: REVIEW_ANALYSIS_COPY.progressLost,
-      }])
+      })
+      expect(toast).not.toHaveProperty('details')
       expect(wrapper.find('.review-analysis-panel').exists()).toBe(true)
       expect(wrapper.find('.review-analysis-error').exists()).toBe(false)
       expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.progressLost)

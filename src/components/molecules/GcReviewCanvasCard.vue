@@ -115,7 +115,7 @@ function openFullDetail(event: MouseEvent): void {
       </div>
     </div>
     <div v-if="density !== '0.1x' && !expanded" class="review-canvas-preview" data-review-canvas-no-pan>
-      <p v-if="diffError" role="alert" class="review-canvas-preview-error">{{ diffError }}</p>
+      <p v-if="diffError" class="review-canvas-preview-empty">{{ REVIEW_CANVAS_NODE_COPY.diffUnavailable }}</p>
       <div v-else-if="previewPending" class="review-canvas-preview-skeleton" role="status" :aria-label="REVIEW_CANVAS_NODE_COPY.diffLoading">
         <GcSkeleton :lines="REVIEW_CANVAS_CARD_SKELETON_LINES" mono />
       </div>
@@ -318,6 +318,5 @@ function openFullDetail(event: MouseEvent): void {
   user-select: text;
 }
 .review-canvas-preview-skeleton { height: 100%; overflow: hidden; padding: var(--gc-size-10) var(--gc-size-12); }
-.review-canvas-preview-error { padding: var(--gc-size-10); color: var(--gc-red); }
 .review-canvas-preview-empty { padding: var(--gc-size-10); color: var(--gc-tx2); font-size: var(--gc-size-11); }
 </style>

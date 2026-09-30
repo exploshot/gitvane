@@ -201,6 +201,61 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toHaveLength(0)
   })
 
+  it('keeps a failed file diff toast when another file diff succeeds', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+    const raw = "store operation 'review_analysis_save' has no column"
+    mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'store', message: raw }))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.ensureFileDiff('a')
+    const toast = useToastStore().items[0]
+    expect(toast).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.storageFailed, details: raw })
+
+    await store.ensureFileDiff('b')
+    expect(store.active.fileDiffs.b?.diff).not.toBeNull()
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useToastStore().items[0]?.id).toBe(toast?.id)
+  })
+
+  it('keeps a failed density save toast when a file diff succeeds', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+    const raw = "store operation 'review_analysis_save' has no column"
+    mockCommands.setReviewDensity.mockRejectedValue(new ReviewAnalysisApiError({ code: 'store', message: raw }))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.updateDensity({ providerAccountId: 'account-1', density: '10x' })
+    const toast = useToastStore().items[0]
+    expect(toast).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.storageFailed, details: raw })
+
+    await store.ensureFileDiff('a')
+    expect(store.active.fileDiffs.a?.diff).not.toBeNull()
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.storageFailed)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useToastStore().items[0]?.id).toBe(toast?.id)
+  })
+
+  it('keeps earlier file diff failures until each failed file succeeds', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(visibleDiffAnalysis()))
+    mockCommands.getReviewFileDiff
+      .mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'transport', message: 'First diff failed' }))
+      .mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'transport', message: 'Second diff failed' }))
+      .mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.ensureFileDiff('a')
+    await store.ensureFileDiff('b')
+    expect(useToastStore().items[0]?.details).toBe('Second diff failed')
+
+    await store.ensureFileDiff('b', true)
+    expect(useToastStore().items).toHaveLength(1)
+    expect(useToastStore().items[0]?.details).toBe('First diff failed')
+    await store.ensureFileDiff('a', true)
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
   it('dismisses the page failure when its page retry succeeds', async () => {
     const plan = analysis()
     plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
@@ -1138,7 +1193,8 @@ it('records per-file failures without retrying on each visibility update', async
   await store.requestVisibleFileDiffs(['a'])
   await store.requestVisibleFileDiffs(['a'])
   expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
-  expect(store.active.fileDiffs.a).toEqual({ diff: null, loading: false, error: 'Diff unavailable' })
+  expect(store.active.fileDiffs.a).toEqual({ diff: null, loading: false, error: REVIEW_ANALYSIS_COPY.loadFailed })
+  expect(useToastStore().items[0]).toMatchObject({ kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed, details: 'Diff unavailable' })
 })
 
 it('drops stale prefetch results and queued files after a scope change', async () => {

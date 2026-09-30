@@ -15,6 +15,7 @@ import { useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_CANVAS_ARIA,
+  REVIEW_CANVAS_NODE_COPY,
   REVIEW_CONSTELLATION_COPY,
   REVIEW_DENSITY_COPY,
   REVIEW_RECOVERY_COPY,
@@ -570,14 +571,19 @@ describe('GcReviewConstellation', () => {
     expect(anchors.at(-1)?.[0]).toEqual(sectionOf('handler')?.changedLineRanges[0])
   })
 
-  it('states the empty, busy and failed canvases', () => {
+  it('keeps failed analysis text out of the canvas and shows a neutral empty state', () => {
     const empty = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })
     expect(empty.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanBody)
     expect(empty.find('.review-canvas-stage').exists()).toBe(false)
     const busy = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
     expect(busy.get('[role="status"]').find('.gc-skeleton').exists()).toBe(true)
-    const failed = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
-    expect(failed.get('.review-constellation-error-message').text()).toBe('The saved analysis is stale.')
+    const raw = "store operation 'review_analysis_save' has no column"
+    const failed = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: raw } })
+    expect(failed.find('.review-constellation-error').exists()).toBe(false)
+    expect(failed.find('[role="alert"]').exists()).toBe(false)
+    expect(failed.text()).not.toContain(raw)
+    expect(failed.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
+    expect(failed.find('.review-constellation-empty button').exists()).toBe(false)
   })
 
   it('gives the empty state a primary action that analyzes the pull request', async () => {
@@ -588,28 +594,35 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.emitted('analyze')).toHaveLength(1)
   })
 
-  it('gives the error banner a retry action that re-runs the analysis', async () => {
-    const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
-    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
-    const action = wrapper.get('.review-constellation-error button')
-    expect(action.text()).toBe(REVIEW_ANALYSIS_COPY.retry)
-    await action.trigger('click')
-    expect(wrapper.emitted('analyze')).toHaveLength(1)
-    expect(wrapper.emitted('recover')).toBeUndefined()
-  })
-
   it('offers sync-and-retry instead of retry once the store flags the plan as recoverable', async () => {
     const wrapper = mount(GcReviewConstellation, {
       props: { analysis: null, density: '1x', error: 'The saved analysis is stale.', canRecover: true },
     })
-    const action = wrapper.get('.review-constellation-error button')
+    const action = wrapper.get('.review-constellation-empty button')
     expect(action.text()).toBe(REVIEW_RECOVERY_COPY.syncAndRetry)
     await action.trigger('click')
     expect(wrapper.emitted('recover')).toHaveLength(1)
     expect(wrapper.emitted('analyze')).toBeUndefined()
     await wrapper.setProps({ recovering: true })
-    expect(wrapper.get('.review-constellation-error button').text()).toBe(REVIEW_RECOVERY_COPY.syncing)
-    expect(wrapper.get('.review-constellation-error button').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.review-constellation-empty button').text()).toBe(REVIEW_RECOVERY_COPY.syncing)
+    expect(wrapper.get('.review-constellation-empty button').attributes('disabled')).toBeDefined()
+  })
+
+  it('keeps failed file diff text out of collapsed and expanded canvas cards', async () => {
+    const raw = "store operation 'review_analysis_save' has no column"
+    const wrapper = mount(GcReviewConstellation, {
+      props: {
+        analysis: analysis(),
+        density: '10x',
+        fileDiffs: { runtime: { diff: null, loading: false, error: raw } },
+      },
+    })
+    expect(wrapper.text()).not.toContain(raw)
+    expect(card(wrapper, 'handler').text()).toContain(REVIEW_CANVAS_NODE_COPY.diffUnavailable)
+    await card(wrapper, 'handler').get('.review-canvas-expand').trigger('click')
+    expect(card(wrapper, 'handler').text()).toContain(REVIEW_CANVAS_NODE_COPY.diffUnavailable)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(raw)
   })
 
   it('mounts only the nodes near the viewport once the graph passes the windowing threshold', async () => {

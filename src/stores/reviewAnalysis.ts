@@ -48,6 +48,13 @@ import type {
 
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
+const REVIEW_FAILURE_SOURCE = {
+  analysis: 'analysis',
+  preferences: 'preferences',
+  density: 'density',
+  fileDiff: 'fileDiff',
+  expansion: 'expansion',
+} as const
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
 
@@ -64,6 +71,11 @@ function pageRecovery(reason: unknown): ReviewPageRecovery {
 export interface ReviewAnalysisFailure {
   message: string
   recovery: ReviewAnalysisRecovery | null
+}
+
+interface ReviewAnalysisFailureState extends ReviewAnalysisFailure {
+  details: string
+  repositoryRefusal: IpcReviewRepositoryRefusal | null
 }
 
 export interface ReviewFileDiffState {
@@ -94,6 +106,7 @@ export interface ReviewAnalysisRecord {
   repositoryRefusal: IpcReviewRepositoryRefusal | null
   error: string | null
   errorDetails: string | null
+  failures: Record<string, ReviewAnalysisFailureState>
   recovery: ReviewAnalysisRecovery | null
 }
 
@@ -184,19 +197,41 @@ type FailureToastUpdate =
   | { kind: 'switch'; review: WorkspaceReview }
   | { kind: 'mount' | 'deactivate' | 'unmount' }
 
-function fail(record: ReviewAnalysisRecord, reason: unknown): void {
+function failureSource(kind: (typeof REVIEW_FAILURE_SOURCE)[keyof typeof REVIEW_FAILURE_SOURCE], id?: string): string {
+  return JSON.stringify([kind, id])
+}
+
+function syncFailure(record: ReviewAnalysisRecord): void {
+  const current = Object.values(record.failures).at(-1)
+  record.error = current?.message ?? null
+  record.errorDetails = current?.details ?? null
+  record.recovery = current?.recovery ?? null
+  record.repositoryRefusal = current?.repositoryRefusal ?? null
+}
+
+function clearFailure(record: ReviewAnalysisRecord, source: string): boolean {
+  if (!Object.hasOwn(record.failures, source)) return false
+  delete record.failures[source]
+  syncFailure(record)
+  return true
+}
+
+function fail(record: ReviewAnalysisRecord, reason: unknown, source: string): void {
   const failure = reviewAnalysisMessage(reason)
-  record.error = failure.message
-  record.errorDetails = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
-  record.recovery = failure.recovery
-  record.repositoryRefusal = repositoryRefusal(reason)
+  delete record.failures[source]
+  record.failures[source] = {
+    ...failure,
+    details: errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed),
+    repositoryRefusal: repositoryRefusal(reason),
+  }
+  syncFailure(record)
 }
 
 function failTarget(record: ReviewAnalysisRecord, reason: unknown): void {
   record.phase = null
   record.analysis = null
   record.manifest = null
-  fail(record, reason)
+  fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.analysis))
 }
 
 function reviewKey(review: WorkspaceReview, headOid: string | null): string {
@@ -240,6 +275,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     repositoryRefusal: null,
     error: null,
     errorDetails: null,
+    failures: {},
     recovery: null,
   }
 }
@@ -435,6 +471,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scope = analysis.scope
       const scopeKey = reviewAnalysisScopeKey(scope)
       const key = JSON.stringify([scopeKey, fileId])
+      const source = failureSource(REVIEW_FAILURE_SOURCE.fileDiff, fileId)
       let requests = diffRequests.get(toRaw(this))
       if (requests === undefined) {
         requests = new Map()
@@ -460,16 +497,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             state.error = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
           } else {
             state.diff = diff
-            record.error = null
-            record.errorDetails = null
-            record.recovery = null
-            record.repositoryRefusal = null
-            if (record.review !== null) this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
+            if (clearFailure(record, source) && record.review !== null) {
+              this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
+            }
           }
         } catch (reason: unknown) {
           if (current()) {
             state.error = reviewAnalysisMessage(reason).message
-            fail(record, reason)
+            fail(record, reason, source)
             const review = record.review
             if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid: scope.headOid })
           }
@@ -697,14 +732,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.savedDensity = density
         }
         record.expandedNodes = expandedNodes ?? []
-        record.error = null
-        record.errorDetails = null
-        record.recovery = null
-        record.repositoryRefusal = null
-        if (record.review !== null) this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
+        if (clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.preferences)) && record.review !== null) {
+          this.updateFailureToast({ kind: 'success', review: record.review, headOid: scope.headOid })
+        }
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) {
-          fail(record, reason)
+          fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.preferences))
           const review = record.review
           if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid: scope.headOid })
         }
@@ -759,6 +792,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.loading = true
         record.error = null
         record.errorDetails = null
+        record.failures = {}
         record.recovery = null
         try {
           await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
@@ -818,6 +852,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.analysis = assembledAnalysis(record)
         record.error = null
         record.errorDetails = null
+        record.failures = {}
         record.recovery = null
         try {
           await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, generation)])
@@ -848,16 +883,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.savedDensity = density
           if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) record.density = density
           if (this.activeScopeKey === scopeKey && record.review !== null) {
-            record.error = null
-            record.errorDetails = null
-            record.recovery = null
-            record.repositoryRefusal = null
-            this.updateFailureToast({ kind: 'success', review: record.review, headOid })
+            if (clearFailure(record, failureSource(REVIEW_FAILURE_SOURCE.density))) {
+              this.updateFailureToast({ kind: 'success', review: record.review, headOid })
+            }
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey && this.densityGeneration === generation) {
             record.density = record.savedDensity
-            fail(record, reason)
+            fail(record, reason, failureSource(REVIEW_FAILURE_SOURCE.density))
             const review = record.review
             if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid })
           }
@@ -872,20 +905,19 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const scopeKey = this.activeScopeKey
       const record = this.active
       if (scopeKey === null || record.analysis === null || reviewAnalysisScopeKey(request.scope) !== scopeKey) return
+      const source = failureSource(REVIEW_FAILURE_SOURCE.expansion, JSON.stringify(request.nodeId))
       const write = async (): Promise<void> => {
         try {
           const expandedNodes = await setReviewNodeExpanded(request)
           if (this.activeScopeKey === scopeKey) {
             record.expandedNodes = expandedNodes
-            record.error = null
-            record.errorDetails = null
-            record.recovery = null
-            record.repositoryRefusal = null
-            if (record.review !== null) this.updateFailureToast({ kind: 'success', review: record.review, headOid: request.scope.headOid })
+            if (clearFailure(record, source) && record.review !== null) {
+              this.updateFailureToast({ kind: 'success', review: record.review, headOid: request.scope.headOid })
+            }
           }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey) {
-            fail(record, reason)
+            fail(record, reason, source)
             const review = record.review
             if (review !== null) this.updateFailureToast({ kind: 'failure', review, headOid: request.scope.headOid })
           }

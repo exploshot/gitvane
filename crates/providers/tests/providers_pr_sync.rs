@@ -1748,33 +1748,30 @@ async fn gitlab_change_size_cap_discards_the_whole_count() {
 async fn gitlab_change_size_rejects_incomplete_file_diffs() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
-    let incomplete_files = [
-        json!([{ "diff": "@@ -1 +1 @@\n-old\n+new\n", "too_large": true }]),
-        json!([{ "diff": "@@ -1 +1 @@\n-old\n+new\n", "collapsed": true }]),
-    ];
-    let mut checked = 0usize;
-    for files in incomplete_files {
-        let transport = ScriptedTransport::new(vec![gitlab_ok_response(files, None, &[])]);
-        let adapter = test_gitlab_adapter(
-            scope.clone(),
-            transport.clone(),
-            TestClock::new(),
-            TestSleeper::new(),
-        );
-        let size = adapter
-            .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
-            .await
-            .unwrap();
-        assert_eq!(size, GitlabChangeSize::TooLarge);
-        transport.assert_exhausted(1);
-        checked += 1;
-    }
-    assert!(checked > 0);
+    let files = json!([{ "diff": "@@ -1 +1 @@\n-old\n+new\n", "too_large": true }]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(files, None, &[])]);
+    let adapter =
+        test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), TestSleeper::new());
+    let size = adapter
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
+        .await
+        .unwrap();
+    assert_eq!(size, GitlabChangeSize::TooLarge);
+    transport.assert_exhausted(1);
 
     let empty_responses = (0..=MAX_GITLAB_DIFF_READINESS_RETRIES)
-        .map(|_| gitlab_ok_response(json!([]), None, &[]))
+        .flat_map(|_| {
+            [
+                gitlab_ok_response(json!([]), None, &[]),
+                gitlab_ok_response(
+                    json!({ "changes_count": "1", "changes": [], "overflow": false }),
+                    None,
+                    &[],
+                ),
+            ]
+        })
         .collect::<Vec<_>>();
-    assert_eq!(empty_responses.len(), MAX_GITLAB_DIFF_READINESS_RETRIES as usize + 1);
+    assert_eq!(empty_responses.len(), (MAX_GITLAB_DIFF_READINESS_RETRIES as usize + 1) * 2);
     let transport = ScriptedTransport::new(empty_responses);
     let sleeper = TestSleeper::new();
     let adapter =
@@ -1784,7 +1781,7 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
         .await
         .unwrap();
     assert_eq!(pending, GitlabChangeSize::Pending);
-    transport.assert_exhausted(MAX_GITLAB_DIFF_READINESS_RETRIES as usize + 1);
+    transport.assert_exhausted((MAX_GITLAB_DIFF_READINESS_RETRIES as usize + 1) * 2);
     assert_eq!(sleeper.sleeps().len(), MAX_GITLAB_DIFF_READINESS_RETRIES as usize);
 
     let transport = ScriptedTransport::new(vec![]);
@@ -1799,6 +1796,11 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
 
     let transport = ScriptedTransport::new(vec![
         gitlab_ok_response(json!([]), None, &[]),
+        gitlab_ok_response(
+            json!({ "changes_count": "1", "changes": [], "overflow": false }),
+            None,
+            &[],
+        ),
         gitlab_ok_response(json!([{ "diff": "@@ -1 +1 @@\n-old\n+new\n" }]), None, &[]),
     ]);
     let sleeper = TestSleeper::new();
@@ -1808,8 +1810,109 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
         .await
         .unwrap();
     assert_eq!(retried, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(3);
     assert_eq!(sleeper.sleeps().len(), 1);
+}
+
+#[tokio::test]
+async fn gitlab_empty_diffs_with_changes_overflow_settle_as_too_large() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!([]), None, &[]),
+        gitlab_ok_response(
+            json!({ "changes_count": "1", "changes": [], "overflow": true }),
+            None,
+            &[],
+        ),
+    ]);
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope, transport.clone(), TestClock::new(), sleeper.clone());
+    let size = adapter
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
+        .await
+        .unwrap();
+    assert_eq!(size, GitlabChangeSize::TooLarge);
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[1].url().path(), "/api/v4/projects/42/merge_requests/7/changes");
+    assert!(sleeper.sleeps().is_empty());
+}
+
+#[tokio::test]
+async fn gitlab_collapsed_diff_with_patch_counts_normally() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let files = json!([{
+        "diff": "@@ -1 +1 @@\n-old\n+new\n",
+        "collapsed": true,
+        "too_large": false
+    }]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(files, None, &[])]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let size = adapter
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
+        .await
+        .unwrap();
+    assert_eq!(size, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_collapsed_diff_without_patch_fetches_raw_changes() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(
+            json!([{ "diff": "", "collapsed": true, "too_large": false }]),
+            None,
+            &[],
+        ),
+        gitlab_ok_response(
+            json!({
+                "changes_count": "1",
+                "overflow": false,
+                "changes": [{ "diff": "@@ -1 +1 @@\n-old\n+new\n" }]
+            }),
+            None,
+            &[],
+        ),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let size = adapter
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
+        .await
+        .unwrap();
+    assert_eq!(size, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[1].url().path(), "/api/v4/projects/42/merge_requests/7/changes");
+    assert_eq!(requests[1].url().query(), Some("access_raw_diffs=true"));
+}
+
+#[tokio::test]
+async fn gitlab_empty_file_patch_without_overflow_stays_pending() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let files = json!([{ "diff": "", "collapsed": false, "too_large": false }]);
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(files, None, &[]),
+        gitlab_ok_response(
+            json!({ "changes_count": "1", "changes": [], "overflow": false }),
+            None,
+            &[],
+        ),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+    let size = adapter
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
+        .await
+        .unwrap();
+    assert_eq!(size, GitlabChangeSize::Pending);
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]

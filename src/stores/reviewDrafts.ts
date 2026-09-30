@@ -104,6 +104,17 @@ function resolvePullRequestId(context: WorkspaceReview): string | null {
   return dashboard.items.find((item) => item.number === context.number)?.id ?? null
 }
 
+async function resolveInboxPullRequestId(context: WorkspaceReview): Promise<string | null> {
+  const { usePullRequestInboxStore } = await import('@/stores/pullRequestInbox')
+  const inbox = usePullRequestInboxStore()
+  for (const page of Object.values(inbox.pages)) {
+    const row = page?.items.find((item) => item.connectionId === context.connectionId
+      && item.repositoryRemoteId === context.remoteId && item.pullRequest.number === context.number)
+    if (row !== undefined) return row.pullRequest.id
+  }
+  return null
+}
+
 // see NGG-232 m7: use the real fetched ProviderRepository instead of
 // fabricating webUrl/canWrite; refuse the submission when it is unknown.
 function resolveProviderRepository(context: WorkspaceReview): ProviderRepository | null {
@@ -210,10 +221,12 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
 
       const pendingRecord = this.records[id]
       const { id: localRepositoryId, error: repoError, repoPath } = await resolveLocalRepositoryId(context)
+      const pullRequestId = pendingRecord.pullRequestId ?? await resolveInboxPullRequestId(context)
       const record = this.records[id]
       if (record === pendingRecord && record.syncState === 'resolving') {
         record.localRepositoryId = localRepositoryId
         record.repoPath = repoPath
+        record.pullRequestId = pullRequestId
         if (localRepositoryId !== null) {
           record.syncState = 'unsynced'
           record.error = null
@@ -228,9 +241,14 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       if (record === undefined) return
       const { id: localRepositoryId, error, repoPath } = await resolveLocalRepositoryId(record.context)
       if (this.records[id] !== record) return
-      if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath) return
+      const pullRequestId = record.pullRequestId ?? resolvePullRequestId(record.context)
+        ?? await resolveInboxPullRequestId(record.context)
+      if (this.records[id] !== record) return
+      if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath
+        && record.pullRequestId === pullRequestId) return
       record.localRepositoryId = localRepositoryId
       record.repoPath = repoPath
+      record.pullRequestId = pullRequestId
       record.syncState = localRepositoryId === null ? 'unavailable' : 'unsynced'
       record.error = error
     },

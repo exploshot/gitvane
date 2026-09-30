@@ -15,7 +15,7 @@ const commands = vi.hoisted(() => ({
   resolveReviewTabRepository: vi.fn(), listStacksForRepository: vi.fn(), getStackNavigationView: vi.fn(),
   getProviderReview: vi.fn(), submitProviderReview: vi.fn(), applyStackRestack: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const branches = ['one', 'two', 'three']
 function stack() {
   return linearStackFixture({ nodes: branches.map((branch, index) => stackNode(branch, 'a'.repeat(40), {

@@ -16,6 +16,7 @@ const mockTabs = vi.hoisted(() => ({ records: {}, available: vi.fn(() => true) }
 vi.mock('@/stores/reviewTabs', () => ({ useReviewTabsStore: () => mockTabs }))
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
 vi.mock('@/types/generated/bindings', () => ({
+  PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 },
   commands: {
     analyzePullRequest: vi.fn(),
     getReviewAnalysisManifest: vi.fn(),

@@ -4,6 +4,8 @@ import { effectScope, nextTick, watchEffect } from 'vue'
 
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { DraftCommentDto, ReviewDraftDto, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -17,7 +19,7 @@ const commands = vi.hoisted(() => ({
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 const { useReviewDraftsStore } = await import('@/stores/reviewDrafts')
 
@@ -152,6 +154,35 @@ describe('useReviewDraftsStore register', () => {
 
     expect(store.records[TAB_ID]?.localRepositoryId).toBe('repo-id')
     expect(store.records[TAB_ID]?.sessionDraft?.comments).toHaveLength(1)
+  })
+
+  it('makes an inbox-open review durable after its repository is auto-linked', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { localRepositoryId: null, repoPath: null, pullRequestId: null, syncState: 'unavailable' })
+    usePullRequestInboxStore().pages.authored = inboxPage('authored', [inboxRow(42, {
+      connectionId: 'conn-1', repositoryRemoteId: 'remote-1', repositoryFullPath: 'octo/repo',
+    })])
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } })
+    expect(store.isDurable(TAB_ID)).toBe(false)
+
+    await store.refreshRepository(TAB_ID)
+
+    expect(store.records[TAB_ID]?.pullRequestId).toBe('pull-request-42')
+    expect(store.isDurable(TAB_ID)).toBe(true)
+    expect(store.ensureDraft(TAB_ID, 'a'.repeat(40), 'b'.repeat(40))).not.toBeNull()
+  })
+
+  it('registers an inbox-open review as durable when the clone links immediately', async () => {
+    usePullRequestInboxStore().pages.reviewRequested = inboxPage('reviewRequested', [inboxRow(42, {
+      connectionId: 'conn-1', repositoryRemoteId: 'remote-1', repositoryFullPath: 'octo/repo',
+    })])
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } })
+    const store = useReviewDraftsStore()
+
+    await store.register(TAB_ID, context())
+
+    expect(store.records[TAB_ID]?.pullRequestId).toBe('pull-request-42')
+    expect(store.isDurable(TAB_ID)).toBe(true)
   })
 
   it('keeps a saved draft state when sync resolves the same repository again', async () => {

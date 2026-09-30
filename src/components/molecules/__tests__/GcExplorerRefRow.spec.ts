@@ -41,7 +41,7 @@ const commands = vi.hoisted(() => ({
   previewBranchIntegration: vi.fn(),
 }))
 
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 const { useProvidersStore } = await import('@/stores/providers')
 const { useRepositoryStore } = await import('@/stores/repository')

@@ -7,7 +7,7 @@ use shared_types::ForwardRepositoryLinkResolution;
 use store::{
     open_app_sql_store, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
     ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
-    StoredProviderKind,
+    StoredProviderKind, WorktreePresence, WorktreeRecord,
 };
 use tempfile::TempDir;
 
@@ -55,7 +55,13 @@ async fn fixture() -> (TempDir, SqlStore, ConnectedAccountIdentity, RecordId) {
     (root, store, identity, provider_id)
 }
 
-async fn known_clone(store: &SqlStore, root: &TempDir, name: &str, path: &str) -> RecordId {
+async fn known_clone(
+    store: &SqlStore,
+    root: &TempDir,
+    name: &str,
+    path: &str,
+    record_worktree: bool,
+) -> RecordId {
     let worktree = root.path().join(name);
     let repository = git2::Repository::init(&worktree).expect("clone initialized");
     repository.remote("origin", &format!("git@{HOST}:{path}.git")).expect("remote configured");
@@ -73,6 +79,21 @@ async fn known_clone(store: &SqlStore, root: &TempDir, name: &str, path: &str) -
         })
         .await
         .expect("known repository stored");
+    if record_worktree {
+        store
+            .upsert_worktree(WorktreeRecord {
+                id: RecordId::generate().expect("worktree id"),
+                repository_id: id.clone(),
+                last_known_path: LocalDirectoryPath::parse(
+                    worktree.to_str().expect("worktree path"),
+                )
+                .expect("worktree directory"),
+                last_seen_at: 1,
+                presence: WorktreePresence::Present,
+            })
+            .await
+            .expect("known worktree stored");
+    }
     id
 }
 
@@ -118,8 +139,8 @@ async fn silently_links_an_open_clone_recorded_only_as_a_repository_grant() {
 #[tokio::test]
 async fn silently_links_the_only_known_clone_with_a_matching_remote() {
     let (root, store, identity, provider_id) = fixture().await;
-    known_clone(&store, &root, "unrelated", OTHER_PATH).await;
-    let local_id = known_clone(&store, &root, "matching", FULL_PATH).await;
+    known_clone(&store, &root, "unrelated", OTHER_PATH, true).await;
+    let local_id = known_clone(&store, &root, "matching", FULL_PATH, true).await;
     assert_eq!(store.list_repositories().await.expect("known clones").len(), 2);
 
     let (resolved, _) =
@@ -136,9 +157,49 @@ async fn silently_links_the_only_known_clone_with_a_matching_remote() {
 }
 
 #[tokio::test]
+async fn links_a_known_clone_without_a_stored_worktree_record() {
+    let (root, store, identity, _) = fixture().await;
+    let local_id = known_clone(&store, &root, "matching", FULL_PATH, false).await;
+    assert_eq!(store.list_repositories().await.expect("known repositories").len(), 1);
+    assert_eq!(store.list_worktrees(local_id.clone()).await.expect("known worktrees").len(), 0);
+
+    let (resolved, _) =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
+            .await
+            .expect("known clone resolved");
+    assert_eq!(resolved, local_id);
+}
+
+#[tokio::test]
+async fn skips_a_worktree_less_known_repository_and_links_the_matching_known_clone() {
+    let (root, store, identity, _) = fixture().await;
+    let bare_path = root.path().join("bare.git");
+    git2::Repository::init_bare(&bare_path).expect("bare repository initialized");
+    store
+        .upsert_repository(RepositoryRecord {
+            id: RecordId::generate().expect("bare repository id"),
+            canonical_git_dir: LocalDirectoryPath::parse(bare_path.to_str().expect("bare path"))
+                .expect("bare directory"),
+            display_name: "bare".to_string(),
+            last_opened_at: 1,
+            pinned_rank: None,
+        })
+        .await
+        .expect("bare repository stored");
+    let local_id = known_clone(&store, &root, "matching", FULL_PATH, true).await;
+    assert_eq!(store.list_repositories().await.expect("known repositories").len(), 2);
+
+    let (resolved, _) =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
+            .await
+            .expect("matching clone resolved");
+    assert_eq!(resolved, local_id);
+}
+
+#[tokio::test]
 async fn leaves_an_unmatched_known_clone_unlinked() {
     let (root, store, identity, provider_id) = fixture().await;
-    known_clone(&store, &root, "other", OTHER_PATH).await;
+    known_clone(&store, &root, "other", OTHER_PATH, true).await;
     assert_eq!(store.list_repositories().await.expect("known clones").len(), 1);
 
     let error = resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
@@ -155,8 +216,8 @@ async fn leaves_an_unmatched_known_clone_unlinked() {
 #[tokio::test]
 async fn leaves_multiple_matching_clones_for_manual_selection() {
     let (root, store, identity, provider_id) = fixture().await;
-    let first_id = known_clone(&store, &root, "first", FULL_PATH).await;
-    known_clone(&store, &root, "second", FULL_PATH).await;
+    let first_id = known_clone(&store, &root, "first", FULL_PATH, true).await;
+    known_clone(&store, &root, "second", FULL_PATH, true).await;
     assert_eq!(store.list_repositories().await.expect("known clones").len(), 2);
 
     let error = resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)

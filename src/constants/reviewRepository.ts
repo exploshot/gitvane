@@ -6,6 +6,7 @@ export const REVIEW_REPOSITORY_UNAVAILABLE = 'Link a local repository to save dr
 export const REVIEW_REPOSITORY_LINK_COPY = {
   toastKey: 'review-repository-link',
   invalidSelection: 'Choose a local repository.',
+  pickerFailed: 'The repository picker could not be opened.',
   noMatch: 'This local repository does not match the pull request. Choose a matching clone.',
   failed: 'The local repository could not be linked.',
 } as const

@@ -25,7 +25,6 @@ import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import { REVIEW_REPOSITORY_LINK_COPY } from '@/constants/reviewRepository'
-import { errorMessage } from '@/utils/ipcError'
 import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -120,14 +119,14 @@ async function linkRepository(): Promise<void> {
   shell.repositoryPickerOpen = true
   try {
     const selected = await commands.openRepository()
-    if (selected.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: selected.error.message }); return }
+    if (selected.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return }
     if (selected.data === null) return
     if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
       toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
       return
     }
     const linked = await commands.resolveRepositoryProviderLink(selected.data.path)
-    if (linked.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: linked.error.message }); return }
+    if (linked.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed }); return }
     if (linked.data.resolution.kind !== 'resolved'
       && linked.data.resolution.kind !== 'providerRepositoryAlreadyLinked') {
       toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'warning', message: REVIEW_REPOSITORY_LINK_COPY.noMatch })
@@ -141,8 +140,8 @@ async function linkRepository(): Promise<void> {
     if (providerTab.value?.id !== current.id) return
     await drafts.refreshRepository(current.id)
     await analysis.load(current.review, record.value?.detail?.request.headOid ?? null, true)
-  } catch (reason: unknown) {
-    toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: errorMessage(reason, REVIEW_REPOSITORY_LINK_COPY.failed) })
+  } catch {
+    toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.failed })
   } finally { shell.repositoryPickerOpen = false }
 }
 async function recover(): Promise<void> {

@@ -23,7 +23,7 @@ const commands = vi.hoisted(() => ({
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 
 const NGG_341_344_PENDING_CONTEXT_HASH = 'ngg-341-344-pending-context-hash'

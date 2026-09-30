@@ -32,6 +32,11 @@ pub const REVIEW_TAB_AMBIGUOUS_LOCAL_LINK: &str =
 pub const REVIEW_TAB_DANGLING_LINK: &str =
     "repository provider link references a repository that is absent";
 
+enum KnownRepositoryCandidate {
+    Worktree(String),
+    WorktreeLess,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RemoteRepositoryIdentitySnapshot {
     pub host: String,
@@ -508,7 +513,33 @@ pub async fn resolve_review_tab_repository_impl(
             let mut candidates = BTreeMap::new();
             for repository in repositories {
                 let git_dir = repository.canonical_git_dir.as_str().to_string();
-                candidates.insert(git_dir.clone(), git_dir);
+                let worktree =
+                    store.list_worktrees(repository.id).await?.into_iter().find(|worktree| {
+                        worktree.presence == store::WorktreePresence::Present
+                            && worktree.last_known_path.as_str() != git_dir.as_str()
+                            && Path::new(worktree.last_known_path.as_str()).is_dir()
+                    });
+                let candidate = match worktree {
+                    Some(worktree) => KnownRepositoryCandidate::Worktree(
+                        worktree.last_known_path.as_str().to_string(),
+                    ),
+                    None if Path::new(&git_dir).exists() => {
+                        let root =
+                            git_engine::discover_repository_root(Path::new(&git_dir), false)?;
+                        if root == Path::new(&git_dir) {
+                            KnownRepositoryCandidate::WorktreeLess
+                        } else {
+                            let path = root.to_str().ok_or_else(|| Error::Validation {
+                                reason: NON_UTF8_REPOSITORY_PATH.to_string(),
+                            })?;
+                            KnownRepositoryCandidate::Worktree(path.to_string())
+                        }
+                    }
+                    None => KnownRepositoryCandidate::WorktreeLess,
+                };
+                if let KnownRepositoryCandidate::Worktree(path) = candidate {
+                    candidates.insert(git_dir, path);
+                }
             }
             for grant in grants.grants {
                 let path = Path::new(&grant.canonical_path);

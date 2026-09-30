@@ -93,8 +93,7 @@ impl ReviewPrecomputeCancellation {
         tokio::select! {
             biased;
             changed = cancelled.changed() => {
-                let _ = changed;
-                let _ = work.await;
+                changed.map_err(|error| Error::Ipc { detail: error.to_string() })?;
                 Err(Error::ReviewAnalysisCancelled)
             }
             result = &mut work => Ok(result),

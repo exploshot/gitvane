@@ -1160,11 +1160,13 @@ async fn run_review_analysis(
     );
     let mut retries = 0usize;
     let captured = loop {
-        let outcome = connection
-            .adapter
-            .capture_review_inventory(&repository, review.number)
-            .await
-            .map_err(IpcError::from)?;
+        let capture = connection.adapter.capture_review_inventory(&repository, review.number);
+        let outcome = if let Some(cancellation) = cancellation {
+            cancellation.race(capture).await.map_err(IpcError::from)?
+        } else {
+            capture.await
+        }
+        .map_err(IpcError::from)?;
         if let Some(cancellation) = cancellation {
             cancellation.checkpoint().map_err(IpcError::from)?;
         }
@@ -1311,19 +1313,18 @@ pub(crate) async fn review_precompute_work(
             .update(update)
             .map_err(|error| tauri::Error::Io(std::io::Error::other(error.to_string())))
     });
-    cancellation
-        .race(run_review_analysis(
-            review,
-            &store,
-            &provider,
-            &credentials,
-            &service,
-            &progress,
-            Some(&cancellation),
-        ))
-        .await?
-        .map(|_| ())
-        .map_err(IpcError::into_shared_error)
+    run_review_analysis(
+        review,
+        &store,
+        &provider,
+        &credentials,
+        &service,
+        &progress,
+        Some(&cancellation),
+    )
+    .await
+    .map(|_| ())
+    .map_err(IpcError::into_shared_error)
 }
 
 pub(crate) fn published_scope_matches_capture(

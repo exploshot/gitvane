@@ -86,10 +86,6 @@ watch(repoPath, (path) => {
     <p v-else-if="branches.length < 2" class="local-pr-state">{{ copy.noBranches }}</p>
     <template v-if="repoPath !== null">
       <p v-if="localPullRequests.loading" class="local-pr-state" role="status">{{ copy.loading }}</p>
-      <div v-else-if="localPullRequests.error" class="local-pr-error" role="alert">
-        <p>{{ localPullRequests.error }}</p>
-        <GcButton @click="localPullRequests.load(repoPath)">{{ copy.refresh }}</GcButton>
-      </div>
       <p v-else-if="localPullRequests.loaded && localPullRequests.records.length === 0" class="local-pr-state">
         {{ copy.empty }}
       </p>
@@ -145,7 +141,6 @@ watch(repoPath, (path) => {
 .local-pr-row-main strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .local-pr-row-main p { color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11); }
 .local-pr-state-badge { border-radius: var(--gc-size-10); background: var(--gc-elev2); padding: var(--gc-size-3) var(--gc-size-8); font-size: var(--gc-size-10_5); }
-.local-pr-error { display: flex; align-items: center; justify-content: space-between; gap: var(--gc-size-12); margin-top: var(--gc-size-12); color: var(--gc-red); }
 .local-pr-form { display: grid; min-width: min(26rem, 80vw); gap: var(--gc-size-12); }
 .local-pr-form label { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); }
 .local-pr-form input, .local-pr-form select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-bg); padding: var(--gc-size-8); color: var(--gc-tx); }

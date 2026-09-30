@@ -16,6 +16,7 @@ import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { REVIEW_PAGE_PIN_LIMIT, REVIEW_RECORD_LIMIT, reviewAnalysisMessage, reviewAnalysisScopeKey, useReviewAnalysisStore, validManifest, validPage } from '@/stores/reviewAnalysis'
 import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { useToastStore } from '@/stores/toasts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
@@ -223,10 +224,32 @@ describe('review analysis store', () => {
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     expect(store.active.expandedNodes).toHaveLength(1)
+    const expandedNodes = store.active.expandedNodes
+    const pageExpansions = store.active.pageExpansions[0]
+    expect(pageExpansions).toBeInstanceOf(Set)
     const reads = mockCommands.getReviewNodeExpansions.mock.calls.length
     await store.updateNodeExpanded({ scope: analysis().scope, nodeId: { kind: 'file', fileId: 'request' }, expanded: false })
     expect(store.active.expandedNodes).toEqual([])
+    expect(store.active.expandedNodes).toBe(expandedNodes)
+    expect(store.active.pageExpansions[0]).toBe(pageExpansions)
+    expect(pageExpansions?.size).toBe(0)
     expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledTimes(reads)
+  })
+
+  it('keeps a failed expansion write out of record errors and shows a mapped toast', async () => {
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
+    mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
+    mockCommands.setReviewNodeExpanded.mockRejectedValue(new Error('storage unavailable'))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+
+    await store.updateNodeExpanded({ scope: analysis().scope, nodeId: { kind: 'file', fileId: 'request' }, expanded: true })
+
+    expect(store.active.expandedNodes).toEqual([])
+    expect(store.active.error).toBeNull()
+    expect(useToastStore().items).toEqual([expect.objectContaining({
+      kind: 'error', message: expect.stringContaining('storage unavailable'),
+    })])
   })
 
   it('reads expansion overrides by loaded stack and drops evicted stack overrides', async () => {

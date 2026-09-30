@@ -42,8 +42,8 @@ async getReviewAnalysisManifest(review: WorkspaceReview, progress: TAURI_CHANNEL
 async getReviewAnalysisPage(review: WorkspaceReview, ordinal: number, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisPage, IpcError>> {
 async setReviewDensity(request: SetReviewDensityRequest) : Promise<Result<ReviewDensity, IpcError>> {
 async getReviewDensity(providerAccountId: string) : Promise<Result<ReviewDensity | null, IpcError>> {
-async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeId[], IpcError>> {
-async getReviewNodeExpansions(scope: ReviewAnalysisScope) : Promise<Result<ReviewNodeId[] | null, IpcError>> {
+async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeExpansion, IpcError>> {
+async getReviewNodeExpansions(scope: ReviewAnalysisScope, ordinal: number) : Promise<Result<ReviewNodeId[] | null, IpcError>> {
 async rankPullRequestInbox() : Promise<Result<InboxRanking, IpcError>> {
 async getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId) : Promise<Result<DiffFile | null, IpcError>> {
 async setReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {

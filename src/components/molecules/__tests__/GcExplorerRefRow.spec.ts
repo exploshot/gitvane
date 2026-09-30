@@ -69,11 +69,13 @@ function commitNode(sha: string, parents: string[], summary: string): CommitNode
 
 const remoteBranch: BranchRef = {
   name: 'origin/topic', fullName: 'refs/remotes/origin/topic', kind: 'remoteBranch',
+  remoteName: 'origin',
   targetSha: 'a1b2c3', isHead: false, upstream: null, ahead: 0, behind: 0,
 }
 const remoteHead: BranchRef = { ...remoteBranch, name: 'origin/HEAD', fullName: 'refs/remotes/origin/HEAD' }
 const localBranch: BranchRef = {
   name: 'topic', fullName: 'refs/heads/topic', kind: 'localBranch',
+  remoteName: null,
   targetSha: 'a1b2c3', isHead: false, upstream: 'origin/topic', ahead: 1, behind: 2,
 }
 const MUTATION_ENTRY_LABELS = [
@@ -84,6 +86,7 @@ const MUTATION_ENTRY_LABELS = [
 ]
 const headBranch: BranchRef = {
   name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
+  remoteName: null,
   targetSha: 'f00dbeef', isHead: true, upstream: null, ahead: 0, behind: 0,
 }
 const mergeBranch: BranchRef = { ...localBranch, name: 'merge', fullName: 'refs/heads/merge', targetSha: 'mmmmmm' }
@@ -211,6 +214,24 @@ it.each(['gitHub', 'gitLab'] as const)('shows a %s issue chip on a branch create
   expect(enter).toHaveBeenCalledWith(expect.objectContaining({
     kind: 'provider', issueId: '#973', repository: null, connectionId,
   }), expect.any(HTMLElement))
+})
+
+it.each(['origin', 'team/fork'])('shows a Start work issue chip on a remote-only branch from %s', async remoteName => {
+  primeStore()
+  const enter = vi.fn()
+  const name = `${remoteName}/issue/973-fix`
+  const branch = { ...remoteBranch, name, fullName: `refs/remotes/${name}`, remoteName }
+  useRepositoryStore().branches = [headBranch, branch]
+  const wrapper = mount(GcExplorerRefRow, { props: { branch },
+  global: { stubs: { teleport: true }, provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
+    bindings: ref([]), provider: ref({ connectionId: 'github', fullPath: 'owner/repo' }), id: 'issue-card',
+    active: () => false, enter, leave: vi.fn(), dismiss: vi.fn(), focusCard: vi.fn(),
+  } } },
+  })
+  expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+  expect(wrapper.get('.issue-pill').text()).toBe('973')
+  await wrapper.get('.issue-pill').trigger('focus')
+  expect(enter).toHaveBeenCalledWith(expect.objectContaining({ issueId: '#973', connectionId: 'github' }), expect.any(HTMLElement))
 })
 
 it('keeps an unresolvable Start work number as plain branch text', () => {
@@ -788,6 +809,17 @@ describe('Remote branch actions', () => {
       remoteName: 'origin', branchName: 'feature/x', expectedRemoteOid: remoteBranch.targetSha,
     })
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the typed remote name when deleting a branch from a remote with a slash', async () => {
+    const branch = { ...remoteBranch, name: 'team/fork/issue/973-fix',
+      fullName: 'refs/remotes/team/fork/issue/973-fix', remoteName: 'team/fork' }
+    const wrapper = await chooseFromMenu(branch, labels.deleteRef(branch.fullName))
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.deleteRemoteBranch).toHaveBeenCalledWith(REPO_PATH, {
+      remoteName: 'team/fork', branchName: 'issue/973-fix', expectedRemoteOid: branch.targetSha,
+    })
   })
 
   it('shows a hook warning after deleting a remote branch', async () => {

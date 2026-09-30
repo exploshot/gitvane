@@ -1,6 +1,7 @@
 import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { ISSUE_WORK_BRANCH_PATTERN, ISSUE_WORK_BRANCH_PREFIX } from '@/constants/repositoryIssues'
-import type { RepositoryTrackerBinding } from '@/types/generated/bindings'
+import { branchShortName } from '@/composables/useBranchTargets'
+import type { BranchRef, RepositoryTrackerBinding } from '@/types/generated/bindings'
 
 export interface ParsedIssueReference { kind: 'tracker' | 'provider' | 'mergeRequest'; issueId: string; repository: string | null; start: number; end: number }
 export interface IssueReference extends ParsedIssueReference { connectionId: string; connectionIds?: string[] }
@@ -80,7 +81,16 @@ export function parseIssueReferences(text: string): ParsedIssueReference[] {
   return distinct
 }
 
-export function issueReferences(text: string, bindings: readonly Pick<RepositoryTrackerBinding, 'connectionId' | 'prefixes'>[], provider?: IssueProviderContext | null): IssueReference[] {
+export function parseBranchIssueReferences(branch: BranchRef): ParsedIssueReference[] {
+  const shortName = branchShortName(branch)
+  if (shortName === null) return []
+  const offset = branch.name.length - shortName.length
+  return parseIssueReferences(shortName).map(reference => ({
+    ...reference, start: reference.start + offset, end: reference.end + offset,
+  }))
+}
+
+function resolveIssueReferences(references: ParsedIssueReference[], bindings: readonly Pick<RepositoryTrackerBinding, 'connectionId' | 'prefixes'>[], provider?: IssueProviderContext | null): IssueReference[] {
   const owners = new Map<string, string[]>()
   for (const binding of bindings) {
     if (!binding.connectionId.trim()) throw new RangeError(ISSUE_HOVER_COPY.invalidConfig)
@@ -93,7 +103,7 @@ export function issueReferences(text: string, bindings: readonly Pick<Repository
       if (owners.size > ISSUE_HOVER.maxPrefixes) throw new RangeError(ISSUE_HOVER_COPY.invalidConfig)
     }
   }
-  return parseIssueReferences(text).flatMap(reference => {
+  return references.flatMap(reference => {
     if (reference.kind === 'tracker') {
       const candidates = owners.get(reference.issueId.split('-')[0])
       const first = candidates?.[0]
@@ -104,4 +114,12 @@ export function issueReferences(text: string, bindings: readonly Pick<Repository
     if (reference.kind === 'mergeRequest') return []
     return [{ ...reference, connectionId: provider.connectionId }]
   })
+}
+
+export function issueReferences(text: string, bindings: readonly Pick<RepositoryTrackerBinding, 'connectionId' | 'prefixes'>[], provider?: IssueProviderContext | null): IssueReference[] {
+  return resolveIssueReferences(parseIssueReferences(text), bindings, provider)
+}
+
+export function branchIssueReferences(branch: BranchRef, bindings: readonly Pick<RepositoryTrackerBinding, 'connectionId' | 'prefixes'>[], provider?: IssueProviderContext | null): IssueReference[] {
+  return resolveIssueReferences(parseBranchIssueReferences(branch), bindings, provider)
 }

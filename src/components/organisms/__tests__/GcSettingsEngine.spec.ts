@@ -26,7 +26,7 @@ const remoteSelector = '[data-settings-engine-remote]'
 const updateSelector = '[data-settings-engine-update]'
 
 function localBranch(isHead: boolean): BranchRef {
-  return { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: head, isHead, upstream: null, ahead: 0, behind: 0 }
+  return { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: head, isHead, upstream: null, ahead: 0, behind: 0 }
 }
 
 function mountEngine(overrides: Partial<RepositoryTabState> = {}) {

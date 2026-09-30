@@ -324,6 +324,7 @@ pub struct BranchRef {
     pub name: String,
     pub full_name: String,
     pub kind: RefKind,
+    pub remote_name: Option<String>,
     pub target_sha: String,
     pub is_head: bool,
     pub upstream: Option<String>,

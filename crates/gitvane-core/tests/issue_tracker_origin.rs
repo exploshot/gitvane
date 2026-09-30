@@ -8,14 +8,16 @@ use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    connect_impl, detected_prefixes, get_bindings_impl, limit_verified_bindings, matched_projects,
-    resolve_bindings, ProjectListCache, TrackerService,
+    branch_issue_short_name, connect_impl, detected_prefixes, get_bindings_impl,
+    limit_verified_bindings, matched_projects, resolve_bindings, ProjectListCache, TrackerService,
 };
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
 use providers::issue_tracker::{TrackerClient, ValidatedTrackerConnection};
 use shared_errors::Error;
-use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure};
+use shared_types::{
+    BranchRef, RefKind, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
+};
 
 static TRACKER_CREDENTIALS: Once = Once::new();
 const LOCKED_CONNECTION_ID: &str = "locked-tracker";
@@ -203,6 +205,21 @@ fn manual_old_binding_keeps_new_detected_project_on_the_same_connection() {
     assert_eq!(detected, vec!["NGG".to_owned()]);
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].prefixes, vec!["OLD".to_owned(), "NGG".to_owned()]);
+    let branch = BranchRef {
+        name: "team/fork/issue/NGG-978-fix".to_owned(),
+        full_name: "refs/remotes/team/fork/issue/NGG-978-fix".to_owned(),
+        kind: RefKind::RemoteBranch,
+        remote_name: Some("team/fork".to_owned()),
+        target_sha: "sha".to_owned(),
+        is_head: false,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+    };
+    assert_eq!(branch_issue_short_name(&branch), Some("issue/NGG-978-fix"));
+    assert_eq!(detected_prefixes(branch_issue_short_name(&branch)), vec!["NGG".to_owned()]);
+    let mismatched = BranchRef { remote_name: Some("other".to_owned()), ..branch };
+    assert_eq!(branch_issue_short_name(&mismatched), None);
 }
 
 #[test]

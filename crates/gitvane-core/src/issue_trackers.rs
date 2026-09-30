@@ -12,9 +12,9 @@ use providers::issue_tracker::{
 };
 use shared_errors::Error;
 use shared_types::{
-    RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
-    TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview,
-    TrackerProjectLookupFailure, MAX_REPOSITORY_ISSUE_PREFIXES,
+    BranchRef, RefKind, RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome,
+    TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
+    TrackerIssuePreview, TrackerProjectLookupFailure, MAX_REPOSITORY_ISSUE_PREFIXES,
 };
 use tokio::sync::Mutex;
 
@@ -436,19 +436,27 @@ pub fn get_bindings_impl(
     let commits = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
     let texts = branches
         .iter()
-        .filter(|branch| {
-            matches!(
-                branch.kind,
-                shared_types::RefKind::LocalBranch | shared_types::RefKind::RemoteBranch
-            )
-        })
-        .map(|branch| branch.name.as_str())
+        .filter_map(branch_issue_short_name)
         .chain(commits.nodes.iter().map(|commit| commit.summary.as_str()));
     if commits.nodes.len() > ISSUE_PREFIX_COMMIT_WINDOW {
         return Err(invalid("issue prefix history window exceeded"));
     }
     let prefixes = detected_prefixes(texts);
     Ok(resolve_bindings(repo_path, configured, &connections, &prefixes))
+}
+
+pub fn branch_issue_short_name(branch: &BranchRef) -> Option<&str> {
+    match branch.kind {
+        RefKind::LocalBranch => Some(branch.name.as_str()),
+        RefKind::RemoteBranch => branch
+            .remote_name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .and_then(|name| branch.name.strip_prefix(name))
+            .and_then(|name| name.strip_prefix('/'))
+            .filter(|name| !name.is_empty()),
+        RefKind::Tag => None,
+    }
 }
 
 pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {

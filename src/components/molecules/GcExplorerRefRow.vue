@@ -7,7 +7,7 @@ import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
-import { issueReferences } from '@/composables/issueReferences'
+import { branchIssueReferences } from '@/composables/issueReferences'
 import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
@@ -41,7 +41,7 @@ const props = withDefaults(defineProps<{ branch: BranchRef; label?: string | nul
 const repository = useRepositoryStore()
 const hover = inject(ISSUE_HOVER_CONTEXT, null)
 const linkedIssues = computed(() => hover !== null && (props.branch.kind === 'localBranch' || props.branch.kind === 'remoteBranch')
-  ? issueReferences(props.branch.name, hover.bindings.value, hover.provider.value)
+  ? branchIssueReferences(props.branch, hover.bindings.value, hover.provider.value)
   : [])
 const integration = useBranchIntegrationStore()
 const trackingDescription = computed(() => props.branch.kind !== 'localBranch'

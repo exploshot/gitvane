@@ -23,7 +23,7 @@ enableAutoUnmount(afterEach)
 
 const base = 'a'.repeat(40)
 const feature = 'b'.repeat(40)
-const main: BranchRef = { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: base, isHead: true, upstream: null, ahead: 0, behind: 0 }
+const main: BranchRef = { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: base, isHead: true, upstream: null, ahead: 0, behind: 0 }
 const source: BranchRef = { ...main, name: 'feature', fullName: 'refs/heads/feature', targetSha: feature, isHead: false }
 let pinia: ReturnType<typeof createPinia>
 

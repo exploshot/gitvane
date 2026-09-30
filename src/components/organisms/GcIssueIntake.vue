@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
-import { issueWorkBranchName, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
+import { issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
 import { trackerFailureDetail } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
@@ -238,7 +238,7 @@ async function loadMentions(path: string, owner: number): Promise<void> {
     const references = new Set<string>()
     for (const branch of branches.data) {
       if (branch.kind !== 'localBranch' && branch.kind !== 'remoteBranch') continue
-      for (const reference of parseIssueReferences(branch.name)) {
+      for (const reference of parseBranchIssueReferences(branch)) {
         if (reference.kind === 'mergeRequest') continue
         references.add(reference.repository === null ? reference.issueId : `${reference.repository.toLowerCase()}${reference.issueId}`)
       }

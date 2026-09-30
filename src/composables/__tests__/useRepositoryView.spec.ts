@@ -88,9 +88,10 @@ describe('useRefTone', () => {
     expect(refLabel(tracked)).toBe(tracked.name)
   })
 
-  it('reads the remote from a remote ref name and reports none when there is no prefix', () => {
+  it('reads the typed remote name including a slash', () => {
     expect(remoteNameOf(makeBranch(`${REMOTE}/main`, SHA, 'remoteBranch'))).toBe(REMOTE)
     expect(remoteNameOf(makeBranch('/main', SHA, 'remoteBranch'))).toBeNull()
+    expect(remoteNameOf({ ...makeBranch('team/fork/main', SHA, 'remoteBranch'), remoteName: 'team/fork' })).toBe('team/fork')
   })
 })
 

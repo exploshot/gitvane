@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { issueReferences, issueWorkBranchName, parseIssueReferences } from '@/composables/issueReferences'
+import { branchIssueReferences, issueReferences, issueWorkBranchName, parseBranchIssueReferences, parseIssueReferences } from '@/composables/issueReferences'
+import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 
 describe('configured issue references', () => {
   const bindings = [{ connectionId: 'tracker', prefixes: ['NGG', 'MY_PROJECT'] }]
@@ -26,6 +27,25 @@ it('resolves numeric references only against the repository provider and recogni
   expect(issueReferences('issue-973-fix', [], provider)).toEqual([])
   expect(parseIssueReferences('Fix !123').map(reference => reference.kind)).toEqual(['mergeRequest'])
   expect(issueReferences('Fix !123', [], provider)).toEqual([])
+})
+
+it.each(['origin', 'team/fork'])('parses a Start work branch after the exact %s remote name', remoteName => {
+  const name = `${remoteName}/issue/973-fix`
+  const branch = { ...makeBranch(name, 'sha', 'remoteBranch'), remoteName }
+  const references = parseBranchIssueReferences(branch)
+  expect(references.map(reference => reference.issueId)).toEqual(['#973'])
+  expect(name.slice(references[0]!.start, references[0]!.end)).toBe('973')
+  expect(branchIssueReferences(branch, [], { connectionId: 'github', fullPath: 'owner/repo' }).map(reference => reference.issueId)).toEqual(['#973'])
+})
+
+it('does not guess a remote prefix when the typed remote name disagrees', () => {
+  const branch = { ...makeBranch('origin/issue/973-fix', 'sha', 'remoteBranch'), remoteName: 'team/fork' }
+  expect(parseBranchIssueReferences(branch)).toEqual([])
+})
+
+it('detects a tracker key in the short name of a remote Start work branch', () => {
+  const branch = { ...makeBranch('team/fork/issue/NGG-978-fix', 'sha', 'remoteBranch'), remoteName: 'team/fork' }
+  expect(branchIssueReferences(branch, [{ connectionId: 'tracker', prefixes: ['NGG'] }]).map(reference => reference.issueId)).toEqual(['NGG-978'])
 })
 
 it('matches qualified references against the complete repository path', () => {

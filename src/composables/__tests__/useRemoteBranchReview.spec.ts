@@ -25,7 +25,7 @@ const UNAVAILABLE_OUTCOMES = Object.entries(REMOTE_BRANCH_REVIEW_UNAVAILABLE_COP
 
 function branch(oid = 'a'.repeat(40), remote = 'origin/topic'): BranchRef {
   return {
-    name: remote, fullName: `refs/remotes/${remote}`, kind: 'remoteBranch', targetSha: oid,
+    name: remote, fullName: `refs/remotes/${remote}`, kind: 'remoteBranch', remoteName: remote.slice(0, remote.indexOf('/')), targetSha: oid,
     isHead: false, upstream: null, ahead: 0, behind: 0,
   }
 }

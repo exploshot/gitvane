@@ -378,6 +378,7 @@ fn branch() -> BranchRef {
         name: BRANCH.to_owned(),
         full_name: BRANCH_REF.to_owned(),
         kind: RefKind::LocalBranch,
+        remote_name: None,
         target_sha: COMMIT_SHA.to_owned(),
         is_head: true,
         upstream: None,

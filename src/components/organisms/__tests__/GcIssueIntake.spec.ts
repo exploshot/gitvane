@@ -348,9 +348,20 @@ it('keeps a newly started issue visible under Mentioned in branches', async () =
   expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/973-script-alert-1-script', startPoint: 'HEAD' })
 })
 
+it.each(['origin', 'team/fork'])('keeps a remote-only Start work issue from %s under Mentioned in branches', async remoteName => {
+  const name = `${remoteName}/issue/973-fix`
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name, kind: 'remoteBranch', remoteName }] })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
+  expect(wrapper.text()).toContain(issue.title)
+})
+
 it('looks up a closed GitHub issue mentioned by multiple branches without fetching it twice', async () => {
   const closed = { ...issue, number: 978, id: '978', title: 'Closed GitHub issue', state: 'closed' }
-  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#978', kind: 'localBranch' }, { name: 'review/#978', kind: 'remoteBranch' }] })
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'fix/#978', kind: 'localBranch' }, { name: 'review/#978', kind: 'remoteBranch', remoteName: 'review' }] })
   ipc.getProviderIssue.mockResolvedValue({ status: 'ok', data: closed })
   const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
   await flushPromises()

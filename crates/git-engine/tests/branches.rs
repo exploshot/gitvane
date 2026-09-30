@@ -63,6 +63,8 @@ fn non_commit_tag_is_skipped_while_commit_refs_remain_available(
         TestDirectory::new("non-commit-tag-is-skipped-while-commit-refs-remain-available")?;
     let repo = Repository::init(directory.path())?;
     let expected = create_commit(&repo)?.id().to_string();
+    repo.remote("team/fork", directory.path().to_str().ok_or("test path is not UTF-8")?)?;
+    repo.reference("refs/remotes/team/fork/issue/973-fix", expected.parse()?, true, "test")?;
     let blob_id = repo.blob(b"not a commit")?;
     let blob = repo.find_blob(blob_id)?;
     let signature = Signature::now("Test Author", "test@example.com")?;
@@ -73,8 +75,18 @@ fn non_commit_tag_is_skipped_while_commit_refs_remain_available(
 
     let repository_path = directory.path().to_str().expect("test path is UTF-8");
     let references = list_branches(repository_path)?;
-    assert_eq!(references.len(), 1);
-    assert_eq!(references[0].target_sha, expected);
-    assert!(matches!(references[0].kind, shared_types::RefKind::LocalBranch));
+    assert_eq!(references.len(), 2);
+    let local = references
+        .iter()
+        .find(|branch| matches!(branch.kind, shared_types::RefKind::LocalBranch))
+        .ok_or("local branch is missing")?;
+    assert_eq!(local.target_sha, expected);
+    assert_eq!(local.remote_name, None);
+    let remote = references
+        .iter()
+        .find(|branch| matches!(branch.kind, shared_types::RefKind::RemoteBranch))
+        .ok_or("remote branch is missing")?;
+    assert_eq!(remote.name, "team/fork/issue/973-fix");
+    assert_eq!(remote.remote_name.as_deref(), Some("team/fork"));
     Ok(())
 }

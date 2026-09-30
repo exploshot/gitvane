@@ -629,8 +629,8 @@ it('ends a pending stack page task on PR switch and drops its late progress', as
 
 it('abandons a pending page task after its provider account is removed', async () => {
   const plan = analysis()
-  plan.stacks = [reviewStack({ id: 'test-stack', title: 'Test stack', explanation: '', fileIds: [] })]
-  plan.fileTree = [{ stackId: 'test-stack', tree: { branches: [] } }]
+  plan.stacks = [0, 1].map(index => reviewStack({ id: `test-stack-${index}`, title: `Test stack ${index}`, explanation: '', fileIds: [] }))
+  plan.fileTree = plan.stacks.map(stack => ({ stackId: stack.id, tree: { branches: [] } }))
   mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
   const providers = useProvidersStore()
   const account: ProviderAccountView = { connectionId: review.connectionId, kind: 'gitHub', deployment: 'cloud', accountId: 'account-1', login: 'reviewer',
@@ -641,16 +641,19 @@ it('abandons a pending page task after its provider account is removed', async (
   await store.load(review, headOid)
   store.active.pages = {}
   store.active.analysis = null
-  mockCommands.getReviewAnalysisPage.mockImplementationOnce(() => new Promise(() => {}))
+  mockCommands.getReviewAnalysisPage.mockImplementation(() => new Promise(() => {}))
   void store.requestPage(0, true)
-  const task = tasks.tasks.find(candidate => candidate.kind === 'review-analysis-page')
-  expect(task?.identityKey).not.toBeNull()
+  const firstTask = tasks.tasks.find(candidate => candidate.kind === 'review-analysis-page')
+  expect(firstTask?.identityKey).not.toBeNull()
   providers.accounts = []
+  void store.requestPage(1, true)
+  const pageTasks = tasks.tasks.filter(candidate => candidate.kind === 'review-analysis-page')
+  expect(pageTasks).toHaveLength(2)
+  expect(pageTasks.map(candidate => candidate.identityKey)).toContain(firstTask?.identityKey)
   mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(() => {}))
   void store.load({ ...review, number: review.number + 1 }, headOid)
 
-  expect(task).toBeDefined()
-  expect(tasks.tasks.some(candidate => candidate.id === task?.id)).toBe(false)
+  expect(tasks.tasks.filter(candidate => candidate.kind === 'review-analysis-page')).toHaveLength(0)
 })
 
 it('evicts pages with drafts while retaining draft anchors for a revisited stack', async () => {

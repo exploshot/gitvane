@@ -86,7 +86,7 @@ export interface ReviewAnalysisRecord {
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
   pageTaskIds: Record<number, BackgroundTaskId>
-  pageTaskOwnerKey: string | null
+  pageTaskOwnerKeys: Set<string>
   pageGeneration: number
   activeOrdinal: number
   pinnedOrdinals: number[]
@@ -212,7 +212,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageRecoveries: {},
     pageLoading: {},
     pageTaskIds: {},
-    pageTaskOwnerKey: null,
+    pageTaskOwnerKeys: new Set(),
     pageGeneration: 0,
     activeOrdinal: 0,
     pinnedOrdinals: [],
@@ -350,8 +350,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
   actions: {
     invalidatePageRequests(record: ReviewAnalysisRecord): void {
       const tasks = useBackgroundTasksStore()
-      if (record.pageTaskOwnerKey !== null) tasks.abandonOwner(record.pageTaskOwnerKey, ['review-analysis-page'])
-      record.pageTaskOwnerKey = null
+      for (const ownerKey of record.pageTaskOwnerKeys) tasks.abandonOwner(ownerKey, ['review-analysis-page'])
+      record.pageTaskOwnerKeys.clear()
       record.pageTaskIds = {}
       record.pageLoading = {}
       record.pageGeneration += 1
@@ -539,7 +539,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const tasks = useBackgroundTasksStore()
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
       const ownerKey = providerReviewTaskKey(review, account)
-      record.pageTaskOwnerKey = ownerKey
+      record.pageTaskOwnerKeys.add(ownerKey)
       const taskId = tasks.begin({ kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
         identityKey: ownerKey,
         detail: REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY.resolving) })
@@ -589,6 +589,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.pageLoading[ordinal] = false
         }
         if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
+        const ownerHasPendingPage = Object.values(record.pageTaskIds).some(id =>
+          tasks.tasks.some(task => task.id === id && task.identityKey === ownerKey))
+        if (!ownerHasPendingPage) record.pageTaskOwnerKeys.delete(ownerKey)
       }
     },
     evictPages(record: ReviewAnalysisRecord): void {

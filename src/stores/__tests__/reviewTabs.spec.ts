@@ -243,6 +243,25 @@ describe('independent provider review tabs', () => {
     wrapper.unmount()
   })
 
+  it('keeps an analysis page task while refreshing the PR header', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    await reviews.load(id)
+    const record = reviews.records[id]
+    if (record === undefined || record.identityKey === null) throw new Error('Review fixture is missing')
+    const tasks = useBackgroundTasksStore()
+    const pageTaskId = tasks.begin({ kind: 'review-analysis-page', subject: `${record.context.fullPath}#${record.context.number}`, identityKey: record.identityKey })
+    const pending = deferred<unknown>()
+    commands.getProviderReview.mockReturnValueOnce(pending.promise)
+
+    const refresh = reviews.load(id)
+    await Promise.resolve()
+
+    expect(tasks.tasks.some(task => task.id === pageTaskId)).toBe(true)
+    pending.resolve({ status: 'ok', data: review() })
+    await refresh
+  })
+
   it('switches back to the retained PR tab without requesting a blocking view state', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
     const first = open(), second = open(8)

@@ -72,6 +72,8 @@ function diagnosticTaskKind(section: string): 'pr-files' | 'pr-comments' | 'pr-c
   return 'pr-load'
 }
 
+const PR_LOAD_TASK_KINDS: readonly BackgroundTaskKind[] = ['pr-load', 'pr-files', 'pr-comments', 'pr-checks', 'pr-approvals']
+
 function reportCachedLoadFailure(record: ReviewTabState, message: string, retry: () => Promise<unknown>): void {
   if (record.detail === null) {
     record.error = message
@@ -111,8 +113,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
         linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null }
     },
-    invalidateTasks(record: ReviewTabState, clearFailures = true): void {
-      if (record.identityKey !== null) useBackgroundTasksStore().abandonOwner(record.identityKey, undefined, clearFailures)
+    invalidateTasks(record: ReviewTabState, clearFailures = true, kinds?: readonly BackgroundTaskKind[]): void {
+      if (record.identityKey !== null) useBackgroundTasksStore().abandonOwner(record.identityKey, kinds, clearFailures)
       record.filesTaskId = null
       record.loadTaskId = null
       record.filesAutoPaging = false
@@ -122,7 +124,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     close(id: string): void {
       const record = this.records[id]
       if (record === undefined) return
-      this.invalidateTasks(record)
+      this.invalidateTasks(record, true, PR_LOAD_TASK_KINDS)
       useReviewAnalysisStore().closeReview(record.context)
       delete this.records[id]
     },
@@ -133,7 +135,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       record.identityKey ??= taskIdentity(record.context)
       const generation = ++this.sequence
       record.generation = generation
-      this.invalidateTasks(record)
+      this.invalidateTasks(record, true, PR_LOAD_TASK_KINDS)
       record.busy = true
       record.error = null
       try {
@@ -169,7 +171,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!record || record.submitting) return
       const generation = ++this.sequence
       record.generation = generation
-      this.invalidateTasks(record, false)
+      this.invalidateTasks(record, false, PR_LOAD_TASK_KINDS)
       if (!this.available(record)) {
         const providers = useProvidersStore()
         if (!providers.accountsLoading) { providers.error = null; await providers.loadAccounts() }

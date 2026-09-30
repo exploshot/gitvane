@@ -736,8 +736,8 @@ fn recover_oversized_view_state(
         }
     }
     let mut shed = Vec::new();
-    regular.sort_unstable_by(|left, right| right.savings.cmp(&left.savings));
-    selection.sort_unstable_by(|left, right| right.savings.cmp(&left.savings));
+    regular.sort_unstable_by_key(|candidate| std::cmp::Reverse(candidate.savings));
+    selection.sort_unstable_by_key(|candidate| std::cmp::Reverse(candidate.savings));
     let mut floor = state.clone();
     floor.search.clear();
     floor.explorer_query.clear();

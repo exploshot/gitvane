@@ -14,7 +14,7 @@ use providers::contract::{
     time::Clock,
 };
 use providers::github::GithubAdapter;
-use providers::gitlab::{GitlabAdapter, GitlabChangeSize};
+use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{OAuthMetadataSink, OAuthSession, OAuthSessionParts};
@@ -983,9 +983,13 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             item.number,
                             &item.head_oid,
                             item.base_oid.as_deref(),
-                            cached_head,
-                            cached_base,
-                            cached.as_ref().and_then(|record| record.facts.change_size_status),
+                            GitlabCachedChangeSize {
+                                head_oid: cached_head,
+                                base_oid: cached_base,
+                                status: cached
+                                    .as_ref()
+                                    .and_then(|record| record.facts.change_size_status),
+                            },
                             item.facts.changes_count_capped,
                         )
                         .await?

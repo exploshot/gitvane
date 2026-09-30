@@ -21,8 +21,8 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::{
-    GitlabAdapter, GitlabChangeSize, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES,
-    MAX_GITLAB_DIFF_READINESS_RETRIES,
+    GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, MAX_GITLAB_DIFF_BYTES,
+    MAX_GITLAB_DIFF_PAGES, MAX_GITLAB_DIFF_READINESS_RETRIES,
 };
 use providers::transport::{
     jitter::Jitter, origin::InstanceOrigin, pagination::DEFAULT_PAGE_SIZE,
@@ -1694,7 +1694,14 @@ async fn gitlab_change_size_counts_unified_diff_lines() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::Counted { additions: 2, deletions: 1 });
@@ -1720,7 +1727,14 @@ async fn gitlab_change_size_counts_all_pages_with_explicit_page_size() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -1753,7 +1767,14 @@ async fn gitlab_change_size_cap_discards_the_whole_count() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::TooLarge);
@@ -1769,7 +1790,14 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
     let adapter =
         test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::TooLarge);
@@ -1793,7 +1821,14 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
     let adapter =
         test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), sleeper.clone());
     let pending = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(pending, GitlabChangeSize::Pending);
@@ -1804,7 +1839,14 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
     let adapter =
         test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), TestSleeper::new());
     let too_large = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, true)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            true,
+        )
         .await
         .unwrap();
     assert_eq!(too_large, GitlabChangeSize::TooLarge);
@@ -1823,7 +1865,14 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
     let sleeper = TestSleeper::new();
     let adapter = test_gitlab_adapter(scope, transport.clone(), TestClock::new(), sleeper.clone());
     let retried = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(retried, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
@@ -1846,7 +1895,14 @@ async fn gitlab_empty_diffs_with_changes_overflow_settle_as_too_large() {
     let sleeper = TestSleeper::new();
     let adapter = test_gitlab_adapter(scope, transport.clone(), TestClock::new(), sleeper.clone());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::TooLarge);
@@ -1867,7 +1923,14 @@ async fn gitlab_partial_final_diffs_page_with_changes_overflow_is_too_large() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::TooLarge);
@@ -1892,9 +1955,7 @@ async fn gitlab_legacy_absent_change_size_is_refetched_for_matching_oids() {
             7,
             OID_A,
             Some(OID_B),
-            Some(OID_A),
-            Some(OID_B),
-            None,
+            GitlabCachedChangeSize { head_oid: Some(OID_A), base_oid: Some(OID_B), status: None },
             false,
         )
         .await
@@ -1919,7 +1980,14 @@ async fn gitlab_collapsed_diff_with_patch_counts_normally() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
@@ -1952,7 +2020,14 @@ async fn gitlab_collapsed_diff_without_patch_fetches_raw_changes() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
@@ -1982,7 +2057,14 @@ async fn gitlab_empty_file_patch_with_complete_coverage_counts_zero_lines() {
     let sleeper = TestSleeper::new();
     let adapter = test_gitlab_adapter(scope, transport.clone(), TestClock::new(), sleeper.clone());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::Counted { additions: 0, deletions: 0 });
@@ -2003,9 +2085,11 @@ async fn gitlab_change_size_uses_the_cached_head_without_refetching() {
             7,
             OID_A,
             Some(OID_B),
-            Some(OID_A),
-            Some(OID_B),
-            Some(ChangeSizeStatus::Counted),
+            GitlabCachedChangeSize {
+                head_oid: Some(OID_A),
+                base_oid: Some(OID_B),
+                status: Some(ChangeSizeStatus::Counted),
+            },
             false,
         )
         .await
@@ -2033,9 +2117,11 @@ async fn gitlab_change_size_refetches_when_the_base_changes_or_diff_refs_are_abs
             7,
             OID_A,
             Some(OID_C),
-            Some(OID_A),
-            Some(OID_B),
-            Some(ChangeSizeStatus::Counted),
+            GitlabCachedChangeSize {
+                head_oid: Some(OID_A),
+                base_oid: Some(OID_B),
+                status: Some(ChangeSizeStatus::Counted),
+            },
             false,
         )
         .await
@@ -2047,9 +2133,11 @@ async fn gitlab_change_size_refetches_when_the_base_changes_or_diff_refs_are_abs
             7,
             OID_A,
             None,
-            Some(OID_A),
-            Some(OID_C),
-            Some(ChangeSizeStatus::Counted),
+            GitlabCachedChangeSize {
+                head_oid: Some(OID_A),
+                base_oid: Some(OID_C),
+                status: Some(ChangeSizeStatus::Counted),
+            },
             false,
         )
         .await
@@ -2079,7 +2167,14 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let capped = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, false)
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(capped, GitlabChangeSize::TooLarge);
@@ -2089,9 +2184,11 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             7,
             OID_A,
             Some(OID_B),
-            Some(OID_A),
-            Some(OID_B),
-            Some(ChangeSizeStatus::TooLarge),
+            GitlabCachedChangeSize {
+                head_oid: Some(OID_A),
+                base_oid: Some(OID_B),
+                status: Some(ChangeSizeStatus::TooLarge),
+            },
             false,
         )
         .await
@@ -2103,9 +2200,11 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             7,
             OID_A,
             None,
-            Some(OID_A),
-            None,
-            Some(ChangeSizeStatus::TooLarge),
+            GitlabCachedChangeSize {
+                head_oid: Some(OID_A),
+                base_oid: None,
+                status: Some(ChangeSizeStatus::TooLarge),
+            },
             false,
         )
         .await
@@ -2117,9 +2216,11 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             7,
             OID_A,
             Some(OID_B),
-            Some(OID_A),
-            Some(OID_B),
-            Some(ChangeSizeStatus::Counted),
+            GitlabCachedChangeSize {
+                head_oid: Some(OID_A),
+                base_oid: Some(OID_B),
+                status: Some(ChangeSizeStatus::Counted),
+            },
             false,
         )
         .await
@@ -2131,9 +2232,11 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             7,
             OID_A,
             Some(OID_B),
-            Some(OID_A),
-            Some(OID_B),
-            Some(ChangeSizeStatus::Counted),
+            GitlabCachedChangeSize {
+                head_oid: Some(OID_A),
+                base_oid: Some(OID_B),
+                status: Some(ChangeSizeStatus::Counted),
+            },
             true,
         )
         .await
@@ -2145,9 +2248,11 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             7,
             OID_A,
             Some(OID_C),
-            Some(OID_A),
-            Some(OID_B),
-            Some(ChangeSizeStatus::Counted),
+            GitlabCachedChangeSize {
+                head_oid: Some(OID_A),
+                base_oid: Some(OID_B),
+                status: Some(ChangeSizeStatus::Counted),
+            },
             false,
         )
         .await
@@ -2159,9 +2264,11 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             7,
             OID_C,
             Some(OID_B),
-            Some(OID_A),
-            Some(OID_B),
-            Some(ChangeSizeStatus::Counted),
+            GitlabCachedChangeSize {
+                head_oid: Some(OID_A),
+                base_oid: Some(OID_B),
+                status: Some(ChangeSizeStatus::Counted),
+            },
             false,
         )
         .await
@@ -2187,9 +2294,7 @@ async fn gitlab_change_size_refetches_when_a_cached_count_is_missing() {
             7,
             OID_A,
             Some(OID_B),
-            Some(OID_A),
-            Some(OID_B),
-            None,
+            GitlabCachedChangeSize { head_oid: Some(OID_A), base_oid: Some(OID_B), status: None },
             false,
         )
         .await

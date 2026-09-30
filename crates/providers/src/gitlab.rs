@@ -19,7 +19,7 @@ use crate::transport::{
 use crate::wire;
 
 pub use crate::gitlab_sync::{
-    GitlabChangeSize, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES,
+    GitlabCachedChangeSize, GitlabChangeSize, MAX_GITLAB_DIFF_BYTES, MAX_GITLAB_DIFF_PAGES,
     MAX_GITLAB_DIFF_READINESS_RETRIES,
 };
 

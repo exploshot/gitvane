@@ -45,6 +45,13 @@ pub enum GitlabChangeSize {
     Counted { additions: i64, deletions: i64 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GitlabCachedChangeSize<'a> {
+    pub head_oid: Option<&'a str>,
+    pub base_oid: Option<&'a str>,
+    pub status: Option<ChangeSizeStatus>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GitlabDiffCoverage {
     Complete,
@@ -198,17 +205,15 @@ impl GitlabAdapter {
         number: u32,
         head_oid: &str,
         base_oid: Option<&str>,
-        cached_head_oid: Option<&str>,
-        cached_base_oid: Option<&str>,
-        cached_status: Option<ChangeSizeStatus>,
+        cached: GitlabCachedChangeSize<'_>,
         changes_count_capped: bool,
     ) -> Result<GitlabChangeSize> {
         if changes_count_capped {
             return Ok(GitlabChangeSize::TooLarge);
         }
-        if cached_head_oid == Some(head_oid)
-            && cached_base_oid == base_oid
-            && cached_status.is_some()
+        if cached.head_oid == Some(head_oid)
+            && cached.base_oid == base_oid
+            && cached.status.is_some()
         {
             return Ok(GitlabChangeSize::Unchanged);
         }

@@ -425,6 +425,7 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
     let filter_fields: BTreeSet<_> =
         filter.as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(filter_fields, BTreeSet::from(["hiddenRefs", "soloRef"]));
+    let mut exercised_sheddable_cases = 0;
     for field in SHEDDABLE_STRING_FIELDS {
         let case_root = tempfile::tempdir().unwrap();
         let case_worktree = case_root.path().join("checkout");
@@ -471,7 +472,9 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
         let reopened = sql_store(case_root.path());
         let read = store::get_worktree_view_state(&reopened, &case_worktree).unwrap();
         assert_eq!(read.state.unwrap().search, saved.search, "{field}");
+        exercised_sheddable_cases += 1;
     }
+    assert_eq!(exercised_sheddable_cases, 8);
 }
 
 #[test]
@@ -557,6 +560,7 @@ fn oversized_graph_filter_sheds_only_the_ref_that_does_not_fit() {
 
 #[test]
 fn oversized_selection_fields_recover_without_losing_layout_or_scroll() {
+    let mut exercised_selection_cases = 0;
     for field in SELECTION_FIELDS {
         let root = tempfile::tempdir().unwrap();
         let worktree = root.path().join("checkout");
@@ -611,7 +615,9 @@ fn oversized_selection_fields_recover_without_losing_layout_or_scroll() {
         drop(reopened);
         let saved = store::get_worktree_view_state(&sql_store(root.path()), &worktree).unwrap();
         assert_eq!(saved.state.unwrap().search, later.search);
+        exercised_selection_cases += 1;
     }
+    assert_eq!(exercised_selection_cases, 4);
 }
 
 #[test]

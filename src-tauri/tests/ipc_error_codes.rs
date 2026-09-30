@@ -40,6 +40,10 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
             IpcErrorCode::BranchRemoval,
         ),
         (
+            Error::WorktreeRemoveIgnored { worktree_path: "private/path".into(), count: 2 },
+            IpcErrorCode::WorktreeRemoveIgnored,
+        ),
+        (
             Error::SubmoduleUrlUnusable {
                 operation: "init_submodule",
                 path: "submodule".into(),

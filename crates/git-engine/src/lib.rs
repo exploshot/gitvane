@@ -152,9 +152,9 @@ pub use merge::{
     MergeStatus,
 };
 pub use merge_cleanup::{
-    cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
+    cleanup_branch, cleanup_merged_branch, clear_merge_cleanup_record, merge_cleanup_candidate,
     read_merge_cleanup_record, record_merge_cleanup, validate_merge_cleanup_branch,
-    MergeCleanupCandidate,
+    BranchCleanupCondition, MergeCleanupCandidate,
 };
 pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,

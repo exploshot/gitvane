@@ -114,6 +114,7 @@ pub enum BranchHygieneVerdict {
 pub enum BranchWorktreeCleanliness {
     Clean,
     Dirty,
+    Ignored,
     Unavailable,
 }
 
@@ -126,6 +127,7 @@ pub struct BranchWorktreeBinding {
     pub locked: bool,
     pub prunable: bool,
     pub is_current: bool,
+    pub is_main: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -138,6 +140,11 @@ pub struct BranchHygieneEntry {
     pub last_activity_unix_seconds: Option<i64>,
     pub verdict: BranchHygieneVerdict,
     pub worktree: Option<BranchWorktreeBinding>,
+    pub worktrees: Vec<BranchWorktreeBinding>,
+    pub worktree_path: Option<String>,
+    pub worktree_paths: Vec<String>,
+    pub worktree_dirty: Option<bool>,
+    pub commits_since_fork: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

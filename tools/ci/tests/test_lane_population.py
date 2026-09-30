@@ -1,6 +1,8 @@
 import importlib.util
+import hashlib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'lane_population.py'
@@ -22,3 +24,14 @@ class LanePopulationTests(unittest.TestCase):
         module.assert_restored_commit_row_tests(names)
         with self.assertRaisesRegex(ValueError, 'commit row tests differ'):
             module.assert_restored_commit_row_tests(names[1:])
+
+    def test_new_workspace_runtime_test_name_changes_the_inventory_digest(self):
+        name = 'branch_hygiene::cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches'
+        listing = f'{name}: test\n\n1 test, 0 benchmarks\n'
+        empty_digest = hashlib.sha256(b'').hexdigest()
+        with mock.patch.object(module, 'cargo', return_value=listing):
+            with mock.patch.dict(module.EXPECTED_NAME_DIGESTS, {'workspace-runtime': empty_digest}):
+                with self.assertRaisesRegex(ValueError, 'discovered test names differ'):
+                    module.assert_discovered(
+                        'workspace-runtime', 'workspace_runtime_integration', 1,
+                    )

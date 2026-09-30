@@ -75,6 +75,11 @@ describe('repository worktree slice', () => {
     expect(worktreeError(reason)).toEqual(reason)
   })
 
+  it('keeps ignored worktree removal refusals distinct', () => {
+    const reason = { code: 'worktree_remove_ignored', message: "'/repo/linked' contains 2 ignored paths" }
+    expect(worktreeError(reason)).toEqual(reason)
+  })
+
   it('lists worktrees on open without scanning their status and reuses the active status', async () => {
     const store = useRepositoryStore()
     store.$patch({ repoPath: current.path, loadState: 'ready', status })

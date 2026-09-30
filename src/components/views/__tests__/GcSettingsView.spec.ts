@@ -5,7 +5,7 @@ import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { KEYBOARD_SHORTCUTS, keyboardShortcutChord } from '@/constants/keyboardShortcuts'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
-import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
+import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -188,6 +188,14 @@ describe('GcSettingsView', () => {
     expect(wrapper.findAll('button').some(button => /^save$/i.test(button.text()))).toBe(false)
   })
 
+  it('maps settings load failures to a toast without showing store diagnostics inline', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'SQLite file is locked' } })
+    const { wrapper } = await panel()
+    expect(useToastStore().items.map(toast => toast.message)).toContain(SETTINGS_COPY.loadFailed)
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('SQLite file is locked')
+  })
+
   it('applies density globally and restores both controls and live effect when persistence fails', async () => {
     const { wrapper } = await panel()
     await wrapper.get('[data-settings-section="appearance"]').trigger('click')
@@ -200,7 +208,9 @@ describe('GcSettingsView', () => {
     expect(document.documentElement.dataset.gcDensity).toBe('comfortable')
     expect(options[0].attributes('aria-pressed')).toBe('true')
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain('Comfortable')
-    expect(wrapper.get('[role="alert"]').text()).toContain('Disk is full')
+    expect(useToastStore().items.map(toast => toast.message)).toContain(SETTINGS_COPY.saveFailed)
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Disk is full')
   })
 
   it('keeps every blocked section inspectable without exposing tracker IDs or implementation copy', async () => {
@@ -314,9 +324,13 @@ describe('GcSettingsView', () => {
 
   it('preserves session recovery retry and closes to the previous shell view', async () => {
     const { wrapper, settings, shell } = await panel()
-    settings.reportSessionError('Session store is unavailable')
+    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
     await flushPromises()
-    await wrapper.get('.gc-settings-session-error button').trigger('click')
+    const sessionToast = useToastStore().items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
+    expect(sessionToast?.message).toBe(SETTINGS_COPY.sessionSaveFailed)
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
+    if (sessionToast === undefined) throw new Error('Missing session recovery toast')
+    await useToastStore().act(sessionToast.id)
     await flushPromises()
     expect(retrySessionPersistence).toHaveBeenCalledTimes(1)
     await wrapper.get(`[aria-label="${SETTINGS_COPY.back}"]`).trigger('click')

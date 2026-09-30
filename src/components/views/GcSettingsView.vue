@@ -19,9 +19,23 @@ const settings = useSettingsStore()
 const shell = useShellStore()
 const toasts = useToastStore()
 const { error, identityError, sessionReadError, sessionError, busy, loading } = storeToRefs(settings)
-const retryingSession = ref(false)
 const section = ref<SettingsSectionId>(DEFAULT_SETTINGS_SECTION)
 const current = computed<SettingsSection>(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value) ?? SETTINGS_SECTIONS[0])
+
+watch(error, value => {
+  if (value !== null) toasts.show({ key: SETTINGS_TOAST_KEYS.operation, kind: 'error', message: value })
+  else toasts.remove(SETTINGS_TOAST_KEYS.operation)
+}, { immediate: true })
+
+watch(sessionError, value => {
+  if (value !== null) toasts.show({
+    key: SETTINGS_TOAST_KEYS.session,
+    kind: 'error',
+    message: value,
+    action: { label: SETTINGS_COPY.retrySession, run: retrySession },
+  })
+  else toasts.remove(SETTINGS_TOAST_KEYS.session)
+}, { immediate: true })
 
 watch(identityError, value => {
   if (value !== null) toasts.show({ key: SETTINGS_TOAST_KEYS.identityRead, kind: 'error', message: value })
@@ -32,8 +46,7 @@ watch(sessionReadError, value => {
 })
 
 async function retrySession(): Promise<void> {
-  retryingSession.value = true
-  try { await retrySessionPersistence() } finally { retryingSession.value = false }
+  await retrySessionPersistence()
 }
 
 onMounted(() => {
@@ -67,33 +80,6 @@ onMounted(() => {
         />
       </button>
     </header>
-    <div
-      v-if="error !== null || sessionError !== null"
-      class="gc-settings-alerts"
-    >
-      <p
-        v-if="error !== null"
-        role="alert"
-      >
-        {{ error }}
-      </p>
-      <div
-        v-if="sessionError !== null"
-        class="gc-settings-session-error"
-      >
-        <p role="alert">
-          {{ sessionError }}
-        </p>
-        <button
-          type="button"
-          :disabled="retryingSession"
-          class="gc-settings-button"
-          @click="retrySession"
-        >
-          {{ SETTINGS_COPY.retrySession }}
-        </button>
-      </div>
-    </div>
     <div class="gc-settings-body">
       <GcSettingsNavigation
         :selected="section"

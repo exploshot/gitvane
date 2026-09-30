@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia'
 
-import { errorMessage } from '@/utils/ipcError'
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, SETTINGS_COPY } from '@/constants/settings'
@@ -72,7 +71,7 @@ export const useSettingsStore = defineStore('settings', {
       try {
         const result = await commands.getAppSettings()
         if (result.status === 'error') {
-          this.error = `${SETTINGS_COPY.loadFailed} ${result.error.message}`
+          this.error = SETTINGS_COPY.loadFailed
           return false
         }
         this.settings = result.data
@@ -80,8 +79,8 @@ export const useSettingsStore = defineStore('settings', {
         this.error = null
         applyDensity(this.density)
         return true
-      } catch (reason: unknown) {
-        this.error = `${SETTINGS_COPY.loadFailed} ${errorMessage(reason, String(reason))}`
+      } catch {
+        this.error = SETTINGS_COPY.loadFailed
         return false
       } finally {
         this.loading = false
@@ -126,13 +125,13 @@ export const useSettingsStore = defineStore('settings', {
       try {
         const result = await commands.saveAppSettings(next)
         if (result.status === 'error') {
-          this.rollback(generation, previous, `${SETTINGS_COPY.saveFailed} ${result.error.message}`)
+          this.rollback(generation, previous, SETTINGS_COPY.saveFailed)
           return false
         }
         this.error = null
         return true
-      } catch (reason: unknown) {
-        this.rollback(generation, previous, `${SETTINGS_COPY.saveFailed} ${errorMessage(reason, String(reason))}`)
+      } catch {
+        this.rollback(generation, previous, SETTINGS_COPY.saveFailed)
         return false
       } finally {
         this.saving = false

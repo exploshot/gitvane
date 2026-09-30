@@ -1,6 +1,5 @@
 import { watch } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
 import { DEFAULT_REPOSITORY_SURFACE, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import {
@@ -55,11 +54,11 @@ async function writeSession(): Promise<boolean> {
   try {
     const result = await commands.saveWorkspaceSession(sessionSnapshot())
     if (result.status === 'error') {
-      settings.reportSessionError(`${SETTINGS_COPY.sessionSaveFailed} ${result.error.message}`)
+      settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
       return false
     }
-  } catch (reason: unknown) {
-    settings.reportSessionError(`${SETTINGS_COPY.sessionSaveFailed} ${errorMessage(reason, String(reason))}`)
+  } catch {
+    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
     return false
   }
   settings.clearSessionError()
@@ -88,12 +87,12 @@ async function readSession(): Promise<WorkspaceSession | null | undefined> {
   try {
     const result = await commands.getWorkspaceSession()
     if (result.status === 'error') {
-      settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} ${result.error.message}`)
+      settings.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
       return undefined
     }
     return result.data
-  } catch (reason: unknown) {
-    settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} ${errorMessage(reason, String(reason))}`)
+  } catch {
+    settings.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
     return undefined
   }
 }
@@ -118,8 +117,7 @@ async function activateRestoredTab(tabId: TabId, repositoryPath: string): Promis
   workspace.setTabAvailability(tabId, available)
   if (available) return
   const settings = useSettingsStore()
-  const detail = repository.error?.message ?? SETTINGS_COPY.sessionUnavailable
-  settings.reportSessionError(`${SETTINGS_COPY.sessionTabUnavailable} ${repositoryPath}: ${detail}`)
+  settings.reportSessionError(SETTINGS_COPY.sessionTabUnavailable)
 }
 
 export async function restoreSession(): Promise<boolean> {

@@ -75,7 +75,6 @@ export const SETTINGS_COPY = {
   sessionSaveFailed: 'Could not save the workspace session.',
   sessionLoadFailed: 'Could not read the saved workspace session.',
   sessionTabUnavailable: 'Restored tab is unavailable —',
-  sessionUnavailable: 'unavailable',
   unavailableTitle: 'Not available yet',
   comingSoonTitle: 'Coming soon',
   unavailableReason: 'This feature is coming soon.',
@@ -92,8 +91,10 @@ export const SETTINGS_COPY = {
 } as const
 
 export const SETTINGS_TOAST_KEYS = {
+  operation: 'settings-operation',
   identityRead: 'settings-identity-read',
   sessionRead: 'settings-session-read',
+  session: 'settings-session',
 } as const
 
 export const DENSITY_OPTIONS = [

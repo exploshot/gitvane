@@ -40,9 +40,6 @@
 .gc-settings button:hover:not(:disabled) { background-color: var(--gc-elev2); }
 .gc-settings button:disabled, .gc-settings input:disabled { opacity: var(--gc-dimmed); cursor: not-allowed; }
 .gc-settings button:focus-visible, .gc-settings input:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }
-.gc-settings-alerts { padding: var(--gc-size-12) var(--gc-size-16); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
-.gc-settings-alerts [role='alert'] { color: var(--gc-red); font-size: var(--gc-size-12); overflow-wrap: anywhere; }
-.gc-settings-session-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-12); }
 .gc-settings-body { display: grid; grid-template-columns: var(--gc-settings-nav-width) minmax(0, 1fr) var(--gc-settings-effect-width); flex: 1; min-height: 0; }
 .gc-settings-nav { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-topbar); }
 .gc-settings-nav-heading { padding: var(--gc-size-16) var(--gc-size-14) var(--gc-size-12); }

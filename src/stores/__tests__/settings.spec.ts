@@ -44,7 +44,7 @@ describe('settings store', () => {
     commands.saveAppSettings.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'disk full' } })
     expect(await settings.setRestoreSessionOnLaunch(false)).toBe(false)
     expect(settings.restoreSessionOnLaunch).toBe(true)
-    expect(settings.error).toBe(`${SETTINGS_COPY.saveFailed} disk full`)
+    expect(settings.error).toBe(SETTINGS_COPY.saveFailed)
   })
 
   it('reports a load failure instead of silently defaulting', async () => {
@@ -52,7 +52,7 @@ describe('settings store', () => {
     const settings = useSettingsStore()
     expect(await settings.load()).toBe(false)
     expect(settings.loaded).toBe(false)
-    expect(settings.error).toBe(`${SETTINGS_COPY.loadFailed} locked`)
+    expect(settings.error).toBe(SETTINGS_COPY.loadFailed)
   })
 
   it('surfaces a rejected load promise instead of leaving the view loading', async () => {
@@ -60,7 +60,7 @@ describe('settings store', () => {
     const settings = useSettingsStore()
     expect(await settings.load()).toBe(false)
     expect(settings.loading).toBe(false)
-    expect(settings.error).toBe(`${SETTINGS_COPY.loadFailed} bridge closed`)
+    expect(settings.error).toBe(SETTINGS_COPY.loadFailed)
   })
 
   it('surfaces a rejected identity promise instead of throwing out of the view', async () => {
@@ -87,7 +87,7 @@ describe('settings store', () => {
     expect(await settings.setDensity('comfortable')).toBe(false)
     expect(settings.density).toBe('compact')
     expect(settings.saving).toBe(false)
-    expect(settings.error).toBe(`${SETTINGS_COPY.saveFailed} bridge closed`)
+    expect(settings.error).toBe(SETTINGS_COPY.saveFailed)
   })
 
   it('serializes concurrent writes so the later change is not lost to the earlier one', async () => {

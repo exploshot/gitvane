@@ -82,7 +82,7 @@ describe('session restore', () => {
     useWorkspaceStore().openRepositoryTab('/Volumes/repos/new-work')
     await nextTick()
     expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
-    expect(useSettingsStore().sessionError).toContain('corrupt record')
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionLoadFailed)
     commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: session })
     expect(await retrySessionPersistence()).toBe(true)
     const paths = useWorkspaceStore().tabs.map(tab => tab.repoPath)
@@ -122,8 +122,7 @@ describe('session restore', () => {
     const workspace = useWorkspaceStore()
     expect(workspace.tabCount).toBe(session.tabs.length)
     expect(workspace.repositoryTabFor(ABSENT_REPO)?.available).toBe(false)
-    expect(useSettingsStore().sessionError).toContain(ABSENT_REPO)
-    expect(useSettingsStore().sessionError).toContain('no such directory')
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionTabUnavailable)
   })
 
   it('rejects an unknown stored surface instead of trusting the durable payload', async () => {
@@ -144,7 +143,7 @@ describe('session restore', () => {
 
     expect(await restoreSession()).toBe(false)
     expect(useWorkspaceStore().tabCount).toBe(0)
-    expect(useSettingsStore().sessionError).toBe(`${SETTINGS_COPY.sessionLoadFailed} bridge closed`)
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionLoadFailed)
   })
 })
 
@@ -166,7 +165,7 @@ describe('session persistence', () => {
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
 
     expect(await persistSession()).toBe(false)
-    expect(useSettingsStore().sessionError).toBe(`${SETTINGS_COPY.sessionSaveFailed} disk full`)
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionSaveFailed)
   })
 
   it('surfaces a rejected write promise', async () => {
@@ -174,7 +173,7 @@ describe('session persistence', () => {
     useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
 
     expect(await persistSession()).toBe(false)
-    expect(useSettingsStore().sessionError).toBe(`${SETTINGS_COPY.sessionSaveFailed} bridge closed`)
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionSaveFailed)
   })
 
   it('collapses concurrent saves and writes the latest snapshot last', async () => {

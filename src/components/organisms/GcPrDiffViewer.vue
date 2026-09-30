@@ -42,7 +42,7 @@ const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?
   linkedRepositoryPath?: string | null
   linkedMergeBaseOid?: string | null
   comments?: readonly ProviderReviewComment[]; prAuthor?: string; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean;
-  filesTruncated?: number; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>
+  filesTruncated?: number; filesAutoPaging?: boolean; filesPageError?: string | null; priorityByPath?: Readonly<Record<string, ReviewPriority>>
   expectedFileCount?: number | null
   stackScope?: ReviewStackScope | null }>()
 const emit = defineEmits<{ selectedPath: [value: string | null]; clearStackScope: [] }>()
@@ -523,8 +523,8 @@ function downloadPatch(): void {
           </div>
         </div>
         <p
-          v-if="scopedFiles.length === 0 && (files.length > 0 || expectedFileCount === null
-            || expectedFileCount === undefined || expectedFileCount === 0)"
+          v-if="scopedFiles.length === 0 && (files.length > 0
+            || expectedFileCount === 0 && (filesPageError === null || filesPageError === undefined))"
           class="p-gc-12 text-gc-13 text-tx3"
         >
           {{ stackScope && files.length > 0 ? REVIEW_FILE_TREE_COPY.emptyScope : REVIEW_DIFF_COPY.noFiles }}

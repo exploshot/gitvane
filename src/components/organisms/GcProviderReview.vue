@@ -18,7 +18,7 @@ import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, Provider
 const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind | null;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
   section?: ReviewTabSection; selectedPath?: string | null; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean;
-  filesTruncated?: number; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>;
+  filesTruncated?: number; filesAutoPaging?: boolean; filesPageError?: string | null; priorityByPath?: Readonly<Record<string, ReviewPriority>>;
   stackScope?: ReviewStackScope | null; linkedRepositoryPath?: string | null; linkedMergeBaseOid?: string | null }>()
 const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; section: [value: ReviewTabSection]; selectedPath: [value: string | null]; clearStackScope: [] }>()
 const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.request.changedFiles,
@@ -137,9 +137,6 @@ function updateAction(event: Event): void {
         </div>
       </div>
     </header>
-    <div v-if="detail.diagnostics.length" class="review-diagnostics" role="status">
-      <p>{{ copy.partial }}</p><ul><li v-for="diagnostic in detail.diagnostics" :key="diagnostic">{{ diagnostic }}</li></ul>
-    </div>
     <nav class="review-tabs" :aria-label="copy.review">
       <button type="button" :class="{ active: section === 'files' }" @click="section = 'files'">{{ copy.files }} ({{ filesCountLabel }})</button>
       <button type="button" :class="{ active: section === 'comments' }" @click="section = 'comments'">{{ copy.comments }} ({{ detail.comments.items.length }})</button>
@@ -154,7 +151,7 @@ function updateAction(event: Event): void {
         :linked-repository-path="linkedRepositoryPath"
         :linked-merge-base-oid="linkedMergeBaseOid"
         :expected-file-count="detail.request.changedFiles"
-        :files-truncated="filesTruncated" :files-auto-paging="filesAutoPaging"
+        :files-truncated="filesTruncated" :files-auto-paging="filesAutoPaging" :files-page-error="filesPageError"
         @selected-path="selectedPath = $event"
         @clear-stack-scope="emit('clearStackScope')" />
     </div>
@@ -164,7 +161,7 @@ function updateAction(event: Event): void {
         resolve-disabled :resolve-disabled-reason="draftCopy.resolveUnsupported"
         reply-disabled :reply-disabled-reason="draftCopy.replyRequiresDiff" />
       <GcButton v-if="detail.comments.nextCursor" :disabled="busy" @click="emit('more', 'comments')">{{ copy.more }}</GcButton>
-      <p v-if="!detail.comments.items.length && !detail.diagnostics.length" class="review-empty">{{ copy.noComments }}</p>
+      <p v-if="!detail.comments.items.length" class="review-empty">{{ copy.noComments }}</p>
     </div>
     <div v-else class="review-checks">
       <article v-for="(check, index) in checks" :key="`${check.id}:${index}`">
@@ -174,7 +171,7 @@ function updateAction(event: Event): void {
       </article>
       <GcButton v-if="detail.checks.nextCursor" :disabled="busy" @click="emit('more', 'checks')">{{ copy.more }} · {{ copy.checks }}</GcButton>
       <GcButton v-if="detail.statuses.nextCursor" :disabled="busy" @click="emit('more', 'statuses')">{{ copy.more }}</GcButton>
-      <p v-if="!checks.length && !detail.diagnostics.length" class="review-empty">{{ copy.noChecks }}</p>
+      <p v-if="!checks.length" class="review-empty">{{ copy.noChecks }}</p>
     </div>
     <form v-if="!hasDraftRecord && reviewComposerOpen" ref="reviewForm" class="review-submit" @submit.prevent="emit('submit')">
       <h3>{{ copy.review }}</h3>
@@ -201,8 +198,6 @@ function updateAction(event: Event): void {
 .review-toolbar :deep(.stack-review) { padding: 0; }
 .discard-review-confirm { display: grid; gap: var(--gc-size-8); margin-top: var(--gc-size-10); padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); font-size: var(--gc-size-12); }
 .discard-review-confirm-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-8); }
-.review-diagnostics { padding: var(--gc-size-12) var(--gc-size-24); background: var(--gc-panel); font-size: var(--gc-size-12); }
-.review-diagnostics ul { margin-top: var(--gc-size-6); display: grid; gap: var(--gc-size-4); }
 .review-tabs { display: flex; flex: none; gap: var(--gc-size-14); padding: 0 var(--gc-size-12); border-block: var(--gc-size-1) solid var(--gc-bd); }
 .review-tabs button { padding: var(--gc-size-8) 0; color: var(--gc-tx3); font-size: var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; }
 .review-tabs button.active { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }

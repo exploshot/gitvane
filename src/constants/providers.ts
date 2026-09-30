@@ -24,7 +24,7 @@ export const PROVIDER_COPY = {
   connectFailed: 'Could not connect the account.', operationFailed: 'Provider operation failed.',
   pageLimit: 'The page limit was reached. Narrow the selection or open the provider.',
   reviewUnavailable: 'This account does not have permission for that review action.',
-  emptyReview: 'Enter a review comment.', head: 'Head', partial: 'Some provider data could not be loaded:',
+  emptyReview: 'Enter a review comment.', head: 'Head',
   closed: 'closed', merged: 'merged', locked: 'locked', open: 'open',
   signInGithub: 'Sign in with GitHub', signInGitlab: 'Sign in with GitLab',
   signInMismatch: 'The sign-in response belongs to another attempt. Retry or cancel this sign-in.',

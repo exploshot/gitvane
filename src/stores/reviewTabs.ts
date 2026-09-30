@@ -31,11 +31,13 @@ export interface ReviewTabState {
   filesPageError: string | null
   filesTruncated: number
   filesAutoPaging: boolean
+  filesPaging: boolean
   filesPagingGeneration: number | null
   filesTaskId: BackgroundTaskId | null
   loadTaskId: BackgroundTaskId | null
   linkedRepositoryPath: string | null
   linkedMergeBaseOid: string | null
+  linkedMergeBaseKey: string | null
 }
 function repository(context: WorkspaceReview): ProviderRepository {
   return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }
@@ -46,6 +48,9 @@ function taskSubject(context: WorkspaceReview): string {
 function taskIdentity(context: WorkspaceReview): string {
   const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
   return providerReviewTaskKey(context, account)
+}
+function mergeBaseKey(detail: ProviderReviewDetail): string {
+  return JSON.stringify([detail.request.targetBranch, detail.request.baseOid, detail.request.headOid])
 }
 function providerFilesFromDiff(files: readonly DiffFileSummary[]): ProviderChangedFile[] {
   const result: ProviderChangedFile[] = []
@@ -95,14 +100,15 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       this.records[id] = { context: { ...context }, identityKey: account === null ? null : providerReviewTaskKey(context, account),
         detail: null, busy: false, submitting: false, error: null,
         generation: ++this.sequence, pages: 0, drafts: {}, receipt: null, section: 'files', selectedPath: null,
-        filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
-        linkedRepositoryPath: null, linkedMergeBaseOid: null }
+        filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
+        linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null }
     },
     invalidateTasks(record: ReviewTabState): void {
       if (record.identityKey !== null) useBackgroundTasksStore().abandonOwner(record.identityKey)
       record.filesTaskId = null
       record.loadTaskId = null
       record.filesAutoPaging = false
+      record.filesPaging = false
       record.filesPagingGeneration = null
     },
     close(id: string): void {
@@ -189,21 +195,22 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           tasks.fail(taskId, result.error.message, retryAlways(() => { void this.load(id) }))
           return
         }
-        if (record.detail?.request.headOid !== result.data.request.headOid) {
+        if (record.detail !== null && mergeBaseKey(record.detail) !== mergeBaseKey(result.data)) {
           record.receipt = null
           record.linkedRepositoryPath = null
           record.linkedMergeBaseOid = null
+          record.linkedMergeBaseKey = null
         }
         record.detail = result.data
         record.filesTruncated = 0
         record.pages = 1
-        if (result.data.request.changedFiles !== null && result.data.request.changedFiles > 0
-          && result.data.files.items.length === 0 && result.data.files.nextCursor === null) {
-          const diagnostic = result.data.diagnostics.find(value => value.startsWith('Files:'))
+        const diagnostics = [...result.data.diagnostics]
+        if (result.data.files.items.length === 0 && result.data.files.nextCursor === null) {
+          const diagnostic = diagnostics.find(value => value.startsWith('Files:'))
           if (diagnostic !== undefined) {
             const message = diagnostic.slice('Files:'.length).trim()
             record.filesPageError = message
-            record.detail.diagnostics = record.detail.diagnostics.filter(value => value !== diagnostic)
+            diagnostics.splice(diagnostics.indexOf(diagnostic), 1)
             const fileTask = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context), identityKey })
             tasks.report(fileTask, 0, result.data.request.changedFiles)
             tasks.fail(fileTask, message, retryAlways(() => { void this.load(id) }))
@@ -211,6 +218,16 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
               details: message, action: { label: REVIEW_TAB_COPY.retry, run: async () => { await this.load(id) } } })
           }
         }
+        for (const diagnostic of diagnostics) {
+          const separator = diagnostic.indexOf(':')
+          const section = separator < 0 ? '' : diagnostic.slice(0, separator)
+          const kind = section === 'Files' ? 'pr-files'
+            : section === 'Comments' ? 'pr-comments' : 'pr-load'
+          const message = separator < 0 ? diagnostic : diagnostic.slice(separator + 1).trim()
+          const diagnosticTask = tasks.begin({ kind, subject: taskSubject(record.context), identityKey })
+          tasks.fail(diagnosticTask, message, retryAlways(() => { void this.load(id) }))
+        }
+        record.detail.diagnostics = []
       } catch (error) {
         if (this.current(id, record, generation)) {
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
@@ -233,13 +250,15 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     async more(id: string, section: ProviderReviewSection): Promise<boolean> {
       const record = this.records[id]
       const detail = record?.detail
-      if (!record || !detail || record.busy || record.submitting) return false
+      if (!record || !detail || (record.busy && section !== 'files') || record.submitting
+        || (section === 'files' && record.filesPaging)) return false
       if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return false }
       const cursor = detail[section].nextCursor
       if (cursor === null) return false
       if (record.pages >= PROVIDER_PAGE_LIMIT) { this.setSectionError(record, section, PROVIDER_COPY.pageLimit); return false }
       const generation = record.generation
-      record.busy = true
+      if (section === 'files') record.filesPaging = true
+      else record.busy = true
       try {
         const result = await commands.loadProviderReviewPage(repository(record.context), record.context.number, detail.request.headOid, section, cursor)
         if (!this.current(id, record, generation) || record.detail !== detail) return false
@@ -257,7 +276,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       } catch (error) {
         if (this.current(id, record, generation)) this.setSectionError(record, section, errorMessage(error, PROVIDER_COPY.operationFailed))
         return false
-      } finally { if (this.current(id, record, generation)) record.busy = false }
+      } finally {
+        if (this.current(id, record, generation)) {
+          if (section === 'files') record.filesPaging = false
+          else record.busy = false
+        }
+      }
     },
     async autoPageFiles(id: string): Promise<void> {
       const record = this.records[id]
@@ -352,6 +376,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         detail.files.nextCursor = null
         record.linkedRepositoryPath = resolution.data.repoPath
         record.linkedMergeBaseOid = mergeBase.data
+        record.linkedMergeBaseKey = mergeBaseKey(detail)
         record.filesTruncated = 0
         return true
       } catch {

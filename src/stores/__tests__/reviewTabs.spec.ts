@@ -14,6 +14,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { PROVIDER_COPY } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn() }))
@@ -321,6 +322,50 @@ function changedFile(path: string) {
   return { path, previousPath: null, kind: 'modified' as const, additions: 1, deletions: 1, binary: false, patch: null }
 }
 describe('auto-paging the files section', () => {
+  it('shows the metadata total from first paint while page progress streams separately', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), workspace = useWorkspaceStore()
+    const id = open()
+    const detail = review()
+    detail.request.changedFiles = 3145
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    await reviews.load(id)
+    workspace.activateTab(id)
+    const pending = deferred<unknown>()
+    commands.loadProviderReviewPage.mockReturnValueOnce(pending.promise)
+    const paging = reviews.autoPageFiles(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await Promise.resolve()
+
+    expect(wrapper.text()).toContain(`Files changed (${reviewFilesCountLabel(3145, 1, true)})`)
+    expect(tasks.tasks.find(task => task.kind === 'pr-files')?.progress).toEqual({ completed: 1, total: 3145 })
+    pending.resolve({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('second.ts')], nextCursor: null } } })
+    await paging
+    wrapper.unmount()
+  })
+
+  it('keeps review actions enabled while a file page is pending', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const id = open()
+    await reviews.load(id)
+    const pending = deferred<unknown>()
+    commands.loadProviderReviewPage.mockReturnValueOnce(pending.promise)
+    const paging = reviews.autoPageFiles(id)
+    workspace.activateTab(id)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await Promise.resolve()
+
+    const reviewAction = wrapper.findAll('button').find(button => button.text().trim() === PROVIDER_COPY.review)
+    expect(reviews.records[id]).toMatchObject({ busy: false, filesPaging: true })
+    expect(reviewAction?.attributes('disabled')).toBeUndefined()
+    pending.resolve({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('second.ts')], nextCursor: null } } })
+    await paging
+    wrapper.unmount()
+  })
+
   it('loads every remaining files page automatically after the first page renders', async () => {
     const reviews = useReviewTabsStore()
     const id = open()
@@ -433,7 +478,52 @@ describe('auto-paging the files section', () => {
     expect(useToastStore().items.some(toast => toast.details === 'Provider file listing failed.')).toBe(true)
     const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [getActivePinia()!] } })
     expect(wrapper.text()).not.toContain('No changed files.')
+    expect(wrapper.text()).not.toContain('Provider file listing failed.')
     wrapper.unmount()
+  })
+
+  it('fails and retries the footer file task when the first page diagnostic has an unknown total', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    const detail = review()
+    detail.request.changedFiles = null
+    detail.files.items = []
+    detail.files.nextCursor = null
+    detail.diagnostics = ['Files: GitLab could not list merge request changes.']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+
+    await reviews.load(id)
+
+    const failure = tasks.failures.find(candidate => candidate.kind === 'pr-files')
+    expect(failure?.message).toBe('GitLab could not list merge request changes.')
+    expect(failure?.retry).not.toBeNull()
+    expect(reviews.records[id]?.detail?.diagnostics).toEqual([])
+    expect(reviews.records[id]?.filesPageError).toBe('GitLab could not list merge request changes.')
+  })
+
+  it('clears a cached local merge base when a PR is retargeted without changing its head', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    const original = review()
+    original.request.baseOid = 'b'.repeat(40)
+    original.request.changedFiles = 1
+    original.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: original })
+    await reviews.load(id)
+    reviews.records[id]!.linkedRepositoryPath = '/repo'
+    reviews.records[id]!.linkedMergeBaseOid = 'c'.repeat(40)
+    reviews.records[id]!.linkedMergeBaseKey = JSON.stringify(['main', original.request.baseOid, HEAD])
+
+    const retargeted = review()
+    retargeted.request.baseOid = 'd'.repeat(40)
+    retargeted.request.targetBranch = 'release'
+    retargeted.request.changedFiles = 1
+    retargeted.files.nextCursor = null
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: retargeted })
+    await reviews.load(id)
+
+    expect(reviews.records[id]?.detail?.request.headOid).toBe(original.request.headOid)
+    expect(reviews.records[id]).toMatchObject({ linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null })
   })
 
   it('rejects same-count local recovery when the local path set differs from provider metadata', async () => {

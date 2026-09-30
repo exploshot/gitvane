@@ -377,9 +377,19 @@ describe('GcPrDiffViewer', () => {
   })
 
   it('shows the empty-files message when there are no changed files', () => {
-    const wrapper = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null } })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null, expectedFileCount: 0 } })
     expect(wrapper.text()).toContain(REVIEW_DIFF_COPY.noFiles)
     expect(wrapper.text()).toContain(REVIEW_DIFF_COPY.selectFile)
+  })
+
+  it('does not report no changed files for an unknown total or a failed empty page', () => {
+    const unknown = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null, expectedFileCount: null } })
+    const failed = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null, expectedFileCount: 0, filesPageError: 'Provider failed.' } })
+
+    expect(unknown.text()).not.toContain(REVIEW_DIFF_COPY.noFiles)
+    expect(failed.text()).not.toContain(REVIEW_DIFF_COPY.noFiles)
+    unknown.unmount()
+    failed.unmount()
   })
 
   it('keeps truncated file state visible in the tree header without inline loading text', () => {

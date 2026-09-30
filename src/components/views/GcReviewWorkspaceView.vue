@@ -448,6 +448,7 @@ watch(mode, (next) => {
             :priority-by-path="priorityByPath"
             :files-truncated="record.filesTruncated"
             :files-auto-paging="record.filesAutoPaging"
+            :files-page-error="record.filesPageError"
             :linked-repository-path="record.linkedRepositoryPath"
             :linked-merge-base-oid="record.linkedMergeBaseOid"
             :stack-scope="stackScope"

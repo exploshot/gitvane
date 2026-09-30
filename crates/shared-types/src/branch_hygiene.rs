@@ -114,6 +114,7 @@ pub enum BranchHygieneVerdict {
 pub enum BranchWorktreeCleanliness {
     Clean,
     Dirty,
+    Ignored,
     Unavailable,
 }
 

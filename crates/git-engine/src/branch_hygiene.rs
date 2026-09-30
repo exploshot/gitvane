@@ -11,13 +11,14 @@ use shared_types::{
     BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
 };
 
+use crate::git_environment::GitEnvironmentPolicy;
+use crate::merge_cleanup::{cleanup_worktree_blocker, CleanupWorktreeBlocker};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::stack_merge_detection::{
     BoundedCommitWalk, PreparedUpstreamHistory, StackMergeDetector, UpstreamContentContainment,
     UpstreamHistory, WalkedCommit,
 };
-use crate::status::worktree_has_local_changes;
 use crate::worktrees::{current_worktree_path, list_worktrees};
 
 pub const BRANCH_HYGIENE_MAX_BRANCHES: usize = 5_000;
@@ -131,6 +132,7 @@ pub fn classify_local_branches(
         let commits_since_fork = since_fork_count(
             &repository,
             base_tip,
+            &branch.full_ref,
             branch.tip,
             &classified.verdict,
             limits.max_walk_commits,
@@ -442,10 +444,12 @@ fn binding_summary(
     worktrees: &[BranchWorktreeBinding],
 ) -> (Option<BranchWorktreeBinding>, Option<String>, Vec<String>, Option<bool>) {
     let paths = worktrees.iter().map(|worktree| worktree.path.clone()).collect::<Vec<_>>();
-    let dirty = if worktrees
-        .iter()
-        .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Dirty)
-    {
+    let dirty = if worktrees.iter().any(|worktree| {
+        matches!(
+            worktree.cleanliness,
+            BranchWorktreeCleanliness::Dirty | BranchWorktreeCleanliness::Ignored
+        )
+    }) {
         Some(true)
     } else if worktrees.is_empty()
         || worktrees
@@ -462,6 +466,7 @@ fn binding_summary(
 fn since_fork_count(
     repository: &Repository,
     base_tip: Oid,
+    branch_ref: &str,
     branch_tip: Oid,
     verdict: &BranchHygieneVerdict,
     max_walk_commits: usize,
@@ -470,13 +475,25 @@ fn since_fork_count(
         BranchHygieneVerdict::Landed { evidence }
             if evidence.equivalence == BranchContentEquivalence::Reachable =>
         {
-            reachable_since_fork_count(repository, base_tip, branch_tip, max_walk_commits)
+            reachable_since_fork_count(
+                repository,
+                base_tip,
+                branch_ref,
+                branch_tip,
+                max_walk_commits,
+            )
         }
         BranchHygieneVerdict::Gone { content, .. } => match content {
             BranchContentVerdict::Landed { evidence }
                 if evidence.equivalence == BranchContentEquivalence::Reachable =>
             {
-                reachable_since_fork_count(repository, base_tip, branch_tip, max_walk_commits)
+                reachable_since_fork_count(
+                    repository,
+                    base_tip,
+                    branch_ref,
+                    branch_tip,
+                    max_walk_commits,
+                )
             }
             BranchContentVerdict::Unclassified { .. } => Ok(None),
             _ => since_fork_from_merge_base(repository, base_tip, branch_tip),
@@ -510,11 +527,12 @@ fn since_fork_from_merge_base(
 fn reachable_since_fork_count(
     repository: &Repository,
     base_tip: Oid,
+    branch_ref: &str,
     branch_tip: Oid,
     max_walk_commits: usize,
 ) -> Result<Option<usize>, Error> {
     if base_tip == branch_tip {
-        return Ok(Some(0));
+        return since_branch_creation_count(repository, branch_ref, branch_tip);
     }
     let mut current =
         repository.find_commit(base_tip).map_err(|error| git_err(OPERATION, error))?;
@@ -537,11 +555,44 @@ fn reachable_since_fork_count(
             }
         }
         if current.parent_count() == 0 {
-            return since_fork_from_merge_base(repository, base_tip, branch_tip);
+            return since_branch_creation_count(repository, branch_ref, branch_tip);
         }
         current = current.parent(0).map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(None)
+}
+
+fn since_branch_creation_count(
+    repository: &Repository,
+    branch_ref: &str,
+    branch_tip: Oid,
+) -> Result<Option<usize>, Error> {
+    let reflog = match repository.reflog(branch_ref) {
+        Ok(reflog) => reflog,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    let Some(created) = reflog.len().checked_sub(1).and_then(|index| reflog.get(index)) else {
+        return Ok(None);
+    };
+    if !created.id_old().is_zero() || created.id_new() == branch_tip {
+        return Ok(None);
+    }
+    let creation = created.id_new();
+    let descended = match repository.graph_descendant_of(branch_tip, creation) {
+        Ok(descended) => descended,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    if !descended {
+        return Ok(None);
+    }
+    let (count, _) = match repository.graph_ahead_behind(branch_tip, creation) {
+        Ok(counts) => counts,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    Ok(Some(count))
 }
 
 fn refused(error: &Error) -> BranchHygieneVerdict {
@@ -941,12 +992,18 @@ fn worktree_cleanliness(worktree_path: &str, prunable: bool) -> WorktreeCleanlin
             unavailable_reason: None,
         };
     }
-    match worktree_has_local_changes(worktree_path) {
-        Ok(true) => WorktreeCleanlinessOutcome {
+    let result = open_repository(worktree_path)
+        .and_then(|linked| cleanup_worktree_blocker(&linked, GitEnvironmentPolicy::HonourCaller));
+    match result {
+        Ok(Some(CleanupWorktreeBlocker::Dirty)) => WorktreeCleanlinessOutcome {
             cleanliness: BranchWorktreeCleanliness::Dirty,
             unavailable_reason: None,
         },
-        Ok(false) => WorktreeCleanlinessOutcome {
+        Ok(Some(CleanupWorktreeBlocker::Ignored { .. })) => WorktreeCleanlinessOutcome {
+            cleanliness: BranchWorktreeCleanliness::Ignored,
+            unavailable_reason: None,
+        },
+        Ok(None) => WorktreeCleanlinessOutcome {
             cleanliness: BranchWorktreeCleanliness::Clean,
             unavailable_reason: None,
         },

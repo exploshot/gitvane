@@ -5,9 +5,44 @@ use shared_types::{
     BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchWorktreeCleanliness,
     MergeCleanup,
 };
+use std::fmt;
 use std::future::Future;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchCleanupSkipReason {
+    Head,
+    Base,
+    MainWorktree,
+    CurrentWorktree,
+    Locked,
+    Dirty,
+    Ignored,
+    StatusUnavailable,
+    MultipleWorktrees,
+    TipUnavailable,
+    Refused(String),
+}
+
+impl fmt::Display for BranchCleanupSkipReason {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reason = match self {
+            Self::Head => "HEAD",
+            Self::Base => "base",
+            Self::MainWorktree => "main worktree",
+            Self::CurrentWorktree => "current worktree",
+            Self::Locked => "locked",
+            Self::Dirty => "dirty",
+            Self::Ignored => "ignored",
+            Self::StatusUnavailable => "status unavailable",
+            Self::MultipleWorktrees => "multiple worktrees",
+            Self::TipUnavailable => "tip unavailable",
+            Self::Refused(reason) => reason,
+        };
+        formatter.write_str(reason)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchCleanupDecision {
@@ -19,13 +54,13 @@ pub enum BranchCleanupDecision {
     },
     Skip {
         branch_name: String,
-        reason: String,
+        reason: BranchCleanupSkipReason,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchCleanupAction {
-    Skip { branch_name: String, reason: String },
+    Skip { branch_name: String, reason: BranchCleanupSkipReason },
     WouldRemoveWorktree { worktree_path: String },
     WouldRemoveBranch { branch_name: String },
     RemovedWorktree { worktree_path: String },
@@ -56,7 +91,7 @@ pub fn cleanup_plan(report: &BranchHygieneReport) -> Vec<BranchCleanupDecision> 
         if !report.entries.iter().any(|entry| entry.branch_name == base_branch) {
             decisions.push(BranchCleanupDecision::Skip {
                 branch_name: base_branch.to_owned(),
-                reason: "base".to_owned(),
+                reason: BranchCleanupSkipReason::Base,
             });
         }
     }
@@ -72,7 +107,7 @@ pub async fn execute_cleanup<F, Fut, E, R>(
 where
     F: FnMut(MutationOperation) -> Fut,
     Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
-    R: Fn(&E) -> Option<String>,
+    R: Fn(&E) -> Option<BranchCleanupSkipReason>,
 {
     let mut actions = Vec::new();
     for decision in cleanup_plan(report) {
@@ -123,39 +158,42 @@ where
 
 fn cleanup_decision(entry: &BranchHygieneEntry, base_ref_name: &str) -> BranchCleanupDecision {
     let reason = if entry.is_head {
-        Some("HEAD")
+        Some(BranchCleanupSkipReason::Head)
     } else if format!("{LOCAL_BRANCH_REF_PREFIX}{}", entry.branch_name) == base_ref_name {
-        Some("base")
+        Some(BranchCleanupSkipReason::Base)
     } else if entry.worktrees.iter().any(|worktree| worktree.is_main) {
-        Some("main worktree")
+        Some(BranchCleanupSkipReason::MainWorktree)
     } else if entry.worktrees.iter().any(|worktree| worktree.is_current) {
-        Some("current worktree")
+        Some(BranchCleanupSkipReason::CurrentWorktree)
     } else if entry.worktrees.iter().any(|worktree| worktree.locked) {
-        Some("locked")
+        Some(BranchCleanupSkipReason::Locked)
     } else if entry
         .worktrees
         .iter()
         .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Dirty)
     {
-        Some("dirty")
+        Some(BranchCleanupSkipReason::Dirty)
+    } else if entry
+        .worktrees
+        .iter()
+        .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Ignored)
+    {
+        Some(BranchCleanupSkipReason::Ignored)
     } else if entry
         .worktrees
         .iter()
         .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Unavailable)
     {
-        Some("status unavailable")
+        Some(BranchCleanupSkipReason::StatusUnavailable)
     } else if entry.worktrees.len() > 1 {
-        Some("multiple worktrees")
+        Some(BranchCleanupSkipReason::MultipleWorktrees)
     } else if entry.tip_oid.is_none() {
-        Some("tip unavailable")
+        Some(BranchCleanupSkipReason::TipUnavailable)
     } else {
         None
     };
     if let Some(reason) = reason {
-        return BranchCleanupDecision::Skip {
-            branch_name: entry.branch_name.clone(),
-            reason: reason.to_owned(),
-        };
+        return BranchCleanupDecision::Skip { branch_name: entry.branch_name.clone(), reason };
     }
     match &entry.tip_oid {
         Some(tip_oid) => BranchCleanupDecision::Remove {
@@ -166,7 +204,7 @@ fn cleanup_decision(entry: &BranchHygieneEntry, base_ref_name: &str) -> BranchCl
         },
         None => BranchCleanupDecision::Skip {
             branch_name: entry.branch_name.clone(),
-            reason: "tip unavailable".to_owned(),
+            reason: BranchCleanupSkipReason::TipUnavailable,
         },
     }
 }

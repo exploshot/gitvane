@@ -75,6 +75,36 @@ fn linked_worktree_is_dirty(
     Ok(!output.stdout.is_empty())
 }
 
+pub(crate) enum CleanupWorktreeBlocker {
+    Dirty,
+    Ignored { count: usize },
+}
+
+pub(crate) fn cleanup_worktree_blocker(
+    linked: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<CleanupWorktreeBlocker>, Error> {
+    if linked_worktree_is_dirty(linked, environment)? {
+        return Ok(Some(CleanupWorktreeBlocker::Dirty));
+    }
+    let count = worktree_ignored_path_count(linked)?;
+    if count > 0 {
+        return Ok(Some(CleanupWorktreeBlocker::Ignored { count }));
+    }
+    Ok(None)
+}
+
+fn refuse_worktree_cleanup_blocker(path: &str, blocker: CleanupWorktreeBlocker) -> Error {
+    match blocker {
+        CleanupWorktreeBlocker::Dirty => {
+            Error::WorktreeRemoveDirty { worktree_path: path.to_owned() }
+        }
+        CleanupWorktreeBlocker::Ignored { count } => {
+            Error::WorktreeRemoveIgnored { worktree_path: path.to_owned(), count }
+        }
+    }
+}
+
 fn partial_failure(path: &str, branch_name: &str, detail: String) -> Error {
     Error::WorktreeRemovalPartiallySucceeded {
         worktree_path: path.to_owned(),
@@ -297,15 +327,8 @@ pub fn cleanup_branch(
             if state.worktree.locked {
                 return Err(Error::WorktreeRemoveLocked { worktree_path: worktree.path.clone() });
             }
-            if linked_worktree_is_dirty(&linked, environment)? {
-                return Err(Error::WorktreeRemoveDirty { worktree_path: worktree.path.clone() });
-            }
-            let ignored_count = worktree_ignored_path_count(&linked)?;
-            if ignored_count > 0 {
-                return Err(Error::WorktreeRemoveIgnored {
-                    worktree_path: worktree.path.clone(),
-                    count: ignored_count,
-                });
+            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
+                return Err(refuse_worktree_cleanup_blocker(&worktree.path, blocker));
             }
             if bound.is_some() {
                 return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
@@ -360,15 +383,8 @@ pub fn cleanup_branch(
             if linked.state() != RepositoryState::Clean {
                 return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
             }
-            if linked_worktree_is_dirty(&linked, environment)? {
-                return Err(Error::WorktreeRemoveDirty { worktree_path: path.clone() });
-            }
-            let ignored_count = worktree_ignored_path_count(&linked)?;
-            if ignored_count > 0 {
-                return Err(Error::WorktreeRemoveIgnored {
-                    worktree_path: path.clone(),
-                    count: ignored_count,
-                });
+            if let Some(blocker) = cleanup_worktree_blocker(&linked, environment)? {
+                return Err(refuse_worktree_cleanup_blocker(path, blocker));
             }
             remove_linked_worktree(&linked, path, &candidate.branch_name)
         })();

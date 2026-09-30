@@ -2,7 +2,9 @@ use shared_types::{
     BranchContentEquivalence, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
     BranchLandedEvidence, BranchWorktreeBinding, BranchWorktreeCleanliness,
 };
-use workspace_runtime::branch_hygiene::{classify, cleanup_plan, BranchCleanupDecision};
+use workspace_runtime::branch_hygiene::{
+    classify, cleanup_plan, BranchCleanupDecision, BranchCleanupSkipReason,
+};
 
 fn entry(
     branch_name: &str,
@@ -67,15 +69,15 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
     let plan = cleanup_plan(&report);
     assert!(plan.len() >= 7);
     for (branch_name, reason) in [
-        ("head", "HEAD"),
-        ("main", "base"),
-        ("dirty", "dirty"),
-        ("locked", "locked"),
-        ("main-worktree", "main worktree"),
+        ("head", BranchCleanupSkipReason::Head),
+        ("main", BranchCleanupSkipReason::Base),
+        ("dirty", BranchCleanupSkipReason::Dirty),
+        ("locked", BranchCleanupSkipReason::Locked),
+        ("main-worktree", BranchCleanupSkipReason::MainWorktree),
     ] {
         assert!(plan.contains(&BranchCleanupDecision::Skip {
             branch_name: branch_name.to_owned(),
-            reason: reason.to_owned(),
+            reason,
         }));
     }
     assert_eq!(
@@ -214,13 +216,13 @@ async fn cleanup_records_a_refusal_and_processes_the_next_branch() {
                 }
             }
         },
-        |error| Some((*error).to_owned()),
+        |error| Some(BranchCleanupSkipReason::Refused((*error).to_owned())),
     )
     .await;
     assert_eq!(calls, 2);
     assert!(run.error.is_none());
     assert!(run.actions.len() >= 2);
-    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "refused" && reason == "tip moved")));
+    assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "refused" && reason == &BranchCleanupSkipReason::Refused("tip moved".to_owned()))));
     assert!(run.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch { branch_name } if branch_name == "next")));
 }
 
@@ -297,7 +299,85 @@ fn cleanup_from_linked_checkout_skips_main_worktree_and_keeps_later_candidate() 
     assert!(plan.len() >= 3);
     assert!(plan.contains(&BranchCleanupDecision::Skip {
         branch_name: "topic".to_owned(),
-        reason: "main worktree".to_owned(),
+        reason: BranchCleanupSkipReason::MainWorktree,
     }));
     assert!(plan.iter().any(|decision| matches!(decision, BranchCleanupDecision::Remove { branch_name, .. } if branch_name == "later")));
+}
+
+#[tokio::test]
+async fn ignored_file_has_the_same_cleanup_refusal_in_preview_and_execution() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repository");
+    let repository = git2::Repository::init(&repository_path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let ignored_blob = repository.blob(b".env\n").unwrap();
+    let mut builder = repository.treebuilder(None).unwrap();
+    builder.insert(".gitignore", ignored_blob, 0o100644).unwrap();
+    let tree = repository.find_tree(builder.write().unwrap()).unwrap();
+    let tip = repository
+        .commit(Some("refs/heads/main"), &signature, &signature, "base", &tree, &[])
+        .unwrap();
+    repository.set_head("refs/heads/main").unwrap();
+    let commit = repository.find_commit(tip).unwrap();
+    repository.branch("topic", &commit, false).unwrap();
+    drop(commit);
+    drop(tree);
+    drop(builder);
+    let worktree_path = root.path().join("topic-worktree");
+    let repository_path_text = repository_path.to_str().unwrap();
+    let worktree_path_text = worktree_path.to_str().unwrap();
+    git_engine::add_worktree_with_placement(
+        repository_path_text,
+        "topic-worktree",
+        worktree_path_text,
+        "topic",
+        git_engine::WorktreePlacement::OutsideRepository,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    let ignored_path = worktree_path.join(".env");
+    std::fs::write(&ignored_path, "secret\n").unwrap();
+
+    let report = classify(repository_path_text, "main").unwrap();
+    assert!(report.entries.len() >= 1);
+    let topic = report.entries.iter().find(|entry| entry.branch_name == "topic").unwrap();
+    assert_eq!(topic.worktree_dirty, Some(true));
+    assert_eq!(topic.worktrees.len(), 1);
+    assert_eq!(topic.worktrees[0].cleanliness, BranchWorktreeCleanliness::Ignored);
+    let plan = cleanup_plan(&report);
+    assert!(plan.len() >= 1);
+    assert!(plan.contains(&BranchCleanupDecision::Skip {
+        branch_name: "topic".to_owned(),
+        reason: BranchCleanupSkipReason::Ignored,
+    }));
+    let dry = workspace_runtime::branch_hygiene::execute_cleanup(
+        &report,
+        true,
+        |_| async { Err::<shared_types::MergeCleanup, ()>(()) },
+        |_| None,
+    )
+    .await;
+    assert!(dry.error.is_none());
+    assert!(dry.actions.len() >= 1);
+    assert!(dry.actions.iter().any(|action| matches!(action, workspace_runtime::branch_hygiene::BranchCleanupAction::Skip { branch_name, reason } if branch_name == "topic" && reason == &BranchCleanupSkipReason::Ignored)));
+    assert!(ignored_path.is_file());
+    assert!(repository.find_branch("topic", git2::BranchType::Local).is_ok());
+
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: "topic".to_owned(),
+        tip_oid: tip.to_string(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: topic.verdict.clone(),
+    };
+    let actual = git_engine::cleanup_branch(
+        repository_path_text,
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    );
+    assert!(matches!(actual, Err(shared_errors::Error::WorktreeRemoveIgnored { count: 1, .. })));
+    assert!(ignored_path.is_file());
 }

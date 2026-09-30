@@ -26,7 +26,7 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
             };
             let since_fork = match entry.commits_since_fork {
                 Some(count) => count.to_string(),
-                None => "-".to_owned(),
+                None => "—".to_owned(),
             };
             let worktree = match entry.worktree_paths.is_empty() {
                 true => "-".to_owned(),

@@ -291,6 +291,8 @@ fn branch_hygiene_plain_lists_each_json_entry_with_its_verdict_and_newline() {
     assert_eq!(entries[0]["verdict"]["kind"], "diverged");
     assert_eq!(entries[1]["branchName"], "landed-topic");
     assert_eq!(entries[1]["verdict"]["kind"], "landed");
+    assert!(entries[1]["commitsSinceFork"].is_null());
+    assert!(lines[3].contains('—'));
 }
 
 #[test]

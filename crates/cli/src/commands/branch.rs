@@ -5,6 +5,7 @@ use clap::Subcommand;
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, BranchUpstreamRequest,
 };
+use workspace_runtime::branch_hygiene::BranchCleanupSkipReason;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -17,6 +18,9 @@ const HYGIENE_ABOUT: &str = "Classify local branches against a base reference";
 const HYGIENE_COMMAND: &str = "branch.hygiene";
 const DEFAULT_HYGIENE_BASE: &str = "HEAD";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+const WORKTREE_REMOVE_IGNORED_CODE: &str = "worktree_remove_ignored";
+const WORKTREE_REMOVE_DIRTY_CODE: &str = "worktree_remove_dirty";
+const WORKTREE_REMOVE_LOCKED_CODE: &str = "worktree_remove_locked";
 
 const LIST_COMMAND: &str = "branch.list";
 const CREATE_COMMAND: &str = "branch.create";
@@ -112,7 +116,12 @@ async fn cleanup_branches(
         },
         |error: &Failure| {
             if error.class() == shared_errors::ErrorClass::Refused {
-                Some(error.message())
+                Some(match error.code() {
+                    WORKTREE_REMOVE_IGNORED_CODE => BranchCleanupSkipReason::Ignored,
+                    WORKTREE_REMOVE_DIRTY_CODE => BranchCleanupSkipReason::Dirty,
+                    WORKTREE_REMOVE_LOCKED_CODE => BranchCleanupSkipReason::Locked,
+                    _ => BranchCleanupSkipReason::Refused(error.message()),
+                })
             } else {
                 None
             }
@@ -127,7 +136,11 @@ async fn cleanup_branches(
                 branch_name,
                 reason,
             } => {
-                format!("Skipped branch {}: {reason}", views::sanitize(&branch_name))
+                format!(
+                    "Skipped branch {}: {}",
+                    views::sanitize(&branch_name),
+                    views::sanitize(&reason.to_string())
+                )
             }
             workspace_runtime::branch_hygiene::BranchCleanupAction::WouldRemoveWorktree {
                 worktree_path,

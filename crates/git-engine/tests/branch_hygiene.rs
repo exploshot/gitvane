@@ -1135,6 +1135,38 @@ fn reachable_landed_branch_reports_commits_since_its_merge_fork() {
 }
 
 #[test]
+fn fast_forward_landed_branch_counts_commits_from_its_reflog_creation() {
+    let scratch = init_repo("hygiene-ff-landed-since-fork");
+    let root = root_commit(&scratch.repo);
+    set_branch(&scratch.repo, BASE_BRANCH, root);
+    set_branch(&scratch.repo, LANDED_BRANCH, root);
+    let first =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let second = commit_with_files(
+        &scratch.repo,
+        first,
+        SECOND_FEATURE_MESSAGE,
+        &[(SECOND_FEATURE_FILE, SECOND_FEATURE_CONTENT)],
+    );
+    scratch
+        .repo
+        .find_reference(&format!("refs/heads/{LANDED_BRANCH}"))
+        .unwrap()
+        .set_target(second, REFERENCE_LOG_MESSAGE)
+        .unwrap();
+    set_branch(&scratch.repo, WIP_BRANCH, second);
+    set_branch(&scratch.repo, BASE_BRANCH, second);
+    check_out(&scratch, BASE_BRANCH);
+
+    let report = classify(&scratch);
+    assert!(report.entries.len() >= 2);
+    let branch = entry(&report, LANDED_BRANCH);
+    assert!(matches!(branch.verdict, BranchHygieneVerdict::Landed { .. }));
+    assert_eq!(branch.commits_since_fork, Some(2));
+    assert_eq!(entry(&report, WIP_BRANCH).commits_since_fork, None);
+}
+
+#[test]
 fn a_branch_whose_remote_was_never_configured_is_still_gone() {
     let scratch = init_repo("hygiene-gone-remote");
     let repo = &scratch.repo;

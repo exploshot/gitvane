@@ -698,13 +698,17 @@ fn count_bucket(
     filter: &PrInboxFilter,
 ) -> Result<u32> {
     let predicate = inbox_predicate(accounts, bucket, filter)?;
+    let matched_ids = pull_request_dsl::pull_request
+        .inner_join(repository_dsl::provider_repository)
+        .filter(predicate)
+        .select(pull_request_dsl::id);
     let identities: Vec<(String, String, String, String, i32)> = pull_request_dsl::pull_request
         .inner_join(repository_dsl::provider_repository)
         .inner_join(
             account_dsl::provider_account
                 .on(account_dsl::id.eq(repository_dsl::provider_account_id)),
         )
-        .filter(predicate)
+        .filter(pull_request_dsl::id.eq_any(matched_ids))
         .select((
             account_dsl::provider_kind,
             account_dsl::host,
@@ -727,6 +731,10 @@ fn count_all_buckets(
     let mut identities = BTreeSet::new();
     for bucket in [PullRequestInboxBucket::Authored, PullRequestInboxBucket::ReviewRequested] {
         let predicate = inbox_predicate(accounts, bucket, filter)?;
+        let matched_ids = pull_request_dsl::pull_request
+            .inner_join(repository_dsl::provider_repository)
+            .filter(predicate)
+            .select(pull_request_dsl::id);
         let bucket_identities: Vec<(String, String, String, String, i32)> =
             pull_request_dsl::pull_request
                 .inner_join(repository_dsl::provider_repository)
@@ -734,7 +742,7 @@ fn count_all_buckets(
                     account_dsl::provider_account
                         .on(account_dsl::id.eq(repository_dsl::provider_account_id)),
                 )
-                .filter(predicate)
+                .filter(pull_request_dsl::id.eq_any(matched_ids))
                 .select((
                     account_dsl::provider_kind,
                     account_dsl::host,
@@ -763,6 +771,10 @@ fn list_inbox(
     let page = usize::try_from(limit)
         .map_err(|_| Error::Validation { reason: LIMIT_UNREPRESENTABLE.to_string() })?;
     let predicate = inbox_predicate(accounts, bucket, filter)?;
+    let matched_ids = pull_request_dsl::pull_request
+        .inner_join(repository_dsl::provider_repository)
+        .filter(predicate)
+        .select(pull_request_dsl::id);
     let mut matched: Vec<(
         DbPullRequest,
         RecordId,
@@ -776,7 +788,7 @@ fn list_inbox(
             account_dsl::provider_account
                 .on(account_dsl::id.eq(repository_dsl::provider_account_id)),
         )
-        .filter(predicate)
+        .filter(pull_request_dsl::id.eq_any(matched_ids))
         .select((
             DbPullRequest::as_select(),
             repository_dsl::provider_account_id,

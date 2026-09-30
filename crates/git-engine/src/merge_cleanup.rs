@@ -142,7 +142,9 @@ fn remove_linked_worktree(linked: &Repository, path: &str, branch_name: &str) ->
 fn prune_missing_worktree(repo: &Repository, path: &str, branch_name: &str) -> Result<(), Error> {
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
     for name in names.iter() {
-        let name = name.ok_or_else(|| refused(branch_name, MULTIPLE_WORKTREES))?;
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| refused(branch_name, MULTIPLE_WORKTREES))?;
         let registration = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         if registration.path().to_str() != Some(path) {
             continue;

@@ -17,7 +17,6 @@ interface SettingsStoreState {
   persistGeneration: number
   error: string | null
   identityError: string | null
-  sessionReadError: string | null
   sessionError: string | null
   savedWorkspaceTabCount: number | null
   savedWorkspaceTabSequence: number
@@ -51,7 +50,6 @@ export const useSettingsStore = defineStore('settings', {
     persistGeneration: FIRST_PERSIST_GENERATION,
     error: null,
     identityError: null,
-    sessionReadError: null,
     sessionError: null,
     savedWorkspaceTabCount: null,
     savedWorkspaceTabSequence: FIRST_SESSION_COUNT_SEQUENCE,
@@ -95,7 +93,6 @@ export const useSettingsStore = defineStore('settings', {
     },
     async loadIdentities(): Promise<void> {
       this.identityError = null
-      this.sessionReadError = null
       const toasts = useToastStore()
       const [store, application] = await Promise.allSettled([
         commands.getStoreIdentity(),
@@ -119,18 +116,15 @@ export const useSettingsStore = defineStore('settings', {
         if (sessionSequence !== this.savedWorkspaceTabSequence) return
         if (session.status === 'error') {
           this.savedWorkspaceTabCount = null
-          this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
-          toasts.show({ key: SETTINGS_TOAST_KEYS.sessionRead, kind: 'error', message: SETTINGS_COPY.sessionLoadFailed })
+          this.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
         } else {
           this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
-          this.sessionReadError = null
-          toasts.remove(SETTINGS_TOAST_KEYS.sessionRead)
+          this.clearSessionError()
         }
       } catch {
         if (sessionSequence === this.savedWorkspaceTabSequence) {
           this.savedWorkspaceTabCount = null
-          this.sessionReadError = SETTINGS_COPY.sessionLoadFailed
-          toasts.show({ key: SETTINGS_TOAST_KEYS.sessionRead, kind: 'error', message: SETTINGS_COPY.sessionLoadFailed })
+          this.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
         }
       }
     },
@@ -188,8 +182,7 @@ export const useSettingsStore = defineStore('settings', {
     setSavedWorkspaceTabCount(count: number): void {
       this.savedWorkspaceTabSequence += 1
       this.savedWorkspaceTabCount = count
-      this.sessionReadError = null
-      useToastStore().remove(SETTINGS_TOAST_KEYS.sessionRead)
+      this.clearSessionError()
     },
     setBranchIntegrationDefault(defaultOperation: BranchIntegrationDefault): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, defaultOperation } }))
@@ -197,10 +190,10 @@ export const useSettingsStore = defineStore('settings', {
     setBranchIntegrationChoiceMenu(showChoiceMenu: boolean): Promise<boolean> {
       return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, showChoiceMenu } }))
     },
-    reportSessionError(message: string, toastKey: string = SETTINGS_TOAST_KEYS.session): void {
+    reportSessionError(message: string): void {
       this.sessionError = message
       useToastStore().show({
-        key: toastKey,
+        key: SETTINGS_TOAST_KEYS.session,
         kind: 'error',
         message,
         action: {

@@ -237,11 +237,11 @@ describe('GcSettingsView', () => {
     const toasts = useToastStore()
     expect(toasts.items.map(toast => toast.key)).toEqual([
       SETTINGS_TOAST_KEYS.identityRead,
-      SETTINGS_TOAST_KEYS.sessionRead,
+      SETTINGS_TOAST_KEYS.session,
     ])
     await settings.loadIdentities()
     expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.identityRead)).toBe(false)
-    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(false)
   })
 
   it('persists a toggle immediately and updates the live effect without a save button', async () => {

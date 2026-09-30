@@ -157,17 +157,30 @@ describe('session restore', () => {
     expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionLoadFailed)
   })
 
-  it('keeps one saved-session read toast when Settings and startup recovery both fail', async () => {
+  it('keeps the recovery action when Settings repeats a startup session failure', async () => {
     enableRestore()
-    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
-    await useSettingsStore().loadIdentities()
     commands.getWorkspaceSession.mockRejectedValue(new Error('bridge closed'))
 
     await restoreSession()
+    await useSettingsStore().loadIdentities()
 
-    const readToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)
-    expect(readToasts).toHaveLength(1)
-    expect(readToasts[0]?.message).toBe(SETTINGS_COPY.sessionLoadFailed)
+    const sessionToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.session)
+    expect(sessionToasts).toHaveLength(1)
+    expect(sessionToasts[0]?.message).toBe(SETTINGS_COPY.sessionLoadFailed)
+    expect(sessionToasts[0]?.action?.label).toBe(SETTINGS_COPY.retrySession)
+  })
+
+  it('dismisses the session failure toast after a successful recovery retry', async () => {
+    enableRestore()
+    stubLoadRepository(null)
+    commands.getWorkspaceSession.mockRejectedValue(new Error('bridge closed'))
+    expect(await restoreSession()).toBe(false)
+    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(true)
+
+    commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: session })
+    expect(await retrySessionPersistence()).toBe(true)
+    expect(useSettingsStore().sessionError).toBeNull()
+    expect(useToastStore().items.some(toast => toast.key === SETTINGS_TOAST_KEYS.session)).toBe(false)
   })
 })
 

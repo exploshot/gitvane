@@ -95,7 +95,6 @@ export const SETTINGS_TOAST_KEYS = {
   load: 'settings-load',
   save: 'settings-save',
   identityRead: 'settings-identity-read',
-  sessionRead: 'settings-session-read',
   session: 'settings-session',
 } as const
 

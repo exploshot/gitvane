@@ -891,9 +891,8 @@ where
                 if key.is_empty() || key.len() > EXPLORER_SECTION_KEY_MAX_BYTES {
                     return Err(serde::de::Error::custom("invalid explorer section key length"));
                 }
-                let serialized_key_bytes = serde_json::to_vec(&key)
-                    .map_err(serde::de::Error::custom)?
-                    .len();
+                let serialized_key_bytes =
+                    serde_json::to_vec(&key).map_err(serde::de::Error::custom)?.len();
                 let value_bytes = if expanded {
                     EXPLORER_SECTIONS_JSON_TRUE_BYTES
                 } else {
@@ -905,7 +904,9 @@ where
                     + if count > 0 { EXPLORER_SECTIONS_JSON_SEPARATOR_BYTES } else { 0 };
                 serialized_bytes += entry_bytes;
                 if serialized_bytes > EXPLORER_SECTIONS_MAX_SERIALIZED_BYTES {
-                    return Err(serde::de::Error::custom("explorer section map exceeds size limit"));
+                    return Err(serde::de::Error::custom(
+                        "explorer section map exceeds size limit",
+                    ));
                 }
                 count += 1;
                 if count > EXPLORER_SECTIONS_MAX_ENTRIES {

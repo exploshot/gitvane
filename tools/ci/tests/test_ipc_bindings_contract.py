@@ -59,9 +59,7 @@ class IpcBindingsContractTests(unittest.TestCase):
         self.assertGreaterEqual(len(names), 200)
         self.assertEqual(len(names), COMMAND_COUNT)
         self.assertEqual(names.count("listOpenIssueTrackerIssues"), 1)
-        self.assertEqual(
-            [name for name in names if name != "listOpenIssueTrackerIssues"], expected
-        )
+        self.assertEqual(names, expected)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

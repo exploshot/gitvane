@@ -1,6 +1,6 @@
 --- a/dist/driver/plugin-client.js
 +++ b/dist/driver/plugin-client.js
-@@ -68,7 +68,12 @@
+@@ -68,7 +68,13 @@
                  resolve();
                  return;
              }

@@ -15,7 +15,8 @@ use crate::sql::records::{
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::tables::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
 use crate::sql::types::{
-    CredentialReference, ProviderHost, RecordId, StoredDeployment, StoredProviderKind,
+    CredentialReference, ProviderHost, PullRequestState, RecordId, StoredDeployment,
+    StoredProviderKind,
 };
 
 pub const REGISTER_CACHE_OPERATION: &str = "pull_request_cache_register";
@@ -183,6 +184,26 @@ impl PullRequestCacheTargetCursor {
 pub struct PullRequestCacheTargets {
     pub targets: Vec<PullRequestCacheTarget>,
     pub next_cursor: Option<PullRequestCacheTargetCursor>,
+}
+
+fn repository_needs_fact_refresh(
+    conn: &mut SqliteConnection,
+    repository_id: &RecordId,
+    provider_kind: StoredProviderKind,
+) -> diesel::QueryResult<bool> {
+    use crate::sql::schema::pull_request::dsl as pr_dsl;
+
+    let mut query =
+        pr_dsl::pull_request.filter(pr_dsl::provider_repository_id.eq(repository_id)).into_boxed();
+    query = match provider_kind {
+        StoredProviderKind::GitHub => query.filter(pr_dsl::facts_refreshed_at.is_null()),
+        StoredProviderKind::GitLab => query.filter(
+            pr_dsl::facts_refreshed_at.is_null().or(pr_dsl::state
+                .eq(PullRequestState::Open)
+                .and(pr_dsl::additions.is_null().or(pr_dsl::deletions.is_null()))),
+        ),
+    };
+    diesel::select(diesel::dsl::exists(query)).get_result(conn)
 }
 
 pub fn register_provider_account(
@@ -372,6 +393,7 @@ pub fn read_pull_request_cache(
         READ_CACHE_OPERATION,
         PULL_REQUEST_TABLE,
         connection.transaction::<PullRequestCacheSnapshot, SqlTransactionError, _>(|conn| {
+            use crate::sql::schema::provider_account::dsl as account_dsl;
             use crate::sql::schema::pull_request::dsl as pr_dsl;
             use crate::sql::schema::pull_request_sync_state::dsl as sync_dsl;
 
@@ -485,12 +507,12 @@ pub fn read_pull_request_cache(
                 items.push(record);
             }
 
-            let needs_fact_refresh: bool = diesel::select(diesel::dsl::exists(
-                pr_dsl::pull_request
-                    .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
-                    .filter(pr_dsl::facts_refreshed_at.is_null()),
-            ))
-            .get_result(conn)?;
+            let provider_kind: StoredProviderKind = account_dsl::provider_account
+                .find(&scope.provider_account_id)
+                .select(account_dsl::provider_kind)
+                .first(conn)?;
+            let needs_fact_refresh =
+                repository_needs_fact_refresh(conn, &scope.provider_repository_id, provider_kind)?;
             let refresh_pending: bool = diesel::select(diesel::dsl::exists(
                 sync_dsl::pull_request_sync_state
                     .filter(sync_dsl::provider_repository_id.eq(&scope.provider_repository_id))
@@ -532,7 +554,6 @@ pub fn list_pull_request_cache_targets(
         connection.transaction::<PullRequestCacheTargets, SqlTransactionError, _>(|conn| {
             use crate::sql::schema::provider_account::dsl as account_dsl;
             use crate::sql::schema::provider_repository::dsl as repo_dsl;
-            use crate::sql::schema::pull_request::dsl as pr_dsl;
             use crate::sql::schema::pull_request_sync_state::dsl as sync_dsl;
 
             let page_rows = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT).map_err(|_| {
@@ -574,12 +595,8 @@ pub fn list_pull_request_cache_targets(
             let targets = rows
                 .into_iter()
                 .map(|(repo, account)| {
-                    let needs_fact_refresh: bool = diesel::select(diesel::dsl::exists(
-                        pr_dsl::pull_request
-                            .filter(pr_dsl::provider_repository_id.eq(&repo.id))
-                            .filter(pr_dsl::facts_refreshed_at.is_null()),
-                    ))
-                    .get_result(conn)?;
+                    let needs_fact_refresh =
+                        repository_needs_fact_refresh(conn, &repo.id, account.provider_kind)?;
                     let refresh_pending: bool = diesel::select(diesel::dsl::exists(
                         sync_dsl::pull_request_sync_state
                             .filter(sync_dsl::provider_repository_id.eq(&repo.id))

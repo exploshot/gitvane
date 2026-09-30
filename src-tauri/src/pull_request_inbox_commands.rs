@@ -29,7 +29,7 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 
 use crate::error::IpcError;
-use crate::provider_commands::{Connection, ProviderService};
+use crate::provider_commands::{app_fact_refresh_emitter, Connection, ProviderService};
 use gitvane_core::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, partial_sync_in_progress,
 };
@@ -700,18 +700,45 @@ async fn connected_accounts(
     Ok(accounts)
 }
 
+async fn enqueue_gitlab_size_refreshes(
+    provider: &Arc<ProviderService>,
+    accounts: &[InboxAccount<ConnectionInboxSource>],
+    app: AppHandle,
+) {
+    let emit = app_fact_refresh_emitter(app);
+    for account in accounts {
+        if account
+            .source
+            .as_ref()
+            .is_ok_and(|source| source.scope().instance().kind() == ProviderKind::GitLab)
+        {
+            provider
+                .enqueue_fact_refresh_for_account(
+                    account.id.provider_account_id.as_str().to_owned(),
+                    Arc::clone(&emit),
+                )
+                .await;
+        }
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn sweep_pull_request_inbox(
+    app: AppHandle,
     provider: State<'_, Arc<ProviderService>>,
     store: State<'_, Arc<store::SqlStore>>,
     gate: State<'_, Arc<PullRequestInboxGate>>,
 ) -> Result<PrInboxSyncSummary, IpcError> {
     let accounts = connected_accounts(&provider).await?;
     let reconnect = provider.reconnect_required().await?;
-    sweep_pull_request_inbox_with(&store, &gate, &accounts, &reconnect, &SystemClock)
+    let summary = sweep_pull_request_inbox_with(&store, &gate, &accounts, &reconnect, &SystemClock)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    if summary.changed {
+        enqueue_gitlab_size_refreshes(provider.inner(), &accounts, app).await;
+    }
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -723,9 +750,13 @@ pub async fn poll_pull_request_inbox(
     gate: State<'_, Arc<PullRequestInboxGate>>,
 ) -> Result<PrInboxPollOutcome, IpcError> {
     let accounts = connected_accounts(&provider).await?;
-    poll_pull_request_inbox_with(&store, &gate, &accounts, &app, &SystemClock)
+    let outcome = poll_pull_request_inbox_with(&store, &gate, &accounts, &app, &SystemClock)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from)?;
+    if outcome.changed {
+        enqueue_gitlab_size_refreshes(provider.inner(), &accounts, app).await;
+    }
+    Ok(outcome)
 }
 
 #[tauri::command]

@@ -6,7 +6,7 @@ use store::{
     CredentialReference, ProviderAccountRecord, PullRequestInboxBucket, PullRequestInboxListing,
     PullRequestInboxObservation, PullRequestInboxStatus, PullRequestInboxSweep,
     PullRequestInboxSweepOutcome, PullRequestObservation, PullRequestState, PullRequestSyncFailure,
-    RecordId, StoredProviderKind, FIRST_INBOX_SWEEP_GENERATION,
+    PullRequestSyncScope, RecordId, StoredProviderKind, FIRST_INBOX_SWEEP_GENERATION,
 };
 
 use crate::sql_support::{
@@ -153,6 +153,98 @@ fn sync_state_rows(connection: &mut SqliteConnection) -> i64 {
     use store::sql_schema::pull_request_sync_state::dsl as sync;
 
     sync::pull_request_sync_state.count().get_result(connection).expect("sync state count")
+}
+
+#[test]
+fn gitlab_inbox_size_gap_remains_a_fact_refresh_target() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(&account))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+
+    let mut item = observe(&open_item("size-gap", 1, NEWER_UPDATED_AT));
+    item.pull_request.facts.ci_status = Some("failure".to_string());
+    item.pull_request.facts.presence.ci_status = true;
+    let first = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP,
+    )
+    .expect("first inbox sweep");
+    store::apply_pull_request_inbox_page(&mut connection, &first, &[item.clone()], BASE_TIMESTAMP)
+        .expect("inbox observation stored");
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &first,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    )
+    .expect("first inbox sweep finished");
+
+    let targets =
+        store::list_pull_request_cache_targets(&mut connection, None).expect("cache targets");
+    let population = targets.targets.len();
+    assert!(population >= 1);
+    let target = targets
+        .targets
+        .iter()
+        .find(|target| target.provider_account_id == account)
+        .expect("GitLab target");
+    assert!(target.needs_fact_refresh);
+    let scope = PullRequestSyncScope {
+        provider_account_id: account.clone(),
+        provider_repository_id: target.provider_repository_id.clone(),
+    };
+    let snapshot =
+        store::read_pull_request_cache(&mut connection, &scope, None).expect("cache snapshot");
+    assert_eq!(snapshot.items.len(), 1);
+    assert!(snapshot.needs_fact_refresh);
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let refreshed_fact_rows: i64 = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+        .filter(pr_dsl::facts_refreshed_at.is_not_null())
+        .count()
+        .get_result(&mut connection)
+        .expect("fact refresh marker");
+    assert_eq!(refreshed_fact_rows, 1);
+    assert_eq!(snapshot.items[0].facts.ci_status.as_deref(), Some("failure"));
+    assert_eq!(snapshot.items[0].facts.additions, None);
+    assert_eq!(snapshot.items[0].facts.deletions, None);
+
+    item.pull_request.facts.additions = Some(2);
+    item.pull_request.facts.deletions = Some(1);
+    item.pull_request.facts.presence.additions = true;
+    item.pull_request.facts.presence.deletions = true;
+    let second = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second inbox sweep");
+    store::apply_pull_request_inbox_page(&mut connection, &second, &[item], BASE_TIMESTAMP + STEP)
+        .expect("complete size stored");
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &second,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second inbox sweep finished");
+
+    let complete = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("complete cache targets");
+    let refreshed = complete
+        .targets
+        .iter()
+        .find(|target| target.provider_repository_id == scope.provider_repository_id)
+        .expect("refreshed target");
+    assert!(!refreshed.needs_fact_refresh);
 }
 
 #[test]

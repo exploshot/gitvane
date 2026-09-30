@@ -21,9 +21,9 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1893),
     'gitvane-core': ('issue_tracker_origin', 15),
-    'store': ('store_integration', 591),
+    'store': ('store_integration', 592),
     'ngg': ('ngg_integration', 391),
-    'providers': ('providers_integration', 605),
+    'providers': ('providers_integration', 606),
     'shared-types': ('shared_types_integration', 287),
     'workspace-runtime': ('workspace_runtime_integration', 293),
     'gitvane-cli': ('gitvane_cli_integration', 544),
@@ -48,9 +48,9 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '862d2d13aca2dfe8a36a5ae10ed4e11718e0f5b31bae7dd82c80d718b66cfe11',
     'gitvane-core': 'b6f139b04f9f44e09b10ba01423bbe810c9934217b8be047e7ac47de9e0cfb80',
-    'store': 'ff22e16745f400542353d7ba3599431bb52f44fcac6dac8f4b57db42958ab4bd',
+    'store': '40ed27b45572427b0efeca7bbaf4c32c29f9b4e8b27aa51b76aeeaac8d9e09bd',
     'ngg': '2cc7ee8f407d58096199ef4a0a96e438c4d44d16acd4a6be735d87d564034d02',
-    'providers': '60f683d4b940f5c596008cf02188f6d5e3c729098c9de2f38e0b95d4685583e3',
+    'providers': '3096aa63a5f77540ee9c0e1f984b82807560ecab76b5e55869866708b2d1cf31',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',
     'workspace-runtime': '2e31868db4a47b3793b443114cda1d796ed959c6d5308c55004ba960a0d821e6',
     'workspace-runtime+lease-test-support': 'fdc6d6142bc329d422202c51e5491eeadd76326c537e4184b3e37d38061a0348',
@@ -58,7 +58,7 @@ EXPECTED_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1892),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 590),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 591),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

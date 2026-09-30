@@ -136,9 +136,16 @@ impl GitlabAdapter {
         base_oid: Option<&str>,
         cached_head_oid: Option<&str>,
         cached_base_oid: Option<&str>,
+        cached_additions: Option<i64>,
+        cached_deletions: Option<i64>,
     ) -> Result<GitlabChangeSize> {
         let mut path = self.repository_path(repository)?;
-        if base_oid.is_some() && cached_head_oid == Some(head_oid) && cached_base_oid == base_oid {
+        if base_oid.is_some()
+            && cached_head_oid == Some(head_oid)
+            && cached_base_oid == base_oid
+            && cached_additions.is_some()
+            && cached_deletions.is_some()
+        {
             return Ok(GitlabChangeSize::Unchanged);
         }
         path.extend(["merge_requests".into(), number.to_string(), "diffs".into()]);

@@ -1422,6 +1422,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("stage_pathspec_unmatched", IpcErrorCode::StagePathspecUnmatched),
         ("worktree_lock_refused", IpcErrorCode::WorktreeLockRefused),
         ("worktree_remove_dirty", IpcErrorCode::WorktreeRemoveDirty),
+        ("worktree_remove_ignored", IpcErrorCode::WorktreeRemoveIgnored),
         ("worktree_not_a_working_tree", IpcErrorCode::WorktreeNotAWorkingTree),
         ("worktree_remove_locked", IpcErrorCode::WorktreeRemoveLocked),
         ("worktree_branch_checked_out", IpcErrorCode::Worktree),

@@ -1363,6 +1363,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "stage_pathspec_unmatched" => Ok(IpcErrorCode::StagePathspecUnmatched),
         "worktree_lock_refused" => Ok(IpcErrorCode::WorktreeLockRefused),
         "worktree_remove_dirty" => Ok(IpcErrorCode::WorktreeRemoveDirty),
+        "worktree_remove_ignored" => Ok(IpcErrorCode::WorktreeRemoveIgnored),
         "worktree_not_a_working_tree" => Ok(IpcErrorCode::WorktreeNotAWorkingTree),
         "worktree_remove_locked" => Ok(IpcErrorCode::WorktreeRemoveLocked),
         "worktree_branch_checked_out" => Ok(IpcErrorCode::Worktree),

@@ -18,6 +18,7 @@ async getProviderReview(repository: ProviderRepository, number: number) : Promis
 async loadProviderReviewPage(repository: ProviderRepository, number: number, expectedHead: string, section: ProviderReviewSection, cursor: string) : Promise<Result<ProviderReviewPage, IpcError>> {
 async submitProviderReview(request: ProviderReviewSubmit) : Promise<Result<ProviderReviewReceipt, IpcError>> {
 async syncPullRequests(repository: ProviderRepository) : Promise<Result<PrSyncSummary, IpcError>> {
+async getReviewPrecomputeProgress(review: WorkspaceReview, headOid: string) : Promise<Result<ReviewRepositoryProgress | null, IpcError>> {
 async listCachedPullRequests(repository: ProviderRepository, stateFilter: PrQueryState | null, page: number, limit: number) : Promise<Result<PrPageResponse, IpcError>> {
 async sweepPullRequestInbox() : Promise<Result<PrInboxSyncSummary, IpcError>> {
 async pollPullRequestInbox() : Promise<Result<PrInboxPollOutcome, IpcError>> {
@@ -166,6 +167,7 @@ async getStoreIdentity() : Promise<Result<StoreIdentity, IpcError>> {
 async getApplicationIdentity() : Promise<Result<ApplicationIdentity, IpcError>> {
 async openRepository() : Promise<Result<RepositoryEndpoint | null, IpcError>> {
 async canonicalizeRepositoryPath(path: string) : Promise<Result<string, IpcError>> {
+async probeRepositoryPath(path: string) : Promise<Result<boolean, IpcError>> {
 async listRepositoryGrants() : Promise<Result<RepositoryGrantList, IpcError>> {
 async revokeRepositoryGrant(identity: string) : Promise<Result<boolean, IpcError>> {
 async resolveRepositoryProviderLink(repoPath: string) : Promise<Result<ForwardRepositoryLinkOutcome, IpcError>> {

@@ -40,10 +40,10 @@ describe('worktree view persistence', () => {
     restore.mockResolvedValue('Saved commit is unavailable')
     await settle()
     expect(persistence.notice.value).toBe('Saved commit is unavailable')
-    expect(persistence.error.value).toBe('Saved state recovery failed')
+    expect(persistence.error.value).toBe('The saved workspace view needed repair and was restored where possible.')
     persistence.clearNotice()
     expect(persistence.notice.value).toBeNull()
-    expect(persistence.error.value).toBe('Saved state recovery failed')
+    expect(persistence.error.value).toBe('The saved workspace view needed repair and was restored where possible.')
   })
 
   it.each([
@@ -117,9 +117,10 @@ describe('worktree view persistence', () => {
     expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ search: 'my query' }))
   })
   it('shows corruption and save failures while keeping the view usable', async () => {
-    getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: { code: 'store', message: 'Corrupt row removed' } } })
+    getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: { code: 'view_state_recovery', message: 'Corrupt row removed at /repo/.git/worktrees/topic' } } })
     const { state, persistence } = setup(); await settle()
-    expect(persistence.error.value).toBe('Corrupt row removed')
+    expect(persistence.error.value).toBe('The saved workspace view needed repair and was restored where possible.')
+    expect(persistence.error.value).not.toContain('/repo')
     saveWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Disk full' } })
     state.value.search = 'unsaved'
     await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)

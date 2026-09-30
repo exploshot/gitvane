@@ -217,24 +217,31 @@ fn copied_or_oversized_state_recovers_without_replacing_saved_state() {
 }
 
 #[test]
-fn oversized_persisted_state_is_removed_and_can_be_replaced() {
+fn oversized_persisted_search_is_reset_without_losing_preferences_and_can_be_replaced() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().join("checkout");
     std::fs::create_dir(&worktree).unwrap();
     let key = store::worktree_view_state_key(&worktree).unwrap();
     let mut oversized = view_state(&worktree);
-    oversized.search = "x".repeat(store::DURABLE_RECORD_BUDGET_BYTES);
+    oversized.search = "x".repeat(240 * 1024);
     insert_raw(root.path(), &key, &framed(&key, &oversized));
     let sql = sql_store(root.path());
 
     let recovered = store::get_worktree_view_state(&sql, &worktree).unwrap();
-    assert!(recovered.state.is_none());
+    let restored = recovered.state.unwrap();
+    assert_eq!(restored.search, "");
+    assert_eq!(restored.layout.explorer_width, oversized.layout.explorer_width);
+    assert_eq!(restored.selected_sha, oversized.selected_sha);
+    assert_eq!(restored.graph_scroll_top, oversized.graph_scroll_top);
     assert_eq!(1, recovered.recovery.iter().count());
     assert!(matches!(
         recovered.recovery,
         Some(shared_errors::Error::ViewStateRecovery { detail, .. })
-            if detail.contains("exceeds its storage budget")
+            if detail.contains("search fields were reset")
     ));
+    let reloaded = store::get_worktree_view_state(&sql, &worktree).unwrap();
+    assert!(reloaded.recovery.is_none());
+    assert_eq!(reloaded.state.unwrap().layout.explorer_width, oversized.layout.explorer_width);
 
     let saved = view_state(&worktree);
     store::put_worktree_view_state(&sql, &saved).unwrap();

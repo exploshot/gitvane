@@ -144,7 +144,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
           const result = await commands.getWorktreeViewState(path)
           if (!current()) return
           if (result.status === 'error') { restoreError.value = `${copy.restoreFailed} ${result.error.message}`; return }
-          if (result.data.recovery !== null) restoreError.value = result.data.recovery.message
+          if (result.data.recovery !== null) restoreError.value = copy.recovered
           state = result.data.state
         }
       }

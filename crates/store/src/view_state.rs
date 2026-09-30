@@ -8,6 +8,7 @@ use redb::TableHandle;
 use shared_errors::Error;
 use shared_types::WorktreeViewState;
 
+use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::error::store_err;
 use crate::schema::{worktree_view_state_key, WORKTREE_VIEW_STATE_TABLE};
 use crate::sql::durable_records;
@@ -19,7 +20,7 @@ use crate::SqlStore;
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const LAST_PERSISTED_NANOS_BYTES: usize = 8;
 const VIEW_STATE_FRAMING_BYTES: usize = 1 + LAST_PERSISTED_NANOS_BYTES;
-const VIEW_STATE_READ_BYTES: usize = WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES + 1;
+const VIEW_STATE_READ_BYTES: usize = DURABLE_RECORD_BUDGET_BYTES + 1;
 
 pub const WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES: usize = 64 * 1024;
 pub const WORKTREE_VIEW_STATE_ROW_LIMIT: usize = 64;
@@ -57,7 +58,7 @@ pub struct WorktreeViewStateLoad {
 }
 
 enum DecodedViewState {
-    Available(Box<WorktreeViewState>),
+    Available(Box<WorktreeViewState>, Option<Error>, u64),
     Unavailable(Error),
 }
 
@@ -114,7 +115,7 @@ pub fn get_worktree_view_state(
                             detail: error.to_string(),
                         }
                     })?;
-                    let DecodedViewState::Available(ref available) = state else {
+                    let DecodedViewState::Available(ref available, _, _) = state else {
                         return Ok(state);
                     };
                     if Path::new(&available.worktree_path) != requested_path {
@@ -127,8 +128,20 @@ pub fn get_worktree_view_state(
                 });
                 let read = match decoded {
                     None => WorktreeViewStateRead { state: None, recovery: None },
-                    Some(Ok(DecodedViewState::Available(state))) => {
-                        WorktreeViewStateRead { state: Some(*state), recovery: None }
+                    Some(Ok(DecodedViewState::Available(state, recovery, stamp))) => {
+                        if recovery.is_some() {
+                            let encoded = encode_view_state(stamp, &key, &state)?;
+                            durable_records::put(
+                                connection,
+                                DURABLE_WORKTREE_VIEW_STATE_TABLE,
+                                &key,
+                                &encoded,
+                            )?;
+                            if let Some(reason) = &recovery {
+                                eprintln!("worktree view state recovered: {reason}");
+                            }
+                        }
+                        WorktreeViewStateRead { state: Some(*state), recovery }
                     }
                     Some(Ok(DecodedViewState::Unavailable(recovery))) => {
                         WorktreeViewStateRead { state: None, recovery: Some(recovery) }
@@ -161,7 +174,20 @@ pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLo
                 for record in read_view_state_rows(connection)? {
                     let key = record.record_key;
                     match decode_view_state(&key, &record.payload) {
-                        Ok(DecodedViewState::Available(state)) => states.push(*state),
+                        Ok(DecodedViewState::Available(state, recovery, stamp)) => {
+                            if let Some(reason) = recovery {
+                                let encoded = encode_view_state(stamp, &key, &state)?;
+                                durable_records::put(
+                                    connection,
+                                    DURABLE_WORKTREE_VIEW_STATE_TABLE,
+                                    &key,
+                                    &encoded,
+                                )?;
+                                eprintln!("worktree view state recovered: {reason}");
+                                recoveries.push(reason);
+                            }
+                            states.push(*state)
+                        }
                         Ok(DecodedViewState::Unavailable(recovery)) => recoveries.push(recovery),
                         Err(recovery) => {
                             recoveries.push(recovery);
@@ -275,10 +301,7 @@ fn decode_view_state(worktree_path: &str, bytes: &[u8]) -> Result<DecodedViewSta
         .get(LAST_PERSISTED_NANOS_BYTES..)
         .ok_or_else(|| recovery(TRUNCATED_FRAMING_DETAIL.to_string()))?;
 
-    if bytes.len() > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {
-        return Err(recovery("worktree view state exceeds its storage budget".to_string()));
-    }
-    let (stored_key, state): (String, WorktreeViewState) =
+    let (stored_key, mut state): (String, WorktreeViewState) =
         serde_json::from_slice(body).map_err(|error| recovery(error.to_string()))?;
     if stored_key != worktree_path || !Path::new(&state.worktree_path).is_absolute() {
         return Err(recovery("worktree view state identity does not match its row".to_string()));
@@ -300,7 +323,26 @@ fn decode_view_state(worktree_path: &str, bytes: &[u8]) -> Result<DecodedViewSta
             detail: "saved worktree identity is no longer present".to_string(),
         }));
     }
-    Ok(DecodedViewState::Available(Box::new(state)))
+    let recovered = if bytes.len() > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {
+        let detail = "oversized persisted search fields were reset";
+        state.search.clear();
+        state.explorer_query.clear();
+        if let Err(error) = encode_view_state(0, &stored_key, &state) {
+            if matches!(
+                &error,
+                Error::Store { operation, .. } if *operation == OVERSIZED_OPERATION
+            ) {
+                return Err(recovery(detail.to_string()));
+            }
+            return Err(error);
+        }
+        Some(recovery(detail.to_string()))
+    } else {
+        None
+    };
+    let stamp = last_persisted_nanos(bytes)
+        .ok_or_else(|| recovery(TRUNCATED_FRAMING_DETAIL.to_string()))?;
+    Ok(DecodedViewState::Available(Box::new(state), recovered, stamp))
 }
 
 pub(crate) fn validate_legacy_view_state(key: &str, bytes: &[u8]) -> Result<(), Error> {

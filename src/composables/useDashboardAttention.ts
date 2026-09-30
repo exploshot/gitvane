@@ -11,7 +11,6 @@ interface AttentionItem {
   repoPath: string
   repositoryName: string
   actionId: DashboardAction
-  lastKnown: boolean
   icon: IconName
   title: string
   action: string
@@ -29,7 +28,7 @@ export function useDashboardAttention() {
     for (const row of dashboard.rows) {
       const summary = row.summary
       if (summary === null) continue
-      const context = { repoPath: row.path, repositoryName: row.displayName, lastKnown: row.phase !== 'ready' || row.source === 'snapshot' }
+      const context = { repoPath: row.path, repositoryName: row.displayName }
       if (summary.conflicts > 0) {
         attention.push({ ...context, id: `${row.path}:conflicts`, actionId: 'conflicts', icon: 'warning', title: WORKSPACE_COPY.conflicts(summary.conflicts), action: WORKSPACE_COPY.resolve })
       }

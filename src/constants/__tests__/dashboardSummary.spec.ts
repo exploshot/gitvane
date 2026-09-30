@@ -1,0 +1,19 @@
+import { describe, expect, it } from 'vitest'
+
+import { DASHBOARD_ATTENTION_COPY, DASHBOARD_ROW_COPY } from '@/constants/dashboard'
+import { DASHBOARD_SUMMARY_COPY } from '@/constants/dashboardSummary'
+
+describe('dashboard summary copy', () => {
+  it('states exact repository coverage and explains a partial pull request count', () => {
+    expect(DASHBOARD_SUMMARY_COPY.checked(7, 9)).toBe('7 of 9 ready')
+    expect(DASHBOARD_SUMMARY_COPY.more(3)).toBe('3 shown')
+    expect(DASHBOARD_SUMMARY_COPY.moreCached).toBe('More available')
+    expect(DASHBOARD_SUMMARY_COPY.partialStatus).toBe('Some statuses unavailable')
+  })
+
+  it('labels recent repository freshness and unavailable paths in plain language', () => {
+    expect(DASHBOARD_ROW_COPY.action).toBe('Open & checked')
+    expect(DASHBOARD_ATTENTION_COPY.incomplete(2)).toBe('2 repositories could not be checked.')
+    expect(DASHBOARD_ATTENTION_COPY.showIncomplete(2)).toBe('Show 2 unavailable repositories')
+  })
+})

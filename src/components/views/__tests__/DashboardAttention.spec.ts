@@ -104,11 +104,11 @@ describe('Dashboard attention', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.checking)
-    expect(wrapper.text()).toContain(WORKSPACE_COPY.snapshot)
+    expect(wrapper.text()).not.toContain('Last checked status')
     repository.$patch({ loadState: 'error', error: { code: 'repo', message: 'Disk unavailable' } })
     await wrapper.vm.$nextTick()
     expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.incomplete(1))
-    expect(wrapper.text()).toContain(WORKSPACE_COPY.snapshot)
+    expect(wrapper.text()).not.toContain('Last checked status')
     expect(wrapper.findAll('li')).toHaveLength(1)
   })
 

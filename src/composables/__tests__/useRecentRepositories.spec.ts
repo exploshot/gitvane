@@ -20,6 +20,10 @@ afterEach(() => {
 })
 
 describe('useRecentRepositories', () => {
+  it('keeps development recents separate from the release profile', () => {
+    if (import.meta.env.DEV) expect(RECENT_REPOSITORIES_KEY).toBe('gitvane.recentRepositories.dev.v1')
+  })
+
   it('returns an empty history for an absent entry', () => {
     expect(readRecentRepositories()).toEqual([])
     expect(localStorage.getItem).toHaveBeenCalledWith(RECENT_REPOSITORIES_KEY)
@@ -34,6 +38,23 @@ describe('useRecentRepositories', () => {
     recent.recordRepository('/alpha', 3)
     expect(recent.repositories).toHaveLength(population)
     expect(recent.repositories).toEqual([{ path: '/alpha', openedAt: 3 }, { path: '/beta', openedAt: 2 }])
+    expect(readRecentRepositories()).toEqual(recent.repositories)
+  })
+
+  it('removes a recent repository and restores it without changing its timestamp', () => {
+    const recent = useRecentRepositories()
+    recent.recordRepository('/alpha', 1)
+    recent.recordRepository('/beta', 2)
+    expect(recent.repositories.length).toBeGreaterThan(0)
+
+    const removed = recent.removeRepository('/alpha')
+    expect(removed).toEqual({ path: '/alpha', openedAt: 1 })
+    expect(recent.repositories).toEqual([{ path: '/beta', openedAt: 2 }])
+    expect(readRecentRepositories()).toEqual(recent.repositories)
+
+    if (removed === null) throw new Error('The seeded repository must be removable')
+    recent.restoreRepository(removed)
+    expect(recent.repositories).toEqual([{ path: '/beta', openedAt: 2 }, removed])
     expect(readRecentRepositories()).toEqual(recent.repositories)
   })
 

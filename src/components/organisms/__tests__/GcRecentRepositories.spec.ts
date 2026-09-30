@@ -8,6 +8,7 @@ import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
+import { useToastStore } from '@/stores/toasts'
 
 enableAutoUnmount(afterEach)
 beforeEach(() => { localStorage.removeItem(RECENT_REPOSITORIES_KEY) })
@@ -17,7 +18,7 @@ function mountRecent() {
   const recent = useRecentRepositories(pinia)
   const repository = useRepositoryStore(pinia)
   const wrapper = mount(GcRecentRepositories, { global: { plugins: [pinia] } })
-  return { wrapper, recent, repository }
+  return { wrapper, recent, repository, toasts: useToastStore(pinia) }
 }
 
 describe('GcRecentRepositories', () => {
@@ -52,6 +53,25 @@ describe('GcRecentRepositories', () => {
 
     expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(0)
     expect(wrapper.text()).toContain(WORKSPACE_COPY.noMatches)
+  })
+
+  it('removes a repository from recents and offers an undo toast action', async () => {
+    const { wrapper, recent, toasts } = mountRecent()
+    recent.recordRepository('/work/alpha', 1)
+    recent.recordRepository('/work/beta', 2)
+    expect(recent.repositories.length).toBeGreaterThan(0)
+    await wrapper.vm.$nextTick()
+
+    const remove = wrapper.get('button[aria-label="Remove from recents: beta"]')
+    await remove.trigger('click')
+
+    expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/alpha'])
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.message).toBe('Repository removed from recents.')
+    const toast = toasts.items[0]
+    if (toast === undefined) throw new Error('Removing a seeded repository must show a toast')
+    await toasts.act(toast.id)
+    expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta', '/work/alpha'])
   })
 
   it('exposes a labeled, keyboard-operable search field and repository cards', async () => {

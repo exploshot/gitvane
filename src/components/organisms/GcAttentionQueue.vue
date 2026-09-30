@@ -65,7 +65,6 @@ async function act(path: string, action: DashboardAction): Promise<void> {
               <div class="min-w-0 flex-1">
                 <p class="truncate text-gc-13 font-semibold" :title="visibleRepositoryText(item.repoPath)">{{ item.repositoryName }}</p>
                 <p class="mt-gc-2 text-gc-12" :class="item.actionId === 'conflicts' ? 'text-red' : 'text-tx2'">{{ item.title }}</p>
-                <p v-if="item.lastKnown" class="mt-gc-4 text-gc-11 text-tx2">{{ WORKSPACE_COPY.snapshot }}</p>
               </div>
               <GcButton variant="ghost" size="row" class="attention-action !h-auto !min-h-gc-28 !whitespace-normal !py-gc-4 !text-gc-12" :disabled="pendingPath !== null" :aria-label="DASHBOARD_ATTENTION_COPY.actionLabel(item.action, item.repositoryName)" @click="act(item.repoPath, item.actionId)">
                 {{ pendingPath === item.repoPath && pendingAction === item.actionId ? DASHBOARD_ATTENTION_COPY.pending : item.action }}

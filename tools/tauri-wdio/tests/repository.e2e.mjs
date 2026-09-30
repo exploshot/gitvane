@@ -15,6 +15,7 @@ const peer = process.env.GITVANE_E2E_PEER_PATH
 if (!peer) throw new Error('GITVANE_E2E_PEER_PATH is required')
 const MIN_INITIAL_COMMITS = 1
 const MIN_DISTINCT_HUNKS = 2
+const RECENT_REPOSITORIES_STORAGE_KEY = 'gitvane.recentRepositories.v1'
 const PURGE_BACKUP_ROOT = 'refs/gitvane/purge'
 const RESOLVED_REBASE = 'resolved replay\n'
 const RESOLVED_MERGE = 'resolved merge\n'
@@ -455,8 +456,28 @@ async function prepareConflictingRebase() {
 }
 
 describe('real binary repository workflow', () => {
+  let savedRecentRepositories
+
   before(async () => {
     await browser.switchToWindow(await browser.getWindowHandle())
+    savedRecentRepositories = await browser.execute((key) => {
+      const originalSetItem = Storage.prototype.setItem
+      window.__gitvaneOriginalStorageSetItem = originalSetItem
+      Storage.prototype.setItem = function (candidate, value) {
+        if (candidate !== key) originalSetItem.call(this, candidate, value)
+      }
+      return localStorage.getItem(key)
+    }, RECENT_REPOSITORIES_STORAGE_KEY)
+  })
+
+  after(async () => {
+    await browser.execute(({ key, value }) => {
+      const originalSetItem = window.__gitvaneOriginalStorageSetItem
+      if (typeof originalSetItem === 'function') Storage.prototype.setItem = originalSetItem
+      delete window.__gitvaneOriginalStorageSetItem
+      if (value === null) localStorage.removeItem(key)
+      else originalSetItem.call(localStorage, key, value)
+    }, { key: RECENT_REPOSITORIES_STORAGE_KEY, value: savedRecentRepositories })
   })
 
   beforeEach(async () => {

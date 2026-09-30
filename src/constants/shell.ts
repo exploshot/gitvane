@@ -2,7 +2,9 @@ export type ShellView = 'home' | 'repository' | 'pullRequests' | 'review' | 'age
 export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical'
 export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
 
-export const RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.v1'
+export const RECENT_REPOSITORIES_KEY = import.meta.env.DEV
+  ? 'gitvane.recentRepositories.dev.v1'
+  : 'gitvane.recentRepositories.v1'
 export const RECENT_REPOSITORIES_LIMIT = 9
 export const RECENT_REPOSITORIES_PREVIEW = 3
 export const MORNING_END_HOUR = 12

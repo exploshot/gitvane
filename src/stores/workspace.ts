@@ -366,6 +366,8 @@ export const useWorkspaceStore = defineStore('workspace', {
       const index = this.tabs.findIndex((tab) => tab.id === id)
       if (index === NO_TAB_INDEX) return this.activeTabId
       const closingActive = this.activeTabId === id
+      const repository = useRepositoryStore()
+      const closingRepoPath = repository.resolveTab(id)?.state.repoPath
       this.tabs.splice(index, SINGLE_TAB_REMOVAL)
       delete this.inspectionViews[id]
       delete this.repositoryViews[id]
@@ -375,12 +377,15 @@ export const useWorkspaceStore = defineStore('workspace', {
       delete this.explorerExpansions[id]
       delete this.commitDrafts[id]
       useReviewTabsStore().close(id)
-      useLocalPullRequestsStore().closeReview(id)
+      const localPullRequests = useLocalPullRequestsStore()
+      localPullRequests.closeReview(id)
+      if (closingRepoPath !== undefined && localPullRequests.repoPath === closingRepoPath) {
+        localPullRequests.clearRepository()
+      }
       void useReviewDraftsStore().close(id)
       for (const [child, parent] of Object.entries(this.parentTabs)) {
         if (parent === id) delete this.parentTabs[child]
       }
-      const repository = useRepositoryStore()
       const conflict = useConflictStore()
       const rebase = useRebaseStore()
       const shell = useShellStore()

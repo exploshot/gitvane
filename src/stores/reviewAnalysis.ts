@@ -65,6 +65,7 @@ function monotonicReviewProgress(
   if (next.stacksPersisted != null && previous.stacksPersisted != null && next.stacksPersisted < previous.stacksPersisted) return null
   return {
     ...next,
+    stage: next.stage ?? previous.stage,
     filesDone: next.filesDone ?? previous.filesDone,
     filesTotal: next.filesTotal ?? previous.filesTotal,
     stacksDone: next.stacksDone ?? previous.stacksDone,
@@ -691,9 +692,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.transient.recovery = 'syncAndRetry'
           return
         }
+        const queuedProgress = headOid === null ? null
+          : unwrapIpc(await commands.getReviewPrecomputeProgress(review, headOid), ReviewAnalysisApiError)
+        if (!this.isCurrent(key, generation)) return
         const record = this.activate(manifest.scope)
-        record.phase = manifest.complete ? null : this.transient.phase
-        record.progress = manifest.complete ? null : this.transient.progress
+        record.phase = queuedProgress?.phase ?? (manifest.complete ? null : this.transient.phase)
+        record.progress = queuedProgress ?? (manifest.complete ? null : this.transient.progress)
         record.repositoryRefusal = null
         record.manifest = markRaw(manifest)
         record.review = review
@@ -706,11 +710,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
         record.analysis = assembledAnalysis(record)
         record.loading = false
-        record.analyzing = !manifest.complete
+        record.analyzing = !manifest.complete || queuedProgress !== null
         record.error = null
         record.recovery = null
         await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
-        if (!manifest.complete) void this.followPublication(review, headOid, key, generation, record)
+        if (record.analyzing) void this.followPublication(review, headOid, key, generation, record)
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           this.transient.loading = false
@@ -730,9 +734,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         while (this.isCurrent(key, generation) && record.analyzing) {
           await new Promise<void>(resolve => setTimeout(resolve, REVIEW_PRECOMPUTE_POLL_MS))
           if (!this.isCurrent(key, generation)) return
+          let queuedProgress: ReviewRepositoryProgress | null = null
           if (headOid !== null) {
-            const progress = unwrapIpc(await commands.getReviewPrecomputeProgress(review, headOid), ReviewAnalysisApiError)
-            if (progress !== null) this.updateProgress(key, generation, progress)
+            queuedProgress = unwrapIpc(await commands.getReviewPrecomputeProgress(review, headOid), ReviewAnalysisApiError)
+            if (queuedProgress !== null) this.updateProgress(key, generation, queuedProgress)
           }
           const manifest = await fetchManifest(review, progress => this.updateProgress(key, generation, progress))
           if (!this.isCurrent(key, generation) || manifest === null) return
@@ -744,7 +749,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             record.manifest = markRaw(manifest)
             await this.focusStack(record.activeOrdinal)
           }
-          if (manifest.complete) {
+          if (manifest.complete && queuedProgress === null) {
             record.analyzing = false
             record.phase = null
             record.progress = null
@@ -760,26 +765,25 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async analyze(review: WorkspaceReview, headOid: string): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
-      const generation = ++this.requestGeneration
-      this.activeKey = key
-      this.activeReview = review
-      this.clearSelectedDiff()
-      this.invalidateFileDiffRequests()
-      this.activeScopeKey = null
-      this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving' }
-      const pending = this.transient
+      if (this.activeKey !== key || !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading) {
+        void this.load(review, headOid, true)
+      }
+      const generation = this.requestGeneration
       try {
         const manifest = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
         if (!validManifest(manifest)) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         if (manifest.scope.headOid !== headOid) {
-          pending.analyzing = false
-          pending.phase = null
-          pending.error = REVIEW_ANALYSIS_COPY.stale
-          pending.recovery = 'syncAndRetry'
+          this.requestGeneration += 1
+          this.active.loading = false
+          this.active.analyzing = false
+          this.active.phase = null
+          this.active.error = REVIEW_ANALYSIS_COPY.stale
+          this.active.recovery = 'syncAndRetry'
           return
         }
+        this.requestGeneration += 1
+        const completedGeneration = this.requestGeneration
         const record = this.activate(manifest.scope)
         record.phase = null
         record.progress = null
@@ -797,12 +801,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.error = null
         record.recovery = null
         record.analyzing = false
-        await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, generation)])
+        await Promise.all([this.focusStack(0), this.restorePreferences(manifest.scope, key, completedGeneration)])
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
-          failTarget(pending, reason)
-          pending.analyzing = false
-          pending.phase = null
+          this.requestGeneration += 1
+          failTarget(this.active, reason)
+          this.active.loading = false
+          this.active.analyzing = false
+          this.active.phase = null
         }
       }
     },

@@ -132,7 +132,7 @@ pub mod review_analysis;
 pub mod review_anchor;
 pub mod review_order;
 pub mod review_repository;
-pub use review_repository::{ReviewRepositoryPhase, ReviewRepositoryProgress};
+pub use review_repository::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRepositoryProgress};
 
 pub use dependency_insights::{
     default_enabled_ecosystems, AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding,

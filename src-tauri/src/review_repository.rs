@@ -75,6 +75,7 @@ pub(crate) fn progress(
     channel
         .send(ReviewRepositoryProgress {
             phase,
+            stage: None,
             files_done: None,
             files_total: None,
             stacks_done: None,

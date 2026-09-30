@@ -143,7 +143,7 @@ describe('review analysis store', () => {
       let reads = 0
       mockCommands.getReviewAnalysisManifest.mockImplementation(async () => ok(snapshots[Math.min(reads++, snapshots.length - 1)]))
       mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
-      mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
+      mockCommands.getReviewPrecomputeProgress.mockImplementation(async () => ok(reads >= snapshots.length - 1 ? null : {
         phase: 'analyzing', filesDone: 3, filesTotal: 3,
         stacksDone: 2, stacksTotal: 2, stacksPersisted: 1,
       }))
@@ -172,10 +172,10 @@ describe('review analysis store', () => {
       mockCommands.getReviewAnalysisManifest.mockResolvedValueOnce({
         status: 'error', error: { code: 'not_found', message: 'review analysis manifest is pending' },
       })
-      mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
+      mockCommands.getReviewPrecomputeProgress.mockResolvedValueOnce(ok({
         phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
         stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
-      }))
+      })).mockResolvedValue(ok(null))
       const store = useReviewAnalysisStore()
       const loading = store.load(review, headOid)
       await Promise.resolve()
@@ -191,6 +191,22 @@ describe('review analysis store', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('subscribes retry to a sync job while the automatic manifest load is in flight', async () => {
+    let releaseLoad!: (value: unknown) => void
+    mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(resolve => { releaseLoad = resolve }))
+    mockCommands.analyzePullRequest.mockRejectedValue(captureRefusal('headMoved'))
+    const store = useReviewAnalysisStore()
+    const opening = store.load(review, headOid)
+    expect(store.active.loading).toBe(true)
+    await store.analyze(review, headOid)
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    expect(store.active.error).toBe(REVIEW_CAPTURE_COPY.headMoved)
+    expect(store.active.recovery).toBe('syncAndRetry')
+    releaseLoad(ok(paged(analysis())))
+    await opening
+    expect(store.active.error).toBe(REVIEW_CAPTURE_COPY.headMoved)
   })
 
   it('keeps analyzing progress monotonic when a manifest poll reports resolving', async () => {

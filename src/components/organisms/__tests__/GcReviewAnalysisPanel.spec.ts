@@ -335,7 +335,7 @@ describe('GcReviewAnalysisPanel', () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
       analysis: analysis(), density: '1x', analyzing: true, phase: 'analyzing',
       progress: {
-        phase: 'analyzing', filesDone: 1200, filesTotal: 3145,
+        phase: 'analyzing', stage: 'buildingStacks', filesDone: 1200, filesTotal: 3145,
         stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
       },
     } })
@@ -354,7 +354,7 @@ describe('GcReviewAnalysisPanel', () => {
     const wrapper = mount(GcReviewAnalysisPanel, { props: {
       analysis: null, density: '1x', analyzing: true, phase: 'analyzing',
       progress: {
-        phase: 'analyzing', filesDone: 3145, filesTotal: 3145,
+        phase: 'analyzing', stage: 'grouping', filesDone: 3145, filesTotal: 3145,
         stacksDone: null, stacksTotal: null, stacksPersisted: 0,
       },
     } })
@@ -362,14 +362,14 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.get('.review-analysis-busy').text()).toContain(REVIEW_ANALYSIS_COPY.progressPartition)
     expect(filesFinished).toBeLessThan(1)
     await wrapper.setProps({ progress: {
-      phase: 'analyzing', filesDone: 3145, filesTotal: 3145,
+      phase: 'analyzing', stage: 'buildingStacks', filesDone: 3145, filesTotal: 3145,
       stacksDone: 0, stacksTotal: 8, stacksPersisted: 0,
     } })
     const stacksKnown = Number(wrapper.get('progress').attributes('value'))
     expect(wrapper.get('.review-analysis-busy').text()).toContain(REVIEW_ANALYSIS_COPY.progressDetail)
     expect(stacksKnown).toBeGreaterThanOrEqual(filesFinished)
     await wrapper.setProps({ progress: {
-      phase: 'analyzing', filesDone: 3145, filesTotal: 3145,
+      phase: 'analyzing', stage: 'saving', filesDone: 3145, filesTotal: 3145,
       stacksDone: 8, stacksTotal: 8, stacksPersisted: 8,
     } })
     expect(Number(wrapper.get('progress').attributes('value'))).toBeGreaterThan(stacksKnown)

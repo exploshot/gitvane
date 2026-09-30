@@ -11,9 +11,20 @@ pub enum ReviewRepositoryPhase {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ReviewAnalysisStage {
+    ProcessingFiles,
+    Grouping,
+    BuildingStacks,
+    Saving,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewRepositoryProgress {
     pub phase: ReviewRepositoryPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<ReviewAnalysisStage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_done: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

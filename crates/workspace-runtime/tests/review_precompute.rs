@@ -11,12 +11,65 @@ use shared_types::{
 use tokio::sync::{mpsc, Notify, Semaphore};
 use workspace_runtime::review_precompute::{
     complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
-    precompute_manifest_current, ReviewPrecomputeQueue, REVIEW_PRECOMPUTE_CAPACITY,
+    precompute_manifest_current, ReviewPrecomputeQueue, ReviewPrecomputeStatus,
+    REVIEW_PRECOMPUTE_CAPACITY,
 };
 
 const TEST_DEADLINE: Duration = Duration::from_secs(2);
 const ORIGINAL_DIGEST: &str = "original-order-rules";
 const REPLACEMENT_DIGEST: &str = "replacement-order-rules";
+
+#[tokio::test]
+async fn sync_then_retry_subscribes_to_one_analysis_and_its_outcome() {
+    let queue = ReviewPrecomputeQueue::default();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(Notify::new());
+    let first_starts = Arc::clone(&starts);
+    let first_gate = Arc::clone(&gate);
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                first_starts.fetch_add(1, Ordering::SeqCst);
+                first_gate.notified().await;
+                Ok(())
+            },
+        )
+        .expect("sync enqueues analysis");
+    let retry_starts = Arc::clone(&starts);
+    let mut subscription = queue
+        .enqueue_with_subscription(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                retry_starts.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .expect("retry subscribes to sync job");
+    tokio::time::timeout(TEST_DEADLINE, async {
+        while starts.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("analysis starts");
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert!(matches!(&*subscription.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    gate.notify_one();
+    tokio::time::timeout(TEST_DEADLINE, subscription.changed())
+        .await
+        .expect("job settles")
+        .expect("status remains open");
+    assert!(matches!(&*subscription.borrow(), ReviewPrecomputeStatus::Finished(Ok(()))));
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    queue.shutdown_and_drain().await.expect("drain");
+}
 
 #[test]
 fn complete_manifest_with_changed_order_rules_requires_precompute() {
@@ -65,11 +118,20 @@ fn complete_manifest_with_changed_order_rules_requires_precompute() {
 async fn opening_during_running_precompute_attaches_without_starting_another_job() {
     let queue = ReviewPrecomputeQueue::default();
     let (started, mut received) = mpsc::unbounded_channel();
+    let release = Arc::new(Notify::new());
+    let wait = Arc::clone(&release);
     queue
-        .enqueue("account".into(), "review".into(), "head".into(), async move {
-            started.send(()).expect("running job starts");
-            std::future::pending().await
-        })
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, cancellation| async move {
+                started.send(()).expect("running job starts");
+                wait.notified().await;
+                cancellation.checkpoint()
+            },
+        )
         .expect("admit precompute");
     tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("precompute starts");
     let second_starts = Arc::new(AtomicUsize::new(0));
@@ -90,6 +152,7 @@ async fn opening_during_running_precompute_attaches_without_starting_another_job
     assert_eq!(second_starts.load(Ordering::SeqCst), 0);
     assert!(queue.progress("review", "head").expect("active progress").is_some());
     queue.cancel("review").expect("cancel running job");
+    release.notify_one();
     queue.shutdown_and_drain().await.expect("drain");
 }
 
@@ -229,6 +292,7 @@ async fn replacing_head_cancels_running_work_and_skips_obsolete_queue_entries() 
             0,
             ReviewRepositoryProgress {
                 phase: ReviewRepositoryPhase::Analyzing,
+                stage: None,
                 files_done: Some(1),
                 files_total: Some(2),
                 stacks_done: None,

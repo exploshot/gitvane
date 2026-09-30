@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
+
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     dto::{ChangedFile, FileChangeKind},
@@ -61,6 +62,22 @@ const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
 
+async fn analyze_pull_request_manifest_impl(
+    review: WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+    credentials: &Arc<dyn RepositoryCredentials>,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<ReviewAnalysisManifest, IpcError> {
+    let scope =
+        run_review_analysis(review, store, provider, credentials, service, progress, None).await?;
+    store
+        .get_review_analysis_manifest(scope)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))
+}
 async fn load_analysis(
     store: &store::SqlStore,
     scope: ReviewAnalysisScope,

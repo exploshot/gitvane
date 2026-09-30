@@ -29,7 +29,7 @@ import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_REPOSITORY_PHASE_COPY,
+  reviewProgressLabel,
   reviewProgressFraction,
   REVIEW_PROGRESS_MAX,
   REVIEW_CANVAS_ARIA,
@@ -207,9 +207,7 @@ const stepTotal = computed(() => steps.value.length)
 const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepIndex.value + 1, stepTotal.value)))
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
 const busy = computed(() => props.loading || props.analyzing)
-const busyLabel = computed(() => props.phase === null
-  ? (props.analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading)
-  : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
+const busyLabel = computed(() => reviewProgressLabel(props.phase, props.progress, props.analyzing))
 const progressValue = computed(() => reviewProgressFraction(props.progress, props.phase))
 const currentStepId = computed(() => selectedId.value)
 const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])

@@ -14,7 +14,7 @@ import { useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_REPOSITORY_PHASE_COPY,
+  reviewProgressLabel,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_SKELETON_LINES,
   REVIEW_TREE_INDENT_PX,
@@ -115,12 +115,7 @@ const confidence = computed(() => props.analysis?.confidence === null || props.a
   : `${Math.round(props.analysis.confidence * 100)}%`)
 const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
 const busy = computed(() => props.loading || props.analyzing)
-const busyLabel = computed(() => props.phase === null
-  ? (props.analyzing ? copy.analyzing : copy.loading)
-  : props.phase !== 'analyzing' ? REVIEW_REPOSITORY_PHASE_COPY[props.phase]
-    : props.progress?.stacksTotal == null ? copy.progressPartition
-      : (props.progress.stacksDone ?? 0) < props.progress.stacksTotal ? copy.progressDetail
-        : copy.progressPublishing)
+const busyLabel = computed(() => reviewProgressLabel(props.phase, props.progress, props.analyzing))
 const progressValue = computed(() => reviewProgressFraction(props.progress, props.phase))
 const actionLabel = computed(() => {
   if (props.error !== null) return props.recovery === 'linkLocalRepository' ? copy.linkLocalRepository : copy.retry

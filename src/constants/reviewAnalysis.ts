@@ -3,6 +3,7 @@ import type {
   IpcReviewRepositoryRefusal,
   ReviewRepositoryPhase,
   ReviewRepositoryProgress,
+  ReviewAnalysisStage,
   ReviewChangeKind,
   ReviewDensity,
   ReviewFileLineCoverage,
@@ -376,6 +377,23 @@ export const REVIEW_REPOSITORY_PHASE_COPY: Record<ReviewRepositoryPhase, string>
   preparingRepository: 'Preparing repository',
   analyzing: REVIEW_ANALYSIS_COPY.analyzing,
   complete: REVIEW_ANALYSIS_COPY.loading,
+}
+
+export const REVIEW_ANALYSIS_STAGE_COPY: Record<ReviewAnalysisStage, string> = {
+  processingFiles: 'Processing changed files…',
+  grouping: REVIEW_ANALYSIS_COPY.progressPartition,
+  buildingStacks: REVIEW_ANALYSIS_COPY.progressDetail,
+  saving: REVIEW_ANALYSIS_COPY.progressPublishing,
+}
+
+export function reviewProgressLabel(
+  phase: ReviewRepositoryPhase | null,
+  progress: ReviewRepositoryProgress | null,
+  analyzing: boolean,
+): string {
+  if (phase === null) return analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading
+  if (phase === 'analyzing' && progress?.stage != null) return REVIEW_ANALYSIS_STAGE_COPY[progress.stage]
+  return REVIEW_REPOSITORY_PHASE_COPY[phase]
 }
 
 export const REVIEW_REPOSITORY_REFUSAL_COPY: Record<IpcReviewRepositoryRefusal['kind'], string> = {

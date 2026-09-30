@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::json;
-use shared_types::{ReviewRepositoryPhase, ReviewRepositoryProgress};
+use shared_types::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRepositoryProgress};
 
 const MIN_PHASES: usize = 4;
 const MIN_REFUSALS: usize = 16;
@@ -34,6 +34,7 @@ fn preparation_phases_round_trip_without_ready_failure() {
     for (phase, wire) in cases {
         let progress = ReviewRepositoryProgress {
             phase,
+            stage: None,
             files_done: None,
             files_total: None,
             stacks_done: None,
@@ -55,6 +56,7 @@ fn preparation_phases_round_trip_without_ready_failure() {
     }
     let measured = ReviewRepositoryProgress {
         phase: ReviewRepositoryPhase::Analyzing,
+        stage: None,
         files_done: Some(1200),
         files_total: Some(3145),
         stacks_done: Some(2),
@@ -70,6 +72,20 @@ fn preparation_phases_round_trip_without_ready_failure() {
             .expect("measured progress round trip"),
         measured
     );
+    for (stage, wire) in [
+        (ReviewAnalysisStage::ProcessingFiles, "processingFiles"),
+        (ReviewAnalysisStage::Grouping, "grouping"),
+        (ReviewAnalysisStage::BuildingStacks, "buildingStacks"),
+        (ReviewAnalysisStage::Saving, "saving"),
+    ] {
+        let update = ReviewRepositoryProgress { stage: Some(stage), ..measured };
+        let value = serde_json::to_value(update).expect("stage serializes");
+        assert_eq!(value["stage"], wire);
+        assert_eq!(
+            serde_json::from_value::<ReviewRepositoryProgress>(value).expect("stage round trip"),
+            update
+        );
+    }
     serde_json::from_value::<ReviewRepositoryProgress>(json!({
         "phase": "complete", "error": "offline"
     }))

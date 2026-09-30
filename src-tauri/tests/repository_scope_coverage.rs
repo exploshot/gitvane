@@ -89,7 +89,8 @@ const DEPENDENCY_REVISION_READER: &str = "read_at";
 const MANAGED_REVIEW_DISPATCH_SOURCE: &str = "src/ipc/dispatch/managed_review.rs";
 const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 0] = [];
 const REVIEW_ANALYSIS_COMMAND: &str = "analyze_pull_request";
-const REVIEW_ANALYSIS_MANIFEST_IMPL: &str = "analyze_pull_request_manifest_impl";
+const REVIEW_ANALYSIS_QUEUE_WORK: &str = "review_precompute_work";
+const REVIEW_ANALYSIS_QUEUE_ADMISSION: &str = "enqueue_with_subscription";
 const REVIEW_ANALYSIS_RUN: &str = "run_review_analysis";
 const REVIEW_REPOSITORY_SOURCE: &str = "src/review_repository.rs";
 const REVIEW_REPOSITORY_RUN: &str = "run";
@@ -4217,16 +4218,20 @@ fn managed_review_analysis_reaches_the_verified_sandbox_capability() {
         "{REVIEW_ANALYSIS_COMMAND} must receive the capability through dispatch, not name git_engine"
     );
     assert!(
-        history_call_names(command).contains(REVIEW_ANALYSIS_MANIFEST_IMPL),
-        "{REVIEW_ANALYSIS_COMMAND} must delegate to {REVIEW_ANALYSIS_MANIFEST_IMPL}"
+        history_call_names(command).contains(REVIEW_ANALYSIS_QUEUE_ADMISSION),
+        "{REVIEW_ANALYSIS_COMMAND} must join the precompute queue"
+    );
+    assert!(
+        history_call_names(command).contains(REVIEW_ANALYSIS_QUEUE_WORK),
+        "{REVIEW_ANALYSIS_COMMAND} must delegate to {REVIEW_ANALYSIS_QUEUE_WORK}"
     );
 
     let analysis = parse(REVIEW_ANALYSIS_SOURCE);
     let analysis_functions = free_functions(&analysis);
-    let manifest_implementation = analysis_functions
-        .get(REVIEW_ANALYSIS_MANIFEST_IMPL)
-        .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_MANIFEST_IMPL} must be defined"));
-    assert!(history_call_names(&manifest_implementation.block).contains(REVIEW_ANALYSIS_RUN));
+    let queue_work = analysis_functions
+        .get(REVIEW_ANALYSIS_QUEUE_WORK)
+        .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_QUEUE_WORK} must be defined"));
+    assert!(history_call_names(&queue_work.block).contains(REVIEW_ANALYSIS_RUN));
     let implementation = analysis_functions
         .get(REVIEW_ANALYSIS_RUN)
         .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_RUN} must be defined"));

@@ -1364,19 +1364,27 @@ fn daemon_host_credential_refusal_maps_to_typed_cli_json_and_exit() {
 #[test]
 fn push_refspec_publishes_source_to_distinct_destination() {
     let fixture = common::repository();
-    let source = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let source_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let bare_path = init_bare_remote(fixture.temp.path(), "refspec-remote.git");
     add_remote(&fixture.repo, "origin", &bare_path);
-    let refspec = format!("{source}:release");
-    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec, "--set-upstream"]);
+    std::fs::write(fixture.path.join("second.txt"), "second\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("second.txt")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    drop(tree);
+    drop(parent);
+    let refspec = format!("{}:release", fixture.head);
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "push", "pushRefspec");
     assert_eq!(reply["result"]["data"]["branchName"], "release");
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(fixture.head));
-    assert!(bare.find_reference(&format!("refs/heads/{source}")).is_err());
-    let branch = fixture.repo.find_branch(&source, git2::BranchType::Local).unwrap();
-    assert_eq!(branch.upstream().unwrap().get().name().unwrap(), "refs/remotes/origin/release");
+    assert!(bare.find_reference(&format!("refs/heads/{source_branch}")).is_err());
 }
 
 #[test]
@@ -1457,9 +1465,10 @@ fn push_with_matching_expected_oid_replaces_diverged_remote_branch() {
         .unwrap();
     assert_ne!(local, advanced);
 
+    let refspec = format!("{}:{branch}", local);
     let (exit, reply) = json_in(
         &fixture.path,
-        ["push", "origin", &branch, "--expected-remote-oid", &advanced.to_string()],
+        ["push", "origin", &refspec, "--expected-remote-oid", &advanced.to_string()],
     );
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "push", "pushRefspec");

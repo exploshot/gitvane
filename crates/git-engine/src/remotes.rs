@@ -1029,7 +1029,11 @@ fn push_named_branch_with_checkpoint(
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let (source_ref, local_oid, is_tag) =
         resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?;
-    let refspec_prefix = if target.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
+    let refspec_prefix = if target.force || target.expected_oid.is_some() {
+        FORCE_REFSPEC_PREFIX
+    } else {
+        PLAIN_REFSPEC_PREFIX
+    };
     let destination_ref =
         if is_tag { format!("{LOCAL_TAG_REF_PREFIX}{branch_name}") } else { branch_ref };
     let refspec =
@@ -1102,7 +1106,10 @@ fn push_named_branch_with_checkpoint(
             }
         }
     } else if let Some(remote_oid) = advertised_oid {
-        if !target.force && !is_fast_forward(&repo, local_oid, remote_oid)? {
+        if !target.force
+            && target.expected_oid.is_none()
+            && !is_fast_forward(&repo, local_oid, remote_oid)?
+        {
             return Err(Error::PushNonFastForward {
                 remote_name,
                 branch_name,

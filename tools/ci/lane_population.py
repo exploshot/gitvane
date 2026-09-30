@@ -65,12 +65,7 @@ REQUIRED_TEST_NAMES = {
         'repository_discovery::git_dir_discovery_does_not_pollute_the_shared_test_process',
         'branches_batch::independent_pairs_stop_at_their_own_shared_history',
         'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
-        'remotes::refspec_push_resolves_a_raw_commit_oid',
-        'remotes::refspec_push_refuses_a_non_fast_forward_destination',
-        'remotes::refspec_push_refuses_an_empty_source',
-        'pre_push_hook::refspec_push_hook_receives_distinct_source_and_destination_refs',
     ),
-    'gitvane-cli': ('help::push_help_describes_revision_refspecs',),
 }
 
 

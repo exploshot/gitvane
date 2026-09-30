@@ -8,7 +8,6 @@ use redb::TableHandle;
 use shared_errors::Error;
 use shared_types::WorktreeViewState;
 
-use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::error::store_err;
 use crate::schema::{worktree_view_state_key, WORKTREE_VIEW_STATE_TABLE};
 use crate::sql::durable_records;
@@ -20,7 +19,7 @@ use crate::SqlStore;
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const LAST_PERSISTED_NANOS_BYTES: usize = 8;
 const VIEW_STATE_FRAMING_BYTES: usize = 1 + LAST_PERSISTED_NANOS_BYTES;
-const VIEW_STATE_READ_BYTES: usize = DURABLE_RECORD_BUDGET_BYTES + 1;
+const JSON_NULL_BYTES: usize = "null".len();
 
 pub const WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES: usize = 64 * 1024;
 pub const WORKTREE_VIEW_STATE_ROW_LIMIT: usize = 64;
@@ -60,6 +59,15 @@ pub struct WorktreeViewStateLoad {
 enum DecodedViewState {
     Available(Box<WorktreeViewState>, Option<Error>, u64),
     Unavailable(Error),
+}
+
+#[derive(Clone, Copy)]
+enum RecoverableField {
+    Search,
+    ExplorerQuery,
+    HiddenRef(usize),
+    SoloRef,
+    GraphFilter,
 }
 
 pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> Result<(), Error> {
@@ -152,6 +160,7 @@ pub fn get_worktree_view_state(
                             DURABLE_WORKTREE_VIEW_STATE_TABLE,
                             &key,
                         )?;
+                        eprintln!("worktree view state removed: {recovery}");
                         WorktreeViewStateRead { state: None, recovery: Some(recovery) }
                     }
                 };
@@ -190,13 +199,15 @@ pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLo
                         }
                         Ok(DecodedViewState::Unavailable(recovery)) => recoveries.push(recovery),
                         Err(recovery) => {
+                            let detail = recovery.to_string();
                             recoveries.push(recovery);
-                            unreadable.push(key);
+                            unreadable.push((key, detail));
                         }
                     }
                 }
-                for key in &unreadable {
+                for (key, detail) in &unreadable {
                     durable_records::remove(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE, key)?;
+                    eprintln!("worktree view state removed: {detail}");
                 }
                 Ok(WorktreeViewStateLoad { states, recoveries })
             },
@@ -209,7 +220,7 @@ fn read_view_state_row(
     key: &str,
 ) -> Result<Option<Vec<u8>>, Error> {
     diesel::sql_query(format!(
-        "SELECT substr(CAST(payload AS BLOB), 1, {VIEW_STATE_READ_BYTES}) AS payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} WHERE record_key = ?1"
+        "SELECT payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} WHERE record_key = ?1"
     ))
     .bind::<Text, _>(key)
     .get_result::<ViewStatePayload>(connection)
@@ -228,7 +239,7 @@ fn read_view_state_rows(
     connection: &mut diesel::sqlite::SqliteConnection,
 ) -> Result<Vec<ViewStateRecord>, Error> {
     diesel::sql_query(format!(
-        "SELECT record_key, substr(CAST(payload AS BLOB), 1, {VIEW_STATE_READ_BYTES}) AS payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
+        "SELECT record_key, payload FROM {DURABLE_WORKTREE_VIEW_STATE_TABLE} ORDER BY record_key LIMIT {DURABLE_RECORD_LIST_LIMIT}"
     ))
     .load(connection)
     .map_err(sql_err(READ_ROWS_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
@@ -324,25 +335,119 @@ fn decode_view_state(worktree_path: &str, bytes: &[u8]) -> Result<DecodedViewSta
         }));
     }
     let recovered = if bytes.len() > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {
-        let detail = "oversized persisted search fields were reset";
-        state.search.clear();
-        state.explorer_query.clear();
-        if let Err(error) = encode_view_state(0, &stored_key, &state) {
-            if matches!(
-                &error,
-                Error::Store { operation, .. } if *operation == OVERSIZED_OPERATION
-            ) {
-                return Err(recovery(detail.to_string()));
+        let mut shed_fields = Vec::new();
+        loop {
+            match encode_view_state(0, &stored_key, &state) {
+                Ok(_) => break,
+                Err(Error::Store { operation, .. }) if operation == OVERSIZED_OPERATION => {
+                    let field = largest_recoverable_field(&state)?.ok_or_else(|| {
+                        recovery("layout-bearing view state fields alone exceed the budget".into())
+                    })?;
+                    match field {
+                        RecoverableField::Search => {
+                            state.search.clear();
+                            shed_fields.push("search");
+                        }
+                        RecoverableField::ExplorerQuery => {
+                            state.explorer_query.clear();
+                            shed_fields.push("explorer_query");
+                        }
+                        RecoverableField::HiddenRef(index) => {
+                            let filter = state.graph_seed_filter.as_mut().ok_or_else(|| {
+                                recovery("graph filter disappeared during recovery".into())
+                            })?;
+                            filter.hidden_refs.remove(index);
+                            if filter.hidden_refs.is_empty() && filter.solo_ref.is_none() {
+                                state.graph_seed_filter = None;
+                            }
+                            if !shed_fields.contains(&"graph_seed_filter.hidden_refs") {
+                                shed_fields.push("graph_seed_filter.hidden_refs");
+                            }
+                        }
+                        RecoverableField::SoloRef => {
+                            let filter = state.graph_seed_filter.as_mut().ok_or_else(|| {
+                                recovery("graph filter disappeared during recovery".into())
+                            })?;
+                            filter.solo_ref = None;
+                            if filter.hidden_refs.is_empty() {
+                                state.graph_seed_filter = None;
+                            }
+                            shed_fields.push("graph_seed_filter.solo_ref");
+                        }
+                        RecoverableField::GraphFilter => {
+                            state.graph_seed_filter = None;
+                            shed_fields.push("graph_seed_filter");
+                        }
+                    }
+                }
+                Err(error) => return Err(error),
             }
-            return Err(error);
         }
-        Some(recovery(detail.to_string()))
+        Some(recovery(format!("oversized persisted view state reset: {}", shed_fields.join(", "))))
     } else {
         None
     };
     let stamp = last_persisted_nanos(bytes)
         .ok_or_else(|| recovery(TRUNCATED_FRAMING_DETAIL.to_string()))?;
     Ok(DecodedViewState::Available(Box::new(state), recovered, stamp))
+}
+
+fn largest_recoverable_field(state: &WorktreeViewState) -> Result<Option<RecoverableField>, Error> {
+    let mut largest = None;
+    consider_recoverable_field(&mut largest, &state.search, RecoverableField::Search)?;
+    consider_recoverable_field(
+        &mut largest,
+        &state.explorer_query,
+        RecoverableField::ExplorerQuery,
+    )?;
+    if let Some(filter) = &state.graph_seed_filter {
+        for (index, hidden_ref) in filter.hidden_refs.iter().enumerate() {
+            consider_recoverable_field(
+                &mut largest,
+                hidden_ref,
+                RecoverableField::HiddenRef(index),
+            )?;
+        }
+        if filter.hidden_refs.is_empty() {
+            let encoded_len = serde_json::to_vec(filter)
+                .map_err(store_err(ENCODE_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?
+                .len();
+            if matches!(largest, Some((current_len, _)) if encoded_len > current_len)
+                || largest.is_none()
+            {
+                largest = Some((encoded_len, RecoverableField::GraphFilter));
+            }
+        } else if let Some(solo_ref) = &filter.solo_ref {
+            consider_recoverable_field(&mut largest, solo_ref, RecoverableField::SoloRef)?;
+        }
+    }
+    Ok(largest.map(|(_, field)| field))
+}
+
+fn consider_recoverable_field(
+    largest: &mut Option<(usize, RecoverableField)>,
+    value: &str,
+    field: RecoverableField,
+) -> Result<(), Error> {
+    if value.is_empty()
+        && matches!(field, RecoverableField::Search | RecoverableField::ExplorerQuery)
+    {
+        return Ok(());
+    }
+    let encoded_len = serde_json::to_vec(value)
+        .map_err(store_err(ENCODE_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?
+        .len();
+    if matches!(field, RecoverableField::SoloRef) && encoded_len <= JSON_NULL_BYTES {
+        return Ok(());
+    }
+    let replace = match largest {
+        Some((current_len, _)) => encoded_len > *current_len,
+        None => true,
+    };
+    if replace {
+        *largest = Some((encoded_len, field));
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_legacy_view_state(key: &str, bytes: &[u8]) -> Result<(), Error> {

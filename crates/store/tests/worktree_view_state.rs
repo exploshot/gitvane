@@ -9,6 +9,7 @@ use shared_types::{
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const PINNED_REF_FIELD: &str = "pinnedRef";
+const HISTORICAL_SEARCH_BYTES: usize = store::DURABLE_RECORD_BUDGET_BYTES + 1;
 
 fn view_state(path: &Path) -> WorktreeViewState {
     WorktreeViewState {
@@ -53,6 +54,21 @@ fn insert_raw(root: &Path, key: &str, payload: &[u8]) {
     )
     .bind::<Text, _>(key)
     .bind::<Binary, _>(payload)
+    .execute(&mut connection)
+    .unwrap();
+}
+
+fn insert_historical_oversized(root: &Path, key: &str, payload: &[u8]) {
+    let mut connection = store::open_migrated(&store::sql_database_path(root)).unwrap();
+    diesel::sql_query("DROP TRIGGER durable_worktree_view_state_payload_limit_insert")
+        .execute(&mut connection)
+        .unwrap();
+    insert_raw(root, key, payload);
+    diesel::sql_query(format!(
+        "CREATE TRIGGER durable_worktree_view_state_payload_limit_insert BEFORE INSERT ON durable_worktree_view_state \
+         WHEN length(CAST(NEW.payload AS BLOB)) > {} BEGIN SELECT RAISE(ABORT, 'durable payload exceeds budget'); END",
+        store::DURABLE_RECORD_BUDGET_BYTES
+    ))
     .execute(&mut connection)
     .unwrap();
 }
@@ -230,6 +246,7 @@ fn oversized_persisted_search_is_reset_without_losing_preferences_and_can_be_rep
     let recovered = store::get_worktree_view_state(&sql, &worktree).unwrap();
     let restored = recovered.state.unwrap();
     assert_eq!(restored.search, "");
+    assert_eq!(restored.explorer_query, oversized.explorer_query);
     assert_eq!(restored.layout.explorer_width, oversized.layout.explorer_width);
     assert_eq!(restored.selected_sha, oversized.selected_sha);
     assert_eq!(restored.graph_scroll_top, oversized.graph_scroll_top);
@@ -237,7 +254,7 @@ fn oversized_persisted_search_is_reset_without_losing_preferences_and_can_be_rep
     assert!(matches!(
         recovered.recovery,
         Some(shared_errors::Error::ViewStateRecovery { detail, .. })
-            if detail.contains("search fields were reset")
+            if detail.contains("search")
     ));
     let reloaded = store::get_worktree_view_state(&sql, &worktree).unwrap();
     assert!(reloaded.recovery.is_none());
@@ -248,6 +265,104 @@ fn oversized_persisted_search_is_reset_without_losing_preferences_and_can_be_rep
     let restored = store::get_worktree_view_state(&sql, &worktree).unwrap();
     assert!(restored.recovery.is_none());
     assert_eq!(restored.state.unwrap().search, saved.search);
+}
+
+#[test]
+fn historical_record_above_durable_budget_recovers_on_get_and_load() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    for path in [&first, &second] {
+        let key = store::worktree_view_state_key(path).unwrap();
+        let mut oversized = view_state(path);
+        oversized.search = "x".repeat(HISTORICAL_SEARCH_BYTES);
+        let payload = framed(&key, &oversized);
+        assert!(payload.len() > store::DURABLE_RECORD_BUDGET_BYTES);
+        insert_historical_oversized(root.path(), &key, &payload);
+    }
+    let sql = sql_store(root.path());
+
+    let recovered = store::get_worktree_view_state(&sql, &first).unwrap();
+    assert!(recovered.recovery.is_some());
+    let first_state = recovered.state.unwrap();
+    assert_eq!(first_state.search, "");
+    assert_eq!(first_state.layout.explorer_width, view_state(&first).layout.explorer_width);
+    let loaded = store::load_worktree_view_states(&sql).unwrap();
+    assert_eq!(loaded.states.len(), 2);
+    assert_eq!(loaded.recoveries.len(), 1);
+    assert!(loaded.states.iter().all(|state| state.search.is_empty()));
+    assert_eq!(
+        store::get_worktree_view_state(&sql, &second).unwrap().state.unwrap().selected_sha,
+        view_state(&second).selected_sha
+    );
+    let mut replacement = view_state(&first);
+    replacement.search = "new search".into();
+    store::put_worktree_view_state(&sql, &replacement).unwrap();
+    drop(sql);
+    let reopened = sql_store(root.path());
+    assert_eq!(
+        store::get_worktree_view_state(&reopened, &first).unwrap().state.unwrap().search,
+        replacement.search
+    );
+}
+
+#[test]
+fn oversized_graph_filter_sheds_only_the_ref_that_does_not_fit() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut oversized = view_state(&worktree);
+    let retained_ref = "refs/heads/main".to_string();
+    let oversized_ref = "x".repeat(store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    oversized.graph_seed_filter = Some(shared_types::GraphSeedFilter {
+        hidden_refs: vec![retained_ref.clone(), oversized_ref],
+        solo_ref: Some(retained_ref.clone()),
+    });
+    insert_raw(root.path(), &key, &framed(&key, &oversized));
+    let sql = sql_store(root.path());
+
+    let recovered = store::get_worktree_view_state(&sql, &worktree).unwrap();
+    assert!(matches!(
+        recovered.recovery,
+        Some(shared_errors::Error::ViewStateRecovery { detail, .. })
+            if detail.contains("graph_seed_filter.hidden_refs")
+    ));
+    let state = recovered.state.unwrap();
+    let filter = state.graph_seed_filter.unwrap();
+    assert_eq!(filter.hidden_refs, vec![retained_ref.clone()]);
+    assert_eq!(filter.solo_ref, Some(retained_ref));
+    assert_eq!(state.search, oversized.search);
+    assert_eq!(state.explorer_query, oversized.explorer_query);
+    assert_eq!(state.layout.explorer_width, oversized.layout.explorer_width);
+    assert_eq!(state.selected_sha, oversized.selected_sha);
+    assert_eq!(state.graph_scroll_top, oversized.graph_scroll_top);
+    assert!(store::get_worktree_view_state(&sql, &worktree).unwrap().recovery.is_none());
+}
+
+#[test]
+fn oversized_search_recovery_keeps_a_valid_explorer_query() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut oversized = view_state(&worktree);
+    oversized.search = "x".repeat(store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES);
+    insert_raw(root.path(), &key, &framed(&key, &oversized));
+    let sql = sql_store(root.path());
+
+    let recovered = store::get_worktree_view_state(&sql, &worktree).unwrap();
+    assert!(matches!(
+        recovered.recovery,
+        Some(shared_errors::Error::ViewStateRecovery { detail, .. })
+            if detail.contains("search") && !detail.contains("explorer_query")
+    ));
+    let state = recovered.state.unwrap();
+    assert_eq!(state.search, "");
+    assert_eq!(state.explorer_query, oversized.explorer_query);
+    assert_eq!(state.layout.explorer_width, oversized.layout.explorer_width);
 }
 
 #[test]

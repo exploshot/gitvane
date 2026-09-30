@@ -927,7 +927,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             || cached
                                 .as_ref()
                                 .and_then(|record| record.facts.conflict_retry_after)
-                                .is_some_and(|retry_after| retry_after <= now))
+                                .is_none_or(|retry_after| retry_after <= now))
                     {
                         let conflict = match adapter
                             .pull_request_conflict(
@@ -1008,7 +1008,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                     }
                 }
             }
-            if self.refresh_pending_conflicts && matches!(self.adapter, Adapter::GitHub(_)) {
+            if matches!(self.adapter, Adapter::GitHub(_)) {
                 let now = self.clock.unix_seconds()?;
                 for item in &mut page.items {
                     if !item.facts.presence.has_conflict || item.facts.has_conflict.is_some() {

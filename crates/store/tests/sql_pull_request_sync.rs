@@ -452,7 +452,7 @@ fn failed_gitlab_conflict_refresh_keeps_the_unattempted_head_queued() {
 }
 
 #[test]
-fn unknown_github_conflict_is_requeued_only_after_the_head_changes() {
+fn unknown_github_conflict_without_a_deadline_is_due_on_the_same_head() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let first_head = seeded_oid(FIRST_HEAD_SEED);
@@ -472,12 +472,20 @@ fn unknown_github_conflict_is_requeued_only_after_the_head_changes() {
 
     record.facts.conflict_attempt_head_oid = Some(first_head);
     store::upsert_pull_request(&mut connection, &record).expect("attempted conflict stored");
+    let still_due = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("unknown cache targets");
+    assert_eq!(still_due.targets.len(), pending.targets.len());
+    assert!(still_due.targets[0].needs_fact_refresh);
+
+    record.facts.has_conflict = Some(false);
+    store::upsert_pull_request(&mut connection, &record).expect("definitive conflict stored");
     let settled = store::list_pull_request_cache_targets(&mut connection, None)
         .expect("settled cache targets");
     assert_eq!(settled.targets.len(), pending.targets.len());
     assert!(!settled.targets[0].needs_fact_refresh);
 
     record.head_oid = second_head;
+    record.facts.has_conflict = None;
     store::upsert_pull_request(&mut connection, &record).expect("new head stored");
     let changed = store::list_pull_request_cache_targets(&mut connection, None)
         .expect("changed cache targets");
@@ -486,7 +494,7 @@ fn unknown_github_conflict_is_requeued_only_after_the_head_changes() {
 }
 
 #[test]
-fn github_conflict_retry_requires_a_persisted_deadline() {
+fn github_conflict_retry_treats_a_missing_deadline_as_due() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let head = seeded_oid(FIRST_HEAD_SEED);
@@ -500,10 +508,10 @@ fn github_conflict_retry_requires_a_persisted_deadline() {
     record.facts.conflict_attempt_head_oid = Some(head);
     store::upsert_pull_request(&mut connection, &record).expect("unscheduled attempt stored");
     let account_id = seeded_id(PROVIDER_ACCOUNT_ID_SEED);
-    assert_eq!(store::next_conflict_retry_after(&mut connection, &account_id).unwrap(), None);
+    assert!(store::next_conflict_retry_after(&mut connection, &account_id).unwrap().is_some());
     let unscheduled = store::list_pull_request_cache_targets(&mut connection, None).unwrap();
     assert_eq!(unscheduled.targets.len(), 1);
-    assert!(!unscheduled.targets[0].needs_fact_refresh);
+    assert!(unscheduled.targets[0].needs_fact_refresh);
 
     record.facts.conflict_retry_after = Some(FUTURE_RETRY_TIMESTAMP);
     store::upsert_pull_request(&mut connection, &record).expect("scheduled attempt stored");
@@ -524,6 +532,42 @@ fn github_conflict_retry_requires_a_persisted_deadline() {
     let due = store::list_pull_request_cache_targets(&mut connection, None).unwrap();
     assert_eq!(due.targets.len(), 1);
     assert!(due.targets[0].needs_fact_refresh);
+}
+
+#[test]
+fn gitlab_unknown_conflict_without_a_deadline_is_due_until_definitive() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    record.facts.conflict_attempt_head_oid = Some(head.clone());
+    record.facts.change_size_head_oid = Some(head);
+    store::upsert_pull_request(&mut connection, &record).expect("unknown conflict stored");
+    let targets = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("unknown cache targets");
+    assert_eq!(targets.targets.len(), 1);
+    assert!(targets.targets[0].needs_fact_refresh);
+    let account_id = seeded_id(PROVIDER_ACCOUNT_ID_SEED);
+    assert!(store::next_conflict_retry_after(&mut connection, &account_id).unwrap().is_some());
+
+    record.facts.has_conflict = Some(false);
+    store::upsert_pull_request(&mut connection, &record).expect("definitive conflict stored");
+    let settled = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("settled cache targets");
+    assert_eq!(settled.targets.len(), targets.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+    assert_eq!(store::next_conflict_retry_after(&mut connection, &account_id).unwrap(), None);
 }
 
 #[test]

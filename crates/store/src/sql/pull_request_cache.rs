@@ -36,7 +36,6 @@ const CURSOR_REVISION_MISMATCH: &str = "pull request cache cursor revision chang
 const CURSOR_EMPTY_PAGE: &str = "pull request cache page returned no items to anchor cursor";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request cache page limit is not representable";
 const CURRENT_TIME_UNAVAILABLE: &str = "pull request cache clock is unavailable";
-const RETRY_DEADLINE_MISSING: &str = "scheduled conflict retry has no deadline";
 
 fn current_unix_seconds() -> Result<i64> {
     let elapsed = SystemTime::now()
@@ -216,6 +215,7 @@ fn repository_needs_fact_refresh(
                         .conflict_attempt_head_oid
                         .is_null()
                         .or(pr_dsl.conflict_attempt_head_oid.ne(pr_dsl.head_oid))
+                        .or(pr_dsl.conflict_retry_after.is_null())
                         .or(pr_dsl.conflict_retry_after.le(now)),
                 ),
             )),
@@ -229,6 +229,7 @@ fn repository_needs_fact_refresh(
                         pr_dsl::conflict_attempt_head_oid
                             .is_null()
                             .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid))
+                            .or(pr_dsl::conflict_retry_after.is_null())
                             .or(pr_dsl::conflict_retry_after.le(now)),
                     )),
             )),
@@ -250,7 +251,6 @@ pub fn next_conflict_retry_after(
         .filter(pr_dsl::state.eq(PullRequestState::Open))
         .filter(pr_dsl::has_conflict.is_null())
         .filter(pr_dsl::conflict_attempt_head_oid.eq(pr_dsl::head_oid))
-        .filter(pr_dsl::conflict_retry_after.is_not_null())
         .order(pr_dsl::conflict_retry_after.asc())
         .select(pr_dsl::conflict_retry_after)
         .first::<Option<i64>>(connection)
@@ -265,7 +265,7 @@ pub fn next_conflict_retry_after(
     match retry {
         Some(Some(deadline)) => Ok(Some(deadline)),
         None => Ok(None),
-        Some(None) => Err(Error::Validation { reason: RETRY_DEADLINE_MISSING.to_owned() }),
+        Some(None) => Ok(Some(current_unix_seconds()?)),
     }
 }
 

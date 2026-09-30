@@ -921,7 +921,7 @@ async fn failed_gitlab_change_size_retries_and_only_then_records_the_head() {
 }
 
 #[tokio::test]
-async fn failed_github_unknown_refresh_retries_before_recording_the_head() {
+async fn failed_github_unknown_refresh_preserves_the_scheduled_retry() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
             vec![
@@ -953,20 +953,20 @@ async fn failed_github_unknown_refresh_retries_before_recording_the_head() {
         &connected.adapter,
         &connected.account,
         &repository,
-        &FixedClock,
+        &SystemClock,
     )
     .await
     .unwrap();
     let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(targets.targets.len(), 1);
-    assert!(targets.targets[0].needs_fact_refresh);
+    assert!(!targets.targets[0].needs_fact_refresh);
 
     let error = sync_pull_requests_for_adapter_full(
         &sql,
         &connected.adapter,
         &connected.account,
         &repository,
-        &FixedClock,
+        &SystemClock,
     )
     .await
     .expect_err("GraphQL request must fail the sync");
@@ -980,17 +980,21 @@ async fn failed_github_unknown_refresh_retries_before_recording_the_head() {
         .unwrap()
         .expect("pending pull request");
     assert_eq!(cached.facts.has_conflict, None);
-    assert_eq!(cached.facts.conflict_attempt_head_oid, None);
+    assert_eq!(
+        cached.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_HEAD)
+    );
+    assert!(cached.facts.conflict_retry_after.is_some());
     let still_pending = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(still_pending.targets.len(), targets.targets.len());
-    assert!(still_pending.targets[0].needs_fact_refresh);
+    assert!(!still_pending.targets[0].needs_fact_refresh);
 
     sync_pull_requests_for_adapter_full(
         &sql,
         &connected.adapter,
         &connected.account,
         &repository,
-        &FixedClock,
+        &SystemClock,
     )
     .await
     .unwrap();
@@ -1054,7 +1058,16 @@ async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
     .unwrap();
     let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(targets.targets.len(), 1);
-    assert!(targets.targets[0].needs_fact_refresh);
+    assert!(!targets.targets[0].needs_fact_refresh);
+    let scheduled = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("scheduled pull request");
+    assert!(scheduled.facts.conflict_retry_after.is_some());
 
     sync_pull_requests_for_adapter_full(
         &sql,
@@ -1083,6 +1096,85 @@ async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
     assert_eq!(waiting.targets.len(), targets.targets.len());
     assert!(!waiting.targets[0].needs_fact_refresh);
     assert_eq!(transport.requests.lock().unwrap().len(), 5);
+    assert!(transport.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn basic_github_sync_schedules_unknown_and_refreshes_due_mergeability() {
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([])),
+                github_repository_response(),
+                github_page(json!(null)),
+                github_repository_response(),
+                github_page(json!("MERGEABLE")),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = github_connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://github.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(targets.targets.len(), 1);
+    let pending = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("pending pull request");
+    assert_eq!(pending.facts.has_conflict, None);
+    assert_eq!(
+        pending.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_HEAD)
+    );
+    assert!(pending.facts.conflict_retry_after.is_some());
+    assert!(!targets.targets[0].needs_fact_refresh);
+
+    expire_conflict_retry(directory.path());
+    let due = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(due.targets.len(), targets.targets.len());
+    assert!(due.targets[0].needs_fact_refresh);
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let resolved = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("resolved pull request");
+    assert_eq!(resolved.facts.has_conflict, Some(false));
+    assert_eq!(resolved.facts.conflict_retry_after, None);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -1126,7 +1218,7 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
     let pending = sql.list_pull_request_cache_targets(None).await.unwrap();
     let population = pending.targets.len();
     assert_eq!(population, 1);
-    assert!(pending.targets[0].needs_fact_refresh);
+    assert!(!pending.targets[0].needs_fact_refresh);
 
     let attempted_at = SystemClock.unix_seconds().unwrap();
     sync_pull_requests_for_adapter_full(

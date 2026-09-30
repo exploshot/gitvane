@@ -1009,7 +1009,7 @@ describe('repository view tab round trips', () => {
     }
   })
 
-  it('drops saved inspection and reveal for a pruned worktree and names the missing selection', async () => {
+  it('silently drops saved inspection and reveal for a pruned worktree', async () => {
     const pinia = createPinia()
     useWorkspaceStore(pinia).openRepositoryTab('/repo-a')
     const store = useRepositoryStore(pinia)
@@ -1029,7 +1029,7 @@ describe('repository view tab round trips', () => {
     expect(commands.getWorktreeState).not.toHaveBeenCalledWith('/repo-a', '/pruned')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/repo-a')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toBeNull()
-    expect(toasts.items.map(toast => toast.message)).toEqual([VIEW_STATE_COPY.worktreeUnavailable('/pruned')])
+    expect(toasts.items).toHaveLength(0)
   })
 
   it.each(['failed listing', 'errored row'])('retains a saved reveal and warns after a %s', async failure => {

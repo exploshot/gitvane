@@ -78,6 +78,16 @@ pub struct RemoteBranchReviewProviderTarget {
 
 pub type ReviewFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 
+pub trait ReviewTabRepositoryAdmission {
+    fn worktree(&self, git_dir: &Path) -> Result<Option<String>, Error>;
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, Error>;
+}
+
 pub trait RemoteBranchReviewSource<E> {
     fn snapshot(
         &self,
@@ -489,7 +499,7 @@ pub async fn resolve_review_tab_repository_impl(
     identity: &crate::review_drafts::ConnectedAccountIdentity,
     connection_id: &str,
     remote_id: &str,
-    admitted_worktree: impl Fn(&Path) -> Result<Option<String>, Error>,
+    admission: impl ReviewTabRepositoryAdmission,
 ) -> Result<(store::RecordId, String, Vec<Error>), Error> {
     let account = store
         .find_provider_account_by_natural_key(
@@ -525,34 +535,33 @@ pub async fn resolve_review_tab_repository_impl(
         let valid = if let Some(local) = local {
             let git_dir = Path::new(local.canonical_git_dir.as_str());
             if git_dir.exists() {
-                match git_engine::discover_repository_root(git_dir, false) {
-                    Ok(_) => match admitted_worktree(git_dir) {
-                        Ok(Some(repo_path)) => {
-                            let path = Path::new(&repo_path);
-                            if path.exists() {
-                                match repository_link_discovery(path, git_dir) {
-                                    Ok(discovery) => discovery.identities.iter().any(|remote| {
-                                        remote_matches_repository(
-                                            remote,
-                                            account.host.as_str(),
-                                            &provider_repository.full_path,
-                                        )
-                                    }),
-                                    Err(Error::Repo { .. }) => false,
-                                    Err(error) => return Err(error),
-                                }
-                            } else {
-                                false
+                match admission.worktree(git_dir) {
+                    Ok(Some(repo_path)) => {
+                        let path = Path::new(&repo_path);
+                        if path.exists() {
+                            match admission
+                                .discover(repo_path, local.canonical_git_dir.as_str().to_string())
+                                .await
+                            {
+                                Ok(discovery) => discovery.identities.iter().any(|remote| {
+                                    remote_matches_repository(
+                                        remote,
+                                        account.host.as_str(),
+                                        &provider_repository.full_path,
+                                    )
+                                }),
+                                Err(Error::Repo { .. } | Error::RepositoryNotFound { .. }) => false,
+                                Err(error) => return Err(error),
                             }
-                        }
-                        Ok(None) => {
-                            missing_grant = true;
+                        } else {
                             false
                         }
-                        Err(Error::Repo { .. }) => false,
-                        Err(error) => return Err(error),
-                    },
-                    Err(Error::Repo { .. } | Error::RepositoryNotFound { .. }) => false,
+                    }
+                    Ok(None) => {
+                        missing_grant = true;
+                        false
+                    }
+                    Err(Error::Repo { .. }) => false,
                     Err(error) => return Err(error),
                 }
             } else {
@@ -593,7 +602,7 @@ pub async fn resolve_review_tab_repository_impl(
             let mut recoveries = grants.recoveries;
             let mut candidates = BTreeMap::new();
             for grant in grants.grants {
-                match admitted_worktree(Path::new(&grant.identity)) {
+                match admission.worktree(Path::new(&grant.identity)) {
                     Ok(Some(path)) => {
                         candidates.insert(grant.identity, path);
                     }
@@ -609,7 +618,7 @@ pub async fn resolve_review_tab_repository_impl(
                 if !path.exists() {
                     continue;
                 }
-                let discovery = match repository_link_discovery(path, Path::new(&git_dir)) {
+                let discovery = match admission.discover(repo_path, git_dir.clone()).await {
                     Ok(discovery) => discovery,
                     Err(error) => {
                         recoveries.push(error);

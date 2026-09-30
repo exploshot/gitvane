@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@hypothesi/tauri-mcp-server@0.13.0': dcebebd2eb30e4522f2cea4ab5a723ea789783b3a8d99a30fc8d59a6a5365783
+  '@hypothesi/tauri-mcp-server@0.13.0': 4086f5e65f1258cd0066def038513ed472be3eb0b3f3f4334920625b1d24d6b9
 
 importers:
 
@@ -13,7 +13,7 @@ importers:
     dependencies:
       '@hypothesi/tauri-mcp-server':
         specifier: 0.13.0
-        version: 0.13.0(patch_hash=dcebebd2eb30e4522f2cea4ab5a723ea789783b3a8d99a30fc8d59a6a5365783)
+        version: 0.13.0(patch_hash=4086f5e65f1258cd0066def038513ed472be3eb0b3f3f4334920625b1d24d6b9)
 
 packages:
 
@@ -202,7 +202,7 @@ packages:
 
 snapshots:
 
-  '@hypothesi/tauri-mcp-server@0.13.0(patch_hash=dcebebd2eb30e4522f2cea4ab5a723ea789783b3a8d99a30fc8d59a6a5365783)':
+  '@hypothesi/tauri-mcp-server@0.13.0(patch_hash=4086f5e65f1258cd0066def038513ed472be3eb0b3f3f4334920625b1d24d6b9)':
     dependencies:
       '@modelcontextprotocol/sdk': 0.6.1
       aria-api: 0.8.0

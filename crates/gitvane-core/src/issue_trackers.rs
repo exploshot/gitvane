@@ -652,7 +652,7 @@ where
         project_key,
         offset,
         TrackerIssueQuery::Assigned,
-        admitted,
+        |store, repo_path| admitted(store, repo_path),
     )
     .await
 }
@@ -677,7 +677,7 @@ where
         project_key,
         offset,
         TrackerIssueQuery::Open,
-        admitted,
+        |store, repo_path| admitted(store, repo_path),
     )
     .await
 }

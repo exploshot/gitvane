@@ -4672,10 +4672,15 @@ struct CoreAdmittedReferences {
 impl<'ast> Visit<'ast> for CoreAdmittedReferences {
     fn visit_path(&mut self, path: &'ast syn::Path) {
         let segments: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
-        if let [module, name] = segments.as_slice() {
-            if module == CORE_ISSUE_TRACKER_MODULE && name.ends_with(CORE_ADMITTED_SUFFIX) {
-                self.names.insert(name.clone());
+        let admitted = match segments.as_slice() {
+            [module, name] if module == CORE_ISSUE_TRACKER_MODULE => Some(name),
+            [root, module, name] if root == CORE_CRATE && module == CORE_ISSUE_TRACKER_MODULE => {
+                Some(name)
             }
+            _ => None,
+        };
+        if let Some(name) = admitted.filter(|name| name.ends_with(CORE_ADMITTED_SUFFIX)) {
+            self.names.insert(name.clone());
         }
         syn::visit::visit_path(self, path);
     }

@@ -195,7 +195,7 @@ fn provider_repository_case_precedes_the_latest_gap_free_migration_and_reverts_c
         connection.revert_last_migration(MIGRATIONS).expect("revert provider repository case");
     assert_eq!(reverted.to_string(), CASE_VERSION);
     let after_revert = applied_migration_versions(&mut connection);
-    assert_eq!(after_revert.len(), MIGRATION_COUNT - 13);
+    assert_eq!(after_revert.len(), MIGRATION_COUNT - 14);
     assert_eq!(after_revert.last().map(String::as_str), Some(STEP_DISPATCH_VERSION));
     let reapplied =
         connection.run_next_migration(MIGRATIONS).expect("re-apply provider repository case");

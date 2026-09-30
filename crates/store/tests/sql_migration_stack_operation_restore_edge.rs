@@ -31,7 +31,7 @@ fn stack_operation_restore_edge_precedes_the_latest_gap_free_migration_and_drops
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, RESTORE_EDGE_VERSION);
     let applied = applied_migration_versions(&mut connection);
-    assert_eq!(applied.len(), MIGRATION_COUNT - 7);
+    assert_eq!(applied.len(), MIGRATION_COUNT - 8);
     assert_eq!(applied.last().map(String::as_str), Some(RESTORE_EDGE_VERSION));
     let before = user_table_names(&mut connection);
     assert!(before.len() > 1);

@@ -82,6 +82,7 @@ export interface ReviewAnalysisRecord {
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
   pageExpansions: Record<number, Set<string>>
+  nodePages: Map<string, { ordinal: number; fileId: string }>
   activeOrdinal: number
   pinnedOrdinals: number[]
   density: ReviewDensity
@@ -214,6 +215,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageRecoveries: {},
     pageLoading: {},
     pageExpansions: {},
+    nodePages: markRaw(new Map()),
     activeOrdinal: 0,
     pinnedOrdinals: [],
     density: REVIEW_DEFAULT_DENSITY,
@@ -471,6 +473,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pageRecoveries = {}
       record.pageLoading = {}
       record.pageExpansions = {}
+      record.nodePages.clear()
       record.pinnedOrdinals = []
       pageGenerationReloads.delete(record)
       delete this.records[key]
@@ -549,6 +552,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
         record.pages[ordinal] = markRaw(page)
         record.pageExpansions[ordinal] = new Set(pageNodes.map(reviewNodeKey))
+        for (const file of page.files) {
+          record.nodePages.set(reviewNodeKey({ kind: 'file', fileId: file.id }), { ordinal, fileId: file.id })
+          for (const section of file.sectionTree?.sections ?? []) {
+            record.nodePages.set(reviewNodeKey({ kind: 'section', fileId: file.id, sectionId: section.id }), { ordinal, fileId: file.id })
+          }
+        }
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
       } catch (reason: unknown) {
@@ -565,7 +574,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       for (const ordinal of Object.keys(record.pages).map(Number)) {
         if (Math.abs(ordinal - record.activeOrdinal) > REVIEW_PAGE_WINDOW_RADIUS && !pinned.has(ordinal)) {
           const page = record.pages[ordinal]
-          if (page !== undefined) for (const file of page.files) delete record.fileDiffs[file.id]
+          if (page !== undefined) for (const file of page.files) {
+            delete record.fileDiffs[file.id]
+            record.nodePages.delete(reviewNodeKey({ kind: 'file', fileId: file.id }))
+            for (const section of file.sectionTree?.sections ?? []) {
+              record.nodePages.delete(reviewNodeKey({ kind: 'section', fileId: file.id, sectionId: section.id }))
+            }
+          }
           delete record.pages[ordinal]
           delete record.pageExpansions[ordinal]
         }
@@ -641,6 +656,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.pageExpansions = {}
+        record.nodePages.clear()
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
@@ -689,6 +705,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageRecoveries = {}
         record.pageLoading = {}
         record.pageExpansions = {}
+        record.nodePages.clear()
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = 0
@@ -740,9 +757,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
           }
           if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
-            const ordinal = Object.values(record.pages).find(page => page.stack.fileIds.includes(delta.nodeId.fileId))?.ordinal
-            if (ordinal !== undefined) {
-              const nodes = record.pageExpansions[ordinal]
+            const location = record.nodePages.get(reviewNodeKey(delta.nodeId))
+            if (location !== undefined) {
+              const nodes = record.pageExpansions[location.ordinal]
               if (nodes === undefined) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
               const key = reviewNodeKey(delta.nodeId)
               const currentlyExpanded = nodes.has(key)
@@ -771,7 +788,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (analysis === null) return
       const scope = analysis.scope
       const scopeKey = reviewAnalysisScopeKey(scope)
-      const ordinal = Object.values(record.pages).find(page => page.stack.fileIds.includes(fileId))?.ordinal
+      const ordinal = record.nodePages.get(reviewNodeKey({ kind: 'file', fileId }))?.ordinal
       if (this.selectedDiffOrdinal !== null && this.selectedDiffOrdinal !== ordinal) this.pinPage(this.selectedDiffOrdinal, false)
       this.selectedDiffOrdinal = ordinal ?? null
       if (ordinal !== undefined) this.pinPage(ordinal, true)

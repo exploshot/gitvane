@@ -1,5 +1,6 @@
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
 use shared_types::provider::ProviderKind;
 use shared_types::{
     DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewAnchor,
@@ -51,6 +52,7 @@ use crate::sql_support::{
 };
 
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SECTION_INDEX_MIGRATION_VERSION: &str = "00000000000046";
 const STALE_CAPTURE_REASON: &str = "review analysis comparison capture is stale";
 const UNKNOWN_OWNERSHIP_REASON: &str = "review analysis scope does not name an owned pull request";
 const RETENTION_DAY_SECONDS: i64 = 86_400;
@@ -2378,7 +2380,7 @@ fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
 }
 
 #[test]
-fn last_stack_section_expansion_decodes_only_its_indexed_page() {
+fn last_stack_section_expansion_uses_index_without_decoding_any_page() {
     use store::sql_schema::review_analysis_chunk;
 
     const FILE_COUNT: usize = 6;
@@ -2410,23 +2412,21 @@ fn last_stack_section_expansion_decodes_only_its_indexed_page() {
     save_review_analysis(&mut connection, &analysis, &inventory, &capture("main"), BASE_TIMESTAMP)
         .expect("analysis saved");
     let last_ordinal = i32::try_from(STACK_COUNT - 1).expect("last ordinal fits");
-    let corrupted = diesel::update(
-        review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.ne(last_ordinal)),
-    )
-    .set((
-        review_analysis_chunk::payload.eq(vec![b'{', b'}']),
-        review_analysis_chunk::payload_bytes.eq(2),
-    ))
-    .execute(&mut connection)
-    .expect("corrupt preceding chunks");
-    assert_eq!(corrupted, STACK_COUNT - 1);
+    let corrupted = diesel::update(review_analysis_chunk::table)
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("corrupt all chunks");
+    assert_eq!(corrupted, STACK_COUNT);
     store::take_review_analysis_page_decode_count();
     set_review_node_expanded(
         &mut connection,
         &SetReviewNodeExpandedRequest { scope: scope(), node_id: node_id.clone(), expanded: true },
     )
     .expect("last stack section expanded");
-    assert_eq!(store::take_review_analysis_page_decode_count(), 1);
+    assert_eq!(store::take_review_analysis_page_decode_count(), 0);
     assert_eq!(
         load_review_node_expansions(
             &mut connection,
@@ -2438,6 +2438,105 @@ fn last_stack_section_expansion_decodes_only_its_indexed_page() {
         vec![node_id]
     );
     assert_eq!(store::take_review_analysis_page_decode_count(), 0);
+}
+
+#[test]
+fn section_toggle_validates_by_index_with_an_unreadable_page() {
+    use store::sql_schema::review_analysis_chunk;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &section_analysis(),
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    let corrupted = diesel::update(review_analysis_chunk::table)
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("corrupt indexed page");
+    assert_eq!(corrupted, 1);
+    store::take_review_analysis_page_decode_count();
+    let valid = ReviewNodeId::Section {
+        file_id: "file-section".to_string(),
+        section_id: "section-main".to_string(),
+    };
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest { scope: scope(), node_id: valid.clone(), expanded: true },
+    )
+    .expect("indexed section toggle succeeds");
+    let unknown = ReviewNodeId::Section {
+        file_id: "file-section".to_string(),
+        section_id: "section-unknown".to_string(),
+    };
+    assert!(set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest { scope: scope(), node_id: unknown, expanded: true },
+    )
+    .is_err());
+    assert_eq!(store::take_review_analysis_page_decode_count(), 0);
+    assert_eq!(
+        load_review_node_expansions(&mut connection, &scope(), 0)
+            .expect("indexed expansions read")
+            .expect("current analysis exists"),
+        vec![valid]
+    );
+}
+
+#[test]
+fn sections_migration_discards_published_analyses_for_recomputation() {
+    use store::sql_schema::{review_analysis, review_analysis_chunk, review_analysis_sections};
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &section_analysis(),
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    let indexed: i64 = review_analysis_sections::table
+        .count()
+        .get_result(&mut connection)
+        .expect("section index count");
+    assert_eq!(indexed, 1);
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let prior: i64 =
+        review_analysis::table.count().get_result(&mut connection).expect("prior analysis count");
+    assert_eq!(prior, 1);
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("apply sections migration");
+    assert_eq!(applied.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let remaining: i64 = review_analysis::table
+        .count()
+        .get_result(&mut connection)
+        .expect("remaining analysis count");
+    let chunks: i64 = review_analysis_chunk::table
+        .count()
+        .get_result(&mut connection)
+        .expect("remaining chunk count");
+    let sections: i64 = review_analysis_sections::table
+        .count()
+        .get_result(&mut connection)
+        .expect("remaining section count");
+    assert_eq!((remaining, chunks, sections), (0, 0, 0));
 }
 
 #[test]

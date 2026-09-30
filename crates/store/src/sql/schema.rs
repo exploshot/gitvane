@@ -426,6 +426,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    review_analysis_sections (review_analysis_id, section_node_id) {
+        review_analysis_id -> Text,
+        section_node_id -> Text,
+        file_id -> Text,
+        ordinal -> Integer,
+    }
+}
+
+diesel::table! {
     review_analysis_configured_teammate (provider_account_id, login) {
         provider_account_id -> Text,
         login -> Text,
@@ -647,6 +656,7 @@ diesel::joinable!(review_analysis -> provider_repository (provider_repository_id
 diesel::joinable!(review_analysis -> pull_request (pull_request_id));
 diesel::joinable!(review_analysis_chunk -> review_analysis (review_analysis_id));
 diesel::joinable!(review_analysis_file_index -> review_analysis (review_analysis_id));
+diesel::joinable!(review_analysis_sections -> review_analysis (review_analysis_id));
 diesel::joinable!(review_analysis_configured_teammate -> provider_account (provider_account_id));
 diesel::joinable!(review_analysis_node_expansion -> review_analysis (review_analysis_id));
 diesel::joinable!(review_analysis_settings -> provider_account (provider_account_id));
@@ -705,6 +715,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     review_analysis,
     review_analysis_chunk,
     review_analysis_file_index,
+    review_analysis_sections,
     review_analysis_configured_teammate,
     review_analysis_node_expansion,
     review_analysis_settings,

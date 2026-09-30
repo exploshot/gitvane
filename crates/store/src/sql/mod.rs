@@ -120,6 +120,8 @@ pub use repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
 #[cfg(feature = "test-fixtures")]
+pub use repositories::review_analysis::backfill_review_analysis_file_index;
+#[cfg(feature = "test-fixtures")]
 pub use repositories::review_analysis::take_review_analysis_page_decode_count;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,

@@ -252,6 +252,33 @@ describe('review analysis store', () => {
     expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledTimes(reads)
   })
 
+  it('toggles a section without scanning a large loaded stack', async () => {
+    const fileCount = 3_145
+    const plan = analysis()
+    plan.files = Array.from({ length: fileCount }, (_, ordinal) => reviewFile({
+      id: `file-${ordinal}`, path: `src/file-${ordinal}.ts`, previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: ordinal === fileCount - 1 ? {
+        sections: [{ id: 'section-main', title: 'Main', reviewPriority: 'primary',
+          changeKind: 'runtime', explanation: '', changedLineRanges: [] }], branches: [],
+      } : null,
+    }))
+    plan.stacks = [reviewStack({ id: 'stack-main', title: 'Main', explanation: '', fileIds: plan.files.map(file => file.id) })]
+    const nodeId = { kind: 'section' as const, fileId: `file-${fileCount - 1}`, sectionId: 'section-main' }
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([nodeId]))
+    mockCommands.setReviewNodeExpanded.mockResolvedValue(ok({ nodeId, expanded: false }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    const page = store.active.pages[0]
+    if (page === undefined) throw new Error('review page fixture is missing')
+    expect(page.stack.fileIds).toHaveLength(fileCount)
+    const includes = vi.spyOn(page.stack.fileIds, 'includes')
+    await store.updateNodeExpanded({ scope: plan.scope, nodeId, expanded: false })
+    expect(includes).not.toHaveBeenCalled()
+    expect(store.active.pageExpansions[0]?.has(expansionNodeKey(nodeId))).toBe(false)
+  })
+
   it('keeps a failed expansion write out of record errors and shows a mapped toast', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysisWithFile()))
     mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))

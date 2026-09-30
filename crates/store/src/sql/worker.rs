@@ -756,18 +756,7 @@ impl SqlStore {
         &self,
         request: SetReviewNodeExpandedRequest,
     ) -> Result<()> {
-        let cache = Arc::clone(&self.review_page_cache);
-        self.call(move |connection| {
-            let mut cache = cache.lock().map_err(|_| {
-                sql_failure(
-                    REVIEW_ANALYSIS_DECODE_OPERATION,
-                    SQL_DATABASE_SUBJECT,
-                    "review analysis page cache lock is poisoned".to_owned(),
-                )
-            })?;
-            store::set_review_node_expanded_cached(connection, &request, &mut cache)
-        })
-        .await
+        self.call(move |connection| store::set_review_node_expanded(connection, &request)).await
     }
 
     #[cfg(feature = "test-fixtures")]

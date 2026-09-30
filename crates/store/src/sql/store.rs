@@ -312,19 +312,6 @@ pub fn set_review_node_expanded(
     )
 }
 
-pub(crate) fn set_review_node_expanded_cached(
-    connection: &mut SqliteConnection,
-    request: &SetReviewNodeExpandedRequest,
-    cache: &mut review_analysis::ReviewPageCache,
-) -> Result<()> {
-    write_transaction(
-        connection,
-        SET_REVIEW_NODE_EXPANDED_OPERATION,
-        REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-        |connection| review_analysis::set_review_node_expanded_cached(connection, request, cache),
-    )
-}
-
 #[cfg(feature = "test-fixtures")]
 pub fn upsert_repository(
     connection: &mut SqliteConnection,

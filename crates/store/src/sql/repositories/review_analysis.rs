@@ -20,13 +20,13 @@ use crate::sql::repositories::pull_request::PullRequestRepository;
 use crate::sql::schema::{
     pull_request_review_comparison, pull_request_review_publication_state, review_analysis,
     review_analysis_chunk, review_analysis_configured_teammate, review_analysis_file_index,
-    review_analysis_node_expansion, review_analysis_settings,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
 };
 use crate::sql::tables::{
     PULL_REQUEST_REVIEW_COMPARISON_TABLE, PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE,
     REVIEW_ANALYSIS_CHUNK_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
     REVIEW_ANALYSIS_FILE_INDEX_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
+    REVIEW_ANALYSIS_SECTIONS_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
 };
 use crate::sql::types::{CommitOid, PullRequestState, RecordId, StoredProviderKind};
 
@@ -39,6 +39,7 @@ const TEAMMATES_OPERATION: &str = "review_analysis_configured_teammates";
 const EXPANSION_OPERATION: &str = "review_analysis_node_expansion";
 const FILE_NODE_KIND: &str = "file";
 const SECTION_NODE_KIND: &str = "section";
+const SECTION_NODE_SEPARATOR: char = ':';
 const STALE_COMPARISON: &str = "review analysis comparison capture is stale";
 const UNKNOWN_OWNERSHIP: &str = "review analysis scope does not name an owned pull request";
 const MISSING_PUBLICATION_STATE: &str = "review publication state does not exist";
@@ -518,6 +519,20 @@ struct DbNewReviewAnalysisFileIndex<'a> {
     review_analysis_id: &'a RecordId,
     file_id: &'a str,
     ordinal: i32,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = review_analysis_sections)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbNewReviewAnalysisSection<'a> {
+    review_analysis_id: &'a RecordId,
+    section_node_id: String,
+    file_id: &'a str,
+    ordinal: i32,
+}
+
+fn section_node_id(file_id: &str, section_id: &str) -> String {
+    format!("{file_id}{SECTION_NODE_SEPARATOR}{section_id}")
 }
 
 fn bounded_chunk_bytes<T: serde::Serialize>(value: &T, subject: &str) -> Result<Vec<u8>> {
@@ -1110,6 +1125,12 @@ pub(crate) fn save_review_analysis(
     )
     .execute(connection)
     .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error))?;
+    diesel::delete(
+        review_analysis_sections::table
+            .filter(review_analysis_sections::review_analysis_id.eq(&analysis_id)),
+    )
+    .execute(connection)
+    .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_SECTIONS_TABLE, error))?;
     for page in analysis.pages(generation.as_str()) {
         let page = page?;
         let page_payload = bounded_chunk_bytes(&page, "stack page")?;
@@ -1130,15 +1151,33 @@ pub(crate) fn save_review_analysis(
             .map_err(|error| {
                 map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error)
             })?;
-        for file_id in &page.stack.file_ids {
-            let index =
-                DbNewReviewAnalysisFileIndex { review_analysis_id: &analysis_id, file_id, ordinal };
+        for file in &page.files {
+            let index = DbNewReviewAnalysisFileIndex {
+                review_analysis_id: &analysis_id,
+                file_id: &file.id,
+                ordinal,
+            };
             diesel::insert_into(review_analysis_file_index::table)
                 .values(&index)
                 .execute(connection)
                 .map_err(|error| {
                     map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error)
                 })?;
+            if let Some(tree) = &file.section_tree {
+                for section in &tree.sections {
+                    diesel::insert_into(review_analysis_sections::table)
+                        .values(DbNewReviewAnalysisSection {
+                            review_analysis_id: &analysis_id,
+                            section_node_id: section_node_id(&file.id, &section.id),
+                            file_id: &file.id,
+                            ordinal,
+                        })
+                        .execute(connection)
+                        .map_err(|error| {
+                            map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_SECTIONS_TABLE, error)
+                        })?;
+                }
+            }
         }
     }
     prune(connection, &owned.pull_request_id, saved_at)
@@ -1355,7 +1394,7 @@ struct PendingReviewAnalysisId {
     id: String,
 }
 
-pub(crate) fn backfill_review_analysis_file_index(connection: &mut SqliteConnection) -> Result<()> {
+pub fn backfill_review_analysis_file_index(connection: &mut SqliteConnection) -> Result<()> {
     let mut last_id = String::new();
     loop {
         let pending: Option<PendingReviewAnalysisId> = diesel::sql_query(
@@ -1790,27 +1829,24 @@ pub(crate) fn set_review_node_expanded(
     connection: &mut SqliteConnection,
     request: &SetReviewNodeExpandedRequest,
 ) -> Result<()> {
-    set_review_node_expanded_cached(connection, request, &mut ReviewPageCache::default())
-}
-
-pub(crate) fn set_review_node_expanded_cached(
-    connection: &mut SqliteConnection,
-    request: &SetReviewNodeExpandedRequest,
-    cache: &mut ReviewPageCache,
-) -> Result<()> {
     let stored = fetch_review_analysis_file_header(connection, &request.scope)?
         .ok_or_else(|| invalid(STALE_COMPARISON))?;
     let analysis_id = stored.id.clone();
     let (node_kind, file_id, section_id) = node_parts(&request.node_id)?;
     let node_exists = match section_id {
-        Some(section_id) => get_review_analysis_file_from_header(
-            connection, &stored, file_id, cache,
-        )?
-        .is_some_and(|file| {
-            file.section_tree
-                .as_ref()
-                .is_some_and(|tree| tree.sections.iter().any(|section| section.id == section_id))
-        }),
+        Some(section_id) => review_analysis_sections::table
+            .filter(review_analysis_sections::review_analysis_id.eq(&analysis_id))
+            .filter(
+                review_analysis_sections::section_node_id.eq(section_node_id(file_id, section_id)),
+            )
+            .filter(review_analysis_sections::file_id.eq(file_id))
+            .select(review_analysis_sections::ordinal)
+            .first::<i32>(connection)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_SECTIONS_TABLE, error)
+            })?
+            .is_some(),
         None => review_file_ordinal(connection, &analysis_id, file_id)?.is_some(),
     };
     if !node_exists {

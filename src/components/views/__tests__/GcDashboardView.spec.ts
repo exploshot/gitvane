@@ -10,12 +10,12 @@ import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_SUMMARY_COPY } from '@/constants/dashboardSummary'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+import { currentRecentRepositoriesKey } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 
 enableAutoUnmount(afterEach)
-beforeEach(() => { localStorage.removeItem(RECENT_REPOSITORIES_KEY) })
+beforeEach(() => { localStorage.removeItem(currentRecentRepositoriesKey()!) })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 function mountDashboard() {

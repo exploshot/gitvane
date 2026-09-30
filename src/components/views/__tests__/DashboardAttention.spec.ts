@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
-import { RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+import { currentRecentRepositoriesKey } from '@/constants/shell'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
@@ -13,10 +13,11 @@ import { commands } from '@/types/generated/bindings'
 import type { RepositoryGrantList } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import type { StatusEntry } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
-beforeEach(() => localStorage.removeItem(RECENT_REPOSITORIES_KEY))
+beforeEach(() => localStorage.removeItem(currentRecentRepositoriesKey()!))
 afterEach(() => vi.restoreAllMocks())
 
 function attention(entries: StatusEntry[] = [], path = '/repo') {
@@ -26,7 +27,7 @@ function attention(entries: StatusEntry[] = [], path = '/repo') {
   useRecentRepositories(pinia).recordRepository(path, 1)
   repository.$patch({ repoPath: path, loadState: 'ready', status: { head: 'main', headSha: null, detached: false, entries } })
   const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
-  return { wrapper, repository, shell: useShellStore(pinia), dashboard: useDashboardRepositoriesStore(pinia) }
+  return { wrapper, repository, shell: useShellStore(pinia), dashboard: useDashboardRepositoriesStore(pinia), toasts: useToastStore(pinia) }
 }
 
 const changed: StatusEntry = { path: 'file.rs', origPath: null, indexStatus: 'modified', worktreeStatus: 'modified' }
@@ -137,7 +138,10 @@ describe('Dashboard attention', () => {
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.get('li button').text()).toBe(DASHBOARD_ATTENTION_COPY.staleAction)
     const order: string[] = []
-    const refresh = vi.spyOn(dashboard, 'refresh').mockImplementation(async () => { order.push('refresh') })
+    const refresh = vi.spyOn(dashboard, 'refresh').mockImplementation(async () => {
+      order.push('refresh')
+      repository.stagingError = null
+    })
     vi.spyOn(shell, 'navigate').mockImplementation((destination) => {
       order.push('navigate')
       shell.$patch({ activeView: destination.view, repositorySurface: destination.surface })
@@ -147,6 +151,22 @@ describe('Dashboard attention', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(order.indexOf('refresh')).toBeLessThan(order.indexOf('navigate'))
     expect(shell.repositorySurface).toBe('graph')
+  })
+
+  it('keeps the dashboard open and shows the status error when checking again fails', async () => {
+    const { wrapper, repository, dashboard, shell, toasts } = attention([conflict])
+    repository.stagingError = { code: 'ipc', message: 'Disk unavailable' }
+    await wrapper.vm.$nextTick()
+    vi.spyOn(dashboard, 'refresh').mockResolvedValue()
+
+    await wrapper.get('li button').trigger('click')
+    await flushPromises()
+
+    expect(shell.activeView).toBe('home')
+    expect(wrapper.get('[role="alert"]').text()).toBe('Disk unavailable')
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.kind).toBe('error')
+    expect(toasts.items[0]?.message).toBe('Disk unavailable')
   })
 
   it('makes a detached HEAD inspectable without changing the selected commit', async () => {

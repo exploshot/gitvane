@@ -7,7 +7,7 @@ import { relativeLong, relativeShort } from '@/composables/useRelativeTime'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_CHECKED_TIME_FORMAT } from '@/constants/dashboard'
 import { UI_LOCALE } from '@/constants/locale'
-import { OPENED_DATE_FORMAT, RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+import { currentRecentRepositoriesKey, OPENED_DATE_FORMAT } from '@/constants/shell'
 
 const germanHost = vi.hoisted(() => {
   const locale = 'de-DE'
@@ -27,7 +27,7 @@ const MILLISECONDS_PER_SECOND = 1_000
 const NOW_MILLISECONDS = 1_700_000_000_000
 
 afterEach(() => {
-  localStorage.removeItem(RECENT_REPOSITORIES_KEY)
+  localStorage.removeItem(currentRecentRepositoriesKey()!)
   vi.useRealTimers()
 })
 afterAll(() => {

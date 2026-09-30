@@ -13,12 +13,14 @@ import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
 import { useRepositoryStore } from '@/stores/repository'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import { errorMessage } from '@/utils/ipcError'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 
 const repository = useRepositoryStore()
 const dashboard = useDashboardRepositoriesStore()
 const shell = useShellStore()
+const toasts = useToastStore()
 const { repoPath, loadState } = storeToRefs(repository)
 const { groups, valid, hasStatus, empty, checking, incomplete } = useDashboardAttention()
 const { openPath } = useRepositoryNavigation()
@@ -33,7 +35,16 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
   pendingAction.value = action
   actionError.value = null
   try {
-    if (stale) await dashboard.refresh()
+    if (stale) {
+      await dashboard.refresh()
+      const refreshed = dashboard.rows.find((row) => row.path === path)
+      if (refreshed === undefined || refreshed.phase !== 'ready' || refreshed.summary === null) {
+        const message = errorMessage({ message: refreshed?.detail }, DASHBOARD_ATTENTION_COPY.refreshFailed)
+        actionError.value = message
+        toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
+        return
+      }
+    }
     await openPath(path)
     if (repoPath.value !== path || loadState.value !== 'ready') {
       actionError.value = DASHBOARD_ATTENTION_COPY.openFailed
@@ -46,7 +57,9 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
     shell.navigate({ view: 'repository', surface: action === 'conflicts' ? 'conflicts' : 'graph' })
     if (action === 'changes') repository.selectUncommitted()
   } catch (reason: unknown) {
-    actionError.value = errorMessage(reason, DASHBOARD_ATTENTION_COPY.openFailed)
+    const message = errorMessage(reason, DASHBOARD_ATTENTION_COPY.openFailed)
+    actionError.value = message
+    if (stale) toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
   } finally {
     pendingPath.value = null
     pendingAction.value = null

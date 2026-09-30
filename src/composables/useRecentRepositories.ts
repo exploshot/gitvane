@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 
 import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import { canonicalRepositoryPath, repositoryDisplay } from '@/composables/useRepositoryPath'
-import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT } from '@/constants/shell'
+import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT } from '@/constants/shell'
 
 export interface RecentRepository {
   path: string
@@ -30,7 +30,9 @@ function isRecentRepository(value: unknown): value is RecentRepository {
 }
 
 export function readRecentRepositories(): RecentRepository[] {
-  const entries = readStoredJson(RECENT_REPOSITORIES_KEY,
+  const key = currentRecentRepositoriesKey()
+  if (key === null) return []
+  const entries = readStoredJson(key,
     (value): value is RecentRepository[] => Array.isArray(value) && value.every(isRecentRepository))
   if (entries === null) return []
   const seen = new Set<string>()
@@ -63,15 +65,22 @@ export const useRecentRepositories = defineStore('recentRepositories', {
     recordRepository(path: string, openedAt = Date.now()): void {
       const entry = { path: canonicalRepositoryPath(path), openedAt }
       if (!isRecentRepository(entry)) return
-      this.repositories = [entry, ...this.repositories.filter((repo) => canonicalRepositoryPath(repo.path) !== entry.path)]
+      const next = [entry, ...this.repositories.filter((repo) => canonicalRepositoryPath(repo.path) !== entry.path)]
         .slice(0, RECENT_REPOSITORIES_LIMIT)
-      this.storageUnavailable = !writeStoredJson(RECENT_REPOSITORIES_KEY, this.repositories)
+      const key = currentRecentRepositoriesKey()
+      if (key === null || !writeStoredJson(key, next)) {
+        this.storageUnavailable = true
+        return
+      }
+      this.repositories = next
+      this.storageUnavailable = false
     },
     removeRepository(path: string): RecentRepository | null {
       const removed = this.repositories.find((entry) => entry.path === path) ?? null
       if (removed === null) return null
       const next = this.repositories.filter((entry) => entry.path !== path)
-      if (!writeStoredJson(RECENT_REPOSITORIES_KEY, next)) {
+      const key = currentRecentRepositoriesKey()
+      if (key === null || !writeStoredJson(key, next)) {
         this.storageUnavailable = true
         return null
       }
@@ -79,11 +88,18 @@ export const useRecentRepositories = defineStore('recentRepositories', {
       this.storageUnavailable = false
       return removed
     },
-    restoreRepository(entry: RecentRepository): void {
-      this.repositories = [...this.repositories.filter((candidate) => candidate.path !== entry.path), entry]
+    restoreRepository(entry: RecentRepository): boolean {
+      const next = [...this.repositories.filter((candidate) => candidate.path !== entry.path), entry]
         .sort((left, right) => right.openedAt - left.openedAt)
         .slice(0, RECENT_REPOSITORIES_LIMIT)
-      this.storageUnavailable = !writeStoredJson(RECENT_REPOSITORIES_KEY, this.repositories)
+      const key = currentRecentRepositoriesKey()
+      if (key === null || !writeStoredJson(key, next)) {
+        this.storageUnavailable = true
+        return false
+      }
+      this.repositories = next
+      this.storageUnavailable = false
+      return true
     },
   },
 })

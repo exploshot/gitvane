@@ -6,12 +6,12 @@ import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
-import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
+import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 
 enableAutoUnmount(afterEach)
-beforeEach(() => { localStorage.removeItem(RECENT_REPOSITORIES_KEY) })
+beforeEach(() => { localStorage.removeItem(currentRecentRepositoriesKey()!) })
 afterEach(() => vi.restoreAllMocks())
 
 function mountRecent() {
@@ -89,6 +89,24 @@ describe('GcRecentRepositories', () => {
     expect(toasts.items[0]?.message).toBe(WORKSPACE_COPY.recentRemoveFailed)
   })
 
+  it('keeps a removed repository removed and shows an error when Undo cannot persist', async () => {
+    const { wrapper, recent, toasts } = mountRecent()
+    recent.recordRepository('/work/beta', 2)
+    await wrapper.vm.$nextTick()
+    await wrapper.get('button[aria-label="Remove from recents: beta"]').trigger('click')
+    const undo = toasts.items[0]
+    if (undo === undefined) throw new Error('Removing a seeded repository must show a toast')
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage blocked') })
+
+    await toasts.act(undo.id)
+
+    expect(recent.repositories).toHaveLength(0)
+    expect(recent.storageUnavailable).toBe(true)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.kind).toBe('error')
+    expect(toasts.items[0]?.message).toBe(WORKSPACE_COPY.recentRestoreFailed)
+  })
+
   it('exposes a labeled, keyboard-operable search field and repository cards', async () => {
     const { wrapper, recent } = mountRecent()
     recent.recordRepository('/work/alpha', 1)
@@ -130,6 +148,8 @@ describe('GcRecentRepositories', () => {
 
     const button = wrapper.getComponent(GcRepoCard).get('button')
     expect(button.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('button[aria-label="Remove from recents: alpha"]').attributes('disabled')).toBeDefined()
+    expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/alpha'])
   })
 
   it('shows bidi controls as escapes in repository names, paths, and labels', async () => {

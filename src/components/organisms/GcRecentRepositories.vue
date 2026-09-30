@@ -89,7 +89,13 @@ function removeRepository(path: string): void {
     key: `recent-repository:${path}`,
     kind: 'success',
     message: WORKSPACE_COPY.recentRemoved,
-    action: { label: DASHBOARD_ROW_COPY.undo, run: async () => recentStore.restoreRepository(removed) },
+    action: { label: DASHBOARD_ROW_COPY.undo, run: async () => {
+      if (!recentStore.restoreRepository(removed)) toasts.show({
+        key: `recent-repository:${path}`,
+        kind: 'error',
+        message: WORKSPACE_COPY.recentRestoreFailed,
+      })
+    } },
   })
 }
 

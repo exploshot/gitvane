@@ -18,8 +18,8 @@ export const WORKSPACE_COPY = {
   conflicts: (count: number) => `${count} ${count === 1 ? 'file needs' : 'files need'} conflict resolution`,
   reviewChanges: 'Review changes',
   resolve: 'Resolve conflicts',
-  detached: 'This workspace has a detached HEAD',
-  inspectBranch: 'Inspect branches',
+  detached: 'This repository is not on a branch',
+  inspectBranch: 'View branches',
   refresh: 'Refresh',
   refreshing: 'Refreshing…',
   focusRefreshUnavailable: 'Automatic refresh on app focus is unavailable. Use Refresh to update repository status.',
@@ -51,6 +51,7 @@ export const WORKSPACE_COPY = {
   removeRecent: 'Remove from recents',
   recentRemoved: 'Repository removed from recents.',
   recentRemoveFailed: 'Could not remove this repository from recents. Check storage access and try again.',
+  recentRestoreFailed: 'Could not restore this repository to recents. Check storage access and try again.',
 } as const
 
 export const DASHBOARD_SUMMARY_CONCURRENCY = 2
@@ -61,18 +62,19 @@ export const DASHBOARD_ATTENTION_COPY = {
   changes: 'Uncommitted changes',
   branches: 'Branch state',
   clear: 'No local changes or conflicts need attention.',
-  partialClear: 'No changes or conflicts in repositories with a status.',
+  partialClear: 'No changes or conflicts in the repositories we checked.',
   empty: 'Open a repository to see changes and conflicts here.',
   unavailable: 'Open a repository from the list to check its status.',
   checking: 'Checking repositories…',
   staleAction: 'Open to check again',
-  incomplete: (count: number) => `${count} ${count === 1 ? 'repository could not' : 'repositories could not'} be checked.`,
-  showIncomplete: (count: number) => `Show ${count} ${count === 1 ? 'repository' : 'repositories'} that could not be checked`,
+  incomplete: (count: number) => `Status unavailable for ${count} ${count === 1 ? 'repository' : 'repositories'}.`,
+  showIncomplete: (count: number) => `Show ${count} affected ${count === 1 ? 'repository' : 'repositories'}`,
   statusFilter: 'Unavailable repositories',
   clearStatusFilter: 'Show all repositories',
   statusFilterClear: 'No unavailable repository statuses.',
   pending: 'Opening…',
   openFailed: 'The repository could not be opened. Try opening it from the repository list.',
+  refreshFailed: 'Could not check this repository. Try Refresh in the repository list.',
   actionLabel: (action: string, repository: string) => `${action} in ${repository}`,
 } as const
 

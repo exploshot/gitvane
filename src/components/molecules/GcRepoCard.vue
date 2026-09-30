@@ -50,7 +50,7 @@ const statusId = useId()
     <span class="repo-actions">
       <button type="button" :disabled="disabled" class="repo-open rounded-gc-6 border border-bd bg-panel px-gc-12 py-gc-6 text-center text-gc-12 font-medium text-tx disabled:cursor-wait" @click.stop="$emit('open')">{{ active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.openRecent }}</button>
       <span class="repo-freshness" :title="DASHBOARD_ROW_COPY.lastOpened(openedAt)"><slot name="freshness"><time :datetime="openedAtIso">{{ openedAt }}</time></slot></span>
-      <button v-if="removable" type="button" class="repo-remove text-gc-11 text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac" :aria-label="`${WORKSPACE_COPY.removeRecent}: ${name}`" @click.stop="$emit('remove')">{{ WORKSPACE_COPY.removeRecent }}</button>
+      <button v-if="removable" type="button" :disabled="disabled" class="repo-remove text-gc-11 text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac disabled:cursor-wait" :aria-label="`${WORKSPACE_COPY.removeRecent}: ${name}`" @click.stop="$emit('remove')">{{ WORKSPACE_COPY.removeRecent }}</button>
     </span>
   </div>
 </template>

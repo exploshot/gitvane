@@ -4,9 +4,8 @@ import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_GROUPS, SETTINGS_SECTIONS, SETTINGS_SECTION_ICONS } from '@/constants/settings'
 import type { SettingsSectionId } from '@/constants/settings'
-import type { StoreIdentity } from '@/types/generated/bindings'
 
-defineProps<{ selected: SettingsSectionId; store: StoreIdentity | null }>()
+defineProps<{ selected: SettingsSectionId }>()
 const emit = defineEmits<{ select: [section: SettingsSectionId] }>()
 const search = ref('')
 const groups = computed(() => SETTINGS_GROUPS.map(group => ({
@@ -34,16 +33,5 @@ const groups = computed(() => SETTINGS_GROUPS.map(group => ({
       </div>
       <p v-if="groups.length === 0" class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.noResults }}</p>
     </div>
-    <footer class="gc-settings-nav-footer" data-settings-store-identity>
-      <template v-if="store">
-        <p>{{ SETTINGS_DETAIL_COPY.storedIn }} <span class="font-mono text-tx2">{{ store.fileName }}</span></p>
-        <p>{{ SETTINGS_DETAIL_COPY.schema }} <span class="font-mono text-tx2">{{ store.schemaVersion }}</span></p>
-        <p>{{ SETTINGS_DETAIL_COPY.migrationUnavailable }}</p>
-      </template>
-      <template v-else>
-        <p>{{ SETTINGS_DETAIL_COPY.identityUnavailable }}</p>
-        <p>{{ SETTINGS_DETAIL_COPY.identityReason }}</p>
-      </template>
-    </footer>
   </nav>
 </template>

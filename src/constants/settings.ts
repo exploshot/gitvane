@@ -85,7 +85,7 @@ export const SETTINGS_COPY = {
   storeGraphRows: 'Commit graph cache rows',
   storeViewRows: 'Worktree view state rows',
   storeSettingsRows: 'Settings rows',
-  storeSessionRows: 'Session rows',
+  storeSessionRows: 'Saved session records',
   aboutName: 'Application',
   aboutVersion: 'Version',
   persistedNote: 'Changes persist immediately.',
@@ -120,15 +120,20 @@ export const SETTINGS_SECTION_ICONS = {
   sandboxing: 'warning', storage: 'stash', performance: 'clock', about: 'home',
 } as const satisfies Record<SettingsSectionId, IconName>
 
+const SESSION_TAB_COUNT_NONE = 0
+const SESSION_TAB_COUNT_SINGULAR = 1
+
 export const SETTINGS_DETAIL_COPY = {
   search: 'Search settings', noResults: 'No matching sections.',
-  storedIn: 'Stored in', schema: 'Schema', identityUnavailable: 'Store identity unavailable.',
+  identityUnavailable: 'Store identity unavailable.',
   identityReason: 'The durable store has not returned its identity.',
-  migrationUnavailable: 'Migration date is not reported by the store.',
-  liveEffect: 'Live effect', immediate: 'Changes take effect immediately and persist automatically.',
+  liveEffect: 'Live effect',
   storeSnapshot: 'Store counts reflect the latest identity read.', refresh: 'Refresh store identity',
   session: 'Session restore', enabled: 'Enabled', disabled: 'Disabled',
   sessionEffect: 'The next launch will restore the saved workspace tabs.',
+  sessionTabsEffect: (count: number) => count === SESSION_TAB_COUNT_SINGULAR
+    ? '1 tab will be restored on the next launch.'
+    : count === SESSION_TAB_COUNT_NONE ? 'No tabs will be restored on the next launch.' : `${count} tabs will be restored on the next launch.`,
   sessionOffEffect: 'The next launch will start without reopening the saved workspace.',
   density: 'Current density', densityEffect: 'Applied to the shell, tabs, navigation and settings.',
   shortcuts: 'Available shortcuts', keyboardEffect: 'Coming soon: custom shortcuts.',

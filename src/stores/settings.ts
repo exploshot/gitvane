@@ -11,6 +11,7 @@ interface SettingsStoreState {
   settings: AppSettings
   store: StoreIdentity | null
   application: ApplicationIdentity | null
+  savedWorkspaceTabCount: number | null
   loaded: boolean
   loading: boolean
   saving: boolean
@@ -41,6 +42,7 @@ export const useSettingsStore = defineStore('settings', {
     settings: defaultSettings(),
     store: null,
     application: null,
+    savedWorkspaceTabCount: null,
     loaded: false,
     loading: false,
     saving: false,
@@ -88,6 +90,16 @@ export const useSettingsStore = defineStore('settings', {
         else this.store = store.data
         if (application.status === 'error') this.error = `${SETTINGS_COPY.identityFailed} ${application.error.message}`
         else this.application = application.data
+        try {
+          const session = await commands.getWorkspaceSession()
+          if (session.status === 'error') {
+            this.savedWorkspaceTabCount = null
+            this.error = `${SETTINGS_COPY.sessionLoadFailed} ${session.error.message}`
+          } else this.savedWorkspaceTabCount = session.data?.tabs.length ?? 0
+        } catch (reason: unknown) {
+          this.savedWorkspaceTabCount = null
+          this.error = `${SETTINGS_COPY.sessionLoadFailed} ${errorMessage(reason, String(reason))}`
+        }
       } catch (reason: unknown) {
         this.error = `${SETTINGS_COPY.identityFailed} ${errorMessage(reason, String(reason))}`
       }

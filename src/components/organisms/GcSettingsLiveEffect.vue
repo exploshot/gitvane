@@ -10,18 +10,23 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 
 defineProps<{ section: SettingsSection }>()
-const { density, restoreSessionOnLaunch, store, application, loaded } = storeToRefs(useSettingsStore())
+const { density, restoreSessionOnLaunch, store, application, loaded, savedWorkspaceTabCount } = storeToRefs(useSettingsStore())
 const repository = useRepositoryStore()
 const providers = useProvidersStore()
 const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
 const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_ENGINE_COPY.detached)
+const sessionEffect = computed(() => {
+  if (!restoreSessionOnLaunch.value) return SETTINGS_DETAIL_COPY.sessionOffEffect
+  if (savedWorkspaceTabCount.value === null) return SETTINGS_DETAIL_COPY.sessionEffect
+  return SETTINGS_DETAIL_COPY.sessionTabsEffect(savedWorkspaceTabCount.value)
+})
 </script>
 
 <template>
   <aside class="gc-settings-effect" :aria-label="SETTINGS_DETAIL_COPY.liveEffect" data-settings-live-effect>
     <h2 class="gc-settings-effect-heading">{{ SETTINGS_DETAIL_COPY.liveEffect }}</h2>
     <div class="gc-settings-effect-body">
-      <p class="gc-settings-description">{{ section.id === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : SETTINGS_DETAIL_COPY.immediate }}</p>
+      <p v-if="section.id === 'engine'" class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.optionsNote }}</p>
       <section v-if="!loaded && (section.id === 'general' || section.id === 'appearance')" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_COPY.unavailableTitle }}</h3>
         <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.settingsUnavailable }}</p>
@@ -29,8 +34,7 @@ const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_EN
       <section v-else-if="section.id === 'general'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.session }}</h3>
         <p class="gc-settings-effect-value">{{ restoreSessionOnLaunch ? SETTINGS_DETAIL_COPY.enabled : SETTINGS_DETAIL_COPY.disabled }}</p>
-        <p class="gc-settings-description">{{ restoreSessionOnLaunch ? SETTINGS_DETAIL_COPY.sessionEffect : SETTINGS_DETAIL_COPY.sessionOffEffect }}</p>
-        <dl v-if="store"><dt>{{ SETTINGS_COPY.storeSessionRows }}</dt><dd>{{ store.workspaceSessionRows }}</dd></dl>
+        <p class="gc-settings-description">{{ sessionEffect }}</p>
       </section>
       <section v-else-if="section.id === 'appearance'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.density }}</h3>

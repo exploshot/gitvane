@@ -12,7 +12,7 @@ import { useShellStore } from '@/stores/shell'
 
 const { commands, retrySessionPersistence } = vi.hoisted(() => ({
   commands: {
-    getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(),
+    getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(),
     listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(),
   },
   retrySessionPersistence: vi.fn(),
@@ -33,6 +33,7 @@ beforeEach(() => {
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
   commands.getStoreIdentity.mockResolvedValue({ status: 'ok', data: structuredClone(identity) })
   commands.getApplicationIdentity.mockResolvedValue({ status: 'ok', data: { name: 'GitVane Test', version: '2.3.4' } })
+  commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [{ id: 'tab-1' }], activeTabId: 'tab-1' } })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [remote] })
   retrySessionPersistence.mockResolvedValue(undefined)
 })
@@ -126,13 +127,28 @@ describe('GcSettingsView', () => {
     expect(wrapper.find('.provider-connect').exists()).toBe(true)
   })
 
-  it('uses the returned store identity in the navigation footer and reports absent migration metadata', async () => {
+  it('keeps store diagnostics on Storage and out of the navigation footer', async () => {
     const { wrapper } = await panel()
-    const footer = wrapper.get('[data-settings-store-identity]')
-    expect(footer.text()).toContain(identity.fileName)
-    expect(footer.text()).toContain(`${SETTINGS_DETAIL_COPY.schema} ${identity.schemaVersion}`)
-    expect(footer.text()).toContain(SETTINGS_DETAIL_COPY.migrationUnavailable)
-    expect(footer.text()).not.toContain('2026')
+    expect(wrapper.find('[data-settings-store-identity]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(identity.fileName)
+    await wrapper.get('[data-settings-section="storage"]').trigger('click')
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(identity.fileName)
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(String(identity.schemaVersion))
+  })
+
+  it('renders dependency insights as a preference card with the shared switch control', async () => {
+    const { wrapper } = await panel()
+    expect(wrapper.get('[data-dependency-online-toggle]').attributes('role')).toBe('switch')
+    expect(wrapper.get('[data-dependency-online-toggle]').element.closest('.gc-settings-group')).not.toBeNull()
+    expect(wrapper.get('.gc-settings-group[aria-label="Dependency insights"]').find('svg').exists()).toBe(false)
+    expect(wrapper.get('.gc-settings-toolbar').text().split(SETTINGS_COPY.persistedNote)).toHaveLength(2)
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.persistedNote)
+  })
+
+  it('describes saved workspace tabs in user terms', async () => {
+    const { wrapper } = await panel()
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.storeSessionRows)
   })
 
   it('persists a toggle immediately and updates the live effect without a save button', async () => {
@@ -141,7 +157,7 @@ describe('GcSettingsView', () => {
     await flushPromises()
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
     expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration })
-    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionEffect)
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
     expect(wrapper.findAll('button').some(button => /^save$/i.test(button.text()))).toBe(false)
   })
 
@@ -212,7 +228,7 @@ describe('GcSettingsView', () => {
   it('shows an unavailable identity after a failed read instead of an endless loading message', async () => {
     commands.getStoreIdentity.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Unavailable store' } })
     const { wrapper } = await panel()
-    expect(wrapper.get('[data-settings-store-identity]').text()).toContain(SETTINGS_DETAIL_COPY.identityUnavailable)
+    expect(wrapper.find('[data-settings-store-identity]').exists()).toBe(false)
     await wrapper.get('[data-settings-section="storage"]').trigger('click')
     expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_DETAIL_COPY.identityUnavailable)
     expect(wrapper.get('.gc-settings-detail').text()).not.toContain(SETTINGS_COPY.loading)
@@ -241,7 +257,7 @@ describe('GcSettingsView', () => {
     expect(rail.get('.font-mono').text()).toBe('main')
     expect(rail.text()).toContain(SETTINGS_ENGINE_COPY.liveScope)
     expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.telemetry)
-    expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.immediate)
+    expect(rail.text()).not.toContain(SETTINGS_COPY.persistedNote)
     expect(wrapper.get('.gc-settings-toolbar').text()).toContain(SETTINGS_ENGINE_COPY.optionsNote)
     expect(wrapper.get('.gc-settings-toolbar').text()).not.toContain(SETTINGS_COPY.persistedNote)
   })

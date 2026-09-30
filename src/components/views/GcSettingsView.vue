@@ -16,7 +16,7 @@ import '@/styles/settings.css'
 
 const settings = useSettingsStore()
 const shell = useShellStore()
-const { store, error, sessionError, busy, loading } = storeToRefs(settings)
+const { error, sessionError, busy, loading } = storeToRefs(settings)
 const retryingSession = ref(false)
 const section = ref<SettingsSectionId>(DEFAULT_SETTINGS_SECTION)
 const current = computed<SettingsSection>(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value) ?? SETTINGS_SECTIONS[0])
@@ -87,7 +87,6 @@ onMounted(() => {
     <div class="gc-settings-body">
       <GcSettingsNavigation
         :selected="section"
-        :store="store"
         @select="section = $event"
       />
       <div class="gc-settings-detail">

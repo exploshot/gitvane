@@ -5,7 +5,7 @@ import { SETTINGS_COPY } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 
 const commands = vi.hoisted(() => ({
-  getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(),
+  getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -16,6 +16,9 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.getAppSettings.mockResolvedValue({ status: 'ok', data: compactSettings })
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
+  commands.getStoreIdentity.mockResolvedValue({ status: 'ok', data: null })
+  commands.getApplicationIdentity.mockResolvedValue({ status: 'ok', data: { name: 'GitVane', version: '1.0.0' } })
+  commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [], activeTabId: null } })
 })
 
 describe('settings store', () => {
@@ -66,6 +69,13 @@ describe('settings store', () => {
     const settings = useSettingsStore()
     await settings.loadIdentities()
     expect(settings.error).toBe(`${SETTINGS_COPY.identityFailed} no bundle`)
+  })
+
+  it('loads the saved tab count separately from durable session record counts', async () => {
+    commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [{ id: 'tab-1' }], activeTabId: 'tab-1' } })
+    const settings = useSettingsStore()
+    await settings.loadIdentities()
+    expect(settings.savedWorkspaceTabCount).toBe(1)
   })
 
   it('surfaces a rejected save promise and restores the previous value', async () => {

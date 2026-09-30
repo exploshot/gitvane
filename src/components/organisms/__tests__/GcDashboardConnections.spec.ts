@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -58,6 +58,7 @@ describe('GcDashboardConnections', () => {
     const viewAll = wrapper.findAll('button').find(button => button.text() === DASHBOARD_PR_COPY.viewAll)
     expect(viewAll).toBeDefined()
     await viewAll!.trigger('click')
+    await flushPromises()
     expect(shell.activeView).toBe('pullRequests')
   })
 

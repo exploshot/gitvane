@@ -16,6 +16,7 @@ import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
 import {
   PR_INBOX_COPY,
+  PR_INBOX_COUNT_ONLY_LIMIT,
   PR_INBOX_DEFAULT_BUCKET,
   PR_INBOX_FIRST_SORT_ORDER,
   PR_INBOX_POLL,
@@ -49,6 +50,8 @@ interface PullRequestInboxState {
   nextPollAt: number
   error: string | null
   syncError: string | null
+  countError: string | null
+  unfilteredCounts: Record<PrInboxBucket, number> | null
   generation: number
   selectionRevision: number
   saveRevision: number
@@ -107,6 +110,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     nextPollAt: PR_INBOX_POLL.immediateAt,
     error: null,
     syncError: null,
+    countError: null,
+    unfilteredCounts: null,
     generation: 0,
     selectionRevision: 0,
     saveRevision: 0,
@@ -185,6 +190,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     filterFields(state): PrInboxFilterFields | null {
       return prInboxFieldsFromFilter(state.filter)
     },
+    hiddenCount(): number | null {
+      const page = this.page
+      const allCounts = this.unfilteredCounts
+      if (page === null || allCounts === null) return null
+      const filteredCount = this.bucket === 'authored' ? page.authoredCount : page.reviewRequestedCount
+      const totalCount = allCounts[this.bucket]
+      return Math.max(0, totalCount - filteredCount)
+    },
   },
   actions: {
     async initialize(): Promise<void> {
@@ -211,11 +224,30 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const generation = ++this.generation
       const bucket = this.bucket
       this.loading = true
+      this.unfilteredCounts = null
+      this.countError = null
       try {
         const page = await listPullRequestInbox({ bucket, filter: this.filter, limit: PR_INBOX_LIST_LIMIT })
         if (generation !== this.generation) return
         this.pages[bucket] = page
         this.error = null
+        if (this.filter.query === null && this.filter.includeDrafts) {
+          this.unfilteredCounts = { authored: page.authoredCount, reviewRequested: page.reviewRequestedCount }
+          this.countError = null
+        } else {
+          try {
+            const unfiltered = await listPullRequestInbox({
+              bucket,
+              filter: EMPTY_PR_INBOX_FILTER,
+              limit: PR_INBOX_COUNT_ONLY_LIMIT,
+            })
+            if (generation !== this.generation) return
+            this.unfilteredCounts = { authored: unfiltered.authoredCount, reviewRequested: unfiltered.reviewRequestedCount }
+            this.countError = null
+          } catch (reason: unknown) {
+            if (generation === this.generation) this.countError = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+          }
+        }
         try {
           const ranking = await rankPullRequestInbox()
           if (generation !== this.generation || bucket !== this.bucket) return

@@ -3,8 +3,12 @@ import { PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
-export const PR_INBOX_ROW_HEIGHT_PX = 56
+export const PR_INBOX_COUNT_ONLY_LIMIT = 1
+export const PR_INBOX_ROW_HEIGHT_PX = 88
 export const PR_INBOX_OVERSCAN_ROWS = 6
+export const PR_INBOX_DIFF_BUCKET_LINES = 250
+export const PR_INBOX_MAX_DIFF_BUCKET = 10
+export const PR_INBOX_CI_RAW_VALUES = { clear: 0, pending: 1, failed: 2 } as const
 export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256
 export const PR_INBOX_FILTER_NAME_MAX_LENGTH = 120
 export const PR_INBOX_FAILURE_CODE_MAX_LENGTH = 64
@@ -53,6 +57,23 @@ export const PR_INBOX_COPY = {
   syncing: 'Syncing pull requests…',
   refresh: 'Refresh',
   filters: 'Filters',
+  titleFilterChip: (value: string) => `Title: ${value}`,
+  repositoryFilterChip: (value: string) => `Repository: ${value}`,
+  draftsExcludedFilterChip: 'Drafts excluded',
+  unsupportedFilterChip: 'Other filter conditions',
+  removeFilter: (label: string) => `Remove ${label} filter`,
+  hiddenByFilter: (count: number) => `${count} hidden by filter`,
+  hiddenCountUnavailable: 'The number hidden by this filter is unavailable.',
+  checksUnavailable: 'Checks unavailable',
+  checksClearOrUnknown: 'Checks clear or unknown',
+  checksPending: 'Checks pending',
+  checksFailed: 'Checks failed',
+  noReviewDecision: 'No review decision',
+  readyForReview: 'Ready for review',
+  changeSizeUnavailable: 'Change size unavailable',
+  noChangedLines: 'No changed lines',
+  changedLineRange: (first: number, last: number) => `${first}–${last} changed lines`,
+  changedLineMinimum: (minimum: number) => `${minimum}+ changed lines`,
   empty: 'No open pull requests in this bucket.',
   emptyDetail: 'Pull requests from every connected account appear here.',
   unavailable: 'Pull requests are unavailable for this bucket.',

@@ -44,7 +44,9 @@ function pageNotice(page: PrInboxPage | null, bucket: PrInboxBucket): string | n
   return null
 }
 
-function openReviews(): void {
+async function openReviews(): Promise<void> {
+  if (!inbox.restored) await inbox.restoreLastUsed()
+  if (props.bucket !== null) await inbox.selectBucket(props.bucket)
   shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface })
 }
 

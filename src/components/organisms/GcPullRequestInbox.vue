@@ -5,7 +5,6 @@ import { computed, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcInboxScoreChip from '@/components/molecules/GcInboxScoreChip.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { onTablistKeydown } from '@/composables/useTablistKeyboard'
@@ -15,23 +14,26 @@ import {
   PR_INBOX_BUCKET_COPY,
   PR_INBOX_BUCKETS,
   PR_INBOX_COPY as copy,
+  PR_INBOX_CI_RAW_VALUES,
+  PR_INBOX_DIFF_BUCKET_LINES,
   PR_INBOX_FILTER_NAME_MAX_LENGTH,
   PR_INBOX_FILTER_TEXT_MAX_LENGTH,
+  PR_INBOX_MAX_DIFF_BUCKET,
   PR_INBOX_OVERSCAN_ROWS,
   PR_INBOX_ROW_HEIGHT_PX,
   PR_INBOX_STALE_REASON_COPY,
   providerFailureCopy,
 } from '@/constants/pullRequestInbox'
-import { REVIEW_ANALYSIS_COPY, REVIEW_SCORE_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
-import type { PrInboxAccountStatus, PrInboxRow } from '@/types/generated/bindings'
+import type { InboxRankingSignal, PrInboxAccountStatus, PrInboxRow } from '@/types/generated/bindings'
 
 const store = usePullRequestInboxStore()
 const {
   bucket, rows, counts, loading, syncing, error, syncError, accountStatuses, reconnectAccounts, neverSyncedAccounts, failedAccounts,
   accountTruncated, page, filter, filterFields, savedFilterId, savedFilters, rejectedFilterCount, pendingSaveCount,
-  rankingError,
+  rankingError, countError, hiddenCount,
 } = storeToRefs(store)
 const { accounts } = storeToRefs(useProvidersStore())
 
@@ -58,11 +60,16 @@ const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedR
 )
 
 const editable = computed(() => filterFields.value !== null)
-const activeFilterCount = computed(() => [
-  filterFields.value?.title,
-  filterFields.value?.repository,
-  filter.value.includeDrafts ? '' : copy.draft,
-].filter(value => value !== undefined && value.length > 0).length)
+const activeFilterChips = computed(() => {
+  const fields = filterFields.value
+  if (fields === null) return [{ id: 'unsupported' as const, label: copy.unsupportedFilterChip }]
+  const chips: { id: 'title' | 'repository' | 'drafts'; label: string }[] = []
+  if (fields.title.length > 0) chips.push({ id: 'title', label: copy.titleFilterChip(fields.title) })
+  if (fields.repository.length > 0) chips.push({ id: 'repository', label: copy.repositoryFilterChip(fields.repository) })
+  if (!filter.value.includeDrafts) chips.push({ id: 'drafts', label: copy.draftsExcludedFilterChip })
+  return chips
+})
+const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
@@ -98,6 +105,56 @@ function updatedLabel(updatedAt: number): string {
 
 function ranking(row: PrInboxRow) {
   return store.rankingForRow(row)
+}
+
+function signalValue(row: PrInboxRow, signal: InboxRankingSignal): number | null {
+  const component = ranking(row)?.scoreBreakdown.find((entry) => entry.signal === signal)
+  return component?.value.kind === 'available' ? component.value.rawValue : null
+}
+
+function checksLabel(row: PrInboxRow): string {
+  const value = signalValue(row, 'ciUrgency')
+  if (value === PR_INBOX_CI_RAW_VALUES.pending) return copy.checksPending
+  if (value === PR_INBOX_CI_RAW_VALUES.failed) return copy.checksFailed
+  if (value === PR_INBOX_CI_RAW_VALUES.clear) return copy.checksClearOrUnknown
+  return copy.checksUnavailable
+}
+
+function checksTone(row: PrInboxRow): 'neutral' | 'running' | 'failed' {
+  const value = signalValue(row, 'ciUrgency')
+  if (value === PR_INBOX_CI_RAW_VALUES.pending) return 'running'
+  if (value === PR_INBOX_CI_RAW_VALUES.failed) return 'failed'
+  return 'neutral'
+}
+
+function changeSizeLabel(row: PrInboxRow): string {
+  const bucket = signalValue(row, 'diffSizeBucket')
+  if (bucket === null || !Number.isSafeInteger(bucket) || bucket < 0 || bucket > PR_INBOX_MAX_DIFF_BUCKET) {
+    return copy.changeSizeUnavailable
+  }
+  if (bucket === 0) return copy.noChangedLines
+  if (bucket === PR_INBOX_MAX_DIFF_BUCKET) {
+    return copy.changedLineMinimum((PR_INBOX_MAX_DIFF_BUCKET - 1) * PR_INBOX_DIFF_BUCKET_LINES + 1)
+  }
+  return copy.changedLineRange((bucket - 1) * PR_INBOX_DIFF_BUCKET_LINES + 1, bucket * PR_INBOX_DIFF_BUCKET_LINES)
+}
+
+function removeFilter(id: 'title' | 'repository' | 'drafts' | 'unsupported'): void {
+  const fields = filterFields.value
+  if (id === 'unsupported' || fields === null) {
+    titleText.value = ''
+    repositoryText.value = ''
+    includeDrafts.value = true
+    clearFilter()
+    return
+  }
+  if (id === 'title') titleText.value = ''
+  if (id === 'repository') repositoryText.value = ''
+  if (id === 'drafts') includeDrafts.value = true
+  void store.applyFilter(prInboxFilterFromFields({
+    title: id === 'title' ? '' : fields.title,
+    repository: id === 'repository' ? '' : fields.repository,
+  }, id === 'drafts' ? true : filter.value.includeDrafts))
 }
 
 function applyFilter(): void {
@@ -180,6 +237,7 @@ async function saveFilter(): Promise<void> {
     <p v-if="!editable" role="status" class="pr-inbox-note">{{ copy.unsupportedFilter }}</p>
     <p v-if="rejectedFilterCount > 0" role="status" class="pr-inbox-note">{{ copy.rejectedFilters(rejectedFilterCount) }}</p>
     <p v-if="error !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ error }}</p>
+    <p v-if="countError !== null" role="status" class="pr-inbox-note" data-ui="pr-inbox.count-error">{{ copy.hiddenCountUnavailable }}</p>
     <p v-if="syncError !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.sync-error">{{ copy.syncFailed(syncError) }}</p>
     <p v-if="rankingError !== null" role="status" class="pr-inbox-note" data-ui="pr-inbox.ranking-error">{{ REVIEW_ANALYSIS_COPY.rankingUnavailable }}</p>
     <ul v-if="reconnectAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.reconnect">
@@ -193,6 +251,21 @@ async function saveFilter(): Promise<void> {
     <p v-for="account in gitLabAccounts" :key="account.connectionId" role="status" class="pr-inbox-note" data-ui="pr-inbox.gitlab-verdict">{{ account.login }}: {{ copy.gitLabVerdictUnavailable }}</p>
     <p v-if="accountTruncated" role="status" class="pr-inbox-note">{{ copy.accountTruncated }}</p>
     <p v-if="page?.truncated" role="status" class="pr-inbox-note" data-ui="pr-inbox.truncated">{{ copy.truncated }}</p>
+
+    <div v-if="activeFilterChips.length > 0" class="pr-inbox-active-filters" data-ui="pr-inbox.active-filters" :aria-label="copy.filters">
+      <button
+        v-for="chip in activeFilterChips"
+        :key="chip.id"
+        type="button"
+        class="pr-inbox-filter-chip"
+        data-ui="pr-inbox.filter-chip"
+        :aria-label="copy.removeFilter(chip.label)"
+        @click="removeFilter(chip.id)"
+      >
+        <span>{{ chip.label }}</span><span aria-hidden="true">×</span>
+      </button>
+      <span v-if="hiddenCount !== null && hiddenCount > 0" role="status" data-ui="pr-inbox.hidden-count" class="pr-inbox-hidden-count">{{ copy.hiddenByFilter(hiddenCount) }}</span>
+    </div>
 
     <GcEmptyState v-if="rows.length === 0 && loading" icon="spinner" :line="copy.loading" />
     <GcEmptyState v-else-if="rows.length === 0 && hasUnavailableResults" icon="failed" :line="copy.unavailable" :detail="copy.unavailableDetail" data-ui="pr-inbox.unavailable" />
@@ -220,27 +293,22 @@ async function saveFilter(): Promise<void> {
                 <span v-if="row.pullRequest.providerUpdatedAt !== null" data-ui="pr-inbox.updated">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
               </span>
             </span>
-            <GcInboxScoreChip
-              v-if="ranking(row) !== null"
-              class="shrink-0"
-              :score="ranking(row)!.rankScore"
-              :components="ranking(row)!.scoreBreakdown"
-            />
-            <GcStatusPill
-              v-else-if="rankingError !== null"
-              class="shrink-0"
-              tone="neutral"
-              :label="REVIEW_SCORE_COPY.unranked"
-              :title="REVIEW_SCORE_COPY.unrankedDetail"
-              data-ui="pr-inbox.unranked"
-            />
-            <GcStatusPill v-if="row.isDraft" class="shrink-0" tone="draft" :label="copy.draft" data-ui="pr-inbox.draft" />
-            <GcStatusPill
-              v-if="row.pullRequest.reviewDecision !== null"
-              class="shrink-0"
-              :tone="PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]"
-              :label="PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]"
-            />
+            <span class="pr-inbox-row-statuses">
+              <GcStatusPill class="shrink-0" :tone="checksTone(row)" :label="checksLabel(row)" data-ui="pr-inbox.checks" />
+              <GcStatusPill
+                class="shrink-0"
+                :tone="row.pullRequest.reviewDecision === null ? 'neutral' : PR_REVIEW_DECISION_TONE[row.pullRequest.reviewDecision]"
+                :label="row.pullRequest.reviewDecision === null ? copy.noReviewDecision : PR_REVIEW_DECISION_COPY[row.pullRequest.reviewDecision]"
+                data-ui="pr-inbox.review-state"
+              />
+              <GcStatusPill
+                class="shrink-0"
+                :tone="row.isDraft ? 'draft' : 'neutral'"
+                :label="row.isDraft ? copy.draft : copy.readyForReview"
+                data-ui="pr-inbox.draft-state"
+              />
+              <GcStatusPill class="shrink-0" tone="neutral" :label="changeSizeLabel(row)" data-ui="pr-inbox.change-size" />
+            </span>
           </button>
         </li>
       </ul>
@@ -264,6 +332,10 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-field input, .pr-inbox-field select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); min-width: 0; }
 .pr-inbox-drafts, .pr-inbox-filter-actions { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
 .pr-inbox-filter-actions { justify-content: flex-end; }
+.pr-inbox-active-filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-6); }
+.pr-inbox-filter-chip { display: inline-flex; align-items: center; gap: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-14); padding: 0 var(--gc-size-8); background: var(--gc-elev); color: var(--gc-tx2); font-size: var(--gc-size-10_5); }
+.pr-inbox-filter-chip:hover { background: var(--gc-panel); color: var(--gc-tx); }
+.pr-inbox-hidden-count { color: var(--gc-tx2); font-size: var(--gc-size-11_5); }
 .pr-inbox-row { display: flex; align-items: center; gap: var(--gc-size-10); width: 100%; height: 100%; border-bottom: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-7) var(--gc-size-14); text-align: left; }
 .pr-inbox-row:hover { background: var(--gc-elev); }
 .pr-inbox-number { width: var(--gc-size-44); flex: none; color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11_5); }
@@ -271,7 +343,7 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); font-weight: 550; }
 .pr-inbox-row-meta { display: flex; min-width: 0; gap: var(--gc-size-10); overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .pr-inbox-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-inbox-row:focus-visible :deep(.score-popover) { display: grid; }
+.pr-inbox-row-statuses { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gc-size-5); min-width: 0; }
 .pr-inbox-note { color: var(--gc-tx2); font-size: var(--gc-size-12); overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .pr-inbox-toolbar { flex-wrap: wrap; }

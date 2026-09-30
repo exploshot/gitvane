@@ -30,10 +30,6 @@ use text_graph::{TextGraph, TextGraphCommit, TextGraphState};
 
 mod text_graph;
 
-type MatchingParents = HashMap<Oid, Option<Oid>>;
-type LinearParentScan = (MatchingParents, Vec<Oid>);
-type MatchingParentRead = (MatchingParents, Vec<(Oid, Option<Oid>)>, MatchingParents, bool, bool);
-
 const MAX_NODES: usize = 200_000;
 const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
 const MAX_STORE_BYTES: usize = 256 * 1024 * 1024;
@@ -49,6 +45,7 @@ const MAX_GIT_LOG_ERROR_BYTES: u64 = 64 * 1024;
 const MAX_PAGE_NODES: u32 = 5_000;
 const PAGE_LOOKAHEAD_NODES: usize = 1;
 const MAX_SEED_TIPS: usize = 10_000;
+const MAX_GRAPH_PARENT_WALK_TIME: Duration = Duration::from_secs(5);
 const MAX_REVISION_BYTES: usize = 4096;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const MAX_AGE: Duration = Duration::from_secs(600);
@@ -87,12 +84,8 @@ const GRAPH_BODY_INDENT: &str = "    ";
 const CARRIED_GRAPH_RAILS: usize = 2;
 const TOPO_ORDER_OPTION: &str = "--topo-order";
 const NO_WALK_OPTION: &str = "--no-walk=unsorted";
+const OID_RECORD_FORMAT: &str = "--format=%H";
 const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
-const MAX_GRAPH_PARENT_RECORDS: usize = 10_000;
-const MAX_GRAPH_PARENT_LOOKAHEAD: usize = 256;
-const MAX_GRAPH_PARENT_WALK_TIME: Duration = Duration::from_secs(5);
-const FIRST_FILTERED_PARENT_COUNT: usize = 1;
-const MAX_SHARED_GRAPH_ROOT_OVERHEAD: usize = 16;
 const WALK_RECORD_SEPARATOR: char = ' ';
 const UNFORMATTED_COMMIT_TIME: i64 = 0;
 const REV_LIST_COMMAND: &str = "rev-list";
@@ -762,7 +755,7 @@ fn log_commit_order_window_at(
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<Vec<Oid>, Error> {
     let mut options = vec![
-        "--format=%H".to_owned(),
+        OID_RECORD_FORMAT.to_owned(),
         NO_COMMIT_HEADER_OPTION.to_owned(),
         format!("--max-count={count}"),
     ];
@@ -1031,1090 +1024,102 @@ fn visible_graph_parents_batch(
     selection_steps: &mut usize,
 ) -> Result<Vec<Vec<String>>, Error> {
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
-        return Ok(parent_rows.to_vec());
+        return Ok(parent_rows
+            .iter()
+            .map(|row| {
+                let mut visible = Vec::new();
+                for parent in row {
+                    if !visible.contains(parent) {
+                        visible.push(parent.clone());
+                    }
+                }
+                visible
+            })
+            .collect());
     }
-    if let [row] = parent_rows {
-        if let [parent] = row.as_slice() {
-            let oid = crate::validation::validated_oid(parent)?;
-            let deadline = walk.deadline()?;
-            let selected = exact_graph_parent(
-                repo,
-                oid,
-                hidden_refs,
-                &[],
-                filter,
-                deadline,
-                walk.environment,
-            )?;
-            return Ok(vec![selected.into_iter().map(|oid| oid.to_string()).collect()]);
-        }
-    }
-    let mut parents = Vec::new();
-    for parent in parent_rows.iter().flatten() {
-        if !parents.contains(parent) {
-            parents.push(parent.clone());
-        }
-    }
+    let parent_set = parent_rows.iter().flatten().cloned().collect::<HashSet<_>>();
+    let mut parents = parent_set.iter().cloned().collect::<Vec<_>>();
+    parents.sort();
     if parents.is_empty() {
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
-    let roots = parents
-        .iter()
-        .map(|parent| crate::validation::validated_oid(parent))
-        .collect::<Result<Vec<_>, _>>()?;
-    let selected =
-        first_matching_graph_parents(repo, &roots, hidden_refs, filter, walk, selection_steps)?;
-    let mut result = Vec::with_capacity(parent_rows.len());
-    for row in parent_rows {
-        let mut visible = Vec::new();
-        for parent in row {
-            let root = crate::validation::validated_oid(parent)?;
-            if let Some(oid) = selected.get(&root).copied().flatten() {
-                let sha = oid.to_string();
-                if !visible.contains(&sha) {
-                    visible.push(sha);
-                }
-            }
-        }
-        let mut redundant = HashSet::new();
-        for (index, candidate) in visible.iter().enumerate() {
-            let candidate_oid = crate::validation::validated_oid(candidate)?;
-            for (other_index, other) in visible.iter().enumerate() {
-                if index == other_index {
-                    continue;
-                }
-                let other_oid = crate::validation::validated_oid(other)?;
-                if repo
-                    .graph_descendant_of(other_oid, candidate_oid)
-                    .map_err(|error| git_err(PAGE_OPERATION, error))?
-                {
-                    redundant.insert(index);
-                    break;
-                }
-            }
-        }
-        let visible = visible
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, parent)| (!redundant.contains(&index)).then_some(parent))
-            .collect();
-        result.push(visible);
-    }
-    Ok(result)
-}
-
-fn first_matching_graph_parents(
-    repo: &Repository,
-    roots: &[Oid],
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-    selection_steps: &mut usize,
-) -> Result<MatchingParents, Error> {
-    let mut seen = HashSet::new();
-    let roots = roots.iter().copied().filter(|root| seen.insert(*root)).collect::<Vec<_>>();
-    if roots.len() > MAX_GRAPH_PARENT_RECORDS {
-        return Err(invalid("filtered graph parents exceed the page work budget"));
-    }
-    let mut selected = HashMap::new();
-    let mut deferred = roots.clone();
-    if hidden_refs.is_empty() && filter.since.is_none() && filter.until.is_none() {
-        let (linear, merged) = first_matching_linear_parents(repo, &roots, filter, walk)?;
-        selected = linear;
-        deferred = merged;
-    }
-    if deferred.is_empty() {
-        return Ok(selected);
-    }
-    let deferred_parents = deferred.iter().map(Oid::to_string).collect::<Vec<_>>();
-    let merged = first_matching_merged_parents(
-        repo,
-        &deferred_parents,
-        &deferred,
-        hidden_refs,
-        filter,
-        walk,
-        selection_steps,
-    )?;
-    selected.extend(merged);
-    Ok(selected)
-}
-
-fn first_matching_linear_parents(
-    repo: &Repository,
-    roots: &[Oid],
-    filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-) -> Result<LinearParentScan, Error> {
-    let mut active = roots.iter().map(|root| (*root, *root)).collect::<HashMap<_, _>>();
-    let mut selected = HashMap::new();
-    let mut merged = Vec::new();
-    let mut linear_steps = HashMap::new();
-    let mut first = true;
-    while !active.is_empty() {
-        let depth = if first {
-            1
-        } else {
-            (MAX_GRAPH_PARENT_RECORDS / active.len()).clamp(1, MAX_GRAPH_PARENT_LOOKAHEAD)
-        };
-        first = false;
-        let mut windows = Vec::with_capacity(active.len());
-        let mut candidates = HashSet::new();
-        for (root, start) in active {
-            let mut nodes = Vec::new();
-            let mut oid = start;
-            let mut next = None;
-            let mut at_merge = false;
-            let mut failure = None;
-            for _ in 0..depth {
-                let step = match linear_steps.get(&oid).copied() {
-                    Some(step) => step,
-                    None => {
-                        let commit = match repo.find_commit(oid) {
-                            Ok(commit) => commit,
-                            Err(error) => {
-                                failure = Some(git_err(PAGE_OPERATION, error));
-                                break;
-                            }
-                        };
-                        let step = match commit.parent_count() {
-                            0 => LinearParentStep::End,
-                            1 => LinearParentStep::Parent(
-                                commit
-                                    .parent_id(0)
-                                    .map_err(|error| git_err(PAGE_OPERATION, error))?,
-                            ),
-                            _ => LinearParentStep::Merge,
-                        };
-                        linear_steps.insert(oid, step);
-                        step
-                    }
-                };
-                nodes.push(oid);
-                candidates.insert(oid);
-                match step {
-                    LinearParentStep::End => {
-                        next = None;
-                        break;
-                    }
-                    LinearParentStep::Parent(parent) => {
-                        next = Some(parent);
-                        oid = parent;
-                    }
-                    LinearParentStep::Merge => {
-                        next = None;
-                        at_merge = true;
-                        break;
-                    }
-                }
-            }
-            windows.push((root, nodes, next, at_merge, failure));
-        }
-        let matches = if candidates.is_empty() {
-            HashSet::new()
-        } else {
-            graph_matching_oids(repo, &candidates, filter, walk.deadline()?, walk.environment)?
-        };
-        let mut next = HashMap::new();
-        for (root, nodes, following, at_merge, failure) in windows {
-            let first_match = nodes.iter().position(|oid| matches.contains(oid));
-            if let Some(index) = first_match {
-                let oid = nodes[index];
-                selected.insert(root, Some(oid));
-                continue;
-            }
-            if let Some(error) = failure {
-                return Err(error);
-            }
-            if at_merge {
-                merged.push(root);
-            } else if let Some(parent) = following {
-                next.insert(root, parent);
-            } else {
-                selected.insert(root, None);
-            }
-        }
-        active = next;
-    }
-    Ok((selected, merged))
-}
-
-#[derive(Clone, Copy)]
-enum LinearParentStep {
-    End,
-    Parent(Oid),
-    Merge,
-}
-
-fn graph_matching_oids(
-    repo: &Repository,
-    candidates: &HashSet<Oid>,
-    filter: &LogFilter,
-    deadline: Option<Instant>,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<HashSet<Oid>, Error> {
-    let positive = candidates.iter().map(Oid::to_string).collect::<Vec<_>>();
-    let options =
-        [NO_WALK_OPTION.to_owned(), "--format=%H".to_owned(), NO_COMMIT_HEADER_OPTION.to_owned()];
-    let command = git_rev_list_command(repo, &options, &positive, &[], filter, environment)?;
+    let options = [
+        NO_WALK_OPTION.to_owned(),
+        OID_RECORD_FORMAT.to_owned(),
+        NO_COMMIT_HEADER_OPTION.to_owned(),
+    ];
+    let deadline = walk.deadline()?;
+    let command = git_rev_list_command(repo, &options, &parents, &[], filter, walk.environment)?;
     let mut stream = GitLogStream::spawn(command)?;
-    let selected = (|| -> Result<HashSet<Oid>, Error> {
+    let selected = (|| -> Result<HashSet<String>, Error> {
         let mut selected = HashSet::new();
         let mut line = Vec::new();
         while stream.read_line_before(&mut line, deadline)? {
-            let oid = std::str::from_utf8(&line)
-                .map_err(git_log_failure)
-                .and_then(|line| crate::validation::validated_oid(line.trim_end()))?;
-            if !candidates.contains(&oid) {
-                return Err(invalid("filtered graph match is outside the candidate batch"));
+            *selection_steps += 1;
+            let sha = std::str::from_utf8(&line).map_err(git_log_failure)?.trim_end();
+            crate::validation::validated_oid(sha)?;
+            if !parent_set.contains(sha) {
+                return Err(invalid("filtered graph selected a commit outside the page parents"));
             }
-            selected.insert(oid);
+            selected.insert(sha.to_owned());
         }
         Ok(selected)
     })();
-    match selected {
+    let selected = match selected {
         Ok(selected) => {
             stream.finish()?;
-            Ok(selected)
+            selected
         }
         Err(error) => {
             stream.stop()?;
-            Err(error)
-        }
-    }
-}
-
-fn first_matching_merged_parents(
-    repo: &Repository,
-    parents: &[String],
-    roots: &[Oid],
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-    selection_steps: &mut usize,
-) -> Result<MatchingParents, Error> {
-    let deadline = walk.deadline()?;
-    let options = [
-        WALK_RECORD_FORMAT.to_owned(),
-        NO_COMMIT_HEADER_OPTION.to_owned(),
-        TOPO_ORDER_OPTION.to_owned(),
-    ];
-    let matching_command =
-        git_rev_list_command(repo, &options, parents, hidden_refs, filter, walk.environment)?;
-    let ancestry_command = git_rev_list_command(
-        repo,
-        &options,
-        parents,
-        hidden_refs,
-        &LogFilter::default(),
-        walk.environment,
-    )?;
-    let mut matching = GitLogStream::spawn(matching_command)?;
-    let mut ancestry = match GitLogStream::spawn(ancestry_command) {
-        Ok(stream) => stream,
-        Err(error) => {
-            matching.stop()?;
             return Err(error);
         }
     };
-    let selected =
-        read_matching_graph_parents(&mut matching, &mut ancestry, roots, deadline, selection_steps);
-    match selected {
-        Ok((mut selected, uncertain, shared, matching_done, ancestry_done)) => {
-            let matching_result = if matching_done { matching.finish() } else { matching.stop() };
-            let ancestry_result = if ancestry_done { ancestry.finish() } else { ancestry.stop() };
-            matching_result?;
-            ancestry_result?;
-            selected.extend(uncertain);
-            selected.extend(shared);
-            Ok(selected)
-        }
-        Err(error) => {
-            let matching_result = matching.stop();
-            let ancestry_result = ancestry.stop();
-            matching_result?;
-            ancestry_result?;
-            Err(error)
-        }
-    }
-}
-
-fn exact_graph_parent(
-    repo: &Repository,
-    root: Oid,
-    hidden_refs: &[String],
-    cutoffs: &[Oid],
-    filter: &LogFilter,
-    deadline: Option<Instant>,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Option<Oid>, Error> {
-    let options = [
-        "--format=%H".to_owned(),
-        NO_COMMIT_HEADER_OPTION.to_owned(),
-        TOPO_ORDER_OPTION.to_owned(),
-        format!("--max-count={FIRST_FILTERED_PARENT_COUNT}"),
-    ];
-    let excluded =
-        hidden_refs.iter().cloned().chain(cutoffs.iter().map(Oid::to_string)).collect::<Vec<_>>();
-    let command =
-        git_rev_list_command(repo, &options, &[root.to_string()], &excluded, filter, environment)?;
-    let mut stream = GitLogStream::spawn(command)?;
-    let mut line = Vec::new();
-    let result = stream.read_line_before(&mut line, deadline);
-    match result {
-        Ok(true) => {
-            let oid = std::str::from_utf8(&line)
-                .map_err(git_log_failure)
-                .and_then(|line| crate::validation::validated_oid(line.trim_end()));
-            stream.stop()?;
-            oid.map(Some)
-        }
-        Ok(false) => {
-            stream.finish()?;
-            Ok(None)
-        }
-        Err(error) => {
-            stream.stop()?;
-            Err(error)
-        }
-    }
-}
-
-fn read_matching_graph_parents(
-    matching: &mut GitLogStream,
-    ancestry: &mut GitLogStream,
-    roots: &[Oid],
-    deadline: Option<Instant>,
-    selection_steps: &mut usize,
-) -> Result<MatchingParentRead, Error> {
-    let mut selected = HashMap::new();
-    let mut resolved = HashMap::new();
-    let mut candidates = HashMap::<Oid, Oid>::new();
-    let mut uncertain = HashSet::new();
-    let mut relations = HashMap::new();
-    let mut relation_visits = 0;
-    let mut records = HashMap::new();
-    let mut record_order = Vec::new();
-    let mut matching_order = HashMap::new();
-    let mut matching_line = Vec::new();
-    let mut ancestry_line = Vec::new();
-    let mut matching_done = false;
-    let mut matched_through = None;
-    let mut record_positions = HashMap::new();
-    let mut ancestry_done = false;
-    for root in roots {
-        let mut stack = vec![(*root, None)];
-        while let Some((oid, remaining)) = stack.pop() {
-            if resolved.contains_key(&oid) {
-                continue;
-            }
-            while !records.contains_key(&oid) && !ancestry_done {
-                let mut batch = Vec::new();
-                for _ in 0..MAX_GRAPH_PARENT_LOOKAHEAD {
-                    if !ancestry.read_line_before(&mut ancestry_line, deadline)? {
-                        ancestry_done = true;
-                        break;
-                    }
-                    batch.push(parse_walk_record(&ancestry_line)?);
-                }
-                if batch.is_empty() {
-                    break;
-                }
-                for (record_oid, _, parents) in batch {
-                    record_positions.insert(record_oid, record_order.len());
-                    records.insert(record_oid, (parents, false));
-                    record_order.push(record_oid);
-                }
-            }
-            if let Some(position) = record_positions.get(&oid).copied() {
-                while !matching_done && matched_through.is_none_or(|last| last < position) {
-                    if !matching.read_line_before(&mut matching_line, deadline)? {
-                        matching_done = true;
-                        break;
-                    }
-                    let match_oid = parse_walk_record(&matching_line)?.0;
-                    while !records.contains_key(&match_oid) && !ancestry_done {
-                        if !ancestry.read_line_before(&mut ancestry_line, deadline)? {
-                            ancestry_done = true;
-                            break;
-                        }
-                        let (record_oid, _, parents) = parse_walk_record(&ancestry_line)?;
-                        record_positions.insert(record_oid, record_order.len());
-                        records.insert(record_oid, (parents, false));
-                        record_order.push(record_oid);
-                    }
-                    let record = records.get_mut(&match_oid).ok_or_else(|| {
-                        invalid("filtered graph match is absent from the ancestry stream")
-                    })?;
-                    record.1 = true;
-                    let order = matching_order.len();
-                    if order >= MAX_GRAPH_PARENT_RECORDS {
-                        return Err(invalid("filtered graph matches exceed the page work budget"));
-                    }
-                    if matching_order.insert(match_oid, order).is_some() {
-                        return Err(invalid("filtered graph match appears more than once"));
-                    }
-                    matched_through =
-                        Some(*record_positions.get(&match_oid).ok_or_else(|| {
-                            invalid("filtered graph match has no ancestry position")
-                        })?);
-                }
-            }
-            let Some((parents, matched)) = records.get(&oid) else {
-                resolved.insert(oid, None);
-                continue;
-            };
-            if *matched {
-                resolved.insert(oid, Some(oid));
-                continue;
-            }
-            let remaining = match remaining {
-                Some(remaining) => remaining,
-                None => parents.len(),
-            };
-            if remaining == 0 {
-                resolved.insert(oid, candidates.remove(&oid));
-                continue;
-            }
-            let parent = parents[remaining - 1];
-            match resolved.get(&parent) {
-                Some(Some(match_oid)) => {
-                    if uncertain.contains(&parent) {
-                        uncertain.insert(oid);
-                    }
-                    let current = candidates.get(&oid).copied();
-                    let replace = match current {
-                        Some(current) => {
-                            if *match_oid == current {
-                                false
-                            } else if graph_record_reaches(
-                                *match_oid,
-                                current,
-                                &records,
-                                &mut relations,
-                                &mut relation_visits,
-                            ) == Some(true)
-                            {
-                                true
-                            } else if graph_record_reaches(
-                                current,
-                                *match_oid,
-                                &records,
-                                &mut relations,
-                                &mut relation_visits,
-                            ) == Some(true)
-                            {
-                                false
-                            } else {
-                                uncertain.insert(oid);
-                                let candidate_order =
-                                    matching_order.get(match_oid).ok_or_else(|| {
-                                        invalid("filtered graph candidate has no order")
-                                    })?;
-                                let current_order =
-                                    matching_order.get(&current).ok_or_else(|| {
-                                        invalid("filtered graph candidate has no order")
-                                    })?;
-                                candidate_order < current_order
-                            }
-                        }
-                        None => true,
-                    };
-                    if replace {
-                        candidates.insert(oid, *match_oid);
-                    }
-                    stack.push((oid, Some(remaining - 1)));
-                }
-                Some(None) => stack.push((oid, Some(remaining - 1))),
-                None => {
-                    stack.push((oid, Some(remaining)));
-                    stack.push((parent, None));
-                }
-            }
-        }
-        selected.insert(*root, resolved.get(root).copied().flatten());
-    }
-    if !roots.iter().any(|root| uncertain.contains(root)) {
-        return Ok((selected, Vec::new(), HashMap::new(), matching_done, ancestry_done));
-    }
-    let mut unique_matches = HashMap::<Oid, Option<Oid>>::new();
-    for (index, oid) in record_order.iter().rev().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        let (parents, matched) =
-            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        let unique = if *matched {
-            Some(*oid)
-        } else {
-            let mut unique = None;
-            for parent in parents {
-                let Some(Some(candidate)) = unique_matches.get(parent) else {
-                    unique = None;
-                    break;
-                };
-                match unique {
-                    None => unique = Some(*candidate),
-                    Some(current) if current == *candidate => {}
-                    Some(_) => {
-                        unique = None;
-                        break;
-                    }
-                }
-            }
-            unique
-        };
-        unique_matches.insert(*oid, unique);
-    }
-    let uncertain_ids =
-        roots.iter().filter(|root| uncertain.contains(root)).copied().collect::<Vec<_>>();
-    let mask_words = uncertain_ids.len().div_ceil(usize::BITS as usize);
-    let mut root_masks = HashMap::<Oid, Vec<usize>>::new();
-    let mut root_cutoffs = vec![HashSet::<Oid>::new(); uncertain_ids.len()];
-    for (index, root) in uncertain_ids.iter().enumerate() {
-        let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
-        mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
-    }
-    let mut dominated_masks = HashMap::<Oid, Vec<usize>>::new();
-    for (index, oid) in record_order.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        let Some(mask) = root_masks.remove(oid) else {
-            continue;
-        };
-        let (parents, matched) =
-            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        if *matched {
-            continue;
-        }
-        for parent in parents {
-            let dominated = unique_matches.get(parent).copied().flatten();
-            if let Some(candidate) = dominated {
-                if let hash_map::Entry::Vacant(entry) = dominated_masks.entry(candidate) {
-                    let mut dominated_mask = vec![0; mask_words];
-                    for (root_index, root) in uncertain_ids.iter().enumerate() {
-                        if selected.get(root).copied().flatten().is_some_and(|winner| {
-                            winner != candidate
-                                && graph_record_reaches(
-                                    winner,
-                                    candidate,
-                                    &records,
-                                    &mut relations,
-                                    &mut relation_visits,
-                                ) == Some(true)
-                        }) {
-                            dominated_mask[root_index / usize::BITS as usize] |=
-                                1 << (root_index % usize::BITS as usize);
-                        }
-                    }
-                    entry.insert(dominated_mask);
-                }
-            }
-            let mut inherited = mask.clone();
-            for (word_index, word) in mask.iter().enumerate() {
-                let excluded = if resolved.get(parent) == Some(&None) {
-                    *word
-                } else if let Some(candidate) = dominated {
-                    let dominated_mask = dominated_masks
-                        .get(&candidate)
-                        .ok_or_else(|| invalid("filtered graph dominance mask is absent"))?;
-                    *word & dominated_mask[word_index]
-                } else {
-                    0
-                };
-                inherited[word_index] &= !excluded;
-                let mut bits = excluded;
-                while bits != 0 {
-                    let bit = bits.trailing_zeros() as usize;
-                    root_cutoffs[word_index * usize::BITS as usize + bit].insert(*parent);
-                    bits &= bits - 1;
-                }
-            }
-            match resolved.get(parent) {
-                Some(None) => {}
-                Some(Some(_)) => {
-                    let parent_mask =
-                        root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
-                    for (target, source) in parent_mask.iter_mut().zip(&inherited) {
-                        *target |= source;
-                    }
-                }
-                None => return Err(invalid("filtered graph ancestry record is absent")),
-            }
-        }
-    }
-    let mut uncertain_roots = Vec::with_capacity(uncertain_ids.len());
-    for (root, cutoffs) in uncertain_ids.iter().zip(root_cutoffs) {
-        let (parents, _) =
-            records.get(root).ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
-        let mut cutoffs = cutoffs.into_iter().collect::<Vec<_>>();
-        for parent in parents {
-            let Some(Some(candidate)) = unique_matches.get(parent) else {
-                continue;
-            };
-            if parents.iter().any(|other| {
-                other != parent
-                    && resolved.get(other).copied().flatten().is_some_and(|winner| {
-                        winner != *candidate
-                            && graph_record_reaches(
-                                winner,
-                                *candidate,
-                                &records,
-                                &mut relations,
-                                &mut relation_visits,
-                            ) == Some(true)
-                    })
-            }) && !cutoffs.contains(parent)
-            {
-                cutoffs.push(*parent);
-            }
-        }
-        uncertain_roots.push(cutoffs.into_iter().collect::<HashSet<_>>());
-    }
-    let uncertain_cutoffs =
-        uncertain_ids.iter().copied().zip(uncertain_roots).collect::<HashMap<_, _>>();
-    let mask_words = roots.len().div_ceil(usize::BITS as usize);
-    let mut root_masks = HashMap::<Oid, Vec<usize>>::new();
-    let mut exact = HashMap::new();
-    let mut shared = HashSet::new();
-    for (index, root) in roots.iter().enumerate() {
-        let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
-        mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
-    }
-    let mut cutoff_masks = HashMap::<Oid, Vec<usize>>::new();
-    for (index, root) in roots.iter().enumerate() {
-        if let Some(cutoffs) = uncertain_cutoffs.get(root) {
-            for cutoff in cutoffs {
-                let mask = cutoff_masks.entry(*cutoff).or_insert_with(|| vec![0; mask_words]);
-                mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
-            }
-        }
-    }
-    for (index, oid) in record_order.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        let Some(mask) = root_masks.remove(oid) else {
-            continue;
-        };
-        let (parents, matched) =
-            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        let shared_match = *matched && mask.iter().map(|word| word.count_ones()).sum::<u32>() > 1;
-        if *matched {
-            for (word_index, word) in mask.iter().enumerate() {
-                let mut bits = *word;
-                while bits != 0 {
-                    let bit = bits.trailing_zeros() as usize;
-                    let root_index = word_index * usize::BITS as usize + bit;
-                    let root = roots[root_index];
-                    if uncertain_cutoffs.contains_key(&root) {
-                        exact.entry(root).or_insert(*oid);
-                        if shared_match {
-                            let winner = selected.get(&root).copied().flatten();
-                            let behind_winner = winner.is_some_and(|winner| {
-                                winner != *oid
-                                    && graph_record_reaches(
-                                        winner,
-                                        *oid,
-                                        &records,
-                                        &mut relations,
-                                        &mut relation_visits,
-                                    ) == Some(true)
-                            });
-                            if !behind_winner {
-                                shared.insert(root);
-                            }
-                        }
-                    }
-                    bits &= bits - 1;
-                }
-            }
-        }
-        for parent in parents {
-            let parent_mask = root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
-            for (word_index, (target, source)) in parent_mask.iter_mut().zip(&mask).enumerate() {
-                let excluded = cutoff_masks.get(parent).map_or(0, |mask| mask[word_index]);
-                *target |= source & !excluded;
-            }
-        }
-    }
-    let uncertain_roots =
-        uncertain_ids.into_iter().map(|root| (root, exact.get(&root).copied())).collect();
-    let shared = first_shared_graph_parents(
-        &shared,
-        &records,
-        &record_order,
-        &unique_matches,
-        deadline,
-        selection_steps,
-    )?;
-    Ok((selected, uncertain_roots, shared, matching_done, ancestry_done))
-}
-
-fn first_shared_graph_parents(
-    shared: &HashSet<Oid>,
-    records: &HashMap<Oid, (Vec<Oid>, bool)>,
-    record_order: &[Oid],
-    unique_matches: &HashMap<Oid, Option<Oid>>,
-    deadline: Option<Instant>,
-    selection_steps: &mut usize,
-) -> Result<MatchingParents, Error> {
-    if shared.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let roots = shared.iter().copied().collect::<Vec<_>>();
-    let mask_words = roots.len().div_ceil(usize::BITS as usize);
-    let mut root_masks = HashMap::<Oid, Vec<usize>>::new();
-    for (index, root) in roots.iter().enumerate() {
-        let mask = root_masks.entry(*root).or_insert_with(|| vec![0; mask_words]);
-        mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
-    }
-    let mut shared_descendants = HashSet::<Oid>::new();
-    let mut shared_entries = Vec::new();
-    for (index, oid) in record_order.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        let Some(mask) = root_masks.remove(oid) else {
-            continue;
-        };
-        let (parents, _) =
-            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        if mask.iter().map(|word| word.count_ones()).sum::<u32>() > 1 {
-            if !shared_descendants.contains(oid) && !shared.contains(oid) {
-                shared_entries.push(*oid);
-            }
-            shared_descendants.extend(parents);
-        }
-        for parent in parents {
-            if records.contains_key(parent) {
-                let inherited = root_masks.entry(*parent).or_insert_with(|| vec![0; mask_words]);
-                for (target, source) in inherited.iter_mut().zip(&mask) {
-                    *target |= source;
-                }
-            }
-        }
-    }
-    let walk_roots = shared_entries.into_iter().chain(roots.iter().copied()).collect::<Vec<_>>();
-    let mut incoming = HashMap::<Oid, usize>::new();
-    for (index, oid) in record_order.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        let (parents, _) =
-            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        for parent in parents {
-            if records.contains_key(parent) {
-                incoming.entry(*parent).and_modify(|count| *count += 1).or_insert(1);
-            }
-        }
-    }
-    let mut linear_matches = HashMap::<Oid, Option<Oid>>::new();
-    for (index, oid) in record_order.iter().rev().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        let (parents, matched) =
-            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        let candidate = if *matched {
-            Some(*oid)
-        } else {
-            match parents.as_slice() {
-                [parent] if incoming.get(parent) == Some(&1) => {
-                    linear_matches.get(parent).copied().flatten()
-                }
-                _ => None,
-            }
-        };
-        linear_matches.insert(*oid, candidate);
-    }
-    let mut selected = HashMap::new();
-    let mut suffix_matches = HashMap::<Oid, Option<Oid>>::new();
-    let record_positions = record_order
+    let hidden_tips = hidden_refs
         .iter()
-        .enumerate()
-        .map(|(index, oid)| (*oid, index))
-        .collect::<HashMap<_, _>>();
-    let root_set = walk_roots.iter().copied().collect::<HashSet<_>>();
-    let mut aliases = HashMap::<Oid, Oid>::new();
-    let mut selection_parents = HashMap::<Oid, Vec<Oid>>::new();
-    for (index, oid) in record_order.iter().rev().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        let (parents, matched) =
-            records.get(oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        let compact = parents
-            .iter()
-            .filter(|parent| records.contains_key(parent))
-            .map(|parent| {
-                aliases
-                    .get(parent)
-                    .copied()
-                    .ok_or_else(|| invalid("filtered graph ancestry parent has no alias"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if !root_set.contains(oid) && !*matched {
-            if let [parent] = parents.as_slice() {
-                if let Some(alias) = aliases.get(parent) {
-                    aliases.insert(*oid, *alias);
-                    continue;
-                }
+        .map(|reference| {
+            if reference.starts_with("refs/") {
+                repo.find_reference(reference)
+                    .and_then(|resolved| resolved.peel_to_commit())
+                    .map(|commit| commit.id())
+                    .map_err(|error| git_err(PAGE_OPERATION, error))
+            } else {
+                let oid = crate::validation::validated_oid(reference)?;
+                repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+                Ok(oid)
             }
-        }
-        aliases.insert(*oid, *oid);
-        selection_parents.insert(*oid, compact);
-    }
-    let roots = walk_roots.as_slice();
-    let mask_words = roots.len().div_ceil(usize::BITS as usize);
-    let mut reachable = HashMap::<Oid, Vec<usize>>::new();
-    let mut scheduled = BTreeMap::<usize, Oid>::new();
-    for (index, root) in roots.iter().enumerate() {
-        let mask = reachable.entry(*root).or_insert_with(|| vec![0; mask_words]);
-        mask[index / usize::BITS as usize] |= 1 << (index % usize::BITS as usize);
-        let position = record_positions
-            .get(root)
-            .ok_or_else(|| invalid("filtered graph ancestry root is absent"))?;
-        scheduled.insert(*position, *root);
-    }
-    let mut visited = HashSet::new();
-    while let Some((_, oid)) = scheduled.pop_first() {
-        if visited.len().is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        if !visited.insert(oid) {
-            continue;
-        }
-        let mask = reachable
-            .get(&oid)
-            .ok_or_else(|| invalid("filtered graph ancestry mask is absent"))?
-            .clone();
-        let (parents, _) =
-            records.get(&oid).ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-        for parent in parents {
-            if records.contains_key(parent) {
-                let inherited = reachable.entry(*parent).or_insert_with(|| vec![0; mask_words]);
-                for (target, source) in inherited.iter_mut().zip(&mask) {
-                    *target |= source;
-                }
-                let position = record_positions
-                    .get(parent)
-                    .ok_or_else(|| invalid("filtered graph ancestry parent has no order"))?;
-                scheduled.insert(*position, *parent);
-            }
-        }
-    }
-    let mut indegree = HashMap::<Oid, Vec<usize>>::new();
-    for (index, (oid, parents)) in selection_parents.iter().enumerate() {
-        if index.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-            && deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        {
-            return Err(invalid("filtered graph parent exceeds the page time budget"));
-        }
-        let Some(mask) = reachable.get(oid) else {
-            continue;
-        };
-        for parent in parents {
-            let counts = indegree.entry(*parent).or_insert_with(|| vec![0; roots.len()]);
-            for (word_index, word) in mask.iter().enumerate() {
-                let mut bits = *word;
-                while bits != 0 {
-                    let bit = bits.trailing_zeros() as usize;
-                    counts[word_index * usize::BITS as usize + bit] += 1;
-                    bits &= bits - 1;
-                }
-            }
-        }
-    }
-    let mut candidate_descendants = HashMap::<Oid, HashSet<Oid>>::new();
-    let mut children = HashMap::<Oid, Vec<Oid>>::new();
-    for (oid, (parents, _)) in records {
-        for parent in parents {
-            children.entry(*parent).or_default().push(*oid);
-        }
-    }
-    let visit_budget = selection_parents.len() + roots.len() * MAX_SHARED_GRAPH_ROOT_OVERHEAD;
-    for (root_index, root) in roots.iter().enumerate() {
-        if let Some(Some(candidate)) = unique_matches.get(root) {
-            selected.insert(*root, Some(*candidate));
-            continue;
-        }
-        let mut pending = BTreeMap::new();
-        let mut sequence = 0_usize;
-        pending.insert(std::cmp::Reverse(sequence), *root);
-        let mut visits = 0_usize;
-        let mut winner = None;
-        let mut suffixes = Vec::new();
-        let mut deferred_matches = BTreeMap::new();
-        while !pending.is_empty() || !deferred_matches.is_empty() {
-            let ready = deferred_matches.iter().find_map(|(key, candidate)| {
-                let descendants = candidate_descendants
-                    .entry(*candidate)
-                    .or_insert_with(|| graph_record_descendants(*candidate, &children));
-                let blocked = pending.values().any(|other| descendants.contains(other));
-                (!blocked).then_some((*key, *candidate))
-            });
-            if let Some((key, candidate)) = ready {
-                if pending.first_key_value().is_none_or(|(next, _)| key <= *next) {
-                    winner = Some(candidate);
-                    break;
-                }
-            }
-            let Some((_, oid)) = pending.pop_first() else {
-                return Err(invalid("filtered graph ancestry candidate remains blocked"));
-            };
-            if visits.is_multiple_of(MAX_GRAPH_PARENT_LOOKAHEAD)
-                && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+        })
+        .collect::<Result<HashSet<_>, Error>>()?;
+    let mut visible_parent_set = HashSet::new();
+    for parent in selected {
+        let oid = crate::validation::validated_oid(&parent)?;
+        let mut hidden = false;
+        for tip in &hidden_tips {
+            if *tip == oid
+                || repo
+                    .graph_descendant_of(*tip, oid)
+                    .map_err(|error| git_err(PAGE_OPERATION, error))?
             {
-                return Err(invalid("filtered graph parent exceeds the page time budget"));
-            }
-            if let Some(candidate) = suffix_matches.get(&oid) {
-                if let Some(candidate) = candidate {
-                    sequence += 1;
-                    deferred_matches.insert(std::cmp::Reverse(sequence), *candidate);
-                }
-                continue;
-            }
-            visits += 1;
-            *selection_steps += 1;
-            if *selection_steps > visit_budget {
-                return Err(invalid("filtered graph ancestry exceeded the shared visit budget"));
-            }
-            let parents = selection_parents
-                .get(&oid)
-                .ok_or_else(|| invalid("filtered graph ancestry record is absent"))?;
-            suffixes.push(oid);
-            if let Some(candidate) = unique_matches
-                .get(&oid)
-                .copied()
-                .flatten()
-                .or_else(|| linear_matches.get(&oid).copied().flatten())
-            {
-                sequence += 1;
-                deferred_matches.insert(std::cmp::Reverse(sequence), candidate);
-                continue;
-            }
-            for parent in parents {
-                let Some(counts) = indegree.get_mut(parent) else {
-                    continue;
-                };
-                let count = counts
-                    .get_mut(root_index)
-                    .ok_or_else(|| invalid("filtered graph ancestry count is absent"))?;
-                if *count == 0 {
-                    return Err(invalid("filtered graph ancestry count is exhausted"));
-                }
-                *count -= 1;
-                if *count == 0 {
-                    sequence += 1;
-                    pending.insert(std::cmp::Reverse(sequence), *parent);
-                }
+                hidden = true;
+                break;
             }
         }
-        if let Some(candidate) = winner {
-            let descendants = candidate_descendants
-                .entry(candidate)
-                .or_insert_with(|| graph_record_descendants(candidate, &children));
-            for suffix in suffixes {
-                if descendants.contains(&suffix) {
-                    suffix_matches.insert(suffix, Some(candidate));
-                } else if let Some(Some(unique)) = unique_matches.get(&suffix) {
-                    suffix_matches.insert(suffix, Some(*unique));
-                }
-            }
-        } else {
-            for suffix in suffixes {
-                suffix_matches.insert(suffix, None);
-            }
-        }
-        suffix_matches.insert(*root, winner);
-        selected.insert(*root, winner);
-    }
-    Ok(selected.into_iter().filter(|(root, _)| shared.contains(root)).collect())
-}
-
-fn graph_record_descendants(candidate: Oid, children: &HashMap<Oid, Vec<Oid>>) -> HashSet<Oid> {
-    let mut descendants = HashSet::new();
-    let mut pending = vec![candidate];
-    while let Some(descendant) = pending.pop() {
-        if descendants.insert(descendant) {
-            if let Some(next) = children.get(&descendant) {
-                pending.extend(next);
-            }
+        if !hidden {
+            visible_parent_set.insert(parent);
         }
     }
-    descendants
-}
-
-fn graph_record_reaches(
-    descendant: Oid,
-    ancestor: Oid,
-    records: &HashMap<Oid, (Vec<Oid>, bool)>,
-    cache: &mut HashMap<(Oid, Oid), Option<bool>>,
-    visits: &mut usize,
-) -> Option<bool> {
-    let mut stack = vec![(descendant, false)];
-    while let Some((oid, expanded)) = stack.pop() {
-        if cache.contains_key(&(oid, ancestor)) {
-            continue;
-        }
-        if oid == ancestor {
-            cache.insert((oid, ancestor), Some(true));
-            continue;
-        }
-        if expanded {
-            let relation = match records.get(&oid) {
-                Some((parents, _)) => {
-                    if parents
-                        .iter()
-                        .any(|parent| cache.get(&(*parent, ancestor)) == Some(&Some(true)))
-                    {
-                        Some(true)
-                    } else if parents
-                        .iter()
-                        .all(|parent| cache.get(&(*parent, ancestor)) == Some(&Some(false)))
-                    {
-                        Some(false)
-                    } else {
-                        None
-                    }
-                }
-                None => None,
-            };
-            cache.insert((oid, ancestor), relation);
-            continue;
-        }
-        if *visits >= MAX_GRAPH_PARENT_RECORDS {
-            return None;
-        }
-        *visits += 1;
-        stack.push((oid, true));
-        if let Some((parents, _)) = records.get(&oid) {
-            for parent in parents {
-                if !cache.contains_key(&(*parent, ancestor)) {
-                    stack.push((*parent, false));
+    Ok(parent_rows
+        .iter()
+        .map(|row| {
+            let mut visible = Vec::new();
+            for parent in row {
+                if visible_parent_set.contains(parent) && !visible.contains(parent) {
+                    visible.push(parent.clone());
                 }
             }
-        }
-    }
-    cache.get(&(descendant, ancestor)).copied().flatten()
+            visible
+        })
+        .collect())
 }
 
 fn render_batched_log_bodies(

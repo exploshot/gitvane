@@ -20,7 +20,7 @@ class AgentqGateTests(unittest.TestCase):
         self.assertIn("'tools/agent-queue/agentq_gate.py'", rust_source)
 
     def test_tauri_wdio_worker_startup_failure_has_no_test_verdict(self):
-        output = '[0-0] FAILED in tauri - file:///src/tools/tauri-wdio/tests/repository.e2e.mjs'
+        output = '[tauri linux #0-0] FAILED in tauri - file:///src/tools/tauri-wdio/tests/repository.e2e.mjs'
 
         result = module.classify_failure(output)
 
@@ -29,19 +29,22 @@ class AgentqGateTests(unittest.TestCase):
 
     def test_tauri_wdio_spec_failures_are_gate_red_with_named_evidence(self):
         output = '\n'.join((
-            '[0-0] ✖ stages the selected hunk',
-            '[0-0] 1) repository workflow stages the selected hunk',
-            '[0-0] FAILED in tauri - file:///src/tools/tauri-wdio/tests/repository.e2e.mjs',
+            '[tauri linux #0-0] ✖ stages the selected hunk',
+            '[tauri linux #0-0] 1) repository workflow stages the selected hunk',
+            '[tauri linux #0-0] FAILED in tauri - file:///src/tools/tauri-wdio/tests/repository.e2e.mjs',
         ))
 
         result = module.classify_failure(output)
 
         self.assertEqual(result['failure_class'], 'gate_red')
         self.assertEqual(len(result['failures']), 2)
-        self.assertIn('[0-0] ✖ stages the selected hunk', result['failures'])
-        self.assertIn('[0-0] 1) repository workflow stages the selected hunk', result['failures'])
+        self.assertIn('[tauri linux #0-0] ✖ stages the selected hunk', result['failures'])
+        self.assertIn(
+            '[tauri linux #0-0] 1) repository workflow stages the selected hunk',
+            result['failures'],
+        )
         self.assertNotIn(
-            '[0-0] FAILED in tauri - file:///src/tools/tauri-wdio/tests/repository.e2e.mjs',
+            '[tauri linux #0-0] FAILED in tauri - file:///src/tools/tauri-wdio/tests/repository.e2e.mjs',
             result['failures'],
         )
 

@@ -1,7 +1,5 @@
 use super::{render_table, sanitize};
-use shared_types::{
-    BranchContentVerdict, BranchHygieneReport, BranchHygieneVerdict, BranchRef, RefKind,
-};
+use shared_types::{BranchHygieneReport, BranchHygieneVerdict, BranchRef, RefKind};
 
 const TITLE: &str = "Branches";
 const HEADERS: [&str; 6] = ["KIND", "NAME", "TARGET", "UPSTREAM", "AHEAD", "BEHIND"];
@@ -26,13 +24,18 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
                 BranchHygieneVerdict::Gone { .. } => "gone",
                 BranchHygieneVerdict::Unclassified { .. } => "unclassified",
             };
-            let since_fork = match since_fork_count(&entry.verdict) {
+            let since_fork = match entry.commits_since_fork {
                 Some(count) => count.to_string(),
                 None => "-".to_owned(),
             };
-            let worktree = match entry.worktree_path.as_deref() {
-                Some(path) => sanitize(path),
-                None => "-".to_owned(),
+            let worktree = match entry.worktree_paths.is_empty() {
+                true => "-".to_owned(),
+                false => entry
+                    .worktree_paths
+                    .iter()
+                    .map(|path| sanitize(path))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             };
             let dirty = match entry.worktree_dirty {
                 Some(true) => "yes",
@@ -49,29 +52,6 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
         })
         .collect();
     render_table(HYGIENE_TITLE, HYGIENE_HEADERS, rows)
-}
-
-fn since_fork_count(verdict: &BranchHygieneVerdict) -> Option<usize> {
-    match verdict {
-        BranchHygieneVerdict::Diverged { evidence } => {
-            Some(evidence.branch_commits_since_fork.len())
-        }
-        BranchHygieneVerdict::Superseded { evidence } => {
-            Some(evidence.unmatched_branch_commits.len() + evidence.matched.len())
-        }
-        BranchHygieneVerdict::Landed { evidence } => Some(evidence.matched.len()),
-        BranchHygieneVerdict::Gone { content, .. } => match content {
-            BranchContentVerdict::Diverged { evidence } => {
-                Some(evidence.branch_commits_since_fork.len())
-            }
-            BranchContentVerdict::Superseded { evidence } => {
-                Some(evidence.unmatched_branch_commits.len() + evidence.matched.len())
-            }
-            BranchContentVerdict::Landed { evidence } => Some(evidence.matched.len()),
-            BranchContentVerdict::Unclassified { .. } => None,
-        },
-        BranchHygieneVerdict::Unclassified { .. } => None,
-    }
 }
 
 pub fn render(branches: &[BranchRef]) -> String {

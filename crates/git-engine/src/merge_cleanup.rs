@@ -1,7 +1,7 @@
 use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState, WorktreeLockStatus};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::MergeCleanup;
+use shared_types::{BranchHygieneVerdict, MergeCleanup};
 
 use crate::command_failure::bounded_failure_detail;
 use crate::git_environment::GitEnvironmentPolicy;
@@ -17,6 +17,10 @@ const CURRENT_BRANCH: &str = "the current branch cannot be cleaned up";
 const NOT_LOCAL_BRANCH: &str = "cleanup requires a local branch";
 const TIP_MOVED: &str = "the merged branch moved after the merge started";
 const NOT_MERGED: &str = "the branch tip is not an ancestor of HEAD";
+const CLASSIFICATION_CHANGED: &str = "the branch classification changed after the report was read";
+const BASE_MOVED: &str = "the base branch moved after the report was read";
+const BASE_BRANCH: &str = "the base branch cannot be cleaned up";
+const MULTIPLE_WORKTREES: &str = "the branch is checked out in multiple worktrees";
 const MULTIPLE_BRANCHES: &str = "multiple local branches match MERGE_HEAD";
 const NO_BRANCH: &str = "no local branch matches MERGE_HEAD";
 const OPERATION_ACTIVE: &str = "another worktree has an operation in progress";
@@ -31,11 +35,17 @@ const STATUS_CONFIG: &str = "status.showUntrackedFiles=all";
 const CONFIG: &str = "-c";
 const GITLINK: &str = ".git";
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MergeCleanupCandidate {
     pub branch_name: String,
     pub tip_oid: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum BranchCleanupCondition {
+    Head,
+    Hygiene { base_ref: String, base_tip_oid: String, verdict: BranchHygieneVerdict },
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {
@@ -199,6 +209,15 @@ pub fn cleanup_merged_branch(
     candidate: &MergeCleanupCandidate,
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeCleanup, Error> {
+    cleanup_branch(repo_path, candidate, &BranchCleanupCondition::Head, environment)
+}
+
+pub fn cleanup_branch(
+    repo_path: &str,
+    candidate: &MergeCleanupCandidate,
+    condition: &BranchCleanupCondition,
+    environment: GitEnvironmentPolicy,
+) -> Result<MergeCleanup, Error> {
     let repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Clean {
         return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
@@ -208,15 +227,60 @@ pub fn cleanup_merged_branch(
         return Err(refused(&candidate.branch_name, TIP_MOVED));
     }
     let tip = Oid::from_str(&candidate.tip_oid).map_err(|error| git_err(OPERATION, error))?;
-    let head = repo
-        .head()
-        .map_err(|error| git_err(OPERATION, error))?
-        .peel_to_commit()
-        .map_err(|error| git_err(OPERATION, error))?;
-    let merged = head.id() == tip
-        || repo.graph_descendant_of(head.id(), tip).map_err(|error| git_err(OPERATION, error))?;
-    if !merged {
-        return Err(refused(&candidate.branch_name, NOT_MERGED));
+    match condition {
+        BranchCleanupCondition::Head => {
+            let head = repo
+                .head()
+                .map_err(|error| git_err(OPERATION, error))?
+                .peel_to_commit()
+                .map_err(|error| git_err(OPERATION, error))?;
+            if head.id() != tip
+                && !repo
+                    .graph_descendant_of(head.id(), tip)
+                    .map_err(|error| git_err(OPERATION, error))?
+            {
+                return Err(refused(&candidate.branch_name, NOT_MERGED));
+            }
+        }
+        BranchCleanupCondition::Hygiene { base_ref, base_tip_oid, verdict } => {
+            let base_reference = repo
+                .resolve_reference_from_short_name(base_ref)
+                .map_err(|error| git_err(OPERATION, error))?;
+            let resolved_base =
+                base_reference.resolve().map_err(|error| git_err(OPERATION, error))?;
+            if resolved_base.name().map_err(|error| git_err(OPERATION, error))?
+                == format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name)
+            {
+                return Err(refused(&candidate.branch_name, BASE_BRANCH));
+            }
+            let base =
+                base_reference.peel_to_commit().map_err(|error| git_err(OPERATION, error))?;
+            if base.id().to_string() != *base_tip_oid {
+                return Err(refused(&candidate.branch_name, BASE_MOVED));
+            }
+            let classified = crate::branch_hygiene::classify_local_branch(
+                repo_path,
+                base_ref,
+                &candidate.branch_name,
+                crate::branch_hygiene::BranchHygieneLimits::standard(),
+            )?;
+            if classified != *verdict {
+                return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED));
+            }
+            match verdict {
+                BranchHygieneVerdict::Landed { .. } => {
+                    if base.id() != tip
+                        && !repo
+                            .graph_descendant_of(base.id(), tip)
+                            .map_err(|error| git_err(OPERATION, error))?
+                    {
+                        return Err(refused(&candidate.branch_name, NOT_MERGED));
+                    }
+                }
+                BranchHygieneVerdict::Superseded { .. } => {}
+                _ => return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED)),
+            }
+        }
     }
     let worktrees = list_worktrees(repo_path)?;
     let mut bound = None;
@@ -232,15 +296,18 @@ pub fn cleanup_merged_branch(
         }
         if worktree.branch_name.as_deref() == Some(candidate.branch_name.as_str()) {
             let state = get_worktree_state(repo_path, &worktree.path)?;
-            if state.is_current {
+            let linked = open_repository(&worktree.path)?;
+            if state.is_current || !linked.is_worktree() {
                 return Err(refused(&candidate.branch_name, CURRENT_BRANCH));
             }
             if state.worktree.locked {
                 return Err(Error::WorktreeRemoveLocked { worktree_path: worktree.path.clone() });
             }
-            let linked = open_repository(&worktree.path)?;
             if linked_worktree_is_dirty(&linked, environment)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: worktree.path.clone() });
+            }
+            if bound.is_some() {
+                return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
             }
             bound = Some(worktree.path.clone());
         }
@@ -263,6 +330,16 @@ pub fn cleanup_merged_branch(
             if output.status.success() {
                 Ok(())
             } else {
+                match repo.find_reference(&branch_ref) {
+                    Ok(reference) if reference.target() != Some(tip) => {
+                        return Err(refused(&candidate.branch_name, TIP_MOVED));
+                    }
+                    Err(error) if error.code() == ErrorCode::NotFound => {
+                        return Err(refused(&candidate.branch_name, TIP_MOVED));
+                    }
+                    Err(error) => return Err(git_err(OPERATION, error)),
+                    Ok(_) => {}
+                }
                 Err(Error::Git {
                     operation: OPERATION,
                     detail: bounded_failure_detail(&output.stdout, &output.stderr),

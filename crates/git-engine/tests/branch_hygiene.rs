@@ -993,10 +993,97 @@ fn a_prunable_worktree_does_not_mask_the_live_worktree_for_the_same_branch() {
 
     let report = classify(&scratch);
     assert_eq!(report.entries.len(), 1);
-    let binding = entry(&report, LINKED_BRANCH).worktree.as_ref().unwrap();
+    let branch = entry(&report, LINKED_BRANCH);
+    assert!(branch.worktrees.len() >= EXPECTED_WORKTREE_RECORDS_FOR_BRANCH);
+    assert_eq!(branch.worktrees.len(), EXPECTED_WORKTREE_RECORDS_FOR_BRANCH);
+    assert_eq!(branch.worktree_paths.len(), EXPECTED_WORKTREE_RECORDS_FOR_BRANCH);
+    assert_eq!(branch.worktree_dirty, Some(true));
+    assert!(branch.worktrees.iter().any(|binding| binding.prunable));
+    assert!(branch
+        .worktrees
+        .iter()
+        .any(|binding| binding.is_main && binding.cleanliness == BranchWorktreeCleanliness::Dirty));
+    let binding = branch.worktree.as_ref().unwrap();
     assert!(!binding.prunable);
     assert!(binding.is_current);
     assert_eq!(binding.cleanliness, BranchWorktreeCleanliness::Dirty);
+}
+
+#[test]
+fn cleanup_rejects_a_branch_advanced_after_classification() {
+    let scratch = init_repo("hygiene-cleanup-stale-tip");
+    let root = root_commit(&scratch.repo);
+    let landed =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base =
+        commit_with_files(&scratch.repo, landed, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base);
+    set_branch(&scratch.repo, LANDED_BRANCH, landed);
+    check_out(&scratch, BASE_BRANCH);
+    let report = classify(&scratch);
+    assert!(report.entries.len() >= 1);
+    let classified = entry(&report, LANDED_BRANCH);
+    let advanced =
+        commit_with_files(&scratch.repo, landed, RIVAL_MESSAGE, &[(UNIQUE_FILE, UNIQUE_CONTENT)]);
+    set_branch(&scratch.repo, LANDED_BRANCH, advanced);
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: LANDED_BRANCH.to_owned(),
+        tip_oid: classified.tip_oid.clone().unwrap(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: classified.verdict.clone(),
+    };
+    let result = git_engine::cleanup_branch(
+        scratch.path(),
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(result, Err(Error::BranchMutationRefused { .. })));
+    assert_eq!(
+        scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).unwrap().get().target(),
+        Some(advanced)
+    );
+}
+
+#[test]
+fn reachable_landed_branch_reports_commits_since_its_merge_fork() {
+    let scratch = init_repo("hygiene-landed-since-fork");
+    let root = root_commit(&scratch.repo);
+    let main_tip =
+        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let main_commit = scratch.repo.find_commit(main_tip).unwrap();
+    let branch_commit = scratch.repo.find_commit(branch_tip).unwrap();
+    let feature_blob = scratch.repo.blob(FEATURE_CONTENT.as_bytes()).unwrap();
+    let mut builder = scratch.repo.treebuilder(Some(&main_commit.tree().unwrap())).unwrap();
+    builder.insert(FEATURE_FILE, feature_blob, FILE_MODE).unwrap();
+    let tree = scratch.repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    let merged = scratch
+        .repo
+        .commit(
+            None,
+            &signature,
+            &signature,
+            "merge feature",
+            &tree,
+            &[&main_commit, &branch_commit],
+        )
+        .unwrap();
+    drop(builder);
+    drop(tree);
+    set_branch(&scratch.repo, BASE_BRANCH, merged);
+    set_branch(&scratch.repo, LANDED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    let report = classify(&scratch);
+    assert!(report.entries.len() >= 1);
+    let branch = entry(&report, LANDED_BRANCH);
+    assert!(matches!(branch.verdict, BranchHygieneVerdict::Landed { .. }));
+    assert_eq!(branch.commits_since_fork, Some(1));
 }
 
 #[test]

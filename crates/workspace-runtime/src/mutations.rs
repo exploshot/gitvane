@@ -90,6 +90,10 @@ pub enum MutationOperation {
         cleanup: bool,
     },
     AbortMerge {},
+    CleanupBranch {
+        candidate: git_engine::MergeCleanupCandidate,
+        condition: git_engine::BranchCleanupCondition,
+    },
 
     AddWorktree {
         name: String,
@@ -275,6 +279,7 @@ pub enum MutationResult {
     StartMerge(shared_types::MergeOutcome),
     ContinueMerge(shared_types::MergeOutcome),
     AbortMerge(shared_types::MergeOutcome),
+    CleanupBranch(shared_types::MergeCleanup),
 
     AddWorktree(WorktreeState),
     AddWorktreeFromStart(WorktreeState),
@@ -355,6 +360,7 @@ impl MutationOperation {
             Self::StartMerge { .. } => "start_merge",
             Self::ContinueMerge { .. } => "continue_merge",
             Self::AbortMerge { .. } => "abort_merge",
+            Self::CleanupBranch { .. } => "cleanup_branch",
             Self::AddWorktree { .. } => "add_worktree",
             Self::AddWorktreeFromStart { .. } => "add_worktree_from_start",
             Self::AddWorktreeAtRevision { .. } => "add_worktree_at_revision",
@@ -487,6 +493,7 @@ impl MutationResult {
                 | (Self::StartMerge(_), MutationOperation::StartMerge { .. })
                 | (Self::ContinueMerge(_), MutationOperation::ContinueMerge { .. })
                 | (Self::AbortMerge(_), MutationOperation::AbortMerge { .. })
+                | (Self::CleanupBranch(_), MutationOperation::CleanupBranch { .. })
                 | (Self::AddWorktree(_), MutationOperation::AddWorktree { .. })
                 | (Self::AddWorktreeFromStart(_), MutationOperation::AddWorktreeFromStart { .. })
                 | (Self::AddWorktreeAtRevision(_), MutationOperation::AddWorktreeAtRevision { .. })
@@ -790,6 +797,10 @@ fn dispatch_mutation(
             let outcome = git_engine::abort_merge(path, environment)?;
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))
+        }
+        MutationOperation::CleanupBranch { candidate, condition } => {
+            git_engine::cleanup_branch(path, &candidate, &condition, environment)
+                .map(MutationResult::CleanupBranch)
         }
 
         MutationOperation::AddWorktree { name, worktree_path, branch_name, outside_repository } => {

@@ -294,7 +294,7 @@ fn branch_hygiene_plain_lists_each_json_entry_with_its_verdict_and_newline() {
 }
 
 #[test]
-fn branch_hygiene_prune_removes_landed_branch_and_dry_run_preserves_it() {
+fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch("landed-clean", &head_commit, false).unwrap();
@@ -302,14 +302,14 @@ fn branch_hygiene_prune_removes_landed_branch_and_dry_run_preserves_it() {
     assert!(branch_population >= 2);
 
     let (dry_exit, dry_reply) =
-        json_in(&fixture.path, ["branch", "hygiene", "--prune", "--dry-run"]);
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
     assert_eq!(dry_exit, 0, "{dry_reply}");
     assert!(git2::Repository::open(&fixture.path)
         .unwrap()
         .find_branch("landed-clean", BranchType::Local)
         .is_ok());
 
-    let output = gv_in(&fixture.path, ["branch", "hygiene", "--prune"]);
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
     assert_eq!(output.status.code(), Some(0));
     assert!(String::from_utf8(output.stdout).unwrap().contains("Removed branch landed-clean"));
     assert!(git2::Repository::open(&fixture.path)
@@ -319,7 +319,7 @@ fn branch_hygiene_prune_removes_landed_branch_and_dry_run_preserves_it() {
 }
 
 #[test]
-fn branch_hygiene_prune_reports_dirty_and_locked_worktrees_as_skipped() {
+fn branch_hygiene_cleanup_reports_dirty_and_locked_worktrees_as_skipped() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch("dirty-topic", &head_commit, false).unwrap();
@@ -342,14 +342,14 @@ fn branch_hygiene_prune_reports_dirty_and_locked_worktrees_as_skipped() {
         git2::Repository::open(&fixture.path).unwrap().worktrees().unwrap().len();
     assert!(worktree_population >= 2);
     let (dry_exit, dry_reply) =
-        json_in(&fixture.path, ["branch", "hygiene", "--prune", "--dry-run"]);
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
     assert_eq!(dry_exit, 0, "{dry_reply}");
-    let dry_text = gv_in(&fixture.path, ["branch", "hygiene", "--prune", "--dry-run"]);
+    let dry_text = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
     let dry_text = String::from_utf8(dry_text.stdout).unwrap();
     assert!(dry_text.contains("Skipped branch dirty-topic: dirty"));
     assert!(dry_text.contains("Skipped branch locked-topic: locked"));
 
-    let output = gv_in(&fixture.path, ["branch", "hygiene", "--prune"]);
+    let output = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
     assert_eq!(output.status.code(), Some(0));
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("Skipped branch dirty-topic: dirty"));

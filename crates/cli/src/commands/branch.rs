@@ -33,8 +33,8 @@ pub enum BranchCommand {
         #[arg(help = "Base revision used to classify branches", long, value_parser = crate::parse_text, default_value = DEFAULT_HYGIENE_BASE)]
         base: String,
         #[arg(help = "Remove landed and superseded branches", long)]
-        prune: bool,
-        #[arg(help = "Show prune actions without applying them", long, requires = "prune")]
+        cleanup: bool,
+        #[arg(help = "Show cleanup actions without applying them", long, requires = "cleanup")]
         dry_run: bool,
     },
     #[command(about = LIST_ABOUT)]
@@ -73,14 +73,14 @@ pub enum BranchCommand {
 
 pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        BranchCommand::Hygiene { base, prune, dry_run } => {
+        BranchCommand::Hygiene { base, cleanup, dry_run } => {
             let local = target.local()?;
             let path = local.path().to_str().ok_or_else(|| shared_errors::Error::Validation {
                 reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
             })?;
             let report = workspace_runtime::branch_hygiene::classify(path, &base)?;
-            if prune {
-                prune_branches(target, report, dry_run).await
+            if cleanup {
+                cleanup_branches(target, report, dry_run).await
             } else {
                 Output::new(HYGIENE_COMMAND, &report, views::branch_hygiene(&report))
             }
@@ -95,47 +95,63 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
     }
 }
 
-async fn prune_branches(
+async fn cleanup_branches(
     target: &Target,
     report: shared_types::BranchHygieneReport,
     dry_run: bool,
 ) -> Result<Output, Failure> {
-    let actions = workspace_runtime::branch_hygiene::execute_prune(
+    let run = workspace_runtime::branch_hygiene::execute_cleanup(
         &report,
         dry_run,
         |operation| async move {
             let result = target.mutate(operation.clone()).await?;
-            if !result.matches(&operation) {
-                return Err(result_mismatch(HYGIENE_COMMAND));
+            match result {
+                MutationResult::CleanupBranch(outcome) => Ok(outcome),
+                _ => Err(result_mismatch(HYGIENE_COMMAND)),
             }
-            Ok(())
+        },
+        |error: &Failure| {
+            if error.class() == shared_errors::ErrorClass::Refused {
+                Some(error.message())
+            } else {
+                None
+            }
         },
     )
-    .await?;
+    .await;
+    let actions = run.actions;
     let lines: Vec<_> = actions
         .into_iter()
         .map(|action| match action {
-            workspace_runtime::branch_hygiene::BranchPruneAction::Skip { branch_name, reason } => {
+            workspace_runtime::branch_hygiene::BranchCleanupAction::Skip {
+                branch_name,
+                reason,
+            } => {
                 format!("Skipped branch {}: {reason}", views::sanitize(&branch_name))
             }
-            workspace_runtime::branch_hygiene::BranchPruneAction::WouldRemoveWorktree {
+            workspace_runtime::branch_hygiene::BranchCleanupAction::WouldRemoveWorktree {
                 worktree_path,
             } => format!("Would remove worktree {}", views::sanitize(&worktree_path)),
-            workspace_runtime::branch_hygiene::BranchPruneAction::WouldRemoveBranch {
+            workspace_runtime::branch_hygiene::BranchCleanupAction::WouldRemoveBranch {
                 branch_name,
             } => format!("Would remove branch {}", views::sanitize(&branch_name)),
-            workspace_runtime::branch_hygiene::BranchPruneAction::RemovedWorktree {
+            workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedWorktree {
                 worktree_path,
             } => format!("Removed worktree {}", views::sanitize(&worktree_path)),
-            workspace_runtime::branch_hygiene::BranchPruneAction::RemovedBranch { branch_name } => {
+            workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch {
+                branch_name,
+            } => {
                 format!("Removed branch {}", views::sanitize(&branch_name))
             }
         })
         .collect();
     let lines = match lines.is_empty() {
-        true => "No branches to prune".to_owned(),
+        true => "No branches to clean up".to_owned(),
         false => lines.join("\n"),
     };
+    if let Some(error) = run.error {
+        return Err(Failure::PartialActions { source: Box::new(error), actions: lines });
+    }
     Output::new(HYGIENE_COMMAND, &report, format!("{lines}\n"))
 }
 

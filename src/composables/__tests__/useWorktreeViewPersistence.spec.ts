@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { clearGraphPins, toggleGraphPin } from '@/composables/graphPin'
-import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import { flushWorktreeViewsBeforeClose, isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_SERIALIZED_BYTES } from '@/constants/explorer'
 import { VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
@@ -204,6 +204,92 @@ describe('worktree view persistence', () => {
     await settle()
     expect(restore).not.toHaveBeenCalled()
     expect(state.value.worktreePath).toBe('/other')
+  })
+  it('merges pending edits into the old record before switching tabs and restores them on return', async () => {
+    const disk = new Map<string, WorktreeViewState>()
+    const saved = { ...fixture(), search: 'saved query', explorerQuery: 'saved filter',
+      explorerSections: { 'section:tags': false }, layout: { ...fixture().layout, explorerWidth: 280 } }
+    disk.set('/repo', saved)
+    let resolveOldRead!: (value: unknown) => void
+    getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolveOldRead = done }))
+      .mockImplementation(async (worktreePath: string) => ({ status: 'ok', data: { state: disk.get(worktreePath) ?? null, recovery: null } }))
+    saveWorktreeViewState.mockImplementation(async (view: WorktreeViewState) => {
+      disk.set(view.worktreePath, structuredClone(view))
+      return { status: 'ok', data: null }
+    })
+    const { state, key, path, persistence, restore } = setup(); await settle()
+    persistence.interact()
+    state.value.explorerSections = { 'section:stashes': false }
+    state.value.search = 'edited query'
+    key.value = 'repo-2'; path.value = '/other'; state.value = fixture('/other')
+    await settle(); await settle()
+    expect(disk.get('/repo')).toEqual(expect.objectContaining({ search: 'edited query', explorerQuery: 'saved filter',
+      explorerSections: { 'section:tags': false, 'section:stashes': false }, layout: expect.objectContaining({ explorerWidth: 280 }) }))
+    resolveOldRead({ status: 'ok', data: { state: saved, recovery: null } })
+    await settle()
+    key.value = 'repo-1'; path.value = '/repo'; state.value = fixture()
+    await settle(); await settle()
+    expect(restore).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'edited query',
+      explorerSections: { 'section:tags': false, 'section:stashes': false } }), expect.any(Function))
+  })
+  it('drains pending edits when the view closes before its read completes', async () => {
+    const disk = new Map<string, WorktreeViewState>()
+    disk.set('/repo', { ...fixture(), explorerQuery: 'saved filter', explorerSections: { 'section:tags': false } })
+    let resolveOldRead!: (value: unknown) => void
+    getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolveOldRead = done }))
+      .mockImplementation(async (worktreePath: string) => ({ status: 'ok', data: { state: disk.get(worktreePath) ?? null, recovery: null } }))
+    saveWorktreeViewState.mockImplementation(async (view: WorktreeViewState) => {
+      disk.set(view.worktreePath, structuredClone(view))
+      return { status: 'ok', data: null }
+    })
+    const first = setup(); await settle()
+    first.persistence.interact()
+    first.state.value.explorerSections = { 'section:stashes': false }
+    first.state.value.layout.inspectorWidth = 410
+    first.scope.stop()
+    await settle(); await settle()
+    expect(disk.get('/repo')).toEqual(expect.objectContaining({ explorerQuery: 'saved filter',
+      explorerSections: { 'section:tags': false, 'section:stashes': false }, layout: expect.objectContaining({ inspectorWidth: 410 }) }))
+    resolveOldRead({ status: 'ok', data: { state: disk.get('/repo'), recovery: null } })
+    await settle()
+    const second = setup(); await settle(); await settle()
+    expect(second.state.value.explorerSections).toEqual({ 'section:tags': false, 'section:stashes': false })
+    expect(second.state.value.layout.inspectorWidth).toBe(410)
+  })
+  it('saves an edit when the tab switches during asynchronous restoration', async () => {
+    const saved = { ...fixture(), explorerQuery: 'saved filter', explorerSections: { 'section:tags': false } }
+    getWorktreeViewState.mockImplementation(async (worktreePath: string) => ({ status: 'ok', data: {
+      state: worktreePath === '/repo' ? saved : null, recovery: null,
+    } }))
+    let finishRestore!: (notice: string | null) => void
+    const { state, key, path, restore, persistence } = setup()
+    restore.mockImplementation(() => new Promise(resolve => { finishRestore = resolve }))
+    await settle()
+    persistence.interact()
+    state.value.explorerSections = { 'section:stashes': false }
+    key.value = 'repo-2'; path.value = '/other'; state.value = fixture('/other')
+    await settle(); await settle()
+    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ explorerQuery: 'saved filter',
+      explorerSections: { 'section:tags': false, 'section:stashes': false } }))
+    finishRestore(null)
+    await settle()
+  })
+  it('waits for a pending read-modify-write before allowing the native window to close', async () => {
+    let resolveOldRead!: (value: unknown) => void
+    getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolveOldRead = done }))
+      .mockResolvedValueOnce({ status: 'ok', data: { state: { ...fixture(), explorerSections: { 'section:tags': false } }, recovery: null } })
+    const { state, persistence, scope } = setup(); await settle()
+    persistence.interact()
+    state.value.explorerSections = { 'section:stashes': false }
+    const close = flushWorktreeViewsBeforeClose()
+    await settle()
+    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({
+      explorerSections: { 'section:tags': false, 'section:stashes': false },
+    }))
+    expect(await close).toBe(true)
+    scope.stop()
+    resolveOldRead({ status: 'ok', data: { state: fixture(), recovery: null } })
+    await settle()
   })
   it('merges deliberate input with a delayed restore and saves it', async () => {
     let resolve!: (value: unknown) => void

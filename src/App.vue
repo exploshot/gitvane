@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 
@@ -22,6 +24,7 @@ import { useProviderAccountsBootstrap } from '@/composables/useProviderAccountsB
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
+import { flushWorktreeViewsBeforeClose } from '@/composables/useWorktreeViewPersistence'
 import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -43,6 +46,9 @@ const views = {
   agents: GcAgentsView,
   settings: GcSettingsView,
 }
+let stopCloseRequest: (() => void) | null = null
+let closing = false
+let mounted = false
 
 function onKeydown(event: KeyboardEvent): void {
   if (matchesKeyboardShortcut(event, OPEN_SETTINGS_SHORTCUT)) {
@@ -71,14 +77,31 @@ function onContextMenu(event: MouseEvent): void {
 }
 
 onMounted(async () => {
+  mounted = true
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('contextmenu', onContextMenu)
   if (await settings.load()) await restoreSession()
 })
 
+onMounted(async () => {
+  if (!isTauri()) return
+  const stop = await getCurrentWindow().onCloseRequested(async event => {
+    event.preventDefault()
+    if (closing) return
+    closing = true
+    try {
+      if (await flushWorktreeViewsBeforeClose()) await getCurrentWindow().destroy()
+    } finally { closing = false }
+  })
+  if (mounted) stopCloseRequest = stop
+  else stop()
+})
+
 onBeforeUnmount(() => {
+  mounted = false
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('contextmenu', onContextMenu)
+  stopCloseRequest?.()
 })
 
 </script>

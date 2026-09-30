@@ -29,8 +29,8 @@ use providers::transport::{
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckPage, ProviderCommentPage,
-    ProviderFilePage, ProviderKind, ProviderProfile, ProviderRepository, ProviderReviewComment,
-    ProviderReviewReceipt, ProviderTokenKind,
+    ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderRepository,
+    ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -73,6 +73,17 @@ pub enum Adapter {
 }
 
 impl Adapter {
+    pub async fn list_issues(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<ProviderIssue>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.list_issues(repository, cursor).await,
+            Self::GitLab(adapter) => adapter.list_issues(repository, cursor).await,
+        }
+    }
+
     pub fn for_kind(kind: identity::ProviderKind, client: ApiClient) -> Result<Self, Error> {
         Ok(match kind {
             identity::ProviderKind::GitHub => Self::GitHub(GithubAdapter::new(client)?),

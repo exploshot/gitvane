@@ -3,7 +3,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use providers::contract::{capability::CapabilityOutcome, dto as domain, identity};
-use providers::transport::{origin::InstanceOrigin, pagination::PageCursor};
+use providers::transport::{
+    origin::InstanceOrigin,
+    pagination::{Page, PageCursor},
+};
 use shared_errors::Error;
 use shared_types::provider::*;
 
@@ -34,6 +37,11 @@ pub trait ProviderCommandConnection: Send + Sync {
         &'a self,
         locator: &'a identity::RepositoryLocator,
     ) -> ProviderFuture<'a, domain::RepositorySummary>;
+    fn issues<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> ProviderFuture<'a, Page<ProviderIssue>>;
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -192,6 +200,17 @@ pub async fn map_provider_repository_impl(
     let connection = source.connection(&connection_id).await?;
     let locator = identity::RepositoryLocator::parse(&full_path)?;
     Ok(repository_dto(&connection_id, connection.repository(&locator).await?))
+}
+
+pub async fn list_provider_issues_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    cursor: Option<String>,
+) -> Result<ProviderIssuePage, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    let page = connection.issues(&identity, page_cursor(cursor)?).await?;
+    Ok(ProviderIssuePage { items: page.items, next_cursor: page.next.map(|url| url.to_string()) })
 }
 
 pub fn validate_change_request_browser_url(

@@ -8,7 +8,7 @@ import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vu
 import GcSettingsSectionContent from '@/components/organisms/GcSettingsSectionContent.vue'
 import GcSettingsLiveEffect from '@/components/organisms/GcSettingsLiveEffect.vue'
 import { retrySessionPersistence } from '@/composables/useSessionPersistence'
-import { DEFAULT_SETTINGS_SECTION, SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
+import { SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
 import type { SettingsSection, SettingsSectionId } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -18,7 +18,7 @@ const settings = useSettingsStore()
 const shell = useShellStore()
 const { store, error, sessionError, busy, loading } = storeToRefs(settings)
 const retryingSession = ref(false)
-const section = ref<SettingsSectionId>(DEFAULT_SETTINGS_SECTION)
+const section = ref<SettingsSectionId>(shell.settingsSection)
 const current = computed<SettingsSection>(() => SETTINGS_SECTIONS.find(entry => entry.id === section.value) ?? SETTINGS_SECTIONS[0])
 
 async function retrySession(): Promise<void> {

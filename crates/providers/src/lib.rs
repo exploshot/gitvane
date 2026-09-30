@@ -15,6 +15,7 @@ mod gitlab_sync;
 mod issue_retry_after;
 pub mod issue_tracker;
 pub mod oauth;
+pub mod provider_issues;
 mod provider_link;
 pub mod pull_request_start;
 pub mod release;

@@ -12,19 +12,3 @@ export const ISSUE_TRACKER_COPY = {
   noAssociation: 'No repository selected', openFailed: 'The issue could not be opened.', open: 'Preview issue',
 } as const
 export const ISSUE_TRACKER_LIMITS = { label: 128, url: 2048, prefixes: 16, prefixLength: 16 } as const
-export const ISSUE_INTAKE_COPY = {
-  title: 'Assigned open issues', navigation: 'Issues', project: 'Project', loading: 'Loading assigned issues…',
-  missingMapping: 'Configure a project key for this repository to see assigned issues.',
-  empty: 'No assigned open issues in this project.', next: 'Next', previous: 'Previous',
-  refresh: 'Refresh', open: 'Open in tracker', start: 'Start work',
-  dispatch: 'Dispatch agent', dispatchUnavailable: 'Agent dispatch is unavailable until the MCP agent runtime is built.',
-  stale: 'Offline or unavailable. Showing a saved snapshot from',
-  signInRequired: 'Sign in to YouTrack to load assigned issues.',
-  permissionDenied: 'This account cannot read assigned issues in this project.',
-  network: 'YouTrack is offline or unreachable.', rateLimited: 'YouTrack is rate limiting requests.', retrySeconds: 'seconds.',
-  invalidResponse: 'YouTrack returned an invalid issue list.',
-  connectionUnavailable: 'YouTrack could not load assigned issues.',
-  startFailed: 'Could not create the issue branch.', started: 'Issue branch created.',
-  openFailed: 'Could not open the issue in the tracker.',
-} as const
-export const ISSUE_INTAKE_BRANCH = { prefix: 'issue/', startPoint: 'HEAD' } as const

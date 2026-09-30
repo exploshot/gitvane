@@ -9,7 +9,7 @@ export const PROVIDER_COPY = {
   tokenHelp: 'Use a token with repository read access and permission to submit reviews. Tokens are saved in the OS keychain.',
   transport: 'Connection options', proxy: 'Proxy URL', ca: 'Trusted CA certificate (PEM)',
   account: 'Account', addAccount: 'Add account', disconnect: 'Disconnect',
-  noAccounts: 'Connect a GitHub or GitLab account to load pull requests and merge requests.',
+  noAccounts: 'Connect a GitHub or GitLab account to load repository issues and pull requests.',
   noAccountsSettings: 'Connect a GitHub or GitLab account in Settings → Git host accounts to load pull requests and merge requests.',
   refresh: 'Refresh', back: 'Back to requests', loading: 'Loading…', more: 'Load more',
   files: 'Files changed', comments: 'Review comments', checks: 'Checks',

@@ -3,6 +3,8 @@ import { defineStore } from 'pinia'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import { NAVIGATION_HISTORY_LIMIT } from '@/constants/shell'
+import { DEFAULT_SETTINGS_SECTION } from '@/constants/settings'
+import type { SettingsSectionId } from '@/constants/settings'
 import type { ShellView } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
@@ -20,6 +22,7 @@ interface ShellTabState {
 }
 
 interface ShellStoreState extends ShellTabState {
+  settingsSection: SettingsSectionId
   activeView: ShellView
   repositoryPickerOpen: boolean
   shortcutsModalOpen: boolean
@@ -46,6 +49,7 @@ function applyTabState(target: ShellTabState, source: ShellTabState): void {
 
 export const useShellStore = defineStore('shell', {
   state: (): ShellStoreState => ({
+    settingsSection: DEFAULT_SETTINGS_SECTION,
     activeView: 'home',
     repositoryPickerOpen: false,
     shortcutsModalOpen: false,
@@ -103,7 +107,8 @@ export const useShellStore = defineStore('shell', {
       if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
       this.future = []
     },
-    openSettings(): void {
+    openSettings(section: SettingsSectionId = DEFAULT_SETTINGS_SECTION): void {
+      this.settingsSection = section
       if (this.activeView === 'settings') return
       this.navigate({ view: 'settings', surface: this.repositorySurface })
     },

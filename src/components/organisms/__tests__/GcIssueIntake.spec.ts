@@ -2,89 +2,105 @@ import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
-import { ISSUE_INTAKE_COPY as copy } from '@/constants/issueTracker'
-import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 
-const ipc = vi.hoisted(() => ({ listAssignedIssueTrackerIssues: vi.fn(), openIssueTrackerIssue: vi.fn() }))
-const branch = vi.hoisted(() => ({ createBranch: vi.fn() }))
+const ipc = vi.hoisted(() => ({
+  resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(),
+  listProviderIssues: vi.fn(), openProviderIssueInBrowser: vi.fn(), listAssignedIssueTrackerIssues: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
-vi.mock('@/composables/useRepositoryCommands', () => ({ useRepositoryCommands: () => branch }))
 enableAutoUnmount(afterEach)
-const issue = { connectionId: 'work', issueId: 'NGG-132', summary: '<script>alert(1)</script>',
-  project: { key: 'NGG', name: 'Project', icon: null }, issueType: null, state: null, priority: null,
-  assignees: [], dueDateMillis: null, resolvedAtMillis: null }
+
+const account = {
+  connectionId: 'github|1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'exploshot',
+  apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null,
+  providerAccountId: 'provider_account:1',
+}
+const linked = { providerAccountId: account.providerAccountId, host: 'github.com', fullPath: 'exploshot/next-git-gui' }
+const repository = { connectionId: account.connectionId, remoteId: '42', fullPath: linked.fullPath,
+  webUrl: 'https://github.com/exploshot/next-git-gui', canWrite: true }
+const issue = { number: 973, title: '<script>alert(1)</script>', author: 'exploshot',
+  webUrl: 'https://github.com/exploshot/next-git-gui/issues/973' }
+
 beforeEach(() => {
-  setActivePinia(createPinia()); vi.resetAllMocks()
-  const tracker = useIssueTrackerStore()
-  tracker.repoPath = '/one'
-  tracker.bindings = [{ repositoryPath: '/one', connectionId: 'work', prefixes: ['NGG'] }]
-  ipc.listAssignedIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: { kind: 'fresh', issues: [issue], nextOffset: 20, fetchedAtMillis: 1 } })
-  ipc.openIssueTrackerIssue.mockResolvedValue({ status: 'ok', data: null })
-  branch.createBranch.mockResolvedValue(true)
-})
-it('pages within the repository mapping and uses scoped actions without rendering issue markup', async () => {
-  const wrapper = mount(GcIssueIntake); await flushPromises()
-  expect(ipc.listAssignedIssueTrackerIssues).toHaveBeenCalledWith('/one', 'work', 'NGG', 0)
-  expect(wrapper.find('script').exists()).toBe(false)
-  expect(wrapper.text()).toContain(issue.summary)
-  await wrapper.get('.pages button:last-child').trigger('click'); await flushPromises()
-  expect(ipc.listAssignedIssueTrackerIssues).toHaveBeenLastCalledWith('/one', 'work', 'NGG', 20)
-  await wrapper.get('li button:first-child').trigger('click')
-  expect(ipc.openIssueTrackerIssue).toHaveBeenCalledWith('/one', 'work', 'NGG-132')
-  await wrapper.get('li button:nth-child(2)').trigger('click')
-  expect(branch.createBranch).toHaveBeenCalledWith('issue/NGG-132', 'HEAD')
-  expect(wrapper.get('li button:nth-child(3)').attributes('disabled')).toBeDefined()
-  expect(wrapper.text()).toContain(copy.dispatchUnavailable)
-})
-it('shows stale and denied states and discards an old repository reply', async () => {
-  ipc.listAssignedIssueTrackerIssues.mockResolvedValueOnce({ status: 'ok', data: {
-    kind: 'stale', issues: [issue], nextOffset: null, fetchedAtMillis: 1, reason: 'network',
+  vi.resetAllMocks()
+  resetProviderAccountsBootstrap()
+  setActivePinia(createPinia())
+  ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
+    resolution: { kind: 'resolved', repository: linked }, unrecognizedRemotes: [], unconnectedHosts: [],
   } })
-  const wrapper = mount(GcIssueIntake); await flushPromises()
-  expect(wrapper.text()).toContain(copy.stale)
-  ipc.listAssignedIssueTrackerIssues.mockResolvedValueOnce({ status: 'ok', data: { kind: 'unavailable', reason: 'permissionDenied' } })
-  await wrapper.get('button').trigger('click'); await flushPromises()
-  expect(wrapper.text()).toContain(copy.permissionDenied)
-  expect(wrapper.findAll('li')).toHaveLength(0)
-  let finish!: (value: unknown) => void
-  ipc.listAssignedIssueTrackerIssues.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: repository })
+  ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [issue], nextCursor: null } })
+  ipc.openProviderIssueInBrowser.mockResolvedValue({ status: 'ok', data: null })
+})
+
+it('loads the OAuth-connected remote provider issues without a tracker project key', async () => {
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith(account.connectionId, linked.fullPath)
+  expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null)
+  expect(ipc.listAssignedIssueTrackerIssues).not.toHaveBeenCalled()
+  expect(wrapper.findAll('li')).toHaveLength(1)
+  expect(wrapper.find('script').exists()).toBe(false)
+  expect(wrapper.text()).toContain(issue.title)
+  await wrapper.get('li button').trigger('click')
+  expect(ipc.openProviderIssueInBrowser).toHaveBeenCalledWith(account.connectionId, issue.webUrl)
+})
+
+it('uses the linked GitLab account for a GitLab remote', async () => {
+  const gitlabAccount = { ...account, connectionId: 'gitlab|2', kind: 'gitLab', accountId: '2',
+    login: 'reviewer', apiOrigin: 'https://gitlab.com/api/v4', webOrigin: 'https://gitlab.com',
+    providerAccountId: 'provider_account:2' }
+  const gitlabLinked = { providerAccountId: gitlabAccount.providerAccountId, host: 'gitlab.com', fullPath: 'group/project' }
+  const gitlabRepository = { ...repository, connectionId: gitlabAccount.connectionId, fullPath: gitlabLinked.fullPath,
+    webUrl: 'https://gitlab.com/group/project' }
+  ipc.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [account, gitlabAccount], unavailable: [] } })
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'resolved', repository: gitlabLinked }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  ipc.mapProviderRepository.mockResolvedValueOnce({ status: 'ok', data: gitlabRepository })
+
+  mount(GcIssueIntake, { props: { repoPath: '/repos/project' } })
+  await flushPromises()
+
+  expect(ipc.mapProviderRepository).toHaveBeenCalledWith(gitlabAccount.connectionId, gitlabLinked.fullPath)
+  expect(ipc.listProviderIssues).toHaveBeenCalledWith(gitlabRepository, null)
+})
+
+it('offers an action to connect the matching account when no account is connected', async () => {
+  ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'ok', data: {
+    resolution: { kind: 'unconnectedHost' }, unrecognizedRemotes: [], unconnectedHosts: ['github.com'],
+  } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+
+  expect(wrapper.text()).toContain(copy.unconnectedHost)
+  expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   await wrapper.get('button').trigger('click')
-  const tracker = useIssueTrackerStore()
-  tracker.repoPath = '/two'
-  tracker.bindings = []
-  await flushPromises()
-  finish({ status: 'ok', data: { kind: 'fresh', issues: [issue], nextOffset: null, fetchedAtMillis: 1 } })
-  await flushPromises()
-  expect(wrapper.text()).toContain(copy.missingMapping)
-  expect(wrapper.findAll('li')).toHaveLength(0)
-})
-it('settles loading when a repository switch removes the issue mapping', async () => {
-  let finish!: (value: unknown) => void
-  ipc.listAssignedIssueTrackerIssues.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-  const wrapper = mount(GcIssueIntake)
-  expect(wrapper.get('[role="status"]').text()).toBe(copy.loading)
-
-  const tracker = useIssueTrackerStore()
-  tracker.repoPath = '/two'
-  tracker.bindings = []
-  await flushPromises()
-
-  expect(wrapper.text()).toContain(copy.missingMapping)
-  expect(wrapper.find('[role="status"]').exists()).toBe(false)
-  finish({ status: 'ok', data: { kind: 'fresh', issues: [issue], nextOffset: null, fetchedAtMillis: 1 } })
-  await flushPromises()
-  expect(wrapper.find('[role="status"]').exists()).toBe(false)
-  expect(wrapper.findAll('li')).toHaveLength(0)
+  const shell = useShellStore()
+  expect(shell.activeView).toBe('settings')
+  expect(shell.settingsSection).toBe('accounts')
 })
 
-it('shows the assigned-issues IPC error code and message and clears it on refresh', async () => {
-  const error = { code: 'validation', message: 'Invalid assigned-issues project key' }
-  ipc.listAssignedIssueTrackerIssues.mockResolvedValueOnce({ status: 'error', error })
-  const wrapper = mount(GcIssueIntake); await flushPromises()
-  expect(wrapper.get('[role="alert"]').text()).toContain(error.code)
-  expect(wrapper.get('[role="alert"]').text()).toContain(error.message)
-  expect(wrapper.text()).not.toContain(copy.connectionUnavailable)
-  await wrapper.get('button').trigger('click'); await flushPromises()
-  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-  expect(wrapper.text()).toContain(issue.summary)
+it('pages provider issues and records a failed refresh in the existing task and toast stores', async () => {
+  ipc.listProviderIssues.mockResolvedValueOnce({ status: 'ok', data: { items: [issue], nextCursor: 'https://api.github.com/page=2' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('.pages button:last-child').trigger('click')
+  await flushPromises()
+  expect(ipc.listProviderIssues).toHaveBeenLastCalledWith(repository, 'https://api.github.com/page=2')
+
+  ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Denied' } })
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  expect(useToastStore().items).toHaveLength(1)
+  expect(wrapper.get('[role="alert"]').text()).toContain('Denied')
+  expect(wrapper.findAll('li')).toHaveLength(1)
 })

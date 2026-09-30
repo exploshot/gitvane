@@ -1,4 +1,5 @@
 use crate::commands::lease::{self, LeaseCommand};
+use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
 use crate::{commands, Cli, Command, GlobalArgs, Target};
 use clap::{Arg, ArgAction, CommandFactory, Parser};
@@ -18,7 +19,6 @@ const MAX_FORCE_FLAGS: usize = 2;
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const SERVER_NAME: &str = "gv";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
-const IO_OPERATION: &str = "cli_mcp_stdio";
 const JSON_OPERATION: &str = "cli_mcp_json";
 const INVALID_REQUEST: i32 = -32600;
 const METHOD_NOT_FOUND: i32 = -32601;
@@ -667,11 +667,7 @@ fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, ()>>, 
 fn write_frame(writer: &mut impl Write, value: &Value) -> Result<(), Error> {
     let mut frame = serde_json::to_vec(value).map_err(json_error)?;
     frame.push(b'\n');
-    writer.write_all(&frame).and_then(|()| writer.flush()).map_err(io_error)
-}
-
-fn io_error(error: std::io::Error) -> Error {
-    Error::Repo { operation: IO_OPERATION, path: None, detail: error.to_string() }
+    write_output(writer, frame)
 }
 
 fn json_error(error: serde_json::Error) -> Error {

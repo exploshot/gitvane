@@ -1,15 +1,10 @@
 use clap::{error::ErrorKind, Parser};
 use gitvane_cli::reply::{Failure, Reply, EXIT_INVALID_INPUT};
-use gitvane_cli::{commands, views, Cli};
+use gitvane_cli::{commands, output::write_output, views, Cli};
 use shared_errors::Error;
-use std::{
-    io::{IsTerminal, Write},
-    process::ExitCode,
-};
+use std::{io::IsTerminal, process::ExitCode};
 
-const OUTPUT_OPERATION: &str = "cli_output_write";
 const JSON_FLAG: &str = "--json";
-const SIGPIPE_EXIT_CODE: i32 = 141;
 const WARNING_PREFIX: &str = "warning: ";
 
 #[tokio::main]
@@ -105,13 +100,4 @@ fn usage(arguments: &[std::ffi::OsString], error: &clap::Error) -> Result<ExitCo
 
 fn json_line(reply: &Reply) -> Result<String, Error> {
     Ok(format!("{}\n", reply.to_json()?))
-}
-
-fn write_output(mut writer: impl Write, output: &str) -> Result<(), Error> {
-    writer.write_all(output.as_bytes()).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::BrokenPipe {
-            std::process::exit(SIGPIPE_EXIT_CODE);
-        }
-        Error::Repo { operation: OUTPUT_OPERATION, path: None, detail: error.to_string() }
-    })
 }

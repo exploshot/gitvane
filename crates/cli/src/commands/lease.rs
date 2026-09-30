@@ -1,3 +1,4 @@
+use crate::output::write_output;
 use crate::reply::{to_value, Failure, Output, Reply, EXIT_SUCCESS};
 use crate::target::Target;
 use crate::views;
@@ -8,7 +9,7 @@ use serde_json::Value;
 use shared_errors::Error;
 use std::ffi::OsString;
 use std::future::Future;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::process::Command;
 use std::process::{ExitStatus, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
@@ -29,7 +30,6 @@ const LIST_COMMAND: &str = "lease.list";
 const TAKE_COMMAND: &str = "lease.take";
 const BREAK_COMMAND: &str = "lease.break";
 const RELEASE_COMMAND: &str = "lease.release";
-const EARLY_WRITE_OPERATION: &str = "cli_lease_take_early_write";
 const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
 const CHILD_MISSING: &str = "lease child command is missing";
@@ -399,18 +399,12 @@ fn child_exit_code(status: ExitStatus) -> Result<u8, Error> {
 }
 
 fn write_early(output: &Output, json: bool) -> Result<(), Error> {
-    let mut stdout = std::io::stdout();
-    let write_result = if json {
+    if json {
         let line = format!("{}\n", Reply::from_output(output).to_json()?);
-        stdout.write_all(line.as_bytes())
+        write_output(std::io::stdout().lock(), line)
     } else {
-        stdout.write_all(output.text.as_bytes())
-    };
-    write_result.and_then(|()| stdout.flush()).map_err(|error| Error::Repo {
-        operation: EARLY_WRITE_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })
+        write_output(std::io::stdout().lock(), &output.text)
+    }
 }
 
 async fn wait_for_stdin_eof() -> Result<(), Error> {

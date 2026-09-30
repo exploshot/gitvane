@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import { REVIEW_ANALYSIS_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_CONSTELLATION_COPY, REVIEW_STACK_FILE_ROW_HEIGHT_PX, REVIEW_STACK_RAIL_MAX_HEIGHT_PX, REVIEW_STACK_ROW_HEIGHT_PX } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
@@ -167,4 +167,29 @@ it('shows named pending stacks before their chunks arrive and renders each publi
   const published = wrapper.get('[data-review-stack="stack-1"]')
   expect(published.attributes('disabled')).toBeUndefined()
   expect(published.text()).toContain(full.stacks[1]!.title)
+})
+
+it('shows page loading progress for a stack whose chunk is being fetched', () => {
+  const full = analysis(2)
+  const partial = { ...full, stacks: full.stacks.slice(0, 1), files: full.files.slice(0, 1), fileTree: full.fileTree.slice(0, 1) }
+  const manifest: ReviewAnalysisManifest = {
+    schemaVersion: full.schemaVersion,
+    generation: 'generation',
+    scope: full.scope,
+    intent: full.intent,
+    summary: full.summary,
+    confidence: full.confidence,
+    orderRuleVersion: full.orderRuleVersion,
+    orderRuleDigest: full.orderRuleDigest,
+    relationsTruncated: full.relationsTruncated,
+    stackIds: full.stacks.map(stack => stack.id),
+    stackSummaries: full.stacks.map(stack => ({ id: stack.id, title: stack.title, fileCount: stack.fileIds.length })),
+    fileIds: full.files.map(file => file.id),
+    fileTreeStackIds: full.fileTree.map(tree => tree.stackId),
+    pendingStackIds: [],
+    complete: false,
+  }
+  const wrapper = mount(GcReviewStackRail, { props: { analysis: partial, manifest, pageLoading: { 1: true }, selectedStackId: null } })
+
+  expect(wrapper.get('[data-review-stack="stack-1"] progress').attributes('aria-label')).toBe(REVIEW_CONSTELLATION_COPY.pageLoading)
 })

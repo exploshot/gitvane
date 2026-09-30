@@ -40,6 +40,7 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
+  pageLoading?: Readonly<Record<number, boolean>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
   density: ReviewDensity
   densityBusy?: boolean
@@ -65,6 +66,7 @@ const props = withDefaults(defineProps<{
   progress: null,
   manifest: null,
   pageErrors: () => ({}),
+  pageLoading: () => ({}),
   pageRecoveries: () => ({}),
 })
 
@@ -315,6 +317,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           :analysis="analysis"
           :manifest="manifest"
           :page-errors="pageErrors"
+          :page-loading="pageLoading"
           :page-recoveries="pageRecoveries"
           :selected-stack-id="selectedStackId"
           @select="emit('selectStack', $event)"

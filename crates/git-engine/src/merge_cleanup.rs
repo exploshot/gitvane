@@ -139,6 +139,29 @@ fn remove_linked_worktree(linked: &Repository, path: &str, branch_name: &str) ->
     registration.prune(None).map_err(|error| partial_failure(path, branch_name, error.to_string()))
 }
 
+fn prune_missing_worktree(repo: &Repository, path: &str, branch_name: &str) -> Result<(), Error> {
+    let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
+    for name in names.iter() {
+        let name = name.ok_or_else(|| refused(branch_name, MULTIPLE_WORKTREES))?;
+        let registration = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+        if registration.path().to_str() != Some(path) {
+            continue;
+        }
+        if registration.is_locked().map_err(|error| git_err(OPERATION, error))?
+            != WorktreeLockStatus::Unlocked
+        {
+            return Err(Error::WorktreeRemoveLocked { worktree_path: path.to_owned() });
+        }
+        if !registration.is_prunable(None).map_err(|error| git_err(OPERATION, error))? {
+            return Err(refused(branch_name, OPERATION_ACTIVE));
+        }
+        return registration
+            .prune(None)
+            .map_err(|error| partial_failure(path, branch_name, error.to_string()));
+    }
+    Err(refused(branch_name, OPERATION_ACTIVE))
+}
+
 pub fn validate_merge_cleanup_branch(
     repo_path: &str,
     revision: &str,
@@ -309,16 +332,29 @@ pub fn cleanup_branch(
     let worktrees = list_worktrees(repo_path)?;
     let mut bound = None;
     for worktree in &worktrees {
-        if worktree.path != repo_path {
-            let other = open_repository(&worktree.path)?;
-            if other.state() != RepositoryState::Clean {
-                return Err(Error::BranchMutationRefused {
-                    branch_name: candidate.branch_name.clone(),
-                    detail: format!("{OPERATION_ACTIVE}: {}", worktree.path),
-                });
+        let missing = match std::fs::symlink_metadata(&worktree.path) {
+            Ok(_) => false,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => {
+                return Err(Error::Git { operation: OPERATION, detail: error.to_string() })
             }
-        }
+        };
         if worktree.branch_name.as_deref() == Some(candidate.branch_name.as_str()) {
+            if missing {
+                if worktree.locked {
+                    return Err(Error::WorktreeRemoveLocked {
+                        worktree_path: worktree.path.clone(),
+                    });
+                }
+                if !worktree.prunable {
+                    return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
+                }
+                if bound.is_some() {
+                    return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
+                }
+                bound = Some((worktree.path.clone(), true));
+                continue;
+            }
             let state = get_worktree_state(repo_path, &worktree.path)?;
             let linked = open_repository(&worktree.path)?;
             if state.is_current || !linked.is_worktree() {
@@ -333,12 +369,20 @@ pub fn cleanup_branch(
             if bound.is_some() {
                 return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
             }
-            bound = Some(worktree.path.clone());
+            bound = Some((worktree.path.clone(), false));
+        } else if worktree.path != repo_path && !missing {
+            let other = open_repository(&worktree.path)?;
+            if other.state() != RepositoryState::Clean {
+                return Err(Error::BranchMutationRefused {
+                    branch_name: candidate.branch_name.clone(),
+                    detail: format!("{OPERATION_ACTIVE}: {}", worktree.path),
+                });
+            }
         }
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
     let mut delete = command(&repo, environment)?;
-    if let Some(path) = &bound {
+    if let Some((path, false)) = &bound {
         let linked = open_repository(path)?;
         linked.set_head_detached(tip).map_err(|error| git_err(OPERATION, error))?;
     }
@@ -371,14 +415,17 @@ pub fn cleanup_branch(
             }
         });
     if let Err(error) = deletion {
-        if let Some(path) = &bound {
+        if let Some((path, false)) = &bound {
             let linked = open_repository(path)?;
             linked.set_head(&branch_ref).map_err(|error| git_err(OPERATION, error))?;
         }
         return Err(error);
     }
-    if let Some(path) = &bound {
+    if let Some((path, missing)) = &bound {
         let removal = (|| -> Result<(), Error> {
+            if *missing {
+                return prune_missing_worktree(&repo, path, &candidate.branch_name);
+            }
             let linked = open_repository(path)?;
             if linked.state() != RepositoryState::Clean {
                 return Err(refused(&candidate.branch_name, OPERATION_ACTIVE));
@@ -411,22 +458,28 @@ pub fn cleanup_branch(
                     format!("{removal_error}; branch restoration failed: {restoration_error}"),
                 ));
             }
-            let linked = open_repository(path).map_err(|error| {
-                partial_failure(
-                    path,
-                    &candidate.branch_name,
-                    format!("{removal_error}; linked checkout restoration failed: {error}"),
-                )
-            })?;
-            linked.set_head(&branch_ref).map_err(|error| {
-                partial_failure(
-                    path,
-                    &candidate.branch_name,
-                    format!("{removal_error}; linked checkout restoration failed: {error}"),
-                )
-            })?;
+            if !*missing {
+                let linked = open_repository(path).map_err(|error| {
+                    partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{removal_error}; linked checkout restoration failed: {error}"),
+                    )
+                })?;
+                linked.set_head(&branch_ref).map_err(|error| {
+                    partial_failure(
+                        path,
+                        &candidate.branch_name,
+                        format!("{removal_error}; linked checkout restoration failed: {error}"),
+                    )
+                })?;
+            }
             return Err(removal_error);
         }
     }
-    Ok(MergeCleanup { branch_deleted: true, worktree_removed: bound, skipped_reason: None })
+    Ok(MergeCleanup {
+        branch_deleted: true,
+        worktree_removed: bound.map(|(path, _)| path),
+        skipped_reason: None,
+    })
 }

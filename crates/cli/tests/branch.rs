@@ -321,6 +321,57 @@ fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
 }
 
 #[test]
+fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("landed-clean", &head_commit, false).unwrap();
+    fixture.repo.branch("landed-dirty", &head_commit, false).unwrap();
+    let dirty_path = fixture.temp.path().join("dirty-worktree");
+    let dirty_path_text = dirty_path.to_str().unwrap();
+    let (add_exit, add_reply) =
+        json_in(&fixture.path, ["worktree", "add", dirty_path_text, "--branch", "landed-dirty"]);
+    assert_eq!(add_exit, 0, "{add_reply}");
+    std::fs::write(dirty_path.join("untracked.txt"), "dirty\n").unwrap();
+    let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(branch_population >= 3);
+
+    let (dry_exit, dry_reply) =
+        json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    assert_eq!(dry_exit, 0, "{dry_reply}");
+    let dry = &dry_reply["result"];
+    let planned = dry["planned"].as_array().unwrap();
+    assert!(planned.len() >= 1);
+    assert!(planned
+        .iter()
+        .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean"));
+    assert!(dry["removed"].as_array().unwrap().is_empty());
+    assert!(dry["report"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["branchName"] == "landed-clean"));
+
+    let (exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    assert_eq!(exit, 0, "{reply}");
+    let result = &reply["result"];
+    let removed = result["removed"].as_array().unwrap();
+    let skipped = result["skipped"].as_array().unwrap();
+    let report = result["report"]["entries"].as_array().unwrap();
+    assert!(removed.len() >= 1);
+    assert!(skipped.len() >= 1);
+    assert!(report.len() >= 1);
+    assert!(removed
+        .iter()
+        .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean"));
+    assert!(skipped
+        .iter()
+        .any(|skip| skip["branchName"] == "landed-dirty" && skip["reason"] == "dirty"));
+    assert!(result["planned"].as_array().unwrap().is_empty());
+    assert!(!report.iter().any(|entry| entry["branchName"] == "landed-clean"));
+    assert!(report.iter().any(|entry| entry["branchName"] == "landed-dirty"));
+}
+
+#[test]
 fn branch_hygiene_cleanup_reports_dirty_and_locked_worktrees_as_skipped() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();

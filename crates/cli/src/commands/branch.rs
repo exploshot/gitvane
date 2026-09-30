@@ -2,10 +2,11 @@ use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
+use serde::Serialize;
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, BranchUpstreamRequest,
 };
-use workspace_runtime::branch_hygiene::BranchCleanupSkipReason;
+use workspace_runtime::branch_hygiene::{BranchCleanupAction, BranchCleanupSkipReason};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -29,6 +30,107 @@ const RENAME_COMMAND: &str = "branch.rename";
 const UPSTREAM_COMMAND: &str = "branch.upstream";
 
 const DEFAULT_START: &str = "HEAD";
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum CleanupChange {
+    Worktree {
+        #[serde(rename = "worktreePath")]
+        worktree_path: String,
+    },
+    Branch {
+        #[serde(rename = "branchName")]
+        branch_name: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CleanupSkip {
+    branch_name: String,
+    reason: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HygieneCleanupResult {
+    removed: Vec<CleanupChange>,
+    skipped: Vec<CleanupSkip>,
+    planned: Vec<CleanupChange>,
+    report: Option<shared_types::BranchHygieneReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report_error: Option<String>,
+}
+
+impl HygieneCleanupResult {
+    fn from_actions(
+        report: Option<shared_types::BranchHygieneReport>,
+        report_error: Option<String>,
+        actions: Vec<BranchCleanupAction>,
+    ) -> Self {
+        let mut result = Self {
+            removed: Vec::new(),
+            skipped: Vec::new(),
+            planned: Vec::new(),
+            report,
+            report_error,
+        };
+        for action in actions {
+            match action {
+                BranchCleanupAction::Skip { branch_name, reason } => {
+                    result.skipped.push(CleanupSkip { branch_name, reason: reason.to_string() })
+                }
+                BranchCleanupAction::WouldRemoveWorktree { worktree_path } => {
+                    result.planned.push(CleanupChange::Worktree { worktree_path })
+                }
+                BranchCleanupAction::WouldRemoveBranch { branch_name } => {
+                    result.planned.push(CleanupChange::Branch { branch_name })
+                }
+                BranchCleanupAction::RemovedWorktree { worktree_path } => {
+                    result.removed.push(CleanupChange::Worktree { worktree_path })
+                }
+                BranchCleanupAction::RemovedBranch { branch_name } => {
+                    result.removed.push(CleanupChange::Branch { branch_name })
+                }
+            }
+        }
+        result
+    }
+
+    fn text(&self) -> String {
+        let mut lines = Vec::new();
+        for change in &self.removed {
+            lines.push(change.line("Removed"));
+        }
+        for change in &self.planned {
+            lines.push(change.line("Would remove"));
+        }
+        for skip in &self.skipped {
+            lines.push(format!(
+                "Skipped branch {}: {}",
+                views::sanitize(&skip.branch_name),
+                views::sanitize(&skip.reason)
+            ));
+        }
+        if lines.is_empty() {
+            return "No branches to clean up\n".to_owned();
+        }
+        format!("{}\n", lines.join("\n"))
+    }
+}
+
+impl CleanupChange {
+    fn line(&self, verb: &str) -> String {
+        match self {
+            Self::Worktree { worktree_path } => {
+                format!("{verb} worktree {}", views::sanitize(worktree_path))
+            }
+            Self::Branch { branch_name } => {
+                format!("{verb} branch {}", views::sanitize(branch_name))
+            }
+        }
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BranchCommand {
@@ -84,7 +186,7 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             })?;
             let report = workspace_runtime::branch_hygiene::classify(path, &base)?;
             if cleanup {
-                cleanup_branches(target, report, dry_run).await
+                cleanup_branches(target, path, report, dry_run).await
             } else {
                 Output::new(HYGIENE_COMMAND, &report, views::branch_hygiene(&report))
             }
@@ -101,6 +203,7 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
 
 async fn cleanup_branches(
     target: &Target,
+    repo_path: &str,
     report: shared_types::BranchHygieneReport,
     dry_run: bool,
 ) -> Result<Output, Failure> {
@@ -128,44 +231,39 @@ async fn cleanup_branches(
         },
     )
     .await;
-    let actions = run.actions;
-    let lines: Vec<_> = actions
-        .into_iter()
-        .map(|action| match action {
-            workspace_runtime::branch_hygiene::BranchCleanupAction::Skip {
-                branch_name,
-                reason,
-            } => {
-                format!(
-                    "Skipped branch {}: {}",
-                    views::sanitize(&branch_name),
-                    views::sanitize(&reason.to_string())
-                )
-            }
-            workspace_runtime::branch_hygiene::BranchCleanupAction::WouldRemoveWorktree {
-                worktree_path,
-            } => format!("Would remove worktree {}", views::sanitize(&worktree_path)),
-            workspace_runtime::branch_hygiene::BranchCleanupAction::WouldRemoveBranch {
-                branch_name,
-            } => format!("Would remove branch {}", views::sanitize(&branch_name)),
-            workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedWorktree {
-                worktree_path,
-            } => format!("Removed worktree {}", views::sanitize(&worktree_path)),
-            workspace_runtime::branch_hygiene::BranchCleanupAction::RemovedBranch {
-                branch_name,
-            } => {
-                format!("Removed branch {}", views::sanitize(&branch_name))
-            }
-        })
-        .collect();
-    let lines = match lines.is_empty() {
-        true => "No branches to clean up".to_owned(),
-        false => lines.join("\n"),
+    let post_report = if dry_run {
+        Ok(report)
+    } else {
+        workspace_runtime::branch_hygiene::classify(repo_path, &report.base_ref)
     };
-    if let Some(error) = run.error {
-        return Err(Failure::PartialActions { source: Box::new(error), actions: lines });
+    let (post_report, report_error) = match post_report {
+        Ok(report) => (Some(report), None),
+        Err(error) => (None, Some(error)),
+    };
+    let result = HygieneCleanupResult::from_actions(
+        post_report,
+        report_error.as_ref().map(ToString::to_string),
+        run.actions,
+    );
+    let text = result.text();
+    let output = Output::new(HYGIENE_COMMAND, &result, text.clone())?;
+    match (run.error, report_error) {
+        (None, None) => Ok(output),
+        (Some(error), None) => Ok(output.with_partial_failure(Failure::PartialActions {
+            source: Box::new(error),
+            actions: text,
+        })),
+        (None, Some(error)) => Ok(output.with_partial_failure(Failure::PartialActions {
+            source: Box::new(error.into()),
+            actions: text,
+        })),
+        (Some(error), Some(report_error)) => {
+            Ok(output.with_partial_failure(Failure::PartialActions {
+                source: Box::new(error),
+                actions: format!("{text}Post-cleanup report unavailable: {report_error}"),
+            }))
+        }
     }
-    Output::new(HYGIENE_COMMAND, &report, format!("{lines}\n"))
 }
 
 async fn list(target: &Target) -> Result<Output, Failure> {

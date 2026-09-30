@@ -262,6 +262,46 @@ fn classification_enriches_branch_with_linked_dirty_worktree() {
 }
 
 #[test]
+fn cleanup_plan_includes_a_missing_registered_worktree() {
+    let root = tempfile::tempdir().unwrap();
+    let repository_path = root.path().join("repository");
+    let repository = git2::Repository::init(&repository_path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_id = repository.index().unwrap().write_tree().unwrap();
+    let tree = repository.find_tree(tree_id).unwrap();
+    let tip = repository
+        .commit(Some("refs/heads/main"), &signature, &signature, "base", &tree, &[])
+        .unwrap();
+    repository.set_head("refs/heads/main").unwrap();
+    let commit = repository.find_commit(tip).unwrap();
+    repository.branch("topic", &commit, false).unwrap();
+    drop(commit);
+    drop(tree);
+    let worktree_path = root.path().join("topic-worktree");
+    let repository_path_text = repository_path.to_str().unwrap();
+    let worktree_path_text = worktree_path.to_str().unwrap();
+    git_engine::add_worktree_with_placement(
+        repository_path_text,
+        "topic-worktree",
+        worktree_path_text,
+        "topic",
+        git_engine::WorktreePlacement::OutsideRepository,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&worktree_path).unwrap();
+
+    let report = classify(repository_path_text, "main").unwrap();
+    assert!(report.entries.len() >= 1);
+    let topic = report.entries.iter().find(|entry| entry.branch_name == "topic").unwrap();
+    assert_eq!(topic.worktrees.len(), 1);
+    assert!(topic.worktrees[0].prunable);
+    let plan = cleanup_plan(&report);
+    assert!(plan.len() >= 1);
+    assert!(plan.iter().any(|decision| matches!(decision, BranchCleanupDecision::Remove { branch_name, worktree_path: Some(path), .. } if branch_name == "topic" && path == worktree_path_text)));
+}
+
+#[test]
 fn cleanup_from_linked_checkout_skips_main_worktree_and_keeps_later_candidate() {
     let root = tempfile::tempdir().unwrap();
     let repository_path = root.path().join("repository");

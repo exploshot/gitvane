@@ -19,7 +19,7 @@ use crate::stack_merge_detection::{
     BoundedCommitWalk, PreparedUpstreamHistory, StackMergeDetector, UpstreamContentContainment,
     UpstreamHistory, WalkedCommit,
 };
-use crate::worktrees::{current_worktree_path, list_worktrees};
+use crate::worktrees::{current_worktree_path, directory_missing, list_worktrees};
 
 pub const BRANCH_HYGIENE_MAX_BRANCHES: usize = 5_000;
 pub const BRANCH_HYGIENE_MAX_WORKTREES: usize = 512;
@@ -963,6 +963,8 @@ fn worktree_bindings(
         } else {
             !open_repository(&worktree.path)?.is_worktree()
         };
+        let prunable = worktree.prunable
+            && directory_missing(std::path::Path::new(&worktree.path), OPERATION)?;
         let binding = BranchWorktreeBinding {
             is_current: current.as_deref() == Some(worktree.path.as_str()),
             is_main,
@@ -970,7 +972,7 @@ fn worktree_bindings(
             cleanliness: outcome.cleanliness,
             unavailable_reason: outcome.unavailable_reason,
             locked: worktree.locked,
-            prunable: worktree.prunable,
+            prunable,
         };
         bindings.entry(branch_name).or_insert_with(Vec::new).push(binding);
     }

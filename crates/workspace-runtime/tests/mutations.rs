@@ -35,6 +35,86 @@ fn branch_with_new_commit(repo: &git2::Repository, branch_name: &str) {
     .unwrap();
 }
 
+#[test]
+fn merge_cleanup_ignores_an_unrelated_missing_worktree() {
+    let (_root, path, _, _) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.branch("stale", &head, false).unwrap();
+    let path_text = path.to_str().unwrap();
+    let stale = git_engine::add_worktree(
+        path_text,
+        "stale-worktree",
+        "stale-worktree",
+        "stale",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&stale.worktree.path).unwrap();
+    let registered = git_engine::list_worktrees(path_text).unwrap();
+    assert!(registered.len() >= 2);
+    assert!(registered
+        .iter()
+        .any(|worktree| worktree.branch_name.as_deref() == Some("stale") && worktree.prunable));
+    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    git_engine::start_merge(
+        path_text,
+        "refs/heads/finished",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    let result = git_engine::cleanup_merged_branch(
+        path_text,
+        &candidate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(result.branch_deleted);
+    assert!(repo.find_branch("finished", git2::BranchType::Local).is_err());
+    assert!(repo.find_branch("stale", git2::BranchType::Local).is_ok());
+}
+
+#[test]
+fn merge_cleanup_prunes_a_missing_target_worktree() {
+    let (_root, path, _, _) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let path_text = path.to_str().unwrap();
+    let linked = git_engine::add_worktree(
+        path_text,
+        "finished-worktree",
+        "finished-worktree",
+        "finished",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    git_engine::start_merge(
+        path_text,
+        "refs/heads/finished",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    let result = git_engine::cleanup_merged_branch(
+        path_text,
+        &candidate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(result.branch_deleted);
+    assert_eq!(result.worktree_removed.as_deref(), Some(linked.worktree.path.as_str()));
+    assert!(repo.find_branch("finished", git2::BranchType::Local).is_err());
+    assert!(repo.worktrees().unwrap().iter().all(|name| name != Some("finished-worktree")));
+}
+
 #[tokio::test]
 async fn merge_cleanup_mutation_deletes_only_the_merged_local_ref() {
     let (_root, path, scope, scheduler) = fixture();

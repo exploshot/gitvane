@@ -1325,28 +1325,17 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
             WorktreeLockStatus::Locked(reason) => (true, reason),
         };
     let prunable = worktree.is_prunable(None).map_err(|err| git_err(STATE_OPERATION, err))?;
-    // see NGG-501: a locked worktree whose directory is gone is not prunable,
-    // yet it still binds its branch and cannot be opened.
-    if prunable || directory_missing(worktree.path(), STATE_OPERATION)? {
-        let (branch_name, head_oid) = admin_head_details(repo, worktree)?;
-        return Ok(Worktree {
-            path: path_as_string(worktree.path(), STATE_OPERATION)?,
-            branch_name,
-            head_oid,
-            locked,
-            lock_reason,
-            prunable,
-        });
-    }
-
-    let repo = crate::repository::open_repository_worktree(worktree.path(), STATE_OPERATION)?;
-    let (branch_name, head_oid) = head_details(&repo)?;
+    // see NGG-501
+    let missing = directory_missing(worktree.path(), STATE_OPERATION)?;
+    let (branch_name, head_oid) = admin_head_details(repo, worktree)?;
+    let path = if prunable || missing {
+        worktree.path().to_path_buf()
+    } else {
+        canonicalize_path(worktree.path(), STATE_OPERATION)?
+    };
 
     Ok(Worktree {
-        path: path_as_string(
-            &canonicalize_path(worktree.path(), STATE_OPERATION)?,
-            STATE_OPERATION,
-        )?,
+        path: path_as_string(&path, STATE_OPERATION)?,
         branch_name,
         head_oid,
         locked,

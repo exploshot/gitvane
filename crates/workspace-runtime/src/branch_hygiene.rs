@@ -179,11 +179,9 @@ fn cleanup_decision(entry: &BranchHygieneEntry, base_ref_name: &str) -> BranchCl
         .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Ignored)
     {
         Some(BranchCleanupSkipReason::Ignored)
-    } else if entry
-        .worktrees
-        .iter()
-        .any(|worktree| worktree.cleanliness == BranchWorktreeCleanliness::Unavailable)
-    {
+    } else if entry.worktrees.iter().any(|worktree| {
+        worktree.cleanliness == BranchWorktreeCleanliness::Unavailable && !worktree.prunable
+    }) {
         Some(BranchCleanupSkipReason::StatusUnavailable)
     } else if entry.worktrees.len() > 1 {
         Some(BranchCleanupSkipReason::MultipleWorktrees)

@@ -7,10 +7,10 @@ use crate::sql_support::{
 };
 
 const VERSION: &str = "00000000000039";
-const LATEST_VERSION: &str = "00000000000052";
+const LATEST_VERSION: &str = "00000000000053";
 const PREVIOUS_VERSION: &str = "00000000000038";
 const PREVIOUS_COUNT: usize = 38;
-const MIGRATION_COUNT: usize = 52;
+const MIGRATION_COUNT: usize = 53;
 const TABLE: &str = "dropped_entity_change";
 
 #[test]

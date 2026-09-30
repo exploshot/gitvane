@@ -77,3 +77,12 @@ fn worktree_add_start_help_describes_both_branch_modes() {
     assert!(description.contains("without -b"), "{description}");
     assert!(description.contains("with -b"), "{description}");
 }
+
+#[test]
+fn push_help_describes_revision_refspecs() {
+    let output = gv(["push", "--help"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("SOURCE[:DESTINATION]"), "{help}");
+    assert!(help.contains("Local branch/revision"), "{help}");
+}

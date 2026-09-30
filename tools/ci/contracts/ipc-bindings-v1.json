@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "fefa59bf840fa3ff41d629bbd4f28ef1c78f1de8",
-  "commandCount": 243,
+  "baselineCommit": "8b7843b5d741f93d646183e5f06a7caaaeba6457",
+  "commandCount": 245,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -40,6 +40,7 @@
     "delete_saved_pr_view",
     "reorder_saved_pr_views",
     "preview_saved_pr_view_matches",
+    "list_saved_pr_view_matches",
     "save_review_draft",
     "delete_draft_comment",
     "discard_review_draft",
@@ -216,6 +217,7 @@
     "restore_stack_backup",
     "refresh_stack_restore_checkouts",
     "get_stack_operation",
+    "recover_uncertain_stack_submission",
     "list_incomplete_stack_operations",
     "list_recoverable_stack_operations",
     "list_stack_restore_points",
@@ -247,6 +249,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 173121,
-  "sha256": "ad0c07b19e14e7d5192b7b79cb7cac2b051ca71547ae38a014b4b48c149611f7"
+  "byteLength": 174281,
+  "sha256": "7d21cba1b0869be75f9b2f0c419a3aa0859d49fdb5097ad8965d3b5dc2dfa00b"
 }

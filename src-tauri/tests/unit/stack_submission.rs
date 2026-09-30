@@ -1874,7 +1874,10 @@ async fn uncertain_push_recovery_records_not_applied() {
 async fn uncertain_push_recovery_records_diverged() {
     let (fixture, store, credentials, id) = uncertain_push_fixture().await;
     assert!(fixture.layers.len() >= 3);
-    git(&fixture.remote, &["update-ref", "refs/heads/stack/b", &fixture.layers[2].tip_oid]);
+    git(
+        &fixture.local,
+        &["push", "origin", &format!("{}:refs/heads/stack/b", fixture.layers[2].branch_name)],
+    );
     let recovered = recovered_push_state(&fixture, store, credentials, &id).await;
     assert_eq!(recovered.steps.len(), 2);
     assert_eq!(recovered.steps[0].state, StackStepState::Applied);

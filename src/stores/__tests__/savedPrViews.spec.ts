@@ -294,7 +294,7 @@ describe('savedPrViews store', () => {
     const store = await loadedStore()
     const authentication = {
       status: 'error',
-      error: { code: 'authentication', message: 'credential expired' },
+      error: { code: 'credential', message: 'credential expired' },
     }
 
     mockCommands.listSavedPrViews.mockResolvedValueOnce(authentication)

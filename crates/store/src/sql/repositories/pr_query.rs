@@ -25,7 +25,9 @@ const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encod
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
 const FULL_PATH_SEPARATOR: &str = "/";
 const FULL_PATH_PREFIX_POSITION: i32 = 1;
-const STACKED_ON_MY_BRANCHES_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = ? AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id)";
+const STACKED_ON_MY_BRANCHES_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = ";
+const STACKED_ON_MY_BRANCHES_SQL_SUFFIX: &str =
+    " AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id)";
 const ASSIGNED_TO_ME_SQL: &str = "pull_request.assignees_json IS NOT NULL AND instr(lower(pull_request.assignees_json), json_quote((SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id))) > 0";
 const REVIEW_REQUESTED_ME_SQL: &str = "(EXISTS (SELECT 1 FROM pull_request_reviewer AS reviewer WHERE reviewer.pull_request_id = pull_request.id AND reviewer.reviewer_kind = 'user' AND reviewer.review_state IN ('requested', 'pending') AND reviewer.reviewer_login = (SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id)) OR EXISTS (SELECT 1 FROM pull_request_reviewer AS reviewer JOIN provider_account_team AS team ON team.team_slug = reviewer.reviewer_login WHERE reviewer.pull_request_id = pull_request.id AND reviewer.reviewer_kind = 'team' AND reviewer.review_state IN ('requested', 'pending') AND team.provider_account_id = provider_repository.provider_account_id AND instr(lower(provider_repository.full_path), team.organization_login || '/') = 1))";
 const STACKED_ON_MY_BRANCHES_ME_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND (EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = (SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id) AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id) OR EXISTS (SELECT 1 FROM stack_node AS node JOIN stack AS local_stack ON local_stack.id = node.stack_id JOIN repository AS local_repo ON local_repo.canonical_git_dir = local_stack.repository_identity JOIN repository_provider_link AS link ON link.provider_repository_id = pull_request.provider_repository_id WHERE node.branch_name = pull_request.base_ref_name AND link.local_repository_id = local_repo.id))";
@@ -281,7 +283,8 @@ fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate
             }
             let matched = Box::new(
                 diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_SQL)
-                    .bind::<diesel::sql_types::Text, _>(fold_login(login)),
+                    .bind::<diesel::sql_types::Text, _>(fold_login(login))
+                    .sql(STACKED_ON_MY_BRANCHES_SQL_SUFFIX),
             );
             let missing = Box::new(pull_request_dsl::base_ref_name.is_null());
             Ok(three_valued_nullable(matched, missing, positive))

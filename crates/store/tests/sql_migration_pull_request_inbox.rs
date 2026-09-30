@@ -1,6 +1,7 @@
 // see NGG-329
 
 use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
 
 use crate::sql_support::{
     added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through,
@@ -92,6 +93,7 @@ fn upgrading_past_the_inbox_migration_adds_its_tables_to_a_populated_database() 
         .any(|name| name == INBOX_ENTRY_INDEX));
     assert_eq!(pull_request_ids(&mut connection), before);
     crate::sql_support::apply_remaining_historical_migrations(&mut connection);
+    connection.run_pending_migrations(store::MIGRATIONS).expect("current migrations");
 
     let listing = store::list_pull_request_inbox(
         &mut connection,

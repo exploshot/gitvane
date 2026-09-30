@@ -667,7 +667,7 @@ impl ProviderService {
                 RemoteBranchReviewUnavailableReason::NoMatchingOpenPullRequest,
             ));
         }
-        if matching_numbers.len() == 1 {
+        if matching_numbers.iter().nth(1).is_none() {
             let number = matching_numbers
                 .iter()
                 .next()

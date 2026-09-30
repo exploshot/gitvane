@@ -292,6 +292,7 @@ async fn seeded_store_for_provider(
             labels: None,
             review_decision: None,
             provider_updated_at: None,
+            facts: Default::default(),
         })
         .await
         .unwrap();

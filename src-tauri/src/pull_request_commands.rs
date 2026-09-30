@@ -32,7 +32,7 @@ pub async fn reconcile_cached_review_precomputes(
     credentials: Arc<dyn crate::ipc::dispatch::RepositoryCredentials>,
     service: Arc<crate::review_repository::ReviewRepositoryService>,
 ) -> Result<(), Error> {
-    schedule_cached_review_precomputes(&accounts, &store, |scope, repository| {
+    schedule_cached_review_precomputes(accounts, &store, |scope, repository| {
         let store = Arc::clone(&store);
         let provider = Arc::clone(&provider);
         let credentials = Arc::clone(&credentials);
@@ -208,7 +208,9 @@ pub async fn sync_pull_requests(
                 )
                 .await
             };
-            Ok(complete_pr_sync_with_precompute(summary, scheduling).await)
+            Ok::<PrSyncSummary, IpcError>(
+                complete_pr_sync_with_precompute(summary, scheduling).await,
+            )
         })
         .await?;
     if let PrSyncSummary::Synced { provider_account_id, .. } = &summary {

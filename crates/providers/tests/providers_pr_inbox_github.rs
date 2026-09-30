@@ -288,9 +288,9 @@ async fn inbox_query_requests_view_and_row_facts() {
     )]);
     let adapter = adapter(&scope, transport.clone());
     let page = fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
-    assert!(page.items().len() >= 1);
+    assert!(!page.items().is_empty());
     let bodies = transport.bodies();
-    assert!(bodies.len() >= 1);
+    assert!(!bodies.is_empty());
     let query = bodies[0]["query"].as_str().expect("query");
     for fact in [
         "assignees(",

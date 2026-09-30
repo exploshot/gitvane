@@ -13,8 +13,11 @@ const ACCOUNT_ID: &str = "1";
 const REPOSITORY_ID: &str = "42";
 const REPOSITORY_PATH: &str = "team/repo";
 const PULL_REQUEST_ID: &str = "7";
+const PULL_REQUEST_NUMBER: i32 = 7;
 const HEAD_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const CACHED_AT: i64 = 1_700_000_000;
+const CACHED_TITLE: &str = "Fact refresh";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
 const INBOX_BUCKETS: [&str; 2] = ["authored", "review_requested"];
@@ -151,10 +154,7 @@ fn fixture() -> (tempfile::TempDir, Arc<store::SqlStore>, Arc<store::SqlStore>) 
     (directory, profiles, sql)
 }
 
-async fn pending_pull_request(
-    directory: &tempfile::TempDir,
-    sql: &store::SqlStore,
-) -> store::RecordId {
+async fn pending_pull_request(sql: &store::SqlStore) -> store::RecordId {
     let scope = identity::AccountScope::new(
         identity::ProviderInstance::new(
             identity::ProviderKind::GitHub,
@@ -180,13 +180,24 @@ async fn pending_pull_request(
         .await
         .unwrap();
     let id = store::RecordId::generate().unwrap();
-    rusqlite::Connection::open(directory.path().join("app").join("state.sqlite3"))
-        .unwrap()
-        .execute(
-            "INSERT INTO pull_request (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, fetched_at) VALUES (?1, ?2, ?3, 7, 'Fact refresh', 'open', ?4, 1700000000)",
-            rusqlite::params![id.as_str(), cache.repository.id.as_str(), PULL_REQUEST_ID, HEAD_OID],
-        )
-        .unwrap();
+    sql.upsert_pull_request(store::PullRequestRecord {
+        id: id.clone(),
+        provider_repository_id: cache.repository.id,
+        remote_pull_request_id: PULL_REQUEST_ID.to_owned(),
+        number: PULL_REQUEST_NUMBER,
+        title: CACHED_TITLE.to_owned(),
+        state: store::PullRequestState::Open,
+        head_oid: store::CommitOid::parse(HEAD_OID).unwrap(),
+        fetched_at: CACHED_AT,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: store::PullRequestFacts::default(),
+    })
+    .await
+    .unwrap();
     id
 }
 
@@ -204,7 +215,7 @@ async fn disconnected_upgrade_backfill_runs_after_reconnect_and_updates_cached_f
         },
     )
     .unwrap();
-    let pull_request_id = pending_pull_request(&directory, &sql).await;
+    let pull_request_id = pending_pull_request(&sql).await;
     let service = Arc::new(
         ProviderService::with_credentials(
             profiles,
@@ -217,7 +228,7 @@ async fn disconnected_upgrade_backfill_runs_after_reconnect_and_updates_cached_f
     assert_eq!(first_launch.accounts.len(), 0);
     assert_eq!(first_launch.unavailable.len(), 1);
     let pending = sql.list_pull_request_cache_targets(None).await.unwrap();
-    assert!(pending.targets.len() >= 1);
+    assert!(!pending.targets.is_empty());
     assert_eq!(pending.targets.iter().filter(|target| target.needs_fact_refresh).count(), 1);
 
     let transport = RefreshTransport::new();

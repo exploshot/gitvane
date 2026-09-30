@@ -38,7 +38,7 @@ pub struct HeadReconciliation {
     pub head_changed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PullRequestMetadataChange {
     pub inserted: bool,
     pub closed_changed: bool,

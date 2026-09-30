@@ -14,6 +14,16 @@ SPEC.loader.exec_module(reader)
 
 
 class ReadDaggerVarTests(unittest.TestCase):
+    def test_source_archive_without_git_metadata_reads_local_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.env.dagger').write_text('GATE_CARGO_JOBS=2\n')
+            with mock.patch.object(reader.subprocess, 'run', return_value=
+                                   subprocess.CompletedProcess([], 128)):
+                with mock.patch.object(reader.Path, 'exists', return_value=False):
+                    files = reader.env_files([root / '.env.dagger'])
+            self.assertEqual(reader.read_variable('GATE_CARGO_JOBS', files), '2')
+
     def test_linked_worktree_reads_main_settings_and_local_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -24,6 +34,10 @@ class ReadDaggerVarTests(unittest.TestCase):
                 ['git', 'init', '--separate-git-dir', str(common), str(main)],
                 capture_output=True, text=True)
             self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            configured = subprocess.run(
+                ['git', '-C', str(main), 'config', 'core.worktree', str(main)],
+                capture_output=True, text=True)
+            self.assertEqual(configured.returncode, 0, configured.stderr)
             committed = subprocess.run(
                 ['git', '-C', str(main), '-c', 'user.name=Fixture',
                  '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty',

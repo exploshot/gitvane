@@ -5,6 +5,7 @@ use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
+use ngg::error::IpcErrorCode;
 use providers::contract::time::Clock;
 use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::pr_query::{PrQuery, PrQueryState};
@@ -107,6 +108,7 @@ async fn insert_pull_request(store: &SqlStore, repository_id: &RecordId, number:
             labels: None,
             review_decision: None,
             provider_updated_at: None,
+            facts: Default::default(),
         })
         .await
         .unwrap();

@@ -44,6 +44,17 @@ fn seed_provider(connection: &mut SqliteConnection) {
         .expect("provider repository written");
 }
 
+fn owned_view_count(connection: &mut SqliteConnection, account_id: &RecordId) -> usize {
+    use store::sql_schema::saved_pr_view::dsl as saved_pr_view_dsl;
+
+    let count: i64 = saved_pr_view_dsl::saved_pr_view
+        .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str()))
+        .count()
+        .get_result(connection)
+        .expect("count owned views");
+    usize::try_from(count).expect("owned view count as usize")
+}
+
 fn second_repository() -> ProviderRepositoryRecord {
     let mut record = provider_repository();
     record.id = seeded_id(SECOND_REPOSITORY_SEED);
@@ -961,17 +972,17 @@ fn each_default_preset_count_equals_its_list_length() {
     for view in loaded.views {
         let listed = store::list_pull_requests_matching_filter_for_accounts(
             &mut connection,
-            &[account.id.clone()],
+            std::slice::from_ref(&account.id),
             &view.filter,
         )
         .expect("listed");
         let count = store::count_pull_requests_matching_filter_for_accounts(
             &mut connection,
-            &[account.id.clone()],
+            std::slice::from_ref(&account.id),
             &view.filter,
         )
         .expect("counted");
-        assert!(listed.pull_requests.len() >= 1, "default view {} has no match", view.name);
+        assert!(!listed.pull_requests.is_empty(), "default view {} has no match", view.name);
         assert_eq!(count.matched, i64::try_from(listed.pull_requests.len()).expect("length"));
         assert_eq!(count.truncated, listed.truncated);
     }
@@ -1247,7 +1258,7 @@ fn repair_migration_converts_a_previously_missed_reordered_stack_default() {
     store::reorder_saved_pr_views(
         &mut connection,
         &account.id,
-        &[default.id.clone()],
+        std::slice::from_ref(&default.id),
         BASE_TIMESTAMP,
     )
     .expect("reordered default");
@@ -1256,6 +1267,24 @@ fn repair_migration_converts_a_previously_missed_reordered_stack_default() {
         .expect("default exists");
     assert_eq!(before.updated_at, BASE_TIMESTAMP);
     assert_eq!(before.filter, default.filter);
+    let applied = connection.run_next_migration(store::MIGRATIONS).expect("repair migration");
+    assert_eq!(applied.to_string(), REPAIR_VERSION);
+    let repaired = store::find_saved_pr_view(&mut connection, &default.id)
+        .expect("repaired default lookup")
+        .expect("repaired default exists");
+    assert_eq!(
+        repaired.filter,
+        PrQuery::And(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
+        ])
+    );
+    assert_eq!(repaired.updated_at, BASE_TIMESTAMP);
+    let unchanged = store::find_saved_pr_view(&mut connection, &custom.id)
+        .expect("custom view lookup")
+        .expect("custom view exists");
+    assert_eq!(unchanged.filter, custom.filter);
+    connection.run_pending_migrations(store::MIGRATIONS).expect("current migrations");
     let repo = provider_repository();
     let mut my_parent = pull_request_for(
         "d3",
@@ -1290,23 +1319,6 @@ fn repair_migration_converts_a_previously_missed_reordered_stack_default() {
         .expect("pull request population")
         .len();
     assert!(population >= 4);
-    let applied = connection.run_next_migration(store::MIGRATIONS).expect("repair migration");
-    assert_eq!(applied.to_string(), REPAIR_VERSION);
-    let repaired = store::find_saved_pr_view(&mut connection, &default.id)
-        .expect("repaired default lookup")
-        .expect("repaired default exists");
-    assert_eq!(
-        repaired.filter,
-        PrQuery::And(vec![
-            PrQuery::State(PrQueryState::Open),
-            PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
-        ])
-    );
-    assert_eq!(repaired.updated_at, BASE_TIMESTAMP);
-    let unchanged = store::find_saved_pr_view(&mut connection, &custom.id)
-        .expect("custom view lookup")
-        .expect("custom view exists");
-    assert_eq!(unchanged.filter, custom.filter);
     let matched =
         store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &default.id)
             .expect("repaired view results");
@@ -1336,7 +1348,7 @@ fn migration_53_converts_reordered_stack_defaults_after_migration_52() {
     store::reorder_saved_pr_views(
         &mut connection,
         &account.id,
-        &[default.id.clone()],
+        std::slice::from_ref(&default.id),
         BASE_TIMESTAMP,
     )
     .expect("reordered default");
@@ -1414,7 +1426,7 @@ fn current_account_presets_follow_a_renamed_login_after_reconnect() {
         let id = preset_id(&account.id, slot).expect("preset id");
         let view = loaded.views.iter().find(|view| view.id == id).expect("identity view");
         let matches = matching(&mut connection, &view.filter);
-        assert!(matches.len() >= 1, "{} did not match renamed login", view.name);
+        assert!(!matches.is_empty(), "{} did not match renamed login", view.name);
         assert!(matches.iter().any(|record| record.id == current.id));
         assert!(view
             .filter

@@ -341,6 +341,16 @@ function stackOperation(): StackOperation {
     createdAtUnixMs: STACK_TIMESTAMP_MS, updatedAtUnixMs: STACK_TIMESTAMP_MS,
   }
 }
+
+function recoveredStackSubmission(): StackOperation {
+  return {
+    ...stackOperation(),
+    id: STACK_SUBMISSION_OPERATION_ID,
+    kind: 'submit',
+    steps: [],
+    mergeBaseCollapses: [],
+  }
+}
 const TRACKER_CONNECTION: TrackerConnection = { connectionId: 'qa-youtrack', baseUrl: 'https://tracker.example.invalid/', label: 'QA tracker' }
 const LINKED_PROVIDER_REPOSITORY: LinkedProviderRepository = {
   providerAccountId: 'qa-provider-account', host: 'github.com', fullPath: 'gitvane/gitvane',
@@ -642,6 +652,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   ],
   preview_stack_submission: stackSubmissionPreview,
   confirm_stack_submission: stackSubmissionReceipt,
+  recover_uncertain_stack_submission: recoveredStackSubmission,
   preview_stack_import: (): StackImportPreview | null => stackImportPreview(),
   confirm_stack_import: (): StackImportOutcome => ({
     record: { snapshot: STACK_IMPORT_SNAPSHOT, importedAtUnixMs: STACK_TIMESTAMP_MS },
@@ -753,6 +764,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   preview_saved_pr_view_matches: () => ({
     matched: 0, truncated: false, limit: 0,
   }),
+  list_saved_pr_view_matches: () => ({ rows: [], truncated: false }),
   sweep_pull_request_inbox: () => ({ accounts: INBOX_ACCOUNTS, changed: false }),
   poll_pull_request_inbox: () => ({ changed: false, nextPollAfterSeconds: 60 }),
   list_pull_request_inbox: () => ({

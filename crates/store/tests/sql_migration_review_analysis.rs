@@ -296,7 +296,12 @@ fn review_analysis_migration_adds_the_five_private_projection_tables() {
             .all(|table| !reverted_tables.iter().any(|existing| existing == table)),
         "migration 25 down must remove its tables"
     );
-    assert!(store::find_pull_request(&mut reopened, &crate::sql_support::seeded_id("e5"))
+    use store::sql_schema::pull_request::dsl as pull_request_dsl;
+    assert!(pull_request_dsl::pull_request
+        .find(crate::sql_support::seeded_id("e5"))
+        .select(pull_request_dsl::id)
+        .first::<store::RecordId>(&mut reopened)
+        .optional()
         .expect("pre-migration pull request survives down migration")
         .is_some());
     let migrated_again = apply_next_migration(&mut reopened);

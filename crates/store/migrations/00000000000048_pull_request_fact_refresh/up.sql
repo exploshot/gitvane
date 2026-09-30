@@ -1,5 +1,5 @@
-ALTER TABLE pull_request ADD COLUMN changes_count BIGINT;
-ALTER TABLE pull_request ADD COLUMN facts_refreshed_at BIGINT;
+ALTER TABLE pull_request ADD COLUMN changes_count INTEGER;
+ALTER TABLE pull_request ADD COLUMN facts_refreshed_at INTEGER;
 ALTER TABLE pull_request ADD COLUMN head_ref_name TEXT;
 ALTER TABLE pull_request ADD COLUMN base_ref_name TEXT;
 CREATE INDEX pull_request_pending_fact_refresh_idx ON pull_request(provider_repository_id, facts_refreshed_at);

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use store::{
@@ -18,8 +19,8 @@ use store::{
 use crate::sql_support::{
     created_table_names, draft_comment, insert_provider_account_before_login,
     insert_provider_repository_before_full_path, open_before_durable, open_in, provider_account,
-    provider_repository, pull_request, repository, revert_through, review_draft, scratch,
-    seed_chain, seeded_id, seeded_oid, user_table_names, worktree, BASE_TIMESTAMP,
+    provider_repository, pull_request, repository, revert_after, revert_through, review_draft,
+    scratch, seed_chain, seeded_id, seeded_oid, user_table_names, worktree, BASE_TIMESTAMP,
     DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
     PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
 };
@@ -502,7 +503,7 @@ fn failed_gitlab_conflict_refresh_keeps_the_unattempted_head_queued() {
     let settled = store::list_pull_request_cache_targets(&mut connection, None)
         .expect("settled cache targets");
     assert_eq!(settled.targets.len(), still_pending.targets.len());
-    assert!(!settled.targets[0].needs_fact_refresh);
+    assert!(settled.targets[0].needs_fact_refresh);
 }
 
 #[test]
@@ -945,6 +946,12 @@ fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() {
     updated_obs.facts.is_stacked = Some(true);
     updated_obs.facts.additions = Some(12);
     updated_obs.facts.deletions = Some(3);
+    updated_obs.facts.presence.assignees = true;
+    updated_obs.facts.presence.ci_status = true;
+    updated_obs.facts.presence.has_conflict = true;
+    updated_obs.facts.presence.is_stacked = true;
+    updated_obs.facts.presence.additions = true;
+    updated_obs.facts.presence.deletions = true;
     let page = PullRequestPage {
         scope: scope.clone(),
         generation: 1,
@@ -1899,6 +1906,7 @@ fn old_populated_schema_migration_preserving_drafts_and_comments() {
     let mut upgraded = open_migrated(&path).expect("migrated to latest schema");
     let post_tables = user_table_names(&mut upgraded);
     assert_eq!(sorted_table_names(&post_tables), expected_post_tables);
+    upgraded.run_pending_migrations(store::MIGRATIONS).expect("current migrations");
     assert!(post_tables.iter().any(|name| name == PULL_REQUEST_SYNC_STATE_TABLE));
 
     let repos = store::list_repositories(&mut upgraded).expect("repos listed");
@@ -2157,18 +2165,39 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     let post_tables = user_table_names(&mut upgraded);
     assert_eq!(sorted_table_names(&post_tables), expected_post_tables);
 
-    let prs = store::list_pull_requests(&mut upgraded, &seeded_id(PROVIDER_REPOSITORY_ID_SEED))
-        .expect("prs listed after migration 3");
+    #[derive(QueryableByName)]
+    struct HistoricalRichPullRequest {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        id: String,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        base_oid: Option<String>,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        author: Option<String>,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        labels_json: Option<String>,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        review_decision: Option<String>,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
+        provider_updated_at: Option<i64>,
+    }
+    let prs = diesel::sql_query(
+        "SELECT id, base_oid, author, labels_json, review_decision, provider_updated_at \
+         FROM pull_request WHERE provider_repository_id = $1",
+    )
+    .bind::<diesel::sql_types::Text, _>(seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str())
+    .load::<HistoricalRichPullRequest>(&mut upgraded)
+    .expect("prs listed after migration 3");
     assert_eq!(prs.len(), 1);
-    assert_eq!(prs[0].id, seeded_id(PULL_REQUEST_ID_SEED));
+    assert_eq!(prs[0].id, seeded_id(PULL_REQUEST_ID_SEED).as_str());
     assert_eq!(prs[0].base_oid, None);
     assert_eq!(prs[0].author, None);
-    assert_eq!(prs[0].labels, None);
+    assert_eq!(prs[0].labels_json, None);
     assert_eq!(prs[0].review_decision, None);
     assert_eq!(prs[0].provider_updated_at, None);
 
-    let drafts = store::list_review_drafts_for_pull_request(&mut upgraded, &prs[0].id)
-        .expect("drafts listed");
+    let drafts =
+        store::list_review_drafts_for_pull_request(&mut upgraded, &seeded_id(PULL_REQUEST_ID_SEED))
+            .expect("drafts listed");
     assert_eq!(drafts.len(), 1);
     assert_eq!(drafts[0].id, seeded_id(REVIEW_DRAFT_ID_SEED));
 
@@ -2177,12 +2206,25 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].comment.id, seeded_id(DRAFT_COMMENT_ID_SEED));
 
-    let sync_state = store::find_pull_request_sync_state(&mut upgraded, &primary_sync_scope())
-        .expect("sync state lookup")
-        .expect("sync state present");
+    #[derive(QueryableByName)]
+    struct HistoricalSyncState {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        generation: i64,
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        revision: i64,
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        status: String,
+    }
+    let sync_state = diesel::sql_query(
+        "SELECT generation, revision, status FROM pull_request_sync_state \
+         WHERE provider_repository_id = $1",
+    )
+    .bind::<diesel::sql_types::Text, _>(seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str())
+    .get_result::<HistoricalSyncState>(&mut upgraded)
+    .expect("sync state present");
     assert_eq!(sync_state.generation, 3);
     assert_eq!(sync_state.revision, 5);
-    assert_eq!(sync_state.status, PullRequestSyncStatus::Complete);
+    assert_eq!(sync_state.status, PullRequestSyncStatus::Complete.as_str());
 
     revert_through(&mut upgraded, MIGRATION_RICH_PROJECTION_VERSION);
 

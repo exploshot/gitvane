@@ -1,17 +1,37 @@
+use std::any::Any;
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    ProjectListCache, TrackerService, connect_impl, detected_prefixes, get_bindings_impl,
-    limit_verified_bindings, matched_projects, resolve_bindings,
+    connect_impl, detected_prefixes, get_bindings_impl, limit_verified_bindings, matched_projects,
+    resolve_bindings, ProjectListCache, TrackerService,
 };
+use keyring::credential::{Credential, CredentialBuilderApi};
+use keyring::mock::MockCredential;
 use shared_errors::Error;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure};
+
+struct MissingTrackerCredential;
+
+impl CredentialBuilderApi for MissingTrackerCredential {
+    fn build(
+        &self,
+        _target: Option<&str>,
+        _service: &str,
+        _user: &str,
+    ) -> keyring::Result<Box<Credential>> {
+        Ok(Box::new(MockCredential::default()))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
 
 #[tokio::test]
 async fn origin_change_rejects_without_verifying_the_new_origin() {
@@ -130,9 +150,9 @@ fn detected_project_is_considered_on_each_connected_tracker() {
     let bindings = resolve_bindings("/repo", Vec::new(), &connections, &["NGG".to_owned()]);
     assert_eq!(connections.len(), 2);
     assert_eq!(bindings.len(), 2);
-    assert!(
-        bindings.iter().all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG")
-    );
+    assert!(bindings
+        .iter()
+        .all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG"));
 }
 
 #[test]
@@ -311,4 +331,32 @@ async fn explicit_issues_refresh_discovers_project_created_after_initial_lookup(
         .unwrap()
         .unwrap();
     assert!(refreshed.contains("NGG"));
+}
+
+#[tokio::test]
+async fn failed_detected_project_lookup_reports_connection_without_a_manual_binding() {
+    keyring::set_default_credential_builder(Box::new(MissingTrackerCredential));
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let connection = TrackerConnection {
+        connection_id: "lookup-failure-test".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    };
+    store::put_tracker_connection(&store, &connection).unwrap();
+    let candidate = RepositoryTrackerBinding {
+        repository_path: root.path().to_str().unwrap().to_owned(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let repo_path = candidate.repository_path.clone();
+    let verified = TrackerService::new(store)
+        .verify_detected_bindings(&repo_path, vec![candidate], false)
+        .await
+        .unwrap();
+    assert_eq!(verified.bindings.len(), 0);
+    assert_eq!(verified.lookup_failures.len(), 1);
+    assert_eq!(verified.lookup_failures[0].connection_id, connection.connection_id);
+    assert_eq!(verified.lookup_failures[0].project_key, "NGG");
+    assert_eq!(verified.lookup_failures[0].reason, TrackerIssueListFailure::SignInRequired);
 }

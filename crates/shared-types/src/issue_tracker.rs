@@ -19,6 +19,13 @@ pub struct RepositoryTrackerBinding {
     pub prefixes: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryTrackerBindingsOutcome {
+    pub bindings: Vec<RepositoryTrackerBinding>,
+    pub lookup_failures: Vec<TrackerProjectLookupFailure>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerColor {
@@ -128,6 +135,7 @@ pub enum TrackerIssueListFailure {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackerProjectLookupFailure {
+    pub connection_id: String,
     pub project_key: String,
     pub reason: TrackerIssueListFailure,
 }

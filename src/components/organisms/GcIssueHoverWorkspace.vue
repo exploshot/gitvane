@@ -9,7 +9,7 @@ import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
-import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
+import { REPOSITORY_ISSUES_COPY, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { trackerFailureDetail } from '@/composables/issueErrors'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -27,7 +27,9 @@ const provider = ref<IssueProviderContext | null>(null)
 const providerRepository = ref<ProviderRepository | null>(null)
 const reviewRepository = ref<string | null>(null)
 function sourceFailure(source: 'provider' | 'tracker', connectionId: string, detail: string): void {
-  toast.show({ key: `issue-source:${path.value}:${connectionId}`, kind: 'error',
+  const key = source === 'tracker' && path.value !== null
+    ? trackerIssueToastKey(path.value, connectionId) : `issue-source:${path.value}:${connectionId}`
+  toast.show({ key, kind: 'error',
     message: source === 'provider' ? REPOSITORY_ISSUES_COPY.loadFailed : REPOSITORY_ISSUES_COPY.trackerFailed, details: detail })
 }
 const repositoryTabs = computed(() => workspace.tabs.filter(tab => tab.kind === 'repository' && tab.available))
@@ -73,6 +75,15 @@ watch(path, value => tracker.setRepository(value), { immediate: true, flush: 'sy
 watch(() => tracker.bindingFailure, failure => {
   if (failure !== null && path.value !== null) {
     sourceFailure('tracker', 'bindings', REPOSITORY_ISSUES_COPY.invalidResponse)
+  }
+})
+watch(() => tracker.lookupFailures, failures => {
+  if (path.value === null) return
+  const reported = new Set<string>()
+  for (const failure of failures) {
+    if (reported.has(failure.connectionId)) continue
+    reported.add(failure.connectionId)
+    sourceFailure('tracker', failure.connectionId, trackerFailureDetail(failure.reason))
   }
 })
 watch(path, async value => {

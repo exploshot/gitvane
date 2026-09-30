@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.useFakeTimers(); setActivePinia(createPinia()); vi.resetAllMocks(); resetProviderAccountsBootstrap()
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
-  ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: [{ repositoryPath: repoPath, connectionId: 'work', prefixes: ['NGG'] }] }))
+  ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: { bindings: [{ repositoryPath: repoPath, connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } }))
   ipc.getIssueTrackerPreview.mockImplementation((_repo: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'notFound', connectionId, issueId } }))
   const workspace = useWorkspaceStore()
   workspace.tabs = [{ id: 'one', kind: 'repository', repoPath: '/one', label: 'One', available: true }, { id: 'two', kind: 'repository', repoPath: '/two', label: 'Two', available: true }]
@@ -35,10 +35,22 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 function render() { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text: 'Fix NGG-1 then NGG-2' }) } }) }
 describe('workspace issue integration', () => {
+  it('toasts a failed detected tracker lookup without a verified issue binding', async () => {
+    ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [
+      { connectionId: 'work', projectKey: 'NGG', reason: 'signInRequired' },
+    ] } })
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
+    expect(useToastStore().items).toContainEqual(expect.objectContaining({
+      message: REPOSITORY_ISSUES_COPY.trackerFailed,
+      details: REPOSITORY_ISSUES_COPY.signInRequired,
+    }))
+  })
   it('toasts an oversized tracker response while keeping its NGG issue chip', async () => {
-    ipc.getIssueTrackerBindings.mockImplementation((repositoryPath: string) => Promise.resolve({ status: 'ok', data: [{
+    ipc.getIssueTrackerBindings.mockImplementation((repositoryPath: string) => Promise.resolve({ status: 'ok', data: { bindings: [{
       repositoryPath, connectionId: 'work', prefixes: ['NGG', ...Array.from({ length: 16 }, (_, index) => `A${index}`)],
-    }] }))
+    }], lookupFailures: [] } }))
     const wrapper = render()
     await flushPromises()
     expect(wrapper.findAll('.issue-pill')).toHaveLength(2)
@@ -50,8 +62,8 @@ describe('workspace issue integration', () => {
   it('associates a provider review with its matching repository automatically', async () => {
     ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: ['work', 'personal'].map(connectionId => (
       { connectionId, baseUrl: `https://${connectionId}.example/`, label: connectionId })) })
-    ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: ['work', 'personal'].map(connectionId => (
-      { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })) }))
+    ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: { bindings: ['work', 'personal'].map(connectionId => (
+      { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })), lookupFailures: [] } }))
     ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [{
       connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
       apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1',
@@ -141,8 +153,8 @@ describe('workspace issue integration', () => {
       { connectionId: 'work', baseUrl: 'https://work.example/', label: 'Work' },
       { connectionId: 'personal', baseUrl: 'https://personal.example/', label: 'Personal' },
     ] })
-    ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: ['work', 'personal'].map(connectionId => (
-      { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })) }))
+    ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: { bindings: ['work', 'personal'].map(connectionId => (
+      { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })), lookupFailures: [] } }))
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'found', issue: {
       connectionId, issueId, summary: `${connectionId} issue`, project: { key: 'NGG', name: 'GitVane', icon: null },
       issueType: null, state: null, priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
@@ -163,8 +175,8 @@ describe('workspace issue integration', () => {
   it('uses the sole matching tracker when another owner does not have the issue', async () => {
     ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: ['work', 'personal'].map(connectionId => (
       { connectionId, baseUrl: `https://${connectionId}.example/`, label: connectionId })) })
-    ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: ['work', 'personal'].map(connectionId => (
-      { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })) }))
+    ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: { bindings: ['work', 'personal'].map(connectionId => (
+      { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })), lookupFailures: [] } }))
     ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data:
       connectionId === 'work' ? { kind: 'notFound', connectionId, issueId } : { kind: 'found', issue: {
         connectionId, issueId, summary: 'Personal issue', project: { key: 'NGG', name: 'GitVane', icon: null },

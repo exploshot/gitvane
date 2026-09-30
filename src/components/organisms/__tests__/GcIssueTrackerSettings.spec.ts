@@ -10,7 +10,7 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [] })
-  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
 })
 it('clears the password before awaiting IPC and renders partial setup as a recoverable warning', async () => {
   let resolve!: (value: unknown) => void

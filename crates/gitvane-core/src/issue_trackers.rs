@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use providers::contract::auth::ApiToken;
@@ -12,9 +12,9 @@ use providers::issue_tracker::{
 };
 use shared_errors::Error;
 use shared_types::{
-    MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryTrackerBinding, TrackerConnection,
+    RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
     TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview,
-    TrackerProjectLookupFailure,
+    TrackerProjectLookupFailure, MAX_REPOSITORY_ISSUE_PREFIXES,
 };
 use tokio::sync::Mutex;
 
@@ -46,11 +46,6 @@ pub fn matched_projects(
         .filter(|prefix| projects.contains(prefix))
         .take(MAX_REPOSITORY_ISSUE_PREFIXES)
         .collect()
-}
-
-pub struct VerifiedBindings {
-    pub bindings: Vec<RepositoryTrackerBinding>,
-    pub lookup_failures: Vec<TrackerProjectLookupFailure>,
 }
 
 #[derive(Clone)]
@@ -210,7 +205,7 @@ impl TrackerService {
         repo_path: &str,
         candidates: Vec<RepositoryTrackerBinding>,
         refresh_on_miss: bool,
-    ) -> Result<VerifiedBindings, Error> {
+    ) -> Result<RepositoryTrackerBindingsOutcome, Error> {
         let store = Arc::clone(&self.store);
         let path = repo_path.to_owned();
         let configured = blocking_store(move || {
@@ -260,16 +255,19 @@ impl TrackerService {
                     }
                 })
                 .await?;
-            let matched =
-                match projects {
-                    Ok(projects) => matched_projects(pending, &projects),
-                    Err(reason) => {
-                        lookup_failures.extend(pending.into_iter().map(|project_key| {
-                            TrackerProjectLookupFailure { project_key, reason }
-                        }));
-                        continue;
-                    }
-                };
+            let matched = match projects {
+                Ok(projects) => matched_projects(pending, &projects),
+                Err(reason) => {
+                    lookup_failures.extend(pending.into_iter().map(|project_key| {
+                        TrackerProjectLookupFailure {
+                            connection_id: connection_id.clone(),
+                            project_key,
+                            reason,
+                        }
+                    }));
+                    continue;
+                }
+            };
             for prefix in matched {
                 if let Some(binding) =
                     verified.iter_mut().find(|binding| binding.connection_id == connection_id)
@@ -284,7 +282,7 @@ impl TrackerService {
                 }
             }
         }
-        Ok(VerifiedBindings {
+        Ok(RepositoryTrackerBindingsOutcome {
             bindings: limit_verified_bindings(verified, &priority),
             lookup_failures,
         })

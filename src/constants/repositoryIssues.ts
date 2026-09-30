@@ -31,3 +31,4 @@ export const ISSUE_WORK_BRANCH_PATTERN = /^issue\/((?:[A-Z][A-Z0-9_]*-[1-9][0-9]
 export const ISSUE_WORK_START_POINT = 'HEAD'
 export const ISSUE_WORK_SLUG_MAX_LENGTH = 48
 export const ISSUE_WORK_EMPTY_SLUG = 'work'
+export const trackerIssueToastKey = (path: string, connectionId: string): string => `repository-issues:youtrack:${path}:${connectionId}`

@@ -3,22 +3,22 @@ import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
-import type { RepositoryTrackerBinding } from '@/types/generated/bindings'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), disconnectIssueTracker: vi.fn(), putIssueTrackerBinding: vi.fn(), removeIssueTrackerBinding: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/' }
 const success = <T>(data: T) => ({ status: 'ok' as const, data })
+const bindingResult = (bindings: unknown[]) => success({ bindings, lookupFailures: [] })
 beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()
   ipc.listIssueTrackerConnections.mockResolvedValue(success([connection]))
-  ipc.getIssueTrackerBindings.mockResolvedValue(success([]))
+  ipc.getIssueTrackerBindings.mockResolvedValue(bindingResult([]))
   ipc.putIssueTrackerBinding.mockResolvedValue(success(null))
   ipc.removeIssueTrackerBinding.mockResolvedValue(success(null))
   ipc.disconnectIssueTracker.mockResolvedValue(success(null))
 })
 describe('issue tracker configuration', () => {
   it('keeps verified issue chips and reports an oversized binding response', async () => {
-    ipc.getIssueTrackerBindings.mockResolvedValue(success([{ repositoryPath: '/repo', connectionId: 'work', prefixes: [
+    ipc.getIssueTrackerBindings.mockResolvedValue(bindingResult([{ repositoryPath: '/repo', connectionId: 'work', prefixes: [
       'NGG', ...Array.from({ length: 16 }, (_, index) => `A${index}`),
     ] }]))
     const store = useIssueTrackerStore()
@@ -30,7 +30,7 @@ describe('issue tracker configuration', () => {
     expect(store.bindings[0]?.prefixes).not.toContain('A15')
   })
   it('keeps valid bindings when another backend binding is malformed', async () => {
-    ipc.getIssueTrackerBindings.mockResolvedValue(success([
+    ipc.getIssueTrackerBindings.mockResolvedValue(bindingResult([
       { repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] },
       { repositoryPath: '/repo', connectionId: 'broken', prefixes: null },
     ]))
@@ -54,11 +54,11 @@ describe('issue tracker configuration', () => {
     expect(store.error).toBe('Tracker refused to disconnect')
   })
   it('discards an old repository response instead of activating its prefixes', async () => {
-    let finish!: (value: ReturnType<typeof success<RepositoryTrackerBinding[]>>) => void
+    let finish!: (value: ReturnType<typeof bindingResult>) => void
     ipc.getIssueTrackerBindings.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const store = useIssueTrackerStore()
     store.setRepository('/old'); store.setRepository('/new'); await flushPromises()
-    finish(success([{ repositoryPath: '/old', connectionId: 'work', prefixes: ['OLD'] }]))
+    finish(bindingResult([{ repositoryPath: '/old', connectionId: 'work', prefixes: ['OLD'] }]))
     await flushPromises()
     expect(store.repoPath).toBe('/new'); expect(store.bindings).toEqual([])
     expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old', false], ['/new', false]])

@@ -4,7 +4,7 @@ import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProv
 import { issueWorkBranchName, parseIssueReferences, referenceMatchesRepository } from '@/composables/issueReferences'
 import { trackerFailureDetail } from '@/composables/issueErrors'
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
-import { ISSUE_FILTER_IDS, ISSUE_SOURCE_IDS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import { ISSUE_FILTER_IDS, ISSUE_SOURCE_IDS, ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
@@ -60,7 +60,7 @@ function failure(path: string): void {
 }
 
 function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure): void {
-  toasts.show({ key: `repository-issues:youtrack:${path}:${connectionId}`,
+  toasts.show({ key: trackerIssueToastKey(path, connectionId),
     kind: 'error', message: copy.trackerFailed,
     details: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
 }
@@ -79,7 +79,16 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     if (bindings.status === 'error') { trackerFailure(path, 'bindings'); return }
     trackerHosts.value = new Map(connections.data.map(connection => [connection.connectionId, new URL(connection.baseUrl).host]))
     const connected = new Set(connections.data.map(connection => connection.connectionId))
-    const requests = bindings.data.filter(binding => connected.has(binding.connectionId))
+    const reportedFailures = new Set<string>()
+    const reportFailure = (connectionId: string, reason?: TrackerIssueListFailure): void => {
+      if (reportedFailures.has(connectionId)) return
+      reportedFailures.add(connectionId)
+      trackerFailure(path, connectionId, reason)
+    }
+    for (const lookup of bindings.data.lookupFailures) {
+      if (connected.has(lookup.connectionId)) reportFailure(lookup.connectionId, lookup.reason)
+    }
+    const requests = bindings.data.bindings.filter(binding => connected.has(binding.connectionId))
       .flatMap(binding => binding.prefixes.map(prefix => ({ connectionId: binding.connectionId, prefix, key: `${binding.connectionId}:${prefix}` })))
       .filter(request => !more || trackerOffsets.value.get(request.key) !== undefined && trackerOffsets.value.get(request.key) !== null)
     const results = await Promise.allSettled(requests.map(async request => ({ request,
@@ -89,27 +98,21 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
     if (owner !== generation || requestId !== trackerRequest) return
     const found = new Map<string, TrackerIssuePreview>((more ? trackerIssues.value : []).map(issue => [`${issue.connectionId}:${issue.issueId}`, issue] as const))
     const offsets = new Map(trackerOffsets.value)
-    const reportedLookupFailures = new Set<string>()
     for (const [index, settled] of results.entries()) {
       const request = requests[index]
       if (request === undefined) continue
-      if (settled.status === 'rejected') { trackerFailure(path, request.connectionId); continue }
+      if (settled.status === 'rejected') { reportFailure(request.connectionId); continue }
       const outcome = settled.value.result
-      if (outcome.status === 'error') { trackerFailure(path, request.connectionId); continue }
+      if (outcome.status === 'error') { reportFailure(request.connectionId); continue }
       for (const failure of outcome.data.lookupFailures) {
-        const key = request.connectionId
-        if (reportedLookupFailures.has(key)) continue
-        reportedLookupFailures.add(key)
-        trackerFailure(path, request.connectionId, failure.reason)
+        reportFailure(failure.connectionId, failure.reason)
       }
       if (outcome.data.kind === 'fresh' || outcome.data.kind === 'stale') {
         for (const issue of outcome.data.issues) found.set(`${issue.connectionId}:${issue.issueId}`, issue)
         if (outcome.data.kind === 'fresh') offsets.set(request.key, outcome.data.nextOffset)
       }
       if (outcome.data.kind === 'stale' || outcome.data.kind === 'unavailable') {
-        if (outcome.data.kind === 'stale' || !reportedLookupFailures.has(request.connectionId)) {
-          trackerFailure(path, request.connectionId, outcome.data.reason)
-        }
+        reportFailure(request.connectionId, outcome.data.reason)
       }
     }
     trackerIssues.value = [...found.values()]

@@ -3,12 +3,13 @@ use std::sync::Arc;
 use gitvane_core::issue_trackers::{self, TrackerPersistence};
 use shared_errors::Error;
 use shared_types::{
-    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerIssueOutcome,
+    RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
+    TrackerIssueListOutcome, TrackerIssueOutcome,
 };
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
+use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
 
 pub use gitvane_core::issue_trackers::TrackerService;
 
@@ -117,7 +118,7 @@ pub async fn get_issue_tracker_bindings(
     repo_path: String,
     refresh: bool,
     service: State<'_, Arc<TrackerService>>,
-) -> Result<Vec<RepositoryTrackerBinding>, IpcError> {
+) -> Result<RepositoryTrackerBindingsOutcome, IpcError> {
     let candidates = admitted_bindings(service.store(), repo_path.clone()).await?;
     if refresh {
         service.refresh_project_lists(&candidates).await;
@@ -126,7 +127,7 @@ pub async fn get_issue_tracker_bindings(
         .verify_detected_bindings(&repo_path, candidates, !refresh)
         .await
         .map_err(IpcError::from)?;
-    Ok(verified.bindings)
+    Ok(verified)
 }
 
 #[tauri::command]

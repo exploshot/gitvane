@@ -77,7 +77,14 @@ function showAllRepositories(): void {
 
 function removeRepository(path: string): void {
   const removed = recentStore.removeRepository(path)
-  if (removed === null) return
+  if (removed === null) {
+    if (recentStore.storageUnavailable) toasts.show({
+      key: `recent-repository-remove:${path}`,
+      kind: 'error',
+      message: WORKSPACE_COPY.recentRemoveFailed,
+    })
+    return
+  }
   toasts.show({
     key: `recent-repository:${path}`,
     kind: 'success',

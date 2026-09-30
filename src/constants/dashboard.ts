@@ -50,6 +50,7 @@ export const WORKSPACE_COPY = {
   invalidBranchesResponse: 'Branch comparison response is invalid.',
   removeRecent: 'Remove from recents',
   recentRemoved: 'Repository removed from recents.',
+  recentRemoveFailed: 'Could not remove this repository from recents. Check storage access and try again.',
 } as const
 
 export const DASHBOARD_SUMMARY_CONCURRENCY = 2
@@ -66,7 +67,7 @@ export const DASHBOARD_ATTENTION_COPY = {
   checking: 'Checking repositories…',
   staleAction: 'Open to check again',
   incomplete: (count: number) => `${count} ${count === 1 ? 'repository could not' : 'repositories could not'} be checked.`,
-  showIncomplete: (count: number) => `Show ${count} repositories that could not be checked`,
+  showIncomplete: (count: number) => `Show ${count} ${count === 1 ? 'repository' : 'repositories'} that could not be checked`,
   statusFilter: 'Unavailable repositories',
   clearStatusFilter: 'Show all repositories',
   statusFilterClear: 'No unavailable repository statuses.',
@@ -80,7 +81,7 @@ export const DASHBOARD_ROW_COPY = {
   branch: 'Branch',
   changes: 'Changes',
   sync: 'Sync',
-  action: 'Open / checked',
+  action: 'Open / last checked',
   undo: 'Undo',
   unknown: '—',
   synchronized: 'Up to date',

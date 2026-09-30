@@ -33,13 +33,13 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
   pendingAction.value = action
   actionError.value = null
   try {
+    if (stale) await dashboard.refresh()
     await openPath(path)
     if (repoPath.value !== path || loadState.value !== 'ready') {
       actionError.value = DASHBOARD_ATTENTION_COPY.openFailed
       return
     }
     if (stale) {
-      await dashboard.refresh()
       shell.navigate({ view: 'repository', surface: 'graph' })
       return
     }

@@ -119,7 +119,7 @@ describe('Dashboard attention', () => {
     expect(repository.repoPath).toBe(path)
   })
 
-  it('retains last-known attention with checking and stale status instead of claiming fresh results', async () => {
+  it('refreshes a stale status before navigating to the repository', async () => {
     const { wrapper, repository, dashboard, shell } = attention([conflict])
     expect(wrapper.findAll('li')).toHaveLength(1)
     repository.loadState = 'loading'
@@ -136,10 +136,16 @@ describe('Dashboard attention', () => {
     expect(wrapper.text()).not.toContain('Last checked status')
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.get('li button').text()).toBe(DASHBOARD_ATTENTION_COPY.staleAction)
-    const refresh = vi.spyOn(dashboard, 'refresh').mockResolvedValue()
+    const order: string[] = []
+    const refresh = vi.spyOn(dashboard, 'refresh').mockImplementation(async () => { order.push('refresh') })
+    vi.spyOn(shell, 'navigate').mockImplementation((destination) => {
+      order.push('navigate')
+      shell.$patch({ activeView: destination.view, repositorySurface: destination.surface })
+    })
     await wrapper.get('li button').trigger('click')
     await flushPromises()
     expect(refresh).toHaveBeenCalledTimes(1)
+    expect(order.indexOf('refresh')).toBeLessThan(order.indexOf('navigate'))
     expect(shell.repositorySurface).toBe('graph')
   })
 

@@ -74,7 +74,7 @@ describe('GcRecentRepositories', () => {
     expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta', '/work/alpha'])
   })
 
-  it('keeps the recent and suppresses the success toast when storage rejects removal', async () => {
+  it('keeps the recent and shows an error toast when storage rejects removal', async () => {
     const { wrapper, recent, toasts } = mountRecent()
     recent.recordRepository('/work/beta', 2)
     await wrapper.vm.$nextTick()
@@ -84,7 +84,9 @@ describe('GcRecentRepositories', () => {
 
     expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta'])
     expect(recent.storageUnavailable).toBe(true)
-    expect(toasts.items).toHaveLength(0)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.kind).toBe('error')
+    expect(toasts.items[0]?.message).toBe(WORKSPACE_COPY.recentRemoveFailed)
   })
 
   it('exposes a labeled, keyboard-operable search field and repository cards', async () => {

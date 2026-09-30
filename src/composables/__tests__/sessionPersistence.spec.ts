@@ -125,6 +125,16 @@ describe('session restore', () => {
     expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionTabUnavailable)
   })
 
+  it('uses complete copy when a restored tab is unavailable', async () => {
+    enableRestore()
+    stubLoadRepository(ABSENT_REPO)
+
+    await restoreSession()
+
+    expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionTabUnavailable)
+    expect(SETTINGS_COPY.sessionTabUnavailable).not.toMatch(/—\s*$/)
+  })
+
   it('rejects an unknown stored surface instead of trusting the durable payload', async () => {
     enableRestore()
     stubLoadRepository(null)

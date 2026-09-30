@@ -74,7 +74,7 @@ export const SETTINGS_COPY = {
   keyboardHint: 'Every shortcut GitVane currently binds. Custom shortcuts are coming soon.',
   sessionSaveFailed: 'Could not save the workspace session.',
   sessionLoadFailed: 'Could not read the saved workspace session.',
-  sessionTabUnavailable: 'Restored tab is unavailable —',
+  sessionTabUnavailable: 'Could not restore a saved tab because its repository is unavailable.',
   unavailableTitle: 'Not available yet',
   comingSoonTitle: 'Coming soon',
   unavailableReason: 'This feature is coming soon.',
@@ -91,7 +91,8 @@ export const SETTINGS_COPY = {
 } as const
 
 export const SETTINGS_TOAST_KEYS = {
-  operation: 'settings-operation',
+  load: 'settings-load',
+  save: 'settings-save',
   identityRead: 'settings-identity-read',
   sessionRead: 'settings-session-read',
   session: 'settings-session',

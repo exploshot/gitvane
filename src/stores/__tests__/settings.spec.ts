@@ -1,8 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SETTINGS_COPY } from '@/constants/settings'
+import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
+import { useToastStore } from '@/stores/toasts'
 
 const commands = vi.hoisted(() => ({
   getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(),
@@ -73,11 +74,24 @@ describe('settings store', () => {
     expect(settings.identityError).not.toContain('no bundle')
   })
 
-  it('loads the saved tab count separately from durable session record counts', async () => {
-    commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [{ id: 'tab-1' }], activeTabId: 'tab-1' } })
+  it('recreates dismissed save and session failure toasts for repeated failures', async () => {
     const settings = useSettingsStore()
-    await settings.loadIdentities()
-    expect(settings.savedWorkspaceTabCount).toBe(1)
+    const toasts = useToastStore()
+    await settings.load()
+    commands.saveAppSettings.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'disk full' } })
+    expect(await settings.setDensity('comfortable')).toBe(false)
+    const firstSaveToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)
+    expect(firstSaveToast?.message).toBe(SETTINGS_COPY.saveFailed)
+    if (firstSaveToast === undefined) throw new Error('Missing save failure toast')
+    toasts.dismiss(firstSaveToast.id)
+    expect(await settings.setDensity('comfortable')).toBe(false)
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(SETTINGS_COPY.saveFailed)
+    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
+    const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
+    if (firstSessionToast === undefined) throw new Error('Missing session failure toast')
+    toasts.dismiss(firstSessionToast.id)
+    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionSaveFailed)
   })
 
   it('surfaces a rejected save promise and restores the previous value', async () => {

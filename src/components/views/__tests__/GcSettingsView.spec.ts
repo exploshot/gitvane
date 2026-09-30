@@ -10,6 +10,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const { commands, retrySessionPersistence } = vi.hoisted(() => ({
   commands: {
@@ -152,8 +153,24 @@ describe('GcSettingsView', () => {
       data: { ...structuredClone(defaults), general: { restoreSessionOnLaunch: true } },
     })
     const { wrapper } = await panel()
+    useWorkspaceStore().openRepositoryTab('/repo')
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
     expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.storeSessionRows)
+  })
+
+  it('updates the restore count when tabs change while Settings stays open', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({
+      status: 'ok',
+      data: { ...structuredClone(defaults), general: { restoreSessionOnLaunch: true } },
+    })
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'ok', data: { tabs: [], activeTabId: null } })
+    const { wrapper } = await panel()
+    const workspace = useWorkspaceStore()
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(0))
+    const tab = workspace.openRepositoryTab('/repo')
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
+    workspace.closeTab(tab)
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(0))
   })
 
   it('maps identity and saved-session read failures to toasts without exposing store diagnostics', async () => {
@@ -176,6 +193,20 @@ describe('GcSettingsView', () => {
       SETTINGS_COPY.storeFailed,
       SETTINGS_COPY.sessionLoadFailed,
     ])
+  })
+
+  it('removes storage and session read toasts after a successful refresh', async () => {
+    commands.getStoreIdentity.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+    const { settings } = await panel()
+    const toasts = useToastStore()
+    expect(toasts.items.map(toast => toast.key)).toEqual([
+      SETTINGS_TOAST_KEYS.identityRead,
+      SETTINGS_TOAST_KEYS.sessionRead,
+    ])
+    await settings.loadIdentities()
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.identityRead)).toBe(false)
+    expect(toasts.items.some(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)).toBe(false)
   })
 
   it('persists a toggle immediately and updates the live effect without a save button', async () => {
@@ -211,6 +242,27 @@ describe('GcSettingsView', () => {
     expect(useToastStore().items.map(toast => toast.message)).toContain(SETTINGS_COPY.saveFailed)
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('Disk is full')
+  })
+
+  it('shows repeated save and session failures after their toasts are dismissed', async () => {
+    const { wrapper, settings } = await panel()
+    const toasts = useToastStore()
+    commands.saveAppSettings.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'locked' } })
+    await wrapper.get('#restore-session').setValue(true)
+    await flushPromises()
+    const firstSaveToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)
+    expect(firstSaveToast?.message).toBe(SETTINGS_COPY.saveFailed)
+    if (firstSaveToast === undefined) throw new Error('Missing settings save toast')
+    toasts.dismiss(firstSaveToast.id)
+    await wrapper.get('#restore-session').setValue(true)
+    await flushPromises()
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.save)?.message).toBe(SETTINGS_COPY.saveFailed)
+    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
+    const firstSessionToast = toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)
+    if (firstSessionToast === undefined) throw new Error('Missing session toast')
+    toasts.dismiss(firstSessionToast.id)
+    settings.reportSessionError(SETTINGS_COPY.sessionSaveFailed)
+    expect(toasts.items.find(toast => toast.key === SETTINGS_TOAST_KEYS.session)?.message).toBe(SETTINGS_COPY.sessionSaveFailed)
   })
 
   it('keeps every blocked section inspectable without exposing tracker IDs or implementation copy', async () => {

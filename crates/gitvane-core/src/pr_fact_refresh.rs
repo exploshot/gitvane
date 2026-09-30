@@ -6,7 +6,7 @@ use shared_errors::Result;
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 
-use crate::provider_adapter::{sync_pull_requests_for_adapter, Adapter};
+use crate::provider_adapter::{sync_pull_requests_for_adapter_full, Adapter};
 
 pub type FactRefreshEmitter = Arc<dyn Fn(PrFactRefreshEvent) -> Result<()> + Send + Sync>;
 
@@ -151,7 +151,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     web_url: connection.account().web_origin.clone(),
                     can_write: false,
                 };
-                let result = sync_pull_requests_for_adapter(
+                let result = sync_pull_requests_for_adapter_full(
                     &self.sql,
                     connection.adapter(),
                     connection.account(),

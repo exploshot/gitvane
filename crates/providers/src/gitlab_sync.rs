@@ -32,6 +32,22 @@ const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
 const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
 const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
+const GITLAB_CONFLICT_STATUS: &str = "conflict";
+const GITLAB_NON_CONFLICT_STATUSES: &[&str] = &[
+    "ci_must_pass",
+    "ci_still_running",
+    "commits_status",
+    "discussions_not_resolved",
+    "draft_status",
+    "jira_association_missing",
+    "mergeable",
+    "merge_request_blocked",
+    "merge_time",
+    "need_rebase",
+    "not_approved",
+    "not_open",
+    "requested_changes",
+];
 
 impl GitlabAdapter {
     pub async fn sync_pull_requests(
@@ -183,6 +199,7 @@ pub(crate) fn parse_gitlab_item_for_project(
     if &target_id != repository_id {
         return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
     }
+    let source_id = RemoteRepositoryId::from_number(wire::count(value, "source_project_id")?);
     let full_database_id = FullDatabaseId::parse(wire::present(value, "id")?)?;
     let number = checked_pr_number(wire::count(value, "iid")?)?;
     let title_raw =
@@ -261,25 +278,27 @@ pub(crate) fn parse_gitlab_item_for_project(
         None | Some(Value::Null) => None,
         _ => return Err(wire::rejected("head_pipeline")),
     };
-    let has_conflict = match value.get("merge_status") {
-        Some(Value::String(status)) if status == "cannot_be_merged" => Some(true),
-        Some(Value::String(status)) if status == "can_be_merged" => Some(false),
-        Some(Value::String(status))
-            if matches!(
-                status.as_str(),
-                "unchecked" | "checking" | "preparing" | "cannot_be_merged_recheck"
-            ) =>
-        {
-            None
-        }
-        None | Some(Value::Null) => None,
-        _ => return Err(wire::rejected("merge_status")),
+    let has_conflict = match value.get("has_conflicts") {
+        Some(Value::Bool(has_conflicts)) => Some(*has_conflicts),
+        Some(Value::Null) | None => match value.get("detailed_merge_status") {
+            Some(Value::String(status)) if status == GITLAB_CONFLICT_STATUS => Some(true),
+            Some(Value::String(status))
+                if GITLAB_NON_CONFLICT_STATUSES.contains(&status.as_str()) =>
+            {
+                Some(false)
+            }
+            Some(Value::String(_)) | Some(Value::Null) | None => None,
+            Some(_) => return Err(wire::rejected("detailed_merge_status")),
+        },
+        Some(_) => return Err(wire::rejected("has_conflicts")),
     };
+    let source_branch = wire::optional_text(value, "source_branch")?;
     let facts = PullRequestSyncFacts {
         presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
             assignees: value.get("assignees").is_some(),
             ci_status: value.get("head_pipeline").is_some(),
-            has_conflict: value.get("merge_status").is_some(),
+            has_conflict: value.get("has_conflicts").is_some()
+                || value.get("detailed_merge_status").is_some(),
             is_stacked: false,
             additions: false,
             deletions: false,
@@ -305,7 +324,7 @@ pub(crate) fn parse_gitlab_item_for_project(
             }
             Some(_) => return Err(wire::rejected("changes_count")),
         },
-        head_ref_name: wire::optional_text(value, "source_branch")?,
+        head_ref_name: if source_id == target_id { source_branch } else { None },
         base_ref_name: wire::optional_text(value, "target_branch")?,
     };
     let updated_at = Timestamp::from_field(value, "updated_at")?;

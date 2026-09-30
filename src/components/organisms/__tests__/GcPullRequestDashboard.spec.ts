@@ -25,6 +25,8 @@ const api = vi.hoisted(() => {
   }
 })
 vi.mock('@/api/pullRequests', () => api)
+const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn() }))
+vi.mock('@/api/savedPrViews', () => savedViewApi)
 
 enableAutoUnmount(afterEach)
 
@@ -81,6 +83,30 @@ describe('GcPullRequestDashboard', () => {
 
     await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50))
     expect(store.filter).toBe('closed')
+  })
+
+  it('clears the pill highlight while a saved view drives the list', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    const closedPill = wrapper.findAll('.pr-pill').find(pill => pill.text() === 'Closed')
+    expect(closedPill).toBeDefined()
+    await closedPill?.trigger('click')
+    await vi.waitFor(() => expect(store.filter).toBe('closed'))
+    expect(closedPill?.attributes('aria-pressed')).toBe('true')
+
+    store.setSavedView('account-1', { and: [{ state: 'open' }, { ciStatus: 'failure' }] }, 'failing-ci')
+    await vi.waitFor(() => expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalled())
+    await wrapper.vm.$nextTick()
+    const pills = wrapper.findAll('.pr-pill')
+    expect(pills).toHaveLength(3)
+    expect(pills.every(pill => pill.attributes('aria-pressed') === 'false')).toBe(true)
+    expect(wrapper.find('.pr-pill-active').exists()).toBe(false)
+
+    await pills[0]?.trigger('click')
+    expect(store.activeView).toBeNull()
+    expect(wrapper.findAll('.pr-pill-active')).toHaveLength(1)
   })
 
   it('shows the refresh spinner state while a sync is in flight and clears it after', async () => {

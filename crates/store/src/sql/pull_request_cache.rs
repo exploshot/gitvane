@@ -491,13 +491,19 @@ pub fn read_pull_request_cache(
                     .filter(pr_dsl::facts_refreshed_at.is_null()),
             ))
             .get_result(conn)?;
+            let refresh_pending: bool = diesel::select(diesel::dsl::exists(
+                sync_dsl::pull_request_sync_state
+                    .filter(sync_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+                    .filter(sync_dsl::fact_refresh_pending.eq(true)),
+            ))
+            .get_result(conn)?;
 
             Ok(PullRequestCacheSnapshot {
                 scope: scope.clone(),
                 items,
                 state: sync_state,
                 next_cursor,
-                needs_fact_refresh,
+                needs_fact_refresh: needs_fact_refresh || refresh_pending,
             })
         }),
     )
@@ -527,6 +533,7 @@ pub fn list_pull_request_cache_targets(
             use crate::sql::schema::provider_account::dsl as account_dsl;
             use crate::sql::schema::provider_repository::dsl as repo_dsl;
             use crate::sql::schema::pull_request::dsl as pr_dsl;
+            use crate::sql::schema::pull_request_sync_state::dsl as sync_dsl;
 
             let page_rows = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT).map_err(|_| {
                 SqlTransactionError::Domain(Error::Validation {
@@ -573,6 +580,12 @@ pub fn list_pull_request_cache_targets(
                             .filter(pr_dsl::facts_refreshed_at.is_null()),
                     ))
                     .get_result(conn)?;
+                    let refresh_pending: bool = diesel::select(diesel::dsl::exists(
+                        sync_dsl::pull_request_sync_state
+                            .filter(sync_dsl::provider_repository_id.eq(&repo.id))
+                            .filter(sync_dsl::fact_refresh_pending.eq(true)),
+                    ))
+                    .get_result(conn)?;
                     Ok(PullRequestCacheTarget {
                         provider_account_id: account.id,
                         provider_repository_id: repo.id,
@@ -583,7 +596,7 @@ pub fn list_pull_request_cache_targets(
                         remote_repository_id: repo.remote_repository_id,
                         display_name: repo.display_name,
                         full_path: repo.full_path,
-                        needs_fact_refresh,
+                        needs_fact_refresh: needs_fact_refresh || refresh_pending,
                     })
                 })
                 .collect::<std::result::Result<Vec<_>, diesel::result::Error>>()?;

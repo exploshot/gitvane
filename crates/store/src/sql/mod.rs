@@ -150,8 +150,8 @@ pub use stack_records::{
     LEGACY_STACK_STEP_ACTION_VERSION, SUBMISSION_STACK_STEP_ACTION_VERSION,
 };
 pub use store::{
-    advance_pull_request_head, append_draft_comment, begin_pull_request_refresh,
-    confirm_review_draft_submission, count_draft_comments,
+    advance_pull_request_head, append_draft_comment, begin_pull_request_full_refresh,
+    begin_pull_request_refresh, confirm_review_draft_submission, count_draft_comments,
     count_pull_requests_matching_filter_for_accounts, current_review_analysis_scope,
     delete_draft_comment, delete_local_pull_request_projection,
     delete_local_pull_request_projection_if_unchanged, delete_saved_pr_view, discard_review_draft,

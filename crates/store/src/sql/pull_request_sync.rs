@@ -21,7 +21,7 @@ use crate::sql::tables::{
 };
 use crate::sql::types::{
     CommitOid, PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure,
-    PullRequestSyncStatus, RecordId,
+    PullRequestSyncStatus, RecordId, StoredProviderKind,
 };
 
 pub const BEGIN_REFRESH_OPERATION: &str = "pull_request_sync_begin";
@@ -44,6 +44,39 @@ const SYNC_NOT_BEGUN: &str = "pull request sync refresh was not begun";
 const GENERATION_MISMATCH: &str = "generation fence mismatch";
 const REVISION_MISMATCH: &str = "revision fence mismatch";
 const INVALID_STATUS_FOR_OPERATION: &str = "sync state status does not permit this operation";
+const RECOMPUTE_STACK_MEMBERSHIP_OPERATION: &str = "pull_request_sync_recompute_stacks";
+const RECOMPUTE_STACK_MEMBERSHIP_SQL: &str = "UPDATE pull_request AS child SET is_stacked = CASE WHEN child.base_ref_name IS NULL THEN NULL WHEN EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = child.provider_repository_id AND parent.id <> child.id AND parent.state = ? AND parent.head_ref_name = child.base_ref_name) THEN 1 ELSE 0 END WHERE child.provider_repository_id = ?";
+
+fn recompute_gitlab_stack_membership(
+    conn: &mut SqliteConnection,
+    provider_repository_id: &RecordId,
+) -> Result<()> {
+    use crate::sql::schema::provider_account::dsl as account_dsl;
+    use crate::sql::schema::provider_repository::dsl as repo_dsl;
+
+    let kind: StoredProviderKind = repo_dsl::provider_repository
+        .inner_join(account_dsl::provider_account)
+        .filter(repo_dsl::id.eq(provider_repository_id))
+        .select(account_dsl::provider_kind)
+        .first(conn)
+        .map_err(|error| {
+            map_backend_error(
+                RECOMPUTE_STACK_MEMBERSHIP_OPERATION,
+                PROVIDER_REPOSITORY_TABLE,
+                error,
+            )
+        })?;
+    if kind == StoredProviderKind::GitLab {
+        diesel::sql_query(RECOMPUTE_STACK_MEMBERSHIP_SQL)
+            .bind::<diesel::sql_types::Text, _>(PullRequestState::Open.as_str())
+            .bind::<diesel::sql_types::Text, _>(provider_repository_id.as_str())
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(RECOMPUTE_STACK_MEMBERSHIP_OPERATION, PULL_REQUEST_TABLE, error)
+            })?;
+    }
+    Ok(())
+}
 
 pub(crate) fn advance_cache_revision(
     conn: &mut SqliteConnection,
@@ -228,6 +261,7 @@ pub(crate) fn begin(
     conn: &mut SqliteConnection,
     scope: &PullRequestSyncScope,
     started_at: i64,
+    full_refresh: bool,
 ) -> Result<PullRequestSyncState> {
     use crate::sql::schema::pull_request_sync_state::dsl as sync_dsl;
 
@@ -252,13 +286,17 @@ pub(crate) fn begin(
                 .generation
                 .checked_add(1)
                 .ok_or_else(|| Error::Validation { reason: GENERATION_OVERFLOW.to_string() })?;
-            let cursor = match current.status {
-                PullRequestSyncStatus::Partial => current.next_cursor.clone(),
-                PullRequestSyncStatus::Failed => match current.failure.as_ref() {
-                    Some(failure) if failure.is_resumable() => current.next_cursor.clone(),
-                    Some(_) | None => None,
-                },
-                PullRequestSyncStatus::Complete => None,
+            let cursor = if full_refresh || current.fact_refresh_pending {
+                None
+            } else {
+                match current.status {
+                    PullRequestSyncStatus::Partial => current.next_cursor.clone(),
+                    PullRequestSyncStatus::Failed => match current.failure.as_ref() {
+                        Some(failure) if failure.is_resumable() => current.next_cursor.clone(),
+                        Some(_) | None => None,
+                    },
+                    PullRequestSyncStatus::Complete => None,
+                }
             };
             (next_gen, cursor, current.last_page_at, current.last_complete_at)
         }
@@ -292,14 +330,19 @@ pub(crate) fn begin(
                 sync_dsl::failure_code.eq(failure_code),
                 sync_dsl::failure_status.eq(failure_status),
                 sync_dsl::failure_message.eq(failure_message),
+                sync_dsl::fact_refresh_pending
+                    .eq(full_refresh
+                        || existing.as_ref().is_some_and(|row| row.fact_refresh_pending)),
             ))
             .execute(conn)
             .map_err(|error| {
                 map_backend_error(BEGIN_REFRESH_OPERATION, PULL_REQUEST_SYNC_STATE_TABLE, error)
             })?;
     } else {
+        let mut db_state = DbPullRequestSyncState::from_record(&new_state);
+        db_state.fact_refresh_pending = full_refresh;
         diesel::insert_into(sync_dsl::pull_request_sync_state)
-            .values(DbPullRequestSyncState::from_record(&new_state))
+            .values(db_state)
             .execute(conn)
             .map_err(|error| {
                 map_backend_error(BEGIN_REFRESH_OPERATION, PULL_REQUEST_SYNC_STATE_TABLE, error)
@@ -449,6 +492,10 @@ pub(crate) fn ingest_page(
         None => (PullRequestSyncStatus::Complete, None, Some(page.observed_at)),
     };
 
+    if page.next_cursor.is_none() {
+        recompute_gitlab_stack_membership(conn, &page.scope.provider_repository_id)?;
+    }
+
     let new_state = PullRequestSyncState {
         provider_repository_id: page.scope.provider_repository_id.clone(),
         generation: page.generation,
@@ -475,6 +522,8 @@ pub(crate) fn ingest_page(
             sync_dsl::failure_code.eq(failure_code),
             sync_dsl::failure_status.eq(failure_status),
             sync_dsl::failure_message.eq(failure_message),
+            sync_dsl::fact_refresh_pending
+                .eq(current.fact_refresh_pending && page.next_cursor.is_some()),
         ))
         .execute(conn)
         .map_err(|error| {

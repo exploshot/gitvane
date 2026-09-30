@@ -928,3 +928,25 @@ pub async fn sync_pull_requests_for_adapter(
     let source = AdapterPageSource::new(adapter, identity);
     sync_pull_requests_with_source(store, &scope, &source, &source, clock).await
 }
+
+pub async fn sync_pull_requests_for_adapter_full(
+    store: &store::SqlStore,
+    adapter: &Adapter,
+    account: &ProviderAccount,
+    repository: &ProviderRepository,
+    clock: &dyn Clock,
+) -> Result<PrSyncSummary, Error> {
+    let identity = repository_identity(adapter.scope(), repository)?;
+    if !adapter.capabilities().supports(Capability::ChangeRequestSync) {
+        return Ok(PrSyncSummary::Unsupported);
+    }
+    let scope = resolve_sync_scope(store, adapter, account, repository).await?;
+    let source = AdapterPageSource::new(adapter, identity);
+    let team_membership =
+        refresh_viewer_teams(store, &scope.provider_account_id, &source, clock.unix_seconds()?)
+            .await?;
+    let counting = CountingPageSource { inner: &source, pages_walked: AtomicUsize::new(0) };
+    let state = pull_request_sync::sync_pull_requests_full(store, &scope, &counting, clock).await?;
+    let pages_walked = counting.pages_walked.load(Ordering::SeqCst);
+    Ok(sync_pull_requests_impl(&scope, &state, pages_walked, team_membership))
+}

@@ -320,6 +320,7 @@ pub(crate) struct DbPullRequestSyncState {
     pub(crate) failure_code: Option<String>,
     pub(crate) failure_status: Option<i32>,
     pub(crate) failure_message: Option<String>,
+    pub(crate) fact_refresh_pending: bool,
 }
 
 impl DbRepository {
@@ -687,6 +688,7 @@ impl DbPullRequestSyncState {
             failure_code,
             failure_status,
             failure_message,
+            fact_refresh_pending: false,
         }
     }
 }

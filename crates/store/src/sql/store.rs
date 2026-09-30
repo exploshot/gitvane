@@ -1092,7 +1092,22 @@ pub fn begin_pull_request_refresh(
         pull_request_sync::BEGIN_REFRESH_OPERATION,
         PULL_REQUEST_SYNC_STATE_TABLE,
         connection.transaction::<PullRequestSyncState, SqlTransactionError, _>(|connection| {
-            let state = pull_request_sync::begin(connection, scope, started_at)?;
+            let state = pull_request_sync::begin(connection, scope, started_at, false)?;
+            Ok(state)
+        }),
+    )
+}
+
+pub fn begin_pull_request_full_refresh(
+    connection: &mut SqliteConnection,
+    scope: &PullRequestSyncScope,
+    started_at: i64,
+) -> Result<PullRequestSyncState> {
+    unwrap_transaction(
+        pull_request_sync::BEGIN_REFRESH_OPERATION,
+        PULL_REQUEST_SYNC_STATE_TABLE,
+        connection.transaction::<PullRequestSyncState, SqlTransactionError, _>(|connection| {
+            let state = pull_request_sync::begin(connection, scope, started_at, true)?;
             Ok(state)
         }),
     )

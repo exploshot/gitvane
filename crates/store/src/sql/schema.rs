@@ -344,6 +344,7 @@ diesel::table! {
         failure_code -> Nullable<Text>,
         failure_status -> Nullable<Integer>,
         failure_message -> Nullable<Text>,
+        fact_refresh_pending -> Bool,
     }
 }
 

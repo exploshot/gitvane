@@ -1274,6 +1274,17 @@ impl SqlStore {
         .await
     }
 
+    pub async fn begin_pull_request_full_refresh(
+        &self,
+        scope: PullRequestSyncScope,
+        started_at: i64,
+    ) -> Result<PullRequestSyncState> {
+        self.call(move |connection| {
+            store::begin_pull_request_full_refresh(connection, &scope, started_at)
+        })
+        .await
+    }
+
     pub async fn ingest_pull_request_page(
         &self,
         page: PullRequestPage,

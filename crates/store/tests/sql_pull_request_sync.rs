@@ -9,9 +9,9 @@ use store::{
     open_migrated, sql_database_path, AnchorState, CommitOid, DraftCommentRecord,
     PullRequestObservation, PullRequestPage, PullRequestReviewDecision, PullRequestState,
     PullRequestSyncFailure, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
-    ReviewDraftRecord, ReviewDraftState, MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS,
-    MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES,
-    SQL_TABLE_NAMES,
+    ReviewDraftRecord, ReviewDraftState, StoredProviderKind, MAX_LABEL_BYTES,
+    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES,
+    MAX_TEXT_FIELD_BYTES, SQL_TABLE_NAMES,
 };
 
 use crate::sql_support::{
@@ -81,6 +81,182 @@ fn primary_sync_scope() -> PullRequestSyncScope {
         provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
         provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
     }
+}
+
+#[test]
+fn full_fact_refresh_restarts_at_the_first_page_after_a_saved_cursor() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+    let first = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("first refresh");
+    let old_item = observation_item("older-pr", 23, "Old", PullRequestState::Open, &head);
+    store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: first.generation,
+            expected_revision: first.revision,
+            items: vec![old_item],
+            next_cursor: Some("saved-first-page-cursor".to_string()),
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+        },
+    )
+    .expect("saved first page");
+
+    let full = store::begin_pull_request_full_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + TIME_STEP_SECONDS * 2,
+    )
+    .expect("full refresh");
+    assert_eq!(full.next_cursor, None);
+    let mut refreshed = observation_item("older-pr", 23, "Old", PullRequestState::Open, &head);
+    refreshed.facts.ci_status = Some("failure".to_string());
+    let first_page = store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: full.generation,
+            expected_revision: full.revision,
+            items: vec![refreshed],
+            next_cursor: Some("fresh-second-page-cursor".to_string()),
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 3,
+        },
+    )
+    .expect("refreshed first page");
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    diesel::update(pr_dsl::pull_request.find(seeded_id(PULL_REQUEST_ID_SEED)))
+        .set(pr_dsl::facts_refreshed_at.eq(Some(BASE_TIMESTAMP)))
+        .execute(&mut connection)
+        .expect("existing cached PR marked");
+    let pending = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("pending refresh targets");
+    let target_population = pending.targets.len();
+    assert!(target_population >= 1);
+    assert!(pending.targets.iter().any(|target| {
+        target.provider_repository_id == scope.provider_repository_id && target.needs_fact_refresh
+    }));
+    let complete = store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: full.generation,
+            expected_revision: first_page.state.revision,
+            items: vec![observation_item("newer-pr", 24, "New", PullRequestState::Open, &head)],
+            next_cursor: None,
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 4,
+        },
+    )
+    .expect("complete full refresh");
+    assert_eq!(complete.state.status, PullRequestSyncStatus::Complete);
+    let refreshed_targets = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("completed refresh targets");
+    assert!(refreshed_targets.targets.iter().any(|target| {
+        target.provider_repository_id == scope.provider_repository_id && !target.needs_fact_refresh
+    }));
+    let population: i64 = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+        .count()
+        .get_result(&mut connection)
+        .expect("PR population");
+    assert!(population >= 3);
+    let first_page_fact: Option<String> = pr_dsl::pull_request
+        .filter(pr_dsl::remote_pull_request_id.eq("older-pr"))
+        .select(pr_dsl::ci_status)
+        .first(&mut connection)
+        .expect("first page fact");
+    assert_eq!(first_page_fact.as_deref(), Some("failure"));
+}
+
+#[test]
+fn gitlab_stack_membership_uses_open_parent_branches_across_pages() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let scope = primary_sync_scope();
+    let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("begin sync");
+    let mut parent = observation_item("parent", 23, "Parent", PullRequestState::Open, &head);
+    parent.facts.head_ref_name = Some("feature-parent".to_string());
+    parent.facts.base_ref_name = Some("main".to_string());
+    let first = store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: started.generation,
+            expected_revision: started.revision,
+            items: vec![parent],
+            next_cursor: Some("second-page".to_string()),
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+        },
+    )
+    .expect("parent page");
+    let mut child = observation_item("child", 24, "Child", PullRequestState::Open, &head);
+    child.facts.head_ref_name = Some("feature-child".to_string());
+    child.facts.base_ref_name = Some("feature-parent".to_string());
+    let mut unrelated = observation_item("unrelated", 25, "Other", PullRequestState::Open, &head);
+    unrelated.facts.base_ref_name = Some("main".to_string());
+    store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: started.generation,
+            expected_revision: first.state.revision,
+            items: vec![child, unrelated],
+            next_cursor: None,
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 2,
+        },
+    )
+    .expect("complete page set");
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let rows: Vec<(String, Option<bool>)> = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+        .select((pr_dsl::remote_pull_request_id, pr_dsl::is_stacked))
+        .load(&mut connection)
+        .expect("stack rows");
+    let population = rows.len();
+    assert!(population >= 4);
+    assert_eq!(rows.iter().find(|row| row.0 == "parent").map(|row| row.1), Some(Some(false)));
+    assert_eq!(rows.iter().find(|row| row.0 == "child").map(|row| row.1), Some(Some(true)));
+    assert_eq!(rows.iter().find(|row| row.0 == "unrelated").map(|row| row.1), Some(Some(false)));
+
+    let restarted = store::begin_pull_request_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + TIME_STEP_SECONDS * 3,
+    )
+    .expect("next sync");
+    let mut closed_parent =
+        observation_item("parent", 23, "Parent", PullRequestState::Closed, &head);
+    closed_parent.facts.head_ref_name = Some("feature-parent".to_string());
+    closed_parent.facts.base_ref_name = Some("main".to_string());
+    store::ingest_pull_request_page(
+        &mut connection,
+        &PullRequestPage {
+            scope: scope.clone(),
+            generation: restarted.generation,
+            expected_revision: restarted.revision,
+            items: vec![closed_parent],
+            next_cursor: None,
+            observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 4,
+        },
+    )
+    .expect("closed parent page");
+    let child_is_stacked: Option<bool> = pr_dsl::pull_request
+        .filter(pr_dsl::remote_pull_request_id.eq("child"))
+        .select(pr_dsl::is_stacked)
+        .first(&mut connection)
+        .expect("child stack membership");
+    assert_eq!(child_is_stacked, Some(false));
 }
 
 fn observation_item(

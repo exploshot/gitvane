@@ -579,12 +579,23 @@ pub fn parse_change_request(
         },
         head_oid,
         base_oid,
-        changed_files: None,
+        changed_files: parse_changes_count(value)?,
         web_url: web_url_within(&wire::text(value, "web_url")?, instance.web_origin(), "web_url")?,
         created_at: Timestamp::from_field(value, "created_at")?,
         updated_at: Timestamp::from_field(value, "updated_at")?,
         native_stack: None,
     })
+}
+
+pub(crate) fn parse_changes_count(value: &Value) -> Result<Option<u64>> {
+    let Some(raw) = wire::optional_text(value, "changes_count")? else {
+        return Ok(None);
+    };
+    match raw.parse::<u64>() {
+        Ok(count) => Ok(Some(count)),
+        Err(_) if raw.ends_with('+') => Ok(None),
+        Err(_) => Err(wire::rejected("changes_count")),
+    }
 }
 
 pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {

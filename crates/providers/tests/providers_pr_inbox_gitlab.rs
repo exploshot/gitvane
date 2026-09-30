@@ -13,7 +13,7 @@ use providers::contract::{
     sync::{PullRequestSyncCursor, PullRequestSyncState},
     time::{Clock, SleepFuture, Sleeper},
 };
-use providers::gitlab::GitlabAdapter;
+use providers::gitlab::{parse_change_request, GitlabAdapter};
 use providers::transport::{
     jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger, ApiClient, HttpResponse,
     HttpTransport, ResponseFuture, TransportResult,
@@ -433,6 +433,40 @@ async fn malformed_merge_request_payloads_are_rejected() {
         assert_validation(fetch_first(&adapter, PrInboxBucket::Authored).await);
     }
     transport.assert_exhausted(expected_cases);
+
+    let repository_id = RemoteRepositoryId::from_number(42);
+    let change_request = |changes_count: Option<&str>| {
+        let mut value = merge_request(900, 7, 42, "group/project", false);
+        value["source_branch"] = json!("topic");
+        value["target_branch"] = json!("main");
+        value["web_url"] = json!("https://gitlab.com/group/project/-/merge_requests/7");
+        if let Some(changes_count) = changes_count {
+            value["changes_count"] = json!(changes_count);
+        }
+        value
+    };
+    assert_eq!(
+        parse_change_request(&change_request(Some("37")), scope.instance(), &repository_id)
+            .unwrap()
+            .changed_files,
+        Some(37),
+    );
+    assert_eq!(
+        parse_change_request(&change_request(Some("1000+")), scope.instance(), &repository_id)
+            .unwrap()
+            .changed_files,
+        None,
+    );
+    assert_eq!(
+        parse_change_request(&change_request(None), scope.instance(), &repository_id)
+            .unwrap()
+            .changed_files,
+        None,
+    );
+    assert!(matches!(
+        parse_change_request(&change_request(Some("abc")), scope.instance(), &repository_id),
+        Err(Error::Validation { .. }),
+    ));
 }
 
 #[tokio::test]

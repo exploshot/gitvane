@@ -448,11 +448,13 @@ describe('auto-paging the files section', () => {
       && failure.message === 'Second refresh failed')).toBe(true)
   })
 
-  it('shows the metadata total from first paint while page progress streams separately', async () => {
+  it('shows the GitLab metadata total from first paint while page progress streams separately', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), workspace = useWorkspaceStore()
+    useProvidersStore().accounts = useProvidersStore().accounts.map(candidate => candidate.connectionId === account.connectionId
+      ? { ...candidate, kind: 'gitLab' as const } : candidate)
     const id = open()
     const detail = review()
-    detail.request.changedFiles = 3145
+    detail.request.changedFiles = 37
     commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
     await reviews.load(id)
     workspace.activateTab(id)
@@ -464,8 +466,8 @@ describe('auto-paging the files section', () => {
     const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     await Promise.resolve()
 
-    expect(wrapper.text()).toContain(`Files changed (${reviewFilesCountLabel(3145, 1, true)})`)
-    expect(tasks.tasks.find(task => task.kind === 'pr-files')?.progress).toEqual({ completed: 1, total: 3145 })
+    expect(wrapper.text()).toContain(`Files changed (${reviewFilesCountLabel(37, 1, true)})`)
+    expect(tasks.tasks.find(task => task.kind === 'pr-files')?.progress).toEqual({ completed: 1, total: 37 })
     pending.resolve({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('second.ts')], nextCursor: null } } })
     await paging
     wrapper.unmount()

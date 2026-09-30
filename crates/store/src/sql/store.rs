@@ -627,6 +627,11 @@ fn write_repository_provider_link(
                     updated_at,
                 };
                 RepositoryProviderLinkRepository::upsert(connection, &record)?;
+                ReviewDraftRepository::rebind_for_provider_repository(
+                    connection,
+                    &provider_repository.id,
+                    &repository.id,
+                )?;
                 Ok(RepositoryProviderLinkOutcome::Linked(record))
             },
         ),

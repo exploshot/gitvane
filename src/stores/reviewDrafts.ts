@@ -239,6 +239,14 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       if (this.records[id] !== record) return
       if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath
         && record.pullRequestId === pullRequestId) return
+      if (record.localRepositoryId !== localRepositoryId || record.pullRequestId !== pullRequestId) {
+        record.saveGeneration += 1
+        if (record.draft !== null && localRepositoryId !== null && pullRequestId !== null) {
+          record.draft.localRepositoryId = localRepositoryId
+          record.draft.pullRequestId = pullRequestId
+          record.draft.worktreeId = null
+        }
+      }
       record.localRepositoryId = localRepositoryId
       record.repoPath = repoPath
       record.pullRequestId = pullRequestId

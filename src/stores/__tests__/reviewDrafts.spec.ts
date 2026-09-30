@@ -5,7 +5,7 @@ import { effectScope, nextTick, watchEffect } from 'vue'
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
-import type { DraftCommentDto, ReviewDraftDto, WorkspaceReview } from '@/types/generated/bindings'
+import type { DraftCommentDto, ReviewDraftDto, SaveReviewDraftRequest, WorkspaceReview } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   saveReviewDraft: vi.fn(),
@@ -190,6 +190,34 @@ describe('useReviewDraftsStore register', () => {
 
     expect(store.records[TAB_ID]?.syncState).toBe('saved')
     expect(store.records[TAB_ID]?.draft).not.toBeNull()
+  })
+
+  it('saves an existing draft through the replacement clone after sync relinks it', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      localRepositoryId: 'old-repo',
+      repoPath: '/old',
+      pullRequestId: 'pull-request-42',
+      syncState: 'saved',
+      draft: draft({ localRepositoryId: 'old-repo', pullRequestId: 'pull-request-42', worktreeId: 'old-worktree', comments: [comment()] }),
+    })
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'replacement-repo', repoPath: '/replacement' } })
+    commands.saveReviewDraft.mockImplementation(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: { ...request, state: 'drafting' } }))
+
+    await store.refreshRepository(TAB_ID)
+    expect(store.records[TAB_ID]?.draft?.localRepositoryId).toBe('replacement-repo')
+    expect(store.records[TAB_ID]?.draft?.worktreeId).toBeNull()
+    expect(store.records[TAB_ID]?.syncState).toBe('unsynced')
+
+    expect(await store.saveDraftNow(TAB_ID)).toBe(true)
+    expect(commands.saveReviewDraft).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'draft-1',
+      localRepositoryId: 'replacement-repo',
+      pullRequestId: 'pull-request-42',
+      worktreeId: null,
+    }))
+    expect(store.records[TAB_ID]?.draft?.localRepositoryId).toBe('replacement-repo')
+    expect(store.records[TAB_ID]?.syncState).toBe('saved')
   })
 })
 

@@ -6,9 +6,10 @@ use gitvane_core::repository_provider_links::{
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use std::path::Path;
 use store::{
-    open_app_sql_store, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
-    ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
-    StoredProviderKind, WorktreePresence, WorktreeRecord,
+    open_app_sql_store, CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
+    RepositoryRecord, ReviewDraftRecord, ReviewDraftState, ReviewDraftVerdict, SqlStore,
+    StoredDeployment, StoredProviderKind, WorktreePresence, WorktreeRecord,
 };
 use tempfile::TempDir;
 
@@ -20,6 +21,8 @@ const REMOTE_ID: &str = "42";
 const ACCOUNT_ID: &str = "1001";
 const CREDENTIAL: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn granted_worktree(git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
     if !git_dir.exists() {
@@ -512,6 +515,130 @@ async fn linked_clone_with_changed_remote_is_replaced_by_matching_clone() {
         .expect("replacement link lookup")
         .expect("replacement link");
     assert_eq!(link.local_repository_id, replacement_id);
+}
+
+#[tokio::test]
+async fn linked_clone_without_live_grant_keeps_link_until_grant_returns() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let local_id = known_clone(&store, &root, "linked", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "linked").await;
+    let original = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("link lookup")
+        .expect("persisted link");
+
+    let error =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |_| {
+            Ok(None)
+        })
+        .await
+        .expect_err("linked clone outside live session refused");
+    assert!(matches!(error, shared_errors::Error::RepositoryNotInSession { .. }));
+    let retained = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("retained link lookup")
+        .expect("link retained");
+    assert_eq!(retained.id, original.id);
+
+    let (resolved, _) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("restored grant resolves original link");
+    assert_eq!(resolved, local_id);
+    let restored = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("restored link lookup")
+        .expect("original link still present");
+    assert_eq!(restored.id, original.id);
+}
+
+#[tokio::test]
+async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let old_id = known_clone(&store, &root, "old", FULL_PATH, true).await;
+    let old_worktrees = store.list_worktrees(old_id.clone()).await.expect("old worktree lookup");
+    assert_eq!(old_worktrees.len(), 1);
+    select_clone(&store, &identity, &root, "old").await;
+    let pull_request_id = RecordId::generate().expect("pull request id");
+    let head_oid = CommitOid::parse(HEAD_OID).expect("head oid");
+    store
+        .upsert_pull_request(PullRequestRecord {
+            id: pull_request_id.clone(),
+            provider_repository_id: provider_id.clone(),
+            remote_pull_request_id: "pr-14".to_string(),
+            number: 14,
+            title: "review draft relink".to_string(),
+            state: PullRequestState::Open,
+            head_oid: head_oid.clone(),
+            fetched_at: 1,
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+        })
+        .await
+        .expect("pull request stored");
+    let draft_id = RecordId::generate().expect("draft id");
+    let original_draft = ReviewDraftRecord {
+        id: draft_id.clone(),
+        pull_request_id: pull_request_id.clone(),
+        local_repository_id: old_id,
+        worktree_id: Some(old_worktrees[0].id.clone()),
+        base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
+        head_oid,
+        state: ReviewDraftState::Drafting,
+        verdict: ReviewDraftVerdict::Pending,
+        body: "saved comment".to_string(),
+        updated_at: 1,
+    };
+    store.save_review_draft(original_draft.clone(), Vec::new()).await.expect("draft stored");
+    std::fs::remove_dir_all(root.path().join("old")).expect("old clone removed");
+    let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
+
+    let (resolved, _) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("replacement auto-linked");
+    assert_eq!(resolved, replacement_id);
+    let stored = store.find_review_draft(draft_id).await.expect("draft lookup").expect("draft");
+    assert_eq!(stored.local_repository_id, replacement_id);
+    assert_eq!(stored.worktree_id, None);
+    assert_eq!(stored.body, "saved comment");
+    let stale_save = store.save_review_draft(original_draft, Vec::new()).await;
+    assert!(matches!(stale_save, Err(shared_errors::Error::Validation { .. })));
+    let still_relinked = store
+        .find_review_draft(stored.id)
+        .await
+        .expect("relinked draft lookup")
+        .expect("relinked draft retained");
+    assert_eq!(still_relinked.local_repository_id, replacement_id);
+    let mut replacement_save = still_relinked;
+    replacement_save.body = "saved through replacement".to_string();
+    store
+        .save_review_draft(replacement_save.clone(), Vec::new())
+        .await
+        .expect("replacement clone saves draft");
+    let through_pull_request = store
+        .list_review_drafts_for_pull_request(pull_request_id)
+        .await
+        .expect("drafts for relinked pull request");
+    assert_eq!(through_pull_request.len(), 1);
+    assert_eq!(through_pull_request[0].local_repository_id, replacement_id);
+    assert_eq!(through_pull_request[0].body, replacement_save.body);
 }
 
 #[tokio::test]

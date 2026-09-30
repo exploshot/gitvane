@@ -523,26 +523,35 @@ pub async fn resolve_review_tab_repository_impl(
         let valid = if let Some(local) = local {
             let git_dir = Path::new(local.canonical_git_dir.as_str());
             if git_dir.exists() {
-                match admitted_worktree(git_dir) {
-                    Ok(Some(repo_path)) => {
-                        let path = Path::new(&repo_path);
-                        if path.exists() {
-                            match repository_link_discovery(path, git_dir) {
-                                Ok(discovery) => discovery.identities.iter().any(|remote| {
-                                    remote_matches_repository(
-                                        remote,
-                                        account.host.as_str(),
-                                        &provider_repository.full_path,
-                                    )
-                                }),
-                                Err(Error::Repo { .. }) => false,
-                                Err(error) => return Err(error),
+                match git_engine::discover_repository_root(git_dir, false) {
+                    Ok(_) => match admitted_worktree(git_dir) {
+                        Ok(Some(repo_path)) => {
+                            let path = Path::new(&repo_path);
+                            if path.exists() {
+                                match repository_link_discovery(path, git_dir) {
+                                    Ok(discovery) => discovery.identities.iter().any(|remote| {
+                                        remote_matches_repository(
+                                            remote,
+                                            account.host.as_str(),
+                                            &provider_repository.full_path,
+                                        )
+                                    }),
+                                    Err(Error::Repo { .. }) => false,
+                                    Err(error) => return Err(error),
+                                }
+                            } else {
+                                false
                             }
-                        } else {
-                            false
                         }
-                    }
-                    Ok(None) | Err(Error::Repo { .. }) => false,
+                        Ok(None) => {
+                            return Err(Error::RepositoryNotInSession {
+                                path: Some(git_dir.to_path_buf()),
+                            });
+                        }
+                        Err(Error::Repo { .. }) => false,
+                        Err(error) => return Err(error),
+                    },
+                    Err(Error::Repo { .. } | Error::RepositoryNotFound { .. }) => false,
                     Err(error) => return Err(error),
                 }
             } else {
@@ -628,7 +637,7 @@ pub async fn resolve_review_tab_repository_impl(
             };
             let repository = local_repository_record(store, &git_dir, &provider_repository).await?;
             let outcome = store
-                .persist_repository_provider_link(
+                .relink_repository_provider_link(
                     repository.clone(),
                     provider_repository,
                     now_unix_seconds()?,

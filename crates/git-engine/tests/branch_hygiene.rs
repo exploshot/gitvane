@@ -281,6 +281,7 @@ fn squashed_branch_is_landed_by_tree_equivalence() {
     assert_eq!(evidence.matched.len(), 1);
     assert_eq!(evidence.matched[0].branch_commit_oid, branch_tip.to_string());
     assert_eq!(evidence.matched[0].upstream_commit_oid, base_tip.to_string());
+    assert_eq!(entry(&report, WIP_BRANCH).commits_since_fork, Some(2));
 }
 
 #[test]
@@ -331,6 +332,53 @@ fn branch_whose_work_is_undone_contributes_nothing_and_is_landed() {
     assert_eq!(evidence.equivalence, BranchContentEquivalence::TreeEquivalence);
     assert_eq!(evidence.base_tip_oid, base_tip.to_string());
     assert!(evidence.matched.is_empty());
+    assert_eq!(entry(&report, WIP_BRANCH).commits_since_fork, Some(2));
+}
+
+#[test]
+fn cleanup_removes_patch_equivalent_landed_branch() {
+    let scratch = init_repo("hygiene-cleanup-patch-landed");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_middle =
+        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    let base_tip = commit_with_files(
+        &scratch.repo,
+        base_middle,
+        FEATURE_MESSAGE,
+        &[(FEATURE_FILE, FEATURE_CONTENT)],
+    );
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, WIP_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    let report = classify(&scratch);
+    assert!(report.entries.len() >= 1);
+    let classified = entry(&report, WIP_BRANCH);
+    assert!(matches!(
+        &classified.verdict,
+        BranchHygieneVerdict::Landed { evidence }
+            if evidence.equivalence == BranchContentEquivalence::PatchIdentity
+    ));
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: WIP_BRANCH.to_owned(),
+        tip_oid: classified.tip_oid.clone().unwrap(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: classified.verdict.clone(),
+    };
+
+    let result = git_engine::cleanup_branch(
+        scratch.path(),
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(result.branch_deleted);
+    assert!(scratch.repo.find_branch(WIP_BRANCH, git2::BranchType::Local).is_err());
 }
 
 #[test]

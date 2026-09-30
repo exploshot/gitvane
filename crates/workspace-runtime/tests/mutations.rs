@@ -154,6 +154,73 @@ fn merge_cleanup_removes_clean_linked_checkout_without_unborn_head() {
     assert!(repo.find_reference("refs/heads/finished").is_err());
 }
 
+#[test]
+fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
+    let (_root, path, _, _) = fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    branch_with_new_commit(&repo, "finished");
+    let linked = git_engine::add_worktree(
+        path.to_str().unwrap(),
+        "finished-worktree",
+        "finished-worktree",
+        "finished",
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let ignored = std::path::Path::new(&linked.worktree.path).join("private.env");
+    let second_ignored = std::path::Path::new(&linked.worktree.path).join("backup.env");
+    std::fs::write(repo.path().join("info/exclude"), "*.env\n").unwrap();
+    std::fs::write(&ignored, "keep this secret\n").unwrap();
+    std::fs::write(&second_ignored, "keep this too\n").unwrap();
+    let path_text = path.to_str().unwrap();
+    let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
+    git_engine::start_merge(
+        path_text,
+        "refs/heads/finished",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    let report = git_engine::classify_local_branches(
+        path_text,
+        "main",
+        git_engine::BranchHygieneLimits::standard(),
+    )
+    .unwrap();
+    assert!(report.entries.len() >= 1);
+    let finished = report.entries.iter().find(|entry| entry.branch_name == "finished").unwrap();
+    assert!(matches!(finished.verdict, shared_types::BranchHygieneVerdict::Landed { .. }));
+    let hygiene_condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: finished.verdict.clone(),
+    };
+    let hygiene_error = git_engine::cleanup_branch(
+        path_text,
+        &candidate,
+        &hygiene_condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(hygiene_error, Error::WorktreeRemoveIgnored { count: 2, .. }));
+
+    let error = git_engine::cleanup_merged_branch(
+        path_text,
+        &candidate,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::WorktreeRemoveIgnored { count: 2, .. }));
+    let removal = git_engine::remove_worktree(path_text, &linked.worktree.path, 0).unwrap_err();
+    assert!(matches!(removal, Error::WorktreeRemoveIgnored { count: 2, .. }));
+    assert!(ignored.is_file());
+    assert!(second_ignored.is_file());
+    assert!(repo.find_reference("refs/heads/finished").is_ok());
+    assert!(git2::Repository::open(&linked.worktree.path).is_ok());
+}
+
 #[cfg(unix)]
 #[test]
 fn merge_cleanup_preserves_untracked_file_created_by_reference_hook() {

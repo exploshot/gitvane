@@ -8,6 +8,7 @@ use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
+use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{get_worktree_state, list_worktrees};
 
 const OPERATION: &str = "merge_cleanup";
@@ -267,18 +268,11 @@ pub fn cleanup_branch(
             if classified != *verdict {
                 return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED));
             }
-            match verdict {
-                BranchHygieneVerdict::Landed { .. } => {
-                    if base.id() != tip
-                        && !repo
-                            .graph_descendant_of(base.id(), tip)
-                            .map_err(|error| git_err(OPERATION, error))?
-                    {
-                        return Err(refused(&candidate.branch_name, NOT_MERGED));
-                    }
-                }
-                BranchHygieneVerdict::Superseded { .. } => {}
-                _ => return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED)),
+            if !matches!(
+                verdict,
+                BranchHygieneVerdict::Landed { .. } | BranchHygieneVerdict::Superseded { .. }
+            ) {
+                return Err(refused(&candidate.branch_name, CLASSIFICATION_CHANGED));
             }
         }
     }
@@ -305,6 +299,13 @@ pub fn cleanup_branch(
             }
             if linked_worktree_is_dirty(&linked, environment)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: worktree.path.clone() });
+            }
+            let ignored_count = worktree_ignored_path_count(&linked)?;
+            if ignored_count > 0 {
+                return Err(Error::WorktreeRemoveIgnored {
+                    worktree_path: worktree.path.clone(),
+                    count: ignored_count,
+                });
             }
             if bound.is_some() {
                 return Err(refused(&candidate.branch_name, MULTIPLE_WORKTREES));
@@ -361,6 +362,13 @@ pub fn cleanup_branch(
             }
             if linked_worktree_is_dirty(&linked, environment)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: path.clone() });
+            }
+            let ignored_count = worktree_ignored_path_count(&linked)?;
+            if ignored_count > 0 {
+                return Err(Error::WorktreeRemoveIgnored {
+                    worktree_path: path.clone(),
+                    count: ignored_count,
+                });
             }
             remove_linked_worktree(&linked, path, &candidate.branch_name)
         })();

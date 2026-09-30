@@ -118,6 +118,36 @@ async fn cleanup_plan_skips_head_base_dirty_locked_and_main_then_keeps_clean_ent
     )));
 }
 
+#[test]
+fn cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches() {
+    let mut patch = entry("patch", false, None);
+    patch.verdict = BranchHygieneVerdict::Landed {
+        evidence: BranchLandedEvidence {
+            equivalence: BranchContentEquivalence::PatchIdentity,
+            base_tip_oid: "base-tip".to_owned(),
+            matched: Vec::new(),
+        },
+    };
+    let mut tree = entry("tree", false, None);
+    tree.verdict = BranchHygieneVerdict::Landed {
+        evidence: BranchLandedEvidence {
+            equivalence: BranchContentEquivalence::TreeEquivalence,
+            base_tip_oid: "base-tip".to_owned(),
+            matched: Vec::new(),
+        },
+    };
+    let report = BranchHygieneReport {
+        base_ref: "main".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "base-tip".to_owned(),
+        entries: vec![patch, tree],
+    };
+    assert!(report.entries.len() >= 2);
+    let plan = cleanup_plan(&report);
+    assert!(plan.len() >= 2);
+    assert!(plan.iter().all(|decision| matches!(decision, BranchCleanupDecision::Remove { .. })));
+}
+
 #[tokio::test]
 async fn cleanup_keeps_prior_actions_when_a_later_branch_fails() {
     let report = BranchHygieneReport {

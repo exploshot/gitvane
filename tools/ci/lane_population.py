@@ -19,12 +19,12 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1891),
+    'git-engine': ('git_engine_integration', 1892),
     'store': ('store_integration', 560),
     'ngg': ('ngg_integration', 391),
     'providers': ('providers_integration', 582),
     'shared-types': ('shared_types_integration', 287),
-    'workspace-runtime': ('workspace_runtime_integration', 270),
+    'workspace-runtime': ('workspace_runtime_integration', 272),
     'gitvane-cli': ('gitvane_cli_integration', 537),
 }
 RESTORED_COMMIT_ROW_TESTS = (
@@ -43,7 +43,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 283)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 285)
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '4fb29213c56d230cf81c9fda964a95fb59aaee6c377f029bb7e3891131ea8338',
     'store': 'b626c9b4181cb449763408063e2a9ef3e9a8cf381efe0c52b3656b0402956156',
@@ -55,7 +55,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': '5a63d52c043f12bc2ae2d372348ee2ebbcbe1c34aecb4dac5029c072f8fbe370',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1890),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1891),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 559),
 }
 REQUIRED_TEST_NAMES = {
@@ -65,11 +65,21 @@ REQUIRED_TEST_NAMES = {
         'diff_renames::selected_workdir_rename_retains_edited_hunk_without_listing_first',
         'branch_hygiene::cleanup_rejects_a_branch_advanced_after_classification',
         'branch_hygiene::reachable_landed_branch_reports_commits_since_its_merge_fork',
+        'branch_hygiene::cleanup_removes_patch_equivalent_landed_branch',
+    ),
+    'workspace-runtime': (
+        'branch_hygiene::cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches',
+        'mutations::merge_cleanup_and_worktree_remove_preserve_ignored_paths',
     ),
 }
 NEW_GIT_ENGINE_TEST_NAMES = {
     'branch_hygiene::cleanup_rejects_a_branch_advanced_after_classification',
     'branch_hygiene::reachable_landed_branch_reports_commits_since_its_merge_fork',
+    'branch_hygiene::cleanup_removes_patch_equivalent_landed_branch',
+}
+NEW_WORKSPACE_RUNTIME_TEST_NAMES = {
+    'branch_hygiene::cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches',
+    'mutations::merge_cleanup_and_worktree_remove_preserve_ignored_paths',
 }
 
 
@@ -211,8 +221,11 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
             raise ValueError(f'{identity}: no approved test inventory')
         baseline_names = (
             name for name in names
-            if package != 'git-engine'
-            or (not name.startswith('commit_row_actions::') and name not in NEW_GIT_ENGINE_TEST_NAMES)
+            if (package != 'git-engine' or (
+                not name.startswith('commit_row_actions::')
+                and name not in NEW_GIT_ENGINE_TEST_NAMES
+            ))
+            and (package != 'workspace-runtime' or name not in NEW_WORKSPACE_RUNTIME_TEST_NAMES)
         )
         basenames = sorted(name.rsplit('::', 1)[-1] for name in baseline_names)
         actual_digest = hashlib.sha256('\n'.join(basenames).encode()).hexdigest()

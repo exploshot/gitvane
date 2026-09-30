@@ -467,35 +467,44 @@ fn since_fork_count(
     max_walk_commits: usize,
 ) -> Result<Option<usize>, Error> {
     match verdict {
-        BranchHygieneVerdict::Diverged { evidence } => {
-            Ok(Some(evidence.branch_commits_since_fork.len()))
-        }
-        BranchHygieneVerdict::Superseded { evidence } => {
-            Ok(Some(evidence.matched.len() + evidence.unmatched_branch_commits.len()))
-        }
         BranchHygieneVerdict::Landed { evidence }
             if evidence.equivalence == BranchContentEquivalence::Reachable =>
         {
             reachable_since_fork_count(repository, base_tip, branch_tip, max_walk_commits)
         }
-        BranchHygieneVerdict::Landed { evidence } => Ok(Some(evidence.matched.len())),
         BranchHygieneVerdict::Gone { content, .. } => match content {
-            BranchContentVerdict::Diverged { evidence } => {
-                Ok(Some(evidence.branch_commits_since_fork.len()))
-            }
-            BranchContentVerdict::Superseded { evidence } => {
-                Ok(Some(evidence.matched.len() + evidence.unmatched_branch_commits.len()))
-            }
             BranchContentVerdict::Landed { evidence }
                 if evidence.equivalence == BranchContentEquivalence::Reachable =>
             {
                 reachable_since_fork_count(repository, base_tip, branch_tip, max_walk_commits)
             }
-            BranchContentVerdict::Landed { evidence } => Ok(Some(evidence.matched.len())),
             BranchContentVerdict::Unclassified { .. } => Ok(None),
+            _ => since_fork_from_merge_base(repository, base_tip, branch_tip),
         },
         BranchHygieneVerdict::Unclassified { .. } => Ok(None),
+        _ => since_fork_from_merge_base(repository, base_tip, branch_tip),
     }
+}
+
+fn since_fork_from_merge_base(
+    repository: &Repository,
+    base_tip: Oid,
+    branch_tip: Oid,
+) -> Result<Option<usize>, Error> {
+    let fork = match repository.merge_base(base_tip, branch_tip) {
+        Ok(fork) => fork,
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            let (ahead, _) = repository
+                .graph_ahead_behind(branch_tip, base_tip)
+                .map_err(|error| git_err(OPERATION, error))?;
+            return Ok(Some(ahead));
+        }
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    let (ahead, _) = repository
+        .graph_ahead_behind(branch_tip, fork)
+        .map_err(|error| git_err(OPERATION, error))?;
+    Ok(Some(ahead))
 }
 
 fn reachable_since_fork_count(
@@ -528,7 +537,7 @@ fn reachable_since_fork_count(
             }
         }
         if current.parent_count() == 0 {
-            break;
+            return since_fork_from_merge_base(repository, base_tip, branch_tip);
         }
         current = current.parent(0).map_err(|error| git_err(OPERATION, error))?;
     }

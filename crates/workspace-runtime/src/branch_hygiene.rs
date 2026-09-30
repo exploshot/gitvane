@@ -2,8 +2,8 @@ use crate::mutations::MutationOperation;
 use git_engine::{BranchCleanupCondition, MergeCleanupCandidate};
 use shared_errors::Result as SharedResult;
 use shared_types::{
-    BranchContentEquivalence, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
-    BranchWorktreeCleanliness, MergeCleanup,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchWorktreeCleanliness,
+    MergeCleanup,
 };
 use std::future::Future;
 
@@ -126,9 +126,6 @@ fn cleanup_decision(entry: &BranchHygieneEntry, base_ref_name: &str) -> BranchCl
         Some("HEAD")
     } else if format!("{LOCAL_BRANCH_REF_PREFIX}{}", entry.branch_name) == base_ref_name {
         Some("base")
-    } else if matches!(&entry.verdict, BranchHygieneVerdict::Landed { evidence } if evidence.equivalence != BranchContentEquivalence::Reachable)
-    {
-        Some("tip not reachable from base")
     } else if entry.worktrees.iter().any(|worktree| worktree.is_main) {
         Some("main worktree")
     } else if entry.worktrees.iter().any(|worktree| worktree.is_current) {

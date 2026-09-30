@@ -119,6 +119,14 @@ pub fn worktree_has_local_changes(repo_path: &str) -> Result<bool, Error> {
     worktree_has_changes(repo_path, true)
 }
 
+pub(crate) fn worktree_ignored_path_count(repo: &Repository) -> Result<usize, Error> {
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).include_ignored(true).recurse_ignored_dirs(true);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|error| git_err(STATUSES_OPERATION, error))?;
+    Ok(statuses.iter().filter(|entry| entry.status().contains(Status::IGNORED)).count())
+}
+
 pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
     worktree_has_changes(repo_path, false)
 }

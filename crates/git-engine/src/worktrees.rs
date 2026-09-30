@@ -22,7 +22,7 @@ use crate::{
     git_environment::{select_repository_location_without_selection, GitEnvironmentPolicy},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
-    status::get_repository_status,
+    status::{get_repository_status, worktree_ignored_path_count},
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
@@ -974,6 +974,16 @@ pub fn remove_worktree(
     if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
         return Err(Error::WorktreeRemoveDirty { worktree_path: worktree_path.to_string() });
     }
+    if force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_repository(&state.worktree.path)?;
+        let count = worktree_ignored_path_count(&linked)?;
+        if count > 0 {
+            return Err(Error::WorktreeRemoveIgnored {
+                worktree_path: state.worktree.path.clone(),
+                count,
+            });
+        }
+    }
 
     let mut options = WorktreePruneOptions::new();
     options.valid(true).working_tree(true).locked(force >= FORCE_OVERRIDE_LOCKED);
@@ -1759,8 +1769,11 @@ fn worktree_removal_blockers(
     if state.worktree.locked && force < FORCE_OVERRIDE_LOCKED {
         blockers.push(ConsequenceBlocker::WorktreeLocked);
     }
-    if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
-        blockers.push(ConsequenceBlocker::DirtyWorktree);
+    if force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_repository(&state.worktree.path)?;
+        if !state.status.entries.is_empty() || worktree_ignored_path_count(&linked)? > 0 {
+            blockers.push(ConsequenceBlocker::DirtyWorktree);
+        }
     }
     for record in worktree_records(repo)? {
         if record.branch_name.as_deref() == Some(branch_name) && record.path != state.worktree.path

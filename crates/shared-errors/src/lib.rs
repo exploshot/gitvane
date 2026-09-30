@@ -445,6 +445,9 @@ pub enum Error {
     #[error("'{worktree_path}' contains modified or untracked files, use --force to delete it")]
     WorktreeRemoveDirty { worktree_path: String },
 
+    #[error("'{worktree_path}' contains {count} ignored paths")]
+    WorktreeRemoveIgnored { worktree_path: String, count: usize },
+
     #[error("'{worktree_path}' is not a working tree")]
     WorktreeNotAWorkingTree { worktree_path: String },
 

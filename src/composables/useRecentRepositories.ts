@@ -88,12 +88,15 @@ export const useRecentRepositories = defineStore('recentRepositories', {
       this.storageUnavailable = false
       return removed
     },
-    restoreRepository(entry: RecentRepository): boolean {
-      const next = [...this.repositories.filter((candidate) => candidate.path !== entry.path), entry]
-        .sort((left, right) => right.openedAt - left.openedAt)
+    restoreRepository(entry: RecentRepository, restoredAt = Date.now()): boolean {
+      const restored = { path: canonicalRepositoryPath(entry.path),
+        openedAt: Math.max(restoredAt, ...this.repositories.map((candidate) => candidate.openedAt)) }
+      if (!isRecentRepository(restored)) return false
+      const next = [restored, ...this.repositories.filter((candidate) => canonicalRepositoryPath(candidate.path) !== restored.path)]
         .slice(0, RECENT_REPOSITORIES_LIMIT)
       const key = currentRecentRepositoriesKey()
-      if (key === null || !writeStoredJson(key, next)) {
+      if (key === null || !writeStoredJson(key, next)
+        || !readRecentRepositories().some((candidate) => candidate.path === restored.path)) {
         this.storageUnavailable = true
         return false
       }

@@ -852,6 +852,16 @@ export const useRepositoryStore = defineStore('repository', {
         }
       }
     },
+    applyCheckedStatus(repoPath: string, status: RepositoryStatus, tabId: TabId): void {
+      const tab = this.resolveTab(tabId)
+      if (tab === null || tab.state.repoPath !== repoPath || tab.state.loadState !== 'ready') return
+      ++tab.handles.statusGeneration
+      tab.state.status = status
+      tab.state.stagingError = null
+      tab.state.refreshError = null
+      tab.state.worktreeRows = tab.state.worktreeRows.map((row) => row.worktree.path === repoPath && row.state !== null
+        ? { ...row, state: { ...row.state, status } } : row)
+    },
     async refreshStagingStatus(tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)

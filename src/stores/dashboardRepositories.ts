@@ -15,8 +15,8 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
-import type { RepositoryGrantList } from '@/types/generated/bindings'
-import { errorMessage } from '@/utils/ipcError'
+import type { IpcError, RepositoryGrantList } from '@/types/generated/bindings'
+import { errorMessage, toIpcError } from '@/utils/ipcError'
 
 const FOCUS_REFRESH_TOAST_KEY = 'dashboard-focus-refresh'
 const disposeInstances = new Set<() => void>()
@@ -94,6 +94,33 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     snapshots.value[path] = previous?.status === undefined || previous.status === null
       ? unavailable(message, detail)
       : { ...previous, phase: 'stale', message: WORKSPACE_COPY.stale, detail }
+  }
+
+  async function checkPath(path: string): Promise<IpcError | null> {
+    try {
+      if (pending !== null) await pending
+      const result = await fetchRepositoryStatus(path)
+      if (result.status === 'error') {
+        fail(path, WORKSPACE_COPY.unavailable, result.error.message)
+        return result.error
+      }
+      if (!isDashboardRepositoryStatus(result.data)) {
+        const error: IpcError = { code: 'validation', message: WORKSPACE_COPY.invalidStatusResponse }
+        fail(path, WORKSPACE_COPY.unavailable, error.message)
+        return error
+      }
+      const previous = snapshots.value[path]
+      snapshots.value[path] = { phase: 'ready', status: result.data, branches: previous?.branches ?? null,
+        checkedAt: Date.now(), message: previous?.branches === null || previous?.branches === undefined
+          ? WORKSPACE_COPY.branchUnavailable : null, detail: null }
+      const tab = workspace.repositoryTabFor(path)
+      if (tab !== null) repository.applyCheckedStatus(path, result.data, tab.id)
+      return null
+    } catch (reason: unknown) {
+      const error = toIpcError(reason, WORKSPACE_COPY.invalidStatusResponse)
+      fail(path, WORKSPACE_COPY.unavailable, error.message)
+      return error
+    }
   }
 
   async function readSnapshot(path: string, generation: number): Promise<void> {
@@ -291,7 +318,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   disposeInstances.add(dispose)
   onScopeDispose(dispose)
 
-  return { snapshots, rows, statusIssues, statusIssueRequest, showStatusIssues, refreshing, active, activate, deactivate, refresh }
+  return { snapshots, rows, statusIssues, statusIssueRequest, showStatusIssues, refreshing, active, activate, deactivate, refresh, checkPath }
 })
 
 if (import.meta.hot) {

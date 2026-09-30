@@ -26,6 +26,7 @@ function attention(entries: StatusEntry[] = [], path = '/repo') {
   useWorkspaceStore(pinia).openRepositoryTab(path)
   useRecentRepositories(pinia).recordRepository(path, 1)
   repository.$patch({ repoPath: path, loadState: 'ready', status: { head: 'main', headSha: null, detached: false, entries } })
+  vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: null, detached: false, entries } })
   const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
   return { wrapper, repository, shell: useShellStore(pinia), dashboard: useDashboardRepositoriesStore(pinia), toasts: useToastStore(pinia) }
 }
@@ -138,9 +139,9 @@ describe('Dashboard attention', () => {
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.get('li button').text()).toBe(DASHBOARD_ATTENTION_COPY.staleAction)
     const order: string[] = []
-    const refresh = vi.spyOn(dashboard, 'refresh').mockImplementation(async () => {
-      order.push('refresh')
-      repository.stagingError = null
+    vi.mocked(commands.getRepositoryStatus).mockImplementation(async () => {
+      order.push('status')
+      return { status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [] } }
     })
     vi.spyOn(shell, 'navigate').mockImplementation((destination) => {
       order.push('navigate')
@@ -148,16 +149,21 @@ describe('Dashboard attention', () => {
     })
     await wrapper.get('li button').trigger('click')
     await flushPromises()
-    expect(refresh).toHaveBeenCalledTimes(1)
-    expect(order.indexOf('refresh')).toBeLessThan(order.indexOf('navigate'))
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1)
+    expect(order.indexOf('status')).toBeLessThan(order.indexOf('navigate'))
+    expect(repository.status?.entries).toEqual([])
+    expect(dashboard.rows[0]?.status?.entries).toEqual([])
+    expect(repository.stagingError).toBeNull()
     expect(shell.repositorySurface).toBe('graph')
   })
 
   it('keeps the dashboard open and shows the status error when checking again fails', async () => {
-    const { wrapper, repository, dashboard, shell, toasts } = attention([conflict])
+    const { wrapper, repository, shell, toasts } = attention([conflict])
     repository.stagingError = { code: 'ipc', message: 'Disk unavailable' }
     await wrapper.vm.$nextTick()
-    vi.spyOn(dashboard, 'refresh').mockResolvedValue()
+    vi.mocked(commands.getRepositoryStatus).mockResolvedValue({
+      status: 'error', error: { code: 'ipc', message: 'Disk unavailable' },
+    })
 
     await wrapper.get('li button').trigger('click')
     await flushPromises()
@@ -167,6 +173,78 @@ describe('Dashboard attention', () => {
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
     expect(toasts.items[0]?.message).toBe('Disk unavailable')
+  })
+
+  it('shows a toast and stays on the dashboard when checking changed files fails', async () => {
+    const { wrapper, shell, toasts } = attention([changed])
+    vi.mocked(commands.getRepositoryStatus).mockResolvedValue({
+      status: 'error', error: { code: 'ipc', message: 'Status read failed' },
+    })
+
+    await wrapper.get('li button').trigger('click')
+    await flushPromises()
+
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1)
+    expect(shell.activeView).toBe('home')
+    expect(wrapper.get('[role="alert"]').text()).toBe('Status read failed')
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.kind).toBe('error')
+    expect(toasts.items[0]?.message).toBe('Status read failed')
+  })
+
+  it('stays on the dashboard when opening fails after a successful status check', async () => {
+    const path = '/unopened'
+    const pinia = createPinia()
+    useRecentRepositories(pinia).recordRepository(path, 1)
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.snapshots[path] = { phase: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [changed] },
+      branches: null, checkedAt: 1, message: null, detail: null }
+    const repository = useRepositoryStore(pinia)
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
+      repository.$patch({ repoPath: path, loadState: 'error' })
+    })
+    vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({
+      status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [changed] },
+    })
+    const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
+    const shell = useShellStore(pinia)
+    const toasts = useToastStore(pinia)
+
+    await wrapper.get('li button').trigger('click')
+    await flushPromises()
+
+    expect(repository.loadRepository).toHaveBeenCalledWith(path, expect.any(String))
+    expect(shell.activeView).toBe('home')
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.kind).toBe('error')
+    expect(wrapper.get('[role="alert"]').text()).toBe(DASHBOARD_ATTENTION_COPY.openFailed)
+  })
+
+  it('shows the load status error even when repository loading reports ready', async () => {
+    const path = '/unopened-status'
+    const pinia = createPinia()
+    useRecentRepositories(pinia).recordRepository(path, 1)
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.snapshots[path] = { phase: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [changed] },
+      branches: null, checkedAt: 1, message: null, detail: null }
+    const repository = useRepositoryStore(pinia)
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async () => {
+      repository.$patch({ repoPath: path, loadState: 'ready', stagingError: { code: 'ipc', message: 'Working tree unreadable' } })
+    })
+    vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({
+      status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [changed] },
+    })
+    const wrapper = mount(GcAttentionQueue, { global: { plugins: [pinia] } })
+    const shell = useShellStore(pinia)
+    const toasts = useToastStore(pinia)
+
+    await wrapper.get('li button').trigger('click')
+    await flushPromises()
+
+    expect(shell.activeView).toBe('home')
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.message).toBe('Working tree unreadable')
+    expect(wrapper.get('[role="alert"]').text()).toBe('Working tree unreadable')
   })
 
   it('makes a detached HEAD inspectable without changing the selected commit', async () => {

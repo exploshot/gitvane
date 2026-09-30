@@ -35,19 +35,18 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
   pendingAction.value = action
   actionError.value = null
   try {
-    if (stale) {
-      await dashboard.refresh()
-      const refreshed = dashboard.rows.find((row) => row.path === path)
-      if (refreshed === undefined || refreshed.phase !== 'ready' || refreshed.summary === null) {
-        const message = errorMessage({ message: refreshed?.detail }, DASHBOARD_ATTENTION_COPY.refreshFailed)
-        actionError.value = message
-        toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
-        return
-      }
+    const failure = await dashboard.checkPath(path)
+    if (failure !== null) {
+      const message = errorMessage(failure, DASHBOARD_ATTENTION_COPY.refreshFailed)
+      actionError.value = message
+      toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
+      return
     }
-    await openPath(path)
-    if (repoPath.value !== path || loadState.value !== 'ready') {
-      actionError.value = DASHBOARD_ATTENTION_COPY.openFailed
+    await openPath(path, null, { deferNavigation: true })
+    if (repoPath.value !== path || loadState.value !== 'ready' || repository.status === null || repository.stagingError !== null) {
+      const message = errorMessage(repository.stagingError, DASHBOARD_ATTENTION_COPY.openFailed)
+      actionError.value = message
+      toasts.show({ key: `dashboard-attention-open:${path}`, kind: 'error', message })
       return
     }
     if (stale) {
@@ -59,7 +58,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
   } catch (reason: unknown) {
     const message = errorMessage(reason, DASHBOARD_ATTENTION_COPY.openFailed)
     actionError.value = message
-    if (stale) toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
+    toasts.show({ key: `dashboard-attention-open:${path}`, kind: 'error', message })
   } finally {
     pendingPath.value = null
     pendingAction.value = null

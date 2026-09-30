@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::error::IpcError;
 use crate::provider_commands::{
-    Connection, PrFactRefreshEvent, ProviderService, PR_FACT_REFRESH_EVENT,
+    Connection, PrFactRefreshEvent, PrFactRefreshOutcome, ProviderService, PR_FACT_REFRESH_EVENT,
 };
 
 pub async fn sync_pull_requests_with_clock(
@@ -78,12 +78,10 @@ pub async fn sync_pull_requests(
         .await
         .map_err(IpcError::from)?;
     if let PrSyncSummary::Synced { provider_account_id, .. } = &summary {
+        let outcome = PrFactRefreshOutcome::from_sync_summary(&summary);
         app.emit(
             PR_FACT_REFRESH_EVENT,
-            PrFactRefreshEvent {
-                provider_account_id: provider_account_id.clone(),
-                succeeded: true,
-            },
+            PrFactRefreshEvent { provider_account_id: provider_account_id.clone(), outcome },
         )
         .map_err(|_| {
             IpcError::from(Error::Validation {

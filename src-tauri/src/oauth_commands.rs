@@ -7,10 +7,10 @@ use shared_errors::Error;
 use shared_types::provider::{
     ProviderOAuthAvailability, ProviderSignInRequest, ProviderSignInStatus,
 };
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::error::IpcError;
-use crate::provider_commands::ProviderService;
+use crate::provider_commands::{app_fact_refresh_emitter, FactRefreshEmitter, ProviderService};
 
 const BROWSER_UNAVAILABLE: &str = "the system browser could not be opened";
 
@@ -25,20 +25,34 @@ impl BrowserOpener for SystemBrowserOpener {
 
 pub struct ProviderSignInSink {
     service: Arc<ProviderService>,
+    fact_refresh_emitter: FactRefreshEmitter,
 }
 
 impl SignInSink for ProviderSignInSink {
     fn connect(&self, completion: SignInCompletion) -> ConnectFuture<'_> {
-        Box::pin(async move { self.service.connect_oauth(completion).await })
+        Box::pin(async move {
+            let account = self.service.connect_oauth(completion).await?;
+            self.service
+                .enqueue_fact_refresh_for_account(
+                    account.provider_account_id.clone(),
+                    Arc::clone(&self.fact_refresh_emitter),
+                )
+                .await;
+            Ok(account)
+        })
     }
 }
 
 pub fn sign_in_registry(
     service: Arc<ProviderService>,
+    app: AppHandle,
 ) -> shared_errors::Result<Arc<SignInRegistry>> {
     gitvane_core::oauth::sign_in_registry(
         Arc::new(SystemBrowserOpener),
-        Arc::new(ProviderSignInSink { service }),
+        Arc::new(ProviderSignInSink {
+            service,
+            fact_refresh_emitter: app_fact_refresh_emitter(app),
+        }),
     )
 }
 

@@ -12,14 +12,14 @@ const PR_FACT_REFRESH_ERROR_TOAST_KEY = 'pr-fact-refresh-error'
 
 export interface PrFactRefreshEvent {
   providerAccountId: string
-  succeeded: boolean
+  outcome: 'succeeded' | 'syncFailed' | 'targetListingFailed'
 }
 
 export function isPrFactRefreshEvent(value: unknown): value is PrFactRefreshEvent {
   if (typeof value !== 'object' || value === null) return false
   const event = value as Record<string, unknown>
   return typeof event.providerAccountId === 'string' && event.providerAccountId.length > 0
-    && typeof event.succeeded === 'boolean'
+    && (event.outcome === 'succeeded' || event.outcome === 'syncFailed' || event.outcome === 'targetListingFailed')
 }
 
 export function usePullRequestFactRefresh(): Promise<void> {
@@ -35,7 +35,7 @@ export function usePullRequestFactRefresh(): Promise<void> {
     if (!isTauri()) { listenerReady(); return }
     void listen<unknown>(PR_FACT_REFRESH_EVENT, event => {
       if (!alive || !isPrFactRefreshEvent(event.payload)) return
-      if (!event.payload.succeeded) {
+      if (event.payload.outcome !== 'succeeded') {
         toasts.show({ key: PR_FACT_REFRESH_ERROR_TOAST_KEY, kind: 'error', message: PR_DASHBOARD_COPY.syncError })
       }
       if (views.providerAccountId === event.payload.providerAccountId) void views.refreshMatchCounts()

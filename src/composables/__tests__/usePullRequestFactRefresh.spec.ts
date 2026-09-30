@@ -60,7 +60,7 @@ describe('PR fact refresh completion', () => {
       rows: [{ pullRequest, repositoryRemoteId: untouchedRepositoryId, repositoryFullPath: 'team/untouched' }],
       truncated: false,
     })
-    event.callback?.({ payload: { providerAccountId: accountId, succeeded: true } })
+    event.callback?.({ payload: { providerAccountId: accountId, outcome: 'succeeded' } })
     await flushPromises()
     expect(dashboard.items).toHaveLength(1)
     expect(dashboard.viewRows[0]?.repositoryRemoteId).toBe(untouchedRepositoryId)
@@ -71,9 +71,18 @@ describe('PR fact refresh completion', () => {
   it('maps an automatic refresh failure to a toast', async () => {
     const host = mount(Host)
     await flushPromises()
-    event.callback?.({ payload: { providerAccountId: accountId, succeeded: false } })
+    event.callback?.({ payload: { providerAccountId: accountId, outcome: 'syncFailed' } })
     await flushPromises()
     expect(useToastStore().items.at(-1)?.message).toBe(PR_DASHBOARD_COPY.syncError)
+    host.unmount()
+  })
+
+  it('maps a target-listing setup failure to a toast', async () => {
+    const host = mount(Host)
+    await flushPromises()
+    event.callback?.({ payload: { providerAccountId: accountId, outcome: 'targetListingFailed' } })
+    await flushPromises()
+    expect(useToastStore().items.at(-1)).toMatchObject({ kind: 'error', message: PR_DASHBOARD_COPY.syncError })
     host.unmount()
   })
 })

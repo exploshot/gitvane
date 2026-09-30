@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useToastStore } from '@/stores/toasts'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
   customView,
@@ -106,6 +107,22 @@ describe('GcSavedPrViewPanel', () => {
     expect(sent).toHaveLength(owned.length)
     expect(new Set(sent)).toEqual(new Set(owned))
     expect(sent).toEqual(idsAfterMove(owned, focused.id, 1))
+  })
+
+  it('shows mutation failures through the toast without an inline raw error', async () => {
+    const { wrapper, store } = await mountPanel()
+    mockCommands.reorderSavedPrViews.mockResolvedValue({
+      status: 'error',
+      error: { code: 'savedPrView', message: 'raw database error' },
+    })
+
+    const moved = await store.reorder('custom-1', -1)
+    await flushPromises()
+
+    expect(moved).toBe(false)
+    expect(useToastStore().items.at(-1)?.message).toBe(SAVED_PR_VIEW_COPY.operationFailed)
+    expect(wrapper.find('[data-ui="saved-pr-views.mutation-error"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('raw database error')
   })
 
   it('names every owned id when the move-down button reorders a row', async () => {

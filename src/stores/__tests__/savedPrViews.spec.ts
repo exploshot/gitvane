@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import { useToastStore } from '@/stores/toasts'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
@@ -287,7 +288,7 @@ describe('savedPrViews store', () => {
     expect(store.selectedViewId).toBeNull()
   })
 
-  it('reports a refused reorder without rewriting the listed order', async () => {
+  it('shows a mapped toast for a refused reorder without rewriting the listed order', async () => {
     const store = await loadedStore()
     const before = store.orderedIds
     mockCommands.reorderSavedPrViews.mockResolvedValue({
@@ -299,8 +300,42 @@ describe('savedPrViews store', () => {
     await flushPromises()
 
     expect(moved).toBe(false)
-    expect(store.mutationError).toBe('order incomplete')
+    expect(useToastStore().items.at(-1)).toMatchObject({ kind: 'error', message: SAVED_PR_VIEW_COPY.operationFailed })
+    expect(useToastStore().items.at(-1)?.message).not.toContain('order incomplete')
     expect(store.orderedIds).toEqual(before)
+  })
+
+  it('shows a mapped toast for a refused edit', async () => {
+    const store = await loadedStore()
+    const view = customView()
+    mockCommands.upsertSavedPrView.mockResolvedValue({
+      status: 'error',
+      error: { code: 'savedPrView', message: 'database path leaked' },
+    })
+
+    const saved = await store.save({ id: view.id, name: view.name, filter: view.filter, sortOrder: view.sortOrder })
+
+    expect(saved).toBe(false)
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledTimes(1)
+    expect(useToastStore().items.at(-1)).toMatchObject({ kind: 'error', message: SAVED_PR_VIEW_COPY.operationFailed })
+    expect(useToastStore().items.at(-1)?.message).not.toContain('database path leaked')
+  })
+
+  it('shows a mapped toast for a refused delete without removing the view', async () => {
+    const store = await loadedStore()
+    const before = store.orderedIds
+    mockCommands.deleteSavedPrView.mockResolvedValue({
+      status: 'error',
+      error: { code: 'savedPrView', message: 'delete SQL leaked' },
+    })
+
+    const removed = await store.remove('custom-2')
+
+    expect(removed).toBe(false)
+    expect(mockCommands.deleteSavedPrView).toHaveBeenCalledWith(SAVED_PR_VIEW_ACCOUNT_ID, 'custom-2')
+    expect(store.orderedIds).toEqual(before)
+    expect(useToastStore().items.at(-1)).toMatchObject({ kind: 'error', message: SAVED_PR_VIEW_COPY.operationFailed })
+    expect(useToastStore().items.at(-1)?.message).not.toContain('delete SQL leaked')
   })
 
   it('makes no IPC call and shows no list until an account is selected', async () => {

@@ -18,7 +18,7 @@ const props = withDefaults(defineProps<{ accountId: string | null; accountFailur
 const store = useSavedPrViewsStore()
 const {
   providerAccountId, entries, limit, truncated, loadState, loadError, countError,
-  selectedViewId, matchCounts, mutationPending, mutationError,
+  selectedViewId, matchCounts, mutationPending,
   reorderable, countsTruncated, nextSortOrder,
 } = storeToRefs(store)
 const { listRef, activeIndex, activate, onKeydown, reorder } = useSavedPrViewPanel(() => props.accountId)
@@ -138,7 +138,6 @@ async function confirmRemoval(id: string): Promise<void> {
         </ul>
         <p :data-ui="`${NAMESPACE}.reorder-hint`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.reorderHint }}</p>
       </template>
-      <p v-if="mutationError !== null" role="alert" :data-ui="`${NAMESPACE}.mutation-error`" class="saved-view-panel-note">{{ mutationError }}</p>
     </div>
 
     <GcSavedPrViewEditor

@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 
 import {
-  SavedPrViewApiError,
   deleteSavedPrView,
   listSavedPrViews,
   previewSavedPrViewMatches,
@@ -18,7 +17,6 @@ import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_COUNT_BUDGET } from '@/constants/save
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
-import { errorMessage } from '@/utils/ipcError'
 import type {
   PrQuery,
   SavedPrViewDto,
@@ -41,19 +39,14 @@ export interface SavedPrViewsState {
   selectedViewId: string | null
   matchCounts: Record<string, SavedPrViewMatchPreview>
   mutationPending: boolean
-  mutationError: string | null
   generation: number
   loadGeneration: number
   countGeneration: number
 }
 
-function failureMessage(reason: unknown): string {
-  if (reason instanceof SavedPrViewApiError) return reason.ipcError.message
-  return errorMessage(reason, SAVED_PR_VIEW_COPY.operationFailed)
-}
-
 const SAVED_VIEW_LOAD_TOAST_KEY = 'saved-pr-view-load-error'
 const SAVED_VIEW_COUNT_TOAST_KEY = 'saved-pr-view-count-error'
+const SAVED_VIEW_MUTATION_TOAST_KEY = 'saved-pr-view-mutation-error'
 
 export const useSavedPrViewsStore = defineStore('savedPrViews', {
   state: (): SavedPrViewsState => ({
@@ -68,7 +61,6 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
     selectedViewId: null,
     matchCounts: {},
     mutationPending: false,
-    mutationError: null,
     generation: 0,
     loadGeneration: 0,
     countGeneration: 0,
@@ -111,7 +103,6 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       this.matchCounts = {}
       this.loadError = null
       this.countError = null
-      this.mutationError = null
       this.mutationPending = false
       this.loadState = 'idle'
       if (providerAccountId !== null) void this.load()
@@ -186,13 +177,14 @@ export const useSavedPrViewsStore = defineStore('savedPrViews', {
       if (accountId === null || this.mutationPending) return false
       const generation = this.generation
       this.mutationPending = true
-      this.mutationError = null
       try {
         let result: T
         try {
           result = await operation(accountId)
-        } catch (reason: unknown) {
-          if (generation === this.generation) this.mutationError = failureMessage(reason)
+        } catch {
+          if (generation === this.generation) {
+            useToastStore().show({ key: SAVED_VIEW_MUTATION_TOAST_KEY, kind: 'error', message: SAVED_PR_VIEW_COPY.operationFailed })
+          }
           return false
         }
         if (generation !== this.generation) return false

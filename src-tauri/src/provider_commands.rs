@@ -1,5 +1,4 @@
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use gitvane_core::provider_adapter::{
@@ -29,6 +28,7 @@ use providers::transport::{
 };
 use shared_errors::Error;
 use shared_types::provider::*;
+use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
     ResolveRemoteBranchReviewResolution, WorkspaceReview,
@@ -46,12 +46,43 @@ pub(crate) const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not
 pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
 const BROWSER_REVIEW_OPEN_FAILED: &str = "Could not open the pull request in your browser";
 pub const PR_FACT_REFRESH_EVENT: &str = "pr-facts-refreshed";
+pub(crate) type FactRefreshEmitter =
+    Arc<dyn Fn(PrFactRefreshEvent) -> Result<(), Error> + Send + Sync>;
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PrFactRefreshEvent {
     pub(crate) provider_account_id: String,
-    pub(crate) succeeded: bool,
+    pub(crate) outcome: PrFactRefreshOutcome,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum PrFactRefreshOutcome {
+    Succeeded,
+    SyncFailed,
+    TargetListingFailed,
+}
+
+impl PrFactRefreshOutcome {
+    pub(crate) fn from_sync_summary(summary: &PrSyncSummary) -> Self {
+        match summary {
+            PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => Self::Succeeded,
+            PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => Self::SyncFailed,
+        }
+    }
+}
+
+pub(crate) fn app_fact_refresh_emitter(app: AppHandle) -> FactRefreshEmitter {
+    Arc::new(move |event| {
+        app.emit(PR_FACT_REFRESH_EVENT, event)
+            .map_err(|_| invalid("PR fact refresh event could not be emitted"))
+    })
+}
+
+enum FactRefreshRunState {
+    Running,
+    RerunRequested,
 }
 
 pub struct Connection {
@@ -285,7 +316,7 @@ pub struct ProviderService {
     credentials: Arc<dyn ApiCredentialStore>,
     sessions: Arc<SessionDependencies>,
     state: tokio::sync::Mutex<ProviderConnections>,
-    fact_refresh_running: AtomicBool,
+    fact_refresh_queue: tokio::sync::Mutex<HashMap<String, FactRefreshRunState>>,
 }
 
 impl ProviderService {
@@ -315,7 +346,7 @@ impl ProviderService {
                 account_ids: HashMap::new(),
                 unavailable: Vec::new(),
             }),
-            fact_refresh_running: AtomicBool::new(false),
+            fact_refresh_queue: tokio::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -349,7 +380,7 @@ impl ProviderService {
             credentials,
             sessions,
             state: tokio::sync::Mutex::new(restored),
-            fact_refresh_running: AtomicBool::new(false),
+            fact_refresh_queue: tokio::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -405,26 +436,68 @@ impl ProviderService {
         self.accounts().await
     }
 
-    pub fn enqueue_pending_fact_refresh(self: &Arc<Self>, app: AppHandle) {
-        if self.fact_refresh_running.swap(true, Ordering::AcqRel) {
+    pub(crate) async fn enqueue_fact_refresh_for_account(
+        self: &Arc<Self>,
+        provider_account_id: String,
+        emit: FactRefreshEmitter,
+    ) {
+        let mut queue = self.fact_refresh_queue.lock().await;
+        if let Some(run_state) = queue.get_mut(&provider_account_id) {
+            *run_state = FactRefreshRunState::RerunRequested;
             return;
         }
+        queue.insert(provider_account_id.clone(), FactRefreshRunState::Running);
         let service = Arc::clone(self);
         tokio::spawn(async move {
-            let result = service.refresh_pending_facts(&app).await;
-            service.fact_refresh_running.store(false, Ordering::Release);
-            if let Err(error) = result {
-                eprintln!("PR fact refresh failed: {error}");
+            loop {
+                if let Err(error) =
+                    service.refresh_pending_facts_for_account(&provider_account_id, &emit).await
+                {
+                    eprintln!("PR fact refresh event failed: {error}");
+                }
+                let mut queue = service.fact_refresh_queue.lock().await;
+                match queue.remove(&provider_account_id) {
+                    Some(FactRefreshRunState::RerunRequested) => {
+                        queue.insert(provider_account_id.clone(), FactRefreshRunState::Running);
+                    }
+                    Some(FactRefreshRunState::Running) => {
+                        break;
+                    }
+                    None => {
+                        if let Err(error) = emit(PrFactRefreshEvent {
+                            provider_account_id: provider_account_id.clone(),
+                            outcome: PrFactRefreshOutcome::SyncFailed,
+                        }) {
+                            eprintln!("PR fact refresh queue failure event failed: {error}");
+                        }
+                        break;
+                    }
+                }
             }
         });
     }
 
-    async fn refresh_pending_facts(&self, app: &AppHandle) -> Result<(), Error> {
+    async fn refresh_pending_facts_for_account(
+        &self,
+        provider_account_id: &str,
+        emit: &FactRefreshEmitter,
+    ) -> Result<(), Error> {
         let mut cursor = None;
         loop {
-            let page = self.sql.list_pull_request_cache_targets(cursor).await?;
+            let page = match self.sql.list_pull_request_cache_targets(cursor).await {
+                Ok(page) => page,
+                Err(_) => {
+                    emit(PrFactRefreshEvent {
+                        provider_account_id: provider_account_id.to_owned(),
+                        outcome: PrFactRefreshOutcome::TargetListingFailed,
+                    })?;
+                    return Ok(());
+                }
+            };
             for target in page.targets {
-                if !target.needs_fact_refresh {
+                if !target.needs_fact_refresh
+                    || target.provider_account_id.as_str() != provider_account_id
+                {
                     continue;
                 }
                 let connection = {
@@ -441,7 +514,16 @@ impl ProviderService {
                         })
                         .cloned()
                 };
-                let Some(connection) = connection else { continue };
+                let connection = match connection {
+                    Some(connection) => connection,
+                    None => {
+                        emit(PrFactRefreshEvent {
+                            provider_account_id: provider_account_id.to_owned(),
+                            outcome: PrFactRefreshOutcome::SyncFailed,
+                        })?;
+                        return Ok(());
+                    }
+                };
                 let repository = ProviderRepository {
                     connection_id: connection.account.connection_id.clone(),
                     remote_id: target.remote_repository_id,
@@ -449,23 +531,22 @@ impl ProviderService {
                     web_url: connection.account.web_origin.clone(),
                     can_write: false,
                 };
-                let succeeded = gitvane_core::provider_adapter::sync_pull_requests_for_adapter(
+                let result = gitvane_core::provider_adapter::sync_pull_requests_for_adapter(
                     &self.sql,
                     &connection.adapter,
                     &connection.account,
                     &repository,
                     &SystemClock,
                 )
-                .await
-                .is_ok();
-                app.emit(
-                    PR_FACT_REFRESH_EVENT,
-                    PrFactRefreshEvent {
-                        provider_account_id: target.provider_account_id.as_str().to_owned(),
-                        succeeded,
-                    },
-                )
-                .map_err(|_| invalid("PR fact refresh event could not be emitted"))?;
+                .await;
+                let outcome = match result {
+                    Ok(summary) => PrFactRefreshOutcome::from_sync_summary(&summary),
+                    Err(_) => PrFactRefreshOutcome::SyncFailed,
+                };
+                emit(PrFactRefreshEvent {
+                    provider_account_id: provider_account_id.to_owned(),
+                    outcome,
+                })?;
             }
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
@@ -802,7 +883,9 @@ impl ProviderService {
         Ok(registered.map(|record| record.id))
     }
 
-    async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccountView, Error> {
+    fn connect_transport(
+        request: &ProviderConnectRequest,
+    ) -> Result<Arc<dyn HttpTransport>, Error> {
         let config = TransportConfig {
             proxy: request.proxy.clone(),
             trusted_root_pem: request
@@ -813,7 +896,7 @@ impl ProviderService {
             ..TransportConfig::default()
         };
         let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(config)?);
-        self.connect_with_transport(request, transport).await
+        Ok(transport)
     }
 
     async fn connect_with_transport(
@@ -1294,9 +1377,29 @@ fn restore_connections(
 #[specta::specta]
 pub async fn connect_provider(
     state: State<'_, Arc<ProviderService>>,
+    app: AppHandle,
     request: ProviderConnectRequest,
 ) -> Result<ProviderAccountView, IpcError> {
-    state.connect(request).await.map_err(IpcError::from)
+    let transport = ProviderService::connect_transport(&request).map_err(IpcError::from)?;
+    connect_provider_with_transport(
+        state.inner(),
+        request,
+        transport,
+        app_fact_refresh_emitter(app),
+    )
+    .await
+    .map_err(IpcError::from)
+}
+
+async fn connect_provider_with_transport(
+    service: &Arc<ProviderService>,
+    request: ProviderConnectRequest,
+    transport: Arc<dyn HttpTransport>,
+    emit: FactRefreshEmitter,
+) -> Result<ProviderAccountView, Error> {
+    let account = service.connect_with_transport(request, transport).await?;
+    service.enqueue_fact_refresh_for_account(account.provider_account_id.clone(), emit).await;
+    Ok(account)
 }
 
 #[tauri::command]
@@ -1306,7 +1409,16 @@ pub async fn list_provider_accounts(
     app: AppHandle,
 ) -> Result<ProviderAccountListing, IpcError> {
     let accounts = state.restore().await.map_err(IpcError::from)?;
-    state.inner().enqueue_pending_fact_refresh(app);
+    let emit = app_fact_refresh_emitter(app);
+    for account in &accounts.accounts {
+        state
+            .inner()
+            .enqueue_fact_refresh_for_account(
+                account.provider_account_id.clone(),
+                Arc::clone(&emit),
+            )
+            .await;
+    }
     Ok(accounts)
 }
 
@@ -1453,6 +1565,10 @@ fn remote_branch_review_unavailable(
 #[cfg(test)]
 #[path = "../tests/unit/provider_durability.rs"]
 mod durability_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/provider_fact_refresh.rs"]
+mod fact_refresh_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/provider_oauth_sessions.rs"]

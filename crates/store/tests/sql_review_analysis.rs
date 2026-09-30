@@ -855,11 +855,30 @@ fn node_expansions_skip_unrelated_analysis_pages() {
         &SetReviewNodeExpandedRequest { scope: scope(), node_id: node_id.clone(), expanded: true },
     )
     .expect("file expansion does not read unrelated page");
+    let other_node = ReviewNodeId::File {
+        file_id: analysis.files.last().expect("large analysis has files").id.clone(),
+    };
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest {
+            scope: scope(),
+            node_id: other_node.clone(),
+            expanded: true,
+        },
+    )
+    .expect("other page file expansion saved");
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("expansions load without pages")
             .expect("analysis exists"),
         vec![node_id]
+    );
+    let last_ordinal = u32::try_from(analysis.stacks.len() - 1).expect("stack ordinal fits");
+    assert_eq!(
+        load_review_node_expansions(&mut connection, &scope(), last_ordinal)
+            .expect("last page expansions load")
+            .expect("analysis exists"),
+        vec![other_node]
     );
 }
 
@@ -1033,7 +1052,7 @@ fn complete_unavailable_inventory_round_trips_and_same_head_retarget_stales_it()
     )
     .expect("file expansion saved");
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("current expansion load")
             .expect("current analysis expansion load"),
         vec![ReviewNodeId::File { file_id: "file-unavailable".to_string() }]
@@ -1051,7 +1070,7 @@ fn complete_unavailable_inventory_round_trips_and_same_head_retarget_stales_it()
         "same-head target ref changes must not serve the prior analysis"
     );
     assert!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("stale expansion lookup succeeds")
             .is_none(),
         "same-head target ref changes must not serve prior expansion overrides"
@@ -1218,7 +1237,7 @@ fn reopened_store_reads_untouched_review_preferences() {
             .expect("fresh density lookup"),
         None
     );
-    assert!(load_review_node_expansions(&mut connection, &scope())
+    assert!(load_review_node_expansions(&mut connection, &scope(), 0)
         .expect("fresh expansion lookup")
         .is_none());
     drop(connection);
@@ -1228,7 +1247,7 @@ fn reopened_store_reads_untouched_review_preferences() {
             .expect("reopened density lookup"),
         None
     );
-    assert!(load_review_node_expansions(&mut reopened, &scope())
+    assert!(load_review_node_expansions(&mut reopened, &scope(), 0)
         .expect("reopened expansion lookup")
         .is_none());
 }
@@ -1750,7 +1769,7 @@ fn publication_post_replacement_failure_leaves_rows_and_overrides_unchanged() {
         before_analysis
     );
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("overrides after failed publication")
             .expect("current overrides after failed publication"),
         vec![ReviewNodeId::File { file_id: "file-unavailable".to_string() }]
@@ -1853,7 +1872,7 @@ fn provider_page_close_with_same_head_invalidates_current_analysis_and_retains_o
     .expect("provider page ingested");
     assert!(get_review_analysis(&mut connection, &scope()).expect("closed lookup").is_none());
     assert!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("closed expansion lookup")
             .is_none(),
         "closed pull request must not serve expansion overrides"
@@ -1935,7 +1954,7 @@ fn inbox_close_with_same_head_invalidates_current_analysis_and_retains_override(
     .expect("inbox page applied");
     assert!(get_review_analysis(&mut connection, &scope()).expect("closed lookup").is_none());
     assert!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("closed expansion lookup")
             .is_none(),
         "closed pull request must not serve expansion overrides"
@@ -2129,7 +2148,7 @@ fn account_scopes_with_identical_remote_values_keep_every_a_review_artifact_unch
     let a_analysis = get_review_analysis(&mut connection, &scope())
         .expect("account A analysis read")
         .expect("account A analysis current");
-    let a_expansions = load_review_node_expansions(&mut connection, &scope())
+    let a_expansions = load_review_node_expansions(&mut connection, &scope(), 0)
         .expect("account A expansion read")
         .expect("account A expansions current");
     let a_density = review_density(&mut connection, &scope().provider_account_id)
@@ -2189,7 +2208,7 @@ fn account_scopes_with_identical_remote_values_keep_every_a_review_artifact_unch
     )
     .expect("account B expansion saved");
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope_b)
+        load_review_node_expansions(&mut connection, &scope_b, 0)
             .expect("account B expansion load")
             .expect("account B current expansions"),
         vec![ReviewNodeId::File { file_id: "file-unavailable".to_string() }]
@@ -2260,7 +2279,7 @@ fn account_scopes_with_identical_remote_values_keep_every_a_review_artifact_unch
         a_analysis
     );
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
+        load_review_node_expansions(&mut connection, &scope(), 0)
             .expect("account A expansions after B mutations")
             .expect("account A expansions remain current"),
         a_expansions
@@ -2326,7 +2345,7 @@ fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
     drop(connection);
     let mut reopened = store::open_migrated(&path).expect("store reopened");
     assert_eq!(
-        load_review_node_expansions(&mut reopened, &scope())
+        load_review_node_expansions(&mut reopened, &scope(), 0)
             .expect("reopened expansion load")
             .expect("reopened current expansions")
             .len(),
@@ -2342,7 +2361,7 @@ fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
     )
     .expect("file expansion removed");
     assert_eq!(
-        load_review_node_expansions(&mut reopened, &scope())
+        load_review_node_expansions(&mut reopened, &scope(), 0)
             .expect("expansion load after removal")
             .expect("current section expansion")
             .len(),
@@ -2355,7 +2374,7 @@ fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
         BASE_TIMESTAMP + 1,
     )
     .expect("head advanced");
-    assert!(load_review_node_expansions(&mut reopened, &scope()).is_err());
+    assert!(load_review_node_expansions(&mut reopened, &scope(), 0).is_err());
 }
 
 #[test]
@@ -2409,9 +2428,13 @@ fn last_stack_section_expansion_decodes_only_its_indexed_page() {
     .expect("last stack section expanded");
     assert_eq!(store::take_review_analysis_page_decode_count(), 1);
     assert_eq!(
-        load_review_node_expansions(&mut connection, &scope())
-            .expect("expansions read")
-            .expect("analysis exists"),
+        load_review_node_expansions(
+            &mut connection,
+            &scope(),
+            u32::try_from(last_ordinal).expect("ordinal fits")
+        )
+        .expect("expansions read")
+        .expect("analysis exists"),
         vec![node_id]
     );
     assert_eq!(store::take_review_analysis_page_decode_count(), 0);
@@ -2688,7 +2711,7 @@ fn valid_open_analysis_retains_exactly_ninety_days_then_cascades_after_boundary(
         "the unchanged open scope must still serve at the exact ninety-day boundary"
     );
     assert_eq!(
-        load_review_node_expansions(&mut connection, &review_scope)
+        load_review_node_expansions(&mut connection, &review_scope, 0)
             .expect("exact valid-retention expansion lookup")
             .expect("exact valid-retention expansions"),
         vec![ReviewNodeId::File { file_id: "file-unavailable".to_string() }]
@@ -2739,7 +2762,7 @@ fn valid_open_analysis_retains_exactly_ninety_days_then_cascades_after_boundary(
         "the unchanged open scope must stop serving only after valid-row collection"
     );
     assert!(
-        load_review_node_expansions(&mut connection, &review_scope)
+        load_review_node_expansions(&mut connection, &review_scope, 0)
             .expect("post-boundary valid-retention expansion lookup")
             .is_none(),
         "the unchanged open scope must lose expansions only after the row cascade"

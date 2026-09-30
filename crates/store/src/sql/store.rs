@@ -250,8 +250,9 @@ pub fn current_review_analysis_scope(
 pub fn load_review_node_expansions(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
+    ordinal: u32,
 ) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
-    review_analysis::load_review_node_expansions(connection, scope)
+    review_analysis::load_review_node_expansions(connection, scope, ordinal)
 }
 
 pub fn set_review_density(

@@ -714,8 +714,10 @@ impl SqlStore {
     pub async fn load_review_node_expansions(
         &self,
         scope: ReviewAnalysisScope,
+        ordinal: u32,
     ) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
-        self.call(move |connection| store::load_review_node_expansions(connection, &scope)).await
+        self.call(move |connection| store::load_review_node_expansions(connection, &scope, ordinal))
+            .await
     }
 
     pub async fn set_review_density(&self, request: SetReviewDensityRequest) -> Result<()> {

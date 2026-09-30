@@ -37,6 +37,8 @@ const BACKFILL_OPERATION: &str = "review_analysis_file_index_backfill";
 const SETTINGS_OPERATION: &str = "review_analysis_settings";
 const TEAMMATES_OPERATION: &str = "review_analysis_configured_teammates";
 const EXPANSION_OPERATION: &str = "review_analysis_node_expansion";
+const FILE_NODE_KIND: &str = "file";
+const SECTION_NODE_KIND: &str = "section";
 const STALE_COMPARISON: &str = "review analysis comparison capture is stale";
 const UNKNOWN_OWNERSHIP: &str = "review analysis scope does not name an owned pull request";
 const MISSING_PUBLICATION_STATE: &str = "review publication state does not exist";
@@ -1639,12 +1641,26 @@ pub(crate) fn current_review_analysis_scope(
 pub(crate) fn load_review_node_expansions(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
+    ordinal: u32,
 ) -> Result<Option<Vec<ReviewNodeId>>> {
     let Some(analysis) = fetch_review_analysis_file_header(connection, scope)? else {
         return Ok(None);
     };
+    let ordinal = i32::try_from(ordinal)
+        .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
     let rows: Vec<(String, String, Option<String>)> = review_analysis_node_expansion::table
         .filter(review_analysis_node_expansion::review_analysis_id.eq(&analysis.id))
+        .filter(
+            review_analysis_node_expansion::node_kind.eq_any([FILE_NODE_KIND, SECTION_NODE_KIND]),
+        )
+        .filter(
+            review_analysis_node_expansion::file_id.eq_any(
+                review_analysis_file_index::table
+                    .filter(review_analysis_file_index::review_analysis_id.eq(&analysis.id))
+                    .filter(review_analysis_file_index::ordinal.eq(ordinal))
+                    .select(review_analysis_file_index::file_id),
+            ),
+        )
         .select((
             review_analysis_node_expansion::node_kind,
             review_analysis_node_expansion::file_id,
@@ -1660,15 +1676,12 @@ pub(crate) fn load_review_node_expansions(
             map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error)
         })?;
     rows.into_iter()
-        .map(|(kind, file_id, section_id)| {
-            if review_file_ordinal(connection, &analysis.id, &file_id)?.is_none() {
-                return Err(invalid("review analysis expansion row is invalid"));
+        .map(|(kind, file_id, section_id)| match (kind.as_str(), section_id) {
+            (FILE_NODE_KIND, None) => Ok(ReviewNodeId::File { file_id }),
+            (SECTION_NODE_KIND, Some(section_id)) => {
+                Ok(ReviewNodeId::Section { file_id, section_id })
             }
-            match (kind.as_str(), section_id) {
-                ("file", None) => Ok(ReviewNodeId::File { file_id }),
-                ("section", Some(section_id)) => Ok(ReviewNodeId::Section { file_id, section_id }),
-                _ => Err(invalid("review analysis expansion row is invalid")),
-            }
+            _ => Err(invalid("review analysis expansion row is invalid")),
         })
         .collect::<Result<Vec<_>>>()
         .map(Some)
@@ -1863,12 +1876,12 @@ fn node_parts(node_id: &ReviewNodeId) -> Result<(&'static str, &str, Option<&str
     match node_id {
         ReviewNodeId::File { file_id } => {
             validate_node_id(file_id)?;
-            Ok(("file", file_id, None))
+            Ok((FILE_NODE_KIND, file_id, None))
         }
         ReviewNodeId::Section { file_id, section_id } => {
             validate_node_id(file_id)?;
             validate_node_id(section_id)?;
-            Ok(("section", file_id, Some(section_id)))
+            Ok((SECTION_NODE_KIND, file_id, Some(section_id)))
         }
     }
 }

@@ -79,6 +79,7 @@ export interface ReviewAnalysisRecord {
   pageErrors: Record<number, string>
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
+  pageExpansions: Record<number, ReviewNodeId[]>
   activeOrdinal: number
   pinnedOrdinals: number[]
   density: ReviewDensity
@@ -192,6 +193,15 @@ export function reviewAnalysisScopeKey(scope: ReviewAnalysisScope): string {
   ])
 }
 
+function sameReviewNode(left: ReviewNodeId, right: ReviewNodeId): boolean {
+  return left.kind === right.kind && left.fileId === right.fileId
+    && (left.kind === 'file' || right.kind === 'section' && left.sectionId === right.sectionId)
+}
+
+function loadedExpansions(record: ReviewAnalysisRecord): ReviewNodeId[] {
+  return Object.values(record.pageExpansions).flat()
+}
+
 function emptyRecord(): ReviewAnalysisRecord {
   return {
     review: null,
@@ -202,6 +212,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageErrors: {},
     pageRecoveries: {},
     pageLoading: {},
+    pageExpansions: {},
     activeOrdinal: 0,
     pinnedOrdinals: [],
     density: REVIEW_DEFAULT_DENSITY,
@@ -459,6 +470,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.pageErrors = {}
       record.pageRecoveries = {}
       record.pageLoading = {}
+      record.pageExpansions = {}
+      record.expandedNodes = []
       record.pinnedOrdinals = []
       pageGenerationReloads.delete(record)
       delete this.records[key]
@@ -512,6 +525,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       delete record.pageErrors[ordinal]
       delete record.pageRecoveries[ordinal]
       try {
+        const pendingExpansionWrite = expansionWrites.get(toRaw(this))
+        if (pendingExpansionWrite !== undefined) await pendingExpansionWrite
         const progress = new Channel<ReviewRepositoryProgress>()
         progress.onmessage = () => {}
         const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
@@ -527,7 +542,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (page === null || !validPage(manifest, ordinal, page)) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }
+        const expandedNodes = await getReviewNodeExpansions(manifest.scope, ordinal)
+        if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
+        const pageFileIds = new Set(page.stack.fileIds)
+        if (expandedNodes === null || expandedNodes.some(node => !pageFileIds.has(node.fileId))) {
+          throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+        }
         record.pages[ordinal] = markRaw(page)
+        record.pageExpansions[ordinal] = expandedNodes
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
       } catch (reason: unknown) {
@@ -546,8 +568,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           const page = record.pages[ordinal]
           if (page !== undefined) for (const file of page.files) delete record.fileDiffs[file.id]
           delete record.pages[ordinal]
+          delete record.pageExpansions[ordinal]
         }
       }
+      record.expandedNodes = loadedExpansions(record)
     },
     async focusStack(ordinal: number): Promise<void> {
       const record = this.active
@@ -572,16 +596,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const record = this.activate(scope)
       record.preferencesLoading = true
       try {
-        const [density, expandedNodes] = await Promise.all([
-          getReviewDensity(scope.providerAccountId),
-          getReviewNodeExpansions(scope),
-        ])
+        const density = await getReviewDensity(scope.providerAccountId)
         if (!this.isCurrent(key, generation) || this.activeScopeKey !== reviewAnalysisScopeKey(scope)) return
         if (density !== null) {
           record.density = density
           record.savedDensity = density
         }
-        record.expandedNodes = expandedNodes ?? []
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) fail(record, reason)
       } finally {
@@ -622,6 +642,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageErrors = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
+        record.pageExpansions = {}
+        record.expandedNodes = []
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
@@ -669,6 +691,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageErrors = {}
         record.pageRecoveries = {}
         record.pageLoading = {}
+        record.pageExpansions = {}
+        record.expandedNodes = []
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = 0
@@ -715,8 +739,21 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       if (scopeKey === null || record.analysis === null || reviewAnalysisScopeKey(request.scope) !== scopeKey) return
       const write = async (): Promise<void> => {
         try {
-          const expandedNodes = await setReviewNodeExpanded(request)
-          if (this.activeScopeKey === scopeKey) record.expandedNodes = expandedNodes
+          const delta = await setReviewNodeExpanded(request)
+          if (!sameReviewNode(delta.nodeId, request.nodeId) || delta.expanded !== request.expanded) {
+            throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+          }
+          if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record) {
+            const ordinal = Object.values(record.pages).find(page => page.stack.fileIds.includes(delta.nodeId.fileId))?.ordinal
+            if (ordinal !== undefined) {
+              const nodes = record.pageExpansions[ordinal]
+              if (nodes === undefined) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+              record.pageExpansions[ordinal] = delta.expanded
+                ? [...nodes.filter(node => !sameReviewNode(node, delta.nodeId)), delta.nodeId]
+                : nodes.filter(node => !sameReviewNode(node, delta.nodeId))
+              record.expandedNodes = loadedExpansions(record)
+            }
+          }
         } catch (reason: unknown) {
           if (this.activeScopeKey === scopeKey) fail(record, reason)
         }

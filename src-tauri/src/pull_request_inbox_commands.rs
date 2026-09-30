@@ -644,6 +644,11 @@ pub async fn list_pull_request_inbox_with(
         items.push(PrInboxRow {
             connection_id: (*connection_id).to_string(),
             provider_account_id: row.provider_account_id.as_str().to_string(),
+            provider_kind: match row.provider_kind {
+                store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
+                store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+            },
+            provider_host: row.provider_host.as_str().to_string(),
             is_draft: row.is_draft,
             repository_remote_id: row.repository_remote_id,
             repository_full_path: row.repository_full_path,
@@ -658,6 +663,7 @@ pub async fn list_pull_request_inbox_with(
         items,
         authored_count: listing.authored_count,
         review_requested_count: listing.review_requested_count,
+        all_count: listing.all_count,
         truncated: listing.truncated,
         accounts,
     })

@@ -146,32 +146,6 @@ export const REVIEW_WORKSPACE_GRID = {
   withoutPlan: 'minmax(var(--gc-review-diff-min-width), 1fr)',
 } as const
 
-export const REVIEW_SCORE_FRACTION_DIGITS = 1
-export const REVIEW_SCORE_BAR_MAXIMUM_PERCENT = 100
-
-export const REVIEW_SCORE_POPOVER_WIDTH_PX = 238
-export const REVIEW_SCORE_POPOVER_GAP_PX = 4
-export const REVIEW_SCORE_POPOVER_MARGIN_PX = 8
-
-export const REVIEW_SCORE_COPY = {
-  label: 'Rank score',
-  breakdown: 'Why this rank',
-  unranked: 'Unranked',
-  unrankedDetail: 'Rows keep their provider order because the ranking could not be computed.',
-  unavailableValue: '—',
-  signalRow: (signal: string, raw: string, weight: string, contribution: string): string =>
-    `${signal} · ${raw} · ${weight} → ${contribution}`,
-} as const
-
-export function reviewScoreText(value: number): string {
-  return value.toFixed(REVIEW_SCORE_FRACTION_DIGITS)
-}
-
-export function reviewScoreBarPercent(contribution: number, largest: number): number {
-  if (largest <= 0) return 0
-  return Math.min(REVIEW_SCORE_BAR_MAXIMUM_PERCENT, Math.abs(contribution) / largest * REVIEW_SCORE_BAR_MAXIMUM_PERCENT)
-}
-
 export const REVIEW_CAPTURE_REFUSAL_KIND = 'reviewCapture'
 
 export const REVIEW_CAPTURE_REFUSAL_FIELDS = { kind: 'kind', reason: 'reason' } as const
@@ -214,16 +188,6 @@ export const REVIEW_CAPTURE_SYNC_REFUSALS: readonly ReviewCaptureRefusal[] = Obj
 export const REVIEW_RECOVERY_COPY = {
   syncAndRetry: 'Sync and retry',
   syncing: 'Syncing pull request…',
-} as const
-
-export const REVIEW_INBOX_SIGNAL_COPY = {
-  reviewRequestedFromMe: 'Review requested',
-  mentionedMe: 'Mentioned',
-  ciUrgency: 'Checks',
-  draft: 'Draft',
-  ageDays: 'Age',
-  diffSizeBucket: 'Change size',
-  configuredTeammateAuthor: 'Teammate author',
 } as const
 
 export const REVIEW_DISCLOSURE_ICONS = { expanded: 'chevronDown', collapsed: 'chevronRight' } as const satisfies Record<string, IconName>

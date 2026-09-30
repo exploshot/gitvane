@@ -10,6 +10,8 @@ export function inboxRow(number: number, overrides: Partial<Omit<PrInboxRow, 'pu
     isDraft: false,
     connectionId: 'github|account-1',
     providerAccountId: 'provider_account:1',
+    providerKind: 'gitHub',
+    providerHost: 'github.com',
     repositoryRemoteId: 'remote-repository-1',
     repositoryFullPath: 'acme/widgets',
     ...overrides,
@@ -21,6 +23,7 @@ export function inboxPage(bucket: PrInboxBucket, items: PrInboxRow[], accounts: 
     bucket, items, accounts, truncated: false,
     authoredCount: bucket === 'authored' ? items.length : 0,
     reviewRequestedCount: bucket === 'reviewRequested' ? items.length : 0,
+    allCount: items.length,
   }
 }
 

@@ -1,9 +1,9 @@
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
 import {
   getPrInboxLastUsedFilter,
+  inboxRowIdentity,
   listPullRequestInbox,
   listSavedPrInboxFilters,
   deleteSavedPrInboxFilter,
@@ -16,13 +16,22 @@ import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
 import {
   PR_INBOX_COPY,
+  PR_INBOX_COUNT_ONLY_LIMIT,
+  PR_INBOX_COUNT_ERROR_TOAST_KEY,
+  PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY,
+  PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY,
+  PR_INBOX_BUCKETS,
   PR_INBOX_DEFAULT_BUCKET,
   PR_INBOX_FIRST_SORT_ORDER,
+  PR_INBOX_LOAD_ERROR_TOAST_KEY,
   PR_INBOX_POLL,
   PR_INBOX_SERVER_STAMPED_AT,
   PR_INBOX_SORT_ORDER_STEP,
+  PR_INBOX_SYNC_ERROR_TOAST_KEY,
+  PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
 } from '@/constants/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type {
   PrInboxAccountStatus,
@@ -41,7 +50,7 @@ export interface PrInboxFilterFields {
 }
 
 interface PullRequestInboxState {
-  bucket: PrInboxBucket
+  bucket: PrInboxBucket | null
   pages: Record<PrInboxBucket, PrInboxPage | null>
   loading: boolean
   syncing: boolean
@@ -49,6 +58,8 @@ interface PullRequestInboxState {
   nextPollAt: number
   error: string | null
   syncError: string | null
+  unfilteredCounts: Record<PrInboxBucket, number> | null
+  unfilteredAllCount: number | null
   generation: number
   selectionRevision: number
   saveRevision: number
@@ -83,10 +94,6 @@ export function prInboxFieldsFromFilter(filter: PrInboxFilter): PrInboxFilterFie
   return { title: title.at(0)?.value ?? '', repository: repository.at(0)?.value ?? '' }
 }
 
-function rowKey(row: PrInboxRow): string {
-  return JSON.stringify([row.repositoryRemoteId, row.repositoryFullPath, row.pullRequest.number])
-}
-
 function rankedRowKey(row: PrInboxRow): string {
   return JSON.stringify([
     row.providerAccountId,
@@ -107,6 +114,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     nextPollAt: PR_INBOX_POLL.immediateAt,
     error: null,
     syncError: null,
+    unfilteredCounts: null,
+    unfilteredAllCount: null,
     generation: 0,
     selectionRevision: 0,
     saveRevision: 0,
@@ -122,12 +131,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
   }),
   getters: {
     page(state): PrInboxPage | null {
-      return state.pages[state.bucket]
+      return state.bucket === null ? null : state.pages[state.bucket]
     },
     rows(): PrInboxRow[] {
       const seen = new Set<string>()
-      const rows = (this.page?.items ?? []).filter((row) => {
-        const key = rowKey(row)
+      const rows = (this.bucket === null
+        ? PR_INBOX_BUCKETS.flatMap(bucket => this.pages[bucket]?.items ?? [])
+        : this.page?.items ?? []).filter(row => {
+        const key = inboxRowIdentity(row)
         if (seen.has(key)) return false
         seen.add(key)
         return true
@@ -144,7 +155,11 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       const memberships = new Map<string, PrInboxAccountStatus['teamMembership']>(
         this.lastSyncSummary?.accounts.map((status) => [status.connectionId, status.teamMembership] as const) ?? [],
       )
-      return (this.page?.accounts ?? []).map((status) => ({
+      const statuses = this.bucket === null
+        ? PR_INBOX_BUCKETS.flatMap(bucket => this.pages[bucket]?.accounts ?? [])
+        : this.page?.accounts ?? []
+      const distinct = new Map(statuses.map(status => [JSON.stringify([status.connectionId, status.bucket]), status]))
+      return [...distinct.values()].map((status) => ({
         ...status,
         teamMembership: memberships.get(status.connectionId) ?? status.teamMembership,
       }))
@@ -160,30 +175,38 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     neverSyncedAccounts(): PrInboxAccountStatus[] {
       const seen = new Set<string>()
       return this.accountStatuses.filter((status) => {
-        if (status.bucket !== this.bucket || status.state.kind !== 'neverSynced' || seen.has(status.connectionId)) return false
+        if ((this.bucket !== null && status.bucket !== this.bucket) || status.state.kind !== 'neverSynced' || seen.has(status.connectionId)) return false
         seen.add(status.connectionId)
         return true
       })
     },
     failedAccounts(): PrInboxAccountStatus[] {
-      return this.accountStatuses.filter((status) => status.bucket === this.bucket && status.state.kind === 'failed')
+      return this.accountStatuses.filter((status) => (this.bucket === null || status.bucket === this.bucket) && status.state.kind === 'failed')
     },
     accountTruncated(): boolean {
-      return this.accountStatuses.some((status) => status.bucket === this.bucket && status.state.kind === 'truncated')
-    },
-    rankingForRow(): (row: PrInboxRow) => RankedInboxRow | null {
-      const rankings = new Map(this.rankedRows.map((entry) => [rankedRowKey(entry.row), entry]))
-      return (row: PrInboxRow) => rankings.get(rankedRowKey(row)) ?? null
+      return this.accountStatuses.some((status) => (this.bucket === null || status.bucket === this.bucket) && status.state.kind === 'truncated')
     },
     counts(): Record<PrInboxBucket, number | null> {
       const latest = this.page ?? this.pages.authored ?? this.pages.reviewRequested
       if (latest === null) return { authored: null, reviewRequested: null }
-      const counts = { authored: latest.authoredCount, reviewRequested: latest.reviewRequestedCount }
-      if (this.page !== null && !this.page.truncated) counts[this.bucket] = this.rows.length
-      return counts
+      return { authored: latest.authoredCount, reviewRequested: latest.reviewRequestedCount }
     },
     filterFields(state): PrInboxFilterFields | null {
       return prInboxFieldsFromFilter(state.filter)
+    },
+    hiddenCount(): number | null {
+      if (this.filter.query === null && this.filter.includeDrafts) return 0
+      const allCounts = this.unfilteredCounts
+      const filtered = this.counts
+      if (allCounts === null || filtered.authored === null || filtered.reviewRequested === null) return null
+      if (this.bucket === null) {
+        const filteredAllCount = this.pages.authored?.allCount ?? this.pages.reviewRequested?.allCount
+        if (this.unfilteredAllCount === null || filteredAllCount === undefined) return null
+        return Math.max(0, this.unfilteredAllCount - filteredAllCount)
+      }
+      const filteredCount = filtered[this.bucket]
+      const totalCount = allCounts[this.bucket]
+      return Math.max(0, totalCount - filteredCount)
     },
   },
   actions: {
@@ -203,29 +226,80 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           this.savedFilterId = saved.filters.some((entry) => entry.id === lastUsed.savedFilterId) ? lastUsed.savedFilterId : null
         }
         this.restored = true
-      } catch (reason: unknown) {
-        this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+      } catch {
+        this.error = PR_INBOX_COPY.operationFailed
       }
     },
     async load(): Promise<void> {
       const generation = ++this.generation
       const bucket = this.bucket
+      const buckets = bucket === null ? PR_INBOX_BUCKETS : [bucket]
+      const filter = this.filter
       this.loading = true
+      this.pages = { authored: null, reviewRequested: null }
+      this.unfilteredCounts = null
+      this.unfilteredAllCount = null
+      useToastStore().remove(PR_INBOX_COUNT_ERROR_TOAST_KEY)
+      useToastStore().remove(PR_INBOX_LOAD_ERROR_TOAST_KEY)
       try {
-        const page = await listPullRequestInbox({ bucket, filter: this.filter, limit: PR_INBOX_LIST_LIMIT })
+        const pages = await Promise.all(buckets.map(selected =>
+          listPullRequestInbox({ bucket: selected, filter, limit: PR_INBOX_LIST_LIMIT })))
         if (generation !== this.generation) return
-        this.pages[bucket] = page
+        for (const page of pages) this.pages[page.bucket] = page
         this.error = null
+        const page = pages[0]!
+        if (this.filter.query === null && this.filter.includeDrafts) {
+          this.unfilteredCounts = { authored: page.authoredCount, reviewRequested: page.reviewRequestedCount }
+          if (bucket === null && pages.every(candidate => !candidate.truncated)) this.unfilteredAllCount = this.rows.length
+        } else if (bucket === null) {
+          try {
+            const unfilteredPages = await Promise.all(PR_INBOX_BUCKETS.map(selected =>
+              listPullRequestInbox({ bucket: selected, filter: EMPTY_PR_INBOX_FILTER, limit: PR_INBOX_LIST_LIMIT })))
+            if (generation !== this.generation) return
+            const unfilteredPage = unfilteredPages[0]!
+            this.unfilteredCounts = { authored: unfilteredPage.authoredCount, reviewRequested: unfilteredPage.reviewRequestedCount }
+            this.unfilteredAllCount = unfilteredPage.allCount
+          } catch {
+            if (generation === this.generation) {
+              useToastStore().show({
+                key: PR_INBOX_COUNT_ERROR_TOAST_KEY,
+                kind: 'error',
+                message: PR_INBOX_COPY.operationFailed,
+              })
+            }
+          }
+        } else {
+          try {
+            const unfiltered = await listPullRequestInbox({
+              bucket: page.bucket,
+              filter: EMPTY_PR_INBOX_FILTER,
+              limit: PR_INBOX_COUNT_ONLY_LIMIT,
+            })
+            if (generation !== this.generation) return
+            this.unfilteredCounts = { authored: unfiltered.authoredCount, reviewRequested: unfiltered.reviewRequestedCount }
+          } catch {
+            if (generation === this.generation) {
+              useToastStore().show({
+                key: PR_INBOX_COUNT_ERROR_TOAST_KEY,
+                kind: 'error',
+                message: PR_INBOX_COPY.operationFailed,
+              })
+            }
+          }
+        }
         try {
           const ranking = await rankPullRequestInbox()
           if (generation !== this.generation || bucket !== this.bucket) return
           this.rankedRows = ranking.rows
           this.rankingError = null
-        } catch (reason: unknown) {
-          if (generation === this.generation && bucket === this.bucket) this.rankingError = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+        } catch {
+          if (generation === this.generation && bucket === this.bucket) this.rankingError = PR_INBOX_COPY.operationFailed
         }
-      } catch (reason: unknown) {
-        if (generation === this.generation) this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+      } catch {
+        if (generation === this.generation) {
+          this.error = PR_INBOX_COPY.operationFailed
+          useToastStore().show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
+        }
       } finally {
         if (generation === this.generation) this.loading = false
       }
@@ -237,17 +311,27 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       this.lastSyncSummary = null
       try {
         this.lastSyncSummary = await sweepPullRequestInbox()
-      } catch (reason: unknown) {
-        this.syncError = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+        useToastStore().remove(PR_INBOX_SYNC_ERROR_TOAST_KEY)
+      } catch {
+        this.syncError = PR_INBOX_COPY.operationFailed
+        useToastStore().show({ key: PR_INBOX_SYNC_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
       } finally {
         this.syncing = false
       }
       await this.load()
     },
-    async selectBucket(bucket: PrInboxBucket): Promise<void> {
+    async selectBucket(bucket: PrInboxBucket | null): Promise<void> {
       if (bucket === this.bucket) return
       this.selectionRevision += 1
       this.bucket = bucket
+      await Promise.all([this.load(), this.rememberFilter()])
+    },
+    async selectDashboardBucket(bucket: PrInboxBucket | null): Promise<void> {
+      this.selectionRevision += 1
+      this.restored = true
+      this.bucket = bucket
+      this.filter = { ...EMPTY_PR_INBOX_FILTER }
+      this.savedFilterId = null
       await Promise.all([this.load(), this.rememberFilter()])
     },
     async applyFilter(filter: PrInboxFilter, savedFilterId: string | null = null): Promise<void> {
@@ -280,10 +364,15 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         this.savedFilterId = saved.id
         this.error = null
         await this.rememberFilter()
-      } catch (reason: unknown) {
+      } catch {
         if (selectionRevision === this.selectionRevision && saveRevision === this.saveRevision) {
-          this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+          this.error = PR_INBOX_COPY.operationFailed
         }
+        useToastStore().show({
+          key: PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY,
+          kind: 'error',
+          message: PR_INBOX_COPY.saveFilterFailed,
+        })
       } finally {
         this.pendingSaveCount -= 1
       }
@@ -296,19 +385,30 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           this.savedFilterId = null
           await this.rememberFilter()
         }
-      } catch (reason: unknown) {
-        this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+      } catch {
+        this.error = PR_INBOX_COPY.operationFailed
+        useToastStore().show({
+          key: PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY,
+          kind: 'error',
+          message: PR_INBOX_COPY.deleteFilterFailed,
+        })
       }
     },
     rememberFilter(): Promise<void> {
+      if (this.bucket === null) return Promise.resolve()
       const lastUsed = {
         bucket: this.bucket, filter: this.filter, savedFilterId: this.savedFilterId, updatedAt: PR_INBOX_SERVER_STAMPED_AT,
       }
       const write = (lastUsedWrites.get(toRaw(this)) ?? Promise.resolve()).then(async () => {
         try {
           await setPrInboxLastUsedFilter(lastUsed)
-        } catch (reason: unknown) {
-          this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
+        } catch {
+          this.error = PR_INBOX_COPY.operationFailed
+          useToastStore().show({
+            key: PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY,
+            kind: 'error',
+            message: PR_INBOX_COPY.lastUsedFilterFailed,
+          })
         }
       })
       lastUsedWrites.set(toRaw(this), write)

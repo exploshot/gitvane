@@ -47,6 +47,7 @@ const TEAM_UNAVAILABLE_REASONS = {
   unsupportedProvider: true, endpointUnavailable: true, credentialNotAuthorized: true,
   teamLimitExceeded: true, invalidTeamResponse: true,
 } as const satisfies Record<PrTeamMembershipUnavailableReason, true>
+const PROVIDER_KINDS = { gitHub: true, gitLab: true } as const satisfies Record<PrInboxRow['providerKind'], true>
 
 type Fields = Record<string, unknown>
 
@@ -94,6 +95,7 @@ function isPullRequest(value: unknown): value is NormalizedPullRequest {
 function isRow(value: unknown): value is PrInboxRow {
   return fields(value) && isPullRequest(value.pullRequest) && typeof value.isDraft === 'boolean'
     && text(value.connectionId) && text(value.providerAccountId)
+    && member(PROVIDER_KINDS, value.providerKind) && text(value.providerHost)
     && text(value.repositoryRemoteId) && text(value.repositoryFullPath)
 }
 
@@ -143,6 +145,7 @@ function isAccountStatuses(value: unknown): value is PrInboxAccountStatus[] {
 export function isPrInboxPage(value: unknown): value is PrInboxPage {
   return fields(value) && isBucket(value.bucket) && Array.isArray(value.items) && value.items.every(isRow)
     && count(value.authoredCount) && count(value.reviewRequestedCount) && typeof value.truncated === 'boolean'
+    && count(value.allCount)
     && isAccountStatuses(value.accounts)
 }
 
@@ -192,7 +195,22 @@ export async function pollPullRequestInbox(): Promise<PrInboxPollOutcome> {
 }
 
 export async function listPullRequestInbox(request: PrInboxListRequest): Promise<PrInboxPage> {
-  return validated(unwrapIpc(await commands.listPullRequestInbox(request), PullRequestInboxApiError), isPrInboxPage)
+  const page = validated(unwrapIpc(await commands.listPullRequestInbox(request), PullRequestInboxApiError), isPrInboxPage)
+  const seen = new Set<string>()
+  const items = page.items.filter((row) => {
+    const key = inboxRowIdentity(row)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return { ...page, items }
+}
+
+export function inboxRowIdentity(row: PrInboxRow): string {
+  return JSON.stringify([
+    row.providerKind, row.providerHost, row.repositoryRemoteId,
+    row.repositoryFullPath, row.pullRequest.number,
+  ])
 }
 
 export async function listSavedPrInboxFilters(): Promise<SavedPrInboxFilterPage> {

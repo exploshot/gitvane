@@ -1,16 +1,16 @@
+import { readFileSync } from 'node:fs'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
-import { REVIEW_INBOX_SIGNAL_COPY, REVIEW_SCORE_COPY, reviewScoreText } from '@/constants/reviewAnalysis'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
-import type { InboxRankingSignal, InboxScoreComponent, PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
+import type { PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   sweepPullRequestInbox: vi.fn(),
@@ -37,13 +37,6 @@ const rows = [
   inboxRow(12, { isDraft: true, repositoryFullPath: 'acme/gadgets', repositoryRemoteId: 'remote-repository-2' }, 'Draft gadget'),
   inboxRow(13, { connectionId: 'gitlab|account-2', repositoryFullPath: 'group/sub/tools', repositoryRemoteId: 'remote-repository-3' }, 'Tool change'),
 ]
-const signals = Object.keys(REVIEW_INBOX_SIGNAL_COPY) as InboxRankingSignal[]
-const scoreBreakdown: InboxScoreComponent[] = signals.map((signal, index) => ({
-  signal,
-  value: index === 0 ? { kind: 'unavailable' } : { kind: 'available', rawValue: index },
-  weight: index + 1,
-  contribution: index * 2,
-}))
 const emptyRanking = { policyVersion: 1, evaluatedAt: 1, accounts: [], truncated: false, rows: [] }
 const statuses: PrInboxAccountStatus[] = [
   { connectionId: 'github|restored', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
@@ -75,6 +68,11 @@ async function mountInbox(attachTo?: Element) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('contains no unused ranking helper after removing the score chip', () => {
+    const source = readFileSync(new URL('../GcPullRequestInbox.vue', import.meta.url), 'utf8')
+    expect(source).not.toMatch(/function ranking\s*\(/)
+  })
+
   it.each([
     [{ kind: 'current', teams: 2, refreshedAt: 1_700_000_000 }, PR_INBOX_COPY.teamCurrent(2)],
     [{ kind: 'refreshFailed', detail: 'offline' }, PR_INBOX_COPY.teamRefreshFailed],
@@ -97,11 +95,11 @@ describe('GcPullRequestInbox', () => {
     expect(notices[0]?.text()).toBe(`gitlab-reviewer: ${PR_INBOX_COPY.gitLabVerdictUnavailable}`)
   })
 
-  it('renders both buckets and tags every row with its source repository', async () => {
+  it('renders all and both buckets and tags every row with its source repository', async () => {
     const wrapper = await mountInbox()
     const tabs = wrapper.findAll('[data-ui="pr-inbox.bucket"]')
-    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length)
-    expect(tabs.map((tab) => tab.attributes('data-bucket'))).toEqual(['authored', 'reviewRequested'])
+    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length + 1)
+    expect(tabs.map((tab) => tab.attributes('data-bucket'))).toEqual(['all', 'authored', 'reviewRequested'])
     expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)
     expect(wrapper.findAll('[data-ui="pr-inbox.repository"]').map((label) => label.text())).toEqual(['acme/widgets', 'acme/gadgets', 'group/sub/tools'])
   })
@@ -109,69 +107,141 @@ describe('GcPullRequestInbox', () => {
   it('selects and focuses each inbox bucket with arrow keys', async () => {
     const wrapper = await mountInbox(document.body)
     const tabs = wrapper.findAll<HTMLElement>('[data-ui="pr-inbox.bucket"]')
-    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length)
-    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['0', '-1'])
-    tabs[0]!.element.focus()
+    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length + 1)
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0', '-1'])
+    tabs[1]!.element.focus()
 
-    await tabs[0]!.trigger('keydown', { key: 'ArrowRight' })
+    await tabs[1]!.trigger('keydown', { key: 'ArrowRight' })
+    await flushPromises()
+    expect(document.activeElement).toBe(tabs[2]!.element)
+    expect(tabs[2]!.attributes('aria-selected')).toBe('true')
+    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '-1', '0'])
+
+    await tabs[2]!.trigger('keydown', { key: 'ArrowLeft' })
     await flushPromises()
     expect(document.activeElement).toBe(tabs[1]!.element)
     expect(tabs[1]!.attributes('aria-selected')).toBe('true')
-    expect(tabs.map((tab) => tab.attributes('tabindex'))).toEqual(['-1', '0'])
-
-    await tabs[1]!.trigger('keydown', { key: 'ArrowLeft' })
-    await flushPromises()
-    expect(document.activeElement).toBe(tabs[0]!.element)
-    expect(tabs[0]!.attributes('aria-selected')).toBe('true')
   })
 
-  it('shows a score chip whose breakdown names every signal with its weight and contribution', async () => {
-    expect(signals.length).toBeGreaterThanOrEqual(7)
-    expect(scoreBreakdown).toHaveLength(signals.length)
+  it('does not expose the raw rank score', async () => {
+    expect(rows.length).toBeGreaterThan(0)
     mockCommands.rankPullRequestInbox.mockResolvedValue(ok({
-      ...emptyRanking, rows: [{ row: rows[0]!, rankScore: 12, scoreBreakdown }],
+      ...emptyRanking, rows: [{ row: rows[0]!, rankScore: 12, scoreBreakdown: [] }],
     }))
 
     const wrapper = await mountInbox()
 
-    const chips = wrapper.findAll('[data-ui="pr-inbox.score"]')
-    expect(chips).toHaveLength(1)
-    const chip = chips[0]
-    if (chip === undefined) throw new Error('expected the ranked row to carry a score chip')
-    expect(chip.text()).toContain(reviewScoreText(12))
-    const breakdownRows = chip.findAll('.score-popover-row')
-    expect(breakdownRows).toHaveLength(signals.length)
-    const expected = scoreBreakdown.map((component) => REVIEW_SCORE_COPY.signalRow(
-      REVIEW_INBOX_SIGNAL_COPY[component.signal],
-      component.value.kind === 'available' ? reviewScoreText(component.value.rawValue) : REVIEW_SCORE_COPY.unavailableValue,
-      reviewScoreText(component.weight),
-      reviewScoreText(component.contribution),
-    ))
-    expect(breakdownRows.map((row) => row.text().trim())).toEqual(expected)
-    expect(wrapper.findAll('[data-ui="pr-inbox.unranked"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-ui="pr-inbox.score"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-ui="pr-inbox.review-state"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-ui="pr-inbox.draft-state"]')).toHaveLength(rows.length)
   })
 
-  it('marks every row unranked when the ranking cannot be computed', async () => {
+  it('shows a review pill only when the provider supplies a verdict', async () => {
+    const approved = inboxRow(14, { repositoryRemoteId: 'remote-repository-4' }, 'Approved change')
+    approved.pullRequest.reviewDecision = 'approved'
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [rows[2]!, approved], statuses)))
+    const wrapper = await mountInbox()
+    const renderedRows = wrapper.findAll('[data-ui="pr-inbox.row"]')
+    expect(renderedRows).toHaveLength(2)
+    expect(renderedRows[0]!.find('[data-ui="pr-inbox.review-state"]').exists()).toBe(false)
+    expect(renderedRows[1]!.find('[data-ui="pr-inbox.review-state"]').exists()).toBe(true)
+  })
+
+  it('keeps row status visible when ranking cannot be computed', async () => {
     mockCommands.rankPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Ranking rejected' } })
 
     const wrapper = await mountInbox()
 
     const renderedRows = wrapper.findAll('[data-ui="pr-inbox.row"]')
     expect(renderedRows).toHaveLength(rows.length)
-    const unranked = wrapper.findAll('[data-ui="pr-inbox.unranked"]')
-    expect(unranked).toHaveLength(rows.length)
-    expect(unranked.at(0)?.text()).toBe(REVIEW_SCORE_COPY.unranked)
     expect(wrapper.findAll('[data-ui="pr-inbox.score"]')).toHaveLength(0)
+  })
+
+  it('shows a mapped error state with retry after dashboard navigation fails', async () => {
+    const wrapper = await mountInbox()
+    mockCommands.listPullRequestInbox.mockResolvedValue({
+      status: 'error', error: { code: 'provider', message: 'Provider outage details' },
+    })
+
+    const { usePullRequestInboxStore } = await import('@/stores/pullRequestInbox')
+    await usePullRequestInboxStore().selectDashboardBucket('reviewRequested')
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="pr-inbox.load-error"]').text()).toContain(PR_INBOX_COPY.operationFailed)
+    expect(wrapper.get('[data-ui="pr-inbox.load-error"]').text()).not.toContain('Provider outage details')
+    expect(wrapper.findAll('[data-ui="pr-inbox.load-error"]').at(0)?.text()).not.toContain('No open pull requests')
+    expect(wrapper.findAll('[data-ui="pr-inbox.retry"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(0)
+    const callsBeforeRetry = mockCommands.listPullRequestInbox.mock.calls.length
+    await wrapper.get('[data-ui="pr-inbox.retry"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(callsBeforeRetry + 1)
   })
 
   it('marks only draft pull requests as drafts', async () => {
     const wrapper = await mountInbox()
     const renderedRows = wrapper.findAll('[data-ui="pr-inbox.row"]')
     expect(renderedRows).toHaveLength(3)
-    const drafts = wrapper.findAll('[data-ui="pr-inbox.draft"]')
+    const drafts = wrapper.findAll('[data-ui="pr-inbox.draft-state"]').filter((pill) => pill.text() === PR_INBOX_COPY.draft)
     expect(drafts).toHaveLength(1)
     expect(drafts.at(0)?.text()).toBe(PR_INBOX_COPY.draft)
-    expect(renderedRows.at(1)?.find('[data-ui="pr-inbox.draft"]').exists()).toBe(true)
+    expect(renderedRows.at(1)?.find('[data-ui="pr-inbox.draft-state"]').text()).toBe(PR_INBOX_COPY.draft)
+  })
+
+  it('renders removable chips for every editable active filter', async () => {
+    const wrapper = await mountInbox()
+    await wrapper.get('[data-ui="pr-inbox.filter-title"]').setValue('widget')
+    await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('next-git-gui')
+    await wrapper.get('[data-ui="pr-inbox.filter-drafts"]').setValue(false)
+    await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
+    await flushPromises()
+
+    const chips = wrapper.findAll('[data-ui="pr-inbox.filter-chip"]')
+    expect(chips).toHaveLength(3)
+    expect(chips.map((chip) => chip.text())).toEqual([
+      PR_INBOX_COPY.titleFilterChip('widget'),
+      PR_INBOX_COPY.repositoryFilterChip('next-git-gui'),
+      PR_INBOX_COPY.draftsExcludedFilterChip,
+    ])
+    await chips[1]?.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="pr-inbox.filter-chip"]').map((chip) => chip.text())).toEqual([
+      PR_INBOX_COPY.titleFilterChip('widget'),
+      PR_INBOX_COPY.draftsExcludedFilterChip,
+    ])
+  })
+
+  it('reports the number of rows hidden by an active filter', async () => {
+    expect(rows.length).toBeGreaterThan(0)
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: string; filter: { query: unknown; includeDrafts: boolean } }) => {
+      if (request.filter.query !== null || !request.filter.includeDrafts) {
+        return ok({ ...inboxPage(request.bucket as 'authored', [], statuses), authoredCount: 0, reviewRequestedCount: 0 })
+      }
+      return ok({ ...inboxPage(request.bucket as 'authored', rows, statuses), authoredCount: rows.length, reviewRequestedCount: 0 })
+    })
+    const wrapper = await mountInbox()
+    await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('next-git-gui')
+    await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="pr-inbox.hidden-count"]').text()).toBe(PR_INBOX_COPY.hiddenByFilter(rows.length))
+  })
+
+  it('shows inbox error copy when the hidden count query fails', async () => {
+    const { useToastStore } = await import('@/stores/toasts')
+    const wrapper = await mountInbox()
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { filter: { query: unknown; includeDrafts: boolean } }) => {
+      if (request.filter.query !== null || !request.filter.includeDrafts) return ok(inboxPage('authored', [], statuses))
+      return { status: 'error', error: { code: 'provider', message: 'Count failed' } }
+    })
+
+    await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('next-git-gui')
+    await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
+    await flushPromises()
+
+    const countFailureToast = useToastStore().items.find((toast) => toast.key === 'pr-inbox-hidden-count')
+    expect(countFailureToast?.message).toBe(PR_INBOX_COPY.operationFailed)
+    expect(countFailureToast?.message).not.toContain('Count failed')
   })
 
   it('shows one reconnect row per restored account and a failure banner per failed account', async () => {

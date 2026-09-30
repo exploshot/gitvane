@@ -20,7 +20,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1889),
-    'store': ('store_integration', 560),
+    'store': ('store_integration', 562),
     'ngg': ('ngg_integration', 391),
     'providers': ('providers_integration', 586),
     'shared-types': ('shared_types_integration', 287),
@@ -46,7 +46,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 278)
 EXPECTED_NAME_DIGESTS = {
     'git-engine': '4fb29213c56d230cf81c9fda964a95fb59aaee6c377f029bb7e3891131ea8338',
-    'store': 'b626c9b4181cb449763408063e2a9ef3e9a8cf381efe0c52b3656b0402956156',
+    'store': '01dfa4d1be1a91239cd9a83c69a97570261dd7d1a91407f4005f37ca5fa8474a',
     'ngg': '9d489c3f14a446e7e95144b492081a8a7141269c66b0a9973ba198a054eadcf6',
     'providers': '3233ddd350daf5e185e38dd00f6bc3eb40b5607893f41414e36861525d38d4c8',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',
@@ -56,7 +56,7 @@ EXPECTED_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1888),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 559),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 561),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

@@ -1327,6 +1327,8 @@ fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
     let listing = PullRequestInboxListing {
         rows: vec![PullRequestInboxRow {
             provider_account_id: account_id,
+            provider_kind: StoredProviderKind::GitHub,
+            provider_host: ProviderHost::parse("github.com").expect("provider host"),
             bucket: PullRequestInboxBucket::Authored,
             is_draft: false,
             repository_remote_id: REMOTE_REPOSITORY_ID.to_owned(),

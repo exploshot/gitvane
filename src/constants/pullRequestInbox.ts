@@ -3,7 +3,8 @@ import { PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
 export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
-export const PR_INBOX_ROW_HEIGHT_PX = 56
+export const PR_INBOX_COUNT_ONLY_LIMIT = 1
+export const PR_INBOX_ROW_HEIGHT_PX = 88
 export const PR_INBOX_OVERSCAN_ROWS = 6
 export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256
 export const PR_INBOX_FILTER_NAME_MAX_LENGTH = 120
@@ -16,6 +17,12 @@ export const PR_INBOX_SERVER_STAMPED_AT = 0
 export const PR_INBOX_FIRST_SORT_ORDER = 0
 export const PR_INBOX_SORT_ORDER_STEP = 1
 export const PR_INBOX_DEFAULT_BUCKET: PrInboxBucket = 'authored'
+export const PR_INBOX_COUNT_ERROR_TOAST_KEY = 'pr-inbox-hidden-count'
+export const PR_INBOX_LOAD_ERROR_TOAST_KEY = 'pr-inbox-load'
+export const PR_INBOX_SYNC_ERROR_TOAST_KEY = 'pr-inbox-sync'
+export const PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY = 'pr-inbox-save-filter'
+export const PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY = 'pr-inbox-delete-filter'
+export const PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY = 'pr-inbox-last-used-filter'
 export const PR_INBOX_BUCKETS: readonly PrInboxBucket[] = ['authored', 'reviewRequested']
 
 export const PR_INBOX_POLL = {
@@ -48,11 +55,19 @@ export function providerFailureCopy(failure: PrInboxProviderFailure): string {
 
 export const PR_INBOX_COPY = {
   tabs: 'Pull request inbox',
+  allBuckets: 'All pull requests',
   draft: 'Draft',
   loading: 'Loading pull requests…',
   syncing: 'Syncing pull requests…',
   refresh: 'Refresh',
   filters: 'Filters',
+  titleFilterChip: (value: string) => `Title: ${value}`,
+  repositoryFilterChip: (value: string) => `Repository: ${value}`,
+  draftsExcludedFilterChip: 'Drafts excluded',
+  unsupportedFilterChip: 'Other filter conditions',
+  removeFilter: (label: string) => `Remove ${label} filter`,
+  hiddenByFilter: (count: number) => `${count} hidden by filter`,
+  readyForReview: 'Ready for review',
   empty: 'No open pull requests in this bucket.',
   emptyDetail: 'Pull requests from every connected account appear here.',
   unavailable: 'Pull requests are unavailable for this bucket.',
@@ -78,6 +93,9 @@ export const PR_INBOX_COPY = {
   filterName: 'Filter name',
   saveFilter: 'Save filter',
   deleteFilter: 'Delete saved filter',
+  saveFilterFailed: 'Could not save this pull request filter.',
+  deleteFilterFailed: 'Could not delete this pull request filter.',
+  lastUsedFilterFailed: 'This filter will not be restored next time.',
   rejectedFilters: (count: number) => `${count} saved filter(s) could not be loaded.`,
   unsupportedFilter: 'This filter uses conditions this view cannot edit; it is applied as saved.',
   invalidPayload: 'The pull request inbox returned malformed data.',

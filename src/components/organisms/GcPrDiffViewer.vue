@@ -3,7 +3,6 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'

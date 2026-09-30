@@ -37,7 +37,7 @@ class IpcBindingsContractTests(unittest.TestCase):
         contract = json.loads(
             (ROOT / "tools/ci/contracts/ipc-bindings-v1.json").read_text()
         )
-        self.assertEqual(contract["commandCount"], 241)
+        self.assertEqual(contract["commandCount"], COMMAND_COUNT)
         self.assertIn("list_provider_issues", contract["commands"])
         signatures = (
             ROOT / "src-tauri/tests/fixtures/ipc_command_signatures.txt"

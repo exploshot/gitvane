@@ -138,7 +138,7 @@ export const SETTINGS_DETAIL_COPY = {
   liveEffect: 'Live effect',
   storeSnapshot: 'Store counts reflect the latest identity read.', refresh: 'Refresh store identity',
   session: 'Session restore', enabled: 'Enabled', disabled: 'Disabled',
-  sessionEffect: 'The next launch will restore the saved workspace tabs.',
+  sessionEffectUnavailable: 'Saved session details are unavailable.',
   sessionTabsEffect: (count: number) => count === SESSION_TAB_COUNT_SINGULAR
     ? '1 tab will be restored on the next launch.'
     : count === SESSION_TAB_COUNT_NONE ? 'No tabs will be restored on the next launch.' : `${count} tabs will be restored on the next launch.`,

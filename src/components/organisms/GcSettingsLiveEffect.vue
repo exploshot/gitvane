@@ -17,7 +17,7 @@ const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value 
 const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_ENGINE_COPY.detached)
 const sessionEffect = computed(() => {
   if (!restoreSessionOnLaunch.value) return SETTINGS_DETAIL_COPY.sessionOffEffect
-  if (savedWorkspaceTabCount.value === null) return SETTINGS_DETAIL_COPY.sessionEffect
+  if (savedWorkspaceTabCount.value === null) return SETTINGS_DETAIL_COPY.sessionEffectUnavailable
   return SETTINGS_DETAIL_COPY.sessionTabsEffect(savedWorkspaceTabCount.value)
 })
 </script>

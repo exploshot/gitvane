@@ -170,6 +170,19 @@ describe('GcSettingsView', () => {
     expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_COPY.storeSessionRows)
   })
 
+  it('shows unavailable restore details after a saved-session read fails', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({
+      status: 'ok',
+      data: { ...structuredClone(defaults), general: { restoreSessionOnLaunch: true } },
+    })
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+
+    const { wrapper } = await panel()
+
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionEffectUnavailable)
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
+  })
+
   it('counts the saved session when restore is enabled without opening a tab', async () => {
     const { wrapper } = await panel()
 

@@ -7,7 +7,7 @@ import {
   localPullRequestIdFromSurface,
   localPullRequestSessionSurface,
 } from '@/constants/localPullRequests'
-import { SETTINGS_COPY } from '@/constants/settings'
+import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -89,12 +89,12 @@ async function readSession(): Promise<WorkspaceSession | null | undefined> {
   try {
     const result = await commands.getWorkspaceSession()
     if (result.status === 'error') {
-      settings.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
+      settings.reportSessionError(SETTINGS_COPY.sessionLoadFailed, SETTINGS_TOAST_KEYS.sessionRead)
       return undefined
     }
     return result.data
   } catch {
-    settings.reportSessionError(SETTINGS_COPY.sessionLoadFailed)
+    settings.reportSessionError(SETTINGS_COPY.sessionLoadFailed, SETTINGS_TOAST_KEYS.sessionRead)
     return undefined
   }
 }

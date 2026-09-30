@@ -11,12 +11,13 @@ import {
   sessionSnapshot,
   useSessionPersistence,
 } from '@/composables/useSessionPersistence'
-import { SETTINGS_COPY } from '@/constants/settings'
+import { SETTINGS_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { localPullRequestSessionSurface } from '@/constants/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useToastStore } from '@/stores/toasts'
 import { appSettings } from '@/tests/support/reviewAnalysisFixtures'
 
 const commands = vi.hoisted(() => ({
@@ -154,6 +155,19 @@ describe('session restore', () => {
     expect(await restoreSession()).toBe(false)
     expect(useWorkspaceStore().tabCount).toBe(0)
     expect(useSettingsStore().sessionError).toBe(SETTINGS_COPY.sessionLoadFailed)
+  })
+
+  it('keeps one saved-session read toast when Settings and startup recovery both fail', async () => {
+    enableRestore()
+    commands.getWorkspaceSession.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'locked' } })
+    await useSettingsStore().loadIdentities()
+    commands.getWorkspaceSession.mockRejectedValue(new Error('bridge closed'))
+
+    await restoreSession()
+
+    const readToasts = useToastStore().items.filter(toast => toast.key === SETTINGS_TOAST_KEYS.sessionRead)
+    expect(readToasts).toHaveLength(1)
+    expect(readToasts[0]?.message).toBe(SETTINGS_COPY.sessionLoadFailed)
   })
 })
 

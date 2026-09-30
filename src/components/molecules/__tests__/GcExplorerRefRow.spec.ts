@@ -177,19 +177,22 @@ function mountRow(branch: BranchRef) {
   return mount(GcExplorerRefRow, { props: { branch }, global: { stubs: { teleport: true } } })
 }
 
-it('shows a linked issue chip beside a branch with an automatically resolved key', () => {
+it('shows one branch issue chip when two trackers resolve the same key', async () => {
   primeStore()
   const binding = { repositoryPath: REPO_PATH, connectionId: 'work', prefixes: ['NGG'] }
-  useIssueTrackerStore().bindings = [binding]
+  const other = { ...binding, connectionId: 'personal' }
+  useIssueTrackerStore().bindings = [binding, other]
   const enter = vi.fn()
   const wrapper = mount(GcExplorerRefRow, { props: { branch: { ...localBranch, name: 'feature/NGG-978' } },
     global: { stubs: { teleport: true }, provide: { [ISSUE_HOVER_CONTEXT as symbol]: {
-      bindings: ref([binding]), provider: ref(null), id: 'issue-card', active: () => false, enter, leave: vi.fn(),
+      bindings: ref([binding, other]), provider: ref(null), id: 'issue-card', active: () => false, enter, leave: vi.fn(),
       dismiss: vi.fn(), focusCard: vi.fn(),
     } } },
   })
   expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
   expect(wrapper.get('.issue-pill').text()).toBe('NGG-978')
+  await wrapper.get('.issue-pill').trigger('focus')
+  expect(enter).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'NGG-978', connectionIds: ['work', 'personal'] }), expect.any(HTMLElement))
 })
 
 async function openMenu(branch: BranchRef, remoteUrl = 'https://github.com/group/repo.git') {

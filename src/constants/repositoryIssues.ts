@@ -21,11 +21,13 @@ export const REPOSITORY_ISSUES_COPY = {
   network: 'YouTrack is unreachable.', rateLimited: 'YouTrack is limiting requests.',
   invalidResponse: 'YouTrack returned an invalid issue response.',
   connectionUnavailable: 'The YouTrack connection is unavailable.',
+  providerUnavailable: 'The Git provider is unavailable.',
 } as const
 
 export const ISSUE_SOURCE_IDS = { all: 'all', github: 'github', gitlab: 'gitlab', youtrack: 'youtrack' } as const
 export const ISSUE_FILTER_IDS = { open: 'open', assigned: 'assigned', mentioned: 'mentioned' } as const
 export const ISSUE_WORK_BRANCH_PREFIX = 'issue/'
+export const ISSUE_WORK_BRANCH_PATTERN = /^issue\/((?:[A-Z][A-Z0-9_]*-[1-9][0-9]*|[1-9][0-9]*))-[a-z0-9]+(?:-[a-z0-9]+)*$/
 export const ISSUE_WORK_START_POINT = 'HEAD'
 export const ISSUE_WORK_SLUG_MAX_LENGTH = 48
 export const ISSUE_WORK_EMPTY_SLUG = 'work'

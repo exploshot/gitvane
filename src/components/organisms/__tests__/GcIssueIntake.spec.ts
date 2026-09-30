@@ -120,7 +120,7 @@ it('toasts repository mapping failures after resolving a connected account', asy
   expect(wrapper.text()).not.toContain('Access expired')
   expect(useToastStore().items).toEqual([expect.objectContaining({
     key: 'repository-issues:/repos/next-git-gui', kind: 'error',
-    message: copy.loadFailed, details: 'Access expired',
+    message: copy.loadFailed, details: copy.providerUnavailable,
   })])
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
 })
@@ -133,7 +133,7 @@ it('toasts thrown repository resolution failures', async () => {
 
   expect(wrapper.text()).not.toContain('Connection unavailable')
   expect(useToastStore().items).toEqual([expect.objectContaining({
-    kind: 'error', message: copy.loadFailed, details: 'Connection unavailable',
+    kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable,
   })])
 })
 
@@ -190,7 +190,7 @@ it('retains Previous after a failed request and restores the prior page on retry
   expect(wrapper.get('.pages button:first-child').attributes('disabled')).toBeUndefined()
   expect(wrapper.text()).not.toContain('Previous denied')
   expect(useToastStore().items).toEqual([expect.objectContaining({
-    kind: 'error', message: copy.loadFailed, details: 'Previous denied',
+    kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable,
   })])
 
   await wrapper.get('.pages button:first-child').trigger('click')
@@ -254,7 +254,7 @@ it('keeps YouTrack issues visible when the GitHub source fails', async () => {
   expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
   expect(wrapper.text()).toContain('NGG-978')
   expect(wrapper.text()).not.toContain('GitHub unavailable')
-  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.loadFailed, details: 'GitHub unavailable' })])
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.loadFailed, details: copy.providerUnavailable })])
 })
 
 it('starts an issue branch from HEAD and toasts a creation refusal', async () => {
@@ -263,7 +263,7 @@ it('starts an issue branch from HEAD and toasts a creation refusal', async () =>
   await flushPromises()
   await wrapper.get('li button:last-child').trigger('click')
   expect(ipc.createBranch).toHaveBeenCalledWith('/repos/next-git-gui', { branchName: 'issue/973-script-alert-1-script', startPoint: 'HEAD' })
-  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.branchFailed, details: 'Branch already exists' })])
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.branchFailed })])
 })
 
 it('keeps a newly started issue visible under Mentioned in branches', async () => {
@@ -342,6 +342,16 @@ it('does not count another repository’s qualified issue as a mention of this r
   expect(wrapper.findAll('[data-source="github"]')).toHaveLength(0)
 })
 
+it('does not treat numeric release branch segments as mentioned provider issues', async () => {
+  ipc.listBranches.mockResolvedValue({ status: 'ok', data: [{ name: 'release/2026/09' }] })
+  ipc.listProviderIssues.mockResolvedValue({ status: 'ok', data: { items: [{ ...issue, number: 2026 }, { ...issue, number: 9 }], nextCursor: null } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+  await flushPromises()
+  expect(wrapper.findAll('[data-source="github"]')).toHaveLength(0)
+})
+
 it('keeps one tracker host rendered when another host fails', async () => {
   const connections = ['first', 'second'].map(id => ({ connectionId: id, baseUrl: `https://${id}.example/`, label: id }))
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: connections })
@@ -358,5 +368,20 @@ it('keeps one tracker host rendered when another host fails', async () => {
   expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
   expect(wrapper.text()).toContain('Second host issue')
   expect(wrapper.text()).not.toContain('First tracker unavailable')
-  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: 'First tracker unavailable' })])
+  expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.connectionUnavailable })])
+})
+
+it('never places raw source errors in issue toasts or inline content', async () => {
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }] })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'tracker secret failure' } })
+  ipc.listProviderIssues.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'provider secret failure' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(wrapper.text()).not.toMatch(/secret failure/)
+  expect(useToastStore().items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ message: copy.trackerFailed, details: copy.connectionUnavailable }),
+    expect.objectContaining({ message: copy.loadFailed, details: copy.providerUnavailable }),
+  ]))
+  expect(JSON.stringify(useToastStore().items)).not.toMatch(/secret failure/)
 })

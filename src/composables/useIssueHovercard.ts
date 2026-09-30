@@ -1,22 +1,21 @@
 import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { IssueReference } from '@/composables/issueReferences'
-import type { ProviderIssue, TrackerIssueOutcome } from '@/types/generated/bindings'
-import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
-import { errorMessage } from '@/utils/ipcError'
+import type { ProviderIssue, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
+import { ISSUE_HOVER } from '@/constants/issueHover'
 
 import { isAnchorAvailable } from '@/composables/anchorVisibility'
 
-export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId'>
+export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId' | 'connectionIds'>
 export interface IssueHoverTarget { reference: IssueHoverReference; anchor: HTMLElement }
 export type IssueHoverOutcome = TrackerIssueOutcome | { kind: 'provider'; connectionId: string; issueId: string; issue: ProviderIssue }
   | { kind: 'providerLink'; connectionId: string; issueId: string }
+  | { kind: 'sourcePicker'; connectionId: string; issueId: string; sources: { issue: TrackerIssuePreview; label: string }[] }
 
-export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference) => Promise<IssueHoverOutcome>) {
+export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference) => Promise<IssueHoverOutcome>, onFailure?: (reference: IssueHoverReference) => void) {
   const id = `issue-hover-${useId()}`
   const target = shallowRef<IssueHoverTarget | null>(null)
   const outcome = shallowRef<IssueHoverOutcome | null>(null)
-  const error = ref<string | null>(null)
   const loading = ref(false)
   const visible = ref(false)
   const card = shallowRef<HTMLElement | null>(null)
@@ -31,7 +30,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     openTimer = null
     cancelClose()
     observer?.disconnect(); observer = null
-    visible.value = false; loading.value = false; outcome.value = null; error.value = null; target.value = null
+    visible.value = false; loading.value = false; outcome.value = null; target.value = null
     document.removeEventListener('keydown', keydown)
     document.removeEventListener('scroll', scroll, true)
   }
@@ -76,11 +75,11 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
         const result = await fetchIssue(request.reference)
         if (!current()) return
         const identity = result.kind === 'found' ? result.issue : result
-        outcome.value = identity.connectionId === reference.connectionId && identity.issueId === reference.issueId
+        outcome.value = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId)) && identity.issueId === reference.issueId
           ? result : { kind: 'unavailable', ...request.reference, reason: 'invalidResponse' }
-      } catch (reason: unknown) {
+      } catch {
         if (current()) {
-          error.value = errorMessage(reason, ISSUE_HOVER_COPY.unavailable)
+          onFailure?.(request.reference)
           outcome.value = { kind: 'unavailable', ...request.reference, reason: 'network' }
         }
       } finally { if (current()) loading.value = false }
@@ -101,5 +100,5 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   }
   watch(context, dismiss, { flush: 'sync' })
   onScopeDispose(dismiss)
-  return { id, target, outcome, error, loading, visible, card, enter, leave, cardEnter: cancelClose, dismiss, close, focusCard }
+  return { id, target, outcome, loading, visible, card, enter, leave, cardEnter: cancelClose, dismiss, close, focusCard }
 }

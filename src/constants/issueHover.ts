@@ -4,4 +4,5 @@ export const ISSUE_HOVER_COPY = {
   signInRequired: 'Sign in to this issue tracker to view details.', unavailable: 'Issue details are unavailable. Try again later.',
   open: 'Open issue', close: 'Close issue details', type: 'Type', state: 'Status', priority: 'Priority', assignees: 'Assignees',
   unassigned: 'Unassigned', due: 'Due', resolved: 'Resolved', invalidDate: 'Date unavailable', invalidConfig: 'Invalid issue prefix configuration',
+  chooseSource: 'Choose an issue source',
 } as const

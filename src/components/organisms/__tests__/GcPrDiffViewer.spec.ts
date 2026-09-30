@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
 import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX, REVIEW_FILE_PATH_TRUNCATE_LENGTH, REVIEW_OPEN_HUNK_LIMIT } from '@/constants/reviewDiff'
 import { REVIEW_FILE_TREE_COPY } from '@/constants/reviewFileTree'
@@ -232,14 +233,37 @@ describe('GcPrDiffViewer', () => {
 
   it('navigates files via the previous/next toolbar buttons, wrapping at the ends', async () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
-    const previous = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.previousFile)!
-    const next = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.nextFile)!
+    const previous = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.previousFile}"]`)
+    const next = wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.nextFile}"]`)
+    expect(previous.classes()).toContain('diff-navigation-button')
+    expect(next.classes()).toContain('diff-navigation-button')
+    const tooltipText = wrapper.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text'))
+    expect(tooltipText).toContain(REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.previousFile, REVIEW_DIFF_COPY.previousFileShortcut))
+    expect(tooltipText).toContain(REVIEW_DIFF_COPY.navigationTooltip(REVIEW_DIFF_COPY.nextHunk, REVIEW_DIFF_COPY.nextHunkShortcut))
     await next.trigger('click')
     expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/b.ts'])
     await wrapper.setProps({ selectedPath: 'src/a.ts' })
     await previous.trigger('click')
     expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/b.ts'])
     wrapper.unmount()
+  })
+
+  it('renders added and deleted files as unified while split mode remains active', () => {
+    const preferences = useReviewDiffPreferencesStore()
+    preferences.setMode('split')
+    const changed: ProviderChangedFile[] = [
+      ...files,
+      { path: 'src/removed.ts', previousPath: null, kind: 'deleted', additions: 0, deletions: 1, binary: false, patch: '@@ -1,1 +0,0 @@\n-old\n' },
+    ]
+    const wrapper = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/b.ts' } })
+    expect(wrapper.findComponent(GcDiffHunk).props('mode')).toBe('unified')
+    wrapper.unmount()
+    const deleted = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/removed.ts' } })
+    expect(deleted.findComponent(GcDiffHunk).props('mode')).toBe('unified')
+    deleted.unmount()
+    const modified = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/a.ts' } })
+    expect(modified.findComponent(GcDiffHunk).props('mode')).toBe('split')
+    modified.unmount()
   })
 
   it('expands hunks by default and collapses a hunk via its details disclosure', async () => {

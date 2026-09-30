@@ -326,7 +326,6 @@ watch(mode, (next) => {
             :local-record="localReview.record"
             :mode="mode"
             :busy="localReview.loading"
-            @back="back"
             @refresh="load"
           />
           <div class="review-workspace-main">
@@ -372,7 +371,6 @@ watch(mode, (next) => {
           :analyzing="analysis.active.analyzing"
           :can-recover="canRecover"
           :recovering="recovering"
-          @back="back"
           @refresh="load"
           @analyze="analyze"
           @recover="recover"

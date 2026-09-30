@@ -22,6 +22,10 @@ import { useShellStore } from '@/stores/shell'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import { useToastStore } from '@/stores/toasts'
+import { commands } from '@/types/generated/bindings'
+import { REVIEW_REPOSITORY_LINK_COPY } from '@/constants/reviewRepository'
+import { errorMessage } from '@/utils/ipcError'
 import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { PROVIDER_COPY } from '@/constants/providers'
@@ -38,6 +42,7 @@ const drafts = useReviewDraftsStore()
 const shell = useShellStore()
 const analysis = useReviewAnalysisStore()
 const localPullRequests = useLocalPullRequestsStore()
+const toasts = useToastStore()
 const marks = useReviewMarksStore()
 const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
@@ -75,9 +80,12 @@ watch(() => analysis.active.analysis?.scope, () => { detailReviewNodeId.value = 
 const account = computed(() => providers.accounts.find(account => account.connectionId === providerTab.value?.review.connectionId))
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
-const draftNotice = computed(() => drafts.isDurable(tab.value?.id ?? '') ? REVIEW_DRAFT_COPY.persisted : REVIEW_DRAFT_COPY.unavailable)
+const sessionCommentsPending = computed(() => (drafts.records[tab.value?.id ?? '']?.sessionDraft?.comments.length ?? 0) > 0)
+const draftNotice = computed(() => !drafts.isDurable(tab.value?.id ?? '') ? REVIEW_DRAFT_COPY.unavailable
+  : sessionCommentsPending.value ? REVIEW_DRAFT_COPY.sessionComments : REVIEW_DRAFT_COPY.persisted)
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
-const canAnalyze = computed(() => analysis.active.analysis === null && !analysis.active.loading && !analysis.active.analyzing)
+const canAnalyze = computed(() => analysis.active.analysis === null && analysis.active.recovery !== 'linkLocalRepository'
+  && !analysis.active.loading && !analysis.active.analyzing)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
 const localAnalysisMode = computed(() => analysis.selectedAnchor !== null)
 const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
@@ -105,6 +113,37 @@ function analyze(): void {
   const review = providerTab.value?.review
   const headOid = record.value?.detail?.request.headOid
   if (review && headOid) void analysis.analyze(review, headOid)
+}
+async function linkRepository(): Promise<void> {
+  const current = providerTab.value
+  if (current === null || shell.repositoryPickerOpen) return
+  shell.repositoryPickerOpen = true
+  try {
+    const selected = await commands.openRepository()
+    if (selected.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: selected.error.message }); return }
+    if (selected.data === null) return
+    if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
+      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
+      return
+    }
+    const linked = await commands.resolveRepositoryProviderLink(selected.data.path)
+    if (linked.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: linked.error.message }); return }
+    if (linked.data.resolution.kind !== 'resolved'
+      && linked.data.resolution.kind !== 'providerRepositoryAlreadyLinked') {
+      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'warning', message: REVIEW_REPOSITORY_LINK_COPY.noMatch })
+      return
+    }
+    const resolved = await commands.resolveReviewTabRepository(current.review.connectionId, current.review.remoteId)
+    if (resolved.status === 'error') {
+      toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'warning', message: REVIEW_REPOSITORY_LINK_COPY.noMatch })
+      return
+    }
+    if (providerTab.value?.id !== current.id) return
+    await drafts.refreshRepository(current.id)
+    await analysis.load(current.review, record.value?.detail?.request.headOid ?? null, true)
+  } catch (reason: unknown) {
+    toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: errorMessage(reason, REVIEW_REPOSITORY_LINK_COPY.failed) })
+  } finally { shell.repositoryPickerOpen = false }
 }
 async function recover(): Promise<void> {
   const current = providerTab.value
@@ -271,6 +310,9 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 watch(() => localTab.value?.id, () => {
   if (localTab.value && localReview.value?.record === null && !localReview.value.loading) load()
 }, { immediate: true })
+watch(() => providerTab.value?.id, (id) => {
+  if (id !== undefined && drafts.records[id]?.syncState === 'unavailable') void drafts.refreshRepository(id)
+}, { immediate: true })
 watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor] as const, ([id, section, cursor]) => {
   if (id !== undefined && section === 'files' && cursor !== null && cursor !== undefined) void reviews.autoPageFiles(id)
 }, { immediate: true })
@@ -285,6 +327,12 @@ watch([
   () => providerTab.value?.review.number,
   () => record.value?.detail?.request.headOid,
 ], loadAnalysis, { immediate: true })
+watch(() => [providerTab.value?.id, drafts.records[providerTab.value?.id ?? '']?.localRepositoryId,
+  analysis.active.recovery] as const, ([id, localRepositoryId, recovery]) => {
+  if (id === undefined || localRepositoryId === null || localRepositoryId === undefined
+    || recovery !== 'linkLocalRepository' || providerTab.value === null) return
+  void analysis.load(providerTab.value.review, record.value?.detail?.request.headOid ?? null, true)
+})
 watch(() => record.value?.detail?.request.headOid, () => {
   dependencyPaneOpen.value = false
   dependencyInsights.clearSelection()
@@ -368,6 +416,8 @@ watch(mode, (next) => {
           :busy="record.busy"
           :submitting="record.submitting"
           :draft-notice="draftNotice"
+          :draft-warning="!drafts.isDurable(providerTab.id) || sessionCommentsPending"
+          :draft-can-link="drafts.records[providerTab.id]?.localRepositoryId === null"
           :can-analyze="canAnalyze"
           :analyzing="analysis.active.analyzing"
           :can-recover="canRecover"
@@ -375,6 +425,7 @@ watch(mode, (next) => {
           @back="back"
           @refresh="load"
           @analyze="analyze"
+          @link-repository="linkRepository"
           @recover="recover"
           @update:mode="setMode"
         />
@@ -427,6 +478,7 @@ watch(mode, (next) => {
                 :density-busy="analysis.active.preferencesLoading"
                 :expanded-nodes="analysis.active.expandedNodes"
                 :error="analysis.active.error"
+                :recovery="analysis.active.recovery"
                 :loading="analysis.active.loading"
                 :analyzing="analysis.active.analyzing"
                 :phase="analysis.active.phase"
@@ -450,6 +502,7 @@ watch(mode, (next) => {
                 @select-stack="selectStack"
                 @request-ordinal="requestStack"
                 @analyze="analyze"
+                @link-repository="linkRepository"
                 @recover="recover"
               >
                 <template #detail>
@@ -512,7 +565,7 @@ watch(mode, (next) => {
             :selected-stack-id="selectedStackId"
             :selected-anchor="analysis.selectedAnchor"
             @analyze="analyze"
-            @link-repository="shell.repositoryPickerOpen = true"
+            @link-repository="linkRepository"
             @select-anchor="selectFileAnchor"
             @set-density="analysis.updateDensity"
             @set-node-expanded="analysis.updateNodeExpanded"

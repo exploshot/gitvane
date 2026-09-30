@@ -3,6 +3,7 @@ import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { commands } from '@/types/generated/bindings'
 import type { ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -55,6 +56,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const result = await commands.syncPullRequests(repository(record.context))
         if (!this.current(id, record, generation)) return false
         if (result.status === 'error') { record.error = result.error.message; return false }
+        await useReviewDraftsStore().refreshRepository(id)
         return true
       } catch (error) {
         if (this.current(id, record, generation)) record.error = errorMessage(error, PROVIDER_COPY.operationFailed)

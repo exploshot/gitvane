@@ -23,6 +23,8 @@ const props = withDefaults(defineProps<{
   canAnalyze?: boolean
   analyzing?: boolean
   draftNotice?: string | null
+  draftWarning?: boolean
+  draftCanLink?: boolean
   recovering?: boolean
   canRecover?: boolean
 }>(), {
@@ -35,10 +37,12 @@ const props = withDefaults(defineProps<{
   canAnalyze: false,
   analyzing: false,
   draftNotice: null,
+  draftWarning: false,
+  draftCanLink: false,
   recovering: false,
   canRecover: false,
 })
-const emit = defineEmits<{ back: []; refresh: []; analyze: []; recover: []; 'update:mode': [mode: ReviewMode] }>()
+const emit = defineEmits<{ back: []; refresh: []; analyze: []; recover: []; linkRepository: []; 'update:mode': [mode: ReviewMode] }>()
 
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
 const title = computed(() => props.localRecord?.title ?? props.detail?.request.title ?? '')
@@ -81,7 +85,7 @@ const selectedIssueRepository = computed({
       <span v-if="detail">{{ copy.head }} <code>{{ detail.request.headOid }}</code></span>
       <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <code>{{ shortLocalOid(localRecord.base_oid) }}</code></span>
       <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <code>{{ shortLocalOid(localRecord.head_oid) }}</code></span>
-      <span v-if="draftNotice" role="note">{{ draftNotice }}</span>
+      <span v-if="draftNotice && !draftWarning" role="note">{{ draftNotice }}</span>
       <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
         {{ issueCopy.reviewRepository }}
         <select v-model="selectedIssueRepository">
@@ -89,6 +93,10 @@ const selectedIssueRepository = computed({
           <option v-for="tab in issueRepository.repositoryTabs.value" :key="tab.id" :value="tab.repoPath">{{ tab.label }}</option>
         </select>
       </label>
+    </div>
+    <div v-if="detail && draftWarning && draftNotice" class="review-draft-warning" role="status">
+      <span>{{ draftNotice }}</span>
+      <GcButton v-if="draftCanLink" @click="emit('linkRepository')">{{ REVIEW_ANALYSIS_COPY.linkLocalRepository }}</GcButton>
     </div>
     <details v-if="detail?.request.body" class="review-description">
       <summary>{{ copy.description }}</summary>
@@ -138,6 +146,7 @@ a { color: var(--gc-ac); font-size: var(--gc-size-12); }
   font-size: var(--gc-size-10_5);
 }
 .review-supporting-meta code { font-family: var(--gc-font-mono); }
+.review-draft-warning { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gc-size-12); margin-top: var(--gc-size-10); padding: var(--gc-size-10) var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-amber); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); font-size: var(--gc-size-12); }
 .review-issue-repository { display: flex; align-items: center; gap: var(--gc-size-4); color: var(--gc-tx3); }
 .review-issue-repository select {
   max-width: var(--gc-size-180);

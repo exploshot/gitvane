@@ -108,13 +108,14 @@ const view = useReviewDensity(
 const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
   ? null
   : `${Math.round(props.analysis.confidence * 100)}%`)
-const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
+const needsRepository = computed(() => props.recovery === 'linkLocalRepository')
+const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null || needsRepository.value ? copy.noPlanTitle : copy.unavailableTitle))
 const busy = computed(() => props.loading || props.analyzing)
 const busyLabel = computed(() => props.phase === null
   ? (props.analyzing ? copy.analyzing : copy.loading)
   : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
 const actionLabel = computed(() => {
-  if (props.error !== null) return props.recovery === 'linkLocalRepository' ? copy.linkLocalRepository : copy.retry
+  if (props.error !== null) return copy.retry
   return props.analysis === null ? copy.analyze : copy.reanalyze
 })
 const densityLabel = computed(() => REVIEW_DENSITY_OPTIONS.find((option) => option.value === props.density)?.label ?? props.density)
@@ -273,25 +274,27 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
     </header>
     <div class="review-analysis-actions">
       <GcButton
-        v-if="error === null || recovery !== null"
+        v-if="!needsRepository && (error === null || recovery !== null)"
         :variant="error === null ? 'ghost' : 'primary'"
         :disabled="busy"
-        @click="recovery === 'linkLocalRepository' ? emit('linkRepository') : emit('analyze')"
+        @click="emit('analyze')"
       >{{ actionLabel }}</GcButton>
       <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null ? '' : announcement }}</p>
     </div>
-    <p v-if="error" class="review-analysis-error" role="alert">{{ error }}</p>
+    <p v-if="error && !needsRepository" class="review-analysis-error" role="alert">{{ error }}</p>
     <div v-if="busy" class="review-analysis-busy" role="status" :aria-label="busyLabel">
       <p class="review-analysis-busy-line">{{ busyLabel }}</p>
       <progress class="review-analysis-progress" />
       <GcSkeleton :lines="REVIEW_SKELETON_LINES.panel" />
     </div>
-    <GcEmptyState
-      v-else-if="analysis === null && error === null"
-      :icon="REVIEW_ANALYSIS_ICONS.noPlan"
-      :line="copy.noPlanTitle"
-      :detail="copy.noPlanBody"
-    />
+    <div v-else-if="analysis === null && (error === null || needsRepository)" class="review-analysis-empty">
+      <GcEmptyState
+        :icon="REVIEW_ANALYSIS_ICONS.noPlan"
+        :line="copy.noPlanTitle"
+        :detail="needsRepository ? error ?? undefined : copy.noPlanBody"
+      />
+      <GcButton v-if="needsRepository" variant="primary" @click="emit('linkRepository')">{{ copy.linkLocalRepository }}</GcButton>
+    </div>
     <template v-if="!busy && analysis !== null">
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
@@ -464,6 +467,7 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
   padding: var(--gc-size-8) var(--gc-size-12);
 }
 .review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); text-align: right; }
+.review-analysis-empty { display: grid; justify-items: start; gap: var(--gc-size-8); padding: var(--gc-size-12); }
 .review-analysis-error {
   border-bottom: var(--gc-size-1) solid var(--gc-bd2);
   border-left: var(--gc-size-2) solid var(--gc-red);

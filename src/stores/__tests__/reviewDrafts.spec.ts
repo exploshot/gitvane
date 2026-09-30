@@ -137,6 +137,33 @@ describe('useReviewDraftsStore register', () => {
     expect(storedReplacement.repoPath).toBeNull()
     expect(storedReplacement.error).toBe('replacement')
   })
+
+  it('refreshes an unavailable repository without discarding session comments', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { localRepositoryId: null, repoPath: null, syncState: 'unavailable' })
+    const comment = store.upsertSessionComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10,
+      anchorHeadOid: 'b'.repeat(40), body: 'keep this',
+    })
+    expect(comment).not.toBeNull()
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } })
+
+    await store.refreshRepository(TAB_ID)
+
+    expect(store.records[TAB_ID]?.localRepositoryId).toBe('repo-id')
+    expect(store.records[TAB_ID]?.sessionDraft?.comments).toHaveLength(1)
+  })
+
+  it('keeps a saved draft state when sync resolves the same repository again', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { localRepositoryId: 'repo-id', repoPath: '/path', syncState: 'saved', draft: draft({ localRepositoryId: 'repo-id' }) })
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } })
+
+    await store.refreshRepository(TAB_ID)
+
+    expect(store.records[TAB_ID]?.syncState).toBe('saved')
+    expect(store.records[TAB_ID]?.draft).not.toBeNull()
+  })
 })
 
 describe('useReviewDraftsStore session comments', () => {

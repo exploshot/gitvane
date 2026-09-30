@@ -14,7 +14,7 @@ import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { reviewCanvasRectIntersects, useReviewCanvasViewport } from '@/composables/useReviewCanvasViewport'
 import { buildReviewConstellation, computeReviewCanvasLayout, computeReviewSourceLayout, reviewSelectionFallback } from '@/composables/useReviewConstellationLayout'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import type { ReviewPageRecovery } from '@/stores/reviewAnalysis'
+import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { REVIEW_CONSTELLATION_DESIGN_COPY as designCopy } from '@/constants/reviewConstellation'
 import { useReviewDensity } from '@/composables/useReviewDensity'
 import type {
@@ -103,6 +103,7 @@ const props = withDefaults(defineProps<{
   phase?: ReviewRepositoryPhase | null
   analyzing?: boolean
   error?: string | null
+  recovery?: ReviewAnalysisRecovery | null
   canRecover?: boolean
   recovering?: boolean
   fileDiffs?: Readonly<Record<string, ReviewFileDiffState>>
@@ -120,6 +121,7 @@ const props = withDefaults(defineProps<{
   analyzing: false,
   phase: null,
   error: null,
+  recovery: null,
   canRecover: false,
   recovering: false,
   fileDiffs: () => ({}),
@@ -146,6 +148,7 @@ const emit = defineEmits<{
   selectStack: [stack: ReviewStack | null]
   analyze: []
   recover: []
+  linkRepository: []
   requestOrdinal: [ordinal: number]
 }>()
 
@@ -223,16 +226,19 @@ const simplified = computed(() => viewport.zoom.value < REVIEW_CANVAS_SIMPLIFY_Z
 const detailedEdges = computed(() => viewport.zoom.value >= REVIEW_CANVAS_EDGE_DETAIL_ZOOM)
 
 const actionLabel = computed(() => {
+  if (props.recovery === 'linkLocalRepository') return REVIEW_ANALYSIS_COPY.linkLocalRepository
   if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
   if (props.error !== null) return REVIEW_ANALYSIS_COPY.retry
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
 const emptyLine = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanTitle : copy.noSteps)
-const emptyDetail = computed(() => props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
+const emptyDetail = computed(() => props.recovery === 'linkLocalRepository' ? props.error ?? undefined
+  : props.analysis === null ? REVIEW_ANALYSIS_COPY.noPlanBody : undefined)
 
 function primaryAction(): void {
-  if (props.canRecover) emit('recover')
+  if (props.recovery === 'linkLocalRepository') emit('linkRepository')
+  else if (props.canRecover) emit('recover')
   else emit('analyze')
 }
 
@@ -840,7 +846,7 @@ defineExpose({
         {{ copy.partialStacks(stacks.length, manifest.stackIds.length) }}
       </p>
       <div
-        v-if="error"
+        v-if="error && recovery !== 'linkLocalRepository'"
         class="review-constellation-error"
         role="alert"
       >
@@ -881,7 +887,7 @@ defineExpose({
           :detail="emptyDetail"
         />
         <GcButton
-          v-if="!error"
+          v-if="!error || recovery === 'linkLocalRepository'"
           variant="ghost"
           :disabled="actionDisabled"
           @click="primaryAction"

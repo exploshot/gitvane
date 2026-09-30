@@ -3,7 +3,7 @@ import { markRaw, toRaw } from 'vue'
 import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { unwrapIpc } from '@/api/ipcResult'
-import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
 import {
@@ -166,7 +166,8 @@ function failTarget(record: ReviewAnalysisRecord, reason: unknown): void {
   record.phase = null
   record.analysis = null
   record.manifest = null
-  if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
+  if (reason instanceof ReviewAnalysisApiError && (reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND
+    || reason.ipcError.code === REVIEW_REPOSITORY_NOT_IN_SESSION)) {
     record.error = REVIEW_REPOSITORY_UNAVAILABLE
     record.recovery = 'linkLocalRepository'
     return

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -24,6 +25,10 @@ pub const REVIEW_TAB_ACCOUNT_NOT_IN_STORE: &str =
 pub const REVIEW_TAB_REPO_NOT_CACHED: &str =
     "provider repository for this pull request is not in the local cache";
 pub const REVIEW_TAB_NO_LOCAL_LINK: &str = "provider repository is not linked to a local clone";
+pub const REVIEW_TAB_NO_MATCHING_REMOTE: &str =
+    "no known local clone has a matching repository remote";
+pub const REVIEW_TAB_AMBIGUOUS_LOCAL_LINK: &str =
+    "multiple local clones have a matching repository remote";
 pub const REVIEW_TAB_DANGLING_LINK: &str =
     "repository provider link references a repository that is absent";
 
@@ -489,16 +494,112 @@ pub async fn resolve_review_tab_repository_impl(
                  remote_id {remote_id}"
             ),
         })?;
-    let link = store
+    let link = match store
         .find_repository_provider_link_by_provider_repository(provider_repository.id.clone())
         .await?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-            detail: format!(
-                "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_NO_LOCAL_LINK}: \
-                 remote_id {remote_id}"
-            ),
-        })?;
+    {
+        Some(link) => link,
+        None => {
+            let repositories = store.list_repositories().await?;
+            let grants = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?;
+            if let Some(error) = grants.recoveries.into_iter().next() {
+                return Err(error);
+            }
+            let mut candidates = BTreeMap::new();
+            for repository in repositories {
+                let git_dir = repository.canonical_git_dir.as_str().to_string();
+                candidates.insert(git_dir.clone(), git_dir);
+            }
+            for grant in grants.grants {
+                let path = Path::new(&grant.canonical_path);
+                if !path.exists() {
+                    continue;
+                }
+                let git_dir = git_engine::repository_identity(&grant.canonical_path)?;
+                let git_dir = git_dir.to_str().ok_or_else(|| Error::Validation {
+                    reason: NON_UTF8_REPOSITORY_PATH.to_string(),
+                })?;
+                candidates.insert(git_dir.to_string(), grant.canonical_path);
+            }
+            let candidate_count = candidates.len();
+            let mut matching = Vec::new();
+            for (git_dir, repo_path) in candidates {
+                let path = Path::new(&repo_path);
+                if !path.exists() {
+                    continue;
+                }
+                let discovery = repository_link_discovery(path, Path::new(&git_dir))?;
+                if discovery.identities.iter().any(|remote| {
+                    remote.host == account.host.as_str()
+                        && remote.full_path == provider_repository.full_path
+                }) {
+                    matching.push(git_dir);
+                }
+            }
+            let git_dir = match matching.len() {
+                1 => matching.remove(0),
+                0 => {
+                    let reason = if candidate_count == 0 {
+                        REVIEW_TAB_NO_LOCAL_LINK
+                    } else {
+                        REVIEW_TAB_NO_MATCHING_REMOTE
+                    };
+                    return Err(Error::RecordNotFound {
+                        table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+                        detail: format!(
+                            "{REVIEW_TAB_RESOLUTION_OPERATION}: {reason}: \
+                             remote_id {remote_id}"
+                        ),
+                    });
+                }
+                _ => {
+                    return Err(Error::RecordNotFound {
+                        table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+                        detail: format!(
+                            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
+                             remote_id {remote_id}"
+                        ),
+                    });
+                }
+            };
+            let local_directory = store::LocalDirectoryPath::parse(&git_dir)?;
+            let repository =
+                match store.find_repository_by_canonical_git_dir(local_directory.clone()).await? {
+                    Some(repository) => repository,
+                    None => store::RepositoryRecord {
+                        id: store::RecordId::generate()?,
+                        canonical_git_dir: local_directory,
+                        display_name: provider_repository.display_name.clone(),
+                        last_opened_at: now_unix_seconds()?,
+                        pinned_rank: None,
+                    },
+                };
+            let outcome = store
+                .persist_repository_provider_link(
+                    repository.clone(),
+                    provider_repository,
+                    now_unix_seconds()?,
+                )
+                .await?;
+            match outcome {
+                store::RepositoryProviderLinkOutcome::Linked(link) => link,
+                store::RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(link)
+                    if link.local_repository_id == repository.id =>
+                {
+                    link
+                }
+                _ => {
+                    return Err(Error::RecordNotFound {
+                        table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+                        detail: format!(
+                            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
+                             remote_id {remote_id}"
+                        ),
+                    });
+                }
+            }
+        }
+    };
     let local_repository_id = link.local_repository_id.clone();
     let repository =
         store.find_repository(link.local_repository_id).await?.ok_or_else(|| Error::Store {

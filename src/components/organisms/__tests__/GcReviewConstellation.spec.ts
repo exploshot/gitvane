@@ -588,6 +588,21 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.emitted('analyze')).toHaveLength(1)
   })
 
+  it('treats a missing local clone as an empty state with a link action', async () => {
+    const wrapper = mount(GcReviewConstellation, { props: {
+      analysis: null, density: '1x', error: 'Local clone required', recovery: 'linkLocalRepository',
+    } })
+    expect(wrapper.find('.review-constellation-error').exists()).toBe(false)
+    expect(wrapper.get('.review-constellation-empty').text()).toContain('Local clone required')
+    const buttons = wrapper.findAll('.review-constellation-empty button')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]?.text()).toBe(REVIEW_ANALYSIS_COPY.linkLocalRepository)
+    expect(wrapper.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
+    await buttons[0]?.trigger('click')
+    expect(wrapper.emitted('linkRepository')).toHaveLength(1)
+    expect(wrapper.emitted('analyze')).toBeUndefined()
+  })
+
   it('gives the error banner a retry action that re-runs the analysis', async () => {
     const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
     expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)

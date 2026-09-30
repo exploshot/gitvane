@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
+import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
@@ -439,6 +440,17 @@ it('over-budget preparation stays failed and has distinct recovery copy', async 
     ...error, refusal: { kind: 'reviewRepository', reason: { kind: 'offline' } },
   }))
   expect(offline.message).not.toContain(REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY)
+})
+
+it('treats a known clone without a restored grant as a linking precondition', async () => {
+  mockCommands.fixtureAnalysis.mockRejectedValue(new ReviewAnalysisApiError({
+    code: 'repository_not_in_session', message: 'grant unavailable',
+  }))
+  const store = useReviewAnalysisStore()
+  await store.load(review, headOid)
+  expect(mockCommands.fixtureAnalysis).toHaveBeenCalledTimes(1)
+  expect(store.active.error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+  expect(store.active.recovery).toBe('linkLocalRepository')
 })
 
 function visibleDiffAnalysis(): ReviewAnalysis {

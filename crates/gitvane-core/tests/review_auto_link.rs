@@ -1,0 +1,183 @@
+use gitvane_core::repository_provider_links::{
+    repository_link_discovery, resolve_forward_link, resolve_review_tab_repository_impl,
+    REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_MATCHING_REMOTE,
+};
+use gitvane_core::review_drafts::ConnectedAccountIdentity;
+use shared_types::ForwardRepositoryLinkResolution;
+use store::{
+    open_app_sql_store, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
+    StoredProviderKind,
+};
+use tempfile::TempDir;
+
+const HOST: &str = "github.com";
+const FULL_PATH: &str = "exploshot/gitvane";
+const OTHER_PATH: &str = "exploshot/other";
+const REMOTE_ID: &str = "42";
+const ACCOUNT_ID: &str = "1001";
+const CREDENTIAL: &str =
+    "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+async fn fixture() -> (TempDir, SqlStore, ConnectedAccountIdentity, RecordId) {
+    let root = TempDir::new().expect("fixture directory");
+    let store = open_app_sql_store(&root.path().join("state")).expect("fixture store");
+    let account_id = RecordId::generate().expect("account id");
+    let identity = ConnectedAccountIdentity {
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: ProviderHost::parse(HOST).expect("host"),
+        remote_account_id: ACCOUNT_ID.to_string(),
+    };
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: identity.provider_kind,
+            deployment: identity.deployment,
+            host: identity.host.clone(),
+            remote_account_id: identity.remote_account_id.clone(),
+            credential_reference: CredentialReference::parse(CREDENTIAL).expect("credential"),
+            login: None,
+        })
+        .await
+        .expect("account stored");
+    let provider_id = RecordId::generate().expect("provider repository id");
+    store
+        .upsert_provider_repository(ProviderRepositoryRecord {
+            id: provider_id.clone(),
+            provider_account_id: account_id,
+            remote_repository_id: REMOTE_ID.to_string(),
+            display_name: "gitvane".to_string(),
+            full_path: FULL_PATH.to_string(),
+        })
+        .await
+        .expect("provider repository stored");
+    (root, store, identity, provider_id)
+}
+
+async fn known_clone(store: &SqlStore, root: &TempDir, name: &str, path: &str) -> RecordId {
+    let worktree = root.path().join(name);
+    let repository = git2::Repository::init(&worktree).expect("clone initialized");
+    repository.remote("origin", &format!("git@{HOST}:{path}.git")).expect("remote configured");
+    let canonical = git_engine::repository_identity(worktree.to_str().expect("worktree path"))
+        .expect("repository identity");
+    let id = RecordId::generate().expect("local repository id");
+    store
+        .upsert_repository(RepositoryRecord {
+            id: id.clone(),
+            canonical_git_dir: LocalDirectoryPath::parse(canonical.to_str().expect("git dir"))
+                .expect("local directory"),
+            display_name: name.to_string(),
+            last_opened_at: 1,
+            pinned_rank: None,
+        })
+        .await
+        .expect("known repository stored");
+    id
+}
+
+#[tokio::test]
+async fn silently_links_an_open_clone_recorded_only_as_a_repository_grant() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let worktree = root.path().join("open-clone");
+    let repository = git2::Repository::init(&worktree).expect("clone initialized");
+    repository.remote("origin", &format!("git@{HOST}:{FULL_PATH}.git")).expect("remote configured");
+    let worktree_path = worktree.to_str().expect("worktree path");
+    let git_dir = git_engine::repository_identity(worktree_path).expect("repository identity");
+    let git_dir_path = git_dir.to_str().expect("git dir");
+    store::record_authorized_repository(
+        &store,
+        store::DurableGrantee::Gui,
+        git_dir_path,
+        worktree_path,
+    )
+    .expect("open repository granted");
+    assert_eq!(store.list_repositories().await.expect("known clones").len(), 0);
+    assert_eq!(
+        store::load_authorized_repositories(&store, store::DurableGrantee::Gui)
+            .expect("grants loaded")
+            .grants
+            .len(),
+        1
+    );
+
+    let (resolved, path) =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
+            .await
+            .expect("open clone resolved");
+    assert_eq!(path, git_dir_path);
+    assert_eq!(store.list_repositories().await.expect("linked clones").len(), 1);
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .expect("link persisted");
+    assert_eq!(link.local_repository_id, resolved);
+}
+
+#[tokio::test]
+async fn silently_links_the_only_known_clone_with_a_matching_remote() {
+    let (root, store, identity, provider_id) = fixture().await;
+    known_clone(&store, &root, "unrelated", OTHER_PATH).await;
+    let local_id = known_clone(&store, &root, "matching", FULL_PATH).await;
+    assert_eq!(store.list_repositories().await.expect("known clones").len(), 2);
+
+    let (resolved, _) =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
+            .await
+            .expect("review repository resolved");
+    assert_eq!(resolved, local_id);
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .expect("link persisted");
+    assert_eq!(link.local_repository_id, local_id);
+}
+
+#[tokio::test]
+async fn leaves_an_unmatched_known_clone_unlinked() {
+    let (root, store, identity, provider_id) = fixture().await;
+    known_clone(&store, &root, "other", OTHER_PATH).await;
+    assert_eq!(store.list_repositories().await.expect("known clones").len(), 1);
+
+    let error = resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
+        .await
+        .expect_err("no matching remote");
+    assert!(error.to_string().contains(REVIEW_TAB_NO_MATCHING_REMOTE));
+    assert!(store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .is_none());
+}
+
+#[tokio::test]
+async fn leaves_multiple_matching_clones_for_manual_selection() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let first_id = known_clone(&store, &root, "first", FULL_PATH).await;
+    known_clone(&store, &root, "second", FULL_PATH).await;
+    assert_eq!(store.list_repositories().await.expect("known clones").len(), 2);
+
+    let error = resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
+        .await
+        .expect_err("ambiguous matching remotes");
+    assert!(error.to_string().contains(REVIEW_TAB_AMBIGUOUS_LOCAL_LINK));
+    assert!(store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("link lookup")
+        .is_none());
+
+    let selected = root.path().join("first");
+    let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
+        .expect("selected identity");
+    let discovery = repository_link_discovery(&selected, &git_dir).expect("selected remotes");
+    let outcome = resolve_forward_link(&store, discovery).await.expect("manual resolution");
+    assert!(matches!(outcome.resolution, ForwardRepositoryLinkResolution::Resolved { .. }));
+    let (resolved, _) =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID)
+            .await
+            .expect("manually selected clone resolved");
+    assert_eq!(resolved, first_id);
+}

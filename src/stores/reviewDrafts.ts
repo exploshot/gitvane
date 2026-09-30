@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
@@ -88,6 +88,7 @@ async function resolveLocalRepositoryId(context: WorkspaceReview): Promise<{ id:
     )
     if (resolution.status === 'error') {
       return { id: null, error: resolution.error.code === REVIEW_REPOSITORY_NOT_FOUND
+        || resolution.error.code === REVIEW_REPOSITORY_NOT_IN_SESSION
         ? REVIEW_REPOSITORY_UNAVAILABLE : resolution.error.message, repoPath: null }
     }
     return { id: resolution.data.localRepositoryId, error: null, repoPath: resolution.data.repoPath }
@@ -210,7 +211,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const pendingRecord = this.records[id]
       const { id: localRepositoryId, error: repoError, repoPath } = await resolveLocalRepositoryId(context)
       const record = this.records[id]
-      if (record === pendingRecord) {
+      if (record === pendingRecord && record.syncState === 'resolving') {
         record.localRepositoryId = localRepositoryId
         record.repoPath = repoPath
         if (localRepositoryId !== null) {
@@ -221,6 +222,17 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
           record.error = repoError ?? REVIEW_DRAFT_COPY.unavailable
         }
       }
+    },
+    async refreshRepository(id: string): Promise<void> {
+      const record = this.records[id]
+      if (record === undefined) return
+      const { id: localRepositoryId, error, repoPath } = await resolveLocalRepositoryId(record.context)
+      if (this.records[id] !== record) return
+      if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath) return
+      record.localRepositoryId = localRepositoryId
+      record.repoPath = repoPath
+      record.syncState = localRepositoryId === null ? 'unavailable' : 'unsynced'
+      record.error = error
     },
     async close(id: string): Promise<void> {
       const timer = this.timers[id]

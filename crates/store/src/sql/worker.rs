@@ -990,9 +990,15 @@ impl SqlStore {
         &self,
         provider_repository_id: RecordId,
         link_id: RecordId,
+        local_repository_id: RecordId,
     ) -> Result<usize> {
         self.call(move |connection| {
-            store::remove_repository_provider_link(connection, &provider_repository_id, &link_id)
+            store::remove_repository_provider_link(
+                connection,
+                &provider_repository_id,
+                &link_id,
+                &local_repository_id,
+            )
         })
         .await
     }

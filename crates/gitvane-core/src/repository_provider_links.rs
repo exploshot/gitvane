@@ -564,7 +564,11 @@ pub async fn resolve_review_tab_repository_impl(
             Some(link)
         } else {
             let removed = store
-                .remove_repository_provider_link(provider_repository.id.clone(), link.id)
+                .remove_repository_provider_link(
+                    provider_repository.id.clone(),
+                    link.id,
+                    link.local_repository_id,
+                )
                 .await?;
             if removed == 0 {
                 return Err(Error::Store {
@@ -637,7 +641,7 @@ pub async fn resolve_review_tab_repository_impl(
             };
             let repository = local_repository_record(store, &git_dir, &provider_repository).await?;
             let outcome = store
-                .relink_repository_provider_link(
+                .persist_repository_provider_link(
                     repository.clone(),
                     provider_repository,
                     now_unix_seconds()?,

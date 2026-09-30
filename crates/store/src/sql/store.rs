@@ -642,6 +642,7 @@ pub fn remove_repository_provider_link(
     connection: &mut SqliteConnection,
     provider_repository_id: &RecordId,
     link_id: &RecordId,
+    local_repository_id: &RecordId,
 ) -> Result<usize> {
     write_transaction(
         connection,
@@ -652,6 +653,7 @@ pub fn remove_repository_provider_link(
                 connection,
                 provider_repository_id,
                 link_id,
+                local_repository_id,
             )
         },
     )

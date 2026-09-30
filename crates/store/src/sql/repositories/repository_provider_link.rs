@@ -41,13 +41,15 @@ impl RepositoryProviderLinkRepository {
         conn: &mut SqliteConnection,
         provider_repository_id: &RecordId,
         link_id: &RecordId,
+        local_repository_id: &RecordId,
     ) -> Result<usize> {
         use crate::sql::schema::repository_provider_link::dsl as link_dsl;
 
         diesel::delete(
             link_dsl::repository_provider_link
                 .filter(link_dsl::provider_repository_id.eq(provider_repository_id))
-                .filter(link_dsl::id.eq(link_id)),
+                .filter(link_dsl::id.eq(link_id))
+                .filter(link_dsl::local_repository_id.eq(local_repository_id)),
         )
         .execute(conn)
         .map_err(|error| map_backend_error(DELETE_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error))

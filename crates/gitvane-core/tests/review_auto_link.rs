@@ -669,6 +669,109 @@ async fn manual_selection_replaces_a_live_existing_provider_link() {
         .is_none());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn stale_resolution_preserves_a_concurrent_manual_relink() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let old_id = known_clone(&store, &root, "old", FULL_PATH, true).await;
+    let selected_id = known_clone(&store, &root, "selected", FULL_PATH, true).await;
+    known_clone(&store, &root, "another", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "old").await;
+    let original = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    assert_eq!(original.local_repository_id, old_id);
+    let changed = git2::Repository::open(root.path().join("old")).expect("old clone");
+    changed
+        .remote_set_url("origin", &format!("git@{HOST}:{OTHER_PATH}.git"))
+        .expect("old remote changed");
+    let selected_path = root.path().join("selected");
+    let selected_git_dir =
+        git_engine::repository_identity(selected_path.to_str().expect("selected path"))
+            .expect("selected identity");
+    let selected_discovery =
+        repository_link_discovery(&selected_path, &selected_git_dir).expect("selected remotes");
+    let old_git_dir =
+        git_engine::repository_identity(root.path().join("old").to_str().expect("old path"))
+            .expect("old identity");
+
+    let error =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |git_dir| {
+            if git_dir == old_git_dir.as_path() {
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(link_review_tab_repository_impl(
+                        &store,
+                        &identity,
+                        "connection",
+                        REMOTE_ID,
+                        selected_discovery.clone(),
+                    ))
+                })?;
+            }
+            granted_worktree(git_dir)
+        })
+        .await
+        .expect_err("stale resolution observes changed link");
+
+    assert!(error.to_string().contains("stale repository provider link changed"));
+    let retained = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("retained link lookup")
+        .expect("manual link retained");
+    assert_eq!(retained.id, original.id);
+    assert_eq!(retained.local_repository_id, selected_id);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_discovery_does_not_replace_a_concurrent_manual_link() {
+    let (root, store, identity, provider_id) = fixture().await;
+    known_clone(&store, &root, "automatic", FULL_PATH, true).await;
+    let selected_path = root.path().join("selected");
+    let selected = git2::Repository::init(&selected_path).expect("selected clone initialized");
+    selected
+        .remote("origin", &format!("git@{HOST}:{FULL_PATH}.git"))
+        .expect("selected remote configured");
+    let selected_git_dir =
+        git_engine::repository_identity(selected_path.to_str().expect("selected path"))
+            .expect("selected identity");
+    let selected_discovery =
+        repository_link_discovery(&selected_path, &selected_git_dir).expect("selected remotes");
+
+    let error =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |git_dir| {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(link_review_tab_repository_impl(
+                    &store,
+                    &identity,
+                    "connection",
+                    REMOTE_ID,
+                    selected_discovery.clone(),
+                ))
+            })?;
+            granted_worktree(git_dir)
+        })
+        .await
+        .expect_err("concurrent manual selection takes precedence");
+
+    assert!(error.to_string().contains(REVIEW_TAB_AMBIGUOUS_LOCAL_LINK));
+    let retained = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("retained link lookup")
+        .expect("manual link retained");
+    let selected_repository = store
+        .find_repository(retained.local_repository_id)
+        .await
+        .expect("selected repository lookup")
+        .expect("selected repository retained");
+    assert_eq!(
+        selected_repository.canonical_git_dir.as_str(),
+        selected_git_dir.to_str().expect("selected git dir")
+    );
+}
+
 #[tokio::test]
 async fn stale_link_without_replacement_returns_precondition_and_allows_manual_link() {
     let (root, store, identity, provider_id) = fixture().await;

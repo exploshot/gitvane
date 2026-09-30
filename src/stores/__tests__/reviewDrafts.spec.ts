@@ -207,9 +207,7 @@ describe('useReviewDraftsStore register', () => {
     await store.refreshRepository(TAB_ID)
     expect(store.records[TAB_ID]?.draft?.localRepositoryId).toBe('replacement-repo')
     expect(store.records[TAB_ID]?.draft?.worktreeId).toBeNull()
-    expect(store.records[TAB_ID]?.syncState).toBe('unsynced')
-
-    expect(await store.saveDraftNow(TAB_ID)).toBe(true)
+    await vi.waitFor(() => expect(store.records[TAB_ID]?.syncState).toBe('saved'))
     expect(commands.saveReviewDraft).toHaveBeenCalledWith(expect.objectContaining({
       id: 'draft-1',
       localRepositoryId: 'replacement-repo',
@@ -218,6 +216,26 @@ describe('useReviewDraftsStore register', () => {
     }))
     expect(store.records[TAB_ID]?.draft?.localRepositoryId).toBe('replacement-repo')
     expect(store.records[TAB_ID]?.syncState).toBe('saved')
+  })
+
+  it('keeps the newer clone when an older refresh resolves last', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { localRepositoryId: 'old-repo', repoPath: '/old', pullRequestId: 'pull-request-42' })
+    let resolveFirstPullRequest: (value: { status: 'ok'; data: string }) => void = () => {}
+    commands.resolveReviewTabRepository
+      .mockResolvedValueOnce({ status: 'ok', data: { localRepositoryId: 'old-repo', repoPath: '/old' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { localRepositoryId: 'replacement-repo', repoPath: '/replacement' } })
+    commands.resolveReviewPullRequestId
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirstPullRequest = resolve }))
+      .mockResolvedValueOnce({ status: 'ok', data: 'pull-request-42' })
+
+    const older = store.refreshRepository(TAB_ID)
+    await store.refreshRepository(TAB_ID)
+    resolveFirstPullRequest({ status: 'ok', data: 'pull-request-42' })
+    await older
+
+    expect(store.records[TAB_ID]?.localRepositoryId).toBe('replacement-repo')
+    expect(store.records[TAB_ID]?.repoPath).toBe('/replacement')
   })
 })
 
@@ -398,15 +416,32 @@ describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
     expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
   })
 
+  it('flushes a persisted comment removal when the tab closes during deletion', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true } })
+    let resolveDelete: (value: { status: 'ok'; data: boolean }) => void = () => {}
+    commands.deleteDraftComment.mockImplementationOnce(() => new Promise((resolve) => { resolveDelete = resolve }))
+    commands.saveReviewDraft.mockImplementation(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: { ...request, state: 'drafting' } }))
+
+    const removing = store.removeComment(TAB_ID, 'comment-1')
+    await store.close(TAB_ID)
+    expect(commands.saveReviewDraft.mock.calls[0]?.[0].comments).toHaveLength(0)
+    resolveDelete({ status: 'ok', data: true })
+    await removing
+  })
+
   it('skips the IPC call for a comment the server has never confirmed persisted', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'unsynced' })
+    commands.saveReviewDraft.mockImplementation(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: { ...request, state: 'drafting' } }))
 
     const removed = await store.removeComment(TAB_ID, 'comment-1')
 
     expect(removed).toBe(true)
     expect(commands.deleteDraftComment).not.toHaveBeenCalled()
     expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
+    await store.close(TAB_ID)
+    expect(commands.saveReviewDraft.mock.calls[0]?.[0].comments).toHaveLength(0)
   })
 
   it('does not delete a comment added after the last confirmed save, even while the tab is marked saved (NGG-232 M2)', async () => {
@@ -494,19 +529,23 @@ describe('useReviewDraftsStore save reconciliation (NGG-341-gated)', () => {
     expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
   })
 
-  it('drops a stale save response superseded by a newer save (NGG-232 M2/M3 generation guard)', async () => {
+  it('serializes saves so an older response cannot overwrite a newer edit', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
     let resolveFirst: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
     commands.saveReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
     const firstSave = store.saveDraftNow(TAB_ID)
-    commands.saveReviewDraft.mockResolvedValueOnce({ status: 'ok', data: draft({ comments: [], body: 'second save' }) })
-    await store.saveDraftNow(TAB_ID)
+    const active = store.records[TAB_ID]?.draft
+    if (active === null || active === undefined) throw new Error('missing draft')
+    active.body = 'newer body'
+    commands.saveReviewDraft.mockImplementationOnce(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: { ...request, state: 'drafting' } }))
+    const secondSave = store.saveDraftNow(TAB_ID)
 
     resolveFirst({ status: 'ok', data: draft({ comments: [comment({ body: 'stale' })], body: 'stale save' }) })
-    await firstSave
+    await Promise.all([firstSave, secondSave])
 
-    expect(store.records[TAB_ID]?.draft?.body).toBe('second save')
+    expect(commands.saveReviewDraft.mock.calls[1]?.[0].body).toBe('newer body')
+    expect(store.records[TAB_ID]?.draft?.body).toBe('newer body')
   })
 })
 
@@ -721,10 +760,52 @@ describe('useReviewDraftsStore saveDraftNow payload shape (NGG-232 C2)', () => {
 })
 
 describe('useReviewDraftsStore close (NGG-232 M4)', () => {
+  it('flushes the replacement clone edit when relink invalidates an in-flight save', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      localRepositoryId: 'old-repo',
+      repoPath: '/old',
+      pullRequestId: 'pull-request-42',
+      draft: draft({ localRepositoryId: 'old-repo', pullRequestId: 'pull-request-42', comments: [comment({ body: 'edited text' })] }),
+    })
+    let rejectOldSave: (value: { status: 'error'; error: { code: string; message: string } }) => void = () => {}
+    let rejectReplacementSave: (value: { status: 'error'; error: { code: string; message: string } }) => void = () => {}
+    let resolveCloseSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft
+      .mockImplementationOnce(() => new Promise((resolve) => { rejectOldSave = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { rejectReplacementSave = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveCloseSave = resolve }))
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'replacement-repo', repoPath: '/replacement' } })
+
+    const oldSave = store.saveDraftNow(TAB_ID)
+    await store.refreshRepository(TAB_ID)
+    expect(commands.saveReviewDraft).toHaveBeenCalledTimes(1)
+
+    let closed = false
+    const closing = store.close(TAB_ID).then(() => { closed = true })
+    await Promise.resolve()
+    expect(closed).toBe(false)
+    rejectOldSave({ status: 'error', error: { code: 'validation', message: 'old clone rejected' } })
+    await oldSave
+    await vi.waitFor(() => expect(commands.saveReviewDraft).toHaveBeenCalledTimes(2))
+    rejectReplacementSave({ status: 'error', error: { code: 'validation', message: 'replacement save rejected' } })
+    await vi.waitFor(() => expect(commands.saveReviewDraft).toHaveBeenCalledTimes(3))
+    expect(closed).toBe(false)
+    expect(commands.saveReviewDraft).toHaveBeenCalledTimes(3)
+    expect(commands.saveReviewDraft.mock.calls[2]?.[0]).toMatchObject({
+      localRepositoryId: 'replacement-repo',
+      comments: [expect.objectContaining({ body: 'edited text' })],
+    })
+    resolveCloseSave({ status: 'ok', data: draft({ localRepositoryId: 'replacement-repo', pullRequestId: 'pull-request-42', comments: [comment({ body: 'edited text' })] }) })
+    await closing
+
+    expect(store.records[TAB_ID]).toBeUndefined()
+  })
+
   it('flushes a pending debounced save before dropping the record (NGG-341-gated)', async () => {
     const store = useReviewDraftsStore()
-    seedAvailableRecord(store)
-    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
+    seedAvailableRecord(store, { syncState: 'saved', draft: draft({ comments: [comment()] }) })
+    commands.saveReviewDraft.mockImplementation(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: { ...request, state: 'drafting' } }))
 
     store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), PLACEHOLDER_CONTEXT_HASH, {
       path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, anchorHeadOid: 'b'.repeat(40), body: 'left a note',
@@ -732,7 +813,24 @@ describe('useReviewDraftsStore close (NGG-232 M4)', () => {
     await store.close(TAB_ID)
 
     expect(commands.saveReviewDraft).toHaveBeenCalledTimes(1)
+    expect(commands.saveReviewDraft.mock.calls[0]?.[0].comments).toHaveLength(2)
     expect(store.records[TAB_ID]).toBeUndefined()
+  })
+
+  it('does not discard a replacement tab while an older close waits for its save', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    let resolveSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+
+    const closing = store.close(TAB_ID)
+    const replacement = { ...store.records[TAB_ID]!, draft: null, syncState: 'unavailable' as const }
+    store.records[TAB_ID] = replacement
+    const storedReplacement = store.records[TAB_ID]!
+    resolveSave({ status: 'ok', data: draft({ comments: [comment()] }) })
+    await closing
+
+    expect(store.records[TAB_ID]).toBe(storedReplacement)
   })
 
   it('drops the record immediately when there is no pending save', async () => {

@@ -63,6 +63,8 @@ export interface ReviewSessionDraft {
   comments: ReviewSessionComment[]
 }
 
+const draftSaveTails = new WeakMap<ReviewDraftTabState, Promise<boolean>>()
+
 interface ComposerDraft {
   baseOid: string
   headOid: string
@@ -167,6 +169,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
   state: () => ({
     records: {} as Record<string, ReviewDraftTabState>,
     timers: {} as Record<string, ReturnType<typeof setTimeout> | undefined>,
+    refreshGenerations: {} as Record<string, number>,
     composerBodies: {} as Record<string, Record<string, ComposerDraft>>,
   }),
   actions: {
@@ -196,6 +199,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       return record !== undefined && record.localRepositoryId !== null && record.pullRequestId !== null
     },
     async register(id: string, context: WorkspaceReview): Promise<void> {
+      this.refreshGenerations[id] = 0
       this.records[id] = {
         context: { ...context },
         localRepositoryId: null,
@@ -233,13 +237,16 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     async refreshRepository(id: string): Promise<void> {
       const record = this.records[id]
       if (record === undefined) return
+      const refreshGeneration = (this.refreshGenerations[id] ?? 0) + 1
+      this.refreshGenerations[id] = refreshGeneration
       const [{ id: localRepositoryId, error: repoError, repoPath }, { id: pullRequestId, error: pullRequestError }] = await Promise.all([
         resolveLocalRepositoryId(record.context), resolvePullRequestId(record.context),
       ])
-      if (this.records[id] !== record) return
+      if (this.records[id] !== record || this.refreshGenerations[id] !== refreshGeneration) return
       if (record.localRepositoryId === localRepositoryId && record.repoPath === repoPath
         && record.pullRequestId === pullRequestId) return
-      if (record.localRepositoryId !== localRepositoryId || record.pullRequestId !== pullRequestId) {
+      const bindingChanged = record.localRepositoryId !== localRepositoryId || record.pullRequestId !== pullRequestId
+      if (bindingChanged) {
         record.saveGeneration += 1
         if (record.draft !== null && localRepositoryId !== null && pullRequestId !== null) {
           record.draft.localRepositoryId = localRepositoryId
@@ -252,15 +259,19 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       record.pullRequestId = pullRequestId
       record.syncState = localRepositoryId === null || pullRequestId === null ? 'unavailable' : 'unsynced'
       record.error = repoError ?? pullRequestError
+      if (bindingChanged && record.draft !== null && localRepositoryId !== null && pullRequestId !== null) {
+        void this.saveDraftNow(id)
+      }
     },
     async close(id: string): Promise<void> {
       const timer = this.timers[id]
       const record = this.records[id]
       if (timer !== undefined) { clearTimeout(timer); delete this.timers[id] }
-      // see NGG-232 m6: also flush a draft stuck in `error` with no pending
-      // timer, instead of dropping the user's last edit on tab close.
-      if (timer !== undefined || record?.syncState === 'error') await this.saveDraftNow(id)
+      if (record !== undefined && record.draft !== null && (timer !== undefined || record.syncState !== 'saved')
+        && record.localRepositoryId !== null && record.pullRequestId !== null) await this.saveDraftNow(id)
+      if (this.records[id] !== record) return
       delete this.records[id]
+      delete this.refreshGenerations[id]
       delete this.composerBodies[id]
     },
     ensureDraft(id: string, baseOid: string, headOid: string): ReviewDraftDto | null {
@@ -345,6 +356,8 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     scheduleSave(id: string): void {
       const timer = this.timers[id]
       if (timer !== undefined) clearTimeout(timer)
+      const record = this.records[id]
+      if (record?.draft !== null && record?.draft !== undefined) record.syncState = 'unsynced'
       this.timers[id] = setTimeout(() => { void this.saveDraftNow(id) }, REVIEW_DRAFT_SAVE_DELAY_MS)
     },
     // see NGG-232 M4/M5: contextHash is resolved via resolveAnchorContextHash
@@ -416,7 +429,8 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const wasPersisted = record.persistedCommentIds[commentId] === true
       draft.comments = draft.comments.filter((comment) => comment.id !== commentId)
       delete record.persistedCommentIds[commentId]
-      if (!wasPersisted) return true
+      record.syncState = 'unsynced'
+      if (!wasPersisted) { this.scheduleSave(id); return true }
       try {
         const result = await commands.deleteDraftComment(commentId)
         if (result.status === 'error') { record.error = result.error.message; return false }
@@ -428,27 +442,39 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const timer = this.timers[id]
       if (timer !== undefined) { clearTimeout(timer); delete this.timers[id] }
       const record = this.records[id]
-      const draft = record?.draft
-      if (record === undefined || draft === undefined || draft === null) return false
-      if (record.localRepositoryId === null) { record.syncState = 'unavailable'; record.error = REVIEW_DRAFT_COPY.unavailable; return false }
-      record.syncState = 'saving'
-      const generation = ++record.saveGeneration
-      const request = toSaveRequest(draft)
+      if (record === undefined || record.draft === null) return false
+      const preceding = draftSaveTails.get(record)
+      const save = async (): Promise<boolean> => {
+        if (preceding !== undefined) await preceding
+        if (this.records[id] !== record || record.draft === null) return false
+        if (record.localRepositoryId === null) { record.syncState = 'unavailable'; record.error = REVIEW_DRAFT_COPY.unavailable; return false }
+        record.syncState = 'saving'
+        const generation = ++record.saveGeneration
+        const draft = record.draft
+        const request = toSaveRequest(draft)
+        try {
+          const result = await commands.saveReviewDraft(request)
+          if (record.saveGeneration !== generation) return false
+          if (result.status === 'error') { record.syncState = 'error'; record.error = result.error.message; return false }
+          const reconciled = reconcileDraft(draft, request, result.data)
+          record.draft = reconciled.draft
+          for (const comment of result.data.comments) record.persistedCommentIds[comment.id] = true
+          record.syncState = reconciled.hasLocalEdits ? 'unsynced' : 'saved'
+          record.error = null
+          return true
+        } catch (error) {
+          if (record.saveGeneration !== generation) return false
+          record.syncState = 'error'
+          record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
+          return false
+        }
+      }
+      const current = save()
+      draftSaveTails.set(record, current)
       try {
-        const result = await commands.saveReviewDraft(request)
-        if (record.saveGeneration !== generation) return true
-        if (result.status === 'error') { record.syncState = 'error'; record.error = result.error.message; return false }
-        const reconciled = reconcileDraft(draft, request, result.data)
-        record.draft = reconciled.draft
-        for (const comment of result.data.comments) record.persistedCommentIds[comment.id] = true
-        record.syncState = reconciled.hasLocalEdits ? 'unsynced' : 'saved'
-        record.error = null
-        return true
-      } catch (error) {
-        if (record.saveGeneration !== generation) return true
-        record.syncState = 'error'
-        record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
-        return false
+        return await current
+      } finally {
+        if (draftSaveTails.get(record) === current) draftSaveTails.delete(record)
       }
     },
     async discardDraft(id: string): Promise<boolean> {

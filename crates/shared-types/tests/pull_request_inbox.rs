@@ -24,6 +24,7 @@ fn sample_row(number: i32) -> PrInboxRow {
         additions: None,
         deletions: None,
         changes_count: None,
+        change_size_too_large: false,
         pull_request: NormalizedPullRequest {
             id: format!("pr-{number}"),
             provider_repository_id: "fedcba9876543210fedcba9876543210".to_string(),

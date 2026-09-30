@@ -223,6 +223,7 @@ pub struct PullRequestSyncFacts {
     pub change_size_head_oid: Option<String>,
     pub change_size_base_oid: Option<String>,
     pub changes_count: Option<i64>,
+    pub changes_count_capped: bool,
     pub head_ref_name: Option<String>,
     pub base_ref_name: Option<String>,
 }

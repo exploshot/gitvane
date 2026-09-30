@@ -264,6 +264,7 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         change_size_head_oid: None,
         change_size_base_oid: None,
         changes_count: None,
+        changes_count_capped: false,
         head_ref_name: wire::optional_text(value, "headRefName")?,
         base_ref_name: wire::optional_text(value, "baseRefName")?,
     };

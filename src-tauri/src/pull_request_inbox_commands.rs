@@ -658,11 +658,18 @@ pub async fn list_pull_request_inbox_with(
             connections.get(&row.provider_account_id).ok_or_else(|| Error::Validation {
                 reason: format!("{UNLISTED_INBOX_ACCOUNT}: {}", row.provider_account_id.as_str()),
             })?;
+        let change_size_too_large = row.provider_kind == store::StoredProviderKind::GitLab
+            && row.pull_request.facts.additions.is_none()
+            && row.pull_request.facts.deletions.is_none()
+            && row.pull_request.facts.change_size_head_oid.as_ref()
+                == Some(&row.pull_request.head_oid)
+            && row.pull_request.facts.change_size_base_oid == row.pull_request.base_oid;
         items.push(PrInboxRow {
             ci_status: row.pull_request.facts.ci_status.clone(),
             additions: row.pull_request.facts.additions,
             deletions: row.pull_request.facts.deletions,
             changes_count: row.pull_request.facts.changes_count,
+            change_size_too_large,
             connection_id: (*connection_id).to_string(),
             provider_account_id: row.provider_account_id.as_str().to_string(),
             provider_kind: match row.provider_kind {

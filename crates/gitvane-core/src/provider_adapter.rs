@@ -986,6 +986,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             cached_base,
                             cached.as_ref().and_then(|record| record.facts.additions),
                             cached.as_ref().and_then(|record| record.facts.deletions),
+                            item.facts.changes_count_capped,
                         )
                         .await?
                     {

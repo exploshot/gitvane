@@ -19,6 +19,7 @@ fn row(
         additions: None,
         deletions: None,
         changes_count: None,
+        change_size_too_large: false,
         pull_request: NormalizedPullRequest {
             id: format!("internal-{id}"),
             provider_repository_id: "provider-repository".to_string(),

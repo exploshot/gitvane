@@ -1394,7 +1394,9 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     mr["merge_status"] = json!("cannot_be_merged");
     mr["detailed_merge_status"] = json!("conflict");
     mr["changes_count"] = json!("7");
-    let items = json!([mr]);
+    let mut capped_mr = make_gitlab_mr_node(901, 8, 42, "Large MR", "opened", None, &[]);
+    capped_mr["changes_count"] = json!("1000+");
+    let items = json!([mr, capped_mr]);
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
     let clock = TestClock::new();
     let sleeper = TestSleeper::new();
@@ -1405,7 +1407,7 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     let page = outcome.into_available().unwrap();
 
     let population = page.items.len();
-    assert_eq!(population, 1);
+    assert_eq!(population, 2);
     let item = &page.items[0];
     assert_eq!(item.full_database_id.as_i64(), 900);
     assert_eq!(item.number, 7);
@@ -1422,6 +1424,9 @@ async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
     assert!(item.facts.additions.is_none());
     assert!(item.facts.deletions.is_none());
     assert_eq!(item.facts.changes_count, Some(7));
+    assert!(!item.facts.changes_count_capped);
+    assert_eq!(page.items[1].facts.changes_count, None);
+    assert!(page.items[1].facts.changes_count_capped);
     assert!(page.next.is_none());
     transport.assert_exhausted(1);
 }
@@ -1674,7 +1679,7 @@ async fn gitlab_change_size_counts_unified_diff_lines() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::Counted { additions: 2, deletions: 1 });
@@ -1699,7 +1704,7 @@ async fn gitlab_change_size_counts_all_pages_with_explicit_page_size() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
         .await
         .unwrap();
     assert_eq!(
@@ -1732,7 +1737,7 @@ async fn gitlab_change_size_cap_discards_the_whole_count() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let size = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
         .await
         .unwrap();
     assert_eq!(size, GitlabChangeSize::TooLarge);
@@ -1757,7 +1762,7 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
             TestSleeper::new(),
         );
         let size = adapter
-            .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+            .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
             .await
             .unwrap();
         assert_eq!(size, GitlabChangeSize::TooLarge);
@@ -1775,12 +1780,22 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
     let adapter =
         test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), sleeper.clone());
     let pending = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
         .await
         .unwrap();
     assert_eq!(pending, GitlabChangeSize::Pending);
     transport.assert_exhausted(MAX_GITLAB_DIFF_READINESS_RETRIES as usize + 1);
     assert_eq!(sleeper.sleeps().len(), MAX_GITLAB_DIFF_READINESS_RETRIES as usize);
+
+    let transport = ScriptedTransport::new(vec![]);
+    let adapter =
+        test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), TestSleeper::new());
+    let too_large = adapter
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, true)
+        .await
+        .unwrap();
+    assert_eq!(too_large, GitlabChangeSize::TooLarge);
+    transport.assert_zero_requests();
 
     let transport = ScriptedTransport::new(vec![
         gitlab_ok_response(json!([]), None, &[]),
@@ -1789,7 +1804,7 @@ async fn gitlab_change_size_rejects_incomplete_file_diffs() {
     let sleeper = TestSleeper::new();
     let adapter = test_gitlab_adapter(scope, transport.clone(), TestClock::new(), sleeper.clone());
     let retried = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
         .await
         .unwrap();
     assert_eq!(retried, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
@@ -1814,6 +1829,7 @@ async fn gitlab_change_size_uses_the_cached_head_without_refetching() {
             Some(OID_B),
             Some(1),
             Some(1),
+            false,
         )
         .await
         .unwrap();
@@ -1842,12 +1858,23 @@ async fn gitlab_change_size_refetches_when_the_base_changes_or_diff_refs_are_abs
             Some(OID_B),
             Some(1),
             Some(1),
+            false,
         )
         .await
         .unwrap();
     assert_eq!(retargeted, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
     let missing_refs = adapter
-        .pull_request_change_size(&repo, 7, OID_A, None, Some(OID_A), Some(OID_C), Some(1), Some(1))
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_A,
+            None,
+            Some(OID_A),
+            Some(OID_C),
+            Some(1),
+            Some(1),
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(missing_refs, GitlabChangeSize::Counted { additions: 1, deletions: 1 });
@@ -1873,7 +1900,7 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
     let capped = adapter
-        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None)
+        .pull_request_change_size(&repo, 7, OID_A, Some(OID_B), None, None, None, None, false)
         .await
         .unwrap();
     assert_eq!(capped, GitlabChangeSize::TooLarge);
@@ -1887,12 +1914,13 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             Some(OID_B),
             None,
             None,
+            false,
         )
         .await
         .unwrap();
     assert_eq!(unchanged_capped, GitlabChangeSize::Unchanged);
     let unchanged_without_base = adapter
-        .pull_request_change_size(&repo, 7, OID_A, None, Some(OID_A), None, None, None)
+        .pull_request_change_size(&repo, 7, OID_A, None, Some(OID_A), None, None, None, false)
         .await
         .unwrap();
     assert_eq!(unchanged_without_base, GitlabChangeSize::Unchanged);
@@ -1906,6 +1934,7 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             Some(OID_B),
             Some(1),
             Some(1),
+            false,
         )
         .await
         .unwrap();
@@ -1920,6 +1949,7 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             Some(OID_B),
             Some(1),
             Some(1),
+            false,
         )
         .await
         .unwrap();
@@ -1934,6 +1964,7 @@ async fn capped_gitlab_diffs_are_cached_until_head_or_base_changes() {
             Some(OID_B),
             Some(1),
             Some(1),
+            false,
         )
         .await
         .unwrap();
@@ -1959,6 +1990,7 @@ async fn gitlab_change_size_refetches_when_a_cached_count_is_missing() {
             Some(OID_B),
             Some(1),
             None,
+            false,
         )
         .await
         .unwrap();

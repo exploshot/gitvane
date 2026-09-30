@@ -83,6 +83,12 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.get('[data-ui="pr-inbox.file-count"]').text()).toBe(PR_INBOX_COPY.fileCount(7))
     expect(wrapper.find('[data-ui="pr-inbox.change-size"]').exists()).toBe(false)
   })
+  it('shows the settled oversized change size state', async () => {
+    const measured = inboxRow(23, { connectionId: 'gitlab|account-2', changeSizeTooLarge: true })
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [measured])))
+    const wrapper = await mountInbox()
+    expect(wrapper.get('[data-ui="pr-inbox.change-size-too-large"]').text()).toBe(PR_INBOX_COPY.changeSizeTooLarge)
+  })
   it('contains no unused ranking helper after removing the score chip', () => {
     const source = readFileSync(resolve('src/components/organisms/GcPullRequestInbox.vue'), 'utf8')
     expect(source).not.toMatch(/function ranking\s*\(/)

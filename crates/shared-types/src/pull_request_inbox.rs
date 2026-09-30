@@ -38,6 +38,7 @@ pub struct PrInboxRow {
     pub additions: Option<i64>,
     pub deletions: Option<i64>,
     pub changes_count: Option<i64>,
+    pub change_size_too_large: bool,
     pub is_draft: bool,
     pub connection_id: String,
     pub provider_account_id: String,

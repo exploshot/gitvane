@@ -194,6 +194,7 @@ impl GitlabAdapter {
         cached_base_oid: Option<&str>,
         cached_additions: Option<i64>,
         cached_deletions: Option<i64>,
+        changes_count_capped: bool,
     ) -> Result<GitlabChangeSize> {
         let mut path = self.repository_path(repository)?;
         if cached_head_oid == Some(head_oid)
@@ -201,6 +202,9 @@ impl GitlabAdapter {
             && (cached_additions.is_some() == cached_deletions.is_some())
         {
             return Ok(GitlabChangeSize::Unchanged);
+        }
+        if changes_count_capped {
+            return Ok(GitlabChangeSize::TooLarge);
         }
         path.extend(["merge_requests".into(), number.to_string(), "diffs".into()]);
         let query = page_query();
@@ -535,6 +539,8 @@ pub(crate) fn parse_gitlab_item_for_project(
             }
             Some(_) => return Err(wire::rejected("changes_count")),
         },
+        changes_count_capped: matches!(value.get("changes_count"),
+            Some(Value::String(raw)) if raw == GITLAB_CHANGE_COUNT_CAPPED),
         head_ref_name: if source_id == target_id { source_branch } else { None },
         base_ref_name: wire::optional_text(value, "target_branch")?,
     };

@@ -114,7 +114,6 @@ fn analysis_and_cached_lookup_require_invocation_scoped_progress() {
         argument,
         FnArg::Typed(argument) if matches!(argument.pat.as_ref(), syn::Pat::Ident(name) if name.ident == "queue")
     )));
-    assert!(
-        include_str!("../src/review_analysis_commands.rs").contains("queue.enqueue_with_progress")
-    );
+    assert!(include_str!("../src/review_analysis_commands.rs")
+        .contains("enqueue_current_with_progress"));
 }

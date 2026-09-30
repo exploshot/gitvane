@@ -10,8 +10,10 @@ use shared_types::{
     ReviewAnalysisManifest, ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress,
     WorkspaceReview,
 };
-use store::{PullRequestState, PullRequestSyncScope, ReviewPublicationSelector, SqlStore};
-use tokio::sync::{watch, Notify};
+use store::{
+    PullRequestState, PullRequestSyncScope, RecordId, ReviewPublicationSelector, SqlStore,
+};
+use tokio::sync::{watch, Mutex as AsyncMutex, Notify};
 
 pub const REVIEW_PRECOMPUTE_CAPACITY: usize = 128;
 const QUEUE_LOCK_FAILED: &str = "review precompute queue lock poisoned";
@@ -60,6 +62,7 @@ struct QueueState {
 #[derive(Clone, Default)]
 pub struct ReviewPrecomputeQueue {
     state: Arc<Mutex<QueueState>>,
+    admission: Arc<AsyncMutex<()>>,
     changed: Arc<Notify>,
 }
 
@@ -75,9 +78,83 @@ impl ReviewPrecomputeCancellation {
         }
         Ok(())
     }
+
+    pub async fn race<F: Future>(&self, work: F) -> Result<F::Output> {
+        let mut cancelled = self.cancelled.clone();
+        if *cancelled.borrow_and_update() {
+            return Err(Error::ReviewAnalysisCancelled);
+        }
+        tokio::select! {
+            biased;
+            changed = cancelled.changed() => {
+                changed.map_err(|error| Error::Ipc { detail: error.to_string() })?;
+                Err(Error::ReviewAnalysisCancelled)
+            }
+            result = work => Ok(result),
+        }
+    }
 }
 
 impl ReviewPrecomputeQueue {
+    pub async fn with_sync_admission<F: Future>(&self, work: F) -> F::Output {
+        let _admission = self.admission.lock().await;
+        work.await
+    }
+
+    pub async fn enqueue_current_with_progress<F, Fut>(
+        &self,
+        store: &SqlStore,
+        account_id: String,
+        key: String,
+        head_oid: String,
+        order_rule_digest: String,
+        work_for: F,
+    ) -> Result<()>
+    where
+        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.enqueue_current_with_subscription(
+            store,
+            account_id,
+            key,
+            head_oid,
+            order_rule_digest,
+            work_for,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn enqueue_current_with_subscription<F, Fut>(
+        &self,
+        store: &SqlStore,
+        account_id: String,
+        key: String,
+        head_oid: String,
+        order_rule_digest: String,
+        work_for: F,
+    ) -> Result<Option<watch::Receiver<ReviewPrecomputeStatus>>>
+    where
+        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        let _admission = self.admission.lock().await;
+        let row = store.find_pull_request(RecordId::parse(&key)?).await?.ok_or_else(|| {
+            Error::Validation { reason: "review precompute pull request is absent".to_owned() }
+        })?;
+        if row.head_oid.as_str() != head_oid || row.state != PullRequestState::Open {
+            let state = self.state.lock().map_err(|_| queue_lock_error())?;
+            return Ok(state
+                .jobs
+                .get(&key)
+                .filter(|job| job.head_oid == row.head_oid.as_str())
+                .map(|job| job.status.subscribe()));
+        }
+        self.enqueue_with_subscription(account_id, key, head_oid, order_rule_digest, work_for)
+            .map(Some)
+    }
+
     pub fn enqueue_with_progress<F, Fut>(
         &self,
         account_id: String,

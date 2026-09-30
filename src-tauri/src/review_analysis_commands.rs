@@ -1205,18 +1205,19 @@ pub(crate) async fn review_precompute_work(
             .update(update)
             .map_err(|error| tauri::Error::Io(std::io::Error::other(error.to_string())))
     });
-    run_review_analysis(
-        review,
-        &store,
-        &provider,
-        &credentials,
-        &service,
-        &progress,
-        Some(&cancellation),
-    )
-    .await
-    .map(|_| ())
-    .map_err(IpcError::into_shared_error)
+    cancellation
+        .race(run_review_analysis(
+            review,
+            &store,
+            &provider,
+            &credentials,
+            &service,
+            &progress,
+            Some(&cancellation),
+        ))
+        .await?
+        .map(|_| ())
+        .map_err(IpcError::into_shared_error)
 }
 
 pub(crate) fn published_scope_matches_capture(
@@ -1247,8 +1248,9 @@ pub async fn analyze_pull_request(
     let work_provider = Arc::clone(&provider);
     let work_credentials = Arc::clone(&credentials);
     let work_service = Arc::clone(&service);
-    let mut status = queue
-        .enqueue_with_subscription(
+    let status = queue
+        .enqueue_current_with_subscription(
+            &store,
             target.account.id.as_str().to_owned(),
             target.pull_request.id.as_str().to_owned(),
             head_oid.clone(),
@@ -1265,7 +1267,9 @@ pub async fn analyze_pull_request(
                 )
             },
         )
+        .await
         .map_err(IpcError::from)?;
+    let mut status = status.ok_or_else(|| IpcError::from(Error::ReviewAnalysisCancelled))?;
     loop {
         let update = status.borrow_and_update().clone();
         match update {
@@ -1429,23 +1433,26 @@ pub async fn get_review_analysis_manifest(
         let key = target.pull_request.id.as_str().to_owned();
         let head_oid = target.pull_request.head_oid.as_str().to_owned();
         let account_id = target.account.id.as_str().to_owned();
-        let queued = queue.enqueue_with_progress(
-            account_id,
-            key.clone(),
-            head_oid.clone(),
-            order_rule_digest,
-            |sink, cancellation| {
-                review_precompute_work(
-                    review,
-                    sink,
-                    cancellation,
-                    Arc::clone(&store),
-                    Arc::clone(&provider),
-                    Arc::clone(&credentials),
-                    Arc::clone(&service),
-                )
-            },
-        );
+        let queued = queue
+            .enqueue_current_with_progress(
+                &store,
+                account_id,
+                key.clone(),
+                head_oid.clone(),
+                order_rule_digest,
+                |sink, cancellation| {
+                    review_precompute_work(
+                        review,
+                        sink,
+                        cancellation,
+                        Arc::clone(&store),
+                        Arc::clone(&provider),
+                        Arc::clone(&credentials),
+                        Arc::clone(&service),
+                    )
+                },
+            )
+            .await;
         if let Err(error) = queued {
             queue.record_failure(&key, &head_oid, error).map_err(IpcError::from)?;
             let failure =

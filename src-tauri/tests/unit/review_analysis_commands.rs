@@ -2162,6 +2162,68 @@ async fn precompute_failure_retains_link_local_repository_refusal() {
     ));
 }
 
+#[tokio::test]
+async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+    let directory = tempfile::tempdir().expect("temporary store");
+    let store = store::open_app_sql_store(&directory.path().join("app")).expect("open store");
+    let mut target = target();
+    store.upsert_provider_account(target.account.clone()).await.expect("account");
+    store.upsert_provider_repository(target.repository.clone()).await.expect("repository");
+    store.upsert_pull_request(target.pull_request.clone()).await.expect("pull request");
+    let stale_head = target.pull_request.head_oid.as_str().to_owned();
+    let new_head = TARGET_TIP_OID.to_owned();
+    let key = target.pull_request.id.as_str().to_owned();
+    let account_id = target.account.id.as_str().to_owned();
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait = Arc::clone(&release);
+    queue
+        .with_sync_admission(async {
+            target.pull_request.head_oid = CommitOid::parse(&new_head).expect("new head");
+            store.upsert_pull_request(target.pull_request.clone()).await.expect("sync new head");
+            queue
+                .enqueue_with_progress(
+                    account_id.clone(),
+                    key.clone(),
+                    new_head.clone(),
+                    "current-rules".to_owned(),
+                    move |_, _| async move {
+                        started.send(()).expect("new job starts");
+                        wait.notified().await;
+                        Ok(())
+                    },
+                )
+                .expect("schedule new head");
+        })
+        .await;
+    tokio::time::timeout(DEADLINE, received.recv()).await.expect("new job starts");
+    let stale_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = Arc::clone(&stale_started);
+    let joined = queue
+        .enqueue_current_with_subscription(
+            &store,
+            account_id,
+            key.clone(),
+            stale_head.clone(),
+            "current-rules".to_owned(),
+            move |_, _| async move {
+                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect("stale request is ignored")
+        .expect("joins new job");
+    assert!(!stale_started.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(matches!(&*joined.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    assert!(queue.has_job(&key, &new_head, "current-rules").expect("new job retained"));
+    assert!(!queue.has_job(&key, &stale_head, "current-rules").expect("old job absent"));
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
 #[test]
 fn managed_identity_normalizes_default_https_port_before_validation() {
     let target = target();

@@ -313,6 +313,53 @@ async fn replacing_head_cancels_running_work_and_skips_obsolete_queue_entries() 
 }
 
 #[tokio::test]
+async fn head_change_drops_blocked_capture_before_replacement_starts() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let (capture_release, capture_wait) = tokio::sync::oneshot::channel::<()>();
+    let old_started = started.clone();
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "old-head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, cancellation| async move {
+                cancellation
+                    .race(async {
+                        old_started.send("capture").expect("capture starts");
+                        capture_wait.await.expect("capture released");
+                    })
+                    .await?;
+                Ok(())
+            },
+        )
+        .expect("enqueue old head");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("capture starts"),
+        Some("capture")
+    );
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "new-head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                started.send("new-head").expect("replacement starts");
+                Ok(())
+            },
+        )
+        .expect("enqueue new head");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("new head starts"),
+        Some("new-head")
+    );
+    assert!(capture_release.send(()).is_err(), "blocked capture future was dropped");
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
 async fn cancelled_blocking_worker_exits_before_replacement_takes_account_slot() {
     let queue = ReviewPrecomputeQueue::default();
     let (started, mut received) = mpsc::unbounded_channel();

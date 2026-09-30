@@ -78,35 +78,43 @@ pub async fn sync_pull_requests(
     queue: State<'_, Arc<ReviewPrecomputeQueue>>,
     repository: ProviderRepository,
 ) -> Result<PrSyncSummary, IpcError> {
-    let summary =
-        sync_pull_requests_with_clock(&provider, &store, repository.clone(), &SystemClock)
-            .await
-            .map_err(IpcError::from)?;
-    let scheduling = async {
-        let connection = provider.connection(&repository.connection_id).await?;
-        let scope =
-            resolve_sync_scope(&store, &connection.adapter, &connection.account, &repository)
-                .await?;
-        reconcile_review_precomputes(
-            &store,
-            &queue,
-            &scope,
-            &repository,
-            |review, progress_sink, cancellation| {
-                crate::review_analysis_commands::review_precompute_work(
-                    review,
-                    progress_sink,
-                    cancellation,
-                    Arc::clone(&store),
-                    Arc::clone(&provider),
-                    Arc::clone(&credentials),
-                    Arc::clone(&service),
+    queue
+        .with_sync_admission(async {
+            let summary =
+                sync_pull_requests_with_clock(&provider, &store, repository.clone(), &SystemClock)
+                    .await
+                    .map_err(IpcError::from)?;
+            let scheduling = async {
+                let connection = provider.connection(&repository.connection_id).await?;
+                let scope = resolve_sync_scope(
+                    &store,
+                    &connection.adapter,
+                    &connection.account,
+                    &repository,
                 )
-            },
-        )
+                .await?;
+                reconcile_review_precomputes(
+                    &store,
+                    &queue,
+                    &scope,
+                    &repository,
+                    |review, progress_sink, cancellation| {
+                        crate::review_analysis_commands::review_precompute_work(
+                            review,
+                            progress_sink,
+                            cancellation,
+                            Arc::clone(&store),
+                            Arc::clone(&provider),
+                            Arc::clone(&credentials),
+                            Arc::clone(&service),
+                        )
+                    },
+                )
+                .await
+            };
+            Ok(complete_pr_sync_with_precompute(summary, scheduling).await)
+        })
         .await
-    };
-    Ok(complete_pr_sync_with_precompute(summary, scheduling).await)
 }
 
 #[tauri::command]

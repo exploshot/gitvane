@@ -1,5 +1,5 @@
 use shared_errors::Result;
-use shared_types::provider::{ProviderIssue, ProviderKind, ProviderRequestState};
+use shared_types::provider::{ProviderIssue, ProviderRequestState};
 use shared_types::{ConnectedIssue, IssueSource, TrackerConnection, TrackerIssuePreview};
 
 use crate::issue_tracker::ValidatedTrackerConnection;
@@ -24,10 +24,7 @@ pub fn provider(issue: &ProviderIssue) -> ConnectedIssue {
         assignee: issue.assignee.clone(),
         labels: issue.labels.clone(),
         url: issue.web_url.clone(),
-        source: match issue.source {
-            ProviderKind::GitHub => IssueSource::GitHub,
-            ProviderKind::GitLab => IssueSource::GitLab,
-        },
+        source: IssueSource::from(issue.source),
     }
 }
 

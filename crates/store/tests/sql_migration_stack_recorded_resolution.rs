@@ -23,7 +23,7 @@ fn stack_recorded_resolution_precedes_the_latest_gap_free_migration_and_drops_on
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 9], RECORDED_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 10], RECORDED_RESOLUTION_VERSION);
     assert_eq!(created_table_names(UP_SQL), [RECORDED_RESOLUTION_TABLE]);
 
     let directory = scratch();

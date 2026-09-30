@@ -1256,6 +1256,7 @@ async fn resolved_review_repository_computes_an_anchor_from_its_admitted_worktre
 
     let clone = local_clone(CLONE_NAME);
     let repository = git2::Repository::open(&clone.worktree).expect("git repository reopened");
+    repository.remote("origin", GITHUB_CLONE_URL).expect("matching remote configured");
     let head_oid = commit_file(&repository, &clone.worktree, "review.txt");
     drop(repository);
     let admitted_worktree = clone.worktree.canonicalize().expect("canonical worktree");

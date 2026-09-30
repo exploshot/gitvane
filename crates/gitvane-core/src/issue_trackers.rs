@@ -460,7 +460,7 @@ pub fn branch_issue_short_name(branch: &BranchRef) -> Option<&str> {
 }
 
 pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut prefixes = HashMap::<String, usize>::new();
+    let mut prefixes = HashMap::<String, (usize, usize)>::new();
     for text in texts {
         for (start, _) in text.match_indices('-') {
             let left = &text[..start];
@@ -489,12 +489,15 @@ pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<St
                         !character.is_ascii_alphanumeric() && character != '_'
                     });
             if valid {
-                *prefixes.entry(prefix.to_ascii_uppercase()).or_default() += 1;
+                let position = prefixes.len();
+                prefixes.entry(prefix.to_ascii_uppercase()).or_insert((0, position)).0 += 1;
             }
         }
     }
     let mut prefixes: Vec<_> = prefixes.into_iter().collect();
-    prefixes.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    prefixes.sort_by(|(_, (left_count, left_position)), (_, (right_count, right_position))| {
+        right_count.cmp(left_count).then_with(|| left_position.cmp(right_position))
+    });
     prefixes.into_iter().map(|(prefix, _)| prefix).collect()
 }
 

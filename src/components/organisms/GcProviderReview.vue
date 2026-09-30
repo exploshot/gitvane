@@ -146,7 +146,7 @@ function updateAction(event: Event): void {
       </div>
     </header>
     <nav class="review-tabs" :aria-label="copy.review">
-      <button type="button" :class="{ active: section === 'files' }" @click="section = 'files'">{{ REVIEW_DIFF_COPY.files }} ({{ filesCountLabel }})</button>
+      <button type="button" :class="{ active: section === 'files' }" @click="section = 'files'">{{ copy.files }} ({{ filesCountLabel }})</button>
       <button type="button" :class="{ active: section === 'comments' }" @click="section = 'comments'">{{ copy.comments }} ({{ detail.comments.items.length }})</button>
       <button type="button" :class="{ active: section === 'checks' }" @click="section = 'checks'">{{ copy.checks }} ({{ checks.length }})</button>
     </nav>

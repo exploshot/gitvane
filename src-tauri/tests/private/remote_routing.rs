@@ -693,6 +693,12 @@ async fn registered_window_completes_the_initial_remote_open_path() {
     let files = dispatched(route, endpoint, operation).await.unwrap().into_diff_files().unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].status, DiffFileStatus::Modified);
+    let operation = ReadOperation::ResolveMergeBase {
+        base_sha: COMMIT_SHA.to_owned(),
+        head_sha: COMMIT_SHA.to_owned(),
+    };
+    let merge_base = dispatched(route, endpoint, operation).await.unwrap();
+    assert_eq!(merge_base.into_resolve_merge_base().unwrap(), MERGE_BASE_OID);
     let operation = ReadOperation::Diff { target: DiffTarget::WorkdirToIndex };
     let diff = dispatched(route, endpoint, operation).await.unwrap().into_diff().unwrap();
     assert_eq!(diff.len(), 1);

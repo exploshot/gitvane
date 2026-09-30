@@ -397,10 +397,11 @@ describe('auto-paging the files section', () => {
     commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: { code: 'not_found', message: 'Local diff unavailable' } })
 
     await reviews.load(id)
+    const priorResolutionCalls = commands.resolveReviewTabRepository.mock.calls.length
     await reviews.autoPageFiles(id)
 
     expect(commands.loadProviderReviewPage).not.toHaveBeenCalled()
-    expect(commands.resolveReviewTabRepository).toHaveBeenCalledOnce()
+    expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(priorResolutionCalls + 1)
     expect(reviews.records[id]?.filesTruncated).toBe(17)
     expect(tasks.failures.some(task => task.kind === 'pr-files')).toBe(true)
   })

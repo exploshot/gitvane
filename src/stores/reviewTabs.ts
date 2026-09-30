@@ -73,7 +73,7 @@ function diagnosticTaskKind(section: string): 'pr-files' | 'pr-comments' | 'pr-c
   return 'pr-load'
 }
 
-const PR_LOAD_TASK_KINDS: readonly BackgroundTaskKind[] = ['pr-load', 'pr-files', 'pr-comments', 'pr-checks', 'pr-approvals']
+const PR_LOAD_TASK_KINDS = ['pr-load', 'pr-files', 'pr-comments', 'pr-checks', 'pr-approvals'] as const satisfies readonly BackgroundTaskKind[]
 
 function reportCachedLoadFailure(record: ReviewTabState, message: string, retry: () => Promise<unknown>): void {
   if (record.detail === null) {
@@ -362,7 +362,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           tasks.settle(taskId)
           return
         }
-        const recovered = await this.loadFilesFromLinkedRepository(id, record, generation)
+        const recovered = record.filesPageError === null
+          && await this.loadFilesFromLinkedRepository(id, record, generation)
         if (!this.current(id, record, generation)) return
         if (recovered) {
           tasks.report(taskId, record.detail?.files.items.length ?? 0, total)
@@ -373,7 +374,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const github = useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
         const warning = REVIEW_TAB_COPY.filesTruncated(missing, github)
         record.filesTruncated = missing
-        tasks.fail(taskId, warning, record.filesPageError === null
+        tasks.fail(taskId, record.filesPageError ?? warning, record.filesPageError === null
           ? null : retryAlways(() => { void this.retryFilesAutoPage(id) }))
         useToastStore().show({ key: `provider-review-files:${record.identityKey ?? taskIdentity(record.context)}`,
           kind: 'warning', message: warning })

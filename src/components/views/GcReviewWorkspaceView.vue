@@ -12,7 +12,7 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
-import { useReviewKeyboard } from '@/composables/useReviewKeyboard'
+import { isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import { reviewComposerOpen } from '@/composables/useReviewLineComments'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -182,6 +182,10 @@ function loadAnalysis(): void {
   const current = providerTab.value
   if (current === null) { analysis.deactivate(); return }
   const headOid = record.value?.detail?.request.headOid ?? null
+  if (analysis.activeReview?.connectionId === current.review.connectionId
+    && analysis.activeReview.remoteId === current.review.remoteId
+    && analysis.activeReview.number === current.review.number
+    && analysis.activeHeadOid === headOid && analysis.active.analyzing) return
   void trackAnalysis(
     current.review, headOid,
     () => analysis.load(current.review, headOid),
@@ -381,7 +385,7 @@ useReviewKeyboard({
     closeDetailPane()
   },
   enabled: () => record.value !== null || localReview.value !== null,
-  composerOpen: () => reviewComposerOpen.value,
+  composerOpen: () => reviewComposerOpen.value && isReviewKeyboardTargetEditable(document.activeElement),
 })
 onMounted(() => {
   analysis.updateFailureToast({ kind: 'mount' })

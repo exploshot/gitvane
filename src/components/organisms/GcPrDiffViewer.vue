@@ -468,7 +468,8 @@ function downloadPatch(): void {
     <div class="diff-layout">
       <GcIsland class="diff-file-list">
         <p v-if="filesTruncated" class="diff-file-scope" role="status">
-          {{ REVIEW_TAB_COPY.filesTruncatedMarker(filesTruncated) }}
+          {{ REVIEW_TAB_COPY.filesTruncatedMarker(expectedFileCount === null || expectedFileCount === undefined
+            ? filesTruncated : Math.max(filesTruncated, expectedFileCount - files.length)) }}
         </p>
         <p
           v-if="stackScope"

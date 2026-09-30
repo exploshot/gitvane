@@ -174,16 +174,16 @@ fn provider_repository_case_precedes_the_latest_gap_free_migration_and_reverts_c
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 4], PROJECTION_GENERATION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 5], DURABLE_PAYLOAD_LIMIT_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 6], CACHE_REVISION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 7], DROPPED_ENTITY_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 8], RESTORE_EDGE_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 9], RECORDED_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 10], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 11], STRUCTURAL_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 12], FROZEN_BRANCHES_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 13], CASE_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 5], PROJECTION_GENERATION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 6], DURABLE_PAYLOAD_LIMIT_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 7], CACHE_REVISION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 8], DROPPED_ENTITY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 9], RESTORE_EDGE_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 10], RECORDED_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 11], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 12], STRUCTURAL_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 13], FROZEN_BRANCHES_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 14], CASE_VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());

@@ -244,7 +244,7 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Review 7')
-    expect(wrapper.text()).toContain('Files (3145)')
+    expect(wrapper.text()).toContain('Files changed (3145)')
     expect(wrapper.text()).toContain(`${cached.request.changedFiles! - cached.files.items.length} files not shown`)
     expect(wrapper.find('[data-file-index="1"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.text()).not.toContain('Loading...')
@@ -479,7 +479,7 @@ describe('GcReviewWorkspaceView', () => {
   it('unlinked_repository_is_modelled_without_an_unhandled_rejection', async () => {
     const refusal = { status: 'error', error: { code: 'not_found', message: 'Opaque diagnostic' } }
     commands.resolveReviewTabRepository.mockResolvedValue(refusal)
-    fixtureAnalysis.mockResolvedValue(refusal)
+    fixtureAnalysis.mockResolvedValue({ status: 'error', error: { code: 'repository_not_in_session', message: refusal.error.message } })
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()
     await flushPromises()

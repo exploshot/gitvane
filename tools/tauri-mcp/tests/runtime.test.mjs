@@ -65,7 +65,10 @@ test('driver session authenticates with a rotated token without restarting stdio
   const staleToken = tokenAtPath(tokenPath);
   const authorization = [];
   const bridge = createServer();
+  const bridgeSockets = new Set();
   bridge.on('upgrade', (request, socket) => {
+    bridgeSockets.add(socket);
+    socket.on('close', () => bridgeSockets.delete(socket));
     const token = request.headers.authorization?.replace(/^Bearer /, '');
     authorization.push(token);
     if (token !== tokenAtPath(tokenPath)) {
@@ -140,6 +143,7 @@ test('driver session authenticates with a rotated token without restarting stdio
   } finally {
     if (child.exitCode === null) child.kill('SIGTERM');
     await childExited;
+    for (const socket of bridgeSockets) socket.destroy();
     if (bridgeListening) {
       await new Promise((resolveClose, rejectClose) => bridge.close(error => error ? rejectClose(error) : resolveClose()));
     }

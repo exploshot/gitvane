@@ -107,8 +107,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 44;
-const TYPED_READ_COMMANDS: usize = 27;
+const READ_REGISTRY_COMMANDS: usize = 45;
+const TYPED_READ_COMMANDS: usize = 28;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Branches",
     "BuildRebase",
@@ -127,6 +127,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "ParseRebase",
     "RebaseRecoveries",
     "Remotes",
+    "ResolveMergeBase",
     "Stashes",
     "Status",
     "SubmoduleInspection",
@@ -346,7 +347,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 17] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 19] = [
     "save_workspace_session",
     "get_provider_review",
     "load_provider_review_page",
@@ -364,6 +365,8 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 17] = [
     "get_review_precompute_progress",
     "list_provider_issues",
     "open_provider_issue_in_browser",
+    "get_provider_issue",
+    "resolve_review_pull_request_id",
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
 const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
@@ -4765,6 +4768,14 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         .into_iter()
         .filter(|(name, _)| name.ends_with(CORE_ADMITTED_SUFFIX))
         .collect();
+    for wrapper in ["list_assigned_admitted", "list_open_admitted"] {
+        let function = admitted.get(wrapper).expect("registered issue list wrapper");
+        assert!(
+            history_call_names(&function.block).contains("list_issues_admitted"),
+            "{wrapper} must delegate to the admitted issue list implementation"
+        );
+    }
+    referenced.insert("list_issues_admitted".to_owned());
     assert_eq!(
         admitted.keys().cloned().collect::<BTreeSet<String>>(),
         referenced,

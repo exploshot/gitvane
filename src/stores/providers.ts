@@ -72,7 +72,7 @@ export const useProvidersStore = defineStore('providers', {
         if (request !== this.accountLoadGeneration) return
         if (result.status === 'error') {
           const message = PROVIDER_COPY.operationFailed
-          this.error = result.error.message
+          this.error = message
           toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
           return
         }
@@ -80,10 +80,10 @@ export const useProvidersStore = defineStore('providers', {
         this.unavailable = result.data.unavailable
         this.error = null
         toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
-      } catch (reason: unknown) {
+      } catch {
         if (request === this.accountLoadGeneration) {
           const message = PROVIDER_COPY.operationFailed
-          this.error = errorMessage(reason, message)
+          this.error = message
           toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
         }
       } finally {

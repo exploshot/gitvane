@@ -549,6 +549,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
         && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
         && !Object.values(this.active.pageLoading).some(Boolean)
+        && Object.keys(this.active.pageTaskIds).length === 0
         && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
         && toasts.items.some(item => item.id === toastId)
       toastId = toasts.show({

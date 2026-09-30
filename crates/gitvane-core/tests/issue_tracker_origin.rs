@@ -133,8 +133,12 @@ fn detects_project_keys_in_branch_refs_without_tag_refs() {
         .unwrap();
     repo.set_head("refs/heads/main").unwrap();
     repo.reference("refs/heads/feature/NGG-978", commit_id, false, "fixture").unwrap();
-    repo.tag_lightweight("release/OTHER-123", &repo.find_commit(commit_id).unwrap(), false)
-        .unwrap();
+    repo.tag_lightweight(
+        "release/OTHER-123",
+        repo.find_commit(commit_id).unwrap().as_object(),
+        false,
+    )
+    .unwrap();
     let store = store::open_app_sql_store(root.path()).unwrap();
     store::put_tracker_connection(
         &store,

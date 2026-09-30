@@ -137,6 +137,10 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         ReadOperation::Branches {},
         ReadOperation::Tags {},
         ReadOperation::ResolveRevision { revision: "HEAD".into() },
+        ReadOperation::ResolveMergeBase {
+            base_sha: commit_sha.clone(),
+            head_sha: commit_sha.clone(),
+        },
         ReadOperation::Status {},
         ReadOperation::WorktreeStates { paths: vec![path.to_str().unwrap().to_owned()] },
         ReadOperation::ChangeToken {},
@@ -156,7 +160,11 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         ReadOperation::ConfiguredFetchRefspecs { remote_name: "origin".into() },
         ReadOperation::ConfiguredPullPolicy {},
         ReadOperation::StashShowConfig {},
-        ReadOperation::StashShowPatch { old_sha: None, new_sha: commit_sha, untracked_sha: None },
+        ReadOperation::StashShowPatch {
+            old_sha: None,
+            new_sha: commit_sha.clone(),
+            untracked_sha: None,
+        },
         ReadOperation::GraphPage {
             request: GraphPageRequest {
                 pinned_sha: None,
@@ -232,6 +240,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             ReadResult::ResolveRevision(oid) => {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())
             }
+            ReadResult::ResolveMergeBase(oid) => assert_eq!(oid, commit_sha),
             ReadResult::Status(status) => assert_eq!(status.entries.len(), 1),
             ReadResult::WorktreeStates(states) => {
                 assert!(!states.is_empty());

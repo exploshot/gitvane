@@ -2283,6 +2283,94 @@ async fn precompute_failure_retains_link_local_repository_refusal() {
 }
 
 #[tokio::test]
+async fn head_change_interrupts_managed_preparation_before_replacement_starts() {
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+    const DRIVER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+    const POLL: std::time::Duration = std::time::Duration::from_millis(1);
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let (entered, mut preparation_started) = tokio::sync::mpsc::unbounded_channel();
+    let (stopped, mut preparation_stopped) = tokio::sync::mpsc::unbounded_channel();
+    let service = Arc::new(ReviewRepositoryService::with_preparer(
+        fixture.directory.path().join("app"),
+        Arc::new(move |_, _, control| {
+            entered.send(()).expect("preparation starts");
+            let deadline = std::time::Instant::now() + DRIVER_DEADLINE;
+            loop {
+                match control.check() {
+                    Ok(()) => {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "preparation was not cancelled"
+                        );
+                        std::thread::sleep(POLL);
+                    }
+                    Err(error) => {
+                        stopped.send(()).expect("preparation stops");
+                        return Err(error);
+                    }
+                }
+            }
+        }),
+    ));
+    let queue = ReviewPrecomputeQueue::default();
+    let account = fixture.target.account.id.as_str().to_owned();
+    let key = fixture.target.pull_request.id.as_str().to_owned();
+    let store = Arc::clone(&fixture.store);
+    let provider = Arc::new(fixture.provider);
+    queue
+        .enqueue_with_progress(
+            account.clone(),
+            key.clone(),
+            fixture.head.clone(),
+            ReviewOrderRuleTable::default().digest(),
+            move |sink, cancellation| {
+                review_precompute_work(
+                    workspace_review(),
+                    sink,
+                    cancellation,
+                    store,
+                    provider,
+                    credentials(),
+                    service,
+                )
+            },
+        )
+        .expect("enqueue original analysis");
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, preparation_started.recv())
+            .await
+            .expect("preparation begins"),
+        Some(())
+    );
+    let (replacement_started, mut replacement_received) = tokio::sync::mpsc::unbounded_channel();
+    queue
+        .enqueue_with_progress(
+            account,
+            key,
+            HEAD_OID.to_owned(),
+            ReviewOrderRuleTable::default().digest(),
+            move |_, _| async move {
+                replacement_started.send(()).expect("replacement starts");
+                Ok(())
+            },
+        )
+        .expect("enqueue replacement analysis");
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, replacement_received.recv())
+            .await
+            .expect("replacement gets account slot"),
+        Some(())
+    );
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, preparation_stopped.recv())
+            .await
+            .expect("managed preparation observes cancellation"),
+        Some(())
+    );
+    queue.shutdown_and_drain().await.expect("drain jobs");
+}
+
+#[tokio::test]
 async fn stale_manifest_enqueue_joins_synced_head_without_replacing_its_job() {
     const DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
     let directory = tempfile::tempdir().expect("temporary store");

@@ -1244,7 +1244,16 @@ async fn run_review_analysis(
     let prefer_local = matches!(selection, ReviewInventorySelection::Local { .. });
     let (capture, _) = captured_review(&target, &connection, captured.clone(), prefer_local)
         .map_err(IpcError::from)?;
-    prepare_repository(&mut target, &connection, capture.scope, service, Some(progress)).await?;
+    let preparation =
+        prepare_repository(&mut target, &connection, capture.scope, service, Some(progress));
+    if let Some(cancellation) = cancellation {
+        cancellation.race(preparation).await.map_err(IpcError::from)?;
+    } else {
+        preparation.await
+    }?;
+    if let Some(cancellation) = cancellation {
+        cancellation.checkpoint().map_err(IpcError::from)?;
+    }
     if !commits_fetched_before_selection {
         require_review_commits_present(&target, &connection, review.number, &captured, credentials)
             .await?;

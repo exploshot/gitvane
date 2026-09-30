@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::Arc;
 
 use gitvane_core::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter};
@@ -8,6 +9,7 @@ use gitvane_core::pull_requests::{
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
 use shared_types::pr_query::PrQueryState;
+use shared_types::provider::ProviderAccountListing;
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::{ReviewRepositoryProgress, WorkspaceReview};
@@ -18,6 +20,96 @@ use workspace_runtime::review_precompute::{
 
 use crate::error::IpcError;
 use crate::provider_commands::{Connection, ProviderService};
+
+pub async fn reconcile_cached_review_precomputes(
+    accounts: &ProviderAccountListing,
+    store: Arc<store::SqlStore>,
+    queue: &ReviewPrecomputeQueue,
+    provider: Arc<ProviderService>,
+    credentials: Arc<dyn crate::ipc::dispatch::RepositoryCredentials>,
+    service: Arc<crate::review_repository::ReviewRepositoryService>,
+) -> Result<(), Error> {
+    schedule_cached_review_precomputes(&accounts, &store, |scope, repository| {
+        let store = Arc::clone(&store);
+        let provider = Arc::clone(&provider);
+        let credentials = Arc::clone(&credentials);
+        let service = Arc::clone(&service);
+        async move {
+            reconcile_review_precomputes(
+                &store,
+                queue,
+                &scope,
+                &repository,
+                |review, progress_sink, cancellation| {
+                    crate::review_analysis_commands::review_precompute_work(
+                        review,
+                        progress_sink,
+                        cancellation,
+                        Arc::clone(&store),
+                        Arc::clone(&provider),
+                        Arc::clone(&credentials),
+                        Arc::clone(&service),
+                    )
+                },
+            )
+            .await
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+pub async fn schedule_cached_review_precomputes<F, Fut>(
+    accounts: &ProviderAccountListing,
+    store: &store::SqlStore,
+    mut schedule: F,
+) -> Result<usize, Error>
+where
+    F: FnMut(store::PullRequestSyncScope, ProviderRepository) -> Fut,
+    Fut: Future<Output = Result<(), Error>>,
+{
+    let mut scheduled = 0;
+    let mut cursor = None;
+    loop {
+        let page = store.list_pull_request_cache_targets(cursor).await?;
+        for target in page.targets {
+            let Some(account) = accounts
+                .accounts
+                .iter()
+                .find(|account| account.provider_account_id == target.provider_account_id.as_str())
+            else {
+                continue;
+            };
+            let repository = store
+                .find_provider_repository(target.provider_repository_id.clone())
+                .await?
+                .ok_or_else(|| Error::Validation {
+                    reason: "cached review repository is absent".to_owned(),
+                })?;
+            let scope = store::PullRequestSyncScope {
+                provider_account_id: target.provider_account_id,
+                provider_repository_id: target.provider_repository_id,
+            };
+            let repository = ProviderRepository {
+                connection_id: account.connection_id.clone(),
+                remote_id: repository.remote_repository_id,
+                web_url: format!(
+                    "{}/{}",
+                    account.web_origin.trim_end_matches('/'),
+                    repository.full_path
+                ),
+                full_path: repository.full_path,
+                can_write: false,
+            };
+            schedule(scope, repository).await?;
+            scheduled += 1;
+        }
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(scheduled),
+        }
+    }
+}
 
 pub async fn sync_pull_requests_with_clock(
     provider: &ProviderService,

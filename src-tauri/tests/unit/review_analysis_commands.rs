@@ -61,6 +61,7 @@ const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ABBREVIATED_OID_LENGTH: usize = 8;
 const MINIMUM_LARGE_REVIEW_FILES: usize = 3_001;
+const STARTUP_REPOSITORY_COUNT: usize = 2;
 
 async fn analyze_pull_request_manifest_impl(
     review: WorkspaceReview,
@@ -356,6 +357,67 @@ fn target_with_head(head_oid: String) -> ResolvedReviewTarget {
     let mut target = target();
     target.pull_request.head_oid = CommitOid::parse(&head_oid).unwrap();
     target
+}
+
+#[tokio::test]
+async fn startup_schedules_existing_synced_reviews_with_cached_repositories() {
+    let directory = tempfile::tempdir().unwrap();
+    let worktree = directory.path().join("worktree");
+    git2::Repository::init(&worktree).unwrap();
+    let database = store::open_app_sql_store(&directory.path().join("app")).unwrap();
+    let target = target();
+    database.upsert_provider_account(target.account.clone()).await.unwrap();
+    database.upsert_provider_repository(target.repository.clone()).await.unwrap();
+    database.upsert_pull_request(target.pull_request.clone()).await.unwrap();
+    let _grant = link_admitted_repository(&database, target.repository.clone(), &worktree).await;
+    let mut unlinked_repository = target.repository.clone();
+    unlinked_repository.id = RecordId::generate().unwrap();
+    unlinked_repository.remote_repository_id = UNRELATED_REMOTE_REPOSITORY_ID.to_owned();
+    unlinked_repository.full_path = "fixture/unlinked".to_owned();
+    unlinked_repository.display_name = unlinked_repository.full_path.clone();
+    let mut unlinked_review = target.pull_request.clone();
+    unlinked_review.id = RecordId::generate().unwrap();
+    unlinked_review.provider_repository_id = unlinked_repository.id.clone();
+    database.upsert_provider_repository(unlinked_repository.clone()).await.unwrap();
+    database.upsert_pull_request(unlinked_review).await.unwrap();
+    let population = database.list_pull_requests(target.repository.id.clone()).await.unwrap().len()
+        + database.list_pull_requests(unlinked_repository.id.clone()).await.unwrap().len();
+    assert!(population >= STARTUP_REPOSITORY_COUNT);
+    let accounts = shared_types::provider::ProviderAccountListing {
+        accounts: vec![shared_types::provider::ProviderAccountView {
+            connection_id: workspace_review().connection_id,
+            kind: shared_types::provider::ProviderKind::GitHub,
+            deployment: shared_types::provider::ProviderDeployment::Cloud,
+            account_id: ACCOUNT_ID.to_owned(),
+            login: "fixture".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+            provider_account_id: target.account.id.as_str().to_owned(),
+        }],
+        unavailable: Vec::new(),
+    };
+    let mut scheduled = Vec::new();
+    let discovered = crate::pull_request_commands::schedule_cached_review_precomputes(
+        &accounts,
+        &database,
+        |scope, repository| {
+            scheduled.push((scope, repository));
+            async { Ok(()) }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(discovered, STARTUP_REPOSITORY_COUNT);
+    assert_eq!(scheduled.len(), STARTUP_REPOSITORY_COUNT);
+    assert!(scheduled
+        .iter()
+        .any(|(scope, repository)| scope.provider_repository_id == target.repository.id
+            && repository.remote_id == REMOTE_REPOSITORY_ID));
+    assert!(scheduled
+        .iter()
+        .any(|(scope, repository)| scope.provider_repository_id == unlinked_repository.id
+            && repository.remote_id == UNRELATED_REMOTE_REPOSITORY_ID));
 }
 
 #[tokio::test]

@@ -818,7 +818,7 @@ defineExpose({
         :density="density"
         :shown="view.visibleCount.value"
         :folded="view.foldedCount.value"
-        :busy="analysis === null || busy || densityBusy"
+        :busy="analysis === null || densityBusy"
         @update:density="chooseDensity"
       />
       <GcReviewStackRail
@@ -847,7 +847,7 @@ defineExpose({
         <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
       </div>
       <div
-        v-else-if="layout.nodes.length === 0 && !busy"
+        v-else-if="layout.nodes.length === 0"
         class="review-constellation-empty"
       >
         <GcEmptyState
@@ -1053,7 +1053,7 @@ defineExpose({
             <button type="button" @click="showOlderSection">{{ designCopy.showOlderSection }}</button>
           </div>
       <GcReviewCanvasMinimap
-        v-if="minimapVisible && !busy"
+        v-if="minimapVisible"
         class="review-canvas-minimap-slot"
         :nodes="minimapNodes"
         :selected-id="currentStepId"

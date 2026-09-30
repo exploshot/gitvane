@@ -422,10 +422,9 @@ watch([
   () => providerTab.value?.review.number,
   () => record.value?.detail?.request.headOid,
 ], loadAnalysis, { immediate: true })
-watch(() => [providerTab.value?.id, drafts.records[providerTab.value?.id ?? '']?.localRepositoryId,
-  analysis.active.recovery] as const, ([id, localRepositoryId, recovery]) => {
+watch(() => [providerTab.value?.id, drafts.records[providerTab.value?.id ?? '']?.localRepositoryId] as const, ([id, localRepositoryId]) => {
   if (id === undefined || localRepositoryId === null || localRepositoryId === undefined
-    || recovery !== 'linkLocalRepository' || providerTab.value === null) return
+    || analysis.active.recovery !== 'linkLocalRepository' || providerTab.value === null) return
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid ?? null
   void trackAnalysis(current.review, headOid, () => analysis.load(current.review, headOid, true), loadAnalysis)

@@ -357,13 +357,22 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
         if (!this.current(id, record, generation)) return
         const loadedCount = record.detail?.files.items.length ?? 0
+        if (record.filesPageError !== null) {
+          record.filesTruncated = total === null ? 0 : Math.max(0, total - loadedCount)
+          tasks.fail(taskId, record.filesPageError, retryAlways(() => { void this.retryFilesAutoPage(id) }))
+          if (record.filesTruncated > 0) {
+            const github = useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
+            useToastStore().show({ key: `provider-review-files:${record.identityKey ?? taskIdentity(record.context)}`,
+              kind: 'warning', message: REVIEW_TAB_COPY.filesTruncated(record.filesTruncated, github) })
+          }
+          return
+        }
         if (total === null || loadedCount === total) {
           tasks.report(taskId, loadedCount, total)
           tasks.settle(taskId)
           return
         }
-        const recovered = record.filesPageError === null
-          && await this.loadFilesFromLinkedRepository(id, record, generation)
+        const recovered = await this.loadFilesFromLinkedRepository(id, record, generation)
         if (!this.current(id, record, generation)) return
         if (recovered) {
           tasks.report(taskId, record.detail?.files.items.length ?? 0, total)
@@ -374,8 +383,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         const github = useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
         const warning = REVIEW_TAB_COPY.filesTruncated(missing, github)
         record.filesTruncated = missing
-        tasks.fail(taskId, record.filesPageError ?? warning, record.filesPageError === null
-          ? null : retryAlways(() => { void this.retryFilesAutoPage(id) }))
+        tasks.fail(taskId, warning, null)
         useToastStore().show({ key: `provider-review-files:${record.identityKey ?? taskIdentity(record.context)}`,
           kind: 'warning', message: warning })
       } finally {
@@ -431,6 +439,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const record = this.records[id]
       if (!record) return
       record.filesPageError = null
+      record.filesTruncated = 0
       void this.autoPageFiles(id)
     },
     async submit(id: string): Promise<void> {

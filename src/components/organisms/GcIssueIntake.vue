@@ -205,7 +205,7 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
       if (settled.status === 'rejected') { reportFailure(request.connectionId); continue }
       const outcome = settled.value.result
       if (outcome.status === 'error') { reportFailure(request.connectionId); continue }
-      for (const failure of outcome.data.lookup_failures) {
+      for (const failure of outcome.data.lookupFailures) {
         reportFailure(failure.connectionId, failure.reason)
       }
       if (outcome.data.kind === 'fresh' || outcome.data.kind === 'stale') {

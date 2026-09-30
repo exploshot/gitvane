@@ -4773,7 +4773,8 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         .into_iter()
         .filter(|(name, _)| name.ends_with(CORE_ADMITTED_SUFFIX))
         .collect();
-    for wrapper in ["list_assigned_admitted", "list_open_admitted"] {
+    let delegating = ["list_assigned_admitted", "list_open_admitted"];
+    for wrapper in delegating {
         let function = admitted.get(wrapper).expect("registered issue list wrapper");
         assert!(
             history_call_names(&function.block).contains("list_issues_admitted"),
@@ -4789,11 +4790,13 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
     );
     let skipping: Vec<&String> = admitted
         .iter()
-        .filter(|(_, function)| {
+        .filter(|(name, function)| {
+            let uses = NamedUses::of_block(CORE_ADMISSION_PARAMETER, &function.block);
+            let forwarded = delegating.contains(&name.as_str()) && uses.paths > 0;
             !typed_parameter_names(&function.sig)
                 .iter()
                 .any(|name| name == CORE_ADMISSION_PARAMETER)
-                || NamedUses::of_block(CORE_ADMISSION_PARAMETER, &function.block).calls == 0
+                || (uses.calls == 0 && !forwarded)
         })
         .map(|(name, _)| name)
         .collect();

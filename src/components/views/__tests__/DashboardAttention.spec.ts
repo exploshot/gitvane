@@ -1,6 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
@@ -9,12 +9,15 @@ import { RECENT_REPOSITORIES_KEY } from '@/constants/shell'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
+import { commands } from '@/types/generated/bindings'
+import type { RepositoryGrantList } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { StatusEntry } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
 beforeEach(() => localStorage.removeItem(RECENT_REPOSITORIES_KEY))
+afterEach(() => vi.restoreAllMocks())
 
 function attention(entries: StatusEntry[] = [], path = '/repo') {
   const pinia = createPinia()
@@ -48,7 +51,7 @@ describe('Dashboard attention', () => {
 
   it('prioritizes conflicts and routes directly to conflict resolution', async () => {
     const { wrapper, shell } = attention([changed, conflict])
-    expect(wrapper.findAll('li')).toHaveLength(2)
+    expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.findAll('li')[0]!.text()).toContain(WORKSPACE_COPY.conflicts(1))
     await wrapper.findAll('button')[0]!.trigger('click')
     await flushPromises()
@@ -72,10 +75,29 @@ describe('Dashboard attention', () => {
     const { wrapper, repository, dashboard } = attention()
     repository.stagingError = { code: 'ipc', message: 'Status refresh failed' }
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.incomplete(1))
-    expect(dashboard.statusIssues).toHaveLength(1)
-    expect(dashboard.statusIssues[0]!.detail).toBe('Status refresh failed')
+    expect(dashboard.rows[0]?.phase).toBe('stale')
+    expect(dashboard.statusIssues).toHaveLength(0)
+    expect(dashboard.rows[0]?.detail).toBe('Status refresh failed')
+    expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.showIncomplete(1))
     expect(wrapper.text()).not.toContain(DASHBOARD_POLISH_COPY.caughtUp)
+  })
+
+  it('flags a deleted recent path even when it has no active repository grant', async () => {
+    const path = '/deleted/repository'
+    const pinia = createPinia()
+    useRecentRepositories(pinia).recordRepository(path, 1)
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: {
+      grants: [], unreadableCount: 0,
+    } as RepositoryGrantList })
+    const probe = vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: false })
+
+    dashboard.activate()
+    await dashboard.refresh()
+
+    expect(probe).toHaveBeenCalledWith(path)
+    expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
+    expect(dashboard.statusIssues.map(row => row.path)).toEqual([path])
   })
 
   it('uses loaded clean status without inventing cross-repository or provider state', () => {
@@ -98,18 +120,27 @@ describe('Dashboard attention', () => {
   })
 
   it('retains last-known attention with checking and stale status instead of claiming fresh results', async () => {
-    const { wrapper, repository } = attention([conflict])
+    const { wrapper, repository, dashboard, shell } = attention([conflict])
     expect(wrapper.findAll('li')).toHaveLength(1)
     repository.loadState = 'loading'
     await wrapper.vm.$nextTick()
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.checking)
+    expect(wrapper.get('li button').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain(WORKSPACE_COPY.stale)
     expect(wrapper.text()).not.toContain('Last checked status')
-    repository.$patch({ loadState: 'error', error: { code: 'repo', message: 'Disk unavailable' } })
+    repository.$patch({ loadState: 'ready', stagingError: { code: 'repo', message: 'Disk unavailable' } })
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain(DASHBOARD_ATTENTION_COPY.incomplete(1))
+    expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.incomplete(1))
+    expect(wrapper.text()).toContain(`${WORKSPACE_COPY.stale}. ${DASHBOARD_ATTENTION_COPY.staleAction}`)
     expect(wrapper.text()).not.toContain('Last checked status')
     expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.get('li button').text()).toBe(DASHBOARD_ATTENTION_COPY.staleAction)
+    const refresh = vi.spyOn(dashboard, 'refresh').mockResolvedValue()
+    await wrapper.get('li button').trigger('click')
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(shell.repositorySurface).toBe('graph')
   })
 
   it('makes a detached HEAD inspectable without changing the selected commit', async () => {

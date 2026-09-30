@@ -70,8 +70,13 @@ export const useRecentRepositories = defineStore('recentRepositories', {
     removeRepository(path: string): RecentRepository | null {
       const removed = this.repositories.find((entry) => entry.path === path) ?? null
       if (removed === null) return null
-      this.repositories = this.repositories.filter((entry) => entry.path !== path)
-      this.storageUnavailable = !writeStoredJson(RECENT_REPOSITORIES_KEY, this.repositories)
+      const next = this.repositories.filter((entry) => entry.path !== path)
+      if (!writeStoredJson(RECENT_REPOSITORIES_KEY, next)) {
+        this.storageUnavailable = true
+        return null
+      }
+      this.repositories = next
+      this.storageUnavailable = false
       return removed
     },
     restoreRepository(entry: RecentRepository): void {

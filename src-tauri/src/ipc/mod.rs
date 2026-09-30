@@ -47,6 +47,7 @@ const REPOSITORY_SELECTION_NOT_A_PATH: &str =
     "the directory chooser returned a location that is not a filesystem path";
 const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
 const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
+const PROBE_REPOSITORY_PATH_OPERATION: &str = "probe_repository_path";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REPOSITORY_GRANT_LOCK_POISONED: &str = "repository grant lock is poisoned";
 
@@ -2083,6 +2084,19 @@ pub async fn canonicalize_repository_path(path: String) -> Result<String, IpcErr
         })?;
         canonical.into_os_string().into_string().map_err(|_| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn probe_repository_path(path: String) -> Result<bool, IpcError> {
+    blocking_ipc(move || {
+        std::path::Path::new(&path).try_exists().map_err(|error| shared_errors::Error::Repo {
+            operation: PROBE_REPOSITORY_PATH_OPERATION,
+            path: Some(path.into()),
+            detail: error.to_string(),
         })
     })
     .await

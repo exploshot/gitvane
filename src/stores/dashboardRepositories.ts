@@ -83,7 +83,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     const source = snapshots.value[entry.path] !== undefined || openState(entry.path) === null ? 'snapshot' : 'open'
     return { ...entry, ...snapshot, summary: dashboardRepositorySummary(snapshot), source }
   }))
-  const statusIssues = computed(() => rows.value.filter((row) => row.phase === 'stale' || row.phase === 'unavailable'))
+  const statusIssues = computed(() => rows.value.filter((row) => row.phase === 'unavailable'))
 
   function showStatusIssues(): void {
     statusIssueRequest.value += 1
@@ -161,6 +161,23 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     if (disposed || !active.value || epoch !== generation) return
     const queue: string[] = []
     for (const path of paths) {
+      let exists: boolean | null = null
+      let probeError: string | null = null
+      try {
+        const probe = await commands.probeRepositoryPath(path)
+        if (probe.status === 'ok') exists = probe.data
+        else probeError = probe.error.message
+      } catch (reason: unknown) {
+        probeError = errorMessage(reason, WORKSPACE_COPY.accessUnavailable)
+      }
+      if (exists === false) {
+        snapshots.value[path] = unavailable(WORKSPACE_COPY.missingPath)
+        continue
+      }
+      if (exists === null) {
+        fail(path, WORKSPACE_COPY.accessUnavailable, probeError)
+        continue
+      }
       if (grants?.has(path)) queue.push(path)
       else if (openState(path) !== null) delete snapshots.value[path]
       else fail(path, grants === null || unreadableGrants ? WORKSPACE_COPY.accessUnavailable : WORKSPACE_COPY.openToCheck, grantError)

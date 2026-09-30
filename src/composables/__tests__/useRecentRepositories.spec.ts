@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readRecentRepositories, useRecentRepositories } from '@/composables/useRecentRepositories'
-import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT } from '@/constants/shell'
+import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT, recentRepositoriesKey } from '@/constants/shell'
 
 let storage: Map<string, string>
 
@@ -21,7 +21,10 @@ afterEach(() => {
 
 describe('useRecentRepositories', () => {
   it('keeps development recents separate from the release profile', () => {
-    if (import.meta.env.DEV) expect(RECENT_REPOSITORIES_KEY).toBe('gitvane.recentRepositories.dev.v1')
+    expect(recentRepositoriesKey(false, true)).toBe('gitvane.recentRepositories.e2e.v1')
+    expect(recentRepositoriesKey(false, false)).toBe('gitvane.recentRepositories.v1')
+    expect(recentRepositoriesKey(true, false)).toBe('gitvane.recentRepositories.dev.v1')
+    expect(RECENT_REPOSITORIES_KEY).toBe(recentRepositoriesKey(import.meta.env.DEV, false))
   })
 
   it('returns an empty history for an absent entry', () => {

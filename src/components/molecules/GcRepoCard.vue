@@ -23,8 +23,8 @@ const statusId = useId()
 </script>
 
 <template>
-  <div :class="active ? 'bg-elev' : 'hover:bg-elev'" class="repo-row w-full">
-    <button type="button" :disabled="disabled" :aria-current="active ? 'true' : undefined" :aria-label="`${active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.open}: ${name}`" :aria-describedby="`${pathId} ${summaryId} ${statusId}`" :title="path" class="repo-identity text-left focus-visible:outline focus-visible:outline-ac disabled:cursor-wait" @click="$emit('open')">
+  <div :class="active ? 'bg-elev' : 'hover:bg-elev'" class="repo-row w-full" @click="!disabled && $emit('open')">
+    <button type="button" :disabled="disabled" :aria-current="active ? 'true' : undefined" :aria-label="`${active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.open}: ${name}`" :aria-describedby="`${pathId} ${summaryId} ${statusId}`" :title="path" class="repo-identity text-left focus-visible:outline focus-visible:outline-ac disabled:cursor-wait" @click.stop="$emit('open')">
       <GcIcon name="folder" size="card" class="shrink-0 text-tx2" />
       <span class="min-w-0 flex-1">
         <span class="flex min-w-0 items-center gap-gc-8"><span class="repo-status-dot" :class="`repo-status-${statusTone}`" aria-hidden="true" /><span class="min-w-0 truncate text-gc-13 font-semibold">{{ name }}</span><span v-if="active" class="shrink-0 text-gc-11 text-tx2">{{ WORKSPACE_COPY.active }}</span></span>
@@ -48,7 +48,7 @@ const statusId = useId()
       <time :datetime="openedAtIso" class="sr-only">{{ DASHBOARD_ROW_COPY.lastOpened(openedAt) }}</time>
     </span>
     <span class="repo-actions">
-      <span class="repo-open rounded-gc-6 border border-bd bg-panel px-gc-12 py-gc-6 text-center text-gc-12 font-medium text-tx">{{ active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.openRecent }}</span>
+      <button type="button" :disabled="disabled" class="repo-open rounded-gc-6 border border-bd bg-panel px-gc-12 py-gc-6 text-center text-gc-12 font-medium text-tx disabled:cursor-wait" @click.stop="$emit('open')">{{ active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.openRecent }}</button>
       <span class="repo-freshness" :title="DASHBOARD_ROW_COPY.lastOpened(openedAt)"><slot name="freshness"><time :datetime="openedAtIso">{{ openedAt }}</time></slot></span>
       <button v-if="removable" type="button" class="repo-remove text-gc-11 text-tx2 hover:text-tx focus-visible:outline focus-visible:outline-ac" :aria-label="`${WORKSPACE_COPY.removeRecent}: ${name}`" @click.stop="$emit('remove')">{{ WORKSPACE_COPY.removeRecent }}</button>
     </span>

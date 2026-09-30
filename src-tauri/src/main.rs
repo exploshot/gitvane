@@ -57,6 +57,9 @@ mod mcp {
 }
 
 const NORMAL_EXIT_CODE: i32 = 0;
+const E2E_PROFILE_ENV: &str = "GITVANE_E2E_PROFILE";
+const E2E_PROFILE_ENABLED: &str = "1";
+const E2E_PROFILE_SCRIPT: &str = "window.__GITVANE_E2E_PROFILE__ = true";
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 const COMMIT_GRAPH_STORE_ALREADY_MANAGED: &str = "commit graph store state is already managed";
 const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
@@ -429,6 +432,11 @@ fn main() {
         .invoke_handler(specta_builder.invoke_handler())
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                if std::env::var(E2E_PROFILE_ENV).is_ok_and(|value| value == E2E_PROFILE_ENABLED) {
+                    if let Err(error) = webview.eval(E2E_PROFILE_SCRIPT) {
+                        eprintln!("cannot initialize E2E profile: {error}");
+                    }
+                }
                 let label = webview.window().label().to_owned();
                 if let Some(service) = webview
                     .app_handle()

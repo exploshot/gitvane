@@ -210,6 +210,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::get_application_identity,
             ipc::open_repository,
             ipc::canonicalize_repository_path,
+            ipc::probe_repository_path,
             ipc::list_repository_grants,
             ipc::revoke_repository_grant,
             repository_provider_link_commands::resolve_repository_provider_link,

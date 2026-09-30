@@ -5,7 +5,7 @@ export const DASHBOARD_SUMMARY_COPY = {
   awaitingReview: 'Awaiting review',
   authored: 'Your pull requests',
   unknown: '—',
-  checked: (ready: number, total: number) => `${ready} of ${total} ready`,
+  checked: (ready: number, total: number) => `${ready} of ${total} checked`,
   currentStatus: 'All statuses current',
   partialStatus: 'Some statuses unavailable',
   checking: 'Checking status…',

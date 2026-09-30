@@ -27,7 +27,7 @@ const pendingAction = ref<DashboardAction | null>(null)
 const actionError = ref<string | null>(null)
 const caughtUp = computed(() => !checking.value && valid.value && incomplete.value === 0 && groups.value.length === 0 && actionError.value === null)
 
-async function act(path: string, action: DashboardAction): Promise<void> {
+async function act(path: string, action: DashboardAction, stale: boolean): Promise<void> {
   if (pendingPath.value !== null) return
   pendingPath.value = path
   pendingAction.value = action
@@ -36,6 +36,11 @@ async function act(path: string, action: DashboardAction): Promise<void> {
     await openPath(path)
     if (repoPath.value !== path || loadState.value !== 'ready') {
       actionError.value = DASHBOARD_ATTENTION_COPY.openFailed
+      return
+    }
+    if (stale) {
+      await dashboard.refresh()
+      shell.navigate({ view: 'repository', surface: 'graph' })
       return
     }
     shell.navigate({ view: 'repository', surface: action === 'conflicts' ? 'conflicts' : 'graph' })
@@ -65,8 +70,9 @@ async function act(path: string, action: DashboardAction): Promise<void> {
               <div class="min-w-0 flex-1">
                 <p class="truncate text-gc-13 font-semibold" :title="visibleRepositoryText(item.repoPath)">{{ item.repositoryName }}</p>
                 <p class="mt-gc-2 text-gc-12" :class="item.actionId === 'conflicts' ? 'text-red' : 'text-tx2'">{{ item.title }}</p>
+                <p v-if="item.stale" class="mt-gc-2 text-gc-11 text-amber">{{ WORKSPACE_COPY.stale }}</p>
               </div>
-              <GcButton variant="ghost" size="row" class="attention-action !h-auto !min-h-gc-28 !whitespace-normal !py-gc-4 !text-gc-12" :disabled="pendingPath !== null" :aria-label="DASHBOARD_ATTENTION_COPY.actionLabel(item.action, item.repositoryName)" @click="act(item.repoPath, item.actionId)">
+              <GcButton variant="ghost" size="row" class="attention-action !h-auto !min-h-gc-28 !whitespace-normal !py-gc-4 !text-gc-12" :disabled="pendingPath !== null || item.checking" :aria-label="DASHBOARD_ATTENTION_COPY.actionLabel(item.action, item.repositoryName)" @click="act(item.repoPath, item.actionId, item.stale)">
                 {{ pendingPath === item.repoPath && pendingAction === item.actionId ? DASHBOARD_ATTENTION_COPY.pending : item.action }}
               </GcButton>
             </li>

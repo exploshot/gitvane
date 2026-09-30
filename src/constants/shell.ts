@@ -2,11 +2,25 @@ export type ShellView = 'home' | 'repository' | 'pullRequests' | 'review' | 'age
 export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical'
 export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
 
-export const RECENT_REPOSITORIES_KEY = import.meta.env.DEV
-  ? 'gitvane.recentRepositories.dev.v1'
-  : 'gitvane.recentRepositories.v1'
+declare global {
+  interface Window {
+    __GITVANE_E2E_PROFILE__?: boolean
+  }
+}
+
+const E2E_RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.e2e.v1'
+const DEVELOPMENT_RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.dev.v1'
+const RELEASE_RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.v1'
+
+export function recentRepositoriesKey(development: boolean, e2eProfile: boolean): string {
+  if (e2eProfile) return E2E_RECENT_REPOSITORIES_KEY
+  return development ? DEVELOPMENT_RECENT_REPOSITORIES_KEY : RELEASE_RECENT_REPOSITORIES_KEY
+}
+
+export const RECENT_REPOSITORIES_KEY = recentRepositoriesKey(import.meta.env.DEV,
+  typeof window !== 'undefined' && window.__GITVANE_E2E_PROFILE__ === true)
 export const RECENT_REPOSITORIES_LIMIT = 9
-export const RECENT_REPOSITORIES_PREVIEW = 3
+export const RECENT_REPOSITORIES_PREVIEW = RECENT_REPOSITORIES_LIMIT
 export const MORNING_END_HOUR = 12
 export const AFTERNOON_END_HOUR = 18
 export const CLOCK_REFRESH_MS = 60_000

@@ -325,7 +325,7 @@ export function reviewLineCoverageLabel(coverage: ReviewFileLineCoverage): strin
 export const REVIEW_CANVAS_NODE_COPY = {
   diffLoading: 'Loading this diff',
   diffEmpty: 'This section has no diff lines to show.',
-  diffUnavailable: 'Select this node to load its diff.',
+  diffUnavailable: 'Select this node to retry its diff.',
   crossToStack: (title: string) => `Continue into ${title}`,
   anchorPosition: (index: number, total: number) => `Anchor ${index} of ${total}`,
 } as const

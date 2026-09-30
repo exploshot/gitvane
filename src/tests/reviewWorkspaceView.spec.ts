@@ -21,7 +21,7 @@ import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
-  ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail,
+  DiffFile, ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail,
   ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewPriority,
 } from '@/types/generated/bindings'
 
@@ -488,6 +488,39 @@ describe('GcReviewWorkspaceView', () => {
     await flushPromises()
     expect(wrapper.getComponent(GcReviewDetailPane).props('reviewNodeId')).toEqual(node)
     expect(wrapper.getComponent(GcReviewDetailPane).props('maximizeOnMount')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('retries an errored node diff on selection and renders its preview', async () => {
+    commands.getReviewFileDiff.mockRejectedValue(new Error('Diff request failed'))
+    const wrapper = await mountConstellationWorkspace()
+    const store = useReviewAnalysisStore()
+    await store.requestVisibleFileDiffs(['runtime'])
+    await store.requestVisibleFileDiffs(['runtime'])
+    expect(store.active.fileDiffs.runtime?.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
+    const runtimeRequests = () => commands.getReviewFileDiff.mock.calls.filter(call => call[1] === 'runtime')
+    expect(runtimeRequests()).toHaveLength(1)
+
+    const recovered: DiffFile = {
+      context: { id: 'runtime-context', target: { kind: 'treeToTree', oldSha: baseOid, newSha: HEAD },
+        oldPathBytes: null, newPathBytes: null, oldLineCount: 1, newLineCount: 1 },
+      contextUnavailableReason: null,
+      oldPath: 'src/request.ts', newPath: 'src/request.ts', status: 'modified', binary: false,
+      hunks: [{ selection: null, header: '@@ -13,1 +14,1 @@', oldStart: 13, oldLines: 1, newStart: 14, newLines: 1,
+        lines: [{ origin: 'addition', oldLineno: null, newLineno: 14, content: 'retry works', rawContent: [] }] }],
+    }
+    let finishDiff!: (result: { status: 'ok'; data: DiffFile }) => void
+    commands.getReviewFileDiff.mockImplementation(() => new Promise(resolve => { finishDiff = resolve }))
+    const node = { kind: 'section' as const, fileId: 'runtime', sectionId: 'handler' }
+    wrapper.getComponent(GcReviewConstellation).vm.$emit('selectNode', node)
+    wrapper.getComponent(GcReviewConstellation).vm.$emit('selectNode', node)
+    expect(runtimeRequests()).toHaveLength(2)
+    expect(store.active.fileDiffs.runtime?.error).toBeNull()
+    finishDiff({ status: 'ok', data: recovered })
+    await flushPromises()
+
+    expect(store.active.fileDiffs.runtime?.error).toBeNull()
+    expect(wrapper.get('[data-review-canvas-card="handler"] .diff-line-body').text()).toContain('retry works')
     wrapper.unmount()
   })
 

@@ -205,7 +205,7 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.get('[data-ui="pr-inbox.hidden-count"]').text()).toBe(PR_INBOX_COPY.hiddenByFilter(rows.length))
   })
 
-  it('shows a mapped error toast when the hidden count query fails', async () => {
+  it('shows inbox error copy when the hidden count query fails', async () => {
     const { useToastStore } = await import('@/stores/toasts')
     const wrapper = await mountInbox()
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { filter: { query: unknown; includeDrafts: boolean } }) => {
@@ -217,7 +217,9 @@ describe('GcPullRequestInbox', () => {
     await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
     await flushPromises()
 
-    expect(useToastStore().items.some((toast) => toast.kind === 'error' && toast.message.includes('Count failed'))).toBe(true)
+    const countFailureToast = useToastStore().items.find((toast) => toast.key === 'pr-inbox-hidden-count')
+    expect(countFailureToast?.message).toBe(PR_INBOX_COPY.operationFailed)
+    expect(countFailureToast?.message).not.toContain('Count failed')
   })
 
   it('shows one reconnect row per restored account and a failure banner per failed account', async () => {

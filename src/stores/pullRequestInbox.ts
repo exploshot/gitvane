@@ -242,13 +242,12 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             })
             if (generation !== this.generation) return
             this.unfilteredCounts = { authored: unfiltered.authoredCount, reviewRequested: unfiltered.reviewRequestedCount }
-          } catch (reason: unknown) {
+          } catch {
             if (generation === this.generation) {
-              const message = errorMessage(reason, PR_INBOX_COPY.operationFailed)
               useToastStore().show({
                 key: PR_INBOX_COUNT_ERROR_TOAST_KEY,
                 kind: 'error',
-                message,
+                message: PR_INBOX_COPY.operationFailed,
               })
             }
           }

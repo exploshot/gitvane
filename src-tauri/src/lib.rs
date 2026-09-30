@@ -392,8 +392,6 @@ pub fn specta_builder() -> StableSpectaBuilder {
         .typ::<shared_types::RepositoryTrackerBinding>()
         .typ::<shared_types::TrackerIssueOutcome>()
         .typ::<shared_types::TrackerIssueListOutcome>()
-        .typ::<shared_types::repository_configuration::EffectiveConfiguration>()
-        .typ::<shared_types::repository_configuration::ResolutionContext>()
         .typ::<shared_types::Stack>()
         .typ::<shared_types::StackReconciliation>()
         .typ::<shared_types::ObservedBranchTip>()

@@ -1,8 +1,6 @@
 // see NGG-329
-use std::collections::BTreeSet;
-
 use diesel::prelude::*;
-use shared_errors::{Error, Result, SavedPrViewRejection};
+use shared_errors::{Error, Result};
 use shared_types::PrInboxFilter;
 
 use crate::sql::db_models::{DbPrInboxLastUsedFilter, DbSavedPrInboxFilter};
@@ -23,7 +21,6 @@ use crate::sql::types::{PullRequestInboxBucket, RecordId};
 pub const UPSERT_SAVED_INBOX_FILTER_OPERATION: &str = "saved_pr_inbox_filter_upsert";
 pub const LOAD_SAVED_INBOX_FILTERS_OPERATION: &str = "saved_pr_inbox_filter_load";
 pub const DELETE_SAVED_INBOX_FILTER_OPERATION: &str = "saved_pr_inbox_filter_delete";
-pub const REORDER_SAVED_INBOX_FILTERS_OPERATION: &str = "saved_pr_inbox_filter_reorder";
 pub const GET_LAST_USED_INBOX_FILTER_OPERATION: &str = "pr_inbox_last_used_filter_get";
 pub const SET_LAST_USED_INBOX_FILTER_OPERATION: &str = "pr_inbox_last_used_filter_set";
 pub const LAST_USED_INBOX_FILTER_SLOT: i32 = 1;
@@ -31,8 +28,6 @@ pub const LAST_USED_INBOX_FILTER_SLOT: i32 = 1;
 const NEGATIVE_TIMESTAMP: &str = "inbox filter timestamp must not be negative";
 const NAME_OWNED_ELSEWHERE: &str = "saved inbox filter name is already recorded against another id";
 const SAVED_FILTER_NOT_FOUND: &str = "saved inbox filter was not found";
-const ORDER_POSITION_UNREPRESENTABLE: &str = "saved inbox filter order position exceeds the column";
-const STORED_COUNT_UNREPRESENTABLE: &str = "saved inbox filter count is unrepresentable as usize";
 const LIST_LIMIT_UNREPRESENTABLE: &str = "saved inbox filter page bound is unrepresentable";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,32 +214,6 @@ pub fn delete_saved_pr_inbox_filter(
     Ok(())
 }
 
-pub fn reorder_saved_pr_inbox_filters(
-    connection: &mut SqliteConnection,
-    ordered_ids: &[RecordId],
-    updated_at: i64,
-) -> Result<()> {
-    require_non_negative(updated_at)?;
-    let mut distinct = BTreeSet::new();
-    for candidate in ordered_ids {
-        if !distinct.insert(candidate) {
-            return Err(Error::SavedPrView {
-                reason: SavedPrViewRejection::DuplicateInOrder {
-                    view_id: candidate.as_str().to_string(),
-                },
-            });
-        }
-    }
-    unwrap_transaction(
-        REORDER_SAVED_INBOX_FILTERS_OPERATION,
-        SAVED_PR_INBOX_FILTER_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|conn| {
-            reorder_saved(conn, ordered_ids, updated_at)?;
-            Ok(())
-        }),
-    )
-}
-
 pub fn get_pr_inbox_last_used_filter(
     connection: &mut SqliteConnection,
 ) -> Result<Option<PrInboxLastUsedFilterRecord>> {
@@ -347,51 +316,6 @@ fn upsert_saved(conn: &mut SqliteConnection, encoded: &DbSavedPrInboxFilter) -> 
                     error,
                 )
             })?;
-    }
-    Ok(())
-}
-
-fn reorder_saved(
-    conn: &mut SqliteConnection,
-    ordered_ids: &[RecordId],
-    updated_at: i64,
-) -> Result<()> {
-    let stored: i64 =
-        saved_dsl::saved_pr_inbox_filter.count().get_result(conn).map_err(|error| {
-            map_backend_error(
-                REORDER_SAVED_INBOX_FILTERS_OPERATION,
-                SAVED_PR_INBOX_FILTER_TABLE,
-                error,
-            )
-        })?;
-    let stored = usize::try_from(stored)
-        .map_err(|_| Error::Validation { reason: STORED_COUNT_UNREPRESENTABLE.to_string() })?;
-    if ordered_ids.len() != stored {
-        return Err(Error::SavedPrView {
-            reason: SavedPrViewRejection::OrderIncomplete {
-                requested: ordered_ids.len(),
-                owned: stored,
-            },
-        });
-    }
-
-    for (position, candidate) in ordered_ids.iter().enumerate() {
-        let sort_order = i32::try_from(position).map_err(|_| Error::Validation {
-            reason: ORDER_POSITION_UNREPRESENTABLE.to_string(),
-        })?;
-        let updated = diesel::update(saved_dsl::saved_pr_inbox_filter.find(candidate))
-            .set((saved_dsl::sort_order.eq(sort_order), saved_dsl::updated_at.eq(updated_at)))
-            .execute(conn)
-            .map_err(|error| {
-                map_backend_error(
-                    REORDER_SAVED_INBOX_FILTERS_OPERATION,
-                    SAVED_PR_INBOX_FILTER_TABLE,
-                    error,
-                )
-            })?;
-        if updated != 1 {
-            return Err(not_found(candidate));
-        }
     }
     Ok(())
 }

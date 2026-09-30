@@ -21,7 +21,7 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1899),
     'gitvane-core': ('issue_tracker_origin', 15),
-    'store': ('store_integration', 604),
+    'store': ('store_integration', 593),
     'ngg': ('ngg_integration', 393),
     'providers': ('providers_integration', 611),
     'shared-types': ('shared_types_integration', 287),
@@ -58,7 +58,7 @@ EXPECTED_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1898),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 603),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 592),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

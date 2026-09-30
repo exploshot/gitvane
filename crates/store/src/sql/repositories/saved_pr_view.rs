@@ -321,12 +321,14 @@ fn collect(truncated: bool, rows: Vec<DbSavedPrView>) -> SavedPrViewLoad {
         let identifier = row.id.to_string();
         let name = row.name.clone();
         let sort_order = row.sort_order;
+        let filter_json = Some(row.validated_filter_json.clone());
         match row.into_record_allowing_unsupported() {
             Ok(record) => match unsupported_predicate(&record.filter) {
                 Some(predicate) => rejected.push(SavedPrViewFailure {
                     id: identifier,
                     name,
                     sort_order,
+                    filter_json,
                     defect: SavedPrViewDefect::UnsupportedPredicate { predicate },
                 }),
                 None => views.push(record),
@@ -335,6 +337,7 @@ fn collect(truncated: bool, rows: Vec<DbSavedPrView>) -> SavedPrViewLoad {
                 id: identifier,
                 name,
                 sort_order,
+                filter_json,
                 defect: SavedPrViewDefect::Undecodable { detail: error.to_string() },
             }),
         }

@@ -3,10 +3,10 @@ import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
-import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import { savedPrViewDraftToQuery, savedPrViewQueryToDraft, savedPrViewRejectedToDraft } from '@/composables/savedPrViewFilter'
 import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
-import type { SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
+import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import {
   SAVED_PR_VIEW_CLAUSE_FIELDS,
   SAVED_PR_VIEW_BOOLEAN_OPTIONS,
@@ -24,7 +24,7 @@ import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types
 
 const props = defineProps<{
   open: boolean
-  entry: SavedPrViewEvaluableEntry | null
+  entry: SavedPrViewEntry | null
   savedId: string | null
   namespace: string
   nextSortOrder: number
@@ -42,6 +42,7 @@ const clauses = ref<SavedPrViewDraftClause[]>([])
 const operator = ref<'and' | 'or'>('and')
 const rawMode = ref(false)
 const rawQuery = ref('')
+const rejectedClauses = ref<string[]>([])
 const preview = ref<SavedPrViewMatchPreview | null>(null)
 const previewing = ref(false)
 const previewError = ref<string | null>(null)
@@ -63,7 +64,9 @@ const query = computed<PrQuery | null>(() => {
   }
 })
 const submittable = computed(() => name.value.trim().length > 0 && query.value !== null
-  && (!rawMode.value || preview.value !== null && previewError.value === null && !previewing.value)
+  && rejectedClauses.value.length === 0
+  && (!(rawMode.value || props.entry?.kind === 'rejected')
+    || preview.value !== null && previewError.value === null && !previewing.value)
   && !props.pending)
 
 const previewLabel = computed<string>(() => {
@@ -97,6 +100,7 @@ function reset(): void {
   preview.value = null
   previewing.value = false
   previewError.value = null
+  rejectedClauses.value = []
   const entry = props.entry
   if (entry === null) {
     name.value = ''
@@ -106,8 +110,17 @@ function reset(): void {
     rawQuery.value = ''
     return
   }
-  const draft = savedPrViewQueryToDraft(entry.view.filter)
   name.value = entry.name
+  if (entry.kind === 'rejected') {
+    const repair = savedPrViewRejectedToDraft(entry.rejection)
+    rawMode.value = repair.rawMode
+    rawQuery.value = repair.rawQuery
+    operator.value = repair.operator
+    clauses.value = repair.clauses
+    rejectedClauses.value = repair.rejectedClauses
+    return
+  }
+  const draft = savedPrViewQueryToDraft(entry.view.filter)
   rawMode.value = draft === null
   rawQuery.value = JSON.stringify(entry.view.filter, null, 2)
   operator.value = draft?.operator ?? 'and'
@@ -136,6 +149,11 @@ function addClause(): void {
 
 function removeClause(index: number): void {
   clauses.value = clauses.value.filter((_, position) => position !== index)
+}
+
+function removeRejectedClause(index: number): void {
+  rejectedClauses.value = rejectedClauses.value.filter((_, position) => position !== index)
+  if (clauses.value.length === 0 && !rawMode.value) clauses.value = [defaultClause()]
 }
 
 function setField(index: number, field: SavedPrViewClauseField): void {
@@ -212,7 +230,12 @@ function submit(): void {
         <span>{{ SAVED_PR_VIEW_COPY.rawQueryHelp }}</span>
       </label>
 
-      <fieldset v-else class="saved-view-conditions">
+      <div v-for="(clause, index) in rejectedClauses" :key="index" :data-ui="`${namespace}.invalid-clause`" class="saved-view-invalid-clause">
+        <span>{{ clause }}</span>
+        <button type="button" :data-ui="`${namespace}.invalid-clause.remove`" @click="removeRejectedClause(index)">{{ SAVED_PR_VIEW_COPY.removeCondition }}</button>
+      </div>
+
+      <fieldset v-if="!rawMode" class="saved-view-conditions">
         <legend>{{ SAVED_PR_VIEW_COPY.conditionsLabel }}</legend>
         <select :data-ui="`${namespace}.operator`" :value="operator" @change="onOperatorChange">
           <option value="and">{{ SAVED_PR_VIEW_COPY.allConditions }}</option>
@@ -283,6 +306,7 @@ function submit(): void {
 .saved-view-clause-remove:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
 .saved-view-editor-preview { font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .saved-view-editor-note { font-size: var(--gc-size-11); color: var(--gc-tx2); }
+.saved-view-invalid-clause { display: flex; justify-content: space-between; gap: var(--gc-size-6); color: var(--gc-tx2); font-size: var(--gc-size-11); }
 .saved-view-editor-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-6); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

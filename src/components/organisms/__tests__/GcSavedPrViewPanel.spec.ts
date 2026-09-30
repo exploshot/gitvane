@@ -78,17 +78,48 @@ describe('GcSavedPrViewPanel', () => {
     expect(rows.at(0)?.attributes('aria-setsize')).toBe(String(store.entries.length))
   })
 
-  it('renders a rejected preset in position, marked not evaluable, with its reason', async () => {
+  it('renders a rejected preset with an edit action and repair state', async () => {
     const { wrapper, store } = await mountPanel()
     const rejected = wrapper.findAll('[data-ui="saved-pr-views.row"][data-kind="rejected"]')
 
     expect(store.rejected.length).toBeGreaterThan(0)
     expect(rejected).toHaveLength(store.rejected.length)
     expect(rejected.at(0)?.attributes('data-origin')).toBe('preset')
-    expect(rejected.at(0)?.find('[data-ui="saved-pr-views.row.not-evaluable"]').text())
-      .toBe(SAVED_PR_VIEW_COPY.notEvaluable)
+    expect(rejected.at(0)?.find('[data-ui="saved-pr-views.row.invalid-filter"]').text())
+      .toBe(SAVED_PR_VIEW_COPY.invalidFilter)
     expect(rejected.at(0)?.find('[data-ui="saved-pr-views.row.reason"]').text())
-      .toBe(SAVED_PR_VIEW_COPY.unsupported('assignee'))
+      .toBe(SAVED_PR_VIEW_COPY.invalidFilterDetail('assignee'))
+    expect(rejected.at(0)?.find('[data-ui="saved-pr-views.row.edit"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="saved-pr-views.row.not-evaluable"]').exists()).toBe(false)
+  })
+
+  it('edits and saves a rejected historical view using its surviving clauses', async () => {
+    const { wrapper } = await mountPanel()
+    const repaired = customView({ id: 'preset-0', name: 'Preset 0', sortOrder: 0, origin: 'preset' })
+    mockCommands.upsertSavedPrView.mockResolvedValue({ status: 'ok', data: repaired })
+    mockCommands.listSavedPrViews.mockResolvedValue({
+      status: 'ok',
+      data: savedPrViewPage({ views: [repaired], rejected: [] }),
+    })
+
+    const rejected = wrapper.get('[data-ui="saved-pr-views.row"][data-kind="rejected"]')
+    await rejected.get('[data-ui="saved-pr-views.row.edit"]').trigger('click')
+    expect(wrapper.get('[data-ui="saved-pr-views.editor.name"]').element).toHaveProperty('value', 'Preset 0')
+    expect(wrapper.findAll('[data-ui="saved-pr-views.editor.clause"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="saved-pr-views.editor.clause.state"]').element).toHaveProperty('value', 'open')
+    expect(wrapper.get('[data-ui="saved-pr-views.editor.invalid-clause"]').text()).toContain(SAVED_PR_VIEW_COPY.invalidClause)
+    expect(wrapper.get('[data-ui="saved-pr-views.editor.submit"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[data-ui="saved-pr-views.editor.invalid-clause.remove"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.get('[data-ui="saved-pr-views.editor.submit"]').attributes('disabled')).toBeUndefined())
+    await wrapper.get('[data-ui="saved-pr-views.editor.submit"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.upsertSavedPrView).toHaveBeenCalledWith(SAVED_PR_VIEW_ACCOUNT_ID, {
+      id: 'preset-0', name: 'Preset 0', filter: { state: 'open' }, sortOrder: 0,
+    })
+    expect(wrapper.find('[data-ui="saved-pr-views.editor.name"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-ui="saved-pr-views.row.invalid-filter"]')).toHaveLength(0)
   })
 
   it('names every owned id when Alt+ArrowDown reorders a rejected preset', async () => {

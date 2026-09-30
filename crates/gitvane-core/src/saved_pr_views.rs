@@ -76,6 +76,7 @@ fn rejection_dto(
         name: failure.name,
         sort_order: failure.sort_order,
         origin: marker,
+        filter_json: failure.filter_json,
         reason: rejection_reason(failure.defect),
     })
 }

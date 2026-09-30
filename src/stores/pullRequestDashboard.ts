@@ -57,6 +57,7 @@ export interface PullRequestDashboardState {
   lastSyncSummary: PrSyncSummary | null
   selectedIndex: number
   generation: number
+  syncRequestId: number
 }
 
 const FILTER_TO_STATE: Record<PrFilterPillId, PrQueryState> = {
@@ -107,6 +108,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     lastSyncSummary: null,
     selectedIndex: 0,
     generation: 0,
+    syncRequestId: 0,
   }),
   getters: {
     displayItems(state): NormalizedPullRequest[] {
@@ -136,6 +138,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
   actions: {
     setRepository(repository: ProviderRepository): void {
       this.generation++
+      this.syncRequestId++
       this.repository = repository
       this.viewRows = []
       this.items = []
@@ -264,20 +267,21 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
     async refresh(): Promise<void> {
       const repository = this.repository
       if (repository === null) return
-      const generation = this.generation
+      const requestId = ++this.syncRequestId
       this.syncState = 'syncing'
       this.syncError = null
       try {
         const summary = await syncPullRequests(repository)
-        if (generation !== this.generation) return
+        if (requestId !== this.syncRequestId) return
         this.lastSyncSummary = summary
-        this.syncState = 'idle'
       } catch (reason: unknown) {
-        if (generation !== this.generation) return
-        this.syncState = 'error'
+        if (requestId !== this.syncRequestId) return
         this.syncError = mappedSyncFailure(reason)
         useToastStore().show({ key: PR_SYNC_ERROR_TOAST_KEY, kind: 'error', message: this.syncError })
+      } finally {
+        if (requestId === this.syncRequestId) this.syncState = this.syncError === null ? 'idle' : 'error'
       }
+      if (requestId !== this.syncRequestId) return
       await Promise.all([this.reload(), useSavedPrViewsStore().refreshMatchCounts()])
     },
     selectNext(): void {

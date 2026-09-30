@@ -98,6 +98,7 @@ pub struct SavedPrViewFailure {
     pub id: String,
     pub name: String,
     pub sort_order: i32,
+    pub filter_json: Option<String>,
     pub defect: SavedPrViewDefect,
 }
 

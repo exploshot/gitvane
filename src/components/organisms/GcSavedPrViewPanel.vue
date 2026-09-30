@@ -6,7 +6,7 @@ import GcExplorerIconButton from '@/components/atoms/GcExplorerIconButton.vue'
 import GcExplorerSectionHeader from '@/components/molecules/GcExplorerSectionHeader.vue'
 import GcSavedPrViewRow from '@/components/molecules/GcSavedPrViewRow.vue'
 import GcSavedPrViewEditor from '@/components/organisms/GcSavedPrViewEditor.vue'
-import type { SavedPrViewEntry, SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
+import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
 import { useSavedPrViewPanel } from '@/composables/useSavedPrViewPanel'
 import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_COUNT_BUDGET } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
@@ -25,7 +25,7 @@ const { listRef, activeIndex, activate, onKeydown, reorder } = useSavedPrViewPan
 
 const open = defineModel<boolean>('open', { default: true })
 const editorOpen = ref(false)
-const editorEntry = ref<SavedPrViewEvaluableEntry | null>(null)
+const editorEntry = ref<SavedPrViewEntry | null>(null)
 const editorSavedId = ref<string | null>(null)
 const confirmingRemovalId = ref<string | null>(null)
 
@@ -46,7 +46,6 @@ function openCreate(): void {
 }
 
 function openEdit(entry: SavedPrViewEntry): void {
-  if (entry.kind !== 'evaluable') return
   editorEntry.value = entry
   editorSavedId.value = null
   editorOpen.value = true

@@ -176,12 +176,14 @@ pub fn load_saved_pr_inbox_filters(
         let id = row.id.to_string();
         let name = row.name.clone();
         let sort_order = row.sort_order;
+        let filter_json = row.validated_filter_json.clone();
         match row.into_record_allowing_unsupported() {
             Ok(record) => match record.filter.query.as_ref().and_then(unsupported_predicate) {
                 Some(predicate) => rejected.push(SavedPrViewFailure {
                     id,
                     name,
                     sort_order,
+                    filter_json,
                     defect: SavedPrViewDefect::UnsupportedPredicate { predicate },
                 }),
                 None => filters.push(record),
@@ -190,6 +192,7 @@ pub fn load_saved_pr_inbox_filters(
                 id,
                 name,
                 sort_order,
+                filter_json,
                 defect: SavedPrViewDefect::Undecodable { detail: error.to_string() },
             }),
         }

@@ -19,11 +19,14 @@ export const SAVED_PR_VIEW_PRESET_PREDICATES = [
 
 export function rejectedPreset(index: number): SavedPrViewRejectionDto {
   const predicate = SAVED_PR_VIEW_PRESET_PREDICATES[index]
+  const clause = predicate === 'ci_status' ? { ciStatus: 'failure' }
+    : predicate === 'is_stacked' ? { isStacked: true } : { assignee: '@me' }
   return {
     id: `preset-${index}`,
     name: `Preset ${index}`,
     sortOrder: index,
     origin: 'preset',
+    filterJson: JSON.stringify({ and: [{ state: 'open' }, clause] }),
     reason: { kind: 'unsupportedPredicate', predicate },
   }
 }

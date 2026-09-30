@@ -157,6 +157,30 @@ describe('GcPullRequestDashboard', () => {
     expect(wrapper.find('.pr-spin').exists()).toBe(false)
   })
 
+  it('clears the sync spinner after switching to a saved view during sync', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({ rows: [], truncated: false })
+    let resolveSync!: (value: unknown) => void
+    api.syncPullRequests.mockImplementation(() => new Promise(resolve => { resolveSync = resolve }))
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    const trigger = wrapper.getComponent(GcButton).get('button')
+    await trigger.trigger('click')
+    expect(store.syncState).toBe('syncing')
+    expect(trigger.attributes('disabled')).toBeDefined()
+
+    store.setSavedView('account-1', { state: 'open' }, 'open-view')
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
+    await vi.waitFor(() => expect(store.syncState).toBe('idle'))
+    await wrapper.vm.$nextTick()
+
+    expect(trigger.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.pr-spin').exists()).toBe(false)
+    expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledTimes(2)
+  })
+
   it('renders fresh, stale and offline freshness text from the cached snapshot', async () => {
     const oneHourAgo = Math.floor(Date.now() / 1000) - 3_600
     api.listCachedPullRequests.mockResolvedValueOnce(page({ freshness: { kind: 'fresh', fetchedAt: oneHourAgo } }))

@@ -1,9 +1,11 @@
 import {
+  SAVED_PR_VIEW_CLAUSE_FIELDS,
+  SAVED_PR_VIEW_COPY,
   SAVED_PR_VIEW_PREDICATE_COPY,
   SAVED_PR_VIEW_STATE_OPTIONS,
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
-import type { PrQuery, PrQueryState, SavedPrViewRejectionReason } from '@/types/generated/bindings'
+import type { PrQuery, PrQueryState, SavedPrViewRejectionDto, SavedPrViewRejectionReason } from '@/types/generated/bindings'
 
 export interface SavedPrViewDraftClause {
   field: SavedPrViewClauseField
@@ -14,6 +16,12 @@ export interface SavedPrViewDraftClause {
 export interface SavedPrViewDraft {
   operator: 'and' | 'or'
   clauses: SavedPrViewDraftClause[]
+}
+
+export interface SavedPrViewRepairDraft extends SavedPrViewDraft {
+  rejectedClauses: string[]
+  rawMode: boolean
+  rawQuery: string
 }
 
 export function isPrQueryState(value: string): value is PrQueryState {
@@ -103,4 +111,57 @@ export function savedPrViewPredicateLabel(reason: SavedPrViewRejectionReason): s
   if (reason.kind !== 'unsupportedPredicate') return null
   if (!isSupportedPredicateKey(reason.predicate)) return null
   return SAVED_PR_VIEW_PREDICATE_COPY[reason.predicate]
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown> : null
+}
+
+function repairClause(value: unknown, rejectedField: string | null): SavedPrViewDraftClause | null {
+  const outer = recordOf(value)
+  if (outer === null) return null
+  const negated = Object.keys(outer).length === 1 && 'not' in outer
+  const clause = negated ? recordOf(outer.not) : outer
+  if (clause === null || Object.keys(clause).length !== 1) return null
+  const [field] = Object.keys(clause)
+  if (field === rejectedField) return null
+  const option = SAVED_PR_VIEW_CLAUSE_FIELDS.find(candidate => candidate.id === field)
+  if (option === undefined) return null
+  const raw = clause[field]
+  const value = typeof raw === 'boolean' ? String(raw) : raw
+  if (typeof value !== 'string') return null
+  const draft: SavedPrViewDraftClause = { field: option.id, value, negated }
+  return savedPrViewClauseToQuery(draft) === null ? null : draft
+}
+
+export function savedPrViewRejectedToDraft(rejection: SavedPrViewRejectionDto): SavedPrViewRepairDraft {
+  const rawQuery = rejection.filterJson ?? ''
+  const rejectedClauses: string[] = []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawQuery)
+  } catch {
+    return { operator: 'and', clauses: [], rejectedClauses: [SAVED_PR_VIEW_COPY.invalidClause], rawMode: true, rawQuery }
+  }
+  const root = recordOf(parsed)
+  if (root === null) {
+    return { operator: 'and', clauses: [], rejectedClauses: [SAVED_PR_VIEW_COPY.invalidClause], rawMode: true, rawQuery }
+  }
+  const operator = 'or' in root ? 'or' : 'and'
+  const source = 'and' in root ? root.and : 'or' in root ? root.or : [root]
+  if (!Array.isArray(source) || source.length === 0) {
+    return { operator, clauses: [], rejectedClauses: [SAVED_PR_VIEW_COPY.invalidClause], rawMode: true, rawQuery }
+  }
+  const rejectedField = rejection.reason.kind === 'unsupportedPredicate'
+    ? ({ ci_status: 'ciStatus', has_conflict: 'hasConflict', is_stacked: 'isStacked' } as Record<string, string>)[rejection.reason.predicate] ?? rejection.reason.predicate
+    : null
+  const clauses: SavedPrViewDraftClause[] = []
+  for (const value of source) {
+    const clause = repairClause(value, rejectedField)
+    if (clause === null) rejectedClauses.push(SAVED_PR_VIEW_COPY.invalidClause)
+    else clauses.push(clause)
+  }
+  if (rejectedClauses.length === 0) rejectedClauses.push(SAVED_PR_VIEW_COPY.invalidClause)
+  return { operator, clauses, rejectedClauses, rawMode: false, rawQuery }
 }

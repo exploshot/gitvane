@@ -42,6 +42,7 @@ pub struct SavedPrViewRejectionDto {
     pub name: String,
     pub sort_order: i32,
     pub origin: SavedPrViewOrigin,
+    pub filter_json: Option<String>,
     pub reason: SavedPrViewRejectionReason,
 }
 

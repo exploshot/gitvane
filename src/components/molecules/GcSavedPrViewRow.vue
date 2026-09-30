@@ -37,7 +37,7 @@ const rejectionDetail = computed<string | null>(() => {
   const reason = props.entry.rejection.reason
   if (reason.kind === 'undecodable') return SAVED_PR_VIEW_COPY.undecodable
   const predicate = savedPrViewPredicateLabel(reason) ?? SAVED_PR_VIEW_COPY.unknownPredicate
-  return SAVED_PR_VIEW_COPY.unsupported(predicate)
+  return SAVED_PR_VIEW_COPY.invalidFilterDetail(predicate)
 })
 
 const matchLabel = computed<string | null>(() => {
@@ -77,9 +77,9 @@ const matchLabel = computed<string | null>(() => {
       <span v-if="matchLabel !== null" :data-ui="`${namespace}.row.count`" class="saved-view-count">{{ matchLabel }}</span>
       <span
         v-else-if="entry.kind === 'rejected'"
-        :data-ui="`${namespace}.row.not-evaluable`"
+        :data-ui="`${namespace}.row.invalid-filter`"
         class="saved-view-count"
-      >{{ SAVED_PR_VIEW_COPY.notEvaluable }}</span>
+      >{{ SAVED_PR_VIEW_COPY.invalidFilter }}</span>
     </button>
     <p
       v-if="rejectionDetail !== null"
@@ -114,7 +114,6 @@ const matchLabel = computed<string | null>(() => {
         <GcIcon name="chevron" size="branch" />
       </button>
       <button
-        v-if="entry.kind === 'evaluable'"
         type="button"
         :data-ui="`${namespace}.row.edit`"
         :disabled="busy"

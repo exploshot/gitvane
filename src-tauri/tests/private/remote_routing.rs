@@ -39,6 +39,7 @@ const INTENT: &[u8] = br#"{"schemaVersion":1,"host":"fixture.example.test","port
 
 const COMMIT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const SNAPSHOT: &str = "ngg-243-snapshot";
+const MERGE_BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const INDEXED_COUNT: u64 = 1;
 const CHANGE_TOKEN: &str = "ngg-243-change-token";
 const BRANCH: &str = "main";
@@ -62,7 +63,7 @@ const STASHES_COMMAND: &str = "list_stashes";
 const BRANCHES_COMMAND: &str = "list_branches";
 const STAGE_COMMAND: &str = "stage_file";
 const GRAPH_COMMAND: &str = "get_commit_graph";
-const OPEN_PATH: [&str; 11] = [
+const OPEN_PATH: [&str; 12] = [
     "get_commit_index_status",
     "get_repository_change_token",
     GRAPH_COMMAND,
@@ -72,6 +73,7 @@ const OPEN_PATH: [&str; 11] = [
     "list_worktrees",
     "get_worktree_state",
     "list_diff_files",
+    "resolve_merge_base",
     "get_diff",
     LEASE_COMMAND,
 ];
@@ -263,6 +265,9 @@ impl Script {
             ReadOperation::CommitGraph { .. } => ReadResult::CommitGraph(Arc::new(vec![commit()])),
             ReadOperation::Branches {} | ReadOperation::MergeConflicts {} => {
                 ReadResult::Branches(vec![branch()])
+            }
+            ReadOperation::ResolveMergeBase { .. } => {
+                ReadResult::ResolveMergeBase(MERGE_BASE_OID.to_owned())
             }
             ReadOperation::Status {} => ReadResult::Status(status()),
             ReadOperation::Remotes {} => ReadResult::Remotes(vec![RemoteEntry {

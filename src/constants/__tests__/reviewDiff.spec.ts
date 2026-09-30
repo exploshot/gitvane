@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { REVIEW_FILE_PATH_TRUNCATE_LENGTH, reviewFilesCountLabel, truncateMiddlePath } from '@/constants/reviewDiff'
 
 describe('reviewFilesCountLabel', () => {
-  it('shows a bare loaded count once no more pages remain (total-known equivalent)', () => {
-    expect(reviewFilesCountLabel(625, false)).toBe('625')
+  it('shows a bare loaded count once no more pages remain and metadata is absent', () => {
+    expect(reviewFilesCountLabel(null, 625, false)).toBe('625')
   })
   it('shows a loaded-count-plus indicator while more pages remain and no total is known', () => {
-    expect(reviewFilesCountLabel(100, true)).toBe('100+')
+    expect(reviewFilesCountLabel(null, 100, true)).toBe('100+')
+  })
+
+  it('uses provider metadata as the total while files are still streaming', () => {
+    expect(reviewFilesCountLabel(3145, 500, true)).toBe('3145')
   })
 })
 

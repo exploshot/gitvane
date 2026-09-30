@@ -26,8 +26,9 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget, IpcError, ProviderAccountView, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
@@ -1147,6 +1148,101 @@ it('keeps a bounded page window across a 3,145-file, 300-stack review and retrie
   expect(Object.keys(store.active.pages).length).toBeLessThanOrEqual(3)
 })
 
+it('reports an uncached stack page in the footer until it succeeds or fails', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'test-stack', title: 'Test stack', explanation: '', fileIds: [] })]
+  plan.fileTree = [{ stackId: 'test-stack', tree: { branches: [] } }]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  const tasks = useBackgroundTasksStore()
+  await store.load(review, headOid)
+  const page = store.active.pages[0]
+  expect(page).toBeDefined()
+  if (page === undefined) throw new Error('Stack page fixture is missing')
+  store.active.pages = {}
+  store.active.analysis = null
+  let finish!: (value: unknown) => void
+  mockCommands.getReviewAnalysisPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const loading = store.requestPage(0, true)
+  const task = tasks.tasks.find(candidate => candidate.kind === 'review-analysis-page')
+  expect(task).toBeDefined()
+  expect(task?.progress).toEqual({ completed: 0, total: 1 })
+  expect(task?.detail).toContain('Stack 1 of 1')
+  expect(store.active.pageLoading[0]).toBe(true)
+  const channel = mockCommands.getReviewAnalysisPage.mock.calls.at(-1)?.[2] as { onmessage: (value: { phase: 'preparingRepository' }) => void } | undefined
+  if (channel === undefined) throw new Error('Stack page channel is missing')
+  channel.onmessage({ phase: 'preparingRepository' })
+  expect(tasks.tasks.find(candidate => candidate.id === task?.id)?.detail).toContain('Preparing repository')
+  finish(ok(page))
+  await loading
+  expect(store.active.pageLoading[0]).toBe(false)
+  expect(tasks.tasks.some(candidate => candidate.kind === 'review-analysis-page')).toBe(false)
+  expect(tasks.failures.some(candidate => candidate.kind === 'review-analysis-page')).toBe(false)
+
+  store.active.pages = {}
+  store.active.analysis = null
+  mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
+  await store.requestPage(0, true)
+  const failure = tasks.failures.find(candidate => candidate.kind === 'review-analysis-page')
+  expect(failure?.message).toBe('Page unavailable')
+  expect(failure?.detail).toContain('Stack 1 of 1')
+  expect(failure?.retry?.available()).toBe(true)
+})
+
+it('ends a pending stack page task on PR switch and drops its late progress', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'test-stack', title: 'Test stack', explanation: '', fileIds: [] })]
+  plan.fileTree = [{ stackId: 'test-stack', tree: { branches: [] } }]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  const tasks = useBackgroundTasksStore()
+  await store.load(review, headOid)
+  store.active.pages = {}
+  store.active.analysis = null
+  mockCommands.getReviewAnalysisPage.mockImplementationOnce(() => new Promise(() => {}))
+  void store.requestPage(0, true)
+  const task = tasks.tasks.find(candidate => candidate.kind === 'review-analysis-page')
+  expect(task).toBeDefined()
+  const channel = mockCommands.getReviewAnalysisPage.mock.calls.at(-1)?.[2] as { onmessage: (value: { phase: 'preparingRepository' }) => void } | undefined
+  if (channel === undefined) throw new Error('Stack page channel is missing')
+  const describe = vi.spyOn(tasks, 'describe')
+  mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(() => {}))
+  void store.load({ ...review, number: review.number + 1 }, headOid)
+  expect(tasks.tasks.some(candidate => candidate.id === task?.id)).toBe(false)
+  expect(store.records[reviewAnalysisScopeKey(plan.scope)]?.pageLoading[0]).toBeUndefined()
+  channel.onmessage({ phase: 'preparingRepository' })
+  expect(describe).not.toHaveBeenCalled()
+})
+
+it('abandons a pending page task after its provider account is removed', async () => {
+  const plan = analysis()
+  plan.stacks = [0, 1].map(index => reviewStack({ id: `test-stack-${index}`, title: `Test stack ${index}`, explanation: '', fileIds: [] }))
+  plan.fileTree = plan.stacks.map(stack => ({ stackId: stack.id, tree: { branches: [] } }))
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const providers = useProvidersStore()
+  const account: ProviderAccountView = { connectionId: review.connectionId, kind: 'gitHub', deployment: 'cloud', accountId: 'account-1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
+  providers.accounts = [account]
+  const store = useReviewAnalysisStore()
+  const tasks = useBackgroundTasksStore()
+  await store.load(review, headOid)
+  store.active.pages = {}
+  store.active.analysis = null
+  mockCommands.getReviewAnalysisPage.mockImplementation(() => new Promise(() => {}))
+  void store.requestPage(0, true)
+  const firstTask = tasks.tasks.find(candidate => candidate.kind === 'review-analysis-page')
+  expect(firstTask?.identityKey).not.toBeNull()
+  providers.accounts = []
+  void store.requestPage(1, true)
+  const pageTasks = tasks.tasks.filter(candidate => candidate.kind === 'review-analysis-page')
+  expect(pageTasks).toHaveLength(2)
+  expect(pageTasks.map(candidate => candidate.identityKey)).toContain(firstTask?.identityKey)
+  mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(() => {}))
+  void store.load({ ...review, number: review.number + 1 }, headOid)
+
+  expect(tasks.tasks.filter(candidate => candidate.kind === 'review-analysis-page')).toHaveLength(0)
+})
+
 it('evicts pages with drafts while retaining draft anchors for a revisited stack', async () => {
   const stackCount = REVIEW_PAGE_WINDOW_RADIUS * 2 + REVIEW_PAGE_PIN_LIMIT + 6
   const plan = analysis()
@@ -1241,6 +1337,8 @@ it('requires re-analysis when a stored stack page fails validation', async () =>
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
   await store.requestPage(0, true)
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
+  const failure = useBackgroundTasksStore().failures.find(candidate => candidate.kind === 'review-analysis-page')
+  expect(failure?.retry).toBeNull()
 })
 
 it('requires re-analysis when the manifest disappears during a page read', async () => {

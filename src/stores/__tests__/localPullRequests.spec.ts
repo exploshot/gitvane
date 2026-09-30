@@ -46,6 +46,12 @@ const file: DiffFile = {
   hunks: [],
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
@@ -217,6 +223,50 @@ describe('local pull requests', () => {
       id: record.id,
       expected_revision_oid: record.revision_oid,
     })
+  })
+
+  it('preserves a cached local review and offers retry through a toast after refresh failure', async () => {
+    const store = useLocalPullRequestsStore()
+    const tasks = useBackgroundTasksStore()
+    store.registerReview('cached-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const cached = store.reviews['cached-tab']
+    if (cached === undefined) throw new Error('local review state is missing')
+    cached.record = record
+    cached.files = [file]
+    commands.openLocalPullRequest.mockResolvedValueOnce({
+      status: 'error', error: { code: 'provider', message: 'Unavailable' },
+    })
+
+    await store.loadReview('cached-tab')
+
+    expect(cached.record).toBe(record)
+    expect(cached.files).toEqual([file])
+    expect(cached.error).toBeNull()
+    const toast = useToastStore().items.find(item => item.message === LOCAL_PULL_REQUEST_COPY.refreshFailed)
+    expect(toast?.action?.label).toBe(LOCAL_PULL_REQUEST_COPY.retryReview)
+    expect(tasks.failures.some(task => task.kind === 'pr-load')).toBe(true)
+  })
+
+  it('abandons local review tasks and retries when the tab closes', async () => {
+    const store = useLocalPullRequestsStore()
+    const tasks = useBackgroundTasksStore()
+    store.registerReview('pending-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    const pending = deferred<unknown>()
+    commands.openLocalPullRequest.mockReturnValueOnce(pending.promise)
+    const opening = store.loadReview('pending-tab')
+    expect(tasks.tasks).toHaveLength(1)
+    store.closeReview('pending-tab')
+    expect(tasks.tasks).toHaveLength(0)
+    pending.resolve({ status: 'ok', data: { kind: 'Found', data: { record } } })
+    await opening
+    expect(tasks.tasks).toHaveLength(0)
+
+    store.registerReview('failed-tab', { repoPath: REPO_PATH, localPullRequestId: record.id })
+    commands.openLocalPullRequest.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Unavailable' } })
+    await store.loadReview('failed-tab')
+    expect(tasks.failures).toHaveLength(1)
+    store.closeReview('failed-tab')
+    expect(tasks.failures).toHaveLength(0)
   })
 
   it('changes a review section by tab id and ignores missing reviews', () => {

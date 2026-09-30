@@ -100,7 +100,6 @@ watch(repoPath, (path) => {
     <p v-if="repoPath === null" class="local-pr-state">{{ copy.noRepository }}</p>
     <p v-else-if="branches.length < 2" class="local-pr-state">{{ copy.noBranches }}</p>
     <template v-if="repoPath !== null">
-      <p v-if="localPullRequests.loading" class="local-pr-state" role="status">{{ copy.loading }}</p>
       <p v-else-if="localPullRequests.loaded && localPullRequests.records.length === 0" class="local-pr-state">
         {{ copy.empty }}
       </p>

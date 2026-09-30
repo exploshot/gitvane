@@ -4,7 +4,6 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcPaneSplitter from '@/components/atoms/GcPaneSplitter.vue'
-import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
@@ -18,7 +17,6 @@ import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
   REVIEW_RECOVERY_COPY,
-  REVIEW_SKELETON_LINES,
 } from '@/constants/reviewAnalysis'
 import {
   REVIEW_DETAIL_PANE_COPY,
@@ -312,20 +310,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
       >
         <slot name="content">
           <GcReviewSectionContext v-if="analysis && reviewNodeId" :analysis="analysis" :node-id="reviewNodeId" @select-node="emit('selectNode', $event)" />
-          <div
-            v-if="loading"
-            class="review-detail-pane-busy"
-            role="status"
-            :aria-label="REVIEW_DETAIL_PANE_COPY.loading"
-          >
-            <p>
-              {{ REVIEW_DETAIL_PANE_COPY.loading }}
-            </p>
-            <GcSkeleton
-              :lines="REVIEW_SKELETON_LINES.diff"
-              mono
-            />
-          </div>
+          <div v-if="loading" class="review-detail-pane-placeholder" aria-hidden="true" />
           <div
             v-else-if="error !== null"
             class="review-detail-pane-error"
@@ -478,8 +463,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
 .review-detail-pane-icon-button:hover { color: var(--gc-tx); }
 .review-detail-pane-body { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: auto; }
 .review-detail-pane-file-header { position: sticky; top: 0; z-index: 2; border-top: var(--gc-size-1) solid var(--gc-bd); }
-.review-detail-pane-busy { display: grid; gap: var(--gc-size-10); padding: var(--gc-size-8); }
-.review-detail-pane-busy p { color: var(--gc-tx3); font-size: var(--gc-size-11); }
+.review-detail-pane-placeholder { flex: 1; }
 .review-detail-pane-note {
   padding: var(--gc-size-8) var(--gc-size-12);
   color: var(--gc-tx3);

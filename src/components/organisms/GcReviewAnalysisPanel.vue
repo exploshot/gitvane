@@ -7,22 +7,17 @@ import GcReviewAnalysisFileTree from '@/components/molecules/GcReviewAnalysisFil
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
-import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import type { ReviewAnalysisRecovery, ReviewPageRecovery } from '@/stores/reviewAnalysis'
 import { expansionNodeKey, useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
-  reviewProgressLabel,
   REVIEW_DENSITY_OPTIONS,
-  REVIEW_SKELETON_LINES,
   REVIEW_TREE_INDENT_PX,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_OVERSCAN,
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
-  reviewProgressFraction,
-  REVIEW_PROGRESS_MAX,
 } from '@/constants/reviewAnalysis'
 import type {
   ReviewRepositoryPhase,
@@ -46,7 +41,6 @@ const props = withDefaults(defineProps<{
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
-  pageLoading?: Readonly<Record<number, boolean>>
   density: ReviewDensity
   densityBusy?: boolean
   expandedNodeKeysByStackId?: ReadonlyMap<string, ReadonlySet<string>>
@@ -72,7 +66,6 @@ const props = withDefaults(defineProps<{
   manifest: null,
   pageErrors: () => ({}),
   pageRecoveries: () => ({}),
-  pageLoading: () => ({}),
 })
 
 const emit = defineEmits<{
@@ -116,8 +109,6 @@ const confidence = computed(() => props.analysis?.confidence === null || props.a
   : `${Math.round(props.analysis.confidence * 100)}%`)
 const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
 const busy = computed(() => props.loading || props.analyzing)
-const busyLabel = computed(() => reviewProgressLabel(props.phase, props.progress, props.analyzing))
-const progressValue = computed(() => reviewProgressFraction(props.progress, props.phase))
 const actionLabel = computed(() => {
   if (props.error !== null) return props.recovery === 'linkLocalRepository' ? copy.linkLocalRepository : copy.retry
   return props.analysis === null ? copy.analyze : copy.reanalyze
@@ -295,16 +286,8 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
       >{{ actionLabel }}</GcButton>
       <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null ? '' : announcement }}</p>
     </div>
-    <div v-if="busy" class="review-analysis-busy" role="status" :aria-label="busyLabel">
-      <p class="review-analysis-busy-line">{{ busyLabel }}</p>
-      <p v-if="progress?.filesTotal !== null && progress?.filesTotal !== undefined" class="review-analysis-busy-line">{{ copy.progressFiles(progress.filesDone ?? 0, progress.filesTotal) }}</p>
-      <p v-if="progress?.stacksTotal !== null && progress?.stacksTotal !== undefined" class="review-analysis-busy-line">{{ copy.progressStacks(progress.stacksDone ?? 0, progress.stacksTotal) }}</p>
-      <p v-if="progress?.stacksPersisted !== null && progress?.stacksPersisted !== undefined" class="review-analysis-busy-line">{{ copy.progressPersisted(progress.stacksPersisted) }}</p>
-      <progress class="review-analysis-progress" :value="progressValue" :max="REVIEW_PROGRESS_MAX" />
-      <GcSkeleton v-if="analysis === null" :lines="REVIEW_SKELETON_LINES.panel" />
-    </div>
     <GcEmptyState
-      v-else-if="analysis === null"
+      v-if="analysis === null && !busy"
       :icon="REVIEW_ANALYSIS_ICONS.noPlan"
       :line="error === null ? copy.noPlanTitle : copy.unavailableTitle"
       :detail="error === null ? copy.noPlanBody : copy.unavailableBody"
@@ -330,7 +313,6 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           :manifest="manifest"
           :page-errors="pageErrors"
           :page-recoveries="pageRecoveries"
-          :page-loading="pageLoading"
           :selected-stack-id="selectedStackId"
           @select="emit('selectStack', $event)"
           @request-ordinal="emit('requestOrdinal', $event)"
@@ -431,8 +413,7 @@ const selectedPageOrdinal = computed(() => props.selectedStackId === null ? -1
           </div>
         </div>
         </template>
-        <p v-if="selectedStackId !== null && selectedStack === null" role="status">
-          {{ pageErrors[selectedPageOrdinal] ?? copy.loading }}
+        <p v-if="selectedStackId !== null && selectedStack === null && pageErrors[selectedPageOrdinal]" role="status">
           <GcButton v-if="selectedPageOrdinal >= 0 && pageRecoveries[selectedPageOrdinal] === 'retry'" @click="emit('requestOrdinal', selectedPageOrdinal)">{{ copy.retry }}</GcButton>
           <GcButton v-else-if="pageRecoveries[selectedPageOrdinal] === 'reanalyze'" @click="emit('analyze')">{{ copy.reanalyze }}</GcButton>
         </p>
@@ -481,19 +462,6 @@ h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 65
   padding: var(--gc-size-8) var(--gc-size-12);
 }
 .review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); text-align: right; }
-.review-analysis-busy { display: grid; gap: var(--gc-size-8); padding: var(--gc-size-12); }
-.review-analysis-busy-line { color: var(--gc-tx2); font-size: var(--gc-size-11); }
-.review-analysis-progress {
-  overflow: hidden;
-  width: 100%;
-  height: var(--gc-size-3);
-  border: 0;
-  border-radius: var(--gc-size-2);
-  background: var(--gc-elev2);
-  appearance: none;
-}
-.review-analysis-progress::-webkit-progress-bar { background: var(--gc-elev2); }
-.review-analysis-progress::-webkit-progress-value { background: var(--gc-ac); }
 .review-analysis-intent { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) var(--gc-size-12); }
 .review-analysis-intent > p:not(.review-analysis-label) {
   margin-top: var(--gc-size-5);

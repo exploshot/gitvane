@@ -169,6 +169,7 @@ fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
         target_branch: value.target.ref_name,
         head_oid: value.head_oid,
         base_oid: value.base_oid,
+        changed_files: value.changed_files,
         from_fork: value.from_fork,
         web_url: value.web_url,
         updated_at: value.updated_at.as_str().into(),

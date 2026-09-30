@@ -104,7 +104,6 @@ watch(() => props.review.section, (section) => {
       </template>
     </div>
     <div v-else-if="review.section === 'comments'" class="local-review-section" data-ui="local-review.comments">
-      <p v-if="review.threadsLoading" role="status">{{ copy.loading }}</p>
       <pre v-if="review.threadsError" role="alert" data-ui="local-review.comments-refusal">{{ review.threadsError }}</pre>
       <p v-if="!review.threadsLoading && review.threads.length === 0">{{ copy.noComments }}</p>
       <article v-for="thread in review.threads" :key="thread.id" class="local-review-thread" data-ui="local-review.thread">

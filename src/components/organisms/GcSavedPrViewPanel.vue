@@ -93,14 +93,13 @@ async function confirmRemoval(id: string): Promise<void> {
       </template>
     </GcExplorerSectionHeader>
 
-    <div v-show="open" :data-ui="`${NAMESPACE}.body`">
+    <div v-show="open" :aria-busy="loadState === 'loading'" :data-ui="`${NAMESPACE}.body`">
       <p v-if="providerAccountId === null" :data-ui="`${NAMESPACE}.no-account`" :role="accountFailure === null ? undefined : 'status'" class="saved-view-panel-note">
         {{ accountFailure === null ? SAVED_PR_VIEW_COPY.noAccount : SAVED_PR_VIEW_COPY.accountUnresolved(accountFailure) }}
       </p>
-      <p v-else-if="loadState === 'loading'" role="status" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.loading }}</p>
       <p v-else-if="loadError !== null" role="alert" :data-ui="`${NAMESPACE}.error`" class="saved-view-panel-note">{{ loadError }}</p>
-      <p v-else-if="entries.length === 0" :data-ui="`${NAMESPACE}.empty`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.empty }}</p>
-      <template v-else>
+      <p v-else-if="loadState !== 'loading' && entries.length === 0" :data-ui="`${NAMESPACE}.empty`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.empty }}</p>
+      <template v-else-if="entries.length > 0">
         <p v-if="countError !== null" role="alert" :data-ui="`${NAMESPACE}.count-error`" class="saved-view-panel-note">{{ countError }}</p>
         <p v-if="truncated" role="status" :data-ui="`${NAMESPACE}.truncated`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.truncated(limit) }}</p>
         <p v-if="countsTruncated" role="status" :data-ui="`${NAMESPACE}.counts-truncated`" class="saved-view-panel-note">{{ SAVED_PR_VIEW_COPY.countsTruncated(SAVED_PR_VIEW_COUNT_BUDGET) }}</p>

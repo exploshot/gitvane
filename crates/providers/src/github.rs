@@ -1000,6 +1000,7 @@ pub fn parse_change_request(
         from_fork: source.repository_id != target.repository_id,
         head_oid,
         base_oid: target.commit_oid.clone(),
+        changed_files: wire::optional_count(value, "changed_files")?,
         source,
         target,
         web_url: web_url_within(

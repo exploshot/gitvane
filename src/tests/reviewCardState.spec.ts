@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
-import { REVIEW_CANVAS_NODE_COPY } from '@/constants/reviewAnalysis'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewFileDraft } from '@/tests/support/reviewAnalysisFixtures'
 
@@ -82,6 +81,7 @@ describe('NGG-939 per-card request state', () => {
     expect(first.get('[role="alert"]').text()).toBe('First file failed')
     expect(first.find('[role="status"]').exists()).toBe(false)
     expect(second.find('[role="alert"]').exists()).toBe(false)
-    expect(second.get('[role="status"]').text()).toBe(REVIEW_CANVAS_NODE_COPY.diffLoading)
+    expect(second.find('[role="status"]').exists()).toBe(false)
+    expect(second.text()).not.toMatch(/Loading/i)
   })
 })

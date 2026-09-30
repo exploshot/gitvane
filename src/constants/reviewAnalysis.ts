@@ -121,12 +121,10 @@ export const REVIEW_CONSTELLATION_COPY = {
   atLastFile: 'This is the last file.',
   atFirstFile: 'This is the first file.',
   noSteps: 'This plan has no reviewable step yet.',
-  pageLoading: 'Loading review stack…',
-  pagePreparing: 'Preparing review stack…',
   pageLoad: 'Load this stack',
   pageRetry: 'Retry this stack',
   pageUnavailable: 'This stack could not be loaded.',
-  partialStacks: (loaded: number, total: number) => `Showing ${loaded} of ${total} stacks. Choose another stack to load it.`,
+  pageTaskDetail: (ordinal: number, total: number, phase: string) => `Stack ${ordinal + 1} of ${total} · ${phase}`,
   movedTo: (title: string, step: number, total: number) => `Moved to ${title}, step ${step} of ${total}`,
   foldPreview: (title: string) => `First: ${title}`,
   relationOverflow: (count: number) => `${reviewCountLabel(count, 'relation edge', 'relation edges')} hidden past the display limit`,
@@ -204,9 +202,12 @@ export const REVIEW_DISCLOSURE_ICONS = { expanded: 'chevronDown', collapsed: 'ch
 
 export const REVIEW_ANALYSIS_ICONS = { noPlan: 'search', allFolded: 'file', diffPlaceholder: 'file' } as const satisfies Record<string, IconName>
 
-export const REVIEW_SKELETON_LINES = { panel: 5, diff: 12 } as const
 export const REVIEW_PAGE_WINDOW_RADIUS = 1
+export const REVIEW_PAGE_PROGRESS_TOTAL = 1
 export const REVIEW_PRECOMPUTE_POLL_MS = 500
+export const REVIEW_PROGRESS_PHASES: readonly ReviewRepositoryPhase[] = [
+  'resolving', 'preparingRepository', 'analyzing', 'complete',
+]
 export const REVIEW_PROGRESS_MAX = 1
 export const REVIEW_PROGRESS_STAGE_WEIGHTS = {
   resolving: 0.1,
@@ -329,7 +330,6 @@ export function reviewLineCoverageLabel(coverage: ReviewFileLineCoverage): strin
 }
 
 export const REVIEW_CANVAS_NODE_COPY = {
-  diffLoading: 'Loading this diff',
   diffEmpty: 'This section has no diff lines to show.',
   diffUnavailable: 'Select this node to load its diff.',
   crossToStack: (title: string) => `Continue into ${title}`,
@@ -366,6 +366,18 @@ export function reviewProgressLabel(
   if (phase === null) return analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading
   if (phase === 'analyzing' && progress?.stage != null) return REVIEW_ANALYSIS_STAGE_COPY[progress.stage]
   return REVIEW_REPOSITORY_PHASE_COPY[phase]
+}
+
+export function reviewProgressTaskDetail(
+  phase: ReviewRepositoryPhase | null,
+  progress: ReviewRepositoryProgress | null,
+  analyzing: boolean,
+): string {
+  const parts = [reviewProgressLabel(phase, progress, analyzing)]
+  if (progress?.filesTotal != null) parts.push(REVIEW_ANALYSIS_COPY.progressFiles(progress.filesDone ?? 0, progress.filesTotal))
+  if (progress?.stacksTotal != null) parts.push(REVIEW_ANALYSIS_COPY.progressStacks(progress.stacksDone ?? 0, progress.stacksTotal))
+  if (progress?.stacksPersisted != null) parts.push(REVIEW_ANALYSIS_COPY.progressPersisted(progress.stacksPersisted))
+  return parts.join(' · ')
 }
 
 export const REVIEW_REPOSITORY_REFUSAL_COPY: Record<IpcReviewRepositoryRefusal['kind'], string> = {

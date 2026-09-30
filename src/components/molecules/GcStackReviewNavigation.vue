@@ -12,9 +12,8 @@ const groups = computed(() => state.value?.navigation ? [
 ] : [])
 </script>
 <template>
-  <nav :aria-label="copy.title" class="stack-review">
+  <nav :aria-label="copy.title" :aria-busy="state?.busy" class="stack-review">
     <GcButton :disabled="disabled || state?.busy" @click="stacks.discover(id)">{{ copy.discover }}</GcButton>
-    <p v-if="state?.busy" role="status">{{ copy.loading }}</p>
     <p v-if="state?.error" role="alert">{{ state.error }}</p>
     <template v-if="state && !state.busy && !state.error && !state.navigation">
       <p v-if="state.choices.length === 0">{{ copy.empty }}</p>

@@ -37,8 +37,8 @@ describe('constellation card density', () => {
   it('shows the global review step and preserves its allocated box through loading', async () => {
     const wrapper = mount(GcReviewCanvasCard, { props: { ...props, diffLoading: true } })
     expect(wrapper.get('.review-canvas-step-number').text()).toBe('4')
-    expect(wrapper.get('[role="status"]').attributes('aria-label')).toBe('Loading this diff')
-    expect(wrapper.findAll('.gc-skeleton-line').length).toBeGreaterThan(0)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.get('.review-canvas-preview-pending').attributes('aria-hidden')).toBe('true')
     const source = readFileSync(resolve('src/components/molecules/GcReviewCanvasCard.vue'), 'utf8')
     const css = /<style scoped>([\s\S]*?)<\/style>/.exec(source)?.[1]
     if (css === undefined) throw new Error('Missing card styles')
@@ -52,7 +52,7 @@ describe('constellation card density', () => {
     const allocatedBox = wrapper.attributes()
     await wrapper.setProps({ diffLoading: false })
     expect(wrapper.attributes()).toEqual(allocatedBox)
-    expect(wrapper.get('[role="status"]').attributes('aria-label')).toBe('Loading this diff')
+    expect(wrapper.get('.review-canvas-preview-pending').exists()).toBe(true)
     await wrapper.setProps({ diffLoading: false, diff })
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('.diff-line-body')).toHaveLength(REVIEW_CANVAS_CARD_PREVIEW_LINES)

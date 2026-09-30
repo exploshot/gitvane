@@ -179,6 +179,7 @@ pub struct ProviderChangeRequest {
     pub target_branch: String,
     pub head_oid: String,
     pub base_oid: Option<String>,
+    pub changed_files: Option<u64>,
     pub from_fork: bool,
     pub web_url: String,
     pub updated_at: String,

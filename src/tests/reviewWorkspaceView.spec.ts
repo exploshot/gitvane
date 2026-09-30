@@ -8,6 +8,7 @@ import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
+import { REVIEW_ANALYSIS_COPY, REVIEW_REPOSITORY_PHASE_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { useProvidersStore } from '@/stores/providers'
 import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
@@ -16,6 +17,8 @@ import { useStackReviewStore } from '@/stores/stackReview'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
@@ -53,7 +56,7 @@ const repository: ProviderRepository = { connectionId: account.connectionId, rem
 function request(): ProviderChangeRequest {
   return { id: '7', number: 7, title: 'Review 7', body: 'Description', state: 'open', draft: false, author: 'author',
     sourceBranch: 'topic', targetBranch: 'main', headOid: HEAD, baseOid: null, fromFork: false,
-    webUrl: 'https://github.com/group/project/pull/7', updatedAt: '2026-09-06T12:00:00Z' }
+    webUrl: 'https://github.com/group/project/pull/7', updatedAt: '2026-09-06T12:00:00Z', changedFiles: null }
 }
 function review(): ProviderReviewDetail {
   return { request: request(), files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
@@ -186,6 +189,119 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('renders an already-open PR from cached detail without an inline loading state', async () => {
+    const id = openReviewWorkspace()
+    const reviews = useReviewTabsStore()
+    const detail = reviewWithFiles(analysis())
+    const cached = { ...detail, request: { ...detail.request, changedFiles: 3145 } }
+    reviews.records[id]!.detail = cached
+    reviews.records[id]!.filesTruncated = 145
+    reviews.records[id]!.selectedPath = 'docs/request.md'
+    useProvidersStore().accounts = []
+    useProvidersStore().accountsLoading = true
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Review 7')
+    expect(wrapper.text()).toContain('Files (3145)')
+    expect(wrapper.text()).toContain('145 files not shown')
+    expect(wrapper.find('[data-file-index="1"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.text()).not.toContain('Loading...')
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('reports review analysis start and failure in the background task footer store', async () => {
+    const id = openReviewWorkspace()
+    useReviewTabsStore().records[id]!.detail = review()
+    let finish!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    const action = wrapper.findAll('button').find(button => button.text() === REVIEW_ANALYSIS_COPY.analyze)!
+    await action.trigger('click')
+    await flushPromises()
+    expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(true)
+    expect(useBackgroundTasksStore().tasks.find(task => task.kind === 'review-analysis')?.detail).toBe('Resolving repository')
+
+    finish({ status: 'error', error: { code: 'transport', message: 'Analysis unavailable' } })
+    await flushPromises()
+    expect(useBackgroundTasksStore().failures.some(failure => failure.kind === 'review-analysis')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keeps one footer task attached to analysis across a view switch', async () => {
+    const id = openReviewWorkspace()
+    useReviewTabsStore().records[id]!.detail = review()
+    let finish!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const firstView = mountWorkspace()
+    await flushPromises()
+    await firstView.findAll('button').find(button => button.text() === REVIEW_ANALYSIS_COPY.analyze)!.trigger('click')
+    await flushPromises()
+
+    const tasks = useBackgroundTasksStore()
+    const taskId = tasks.tasks.find(task => task.kind === 'review-analysis')?.id
+    expect(taskId).toBeDefined()
+    const progress = commands.analyzePullRequest.mock.calls[0]?.[1] as {
+      onmessage: (value: { phase: 'preparingRepository' | 'analyzing'; stage?: 'buildingStacks';
+        filesDone?: number; filesTotal?: number; stacksDone?: number; stacksTotal?: number; stacksPersisted?: number }) => void
+    } | undefined
+    if (progress === undefined) throw new Error('Analysis progress channel missing')
+    firstView.unmount()
+
+    const returnedView = mountWorkspace()
+    await flushPromises()
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis').map(task => task.id)).toEqual([taskId])
+    progress.onmessage({ phase: 'preparingRepository' })
+    await flushPromises()
+    expect(tasks.tasks.find(task => task.id === taskId)?.detail)
+      .toBe(REVIEW_REPOSITORY_PHASE_COPY.preparingRepository)
+    progress.onmessage({ phase: 'analyzing', stage: 'buildingStacks', filesDone: 1200, filesTotal: 3145,
+      stacksDone: 2, stacksTotal: 8, stacksPersisted: 1 })
+    await flushPromises()
+    expect(tasks.tasks.find(task => task.id === taskId)?.progress).toEqual({ completed: 48, total: 100 })
+    expect(tasks.tasks.find(task => task.id === taskId)?.detail).toContain('1200 / 3145 files')
+
+    finish({ status: 'error', error: { code: 'transport', message: 'Analysis unavailable' } })
+    await flushPromises()
+    expect(tasks.tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
+    expect(tasks.failures.filter(failure => failure.kind === 'review-analysis')).toHaveLength(1)
+    returnedView.unmount()
+  })
+
+  it('loads PR B while PR A analysis is pending and ignores A when it finishes', async () => {
+    const first = openReviewWorkspace()
+    const workspace = useWorkspaceStore()
+    const reviews = useReviewTabsStore()
+    reviews.records[first]!.detail = review()
+    let finishFirst!: (value: { status: 'ok'; data: ReviewAnalysis }) => void
+    const firstAnalysis = new Promise<{ status: 'ok'; data: ReviewAnalysis }>(resolve => { finishFirst = resolve })
+    fixtureAnalysis.mockImplementation((context: { number: number }) => {
+      if (context.number === 7) return firstAnalysis
+      const plan = analysis()
+      return Promise.resolve({ status: 'ok', data: { ...plan, scope: { ...plan.scope, pullRequestId: '8' } } })
+    })
+    const wrapper = mountWorkspace()
+    await vi.waitFor(() => expect(useBackgroundTasksStore().tasks.some(task => task.kind === 'review-analysis')).toBe(true))
+    const second = workspace.openReviewTab(
+      { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 8 },
+      '#8 Review 8',
+    )
+    reviews.records[second]!.detail = { ...review(), request: { ...request(), id: '8', number: 8, title: 'Review 8' } }
+    workspace.activateTab(second)
+    await vi.waitFor(() => expect(useReviewAnalysisStore().active.analysis?.scope.pullRequestId).toBe('8'))
+    expect(wrapper.text()).toContain('Review 8')
+    expect(commands.getReviewAnalysisManifest.mock.calls.some(([context]) => context.number === 8)).toBe(true)
+    finishFirst({ status: 'ok', data: analysis() })
+    await flushPromises()
+    expect(useReviewAnalysisStore().active.analysis?.scope.pullRequestId).toBe('8')
+    expect(wrapper.text()).toContain('Review 8')
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
   it('refetches a mismatched page while the first preference read is pending', async () => {
     fixtureAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
     let finishRead!: (value: { status: 'ok'; data: '1x' }) => void
@@ -304,7 +420,8 @@ describe('GcReviewWorkspaceView', () => {
     finish({ status: 'error', error: { code: 'not_found', message: 'Opaque failure' } })
     await pending
     await flushPromises()
-    expect(wrapper.get('.review-analysis-panel').text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(wrapper.get('.review-analysis-panel').text()).not.toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(useToastStore().items[0]?.message).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(useReviewTabsStore().records[id].selectedPath).toBeNull()
@@ -332,7 +449,7 @@ describe('GcReviewWorkspaceView', () => {
     const store = useReviewAnalysisStore()
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(store.active.analysis).toBeNull()
-    expect(wrapper.text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(useToastStore().items.some(item => item.message === REVIEW_REPOSITORY_UNAVAILABLE)).toBe(true)
     expect(wrapper.text()).not.toContain(refusal.error.message)
     const resolutions = commands.resolveReviewTabRepository.mock.calls.length
     const loads = fixtureAnalysis.mock.calls.length

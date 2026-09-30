@@ -16,8 +16,13 @@ import {
   setReviewNodeExpanded,
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
+import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import { useProvidersStore } from '@/stores/providers'
 import {
   REVIEW_ANALYSIS_COPY,
+  REVIEW_CONSTELLATION_COPY,
+  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_REPOSITORY_REFUSAL_COPY,
   REVIEW_REPOSITORY_RECOVERY_COPY,
   REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
@@ -28,6 +33,8 @@ import {
   REVIEW_FAILURE_TOAST_PREFIX,
   REVIEW_PAGE_WINDOW_RADIUS,
   REVIEW_PRECOMPUTE_POLL_MS,
+  REVIEW_PAGE_PROGRESS_TOTAL,
+  REVIEW_PROGRESS_PHASES,
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import type {
@@ -58,10 +65,6 @@ const REVIEW_FAILURE_SOURCE = {
 const REVIEW_EXPANSION_TOAST_KEY = 'review-expansion'
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
-const REVIEW_PROGRESS_PHASES: readonly ReviewRepositoryPhase[] = [
-  'resolving', 'preparingRepository', 'analyzing', 'complete',
-]
-
 function monotonicReviewProgress(
   previous: ReviewRepositoryProgress | null,
   next: ReviewRepositoryProgress,
@@ -82,7 +85,6 @@ function monotonicReviewProgress(
     stacksPersisted: next.stacksPersisted ?? previous.stacksPersisted,
   }
 }
-
 export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
 export type ReviewPageRecovery = 'retry' | 'reanalyze'
 
@@ -121,6 +123,9 @@ export interface ReviewAnalysisRecord {
   pageLoading: Record<number, boolean>
   pageExpansions: Record<number, Set<string>>
   nodePages: Map<string, { ordinal: number; fileId: string }>
+  pageTaskIds: Record<number, BackgroundTaskId>
+  pageTaskOwnerKeys: Set<string>
+  pageGeneration: number
   activeOrdinal: number
   pinnedOrdinals: number[]
   density: ReviewDensity
@@ -157,6 +162,13 @@ interface ReviewAnalysisState {
   diffQueryKey: string
   diffError: string | null
   diffGeneration: number
+  analysisTasks: Record<string, ReviewAnalysisTask>
+}
+
+export interface ReviewAnalysisTask {
+  taskId: BackgroundTaskId
+  headOid: string | null
+  promise: Promise<void>
 }
 
 function captureRefusal(reason: unknown): ReviewCaptureRefusal | null {
@@ -301,6 +313,9 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageLoading: {},
     pageExpansions: {},
     nodePages: markRaw(new Map()),
+    pageTaskIds: {},
+    pageTaskOwnerKeys: new Set(),
+    pageGeneration: 0,
     activeOrdinal: 0,
     pinnedOrdinals: [],
     density: REVIEW_DEFAULT_DENSITY,
@@ -473,6 +488,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     diffQueryKey: `${REVIEW_DIFF_QUERY_PREFIX}${crypto.randomUUID()}`,
     diffError: null,
     diffGeneration: 0,
+    analysisTasks: {},
   }),
   getters: {
     active(state): ReviewAnalysisRecord {
@@ -526,13 +542,60 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             const current = this.active
             if (current.error !== null || current.manifest === null
               || Object.values(current.pageRecoveries).includes('reanalyze')) {
-              await this.analyze(review, headOid)
+              await this.retryTrackedAnalysis(review, headOid)
             } else {
               await Promise.all(Object.keys(current.pageErrors).map(ordinal => this.requestPage(Number(ordinal), true)))
             }
           },
         },
       })
+    },
+    analysisTask(ownerKey: string): ReviewAnalysisTask | undefined {
+      return this.analysisTasks[ownerKey]
+    },
+    registerAnalysisTask(ownerKey: string, task: ReviewAnalysisTask): void {
+      this.analysisTasks[ownerKey] = task
+    },
+    removeAnalysisTask(ownerKey: string, taskId: BackgroundTaskId): void {
+      if (this.analysisTasks[ownerKey]?.taskId === taskId) delete this.analysisTasks[ownerKey]
+    },
+    async retryTrackedAnalysis(review: WorkspaceReview, headOid: string | null): Promise<void> {
+      const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
+      const ownerKey = providerReviewTaskKey(review, account)
+      const existing = this.analysisTask(ownerKey)
+      if (existing?.headOid === headOid) { await existing.promise; return }
+      const tasks = useBackgroundTasksStore()
+      if (existing !== undefined) tasks.abandon(existing.taskId)
+      const taskId = tasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
+        identityKey: ownerKey })
+      const promise = (async (): Promise<void> => {
+        try {
+          await this.analyze(review, headOid)
+          if (this.activeReview === null || !sameReview(this.activeReview, review) || this.activeHeadOid !== headOid) {
+            tasks.abandon(taskId)
+          } else {
+            const message = this.active.error
+            if (message !== null) tasks.fail(taskId, message, {
+              available: () => this.activeReview !== null && sameReview(this.activeReview, review),
+              run: () => { void this.retryTrackedAnalysis(review, headOid) },
+            })
+            else tasks.settle(taskId)
+          }
+        } finally {
+          this.removeAnalysisTask(ownerKey, taskId)
+          if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
+        }
+      })()
+      this.registerAnalysisTask(ownerKey, { taskId, headOid, promise })
+      await promise
+    },
+    invalidatePageRequests(record: ReviewAnalysisRecord): void {
+      const tasks = useBackgroundTasksStore()
+      for (const ownerKey of record.pageTaskOwnerKeys) tasks.abandonOwner(ownerKey, ['review-analysis-page'])
+      record.pageTaskOwnerKeys.clear()
+      record.pageTaskIds = {}
+      record.pageLoading = {}
+      record.pageGeneration += 1
     },
     invalidateFileDiffRequests(): void {
       this.fileDiffGeneration += 1
@@ -641,6 +704,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     evictRecord(key: string): void {
       const record = this.records[key]
       if (record === undefined) return
+      this.invalidatePageRequests(record)
       if (this.activeScopeKey === key) {
         this.clearSelectedDiff()
         this.invalidateFileDiffRequests()
@@ -714,6 +778,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     activate(scope: ReviewAnalysisScope): ReviewAnalysisRecord {
       const key = reviewAnalysisScopeKey(scope)
       if (this.activeScopeKey !== key) {
+        if (this.activeScopeKey !== null) {
+          const previous = this.records[this.activeScopeKey]
+          if (previous !== undefined) this.invalidatePageRequests(previous)
+        }
         this.clearSelectedDiff()
         this.invalidateFileDiffRequests()
       }
@@ -738,19 +806,35 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         || record.pageRecoveries[ordinal] === 'reanalyze'
         || !retry && record.pageErrors[ordinal] !== undefined) return
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
+      const generation = record.pageGeneration
       record.pageLoading[ordinal] = true
       delete record.pageErrors[ordinal]
       delete record.pageErrorDetails[ordinal]
       delete record.pageRecoveries[ordinal]
       this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
+      const tasks = useBackgroundTasksStore()
+      const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
+      const ownerKey = providerReviewTaskKey(review, account)
+      record.pageTaskOwnerKeys.add(ownerKey)
+      const taskId = tasks.begin({ kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
+        identityKey: ownerKey,
+        detail: REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY.resolving) })
+      record.pageTaskIds[ordinal] = taskId
+      const current = (): boolean => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
+        && record.manifest?.generation === manifest.generation
+        && record.pageGeneration === generation && record.pageTaskIds[ordinal] === taskId
+      tasks.report(taskId, 0, REVIEW_PAGE_PROGRESS_TOTAL)
       try {
         const pendingExpansionWrite = expansionWrites.get(toRaw(this))
         if (pendingExpansionWrite !== undefined) await pendingExpansionWrite
         const progress = new Channel<ReviewRepositoryProgress>()
-        progress.onmessage = () => {}
+        progress.onmessage = (value) => {
+          if (current()) {
+            tasks.describe(taskId, REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY[value.phase]))
+          }
+        }
         const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
-        if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record
-          || record.manifest?.generation !== manifest.generation) return
+        if (!current()) return
         if (page !== null && page.generation !== manifest.generation) {
           if (pageGenerationReloads.get(record) === manifest.generation) {
             throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
@@ -763,7 +847,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }
         const pageNodes = await getReviewNodeExpansions(manifest.scope, ordinal)
-        if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
+        if (!current()) return
         const pageFileIds = new Set(page.stack.fileIds)
         if (pageNodes === null || pageNodes.some(node => !pageFileIds.has(node.fileId))) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
@@ -779,16 +863,31 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
         this.updateFailureToast({ kind: 'success', review, headOid: manifest.scope.headOid })
+        tasks.report(taskId, REVIEW_PAGE_PROGRESS_TOTAL, REVIEW_PAGE_PROGRESS_TOTAL)
+        tasks.settle(taskId)
       } catch (reason: unknown) {
-        if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record
-          && record.manifest?.generation === manifest.generation) {
-          record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
+        if (current()) {
+          const message = reviewAnalysisMessage(reason).message
+          record.pageErrors[ordinal] = message
           record.pageErrorDetails[ordinal] = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
-          record.pageRecoveries[ordinal] = pageRecovery(reason)
+          const recovery = pageRecovery(reason)
+          record.pageRecoveries[ordinal] = recovery
           this.updateFailureToast({ kind: 'failure', review, headOid: manifest.scope.headOid })
+          tasks.fail(taskId, message, recovery === 'retry' ? {
+            available: () => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
+              && record.manifest?.generation === manifest.generation,
+            run: () => { void this.requestPage(ordinal, true) },
+          } : null)
         }
       } finally {
-        if (this.records[scopeKey] === record && record.manifest?.generation === manifest.generation) record.pageLoading[ordinal] = false
+        if (record.pageTaskIds[ordinal] === taskId) {
+          delete record.pageTaskIds[ordinal]
+          record.pageLoading[ordinal] = false
+        }
+        if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
+        const ownerHasPendingPage = Object.values(record.pageTaskIds).some(id =>
+          tasks.tasks.some(task => task.id === id && task.identityKey === ownerKey))
+        if (!ownerHasPendingPage) record.pageTaskOwnerKeys.delete(ownerKey)
       }
     },
     evictPages(record: ReviewAnalysisRecord): void {
@@ -859,6 +958,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.activeReview = review
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
+      if (this.activeScopeKey !== null) this.invalidatePageRequests(this.active)
       this.activeScopeKey = null
       this.transient = { ...emptyRecord(), loading: true, phase: 'resolving' }
       this.updateFailureToast({ kind: 'switch', review })
@@ -889,8 +989,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           : unwrapIpc(await commands.getReviewPrecomputeProgress(review, headOid), ReviewAnalysisApiError)
         if (!this.isCurrent(key, generation)) return
         const record = this.activate(manifest.scope)
-        record.phase = queuedProgress?.phase ?? (manifest.complete ? null : this.transient.phase)
-        record.progress = queuedProgress ?? (manifest.complete ? null : this.transient.progress)
+        const acceptedProgress = queuedProgress === null ? this.transient.progress
+          : monotonicReviewProgress(this.transient.progress, queuedProgress) ?? this.transient.progress
+        record.phase = manifest.complete && queuedProgress === null ? null : (acceptedProgress?.phase ?? this.transient.phase)
+        record.progress = manifest.complete && queuedProgress === null ? null : acceptedProgress
         record.repositoryRefusal = null
         record.manifest = markRaw(manifest)
         record.review = review
@@ -901,6 +1003,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageLoading = {}
         record.pageExpansions = {}
         record.nodePages.clear()
+        this.invalidatePageRequests(record)
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
@@ -967,10 +1070,17 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async analyze(review: WorkspaceReview, headOid: string | null): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey !== key || !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading) {
-        void this.load(review, headOid, true)
-      }
-      const generation = this.requestGeneration
+      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
+      const generation = ++this.requestGeneration
+      this.activeKey = key
+      this.activeHeadOid = headOid
+      this.activeReview = review
+      this.clearSelectedDiff()
+      this.invalidateFileDiffRequests()
+      if (this.activeScopeKey !== null) this.invalidatePageRequests(this.active)
+      this.activeScopeKey = null
+      this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving' }
+      const pending = this.transient
       try {
         const manifest = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
@@ -1001,6 +1111,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageLoading = {}
         record.pageExpansions = {}
         record.nodePages.clear()
+        this.invalidatePageRequests(record)
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = 0

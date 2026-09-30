@@ -192,6 +192,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   pullSubtree: notFixtured('pullSubtree'),
   getWorktreeWipDiff: notFixtured('getWorktreeWipDiff'),
   listDiffFiles: notFixtured('listDiffFiles'),
+  resolveMergeBase: notFixtured('resolveMergeBase'),
   getDiffFile: notFixtured('getDiffFile'),
   getDiffFileStats: notFixtured('getDiffFileStats'),
   getDiffContext: notFixtured('getDiffContext'),

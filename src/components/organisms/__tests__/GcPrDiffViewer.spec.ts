@@ -23,6 +23,7 @@ const commands = vi.hoisted(() => ({
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
+  getDiffFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -333,6 +334,37 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('loads a missing provider patch from the linked repository diff', async () => {
+    const localFile = {
+      context: null,
+      contextUnavailableReason: null,
+      oldPath: 'src/local.ts',
+      newPath: 'src/local.ts',
+      status: 'modified',
+      binary: false,
+      hunks: [{ selection: null, header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1, newStart: 1, newLines: 1,
+        lines: [
+          { origin: 'deletion', oldLineno: 1, newLineno: null, content: 'old', rawContent: [] },
+          { origin: 'addition', oldLineno: null, newLineno: 1, content: 'new', rawContent: [] },
+        ] }],
+    }
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: localFile })
+    const wrapper = mount(GcPrDiffViewer, { props: {
+      files: [{ path: 'src/local.ts', previousPath: null, kind: 'modified', additions: null, deletions: null, binary: null, patch: null }],
+      selectedPath: 'src/local.ts', linkedRepositoryPath: '/linked', linkedMergeBaseOid: 'c'.repeat(40),
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40),
+    } })
+
+    await flushPromises()
+
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/linked', {
+      kind: 'treeToTree', oldSha: 'c'.repeat(40), newSha: 'b'.repeat(40),
+    }, 'src/local.ts')
+    expect(wrapper.findComponent(GcDiffHunk).exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(REVIEW_DIFF_COPY.patchUnavailable)
+    wrapper.unmount()
+  })
+
   it('opens no hunk for a skim file and caps a secondary file at the open-hunk limit', async () => {
     const hunkCount = REVIEW_OPEN_HUNK_LIMIT + 3
     const patch = Array.from({ length: hunkCount }, (_, index) => `@@ -${index * 10 + 1},1 +${index * 10 + 1},1 @@\n-old ${index}\n+new ${index}\n`).join('')
@@ -421,27 +453,33 @@ describe('GcPrDiffViewer', () => {
   })
 
   it('shows the empty-files message when there are no changed files', () => {
-    const wrapper = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null } })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null, expectedFileCount: 0 } })
     expect(wrapper.text()).toContain(REVIEW_DIFF_COPY.noFiles)
     expect(wrapper.text()).toContain(REVIEW_DIFF_COPY.selectFile)
   })
 
-  it('shows a retry affordance for a files page error instead of a load-more control', async () => {
-    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesPageError: 'The page limit was reached.' } })
+  it('does not report no changed files for an unknown total or a failed empty page', () => {
+    const unknown = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null, expectedFileCount: null } })
+    const failed = mount(GcPrDiffViewer, { props: { files: [], selectedPath: null, expectedFileCount: 0, filesPageError: 'Provider failed.' } })
 
-    expect(wrapper.findAll('button').some(button => button.text() === 'Load more')).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain('The page limit was reached.')
-    const retry = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.retryFiles)!
-    await retry.trigger('click')
+    expect(unknown.text()).not.toContain(REVIEW_DIFF_COPY.noFiles)
+    expect(failed.text()).not.toContain(REVIEW_DIFF_COPY.noFiles)
+    unknown.unmount()
+    failed.unmount()
+  })
 
-    expect(wrapper.emitted('retryFiles')).toHaveLength(1)
+  it('keeps truncated file state visible in the tree header without inline loading text', () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesTruncated: 145 } })
+
+    expect(wrapper.text()).toContain('145 files not shown')
+    expect(wrapper.text()).not.toContain('Loading…')
     wrapper.unmount()
   })
 
-  it('shows a subtle loading indicator while auto-paging without a load-more control', () => {
+  it('keeps file auto-paging out of the inline PR view', () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesAutoPaging: true } })
 
-    expect(wrapper.get('[role="status"]').text()).toBe(REVIEW_DIFF_COPY.loadingFiles)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.findAll('button').some(button => button.text() === 'Load more')).toBe(false)
     wrapper.unmount()
   })

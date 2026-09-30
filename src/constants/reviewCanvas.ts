@@ -98,7 +98,6 @@ export const REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY: Readonly<Record<ReviewDensity
   '10x': 320,
 }
 export const REVIEW_CANVAS_CARD_PREVIEW_LINES = 4
-export const REVIEW_CANVAS_CARD_SKELETON_LINES = 4
 export const REVIEW_CANVAS_CARD_COPY = {
   pathLine: (path: string, line: number | null) => line === null ? path : `${path}:${line}`,
   step: (step: number) => `Review step ${step}`,

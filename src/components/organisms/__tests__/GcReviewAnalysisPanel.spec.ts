@@ -239,7 +239,7 @@ describe('GcReviewAnalysisPanel', () => {
       pageErrors: { 1: 'The saved page is missing.' }, pageRecoveries: { 1: 'reanalyze' },
     } })
     const status = wrapper.get('.review-analysis-files [role="status"]')
-    expect(status.text()).toContain('The saved page is missing.')
+    expect(status.text()).not.toContain('The saved page is missing.')
     expect(status.text()).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
     expect(status.text()).not.toContain(REVIEW_ANALYSIS_COPY.retry)
     await status.get('button').trigger('click')
@@ -384,56 +384,20 @@ describe('GcReviewAnalysisPanel', () => {
     expect(labels).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
   })
 
-  it('shows progress while a plan is being prepared', () => {
-    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', analyzing: true } })
-    expect(wrapper.get('[role="status"]').text()).toContain(REVIEW_ANALYSIS_COPY.analyzing)
-    expect(wrapper.find('progress').exists()).toBe(true)
-    expect(wrapper.find('.gc-skeleton').exists()).toBe(true)
-  })
-
-  it('shows determinate counts and keeps an available stack visible during progress', () => {
-    const wrapper = mount(GcReviewAnalysisPanel, { props: {
+  it('keeps analysis progress in the footer while preserving available stacks', () => {
+    const preparing = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', analyzing: true } })
+    expect(preparing.find('.review-analysis-busy').exists()).toBe(false)
+    expect(preparing.text()).not.toContain(REVIEW_ANALYSIS_COPY.analyzing)
+    const available = mount(GcReviewAnalysisPanel, { props: {
       analysis: analysis(), density: '1x', analyzing: true, phase: 'analyzing',
       progress: {
         phase: 'analyzing', stage: 'buildingStacks', filesDone: 1200, filesTotal: 3145,
         stacksDone: 2, stacksTotal: 8, stacksPersisted: 1,
       },
     } })
-    const status = wrapper.get('.review-analysis-busy')
-    expect(status.text()).toContain(REVIEW_ANALYSIS_COPY.progressDetail)
-    expect(status.text()).toContain('1200 / 3145 files')
-    expect(status.text()).toContain('2 / 8 stacks')
-    expect(status.text()).toContain('1 stack saved')
-    expect(Number(wrapper.get('progress').attributes('value'))).toBeGreaterThan(0)
-    expect(Number(wrapper.get('progress').attributes('value'))).toBeLessThan(1)
-    expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
-    expect(wrapper.find('.review-analysis-stack-name').exists()).toBe(true)
+    expect(available.find('.review-analysis-stack-name').exists()).toBe(true)
+    expect(available.find('.review-analysis-busy').exists()).toBe(false)
+    expect(available.text()).not.toContain('1200 / 3145 files')
   })
 
-  it('keeps progress increasing when file completion precedes stack totals', async () => {
-    const wrapper = mount(GcReviewAnalysisPanel, { props: {
-      analysis: null, density: '1x', analyzing: true, phase: 'analyzing',
-      progress: {
-        phase: 'analyzing', stage: 'grouping', filesDone: 3145, filesTotal: 3145,
-        stacksDone: null, stacksTotal: null, stacksPersisted: 0,
-      },
-    } })
-    const filesFinished = Number(wrapper.get('progress').attributes('value'))
-    expect(wrapper.get('.review-analysis-busy').text()).toContain(REVIEW_ANALYSIS_COPY.progressPartition)
-    expect(filesFinished).toBeLessThan(1)
-    await wrapper.setProps({ progress: {
-      phase: 'analyzing', stage: 'buildingStacks', filesDone: 3145, filesTotal: 3145,
-      stacksDone: 0, stacksTotal: 8, stacksPersisted: 0,
-    } })
-    const stacksKnown = Number(wrapper.get('progress').attributes('value'))
-    expect(wrapper.get('.review-analysis-busy').text()).toContain(REVIEW_ANALYSIS_COPY.progressDetail)
-    expect(stacksKnown).toBeGreaterThanOrEqual(filesFinished)
-    await wrapper.setProps({ progress: {
-      phase: 'analyzing', stage: 'saving', filesDone: 3145, filesTotal: 3145,
-      stacksDone: 8, stacksTotal: 8, stacksPersisted: 8,
-    } })
-    expect(Number(wrapper.get('progress').attributes('value'))).toBeGreaterThan(stacksKnown)
-    expect(wrapper.get('.review-analysis-busy').text()).toContain(REVIEW_ANALYSIS_COPY.progressPublishing)
-    expect(Number(wrapper.get('progress').attributes('value'))).toBeLessThan(1)
-  })
 })

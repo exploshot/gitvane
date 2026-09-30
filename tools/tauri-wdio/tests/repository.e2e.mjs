@@ -482,6 +482,17 @@ describe('real binary repository workflow', () => {
 
     await browser.$('[data-ui="repo-source.open"]').click()
     await browser.$('[data-ui="repo.changes"]').waitForDisplayed()
+    await browser.$('[data-ui="repo.history"]').click()
+    const commitRow = await browser.$('[data-commit-row-select]')
+    await commitRow.waitForDisplayed()
+    await commitRow.click()
+    await browser.$('.repo-inspector [data-commit-sha]').waitForDisplayed()
+    const documentScroll = await browser.execute(() => {
+      const root = document.scrollingElement
+      return root === null ? null : { clientHeight: root.clientHeight, scrollHeight: root.scrollHeight }
+    })
+    assert.notEqual(documentScroll, null)
+    assert.equal(documentScroll.scrollHeight, documentScroll.clientHeight)
     await browser.$('[data-ui="repo.changes"]').click()
     const file = await browser.$(workingTreeRow('unstaged', 'story.txt'))
     await file.waitForDisplayed()

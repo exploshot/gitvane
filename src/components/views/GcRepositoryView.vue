@@ -1138,7 +1138,7 @@ button:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-ac
 button:disabled { opacity: .4; cursor: default; }
 .remote-label { display: flex; gap: var(--gc-size-6); align-items: center; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx2); }
 .repo-body { gap: var(--gc-island-gap); display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.repo-columns { display: flex; flex: 1; min-height: 0; overflow: auto; }
+.repo-columns { display: flex; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; }
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }
 .repo-center { display: flex; flex-direction: column; min-width: var(--gc-size-280); min-height: 0; flex: 1; overflow: hidden; }
 .repo-viewbar { min-height: var(--gc-size-36); flex-wrap: wrap; display: flex; align-items: center; gap: var(--gc-size-5); padding: var(--gc-size-3) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd2); flex: none; }

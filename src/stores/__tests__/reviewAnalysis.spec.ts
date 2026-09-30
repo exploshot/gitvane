@@ -1,5 +1,5 @@
-import { watch } from 'vue'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { defineComponent, h, watch } from 'vue'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,6 +18,7 @@ import { REVIEW_PAGE_WINDOW_RADIUS } from '@/constants/reviewAnalysis'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useToastStore } from '@/stores/toasts'
+import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useProvidersStore } from '@/stores/providers'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
@@ -109,8 +110,37 @@ function diffFile(target: DiffTarget): DiffFile {
   }
 }
 
+async function mountedFailure(routeControlled = false) {
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(null))
+  mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'provider-tab', kind: 'review', reviewSource: 'provider', repoPath: null,
+    review, localReview: null, label: 'Provider review', available: true }]
+  workspace.activeTabId = 'provider-tab'
+  useShellStore().activeView = 'review'
+  useProvidersStore().accountsLoading = true
+  const routedView = defineComponent({
+    setup() {
+      const shell = useShellStore()
+      return () => shell.activeView === 'review' ? h(GcReviewWorkspaceView) : h('div')
+    },
+  })
+  const wrapper = routeControlled
+    ? mount(routedView, { global: { plugins: [pinia] } })
+    : shallowMount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+  await flushPromises()
+  const store = useReviewAnalysisStore()
+  await store.analyze(review, headOid)
+  const toast = useToastStore().items[0]
+  expect(toast).toBeDefined()
+  return { wrapper, store, toast }
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
+  useReviewAnalysisStore().updateFailureToast({ kind: 'mount' })
   for (const command of Object.values(mockCommands)) command.mockReset()
   mockCommands.getReviewDensity.mockResolvedValue(ok('1x'))
   mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([]))
@@ -124,6 +154,104 @@ beforeEach(() => {
 })
 
 describe('review analysis store', () => {
+  it('dismisses a failed review when its view unmounts', async () => {
+    const { wrapper, store, toast } = await mountedFailure()
+    const update = vi.spyOn(store, 'updateFailureToast')
+    wrapper.unmount()
+    expect(update).toHaveBeenCalledWith({ kind: 'unmount' })
+    expect(useToastStore().items).toHaveLength(0)
+    await store.analyze(review, headOid)
+    expect(useToastStore().items).toHaveLength(0)
+    await toast?.action?.run()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(2)
+  })
+
+  it('dismisses a failed review when navigation leaves the review route', async () => {
+    const { wrapper, store, toast } = await mountedFailure(true)
+    const update = vi.spyOn(store, 'updateFailureToast')
+    const shell = useShellStore()
+    shell.navigate({ view: 'settings', surface: shell.repositorySurface })
+    await flushPromises()
+    expect(shell.activeView).toBe('settings')
+    expect(update).toHaveBeenCalledWith({ kind: 'unmount' })
+    expect(useToastStore().items).toHaveLength(0)
+    await toast?.action?.run()
+    expect(mockCommands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('dismisses a failure when the same head subsequently loads a file diff', async () => {
+    const plan = analysis()
+    plan.files = [reviewFile({ id: 'runtime', path: 'src/request.ts', previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Request',
+      lineCoverage: { kind: 'complete' }, sectionTree: null })]
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewFileDiff.mockRejectedValueOnce(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+    await store.ensureFileDiff('runtime')
+    expect(useToastStore().items).toHaveLength(1)
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+    const update = vi.spyOn(store, 'updateFailureToast')
+    const state = await store.ensureFileDiff('runtime', true)
+    expect(state.diff).not.toBeNull()
+    expect(update).toHaveBeenCalledWith({ kind: 'success', review, headOid })
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('dismisses the page failure when its page retry succeeds', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    mockCommands.getReviewAnalysisPage.mockResolvedValueOnce({ status: 'error', error: { code: 'transport', message: 'Page unavailable' } })
+    await store.focusStack(2)
+    expect(store.active.pageErrors[2]).toBeDefined()
+    expect(useToastStore().items).toHaveLength(1)
+    const update = vi.spyOn(store, 'updateFailureToast')
+    await store.requestPage(2, true)
+    expect(store.active.pageErrors[2]).toBeUndefined()
+    expect(update).toHaveBeenCalledWith({ kind: 'success', review, headOid })
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('dismisses the failed head when a new head becomes active', async () => {
+    mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis('3'.repeat(headOid.length))))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    expect(useToastStore().items).toHaveLength(1)
+    const update = vi.spyOn(store, 'updateFailureToast')
+    await store.load(review, '3'.repeat(headOid.length))
+    expect(update).toHaveBeenCalledWith({ kind: 'switch', review })
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('dismisses the failed review when its tab closes', async () => {
+    mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    expect(useToastStore().items).toHaveLength(1)
+    const update = vi.spyOn(store, 'updateFailureToast')
+    store.closeReview(review)
+    expect(update).toHaveBeenCalledWith({ kind: 'close', review })
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
+  it('dismisses the failed review when another PR becomes active', async () => {
+    mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError({ code: 'transport', message: 'Connection lost' }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    expect(useToastStore().items).toHaveLength(1)
+    const nextReview = { ...review, number: review.number + 1 }
+    const update = vi.spyOn(store, 'updateFailureToast')
+    await store.load(nextReview, headOid)
+    expect(update).toHaveBeenCalledWith({ kind: 'switch', review: nextReview })
+    expect(useToastStore().items).toHaveLength(0)
+  })
+
   it('restores persisted density and expansion overrides from the returned local scope', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewDensity.mockResolvedValue(ok('10x'))

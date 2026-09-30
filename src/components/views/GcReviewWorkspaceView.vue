@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
@@ -261,9 +261,11 @@ useReviewKeyboard({
   composerOpen: () => reviewComposerOpen.value,
 })
 onMounted(() => {
+  analysis.updateFailureToast({ kind: 'mount' })
   if (providerTab.value && !providers.accounts.length && !providers.accountsLoading) void providers.loadAccounts()
   if (localTab.value && localReview.value?.record === null) load()
 })
+onUnmounted(() => analysis.deactivate(true))
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {
   if (providers.accountsLoading || !record.value || !providerTab.value) return
   if (!account.value || (!record.value.detail && !record.value.busy)) load()

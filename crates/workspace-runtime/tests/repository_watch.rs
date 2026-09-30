@@ -670,7 +670,8 @@ fn remote_profile_flags_a_new_linked_worktree_as_topology_change() {
     let request = service.begin_subscription("worktree-grant").unwrap().unwrap();
     service.subscribe(request, repo_path, 1).unwrap();
 
-    let linked = directory.path().join("linked-worktree");
+    let linked_directory = tempfile::tempdir_in(directory.path().parent().unwrap()).unwrap();
+    let linked = linked_directory.path().join("linked-worktree");
     git(directory.path(), &["worktree", "add", "-b", "linked-branch", linked.to_str().unwrap()]);
 
     let (event, observed_events) = recover_topology_event(&receiver);

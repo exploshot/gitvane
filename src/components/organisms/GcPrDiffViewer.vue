@@ -24,6 +24,7 @@ import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
 import {
   DIFF_NEXT_HUNK_SHORTCUT, DIFF_PREVIOUS_HUNK_SHORTCUT,
+  REVIEW_NEXT_FILE_SHORTCUT, REVIEW_PREVIOUS_FILE_SHORTCUT,
   matchesKeyboardShortcut,
 } from '@/constants/keyboardShortcuts'
 import { REVIEW_DISCLOSURE_ICONS, REVIEW_TREE_INDENT_PX } from '@/constants/reviewAnalysis'
@@ -216,6 +217,11 @@ function stepFile(delta: number): void {
   const current = rows.findIndex(row => row.fileIndex === resolvedIndex.value)
   selectFileRow(rows[(Math.max(current, 0) + delta + rows.length) % rows.length])
 }
+defineExpose({ stepFile })
+function onViewerKeydown(event: KeyboardEvent): void {
+  if (matchesKeyboardShortcut(event, REVIEW_PREVIOUS_FILE_SHORTCUT)) { event.preventDefault(); stepFile(-1) }
+  else if (matchesKeyboardShortcut(event, REVIEW_NEXT_FILE_SHORTCUT)) { event.preventDefault(); stepFile(1) }
+}
 function focusDirectoryRow(row: ReviewFileTreeRow): void {
   activeRowId.value = row.id
   ensureRowVisible(fileTree.rows.value.findIndex(candidate => candidate.id === row.id))
@@ -339,6 +345,7 @@ function downloadPatch(): void {
   <section
     :aria-label="REVIEW_DIFF_COPY.files"
     class="diff-viewer relative"
+    @keydown="onViewerKeydown"
   >
     <div class="diff-toolbar">
       <GcSettingsSegmented

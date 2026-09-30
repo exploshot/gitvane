@@ -47,12 +47,12 @@ export const MOVE_TAB_RIGHT_SHORTCUT: KeyboardShortcut = {
 
 export const DIFF_PREVIOUS_HUNK_SHORTCUT: KeyboardShortcut = {
   id: 'diff-previous-hunk', group: 'Diff', label: 'Go to the previous hunk',
-  modifiers: [], keys: ['['],
+  modifiers: ['Alt'], keys: ['['],
 }
 
 export const DIFF_NEXT_HUNK_SHORTCUT: KeyboardShortcut = {
   id: 'diff-next-hunk', group: 'Diff', label: 'Go to the next hunk',
-  modifiers: [], keys: [']'],
+  modifiers: ['Alt'], keys: [']'],
 }
 
 export const REVIEW_MODE_FILES_SHORTCUT: KeyboardShortcut = {
@@ -113,12 +113,11 @@ export const KEYBOARD_SHORTCUT_GROUP_ORDER: readonly KeyboardShortcutGroup[] = [
   'Workspace', 'Repo actions', 'Navigation', 'Graph', 'Diff', 'Review',
 ]
 
-function hasRequiredModifier(event: KeyboardEvent, modifier: KeyboardShortcutModifier): boolean {
-  return modifier === 'Mod' ? event.metaKey || event.ctrlKey : event.altKey
-}
-
 export function matchesKeyboardShortcut(event: KeyboardEvent, shortcut: KeyboardShortcut): boolean {
-  return shortcut.modifiers.every(modifier => hasRequiredModifier(event, modifier)) && shortcut.keys.includes(event.key)
+  const hasMod = event.metaKey || event.ctrlKey
+  const requiresMod = shortcut.modifiers.includes('Mod')
+  const requiresAlt = shortcut.modifiers.includes('Alt')
+  return hasMod === requiresMod && event.altKey === requiresAlt && shortcut.keys.includes(event.key)
 }
 
 const KEY_DISPLAY_OVERRIDES: Record<string, string> = {

@@ -36,6 +36,7 @@ export function reviewDiffKindLabel(kind: string): string {
 
 export const REVIEW_DIFF_COPY = {
   actions: 'More pull request actions',
+  stackActions: 'Local stack actions',
   viewMode: 'View mode',
   downloadPatch: 'Download patch',
   previousFile: 'Previous file',
@@ -44,8 +45,8 @@ export const REVIEW_DIFF_COPY = {
   nextHunk: 'Next hunk',
   previousFileShortcut: '[',
   nextFileShortcut: ']',
-  previousHunkShortcut: '[',
-  nextHunkShortcut: ']',
+  previousHunkShortcut: 'Alt+[',
+  nextHunkShortcut: 'Alt+]',
   navigationTooltip: (label: string, shortcut: string): string => `${label} · ${shortcut}`,
   files: 'Files',
   noFiles: 'No changed files.',

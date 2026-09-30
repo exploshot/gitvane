@@ -58,6 +58,7 @@ const dependencyInsights = useDependencyInsightsStore()
 const detailPaneOpen = ref(true)
 const shortcutSheetOpen = ref(false)
 const constellation = ref<InstanceType<typeof GcReviewConstellation> | null>(null)
+const providerReview = ref<InstanceType<typeof GcProviderReview> | null>(null)
 const detailPane = ref<InstanceType<typeof GcReviewDetailPane> | null>(null)
 const showAnalysis = computed(() => analysis.active.analysis !== null || analysis.active.error !== null
   || analysis.active.loading || analysis.active.analyzing)
@@ -241,8 +242,10 @@ useReviewKeyboard({
   showComments,
   nextStep: () => constellation.value?.nextStep(),
   previousStep: () => constellation.value?.previousStep(),
-  nextFile: () => constellation.value?.nextFile(),
-  previousFile: () => constellation.value?.previousFile(),
+  nextFile: () => record.value?.section === 'files' && providerTab.value
+    ? providerReview.value?.stepFile(1) : constellation.value?.nextFile(),
+  previousFile: () => record.value?.section === 'files' && providerTab.value
+    ? providerReview.value?.stepFile(-1) : constellation.value?.previousFile(),
   nextStack: () => constellation.value?.nextStack(),
   previousStack: () => constellation.value?.previousStack(),
   toggleExpandNode: () => constellation.value?.toggleExpandCurrent(),
@@ -381,6 +384,7 @@ watch(mode, (next) => {
           :style="{ gridTemplateColumns: mainGrid }"
         >
           <GcProviderReview
+            ref="providerReview"
             :id="providerTab.id"
             :key="providerTab.id"
             :detail="record.detail"

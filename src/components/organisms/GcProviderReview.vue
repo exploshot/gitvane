@@ -2,12 +2,14 @@
 import { computed, nextTick, ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
-import { reviewFilesCountLabel } from '@/constants/reviewDiff'
+import { REVIEW_DIFF_COPY, reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
@@ -77,6 +79,7 @@ const section = computed({ get: () => props.section ?? localSection.value, set: 
 const selectedPath = computed({ get: () => props.selectedPath === undefined ? localPath.value : props.selectedPath, set: (value: string | null) => { localPath.value = value; emit('selectedPath', value) } })
 const reviewForm = ref<HTMLFormElement | null>(null)
 const reviewTrigger = ref<InstanceType<typeof GcButton> | null>(null)
+const diffViewer = ref<InstanceType<typeof GcPrDiffViewer> | null>(null)
 const reviewComposerOpen = ref(false)
 function showSection(value: ReviewTabSection): void { section.value = value }
 function focusReview(): void {
@@ -94,7 +97,8 @@ function closeReviewComposer(): void {
   reviewComposerOpen.value = false
   void nextTick(() => reviewTrigger.value?.focus())
 }
-defineExpose({ showSection, focusReview })
+function stepFile(delta: number): void { diffViewer.value?.stepFile(delta) }
+defineExpose({ showSection, focusReview, stepFile })
 const checks = computed(() => [...props.detail.checks.items, ...props.detail.statuses.items])
 const approvalWithoutComment = computed(() => props.kind === 'gitLab' && props.action === 'approve')
 const canSubmit = computed(() => !props.busy && !props.submitting && props.detail.request.state === 'open'
@@ -119,7 +123,11 @@ function updateAction(event: Event): void {
         <GcButton v-if="hasDraftRecord" variant="primary" :disabled="busy || isUnconfirmed" @click="openFinishReview">{{ draftCopy.finishReview }}<template v-if="drafts.pendingCount(id) > 0"> ({{ drafts.pendingCount(id) }})</template></GcButton>
         <GcButton v-else ref="reviewTrigger" variant="primary" :disabled="busy || submitting" @click="focusReview">{{ copy.review }}</GcButton>
         <GcButton v-if="hasDraftRecord && drafts.records[id]?.draft" :disabled="busy || isUnconfirmed" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
-        <slot name="stack-navigation" />
+        <GcMenuButton :label="REVIEW_DIFF_COPY.stackActions" :disabled="busy || submitting"
+          trigger-class="rounded-gc-4 border border-bd p-gc-6 text-tx3 hover:bg-elev hover:text-tx">
+          <GcIcon name="moreHorizontal" />
+          <template #panel><slot name="stack-navigation" /></template>
+        </GcMenuButton>
       </div>
       <div v-if="isUnconfirmed" class="discard-review-confirm" role="alert" :aria-label="draftCopy.unconfirmedTitle">
         <p><strong>{{ draftCopy.unconfirmedTitle }}</strong> {{ draftCopy.unconfirmedBody }}</p>
@@ -146,7 +154,7 @@ function updateAction(event: Event): void {
     </nav>
     <div v-if="section === 'constellation'" class="review-constellation-host"><slot name="constellation" /></div>
     <div v-else-if="section === 'files'" class="review-files">
-      <GcPrDiffViewer :files="detail.files.items" :selected-path="selectedPath" :review-tab-id="id"
+      <GcPrDiffViewer ref="diffViewer" :files="detail.files.items" :selected-path="selectedPath" :review-tab-id="id"
         :base-oid="detail.request.baseOid" :head-oid="detail.request.headOid" :comments="detail.comments.items"
         :pr-author="detail.request.author" :selected-anchor="selectedAnchor" :local-analysis-mode="localAnalysisMode"
         :priority-by-path="priorityByPath" :stack-scope="stackScope"

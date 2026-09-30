@@ -170,6 +170,19 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('keeps file and hunk shortcuts distinct in the focused files pane and toolbar', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
+    await wrapper.get('[data-ui="pr-diff-pane"]').trigger('keydown', { key: ']' })
+    expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/b.ts'])
+    await wrapper.setProps({ selectedPath: 'src/b.ts' })
+    await wrapper.get(`button[aria-label="${REVIEW_DIFF_COPY.previousFile}"]`).trigger('keydown', { key: '[' })
+    expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/a.ts'])
+    const emittedBeforeHunkKey = wrapper.emitted('selectedPath')?.length
+    await wrapper.get('[data-ui="pr-diff-pane"]').trigger('keydown', { key: ']', altKey: true })
+    expect(wrapper.emitted('selectedPath')?.length).toBe(emittedBeforeHunkKey)
+    wrapper.unmount()
+  })
+
   it('expands a collapsed directory on ArrowRight and descends to its first child on a second press', async () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: nestedPaths[0] } })
     const listbox = wrapper.get('[role="tree"]')
@@ -254,6 +267,7 @@ describe('GcPrDiffViewer', () => {
     const changed: ProviderChangedFile[] = [
       ...files,
       { path: 'src/removed.ts', previousPath: null, kind: 'deleted', additions: 0, deletions: 1, binary: false, patch: '@@ -1,1 +0,0 @@\n-old\n' },
+      { path: 'src/removed-alias.ts', previousPath: null, kind: 'removed', additions: 0, deletions: 1, binary: false, patch: '@@ -1,1 +0,0 @@\n-old\n' },
     ]
     const wrapper = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/b.ts' } })
     expect(wrapper.findComponent(GcDiffHunk).props('mode')).toBe('unified')
@@ -261,6 +275,9 @@ describe('GcPrDiffViewer', () => {
     const deleted = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/removed.ts' } })
     expect(deleted.findComponent(GcDiffHunk).props('mode')).toBe('unified')
     deleted.unmount()
+    const removed = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/removed-alias.ts' } })
+    expect(removed.findComponent(GcDiffHunk).props('mode')).toBe('unified')
+    removed.unmount()
     const modified = mount(GcPrDiffViewer, { props: { files: changed, selectedPath: 'src/a.ts' } })
     expect(modified.findComponent(GcDiffHunk).props('mode')).toBe('split')
     modified.unmount()

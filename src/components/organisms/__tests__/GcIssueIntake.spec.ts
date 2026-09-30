@@ -265,6 +265,26 @@ it('renders a valid tracker project and toasts one mapped failure for another de
   expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.network })])
 })
 
+it('detects once and shows one typed toast for sixteen failed project keys', async () => {
+  const prefixes = Array.from({ length: 16 }, (_, index) => `A${index}`)
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [
+    { connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' },
+  ] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [{
+    repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes,
+  }] })
+  ipc.listOpenIssueTrackerIssues.mockResolvedValue({ status: 'ok', data: {
+    kind: 'unavailable', reason: { kind: 'rateLimited', retryAfterSeconds: 5 }, lookupFailures: prefixes.map(projectKey => ({
+      projectKey, reason: 'network',
+    })),
+  } })
+  mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  expect(ipc.getIssueTrackerBindings).toHaveBeenCalledTimes(1)
+  expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(prefixes.length)
+  expect(useToastStore().items.filter(item => item.message === copy.trackerFailed)).toHaveLength(1)
+})
+
 it('keeps YouTrack issues visible when the GitHub source fails', async () => {
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [{ repositoryPath: '/repos/next-git-gui', connectionId: 'work', prefixes: ['NGG'] }] })

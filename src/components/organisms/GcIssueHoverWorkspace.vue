@@ -107,14 +107,21 @@ const hover = useIssueHovercard(context, async reference => {
   if (provider.value?.connectionId === reference.connectionId && reference.issueId.startsWith('#')) {
     const target = providerRepository.value
     if (target === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
-    const result = await commands.listProviderIssues(target, null)
+    const number = Number(reference.issueId.slice(1))
+    if (!Number.isSafeInteger(number) || number < 1) {
+      reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
+      return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    }
+    const result = await commands.getProviderIssue(target, number)
     if (result.status === 'error') {
       reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
       return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
     }
-    const issue = result.data.items.find(item => `#${item.number}` === reference.issueId)
-    return issue === undefined ? { kind: 'providerLink', ...reference }
-      : { kind: 'provider', ...reference, issue }
+    if (result.data.number !== number) {
+      reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
+      return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    }
+    return { kind: 'provider', ...reference, issue: result.data }
   }
   const connectionIds = reference.connectionIds ?? [reference.connectionId]
   const results = await Promise.allSettled(connectionIds.map(connectionId => commands.getIssueTrackerPreview(repoPath, connectionId, reference.issueId)))

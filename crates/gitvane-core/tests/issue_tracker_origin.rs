@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::sync::mpsc;
@@ -6,14 +7,11 @@ use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    connect_impl, detected_prefixes, resolve_bindings, verify_project_keys, TrackerService,
+    connect_impl, detected_prefixes, get_bindings_impl, matched_projects, resolve_bindings,
+    ProjectListCache, TrackerService,
 };
-use providers::issue_tracker::TrackerProjectLookup;
 use shared_errors::Error;
-use shared_types::{
-    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
-    TrackerProjectLookupFailure,
-};
+use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure};
 
 #[tokio::test]
 async fn origin_change_rejects_without_verifying_the_new_origin() {
@@ -62,7 +60,7 @@ fn detects_project_keys_in_branches_and_commit_subjects() {
     let subjects = ["feature/ngg-978-issues", "fix NGG-973 and ABC_2-42", "not A-0suffix"];
     let found = detected_prefixes(subjects);
     assert!(subjects.len() >= 2);
-    assert_eq!(found, vec!["ABC_2".to_owned(), "NGG".to_owned()]);
+    assert_eq!(found, vec!["NGG".to_owned(), "ABC_2".to_owned()]);
 }
 
 #[test]
@@ -116,25 +114,91 @@ fn detected_project_is_considered_on_each_connected_tracker() {
         .all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG"));
 }
 
-#[tokio::test]
-async fn failed_project_lookup_preserves_other_detected_keys_and_reports_the_failure() {
-    let keys = ["ABC".to_owned(), "NGG".to_owned()];
-    let expected = keys.len();
-    let result = verify_project_keys(keys, |key| async move {
-        if key == "ABC" {
-            TrackerProjectLookup::Failed(TrackerIssueListFailure::Network)
+#[test]
+fn detects_project_only_in_the_four_thousandth_commit() {
+    const HISTORY_LENGTH: usize = 4_100;
+    const ISSUE_COMMIT_AGE: usize = 4_000;
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let mut parent = None;
+    for index in 0..HISTORY_LENGTH {
+        let parents: Vec<_> = parent.iter().map(|id| repo.find_commit(*id).unwrap()).collect();
+        let references: Vec<_> = parents.iter().collect();
+        let subject = if index == HISTORY_LENGTH - ISSUE_COMMIT_AGE {
+            "Fix NGG-978"
         } else {
-            TrackerProjectLookup::Found
+            "Routine change"
+        };
+        parent = Some(
+            repo.commit(
+                Some("refs/heads/main"),
+                &signature,
+                &signature,
+                subject,
+                &tree,
+                &references,
+            )
+            .unwrap(),
+        );
+    }
+    repo.set_head("refs/heads/main").unwrap();
+    let store = store::open_app_sql_store(root.path()).unwrap();
+    let connection = TrackerConnection {
+        connection_id: "work".to_owned(),
+        base_url: "https://tracker.example/".to_owned(),
+        label: "Work".to_owned(),
+    };
+    store::put_tracker_connection(&store, &connection).unwrap();
+    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    assert_eq!(HISTORY_LENGTH, 4_100);
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned()]);
+}
+
+#[test]
+fn intersects_before_limiting_and_ranks_matched_projects_by_occurrence() {
+    let mut subjects: Vec<String> = (0..16).map(|index| format!("A{index}-1")).collect();
+    subjects.extend(["NGG-1", "NGG-2", "NGG-3"].map(str::to_owned));
+    let ranked = detected_prefixes(subjects.iter().map(String::as_str));
+    assert_eq!(ranked.len(), 17);
+    let projects = HashSet::from(["NGG".to_owned()]);
+    assert_eq!(matched_projects(ranked, &projects), vec!["NGG".to_owned()]);
+}
+
+#[tokio::test]
+async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
+    let cache = ProjectListCache::new();
+    let keys: Vec<_> = (0..16).map(|index| format!("A{index}")).collect();
+    let projects = HashSet::from(["A15".to_owned()]);
+    let mut calls = 0;
+    for connection_id in ["work", "personal"] {
+        for key in &keys {
+            let available = cache
+                .get_or_fetch(connection_id, || {
+                    calls += 1;
+                    std::future::ready(Ok(Ok(projects.clone())))
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                matched_projects([key.clone()], &available).len(),
+                usize::from(key == "A15")
+            );
         }
-    })
-    .await;
-    assert_eq!(result.checked, expected);
-    assert_eq!(result.prefixes, vec!["NGG"]);
-    assert_eq!(
-        result.failures,
-        vec![TrackerProjectLookupFailure {
-            project_key: "ABC".to_owned(),
-            reason: TrackerIssueListFailure::Network,
-        }]
-    );
+    }
+    assert_eq!(keys.len(), 16);
+    assert_eq!(calls, 2);
+    cache.invalidate("work").await;
+    let _ = cache
+        .get_or_fetch("work", || {
+            calls += 1;
+            std::future::ready(Ok(Err(TrackerIssueListFailure::Network)))
+        })
+        .await
+        .unwrap();
+    assert_eq!(calls, 3);
 }

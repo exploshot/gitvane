@@ -42,6 +42,11 @@ pub trait ProviderCommandConnection: Send + Sync {
         repository: &'a identity::RepositoryIdentity,
         cursor: PageCursor,
     ) -> ProviderFuture<'a, Page<ProviderIssue>>;
+    fn issue<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, ProviderIssue>;
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -219,6 +224,16 @@ pub async fn list_provider_issues_impl(
         records,
         next_cursor: page.next.map(|url| url.to_string()),
     })
+}
+
+pub async fn get_provider_issue_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<ProviderIssue, Error> {
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    connection.issue(&identity, number).await
 }
 
 pub async fn provider_issue_browser_url_impl(

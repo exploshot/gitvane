@@ -97,6 +97,14 @@ impl ProviderCommandConnection for Connection {
         Box::pin(self.adapter.list_issues(repository, cursor))
     }
 
+    fn issue<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, ProviderIssue> {
+        Box::pin(self.adapter.issue(repository, number))
+    }
+
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -1258,6 +1266,16 @@ pub async fn list_provider_issues(
     cursor: Option<String>,
 ) -> Result<ProviderIssuePage, IpcError> {
     core::list_provider_issues_impl(&**state, repository, cursor).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_provider_issue(
+    state: State<'_, Arc<ProviderService>>,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<ProviderIssue, IpcError> {
+    core::get_provider_issue_impl(&**state, repository, number).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

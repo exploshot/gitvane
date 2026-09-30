@@ -9,6 +9,9 @@ use crate::wire;
 const MIN_ISSUE_NUMBER: u64 = 1;
 const GITHUB_ISSUE_PATH: &str = "issues";
 const GITLAB_ISSUE_SEPARATOR: &str = "-";
+const ISSUE_OPEN: &str = "open";
+const ISSUE_OPENED: &str = "opened";
+const ISSUE_CLOSED: &str = "closed";
 
 pub fn issue_browser_url(
     instance: &ProviderInstance,
@@ -95,12 +98,19 @@ fn issue(
             })
             .collect::<Result<Vec<_>>>()?,
     };
+    let state = match (instance.kind(), wire::text(value, "state")?.as_str()) {
+        (ProviderKind::GitHub, ISSUE_OPEN) | (ProviderKind::GitLab, ISSUE_OPENED) => {
+            ProviderRequestState::Open
+        }
+        (_, ISSUE_CLOSED) => ProviderRequestState::Closed,
+        _ => return Err(wire::rejected("state")),
+    };
     Ok(ProviderIssue {
         number,
         id: number.to_string(),
         title: wire::text(value, "title")?,
         author: wire::text(wire::object(value, author_field)?, login_field)?,
-        state: ProviderRequestState::Open,
+        state,
         assignee,
         assignees,
         labels,

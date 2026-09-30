@@ -60,6 +60,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             provider_commands::disconnect_provider,
             provider_commands::map_provider_repository,
             provider_commands::list_provider_issues,
+            provider_commands::get_provider_issue,
             provider_commands::open_provider_issue_in_browser,
             provider_commands::get_provider_review,
             provider_commands::load_provider_review_page,

@@ -27,12 +27,14 @@ use shared_types::{
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
     TrackerUnavailableReason,
 };
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const PROVIDER: &str = "YouTrack issue tracker";
 const MAX_RESPONSE_BYTES: usize = 262_144;
+const PROJECT_PAGE_SIZE: usize = 1_000;
 const TIMEOUT_SECONDS: u64 = 15;
 const MAX_TRUST_ROOT_BYTES: usize = 1024 * 1024;
 const CONCURRENT_REQUEST_LIMIT: usize = 3;
@@ -79,12 +81,6 @@ pub enum TrackerIssueFetch {
     Failed(TrackerIssueListFailure),
 }
 
-pub enum TrackerProjectLookup {
-    Found,
-    NotFound,
-    Failed(TrackerIssueListFailure),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrackerIssueQuery {
     Assigned,
@@ -102,59 +98,61 @@ impl TrackerIssueQuery {
 }
 
 impl TrackerClient {
-    pub async fn project_exists(&self, project_key: &str) -> Result<TrackerProjectLookup> {
-        validate_prefix(project_key)?;
+    pub async fn list_project_short_names(
+        &self,
+    ) -> Result<std::result::Result<HashSet<String>, TrackerIssueListFailure>> {
         let _permit = REQUEST_LIMIT
             .acquire()
             .await
             .map_err(|_| failure("issue tracker request capacity unavailable"))?;
-        let url = self.connection.endpoint(&format!("api/admin/projects/{project_key}"))?;
+        let url = self.connection.endpoint("api/admin/projects")?;
+        let top = PROJECT_PAGE_SIZE.to_string();
         let response = self
             .client
             .get(url)
             .header(AUTHORIZATION, self.token.bearer_header_value()?)
-            .query(&[("fields", "shortName")])
+            .query(&[("fields", "shortName"), ("$top", top.as_str()), ("$skip", "0")])
             .send()
             .await;
         let response = match response {
             Ok(response) => response,
-            Err(_) => return Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::Network)),
+            Err(_) => return Ok(Err(TrackerIssueListFailure::Network)),
         };
-        match response.status() {
-            StatusCode::NOT_FOUND => Ok(TrackerProjectLookup::NotFound),
-            StatusCode::OK => {
-                let body = match read_body(response).await {
-                    Ok(body) => body,
-                    Err(TrackerUnavailableReason::Network) => {
-                        return Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::Network))
-                    }
-                    Err(_) => {
-                        return Ok(TrackerProjectLookup::Failed(
-                            TrackerIssueListFailure::InvalidResponse,
-                        ))
-                    }
-                };
-                match wire::text(&body, "shortName") {
-                    Ok(name) if name == project_key => Ok(TrackerProjectLookup::Found),
-                    Ok(_) => Ok(TrackerProjectLookup::NotFound),
-                    Err(_) => {
-                        Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::InvalidResponse))
-                    }
+        let failure = match response.status() {
+            StatusCode::OK => None,
+            StatusCode::UNAUTHORIZED => Some(TrackerIssueListFailure::SignInRequired),
+            StatusCode::FORBIDDEN => Some(TrackerIssueListFailure::PermissionDenied),
+            StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited {
+                retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+            }),
+            _ => Some(TrackerIssueListFailure::ConnectionUnavailable),
+        };
+        if let Some(reason) = failure {
+            return Ok(Err(reason));
+        }
+        let value = match read_body(response).await {
+            Ok(value) => value,
+            Err(TrackerUnavailableReason::Network) => {
+                return Ok(Err(TrackerIssueListFailure::Network))
+            }
+            Err(_) => return Ok(Err(TrackerIssueListFailure::InvalidResponse)),
+        };
+        let projects = (|| {
+            let rows = wire::root_list(&value, "projects")?;
+            if rows.len() >= PROJECT_PAGE_SIZE {
+                return Err(wire::rejected("projects"));
+            }
+            let mut names = HashSet::new();
+            for row in rows {
+                let name = wire::text(row, "shortName")?;
+                validate_prefix(&name)?;
+                if !names.insert(name) {
+                    return Err(wire::rejected("projects"));
                 }
             }
-            StatusCode::UNAUTHORIZED => {
-                Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::SignInRequired))
-            }
-            StatusCode::FORBIDDEN => {
-                Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::PermissionDenied))
-            }
-            StatusCode::TOO_MANY_REQUESTS => {
-                Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::RateLimited {
-                    retry_after_seconds: issue_retry_after::cooldown(response.headers()),
-                }))
-            }
-            _ => Ok(TrackerProjectLookup::Failed(TrackerIssueListFailure::ConnectionUnavailable)),
-        }
+            Ok::<_, Error>(names)
+        })();
+        Ok(projects.map_err(|_| TrackerIssueListFailure::InvalidResponse))
     }
 
     pub async fn assigned_open_issues(

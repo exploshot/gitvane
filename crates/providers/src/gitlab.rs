@@ -164,6 +164,17 @@ impl GitlabAdapter {
             )
         })
     }
+    pub async fn issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ProviderIssue> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["issues".into(), positive_number(number)?]);
+        let value = self.client.get(&borrow_path(&path)).await?;
+        crate::provider_issues::gitlab_issue(&value, self.scope().instance(), repository.locator())
+    }
+
     pub async fn change_request(
         &self,
         repository: &RepositoryIdentity,

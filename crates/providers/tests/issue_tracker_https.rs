@@ -219,6 +219,21 @@ impl Drop for Server {
         self.worker.take().unwrap().join().unwrap();
     }
 }
+#[tokio::test]
+async fn project_short_names_are_fetched_in_one_bounded_page() {
+    let projects: Vec<_> =
+        (0..16).map(|index| json!({ "shortName": format!("A{index}") })).collect();
+    let mut projects = projects;
+    projects.push(json!({ "shortName": "NGG" }));
+    let server = Server::new(vec![Reply::json(200, json!(projects))]);
+    let found = server.client(true).list_project_short_names().await.unwrap().unwrap();
+    assert_eq!(found.len(), 17);
+    assert!(found.contains("NGG"));
+    let requests = server.captured();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].contains("/youtrack/api/admin/projects?"));
+}
+
 fn issue() -> serde_json::Value {
     json!({"idReadable": "NGG-303", "summary": "Preview", "resolved": null,
         "project": {"shortName": "NGG", "name": "Project"}, "customFields": []})

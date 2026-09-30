@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
     self, PreviewCache, TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerIssueQuery,
-    TrackerProjectLookup, ValidatedTrackerConnection,
+    ValidatedTrackerConnection,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -28,39 +28,23 @@ const ISSUE_IMAGES_SIGN_IN: &str = "sign in to view issue images";
 const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
 const ISSUE_LIST_CACHE_AGE_SECONDS: u64 = 86_400;
 const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
-const PROJECT_LOOKUPS_FAILED: &str = "all detected issue project lookups failed";
-const MAX_DETECTED_PREFIXES: usize = 16;
+const MAX_MATCHED_PROJECTS: usize = 16;
+const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
+const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
 const MAX_PREFIX_BYTES: usize = 16;
 const MAX_ISSUE_DIGITS: usize = 10;
 
 type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
 
-pub struct VerifiedProjects {
-    pub prefixes: Vec<String>,
-    pub failures: Vec<TrackerProjectLookupFailure>,
-    pub checked: usize,
-}
-
-pub async fn verify_project_keys<F, Fut>(
+pub fn matched_projects(
     prefixes: impl IntoIterator<Item = String>,
-    mut lookup: F,
-) -> VerifiedProjects
-where
-    F: FnMut(String) -> Fut,
-    Fut: Future<Output = TrackerProjectLookup>,
-{
-    let mut result = VerifiedProjects { prefixes: Vec::new(), failures: Vec::new(), checked: 0 };
-    for prefix in prefixes {
-        result.checked += 1;
-        match lookup(prefix.clone()).await {
-            TrackerProjectLookup::Found => result.prefixes.push(prefix),
-            TrackerProjectLookup::NotFound => {}
-            TrackerProjectLookup::Failed(reason) => {
-                result.failures.push(TrackerProjectLookupFailure { project_key: prefix, reason })
-            }
-        }
-    }
-    result
+    projects: &HashSet<String>,
+) -> Vec<String> {
+    prefixes
+        .into_iter()
+        .filter(|prefix| projects.contains(prefix))
+        .take(MAX_MATCHED_PROJECTS)
+        .collect()
 }
 
 pub struct VerifiedBindings {
@@ -112,11 +96,62 @@ pub fn persist_connected_tracker(
     }
 }
 
+struct CachedProjectList {
+    result: Result<HashSet<String>, TrackerIssueListFailure>,
+    fetched_at: Instant,
+}
+
+pub struct ProjectListCache {
+    lists: Mutex<HashMap<String, CachedProjectList>>,
+}
+
+impl ProjectListCache {
+    pub fn new() -> Self {
+        Self { lists: Mutex::new(HashMap::new()) }
+    }
+
+    pub async fn get_or_fetch<F, Fut>(
+        &self,
+        connection_id: &str,
+        fetch: F,
+    ) -> Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>>,
+    {
+        let mut lists = self.lists.lock().await;
+        if let Some(cached) = lists.get(connection_id) {
+            if cached.result.is_ok()
+                || cached.fetched_at.elapsed().as_secs() < PROJECT_FAILURE_RETRY_SECONDS
+            {
+                return Ok(cached.result.clone());
+            }
+        }
+        let fetched = fetch().await?;
+        lists.insert(
+            connection_id.to_owned(),
+            CachedProjectList { result: fetched.clone(), fetched_at: Instant::now() },
+        );
+        Ok(fetched)
+    }
+
+    pub async fn invalidate(&self, connection_id: &str) {
+        self.lists.lock().await.remove(connection_id);
+    }
+}
+
+impl Default for ProjectListCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct TrackerService {
     store: Arc<store::SqlStore>,
     edits: Mutex<()>,
     cache: PreviewCache,
     issue_lists: Mutex<HashMap<IssueListKey, CachedIssueList>>,
+    project_lists: ProjectListCache,
     issue_list_generation: AtomicU64,
     assets: Arc<TrackerAssets>,
 }
@@ -128,6 +163,7 @@ impl TrackerService {
             edits: Mutex::new(()),
             cache: PreviewCache::default(),
             issue_lists: Mutex::new(HashMap::new()),
+            project_lists: ProjectListCache::new(),
             issue_list_generation: AtomicU64::new(0),
             assets: Arc::new(TrackerAssets::default()),
         }
@@ -142,6 +178,7 @@ impl TrackerService {
         self.assets.invalidate_connection(connection_id)?;
         self.issue_list_generation.fetch_add(1, Ordering::SeqCst);
         self.issue_lists.lock().await.clear();
+        self.project_lists.invalidate(connection_id).await;
         Ok(())
     }
 
@@ -164,41 +201,41 @@ impl TrackerService {
         .await?;
         let mut verified = configured.clone();
         let mut lookup_failures = Vec::new();
-        let mut checked = 0;
         for candidate in candidates {
-            if candidate
+            let pending: Vec<_> = candidate
                 .prefixes
-                .iter()
-                .all(|prefix| configured.iter().any(|binding| binding.prefixes.contains(prefix)))
-            {
+                .into_iter()
+                .filter(|prefix| {
+                    !configured.iter().any(|binding| binding.prefixes.contains(prefix))
+                })
+                .collect();
+            if pending.is_empty() {
                 continue;
             }
             let connection = self
                 .connection_for_id(&candidate.connection_id)
                 .await?
                 .ok_or_else(|| invalid(CONNECTION_NOT_CONFIGURED))?;
-            let client = self.client(&connection)?;
-            let pending = candidate.prefixes.into_iter().filter(|prefix| {
-                !configured.iter().any(|binding| binding.prefixes.contains(prefix))
-            });
-            let projects = verify_project_keys(pending, |prefix| {
-                let client = &client;
-                async move {
-                    match client {
-                        Some(client) => match client.project_exists(&prefix).await {
-                            Ok(outcome) => outcome,
-                            Err(_) => TrackerProjectLookup::Failed(
-                                TrackerIssueListFailure::ConnectionUnavailable,
-                            ),
-                        },
-                        None => TrackerProjectLookup::Found,
+            let projects = self
+                .project_lists
+                .get_or_fetch(&connection.connection_id, || async {
+                    match self.client(&connection)? {
+                        Some(client) => client.list_project_short_names().await,
+                        None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
                     }
-                }
-            })
-            .await;
-            checked += projects.checked;
-            lookup_failures.extend(projects.failures);
-            for prefix in projects.prefixes {
+                })
+                .await?;
+            let matched =
+                match projects {
+                    Ok(projects) => matched_projects(pending, &projects),
+                    Err(reason) => {
+                        lookup_failures.extend(pending.into_iter().map(|project_key| {
+                            TrackerProjectLookupFailure { project_key, reason }
+                        }));
+                        continue;
+                    }
+                };
+            for prefix in matched {
                 if let Some(binding) = verified
                     .iter_mut()
                     .find(|binding| binding.connection_id == candidate.connection_id)
@@ -212,12 +249,6 @@ impl TrackerService {
                     });
                 }
             }
-        }
-        if checked > 0 && lookup_failures.len() == checked && verified.is_empty() {
-            return Err(Error::Provider {
-                provider: TRACKER_PROVIDER.to_owned(),
-                detail: PROJECT_LOOKUPS_FAILED.to_owned(),
-            });
         }
         Ok(VerifiedBindings { bindings: verified, lookup_failures })
     }
@@ -347,18 +378,20 @@ pub fn get_bindings_impl(
     let connections = store::list_tracker_connections(store)?;
     let branches = git_engine::list_branches(repo_path)?;
     let snapshot = git_engine::capture_commit_graph_refs(repo_path)?;
-    let commits =
-        git_engine::get_initial_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
+    let commits = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())?;
     let texts = branches
         .iter()
         .map(|branch| branch.name.as_str())
         .chain(commits.nodes.iter().map(|commit| commit.summary.as_str()));
+    if commits.nodes.len() > ISSUE_PREFIX_COMMIT_WINDOW {
+        return Err(invalid("issue prefix history window exceeded"));
+    }
     let prefixes = detected_prefixes(texts);
     Ok(resolve_bindings(repo_path, configured, &connections, &prefixes))
 }
 
 pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut prefixes = HashSet::new();
+    let mut prefixes = HashMap::<String, usize>::new();
     for text in texts {
         for (start, _) in text.match_indices('-') {
             let left = &text[..start];
@@ -387,14 +420,13 @@ pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<St
                         !character.is_ascii_alphanumeric() && character != '_'
                     });
             if valid {
-                prefixes.insert(prefix.to_ascii_uppercase());
+                *prefixes.entry(prefix.to_ascii_uppercase()).or_default() += 1;
             }
         }
     }
     let mut prefixes: Vec<_> = prefixes.into_iter().collect();
-    prefixes.sort();
-    prefixes.truncate(MAX_DETECTED_PREFIXES);
-    prefixes
+    prefixes.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    prefixes.into_iter().map(|(prefix, _)| prefix).collect()
 }
 
 pub fn resolve_bindings(
@@ -405,12 +437,8 @@ pub fn resolve_bindings(
 ) -> Vec<RepositoryTrackerBinding> {
     let claimed: HashSet<_> =
         configured.iter().flat_map(|binding| binding.prefixes.iter()).collect();
-    let automatic: Vec<_> = detected
-        .iter()
-        .filter(|prefix| !claimed.contains(prefix))
-        .take(MAX_DETECTED_PREFIXES.saturating_sub(claimed.len()))
-        .cloned()
-        .collect();
+    let automatic: Vec<_> =
+        detected.iter().filter(|prefix| !claimed.contains(prefix)).cloned().collect();
     for connection in connections {
         if configured.iter().any(|binding| binding.connection_id == connection.connection_id) {
             continue;

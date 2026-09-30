@@ -59,8 +59,8 @@ function failure(path: string): void {
   toasts.show({ key: `repository-issues:${path}`, kind: 'error', message: copy.loadFailed, details: copy.providerUnavailable })
 }
 
-function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure, projectKey?: string): void {
-  toasts.show({ key: `repository-issues:youtrack:${path}:${connectionId}${projectKey === undefined ? '' : `:${projectKey}`}`,
+function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure): void {
+  toasts.show({ key: `repository-issues:youtrack:${path}:${connectionId}`,
     kind: 'error', message: copy.trackerFailed,
     details: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason) })
 }
@@ -97,17 +97,17 @@ async function loadTrackers(path: string, owner: number, more = false): Promise<
       const outcome = settled.value.result
       if (outcome.status === 'error') { trackerFailure(path, request.connectionId); continue }
       for (const failure of outcome.data.lookupFailures) {
-        const key = `${request.connectionId}:${failure.projectKey}`
+        const key = request.connectionId
         if (reportedLookupFailures.has(key)) continue
         reportedLookupFailures.add(key)
-        trackerFailure(path, request.connectionId, failure.reason, failure.projectKey)
+        trackerFailure(path, request.connectionId, failure.reason)
       }
       if (outcome.data.kind === 'fresh' || outcome.data.kind === 'stale') {
         for (const issue of outcome.data.issues) found.set(`${issue.connectionId}:${issue.issueId}`, issue)
         if (outcome.data.kind === 'fresh') offsets.set(request.key, outcome.data.nextOffset)
       }
       if (outcome.data.kind === 'stale' || outcome.data.kind === 'unavailable') {
-        if (outcome.data.kind === 'stale' || !reportedLookupFailures.has(request.key)) {
+        if (outcome.data.kind === 'stale' || !reportedLookupFailures.has(request.connectionId)) {
           trackerFailure(path, request.connectionId, outcome.data.reason)
         }
       }

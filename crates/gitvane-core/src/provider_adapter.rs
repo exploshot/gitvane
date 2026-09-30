@@ -84,6 +84,17 @@ impl Adapter {
         }
     }
 
+    pub async fn issue(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<ProviderIssue, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.issue(repository, number).await,
+            Self::GitLab(adapter) => adapter.issue(repository, number).await,
+        }
+    }
+
     pub fn for_kind(kind: identity::ProviderKind, client: ApiClient) -> Result<Self, Error> {
         Ok(match kind {
             identity::ProviderKind::GitHub => Self::GitHub(GithubAdapter::new(client)?),

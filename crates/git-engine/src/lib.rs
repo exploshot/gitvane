@@ -91,6 +91,7 @@ pub use commit_graph::{
     capture_commit_graph_refs_for_log, get_commit_graph, get_commit_graph_from_snapshot,
     get_commit_graph_from_snapshot_with_cache, get_initial_commit_graph_from_snapshot_with_cache,
     CommitGraphBuild, CommitGraphRefSnapshot, CommitGraphSeedTip, INITIAL_COMMIT_GRAPH_NODES,
+    MAX_COMMIT_GRAPH_NODES,
 };
 pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
 pub use consequences::preview_destructive_operation;

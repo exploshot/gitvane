@@ -256,6 +256,19 @@ impl GithubAdapter {
         }
     }
 
+    pub async fn issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ProviderIssue> {
+        self.repository_path(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        let issue_number = positive_number(number)?;
+        let value = self.client.get(&["repos", owner, name, "issues", &issue_number]).await?;
+        crate::provider_issues::github_issue(&value, self.scope().instance(), repository.locator())?
+            .ok_or_else(|| wire::rejected("issue is a pull request"))
+    }
+
     pub async fn change_request(
         &self,
         repository: &RepositoryIdentity,

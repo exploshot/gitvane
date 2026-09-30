@@ -96,7 +96,11 @@ watch(() => [analysis.active.analysis?.scope, providerTab.value?.review] as cons
 }, { immediate: true })
 const detailReviewNodeId = ref<ReviewNodeId | null>(null)
 watch(() => analysis.active.analysis?.scope, () => { detailReviewNodeId.value = null })
-const account = computed(() => providers.accounts.find(account => account.connectionId === providerTab.value?.review.connectionId))
+function accountFor(connectionId: string | undefined) {
+  if (connectionId === undefined) return null
+  return providers.accounts.find(candidate => candidate.connectionId === connectionId) ?? null
+}
+const account = computed(() => accountFor(providerTab.value?.review.connectionId))
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
 const draftNotice = computed(() => drafts.isDurable(tab.value?.id ?? '') ? REVIEW_DRAFT_COPY.persisted : REVIEW_DRAFT_COPY.unavailable)
@@ -125,7 +129,7 @@ function load(): void {
 async function trackAnalysis(id: string, review: WorkspaceReview, headOid: string | null, run: () => Promise<void>, retry: () => void): Promise<void> {
   const key = analysisTaskKey(id, headOid)
   if (analysisTasks.has(key)) return
-  const taskAccount = providers.accounts.find(candidate => candidate.connectionId === review.connectionId) ?? null
+  const taskAccount = accountFor(review.connectionId)
   const taskId = backgroundTasks.begin({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
     identityKey: providerReviewTaskKey(review, taskAccount) })
   analysisTasks.set(key, taskId)
@@ -156,7 +160,7 @@ function loadAnalysis(): void {
 function analyze(): void {
   const current = providerTab.value
   const headOid = record.value?.detail?.request.headOid
-  if (current === null || headOid === undefined) return
+  if (current === null || headOid === undefined || account.value === null) return
   void trackAnalysis(current.id, current.review, headOid, () => analysis.analyze(current.review, headOid), analyze)
 }
 async function recover(): Promise<void> {

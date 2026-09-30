@@ -2,6 +2,7 @@ import { createPinia, setActivePinia, getActivePinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
+import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import { sessionSnapshot } from '@/composables/useSessionPersistence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
@@ -16,7 +17,7 @@ import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
-import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
+import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const HEAD = 'a'.repeat(40)
@@ -81,7 +82,7 @@ describe('independent provider review tabs', () => {
     expect(reviews.records[first].detail?.files.items).toHaveLength(1)
     expect(reviews.records[first].detail?.comments.items).toHaveLength(2)
     expect(reviews.records[first].detail?.comments.nextCursor).toBeNull()
-    expect(reviews.records[first]).toMatchObject({ section: 'comments', selectedPath: 'first.ts', pages: 2 })
+    expect(reviews.records[first]).toMatchObject({ section: 'comments', selectedPath: 'first.ts', pageCounts: { comments: 2 } })
     expect(reviews.draft(first)).toMatchObject({ body: 'First draft', action: 'requestChanges' })
     expect(reviews.draft(second)).toMatchObject({ body: 'Second draft', action: 'approve' })
   })
@@ -236,6 +237,7 @@ describe('independent provider review tabs', () => {
     expect(wrapper.findComponent(GcProviderReview).exists()).toBe(true)
     expect(wrapper.text()).toContain(`Files changed (${reviewFilesCountLabel(3145, 1, false)})`)
     expect(wrapper.text()).not.toContain('Loading…')
+    expect(wrapper.text()).not.toContain('Loading...')
     pending.resolve({ status: 'ok', data: detail })
     await refresh
     wrapper.unmount()
@@ -256,7 +258,29 @@ describe('independent provider review tabs', () => {
 
     expect(commands.getProviderReview).toHaveBeenCalledTimes(2)
     expect(wrapper.findComponent(GcProviderReview).props('detail').files.items[0]?.path).toBe('first.ts')
+    expect(wrapper.findComponent(GcProviderReview).props('selectedPath')).toBe('first.ts')
+    expect(wrapper.findComponent(GcReviewHeader).exists()).toBe(true)
+    expect(wrapper.get('[role="treeitem"][aria-selected="true"]').text()).toContain('first.ts')
     expect(wrapper.text()).not.toContain('Loading…')
+    expect(wrapper.text()).not.toContain('Loading...')
+    wrapper.unmount()
+  })
+
+  it('disables cached PR actions after disconnect when switching back to its tab', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore(), providers = useProvidersStore()
+    const first = open(), second = open(8)
+    await reviews.load(first)
+    await reviews.load(second)
+    providers.accounts = providers.accounts.filter(candidate => candidate.connectionId !== account.connectionId)
+    workspace.activateTab(second)
+    workspace.activateTab(first)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+
+    expect(wrapper.findComponent(GcProviderReview).props('busy')).toBe(true)
+    expect(wrapper.getComponent(GcReviewHeader).props('canAnalyze')).toBe(false)
+
     wrapper.unmount()
   })
 
@@ -322,6 +346,71 @@ function changedFile(path: string) {
   return { path, previousPath: null, kind: 'modified' as const, additions: 1, deletions: 1, binary: false, patch: null }
 }
 describe('auto-paging the files section', () => {
+  it('pages a 3,145-file GitHub PR to its 3,000-file ceiling and recovers the remainder locally', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    const detail = review()
+    detail.request.baseOid = 'b'.repeat(40)
+    detail.request.changedFiles = 3145
+    detail.files.items = Array.from({ length: 100 }, (_, index) => changedFile(`provider-${index}.ts`))
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: detail })
+    const commentPageCount = 20
+    let commentPages = 0
+    let filePages = 0
+    commands.loadProviderReviewPage.mockImplementation(async (_repository: ProviderRepository, _number: number, _head: string, section: ProviderReviewSection) => {
+      if (section === 'comments') {
+        commentPages++
+        return { status: 'ok', data: { kind: 'comments', page: {
+          items: [{ ...review().comments.items[0], id: `comment-${commentPages}` }],
+          nextCursor: commentPages < commentPageCount - 1 ? `comments-next-${commentPages}` : null,
+        } } }
+      }
+      const start = (filePages + 1) * 100
+      filePages++
+      return { status: 'ok', data: { kind: 'files', page: { items: Array.from({ length: 100 }, (_, index) => changedFile(`provider-${start + index}.ts`)), nextCursor: `files-next-${filePages + 1}` } } }
+    })
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: Array.from({ length: 3145 }, (_, index) => ({
+      oldPath: null, newPath: `provider-${index}.ts`, status: 'added',
+    })) })
+
+    await reviews.load(id)
+    for (let index = 0; index < commentPageCount - 1; index++) await reviews.more(id, 'comments')
+    await reviews.autoPageFiles(id)
+    reviews.retryFilesAutoPage(id)
+    await flushPromises()
+
+    expect(detail.files.items).toHaveLength(3145)
+    expect(detail.files.nextCursor).toBeNull()
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(commentPageCount - 1 + 29)
+    expect(reviews.records[id]?.pageCounts).toMatchObject({ comments: commentPageCount, files: 30 })
+    expect(reviews.records[id]?.filesTruncated).toBe(0)
+    expect(tasks.failures.some(failure => failure.kind === 'pr-files')).toBe(false)
+  })
+
+  it('keeps a checks failure after a successful PR load settles its own task', async () => {
+    const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore()
+    const id = open()
+    const failedChecks = review()
+    failedChecks.diagnostics = ['Checks: Provider checks unavailable.', 'Approvals: Provider approvals unavailable.']
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: failedChecks })
+
+    await reviews.load(id)
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review() })
+    await reviews.load(id)
+
+    expect(tasks.failures.some(failure => failure.kind === 'pr-checks'
+      && failure.message === 'Provider checks unavailable.')).toBe(true)
+    expect(tasks.failures.some(failure => failure.kind === 'pr-approvals'
+      && failure.message === 'Provider approvals unavailable.')).toBe(true)
+    const checksFailure = tasks.failures.find(failure => failure.kind === 'pr-checks')
+    if (!checksFailure) throw new Error('Checks failure fixture missing')
+    tasks.retry(checksFailure.id)
+    await flushPromises()
+
+    expect(tasks.failures.some(failure => failure.kind === 'pr-checks')).toBe(false)
+    expect(tasks.failures.some(failure => failure.kind === 'pr-approvals')).toBe(true)
+  })
+
   it('shows the metadata total from first paint while page progress streams separately', async () => {
     const reviews = useReviewTabsStore(), tasks = useBackgroundTasksStore(), workspace = useWorkspaceStore()
     const id = open()

@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
 import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
-import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
+import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useToastStore } from '@/stores/toasts'
@@ -23,7 +24,7 @@ export interface ReviewTabState {
   submitting: boolean
   error: string | null
   generation: number
-  pages: number
+  pageCounts: Record<ProviderReviewSection, number>
   drafts: Record<string, ReviewDraft>
   receipt: ProviderReviewReceipt | null
   section: ReviewTabSection
@@ -63,6 +64,13 @@ function providerFilesFromDiff(files: readonly DiffFileSummary[]): ProviderChang
   }
   return result
 }
+function diagnosticTaskKind(section: string): 'pr-files' | 'pr-comments' | 'pr-checks' | 'pr-approvals' | 'pr-load' {
+  if (section === 'Files') return 'pr-files'
+  if (section === 'Comments') return 'pr-comments'
+  if (section === 'Checks' || section === 'Commit statuses') return 'pr-checks'
+  if (section === 'Approvals') return 'pr-approvals'
+  return 'pr-load'
+}
 
 function reportCachedLoadFailure(record: ReviewTabState, message: string, retry: () => Promise<unknown>): void {
   if (record.detail === null) {
@@ -99,7 +107,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
       this.records[id] = { context: { ...context }, identityKey: account === null ? null : providerReviewTaskKey(context, account),
         detail: null, busy: false, submitting: false, error: null,
-        generation: ++this.sequence, pages: 0, drafts: {}, receipt: null, section: 'files', selectedPath: null,
+        generation: ++this.sequence, pageCounts: { files: 0, comments: 0, checks: 0, statuses: 0 }, drafts: {}, receipt: null, section: 'files', selectedPath: null,
         filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
         linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null }
     },
@@ -156,7 +164,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!record || head === undefined) return
       record.drafts[head] = { ...this.draft(id), ...value, revision: ++this.sequence }
     },
-    async load(id: string): Promise<void> {
+    async load(id: string, retryKind?: BackgroundTaskKind): Promise<void> {
       const record = this.records[id]
       if (!record || record.submitting) return
       const generation = ++this.sequence
@@ -203,8 +211,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
         record.detail = result.data
         record.filesTruncated = 0
-        record.pages = 1
+        record.pageCounts = { files: 1, comments: 1, checks: 1, statuses: 1 }
         const diagnostics = [...result.data.diagnostics]
+        const reportedKinds = diagnostics.map(diagnostic => {
+          const separator = diagnostic.indexOf(':')
+          return diagnosticTaskKind(separator < 0 ? '' : diagnostic.slice(0, separator))
+        })
         if (result.data.files.items.length === 0 && result.data.files.nextCursor === null) {
           const diagnostic = diagnostics.find(value => value.startsWith('Files:'))
           if (diagnostic !== undefined) {
@@ -213,19 +225,22 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             diagnostics.splice(diagnostics.indexOf(diagnostic), 1)
             const fileTask = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context), identityKey })
             tasks.report(fileTask, 0, result.data.request.changedFiles)
-            tasks.fail(fileTask, message, retryAlways(() => { void this.load(id) }))
+            tasks.fail(fileTask, message, retryAlways(() => { void this.load(id, 'pr-files') }))
             useToastStore().show({ key: `provider-review-files:${identityKey}`, kind: 'error', message: REVIEW_TAB_COPY.refreshFailed,
-              details: message, action: { label: REVIEW_TAB_COPY.retry, run: async () => { await this.load(id) } } })
+              details: message, action: { label: REVIEW_TAB_COPY.retry, run: async () => { await this.load(id, 'pr-files') } } })
           }
         }
         for (const diagnostic of diagnostics) {
           const separator = diagnostic.indexOf(':')
           const section = separator < 0 ? '' : diagnostic.slice(0, separator)
-          const kind = section === 'Files' ? 'pr-files'
-            : section === 'Comments' ? 'pr-comments' : 'pr-load'
+          const kind = diagnosticTaskKind(section)
           const message = separator < 0 ? diagnostic : diagnostic.slice(separator + 1).trim()
           const diagnosticTask = tasks.begin({ kind, subject: taskSubject(record.context), identityKey })
-          tasks.fail(diagnosticTask, message, retryAlways(() => { void this.load(id) }))
+          tasks.fail(diagnosticTask, message, retryAlways(() => { void this.load(id, kind) }))
+        }
+        if (retryKind !== undefined && !reportedKinds.includes(retryKind)) {
+          const resolvedTask = tasks.begin({ kind: retryKind, subject: taskSubject(record.context), identityKey })
+          tasks.settle(resolvedTask)
         }
         record.detail.diagnostics = []
       } catch (error) {
@@ -255,15 +270,26 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return false }
       const cursor = detail[section].nextCursor
       if (cursor === null) return false
-      if (record.pages >= PROVIDER_PAGE_LIMIT) { this.setSectionError(record, section, PROVIDER_COPY.pageLimit); return false }
+      const pageLimit = section === 'files' && useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
+        ? GITHUB_CHANGED_FILES_PAGE_LIMIT : PROVIDER_PAGE_LIMIT
+      if (record.pageCounts[section] >= pageLimit) { this.setSectionError(record, section, PROVIDER_COPY.pageLimit); return false }
       const generation = record.generation
+      const tasks = useBackgroundTasksStore()
+      const taskKind = section === 'comments' ? 'pr-comments' : section === 'files' ? null : 'pr-checks'
+      const pageTaskId = taskKind === null ? null : tasks.begin({ kind: taskKind, subject: taskSubject(record.context),
+        identityKey: record.identityKey ?? taskIdentity(record.context) })
+      if (pageTaskId !== null) tasks.report(pageTaskId, detail[section].items.length, null)
       if (section === 'files') record.filesPaging = true
       else record.busy = true
       try {
         const result = await commands.loadProviderReviewPage(repository(record.context), record.context.number, detail.request.headOid, section, cursor)
         if (!this.current(id, record, generation) || record.detail !== detail) return false
         if (!this.available(record)) { reportCachedOperationFailure(record, REVIEW_TAB_COPY.unavailable); return false }
-        if (result.status === 'error') { this.setSectionError(record, section, result.error.message); return false }
+        if (result.status === 'error') {
+          this.setSectionError(record, section, result.error.message)
+          if (pageTaskId !== null) tasks.fail(pageTaskId, result.error.message, retryAlways(() => { void this.more(id, section) }))
+          return false
+        }
         const page = result.data
         switch (page.kind) {
           case 'files': detail.files.items.push(...page.page.items); detail.files.nextCursor = page.page.nextCursor; break
@@ -271,12 +297,21 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           case 'checks': detail.checks.items.push(...page.page.items); detail.checks.nextCursor = page.page.nextCursor; break
           case 'statuses': detail.statuses.items.push(...page.page.items); detail.statuses.nextCursor = page.page.nextCursor; break
         }
-        record.pages++
+        record.pageCounts[section]++
+        if (pageTaskId !== null) {
+          tasks.report(pageTaskId, detail[section].items.length, null)
+          tasks.settle(pageTaskId)
+        }
         return true
       } catch (error) {
-        if (this.current(id, record, generation)) this.setSectionError(record, section, errorMessage(error, PROVIDER_COPY.operationFailed))
+        if (this.current(id, record, generation)) {
+          const message = errorMessage(error, PROVIDER_COPY.operationFailed)
+          this.setSectionError(record, section, message)
+          if (pageTaskId !== null) tasks.fail(pageTaskId, message, retryAlways(() => { void this.more(id, section) }))
+        }
         return false
       } finally {
+        if (pageTaskId !== null && tasks.tasks.some(task => task.id === pageTaskId)) tasks.abandon(pageTaskId)
         if (this.current(id, record, generation)) {
           if (section === 'files') record.filesPaging = false
           else record.busy = false
@@ -300,6 +335,10 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       try {
         while (this.current(id, record, generation)) {
           const detail = record.detail
+          const isGitHub = useProvidersStore().accounts.find(account => account.connectionId === record.context.connectionId)?.kind === 'gitHub'
+          if (detail !== null && isGitHub && detail.files.nextCursor !== null
+            && (detail.files.items.length >= GITHUB_CHANGED_FILES_LIMIT
+              || record.pageCounts.files >= GITHUB_CHANGED_FILES_PAGE_LIMIT)) detail.files.nextCursor = null
           const cursor = detail?.files.nextCursor ?? null
           if (cursor === null) {
             const loadedCount = detail?.files.items.length ?? 0

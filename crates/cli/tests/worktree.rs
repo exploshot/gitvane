@@ -540,6 +540,28 @@ fn worktree_remove_with_branch_also_deletes_the_created_branch() {
 }
 
 #[test]
+fn worktree_remove_human_output_confirms_path_and_optional_branch() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-confirm"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_owned();
+    let worktree_population =
+        git2::Repository::open(&fixture.path).unwrap().worktrees().unwrap().len();
+    assert!(worktree_population >= 1);
+    let output = gv_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("Removed worktree {path} and branch wt-confirm\n")
+    );
+
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-confirm-only"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_owned();
+    let output = gv_in(&fixture.path, ["worktree", "remove", &path]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("Removed worktree {path}\n"));
+}
+
+#[test]
 fn worktree_prune_removes_administrative_files_for_a_missing_directory() {
     let fixture = common::repository();
     let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-prune"]);

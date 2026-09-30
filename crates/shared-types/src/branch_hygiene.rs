@@ -138,6 +138,8 @@ pub struct BranchHygieneEntry {
     pub last_activity_unix_seconds: Option<i64>,
     pub verdict: BranchHygieneVerdict,
     pub worktree: Option<BranchWorktreeBinding>,
+    pub worktree_path: Option<String>,
+    pub worktree_dirty: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

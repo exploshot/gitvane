@@ -32,6 +32,10 @@ pub enum BranchCommand {
     Hygiene {
         #[arg(help = "Base revision used to classify branches", long, value_parser = crate::parse_text, default_value = DEFAULT_HYGIENE_BASE)]
         base: String,
+        #[arg(help = "Remove landed and superseded branches", long)]
+        prune: bool,
+        #[arg(help = "Show prune actions without applying them", long, requires = "prune")]
+        dry_run: bool,
     },
     #[command(about = LIST_ABOUT)]
     List,
@@ -69,13 +73,17 @@ pub enum BranchCommand {
 
 pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        BranchCommand::Hygiene { base } => {
+        BranchCommand::Hygiene { base, prune, dry_run } => {
             let local = target.local()?;
             let path = local.path().to_str().ok_or_else(|| shared_errors::Error::Validation {
                 reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
             })?;
-            let report = gitvane_core::branch_hygiene::classify_branch_hygiene_impl(path, &base)?;
-            Output::new(HYGIENE_COMMAND, &report, views::branch_hygiene(&report))
+            let report = workspace_runtime::branch_hygiene::classify(path, &base)?;
+            if prune {
+                prune_branches(target, report, dry_run).await
+            } else {
+                Output::new(HYGIENE_COMMAND, &report, views::branch_hygiene(&report))
+            }
         }
         BranchCommand::List => list(target).await,
         BranchCommand::Create { name, start, checkout } => {
@@ -85,6 +93,50 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
         BranchCommand::Rename { old_name, new_name } => rename(target, old_name, new_name).await,
         BranchCommand::Upstream { name, upstream } => set_upstream(target, name, upstream).await,
     }
+}
+
+async fn prune_branches(
+    target: &Target,
+    report: shared_types::BranchHygieneReport,
+    dry_run: bool,
+) -> Result<Output, Failure> {
+    let actions = workspace_runtime::branch_hygiene::execute_prune(
+        &report,
+        dry_run,
+        |operation| async move {
+            let result = target.mutate(operation.clone()).await?;
+            if !result.matches(&operation) {
+                return Err(result_mismatch(HYGIENE_COMMAND));
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    let lines: Vec<_> = actions
+        .into_iter()
+        .map(|action| match action {
+            workspace_runtime::branch_hygiene::BranchPruneAction::Skip { branch_name, reason } => {
+                format!("Skipped branch {}: {reason}", views::sanitize(&branch_name))
+            }
+            workspace_runtime::branch_hygiene::BranchPruneAction::WouldRemoveWorktree {
+                worktree_path,
+            } => format!("Would remove worktree {}", views::sanitize(&worktree_path)),
+            workspace_runtime::branch_hygiene::BranchPruneAction::WouldRemoveBranch {
+                branch_name,
+            } => format!("Would remove branch {}", views::sanitize(&branch_name)),
+            workspace_runtime::branch_hygiene::BranchPruneAction::RemovedWorktree {
+                worktree_path,
+            } => format!("Removed worktree {}", views::sanitize(&worktree_path)),
+            workspace_runtime::branch_hygiene::BranchPruneAction::RemovedBranch { branch_name } => {
+                format!("Removed branch {}", views::sanitize(&branch_name))
+            }
+        })
+        .collect();
+    let lines = match lines.is_empty() {
+        true => "No branches to prune".to_owned(),
+        false => lines.join("\n"),
+    };
+    Output::new(HYGIENE_COMMAND, &report, format!("{lines}\n"))
 }
 
 async fn list(target: &Target) -> Result<Output, Failure> {

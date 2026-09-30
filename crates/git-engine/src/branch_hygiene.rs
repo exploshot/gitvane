@@ -369,8 +369,9 @@ fn unresolved_hygiene_entry(
     branch: UnresolvedBranch,
     bindings: &BTreeMap<String, BranchWorktreeBinding>,
 ) -> BranchHygieneEntry {
+    let worktree = bindings.get(&branch.branch_name).cloned();
     BranchHygieneEntry {
-        worktree: bindings.get(&branch.branch_name).cloned(),
+        worktree,
         branch_name: branch.branch_name,
         tip_oid: None,
         is_head: branch.is_head,
@@ -379,6 +380,8 @@ fn unresolved_hygiene_entry(
         verdict: BranchHygieneVerdict::Unclassified {
             reason: BranchUnclassifiedReason::TipUnresolved { cause: branch.cause },
         },
+        worktree_path: None,
+        worktree_dirty: None,
     }
 }
 
@@ -388,18 +391,21 @@ fn hygiene_entry(
     verdict: BranchHygieneVerdict,
     bindings: &BTreeMap<String, BranchWorktreeBinding>,
 ) -> BranchHygieneEntry {
+    let worktree = bindings.get(&branch.branch_name).cloned();
     let last_activity_unix_seconds = match branch.tip_commit {
         TipCommit::Readable { last_activity_unix_seconds } => Some(last_activity_unix_seconds),
         TipCommit::Unreadable { .. } => None,
     };
     BranchHygieneEntry {
-        worktree: bindings.get(&branch.branch_name).cloned(),
+        worktree,
         branch_name: branch.branch_name,
         tip_oid: Some(branch.tip.to_string()),
         is_head: branch.is_head,
         upstream_ref,
         last_activity_unix_seconds,
         verdict,
+        worktree_path: None,
+        worktree_dirty: None,
     }
 }
 

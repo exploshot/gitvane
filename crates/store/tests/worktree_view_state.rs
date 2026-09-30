@@ -293,6 +293,7 @@ fn patch_rejects_oversized_merged_state_without_replacing_saved_record() {
         worktree_path: worktree.to_string_lossy().into_owned(),
         changes: [
             ("search".to_string(), serde_json::json!(merged.search)),
+            ("explorerQuery".to_string(), serde_json::json!(merged.explorer_query)),
             ("explorerSections".to_string(), serde_json::to_value(oversized_sections).unwrap()),
         ]
         .into(),

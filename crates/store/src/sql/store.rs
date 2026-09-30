@@ -58,6 +58,8 @@ const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
 #[cfg(feature = "test-fixtures")]
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
+const REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_remove_repository_provider_link";
+const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
 const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
 const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
@@ -552,8 +554,32 @@ pub fn persist_repository_provider_link(
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
+    write_repository_provider_link(connection, repository, provider_repository, updated_at, false)
+}
+
+pub fn relink_repository_provider_link(
+    connection: &mut SqliteConnection,
+    repository: &RepositoryRecord,
+    provider_repository: &ProviderRepositoryRecord,
+    updated_at: i64,
+) -> Result<RepositoryProviderLinkOutcome> {
+    write_repository_provider_link(connection, repository, provider_repository, updated_at, true)
+}
+
+fn write_repository_provider_link(
+    connection: &mut SqliteConnection,
+    repository: &RepositoryRecord,
+    provider_repository: &ProviderRepositoryRecord,
+    updated_at: i64,
+    replace_existing: bool,
+) -> Result<RepositoryProviderLinkOutcome> {
+    let operation = if replace_existing {
+        RELINK_REPOSITORY_PROVIDER_LINK_OPERATION
+    } else {
+        PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION
+    };
     unwrap_transaction(
-        PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION,
+        operation,
         REPOSITORY_PROVIDER_LINK_TABLE,
         connection.transaction::<RepositoryProviderLinkOutcome, SqlTransactionError, _>(
             |connection| {
@@ -574,14 +600,17 @@ pub fn persist_repository_provider_link(
                                 connection,
                                 &provider_repository.id,
                             )?;
-                        if let Some(owner) = provider_owner {
-                            return Ok(
-                                RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(
-                                    owner,
-                                ),
-                            );
+                        match provider_owner {
+                            Some(owner) if replace_existing => Some(owner.id),
+                            Some(owner) => {
+                                return Ok(
+                                    RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(
+                                        owner,
+                                    ),
+                                );
+                            }
+                            None => None,
                         }
-                        None
                     }
                 };
 
@@ -601,6 +630,25 @@ pub fn persist_repository_provider_link(
                 Ok(RepositoryProviderLinkOutcome::Linked(record))
             },
         ),
+    )
+}
+
+pub fn remove_repository_provider_link(
+    connection: &mut SqliteConnection,
+    provider_repository_id: &RecordId,
+    link_id: &RecordId,
+) -> Result<usize> {
+    write_transaction(
+        connection,
+        REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION,
+        REPOSITORY_PROVIDER_LINK_TABLE,
+        |connection| {
+            RepositoryProviderLinkRepository::delete_by_provider_repository(
+                connection,
+                provider_repository_id,
+                link_id,
+            )
+        },
     )
 }
 

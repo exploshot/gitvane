@@ -969,6 +969,34 @@ impl SqlStore {
         .await
     }
 
+    pub async fn relink_repository_provider_link(
+        &self,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        updated_at: i64,
+    ) -> Result<RepositoryProviderLinkOutcome> {
+        self.call(move |connection| {
+            store::relink_repository_provider_link(
+                connection,
+                &repository,
+                &provider_repository,
+                updated_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn remove_repository_provider_link(
+        &self,
+        provider_repository_id: RecordId,
+        link_id: RecordId,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            store::remove_repository_provider_link(connection, &provider_repository_id, &link_id)
+        })
+        .await
+    }
+
     #[cfg(feature = "test-support")]
     pub async fn test_delete_repository_provider_link(
         &self,

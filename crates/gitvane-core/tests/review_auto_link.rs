@@ -22,6 +22,9 @@ const CREDENTIAL: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn granted_worktree(git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
+    if !git_dir.exists() {
+        return Ok(None);
+    }
     let root = git_engine::discover_repository_root(git_dir, false)?;
     if root == git_dir {
         return Ok(None);
@@ -118,6 +121,21 @@ async fn known_clone(
             .expect("known worktree stored");
     }
     id
+}
+
+async fn select_clone(
+    store: &SqlStore,
+    identity: &ConnectedAccountIdentity,
+    root: &TempDir,
+    name: &str,
+) {
+    let selected = root.path().join(name);
+    let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
+        .expect("selected identity");
+    let discovery = repository_link_discovery(&selected, &git_dir).expect("selected remotes");
+    link_review_tab_repository_impl(store, identity, "connection", REMOTE_ID, discovery)
+        .await
+        .expect("selected clone linked");
 }
 
 #[tokio::test]
@@ -432,4 +450,127 @@ async fn leaves_multiple_matching_clones_for_manual_selection() {
     .await
     .expect("manually selected clone resolved");
     assert_eq!(resolved, first_id);
+}
+
+#[tokio::test]
+async fn deleted_linked_clone_is_replaced_by_a_new_matching_open_clone() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let deleted_id = known_clone(&store, &root, "deleted", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "deleted").await;
+    let original_link = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    assert_eq!(original_link.local_repository_id, deleted_id);
+    std::fs::remove_dir_all(root.path().join("deleted")).expect("old clone removed");
+    let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
+
+    let (resolved, _) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("new clone auto-linked");
+    assert_eq!(resolved, replacement_id);
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("replacement link lookup")
+        .expect("replacement link");
+    assert_eq!(link.local_repository_id, replacement_id);
+}
+
+#[tokio::test]
+async fn linked_clone_with_changed_remote_is_replaced_by_matching_clone() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let old_id = known_clone(&store, &root, "changed", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "changed").await;
+    let changed = git2::Repository::open(root.path().join("changed")).expect("linked clone");
+    changed
+        .remote_set_url("origin", &format!("git@{HOST}:{OTHER_PATH}.git"))
+        .expect("remote changed");
+    let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
+
+    let (resolved, _) = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect("matching clone auto-linked");
+    assert_ne!(resolved, old_id);
+    assert_eq!(resolved, replacement_id);
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("replacement link lookup")
+        .expect("replacement link");
+    assert_eq!(link.local_repository_id, replacement_id);
+}
+
+#[tokio::test]
+async fn manual_selection_replaces_a_live_existing_provider_link() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let first_id = known_clone(&store, &root, "first", FULL_PATH, true).await;
+    let second_id = known_clone(&store, &root, "second", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "first").await;
+    let original_link = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    assert_eq!(original_link.local_repository_id, first_id);
+
+    select_clone(&store, &identity, &root, "second").await;
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("relinked provider lookup")
+        .expect("relinked provider");
+    assert_eq!(link.id, original_link.id);
+    assert_eq!(link.local_repository_id, second_id);
+    assert!(store
+        .find_repository_provider_link_by_local_repository(first_id)
+        .await
+        .expect("old local link lookup")
+        .is_none());
+}
+
+#[tokio::test]
+async fn stale_link_without_replacement_returns_precondition_and_allows_manual_link() {
+    let (root, store, identity, provider_id) = fixture().await;
+    known_clone(&store, &root, "deleted", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "deleted").await;
+    std::fs::remove_dir_all(root.path().join("deleted")).expect("old clone removed");
+
+    let error = resolve_review_tab_repository_impl(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        granted_worktree,
+    )
+    .await
+    .expect_err("no live clone remains");
+    assert!(error.to_string().contains(REVIEW_TAB_NO_LOCAL_LINK));
+    assert!(store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("stale link lookup")
+        .is_none());
+
+    let replacement_id = known_clone(&store, &root, "selected", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "selected").await;
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("manual link lookup")
+        .expect("manual link");
+    assert_eq!(link.local_repository_id, replacement_id);
 }

@@ -94,6 +94,7 @@ describe('GcReviewAnalysisPanel', () => {
       stackIds: [plan.stacks[0]!.id, ...Array.from({ length: stackCount - 1 }, (_, index) => `stack-${index + 1}`)],
       fileIds: plan.files.map(file => file.id),
       fileTreeStackIds: [plan.stacks[0]!.id, ...Array.from({ length: stackCount - 1 }, (_, index) => `stack-${index + 1}`)],
+      pendingStackIds: [], complete: true,
     }
     expect(plan.files.length).toBeGreaterThan(3_000)
     expect(manifest.stackIds.length).toBeGreaterThan(256)
@@ -174,6 +175,7 @@ describe('GcReviewAnalysisPanel', () => {
       orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
       stackIds: ['request-path', 'missing-stack'], fileIds: plan.files.map(file => file.id),
       fileTreeStackIds: ['request-path', 'missing-stack'],
+      pendingStackIds: [], complete: true,
     }
     expect(manifest.stackIds).toHaveLength(2)
     const wrapper = mount(GcReviewAnalysisPanel, { props: {

@@ -134,6 +134,7 @@ function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
     orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
     stackIds: plan.stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
     fileTreeStackIds: plan.stacks.map(stack => stack.id),
+    pendingStackIds: [], complete: true,
   }
 }
 

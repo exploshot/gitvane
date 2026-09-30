@@ -271,7 +271,8 @@ function assembledAnalysis(record: ReviewAnalysisRecord): ReviewAnalysis | null 
 
 export function validManifest(value: ReviewAnalysisManifest): boolean {
   if (typeof value !== 'object' || value === null || !Array.isArray(value.stackIds)
-    || !Array.isArray(value.fileIds) || !Array.isArray(value.fileTreeStackIds)) return false
+    || !Array.isArray(value.fileIds) || !Array.isArray(value.fileTreeStackIds)
+    || !Array.isArray(value.pendingStackIds)) return false
   const stackIds = new Set(value.stackIds)
   return typeof value === 'object' && value !== null && typeof value.generation === 'string'
     && value.generation.length > 0
@@ -280,6 +281,10 @@ export function validManifest(value: ReviewAnalysisManifest): boolean {
     && value.fileTreeStackIds.length === value.stackIds.length
     && new Set(value.fileTreeStackIds).size === value.stackIds.length
     && value.fileTreeStackIds.every(id => stackIds.has(id))
+    && typeof value.complete === 'boolean'
+    && value.pendingStackIds.length <= value.stackIds.length
+    && value.pendingStackIds.every((id, index) => id === value.stackIds[value.stackIds.length - value.pendingStackIds.length + index])
+    && (!value.complete || value.pendingStackIds.length === 0)
     && typeof value.scope === 'object' && value.scope !== null && typeof value.scope.headOid === 'string'
 }
 
@@ -559,6 +564,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const manifest = record.manifest
       const review = record.review
       if (manifest === null || review === null || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= manifest.stackIds.length
+        || manifest.pendingStackIds.includes(manifest.stackIds[ordinal])
         || record.pageLoading[ordinal] || record.pages[ordinal] !== undefined
         || record.pageRecoveries[ordinal] === 'reanalyze'
         || !retry && record.pageErrors[ordinal] !== undefined) return
@@ -570,7 +576,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         const progress = new Channel<ReviewRepositoryProgress>()
         progress.onmessage = () => {}
         const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
-        if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
+        if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record
+          || record.manifest?.generation !== manifest.generation) return
         if (page !== null && page.generation !== manifest.generation) {
           if (pageGenerationReloads.get(record) === manifest.generation) {
             throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
@@ -586,12 +593,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
       } catch (reason: unknown) {
-        if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record && record.manifest === manifest) {
+        if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record
+          && record.manifest?.generation === manifest.generation) {
           record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
           record.pageRecoveries[ordinal] = pageRecovery(reason)
         }
       } finally {
-        if (this.records[scopeKey] === record && record.manifest === manifest) record.pageLoading[ordinal] = false
+        if (this.records[scopeKey] === record && record.manifest?.generation === manifest.generation) record.pageLoading[ordinal] = false
       }
     },
     evictPages(record: ReviewAnalysisRecord): void {
@@ -645,7 +653,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async load(review: WorkspaceReview, headOid: string | null, reload = false): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading && !reload)) return
+      if (!reload && this.activeKey === key && (this.active.loading || this.active.analyzing || this.active.preferencesLoading)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
       this.activeReview = review
@@ -674,8 +682,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           return
         }
         const record = this.activate(manifest.scope)
-        record.phase = null
-        record.progress = null
+        record.phase = manifest.complete ? null : this.transient.phase
+        record.progress = manifest.complete ? null : this.transient.progress
         record.repositoryRefusal = null
         record.manifest = markRaw(manifest)
         record.review = review
@@ -688,14 +696,55 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
         record.analysis = assembledAnalysis(record)
         record.loading = false
+        record.analyzing = !manifest.complete
         record.error = null
         record.recovery = null
         await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+        if (!manifest.complete) void this.followPublication(review, headOid, key, generation, record)
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           this.transient.loading = false
           this.transient.phase = null
           failTarget(this.transient, reason)
+        }
+      }
+    },
+    async followPublication(
+      review: WorkspaceReview,
+      headOid: string | null,
+      key: string,
+      generation: number,
+      record: ReviewAnalysisRecord,
+    ): Promise<void> {
+      try {
+        while (this.isCurrent(key, generation) && record.analyzing) {
+          await new Promise<void>(resolve => setTimeout(resolve, REVIEW_PRECOMPUTE_POLL_MS))
+          if (!this.isCurrent(key, generation)) return
+          if (headOid !== null) {
+            const progress = unwrapIpc(await commands.getReviewPrecomputeProgress(review, headOid), ReviewAnalysisApiError)
+            if (progress !== null) this.updateProgress(key, generation, progress)
+          }
+          const manifest = await fetchManifest(review, progress => this.updateProgress(key, generation, progress))
+          if (!this.isCurrent(key, generation) || manifest === null) return
+          if (record.manifest?.generation !== manifest.generation) {
+            await this.load(review, headOid, true)
+            return
+          }
+          if (record.manifest.pendingStackIds.length !== manifest.pendingStackIds.length || record.manifest.complete !== manifest.complete) {
+            record.manifest = markRaw(manifest)
+            await this.focusStack(record.activeOrdinal)
+          }
+          if (manifest.complete) {
+            record.analyzing = false
+            record.phase = null
+            record.progress = null
+          }
+        }
+      } catch (reason: unknown) {
+        if (this.isCurrent(key, generation)) {
+          fail(record, reason)
+          record.analyzing = false
+          record.phase = null
         }
       }
     },

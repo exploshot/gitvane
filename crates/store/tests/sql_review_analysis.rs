@@ -13,16 +13,17 @@ use shared_types::{
 };
 use store::{
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
-    begin_pull_request_refresh, current_review_analysis_scope,
+    begin_pull_request_refresh, begin_review_analysis_publication,
+    complete_review_analysis_publication, current_review_analysis_scope,
     find_pull_request_by_provider_repository_and_number, get_review_analysis_file,
     get_review_analysis_manifest, get_review_analysis_order_rule_digest, ingest_pull_request_page,
     list_configured_review_teammates, load_review_node_expansions, publish_review_analysis,
-    replace_configured_review_teammates, replace_current_review_comparison, review_density,
-    save_review_analysis, set_review_density, set_review_node_expanded,
-    snapshot_review_publication, upsert_pull_request, ProviderAccountRecord,
-    ProviderRepositoryRecord, PullRequestInboxBucket, PullRequestInboxObservation,
-    PullRequestObservation, PullRequestPage, PullRequestRecord, PullRequestState,
-    PullRequestSyncScope, ReviewComparisonCapture, ReviewPublicationSelector,
+    publish_review_analysis_stack, replace_configured_review_teammates,
+    replace_current_review_comparison, review_density, save_review_analysis, set_review_density,
+    set_review_node_expanded, snapshot_review_publication, upsert_pull_request,
+    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
+    PullRequestInboxObservation, PullRequestObservation, PullRequestPage, PullRequestRecord,
+    PullRequestState, PullRequestSyncScope, ReviewComparisonCapture, ReviewPublicationSelector,
 };
 
 fn get_review_analysis(
@@ -305,6 +306,77 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
     assert!(store::get_review_analysis_page(&mut connection, &scope(), LARGE_STACK_COUNT as u32)
         .expect("out-of-range page lookup succeeds")
         .is_none());
+}
+
+#[test]
+fn stack_publication_exposes_each_committed_chunk_before_completion() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let (analysis, inventory) = large_analysis_and_inventory_for(4, 2);
+    let baseline = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("publication baseline");
+    let manifest = begin_review_analysis_publication(
+        &mut connection,
+        &baseline,
+        &analysis,
+        &inventory,
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("begin publication");
+    assert_eq!(manifest.pending_stack_ids.len(), 2);
+    assert!(!manifest.complete);
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), 0)
+        .expect("unpublished first page")
+        .is_none());
+    let pages = analysis
+        .pages(&manifest.generation)
+        .collect::<Result<Vec<_>, _>>()
+        .expect("validated pages");
+    let first = publish_review_analysis_stack(&mut connection, &scope(), &pages[0])
+        .expect("first stack committed");
+    assert_eq!(first.pending_stack_ids.len(), 1);
+    assert!(!first.complete);
+    assert_eq!(
+        store::get_review_analysis_page(&mut connection, &scope(), 0)
+            .expect("first page readable")
+            .expect("first stack exists"),
+        pages[0]
+    );
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), 1)
+        .expect("second stack pending")
+        .is_none());
+    let mut torn = pages[1].clone();
+    torn.files.pop();
+    assert!(publish_review_analysis_stack(&mut connection, &scope(), &torn).is_err());
+    assert_eq!(
+        get_review_analysis_manifest(&mut connection, &scope())
+            .expect("manifest after refused stack")
+            .expect("manifest remains"),
+        first,
+    );
+    assert!(store::get_review_analysis_page(&mut connection, &scope(), 1)
+        .expect("refused stack remains pending")
+        .is_none());
+    let second = publish_review_analysis_stack(&mut connection, &scope(), &pages[1])
+        .expect("second stack committed");
+    assert!(second.pending_stack_ids.is_empty());
+    assert!(!second.complete);
+    assert_eq!(
+        store::get_review_analysis_page(&mut connection, &scope(), 1)
+            .expect("second page readable")
+            .expect("second stack exists"),
+        pages[1]
+    );
+    complete_review_analysis_publication(&mut connection, &scope(), &manifest.generation)
+        .expect("complete publication");
+    assert!(
+        get_review_analysis_manifest(&mut connection, &scope())
+            .expect("complete manifest readable")
+            .expect("complete manifest exists")
+            .complete
+    );
 }
 
 #[derive(diesel::QueryableByName)]

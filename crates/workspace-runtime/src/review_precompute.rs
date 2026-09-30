@@ -35,6 +35,7 @@ struct ActiveJob {
 #[derive(Default)]
 struct QueueState {
     pending: VecDeque<ReviewJob>,
+    backlog: VecDeque<ReviewJob>,
     running_accounts: HashSet<String>,
     jobs: HashMap<String, ActiveJob>,
     progress: HashMap<String, ReviewRepositoryProgress>,
@@ -86,13 +87,6 @@ impl ReviewPrecomputeQueue {
         if state.jobs.get(&key).is_some_and(|active| active.head_oid == head_oid) {
             return Ok(());
         }
-        let replacing = state.jobs.contains_key(&key);
-        if !replacing && state.jobs.len() >= REVIEW_PRECOMPUTE_CAPACITY {
-            return Err(Error::SchedulerSaturated {
-                queued: REVIEW_PRECOMPUTE_CAPACITY as u32,
-                capacity: REVIEW_PRECOMPUTE_CAPACITY as u32,
-            });
-        }
         state.next_sequence = state.next_sequence.checked_add(1).ok_or_else(|| Error::Ipc {
             detail: "review precompute sequence exhausted".to_owned(),
         })?;
@@ -101,10 +95,11 @@ impl ReviewPrecomputeQueue {
             active.cancel.send_replace(true);
         }
         state.pending.retain(|job| job.key != key);
+        state.backlog.retain(|job| job.key != key);
         state.progress.remove(&key);
         state.failures.retain(|(job_key, _), _| job_key != &key);
         let (cancel, cancelled) = watch::channel(false);
-        state.pending.push_back(ReviewJob {
+        state.backlog.push_back(ReviewJob {
             account_id: account_id.clone(),
             key: key.clone(),
             head_oid: head_oid.clone(),
@@ -130,6 +125,10 @@ impl ReviewPrecomputeQueue {
 
     fn dispatch(&self) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
+        while state.pending.len() + state.running_accounts.len() < REVIEW_PRECOMPUTE_CAPACITY {
+            let Some(job) = state.backlog.pop_front() else { break };
+            state.pending.push_back(job);
+        }
         while let Some(index) =
             state.pending.iter().position(|job| !state.running_accounts.contains(&job.account_id))
         {
@@ -152,6 +151,10 @@ impl ReviewPrecomputeQueue {
                     eprintln!("review precompute settlement failed: {error}");
                 }
             });
+            while state.pending.len() + state.running_accounts.len() < REVIEW_PRECOMPUTE_CAPACITY {
+                let Some(job) = state.backlog.pop_front() else { break };
+                state.pending.push_back(job);
+            }
         }
         Ok(())
     }
@@ -230,7 +233,7 @@ impl ReviewPrecomputeQueue {
         cancel_key(&mut state, key);
         drop(state);
         self.changed.notify_one();
-        Ok(())
+        self.dispatch()
     }
 
     pub fn cancel_if_head_differs(&self, key: &str, head_oid: &str) -> Result<()> {
@@ -241,7 +244,7 @@ impl ReviewPrecomputeQueue {
         state.failures.retain(|(job_key, old_head), _| job_key != key || old_head == head_oid);
         drop(state);
         self.changed.notify_one();
-        Ok(())
+        self.dispatch()
     }
 
     pub fn cancel_account(&self, account_id: &str) -> Result<()> {
@@ -257,7 +260,7 @@ impl ReviewPrecomputeQueue {
         }
         drop(state);
         self.changed.notify_one();
-        Ok(())
+        self.dispatch()
     }
 
     pub async fn shutdown_and_drain(&self) -> Result<()> {
@@ -265,7 +268,8 @@ impl ReviewPrecomputeQueue {
             let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
             state.shutdown = true;
             let pending = state.pending.drain(..).collect::<Vec<_>>();
-            for job in pending {
+            let backlog = state.backlog.drain(..).collect::<Vec<_>>();
+            for job in pending.into_iter().chain(backlog) {
                 if let Some(active) = state.jobs.remove(&job.key) {
                     active.cancel.send_replace(true);
                 }
@@ -302,6 +306,7 @@ fn cancel_key(state: &mut QueueState, key: &str) {
         active.cancel.send_replace(true);
     }
     state.pending.retain(|job| job.key != key);
+    state.backlog.retain(|job| job.key != key);
     state.progress.remove(key);
     state.failures.retain(|(job_key, _), _| job_key != key);
 }
@@ -376,7 +381,10 @@ where
             let current = store.current_review_analysis_scope(selector).await?;
             if let Some(analysis_scope) = current {
                 if analysis_scope.head_oid == row.head_oid.as_str()
-                    && store.get_review_analysis_manifest(analysis_scope).await?.is_some()
+                    && store
+                        .get_review_analysis_manifest(analysis_scope)
+                        .await?
+                        .is_some_and(|manifest| manifest.complete)
                 {
                     return Ok(None);
                 }

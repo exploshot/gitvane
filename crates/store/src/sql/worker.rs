@@ -13,8 +13,8 @@ use shared_errors::{Error, Result};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope,
+    ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{mpsc, oneshot};
@@ -616,6 +616,42 @@ impl SqlStore {
             store::publish_review_analysis(
                 connection, &baseline, &analysis, &inventory, &capture, saved_at,
             )
+        })
+        .await
+    }
+
+    pub async fn begin_review_analysis_publication(
+        &self,
+        baseline: ReviewPublicationBaseline,
+        analysis: ReviewAnalysis,
+        inventory: ReviewAnalysisInventory,
+        capture: ReviewComparisonCapture,
+        saved_at: i64,
+    ) -> Result<shared_types::ReviewAnalysisManifest> {
+        self.call(move |connection| {
+            store::begin_review_analysis_publication(
+                connection, &baseline, &analysis, &inventory, &capture, saved_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn publish_review_analysis_stack(
+        &self,
+        scope: ReviewAnalysisScope,
+        page: ReviewAnalysisPage,
+    ) -> Result<shared_types::ReviewAnalysisManifest> {
+        self.call(move |connection| store::publish_review_analysis_stack(connection, &scope, &page))
+            .await
+    }
+
+    pub async fn complete_review_analysis_publication(
+        &self,
+        scope: ReviewAnalysisScope,
+        generation: String,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::complete_review_analysis_publication(connection, &scope, &generation)
         })
         .await
     }

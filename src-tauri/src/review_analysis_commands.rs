@@ -738,9 +738,10 @@ async fn publish_captured_review(
     )?;
     revalidate_repository(publication.review, target, publication.store, publication.provider)
         .await?;
-    publication
+    let scope = analysis.scope.clone();
+    let manifest = publication
         .store
-        .publish_review_analysis(
+        .begin_review_analysis_publication(
             baseline,
             analysis.clone(),
             inventory,
@@ -749,14 +750,32 @@ async fn publish_captured_review(
         )
         .await
         .map_err(IpcError::from)?;
-    send_analysis_progress(
-        progress,
-        file_count,
-        file_count,
-        Some(stack_count),
-        Some(stack_count),
-        Some(stack_count),
-    )?;
+    for page in analysis.pages(&manifest.generation) {
+        let page = page.map_err(IpcError::from)?;
+        let published = publication
+            .store
+            .publish_review_analysis_stack(scope.clone(), page)
+            .await
+            .map_err(IpcError::from)?;
+        let persisted = stack_count
+            .checked_sub(u32::try_from(published.pending_stack_ids.len()).map_err(|_| {
+                IpcError::from(invalid("review pending stack count exceeds progress range"))
+            })?)
+            .ok_or_else(|| IpcError::from(invalid("review pending stack count is invalid")))?;
+        send_analysis_progress(
+            progress,
+            file_count,
+            file_count,
+            Some(stack_count),
+            Some(stack_count),
+            Some(persisted),
+        )?;
+    }
+    publication
+        .store
+        .complete_review_analysis_publication(scope, manifest.generation)
+        .await
+        .map_err(IpcError::from)?;
     Ok(analysis)
 }
 
@@ -1058,7 +1077,8 @@ async fn run_review_analysis(
         if let Some(manifest) =
             store.get_review_analysis_manifest(scope.clone()).await.map_err(IpcError::from)?
         {
-            if manifest.order_rule_digest == table.digest()
+            if manifest.complete
+                && manifest.order_rule_digest == table.digest()
                 && published_scope_matches_capture(&scope, &captured).map_err(IpcError::from)?
             {
                 revalidate_repository(&review, &target, store, provider).await?;
@@ -1242,7 +1262,9 @@ async fn get_review_analysis_manifest_with_progress(
     let manifest =
         load_review_analysis_manifest(review, store, provider, service, progress, emit_resolving)
             .await?;
-    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+    if manifest.complete {
+        send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+    }
     Ok(manifest)
 }
 
@@ -1271,7 +1293,9 @@ pub async fn get_review_analysis_manifest(
         !running,
     )
     .await;
-    if matches!(&result, Err(error) if error.code == IpcErrorCode::NotFound) {
+    if matches!(&result, Err(error) if error.code == IpcErrorCode::NotFound)
+        || matches!(&result, Ok(manifest) if !manifest.complete && !running)
+    {
         let key = target.pull_request.id.as_str().to_owned();
         let head_oid = target.pull_request.head_oid.as_str().to_owned();
         let account_id = target.account.id.as_str().to_owned();

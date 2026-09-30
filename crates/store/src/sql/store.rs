@@ -4,7 +4,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::{
     LocalPullRequestId, LocalRepositoryIdentity, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
-    ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    ReviewAnalysisPage, ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest,
 };
 
 use crate::sql::error::{unwrap_transaction, write_transaction, SqlTransactionError};
@@ -199,6 +200,54 @@ pub fn publish_review_analysis(
             review_analysis::publish_review_analysis(
                 connection, baseline, analysis, inventory, capture, saved_at,
             )
+        },
+    )
+}
+
+pub fn begin_review_analysis_publication(
+    connection: &mut SqliteConnection,
+    baseline: &ReviewPublicationBaseline,
+    analysis: &ReviewAnalysis,
+    inventory: &ReviewAnalysisInventory,
+    capture: &ReviewComparisonCapture,
+    saved_at: i64,
+) -> Result<shared_types::ReviewAnalysisManifest> {
+    write_transaction(
+        connection,
+        PUBLISH_REVIEW_ANALYSIS_OPERATION,
+        REVIEW_ANALYSIS_TABLE,
+        |connection| {
+            review_analysis::begin_review_analysis_publication(
+                connection, baseline, analysis, inventory, capture, saved_at,
+            )
+        },
+    )
+}
+
+pub fn publish_review_analysis_stack(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    page: &ReviewAnalysisPage,
+) -> Result<shared_types::ReviewAnalysisManifest> {
+    write_transaction(
+        connection,
+        PUBLISH_REVIEW_ANALYSIS_OPERATION,
+        REVIEW_ANALYSIS_TABLE,
+        |connection| review_analysis::publish_review_analysis_stack(connection, scope, page),
+    )
+}
+
+pub fn complete_review_analysis_publication(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    generation: &str,
+) -> Result<()> {
+    write_transaction(
+        connection,
+        PUBLISH_REVIEW_ANALYSIS_OPERATION,
+        REVIEW_ANALYSIS_TABLE,
+        |connection| {
+            review_analysis::complete_review_analysis_publication(connection, scope, generation)
         },
     )
 }

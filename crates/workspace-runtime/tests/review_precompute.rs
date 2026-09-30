@@ -5,7 +5,7 @@ use std::time::Duration;
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 use shared_types::team_membership::PrTeamMembershipStatus;
 use shared_types::{ReviewRepositoryPhase, ReviewRepositoryProgress};
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{mpsc, Notify, Semaphore};
 use workspace_runtime::review_precompute::{
     complete_pr_sync_with_precompute, enqueue_missing_review_precompute, ReviewPrecomputeQueue,
     REVIEW_PRECOMPUTE_CAPACITY,
@@ -199,40 +199,77 @@ async fn replacing_head_cancels_running_work_and_skips_obsolete_queue_entries() 
 }
 
 #[tokio::test]
-async fn global_capacity_counts_jobs_across_accounts_and_replacement_reclaims_a_slot() {
+async fn capacity_overflow_waits_for_admitted_work_and_drains_without_failure() {
+    let queue = ReviewPrecomputeQueue::default();
+    let overflow = 3;
+    let count = REVIEW_PRECOMPUTE_CAPACITY + overflow;
+    let gate = Arc::new(Semaphore::new(0));
+    let (started, mut received) = mpsc::unbounded_channel();
+    for number in 0..count {
+        let permit = Arc::clone(&gate);
+        let sender = started.clone();
+        queue
+            .enqueue("account".into(), format!("review-{number}"), "head".into(), async move {
+                sender.send(number).expect("start receiver");
+                permit.acquire().await.expect("release permit").forget();
+                Ok(())
+            })
+            .expect("enqueue work and backlog");
+    }
+    for number in 0..count {
+        assert!(queue
+            .progress(&format!("review-{number}"), "head")
+            .expect("queued progress")
+            .is_some());
+        assert!(queue
+            .failure(&format!("review-{number}"), "head")
+            .expect("failure lookup")
+            .is_none());
+    }
+    for number in 0..count {
+        assert_eq!(
+            tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("job starts"),
+            Some(number)
+        );
+        gate.add_permits(1);
+    }
+    queue.shutdown_and_drain().await.expect("drain");
+    for number in 0..count {
+        assert!(queue
+            .failure(&format!("review-{number}"), "head")
+            .expect("settled failure lookup")
+            .is_none());
+    }
+}
+
+#[tokio::test]
+async fn cancelling_an_admitted_job_promotes_the_oldest_backlog_job() {
     let queue = ReviewPrecomputeQueue::default();
     for number in 0..REVIEW_PRECOMPUTE_CAPACITY {
         queue
             .enqueue(
-                format!("account-{}", number % 2),
+                "account".into(),
                 format!("review-{number}"),
-                "old".into(),
+                "head".into(),
                 std::future::pending(),
             )
-            .expect("admit within global capacity");
+            .expect("fill admitted capacity");
     }
-    let error = queue
-        .enqueue("third".into(), "overflow".into(), "head".into(), std::future::pending())
-        .expect_err("global queue must refuse the next job");
-    assert!(matches!(error, shared_errors::Error::SchedulerSaturated { .. }));
-    for version in 0..REVIEW_PRECOMPUTE_CAPACITY {
-        queue
-            .enqueue(
-                "account-0".into(),
-                "review-0".into(),
-                format!("new-{version}"),
-                std::future::pending(),
-            )
-            .expect("replace existing review even at capacity");
-    }
-    assert!(queue.progress("review-0", "old").expect("old progress").is_none());
-    queue.cancel("review-1").expect("remove pending review");
+    let (started, mut received) = mpsc::unbounded_channel();
     queue
-        .enqueue("third".into(), "overflow".into(), "head".into(), async { Ok(()) })
-        .expect("cancelled review releases capacity");
-    queue.cancel_account("account-0").expect("cancel first account");
-    queue.cancel_account("account-1").expect("cancel second account");
-    queue.cancel_account("third").expect("cancel third account");
+        .enqueue("other".into(), "overflow".into(), "head".into(), async move {
+            started.send(()).expect("overflow receiver");
+            Ok(())
+        })
+        .expect("backlog overflow");
+    assert!(received.try_recv().is_err());
+    queue.cancel("review-1").expect("release admitted slot");
+    assert_eq!(
+        tokio::time::timeout(TEST_DEADLINE, received.recv()).await.expect("promoted start"),
+        Some(())
+    );
+    assert!(queue.failure("overflow", "head").expect("overflow failure lookup").is_none());
+    queue.cancel_account("account").expect("cancel remaining work");
     queue.shutdown_and_drain().await.expect("drain");
 }
 

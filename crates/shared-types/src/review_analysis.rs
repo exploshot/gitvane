@@ -183,6 +183,14 @@ pub struct ReviewAnalysisManifest {
     pub stack_ids: Vec<String>,
     pub file_ids: Vec<String>,
     pub file_tree_stack_ids: Vec<String>,
+    #[serde(default)]
+    pub pending_stack_ids: Vec<String>,
+    #[serde(default = "review_publication_complete")]
+    pub complete: bool,
+}
+
+fn review_publication_complete() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Type)]
@@ -946,6 +954,8 @@ impl ReviewAnalysis {
             stack_ids: self.stacks.iter().map(|stack| stack.id.clone()).collect(),
             file_ids: self.files.iter().map(|file| file.id.clone()).collect(),
             file_tree_stack_ids: self.file_tree.iter().map(|tree| tree.stack_id.clone()).collect(),
+            pending_stack_ids: Vec::new(),
+            complete: true,
         })
     }
 

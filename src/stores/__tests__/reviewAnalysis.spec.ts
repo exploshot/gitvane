@@ -70,6 +70,7 @@ function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
     orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
     stackIds: stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
     fileTreeStackIds: stacks.map(stack => stack.id),
+    pendingStackIds: [], complete: true,
   }
 }
 
@@ -123,6 +124,46 @@ beforeEach(() => {
 })
 
 describe('review analysis store', () => {
+  it('renders committed stack pages while publication continues', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const plan = visibleDiffAnalysis()
+      plan.stacks = [
+        reviewStack({ id: 'first-stack', title: 'First', explanation: '', fileIds: ['a'] }),
+        reviewStack({ id: 'second-stack', title: 'Second', explanation: '', fileIds: ['b', 'c'] }),
+      ]
+      plan.fileTree = plan.stacks.map(stack => ({ stackId: stack.id, tree: { branches: [] } }))
+      const complete = paged(plan)
+      const snapshots = [
+        { ...complete, pendingStackIds: [...complete.stackIds], complete: false },
+        { ...complete, pendingStackIds: [complete.stackIds[1]!], complete: false },
+        complete,
+      ]
+      let reads = 0
+      mockCommands.getReviewAnalysisManifest.mockImplementation(async () => ok(snapshots[Math.min(reads++, snapshots.length - 1)]))
+      mockCommands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ok(pages[ordinal]))
+      mockCommands.getReviewPrecomputeProgress.mockResolvedValue(ok({
+        phase: 'analyzing', filesDone: 3, filesTotal: 3,
+        stacksDone: 2, stacksTotal: 2, stacksPersisted: 1,
+      }))
+      const store = useReviewAnalysisStore()
+      await store.load(review, headOid)
+      expect(store.active.analysis?.stacks).toHaveLength(0)
+      expect(store.active.analyzing).toBe(true)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await flushPromises()
+      expect(store.active.analysis?.stacks.map(stack => stack.id)).toEqual(['first-stack'])
+      expect(store.active.analyzing).toBe(true)
+      expect(store.active.progress?.stacksPersisted).toBe(1)
+      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      await flushPromises()
+      expect(store.active.analysis?.stacks.map(stack => stack.id)).toEqual(['first-stack', 'second-stack'])
+      expect(store.active.analyzing).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('waits for a running precompute and then reads the persisted manifest', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {

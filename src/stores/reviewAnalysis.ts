@@ -6,6 +6,7 @@ import { unwrapIpc } from '@/api/ipcResult'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
+import { useToastStore } from '@/stores/toasts'
 import {
   analyzePullRequest,
   getReviewDensity,
@@ -46,6 +47,7 @@ import type {
 
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 const REVIEW_DIFF_QUERY_PREFIX = 'review-card-diff:'
+const REVIEW_EXPANSION_TOAST_KEY = 'review-expansion'
 export const REVIEW_PAGE_PIN_LIMIT = 1
 export const REVIEW_RECORD_LIMIT = 8
 
@@ -79,7 +81,7 @@ export interface ReviewAnalysisRecord {
   pageErrors: Record<number, string>
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
-  pageExpansions: Record<number, ReviewNodeId[]>
+  pageExpansions: Record<number, Set<string>>
   activeOrdinal: number
   pinnedOrdinals: number[]
   density: ReviewDensity
@@ -198,8 +200,8 @@ function sameReviewNode(left: ReviewNodeId, right: ReviewNodeId): boolean {
     && (left.kind === 'file' || right.kind === 'section' && left.sectionId === right.sectionId)
 }
 
-function loadedExpansions(record: ReviewAnalysisRecord): ReviewNodeId[] {
-  return Object.values(record.pageExpansions).flat()
+function reviewNodeKey(node: ReviewNodeId): string {
+  return JSON.stringify(node.kind === 'file' ? [node.kind, node.fileId] : [node.kind, node.fileId, node.sectionId])
 }
 
 function emptyRecord(): ReviewAnalysisRecord {
@@ -549,7 +551,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }
         record.pages[ordinal] = markRaw(page)
-        record.pageExpansions[ordinal] = expandedNodes
+        record.pageExpansions[ordinal] = new Set(expandedNodes.map(reviewNodeKey))
+        record.expandedNodes.push(...expandedNodes)
         this.evictPages(record)
         record.analysis = assembledAnalysis(record)
       } catch (reason: unknown) {
@@ -571,7 +574,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           delete record.pageExpansions[ordinal]
         }
       }
-      record.expandedNodes = loadedExpansions(record)
+      record.expandedNodes = record.expandedNodes.filter(node => {
+        const ordinal = Object.entries(record.pages).find(([, page]) => page.stack.fileIds.includes(node.fileId))?.[0]
+        return ordinal !== undefined && record.pageExpansions[Number(ordinal)]?.has(reviewNodeKey(node))
+      })
     },
     async focusStack(ordinal: number): Promise<void> {
       const record = this.active
@@ -748,14 +754,24 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             if (ordinal !== undefined) {
               const nodes = record.pageExpansions[ordinal]
               if (nodes === undefined) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
-              record.pageExpansions[ordinal] = delta.expanded
-                ? [...nodes.filter(node => !sameReviewNode(node, delta.nodeId)), delta.nodeId]
-                : nodes.filter(node => !sameReviewNode(node, delta.nodeId))
-              record.expandedNodes = loadedExpansions(record)
+              const key = reviewNodeKey(delta.nodeId)
+              const currentlyExpanded = nodes.has(key)
+              if (delta.expanded && !currentlyExpanded) {
+                nodes.add(key)
+                record.expandedNodes.push(delta.nodeId)
+              } else if (!delta.expanded && currentlyExpanded) {
+                nodes.delete(key)
+                const index = record.expandedNodes.findIndex(node => sameReviewNode(node, delta.nodeId))
+                if (index < 0) throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
+                record.expandedNodes.splice(index, 1)
+              }
             }
           }
         } catch (reason: unknown) {
-          if (this.activeScopeKey === scopeKey) fail(record, reason)
+          if (this.activeScopeKey === scopeKey) {
+            const failure = reviewAnalysisMessage(reason)
+            useToastStore().show({ key: REVIEW_EXPANSION_TOAST_KEY, kind: 'error', message: failure.message })
+          }
         }
       }
       const previous = expansionWrites.get(toRaw(this))

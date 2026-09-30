@@ -617,16 +617,17 @@ pub async fn poll_pull_request_inbox_with_refresh<
     S: PullRequestInboxSource,
     K: PrInboxChangeSink,
     F: Future<Output = ()>,
+    R: FnOnce(Vec<String>) -> F,
 >(
     store: &store::SqlStore,
     gate: &PullRequestInboxGate,
     accounts: &[InboxAccount<S>],
     sink: &K,
     clock: &dyn Clock,
-    refresh: F,
+    refresh: R,
 ) -> Result<PrInboxPollOutcome, Error> {
     let outcome = poll_pull_request_inbox_with(store, gate, accounts, sink, clock).await?;
-    refresh.await;
+    refresh(fact_refresh_account_ids(accounts)).await;
     Ok(outcome)
 }
 
@@ -730,8 +731,16 @@ async fn enqueue_fact_refreshes(
     accounts: &[InboxAccount<ConnectionInboxSource>],
     app: AppHandle,
 ) {
+    enqueue_fact_refresh_account_ids(provider, fact_refresh_account_ids(accounts), app).await;
+}
+
+async fn enqueue_fact_refresh_account_ids(
+    provider: &Arc<ProviderService>,
+    provider_account_ids: Vec<String>,
+    app: AppHandle,
+) {
     let emit = app_fact_refresh_emitter(app);
-    for provider_account_id in fact_refresh_account_ids(accounts) {
+    for provider_account_id in provider_account_ids {
         provider.enqueue_fact_refresh_for_account(provider_account_id, Arc::clone(&emit)).await;
     }
 }
@@ -768,7 +777,10 @@ pub async fn poll_pull_request_inbox(
         &accounts,
         &app,
         &SystemClock,
-        enqueue_fact_refreshes(provider.inner(), &accounts, app.clone()),
+        |provider_account_ids| async {
+            enqueue_fact_refresh_account_ids(provider.inner(), provider_account_ids, app.clone())
+                .await;
+        },
     )
     .await
     .map_err(IpcError::from)?;

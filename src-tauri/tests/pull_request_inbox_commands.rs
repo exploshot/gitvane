@@ -778,6 +778,10 @@ async fn unchanged_inbox_poll_dispatches_fact_refresh_for_github_and_gitlab() {
         signal: InboxSignal::Unchanged { poll_interval: None },
         pending: Vec::new(),
     }));
+    github_source.script_signal(Ok(InboxSignalPoll {
+        signal: InboxSignal::Unchanged { poll_interval: None },
+        pending: Vec::new(),
+    }));
     let accounts = vec![
         InboxAccount { id: account_id("gitlab", &provider_account_id), source: Ok(source) },
         InboxAccount {
@@ -792,17 +796,29 @@ async fn unchanged_inbox_poll_dispatches_fact_refresh_for_github_and_gitlab() {
             github_provider_account_id.as_str().to_owned()
         ]
     );
-    let scheduled = AtomicUsize::new(0);
+    let scheduled_accounts = Mutex::new(Vec::new());
 
-    let outcome =
-        poll_pull_request_inbox_with_refresh(&store, &gate, &accounts, &sink, &clock, async {
-            scheduled.fetch_add(1, Ordering::SeqCst);
-        })
-        .await
-        .unwrap();
+    let outcome = poll_pull_request_inbox_with_refresh(
+        &store,
+        &gate,
+        &accounts,
+        &sink,
+        &clock,
+        |provider_account_ids| async {
+            scheduled_accounts.lock().unwrap().extend(provider_account_ids);
+        },
+    )
+    .await
+    .unwrap();
 
     assert!(!outcome.changed);
-    assert_eq!(scheduled.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *scheduled_accounts.lock().unwrap(),
+        vec![
+            provider_account_id.as_str().to_owned(),
+            github_provider_account_id.as_str().to_owned()
+        ]
+    );
     assert!(sink.events().is_empty());
 }
 

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem::size_of;
 use std::sync::Arc;
 
+use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
@@ -34,6 +35,8 @@ const REPLACE_OPERATION: &str = "review_analysis_replace_comparison";
 const SAVE_OPERATION: &str = "review_analysis_save";
 const GET_OPERATION: &str = "review_analysis_get";
 const BACKFILL_OPERATION: &str = "review_analysis_file_index_backfill";
+const SECTION_BACKFILL_OPERATION: &str = "review_analysis_section_index_backfill";
+const SECTION_BACKFILL_USER_VERSION: i32 = 46;
 const SETTINGS_OPERATION: &str = "review_analysis_settings";
 const TEAMMATES_OPERATION: &str = "review_analysis_configured_teammates";
 const EXPANSION_OPERATION: &str = "review_analysis_node_expansion";
@@ -1392,6 +1395,113 @@ fn decode_page(
 struct PendingReviewAnalysisId {
     #[diesel(sql_type = diesel::sql_types::Text)]
     id: String,
+}
+
+#[derive(diesel::QueryableByName)]
+struct SectionBackfillVersion {
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    user_version: i32,
+}
+
+pub fn backfill_review_analysis_sections(connection: &mut SqliteConnection) -> Result<()> {
+    let version: SectionBackfillVersion = diesel::sql_query("PRAGMA user_version")
+        .get_result(connection)
+        .map_err(sql_err(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_SECTIONS_TABLE))?;
+    if version.user_version >= SECTION_BACKFILL_USER_VERSION {
+        return Ok(());
+    }
+    let mut last_id = String::new();
+    loop {
+        let pending: Option<PendingReviewAnalysisId> = diesel::sql_query(
+            "SELECT id FROM review_analysis WHERE id > ?1 ORDER BY id ASC LIMIT 1",
+        )
+        .bind::<diesel::sql_types::Text, _>(&last_id)
+        .get_result(connection)
+        .optional()
+        .map_err(sql_err(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE))?;
+        let Some(pending) = pending else { break };
+        last_id = pending.id.clone();
+        transaction(connection, SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, |connection| {
+            backfill_sections_for_analysis(connection, &pending.id)
+        })?;
+    }
+    connection
+        .batch_execute(&format!("PRAGMA user_version = {SECTION_BACKFILL_USER_VERSION}"))
+        .map_err(sql_err(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_SECTIONS_TABLE))
+}
+
+fn backfill_sections_for_analysis(connection: &mut SqliteConnection, id: &str) -> Result<()> {
+    let row: DbReviewAnalysis = review_analysis::table
+        .find(id)
+        .select(DbReviewAnalysis::as_select())
+        .first(connection)
+        .map_err(|error| {
+            map_backend_error(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
+        })?;
+    let manifest: ReviewAnalysisManifest = match serde_json::from_slice(&row.payload) {
+        Ok(manifest) => manifest,
+        Err(_) => return delete_corrupt_section_analysis(connection, &row.id),
+    };
+    let payload_bytes = match usize::try_from(row.payload_bytes) {
+        Ok(payload_bytes) => payload_bytes,
+        Err(_) => return delete_corrupt_section_analysis(connection, &row.id),
+    };
+    if payload_bytes != row.payload.len() || payload_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES {
+        return delete_corrupt_section_analysis(connection, &row.id);
+    }
+    for position in 0..manifest.stack_ids.len() {
+        let ordinal = i32::try_from(position)
+            .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
+        let chunk = review_analysis_chunk::table
+            .filter(review_analysis_chunk::review_analysis_id.eq(&row.id))
+            .filter(review_analysis_chunk::ordinal.eq(ordinal))
+            .select(DbReviewAnalysisChunk::as_select())
+            .first(connection)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error)
+            })?;
+        let Some(chunk) = chunk else {
+            return delete_corrupt_section_analysis(connection, &row.id);
+        };
+        let page = match decode_page(chunk, &manifest) {
+            Ok(page) => page,
+            Err(Error::Validation { .. }) => {
+                return delete_corrupt_section_analysis(connection, &row.id);
+            }
+            Err(error) => return Err(error),
+        };
+        for file in &page.files {
+            if let Some(tree) = &file.section_tree {
+                for section in &tree.sections {
+                    diesel::insert_into(review_analysis_sections::table)
+                        .values(DbNewReviewAnalysisSection {
+                            review_analysis_id: &row.id,
+                            section_node_id: section_node_id(&file.id, &section.id),
+                            file_id: &file.id,
+                            ordinal,
+                        })
+                        .on_conflict_do_nothing()
+                        .execute(connection)
+                        .map_err(|error| {
+                            map_backend_error(
+                                SECTION_BACKFILL_OPERATION,
+                                REVIEW_ANALYSIS_SECTIONS_TABLE,
+                                error,
+                            )
+                        })?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn delete_corrupt_section_analysis(connection: &mut SqliteConnection, id: &RecordId) -> Result<()> {
+    diesel::delete(review_analysis::table.find(id)).execute(connection).map_err(|error| {
+        map_backend_error(SECTION_BACKFILL_OPERATION, REVIEW_ANALYSIS_TABLE, error)
+    })?;
+    Ok(())
 }
 
 pub fn backfill_review_analysis_file_index(connection: &mut SqliteConnection) -> Result<()> {

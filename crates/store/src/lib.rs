@@ -269,7 +269,10 @@ pub use sql::{
     SUBMISSION_STACK_STEP_ACTION_VERSION, TRANSITION_STACK_OPERATION, WRITE_STACK_OPERATION,
 };
 #[cfg(feature = "test-fixtures")]
-pub use sql::{backfill_review_analysis_file_index, take_review_analysis_page_decode_count};
+pub use sql::{
+    backfill_review_analysis_file_index, backfill_review_analysis_sections,
+    take_review_analysis_page_decode_count,
+};
 #[cfg(feature = "test-fixtures")]
 pub use sql::{upsert_provider_repository, upsert_repository};
 

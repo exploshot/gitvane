@@ -2494,7 +2494,7 @@ fn section_toggle_validates_by_index_with_an_unreadable_page() {
 }
 
 #[test]
-fn sections_migration_discards_published_analyses_for_recomputation() {
+fn sections_migration_preserves_analysis_and_expansion_choices() {
     use store::sql_schema::{review_analysis, review_analysis_chunk, review_analysis_sections};
 
     let directory = scratch();
@@ -2515,15 +2515,33 @@ fn sections_migration_discards_published_analyses_for_recomputation() {
         .get_result(&mut connection)
         .expect("section index count");
     assert_eq!(indexed, 1);
+    let expansions = [
+        ReviewNodeId::File { file_id: "file-section".to_string() },
+        ReviewNodeId::Section {
+            file_id: "file-section".to_string(),
+            section_id: "section-main".to_string(),
+        },
+    ];
+    for node_id in &expansions {
+        set_review_node_expanded(
+            &mut connection,
+            &SetReviewNodeExpandedRequest {
+                scope: scope(),
+                node_id: node_id.clone(),
+                expanded: true,
+            },
+        )
+        .expect("expansion saved before upgrade");
+    }
     let reverted =
         connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
     assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
     let prior: i64 =
         review_analysis::table.count().get_result(&mut connection).expect("prior analysis count");
     assert_eq!(prior, 1);
-    let applied =
-        connection.run_next_migration(store::MIGRATIONS).expect("apply sections migration");
-    assert_eq!(applied.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    drop(connection);
+    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
+        .expect("upgrade backfills sections");
     let remaining: i64 = review_analysis::table
         .count()
         .get_result(&mut connection)
@@ -2536,7 +2554,127 @@ fn sections_migration_discards_published_analyses_for_recomputation() {
         .count()
         .get_result(&mut connection)
         .expect("remaining section count");
-    assert_eq!((remaining, chunks, sections), (0, 0, 0));
+    assert_eq!((remaining, chunks, sections), (1, 1, 1));
+    let loaded = load_review_node_expansions(&mut connection, &scope(), 0)
+        .expect("expansions load after upgrade")
+        .expect("analysis preserved after upgrade");
+    assert_eq!(loaded.len(), expansions.len());
+    for node_id in &expansions {
+        assert!(loaded.contains(node_id));
+    }
+}
+
+#[test]
+fn sections_migration_removes_analysis_with_unreadable_page() {
+    use store::sql_schema::{
+        review_analysis, review_analysis_chunk, review_analysis_node_expansion,
+    };
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &section_analysis(),
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest {
+            scope: scope(),
+            node_id: ReviewNodeId::Section {
+                file_id: "file-section".to_string(),
+                section_id: "section-main".to_string(),
+            },
+            expanded: true,
+        },
+    )
+    .expect("section expanded");
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let changed = diesel::update(review_analysis_chunk::table)
+        .set((
+            review_analysis_chunk::payload.eq(vec![b'{', b'}']),
+            review_analysis_chunk::payload_bytes.eq(2),
+        ))
+        .execute(&mut connection)
+        .expect("corrupt stored page");
+    assert_eq!(changed, 1);
+    drop(connection);
+    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
+        .expect("upgrade removes corrupt analysis");
+    let analyses: i64 =
+        review_analysis::table.count().get_result(&mut connection).expect("analyses");
+    let expansions: i64 = review_analysis_node_expansion::table
+        .count()
+        .get_result(&mut connection)
+        .expect("expansions");
+    assert_eq!((analyses, expansions), (0, 0));
+}
+
+#[test]
+fn sections_backfill_is_idempotent_after_interruption() {
+    use store::sql_schema::review_analysis_sections;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &section_analysis(),
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("apply sections migration");
+    assert_eq!(applied.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    store::backfill_review_analysis_sections(&mut connection).expect("first backfill");
+    connection.batch_execute("PRAGMA user_version = 0").expect("simulate interrupted marker");
+    store::backfill_review_analysis_sections(&mut connection).expect("repeated backfill");
+    let sections: i64 =
+        review_analysis_sections::table.count().get_result(&mut connection).expect("section count");
+    assert_eq!(sections, 1);
+}
+
+#[test]
+fn sections_backfill_does_not_rescan_analysis_without_sections() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison saved");
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("analysis without sections saved");
+    let reverted =
+        connection.revert_last_migration(store::MIGRATIONS).expect("revert sections migration");
+    assert_eq!(reverted.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    let applied =
+        connection.run_next_migration(store::MIGRATIONS).expect("apply sections migration");
+    assert_eq!(applied.to_string(), SECTION_INDEX_MIGRATION_VERSION);
+    store::take_review_analysis_page_decode_count();
+    store::backfill_review_analysis_sections(&mut connection).expect("first backfill");
+    assert_eq!(store::take_review_analysis_page_decode_count(), 1);
+    store::backfill_review_analysis_sections(&mut connection).expect("completed backfill");
+    assert_eq!(store::take_review_analysis_page_decode_count(), 0);
 }
 
 #[test]

@@ -210,13 +210,16 @@ const routeRows = computed<readonly RouteFileRow[]>(() => {
 })
 const routeFileCount = computed(() => routeRows.value.length)
 const activeRouteFileId = ref<string | null>(null)
-watch([() => props.expandedNodeKeysByStackId, routeRows], ([nodesByStackId]) => {
-  const expandedFileIds = new Set(routeRows.value.filter(row =>
-    nodesByStackId.get(row.stack.id)?.has(expansionNodeKey({ kind: 'file', fileId: row.entry.file.id })))
-    .map(row => row.entry.file.id))
-  if (activeRouteFileId.value !== null && expandedFileIds.has(activeRouteFileId.value)
-    && routeRows.value.some(row => row.entry.file.id === activeRouteFileId.value)) return
-  activeRouteFileId.value = routeRows.value.find(row => expandedFileIds.has(row.entry.file.id))?.entry.file.id ?? null
+const expandedRouteRows = computed(() => routeRows.value.filter(row =>
+  props.expandedNodeKeysByStackId.get(row.stack.id)?.has(expansionNodeKey({ kind: 'file', fileId: row.entry.file.id }))))
+function nextExpandedRouteFileId(afterFileId: string | null, excludedFileId: string | null = null): string | null {
+  const afterRow = routeRows.value.find(row => row.entry.file.id === afterFileId)
+  const available = expandedRouteRows.value.filter(row => row.entry.file.id !== excludedFileId)
+  return (available.find(row => afterRow === undefined || row.ordinal > afterRow.ordinal) ?? available[0])?.entry.file.id ?? null
+}
+watch(expandedRouteRows, (rows) => {
+  if (activeRouteFileId.value !== null && rows.some(row => row.entry.file.id === activeRouteFileId.value)) return
+  activeRouteFileId.value = nextExpandedRouteFileId(activeRouteFileId.value)
 }, { immediate: true })
 const activeRouteFile = computed(() => routeRows.value.find(row => row.entry.file.id === activeRouteFileId.value) ?? null)
 const routeWindowStart = computed(() => routeFileCount.value <= REVIEW_ROUTE_FILE_WINDOW_THRESHOLD ? 0
@@ -251,7 +254,12 @@ function unfold(group: ReviewFoldGroup): void {
 }
 
 function updateRouteNode(request: SetReviewNodeExpandedRequest): void {
-  if (request.nodeId.kind === 'file') activeRouteFileId.value = request.expanded ? request.nodeId.fileId : null
+  if (request.nodeId.kind === 'file') {
+    if (request.expanded) activeRouteFileId.value = request.nodeId.fileId
+    else if (activeRouteFileId.value === request.nodeId.fileId) {
+      activeRouteFileId.value = nextExpandedRouteFileId(request.nodeId.fileId, request.nodeId.fileId)
+    }
+  }
   emit('setNodeExpanded', request)
 }
 

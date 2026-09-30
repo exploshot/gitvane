@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { nextTick, reactive } from 'vue'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import { expansionNodeKey } from '@/composables/useReviewDensity'
@@ -8,6 +9,7 @@ import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
+  REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
 } from '@/constants/reviewAnalysis'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewAnalysisManifest, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
@@ -180,6 +182,42 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.find('[data-route-ordinal="0"]').exists()).toBe(false)
     expect(wrapper.get('.review-analysis-expanded-file').findAll('.review-analysis-section')).toHaveLength(2)
     expect(wrapper.get('[data-route-ordinal="110"]').attributes('style')).toContain(`height: ${rowHeight}px`)
+  })
+
+  it('keeps another expanded file in the large-route detail when the active file collapses', async () => {
+    const fileCount = REVIEW_ROUTE_FILE_WINDOW_THRESHOLD + 1
+    const plan = analysis()
+    plan.files = Array.from({ length: fileCount }, (_, index) => reviewFile({
+      id: `file-${index}`, path: `src/file-${index}.ts`, previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null,
+    }))
+    plan.stacks = [reviewStack({ id: 'request-path', title: 'Request path', explanation: '', fileIds: plan.files.map(file => file.id) })]
+    plan.fileTree = [{ stackId: 'request-path', tree: { branches: [] } }]
+    const first = plan.files[0]
+    const last = plan.files[fileCount - 1]
+    if (first === undefined || last === undefined) throw new Error('large-route fixture is missing files')
+    const keys = reactive(expandedNodeKeysByStackId([
+      { kind: 'file', fileId: first.id }, { kind: 'file', fileId: last.id },
+    ], plan))
+    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: plan, density: '10x', expandedNodeKeysByStackId: keys } })
+    const detail = () => wrapper.get('.review-analysis-expanded-file-header').text()
+    expect(plan.files.length).toBeGreaterThan(REVIEW_ROUTE_FILE_WINDOW_THRESHOLD)
+    expect(keys.get('request-path')?.size).toBe(2)
+    expect(detail()).toContain(first.path)
+
+    keys.get('request-path')?.delete(expansionNodeKey({ kind: 'file', fileId: first.id }))
+    await nextTick()
+    expect(detail()).toContain(last.path)
+
+    keys.get('request-path')?.add(expansionNodeKey({ kind: 'file', fileId: first.id }))
+    await nextTick()
+    expect(keys.get('request-path')?.size).toBe(2)
+    await wrapper.get('.review-analysis-expanded-file-header button').trigger('click')
+    expect(wrapper.emitted('setNodeExpanded')?.at(-1)?.[0]).toEqual({
+      scope: plan.scope, nodeId: { kind: 'file', fileId: last.id }, expanded: false,
+    })
+    expect(detail()).toContain(first.path)
   })
 
   it('offers re-analysis for an invalid stored page and retry for a transient failure', async () => {

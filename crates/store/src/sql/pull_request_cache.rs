@@ -1,6 +1,7 @@
 // see NGG-226
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::sql::db_models::{
     DbProviderAccount, DbProviderRepository, DbPullRequest, DbPullRequestSyncState,
@@ -33,6 +34,15 @@ const CURSOR_SCOPE_MISMATCH: &str = "pull request cache cursor scope mismatch";
 const CURSOR_REVISION_MISMATCH: &str = "pull request cache cursor revision changed";
 const CURSOR_EMPTY_PAGE: &str = "pull request cache page returned no items to anchor cursor";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request cache page limit is not representable";
+const CURRENT_TIME_UNAVAILABLE: &str = "pull request cache clock is unavailable";
+
+fn current_unix_seconds() -> Result<i64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Validation { reason: CURRENT_TIME_UNAVAILABLE.to_owned() })?;
+    i64::try_from(elapsed.as_secs())
+        .map_err(|_| Error::Validation { reason: CURRENT_TIME_UNAVAILABLE.to_owned() })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestCacheRegistration {
@@ -190,6 +200,7 @@ fn repository_needs_fact_refresh(
     conn: &mut SqliteConnection,
     repository_id: &RecordId,
     provider_kind: StoredProviderKind,
+    now: i64,
 ) -> diesel::QueryResult<bool> {
     use crate::sql::schema::pull_request::dsl as pr_dsl;
 
@@ -205,7 +216,8 @@ fn repository_needs_fact_refresh(
                     .or(pr_dsl::has_conflict.is_null().and(
                         pr_dsl::conflict_attempt_head_oid
                             .is_null()
-                            .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid)),
+                            .or(pr_dsl::conflict_attempt_head_oid.ne(pr_dsl::head_oid))
+                            .or(pr_dsl::conflict_retry_after.le(now)),
                     )),
             )),
         ),
@@ -396,6 +408,7 @@ pub fn read_pull_request_cache(
     scope: &PullRequestSyncScope,
     after: Option<&PullRequestCacheCursor>,
 ) -> Result<PullRequestCacheSnapshot> {
+    let now = current_unix_seconds()?;
     unwrap_transaction(
         READ_CACHE_OPERATION,
         PULL_REQUEST_TABLE,
@@ -518,8 +531,12 @@ pub fn read_pull_request_cache(
                 .find(&scope.provider_account_id)
                 .select(account_dsl::provider_kind)
                 .first(conn)?;
-            let needs_fact_refresh =
-                repository_needs_fact_refresh(conn, &scope.provider_repository_id, provider_kind)?;
+            let needs_fact_refresh = repository_needs_fact_refresh(
+                conn,
+                &scope.provider_repository_id,
+                provider_kind,
+                now,
+            )?;
             let refresh_pending: bool = diesel::select(diesel::dsl::exists(
                 sync_dsl::pull_request_sync_state
                     .filter(sync_dsl::provider_repository_id.eq(&scope.provider_repository_id))
@@ -555,6 +572,7 @@ pub fn list_pull_request_cache_targets(
     connection: &mut SqliteConnection,
     after: Option<&PullRequestCacheTargetCursor>,
 ) -> Result<PullRequestCacheTargets> {
+    let now = current_unix_seconds()?;
     unwrap_transaction(
         LIST_TARGETS_OPERATION,
         PROVIDER_REPOSITORY_TABLE,
@@ -603,7 +621,7 @@ pub fn list_pull_request_cache_targets(
                 .into_iter()
                 .map(|(repo, account)| {
                     let needs_fact_refresh =
-                        repository_needs_fact_refresh(conn, &repo.id, account.provider_kind)?;
+                        repository_needs_fact_refresh(conn, &repo.id, account.provider_kind, now)?;
                     let refresh_pending: bool = diesel::select(diesel::dsl::exists(
                         sync_dsl::pull_request_sync_state
                             .filter(sync_dsl::provider_repository_id.eq(&repo.id))

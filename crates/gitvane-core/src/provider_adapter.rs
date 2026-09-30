@@ -837,19 +837,24 @@ pub struct AdapterPageSource<'a> {
     adapter: &'a Adapter,
     identity: identity::RepositoryIdentity,
     store: &'a store::SqlStore,
+    clock: &'a dyn Clock,
     repository_id: store::RecordId,
     refresh_pending_conflicts: bool,
 }
+
+pub const GITLAB_CONFLICT_DETAIL_RETRY_SECONDS: i64 = 60;
+const GITLAB_CONFLICT_RETRY_TIME_INVALID: &str = "GitLab conflict detail retry time overflowed";
 
 impl<'a> AdapterPageSource<'a> {
     pub fn new(
         adapter: &'a Adapter,
         identity: identity::RepositoryIdentity,
         store: &'a store::SqlStore,
+        clock: &'a dyn Clock,
         repository_id: store::RecordId,
         refresh_pending_conflicts: bool,
     ) -> Self {
-        Self { adapter, identity, store, repository_id, refresh_pending_conflicts }
+        Self { adapter, identity, store, clock, repository_id, refresh_pending_conflicts }
     }
 }
 
@@ -873,6 +878,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
             let mut page =
                 self.adapter.sync_pull_requests(&self.identity, cursor).await?.into_available()?;
             if let Adapter::GitLab(adapter) = self.adapter {
+                let now = self.clock.unix_seconds()?;
                 for item in &mut page.items {
                     if item.state != providers::contract::sync::PullRequestSyncState::Open {
                         continue;
@@ -887,25 +893,63 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                             number,
                         )
                         .await?;
+                    if item.facts.presence.has_conflict && item.facts.has_conflict.is_none() {
+                        if let Some(record) = cached.as_ref().filter(|record| {
+                            record.head_oid.as_str() == item.head_oid
+                                && record.facts.has_conflict.is_some()
+                        }) {
+                            item.facts.has_conflict = record.facts.has_conflict;
+                        }
+                    }
                     if self.refresh_pending_conflicts
                         && item.facts.presence.has_conflict
                         && item.facts.has_conflict.is_none()
-                        && cached
+                        && (cached
                             .as_ref()
                             .and_then(|record| record.facts.conflict_attempt_head_oid.as_ref())
                             .map(store::CommitOid::as_str)
                             != Some(item.head_oid.as_str())
+                            || cached
+                                .as_ref()
+                                .and_then(|record| record.facts.conflict_retry_after)
+                                .is_some_and(|retry_after| retry_after <= now))
                     {
-                        let conflict = adapter
+                        let conflict = match adapter
                             .pull_request_conflict(
                                 &self.identity,
                                 item.number,
                                 item.full_database_id,
                             )
-                            .await?;
+                            .await
+                        {
+                            Ok(conflict) => conflict,
+                            Err(error)
+                                if matches!(
+                                    &error,
+                                    Error::Provider { .. }
+                                        | Error::ProviderResponse { .. }
+                                        | Error::RateLimited { .. }
+                                        | Error::Transport { .. }
+                                ) =>
+                            {
+                                eprintln!("GitLab conflict detail request failed: {error}");
+                                None
+                            }
+                            Err(error) => return Err(error),
+                        };
                         item.facts.has_conflict = conflict;
                         item.facts.presence.has_conflict = true;
                         item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());
+                        item.facts.conflict_retry_after = match conflict {
+                            Some(_) => None,
+                            None => Some(
+                                now.checked_add(GITLAB_CONFLICT_DETAIL_RETRY_SECONDS).ok_or_else(
+                                    || Error::Validation {
+                                        reason: GITLAB_CONFLICT_RETRY_TIME_INVALID.to_owned(),
+                                    },
+                                )?,
+                            ),
+                        };
                     }
                     let cached_head = cached
                         .as_ref()
@@ -1043,6 +1087,7 @@ pub async fn sync_pull_requests_for_adapter(
         adapter,
         identity,
         store,
+        clock,
         scope.provider_repository_id.clone(),
         false,
     );
@@ -1065,6 +1110,7 @@ pub async fn sync_pull_requests_for_adapter_full(
         adapter,
         identity,
         store,
+        clock,
         scope.provider_repository_id.clone(),
         true,
     );

@@ -255,6 +255,7 @@ diesel::table! {
         ci_status -> Nullable<Text>,
         has_conflict -> Nullable<Bool>,
         conflict_attempt_head_oid -> Nullable<Text>,
+        conflict_retry_after -> Nullable<BigInt>,
         is_stacked -> Nullable<Bool>,
         provider_is_stacked -> Nullable<Bool>,
         additions -> Nullable<BigInt>,

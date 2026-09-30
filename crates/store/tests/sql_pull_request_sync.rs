@@ -32,6 +32,8 @@ const OVERLAP_ITEMS: usize = MULTI_PAGE_FIRST_SLICE - MULTI_PAGE_SECOND_START;
 const ROLLBACK_INITIAL_ITEMS: usize = 3;
 const INDUCED_FAIL_KEY: &str = "fail-trigger-pr";
 const TIME_STEP_SECONDS: i64 = 10;
+const FUTURE_RETRY_TIMESTAMP: i64 = i64::MAX;
+const DUE_RETRY_TIMESTAMP: i64 = 0;
 const OVERSIZED_FIELD_LENGTH: usize = MAX_TEXT_FIELD_BYTES + 1;
 const OVERSIZED_PAGE_LENGTH: usize = MAX_PULL_REQUEST_PAGE_SIZE + 1;
 const SQLITE_FOREIGN_KEY_FAILURE: &str = "FOREIGN KEY constraint failed";
@@ -242,6 +244,49 @@ fn unknown_gitlab_conflict_is_requeued_only_after_the_head_changes() {
         .expect("changed cache targets");
     assert_eq!(changed.targets.len(), pending.targets.len());
     assert!(changed.targets[0].needs_fact_refresh);
+}
+
+#[test]
+fn pending_gitlab_conflict_refresh_is_due_only_after_retry_timestamp() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(seeded_id(PROVIDER_ACCOUNT_ID_SEED)))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+    let id = seeded_id(PULL_REQUEST_ID_SEED);
+    let mut record = store::find_pull_request(&mut connection, &id)
+        .expect("pull request lookup")
+        .expect("pull request exists");
+    record.facts.has_conflict = None;
+    record.facts.presence.has_conflict = true;
+    record.facts.conflict_attempt_head_oid = Some(head.clone());
+    record.facts.conflict_retry_after = Some(FUTURE_RETRY_TIMESTAMP);
+    record.facts.change_size_head_oid = Some(head);
+    store::upsert_pull_request(&mut connection, &record).expect("pending conflict stored");
+    let waiting = store::list_pull_request_cache_targets(&mut connection, None)
+        .expect("waiting cache targets");
+    assert_eq!(waiting.targets.len(), 1);
+    assert!(!waiting.targets[0].needs_fact_refresh);
+    let scope = primary_sync_scope();
+    let waiting_snapshot =
+        store::read_pull_request_cache(&mut connection, &scope, None).expect("waiting cache");
+    assert_eq!(waiting_snapshot.items.len(), 1);
+    assert!(!waiting_snapshot.needs_fact_refresh);
+
+    record.facts.conflict_retry_after = Some(DUE_RETRY_TIMESTAMP);
+    store::upsert_pull_request(&mut connection, &record).expect("due conflict stored");
+    let due =
+        store::list_pull_request_cache_targets(&mut connection, None).expect("due cache targets");
+    assert_eq!(due.targets.len(), waiting.targets.len());
+    assert!(due.targets[0].needs_fact_refresh);
+    let due_snapshot =
+        store::read_pull_request_cache(&mut connection, &scope, None).expect("due cache");
+    assert_eq!(due_snapshot.items.len(), waiting_snapshot.items.len());
+    assert!(due_snapshot.needs_fact_refresh);
 }
 
 #[test]

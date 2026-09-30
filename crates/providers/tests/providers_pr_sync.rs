@@ -1478,7 +1478,7 @@ async fn gitlab_conflict_requires_a_completed_merge_check() {
         (Some("cannot_be_merged_recheck"), None, false, None),
         (Some("preparing"), None, false, None),
         (Some("approvals_syncing"), None, false, None),
-        (Some("future_status"), None, false, Some(false)),
+        (Some("future_status"), None, false, None),
         (Some("mergeable"), Some("checking"), false, None),
         (Some("conflict"), Some("checking"), false, None),
         (Some("checking"), None, true, None),
@@ -1524,7 +1524,7 @@ async fn gitlab_conflict_requires_a_completed_merge_check() {
 }
 
 #[tokio::test]
-async fn unknown_gitlab_merge_status_uses_has_conflicts_on_list_and_detail() {
+async fn unknown_gitlab_merge_status_remains_pending_on_list_and_detail() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let mut mr = make_gitlab_mr_node(900, 7, 42, "MR", "opened", None, &[]);
@@ -1541,10 +1541,10 @@ async fn unknown_gitlab_merge_status_uses_has_conflicts_on_list_and_detail() {
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
     assert_eq!(page.items.len(), 1);
     let item = &page.items[0];
-    assert_eq!(item.facts.has_conflict, Some(true));
+    assert_eq!(item.facts.has_conflict, None);
     assert_eq!(
         adapter.pull_request_conflict(&repo, item.number, item.full_database_id).await.unwrap(),
-        Some(true)
+        None
     );
     transport.assert_exhausted(2);
 }

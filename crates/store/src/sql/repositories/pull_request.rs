@@ -145,6 +145,14 @@ impl PullRequestRepository {
                 previous.as_ref().and_then(|stored| stored.conflict_attempt_head_oid.clone())
             })
         };
+        let conflict_retry_after = if repository_changed
+            || record.facts.conflict_attempt_head_oid.is_some()
+            || (presence.has_conflict && record.facts.has_conflict.is_some())
+        {
+            record.facts.conflict_retry_after
+        } else {
+            previous.as_ref().and_then(|stored| stored.conflict_retry_after)
+        };
         let change_size_fetched = presence.additions || presence.deletions;
         let change_size_head_oid = if repository_changed || change_size_fetched {
             record.facts.change_size_head_oid.clone()
@@ -220,6 +228,7 @@ impl PullRequestRepository {
                 pull_request_dsl::ci_status.eq(&ci_status),
                 pull_request_dsl::has_conflict.eq(has_conflict),
                 pull_request_dsl::conflict_attempt_head_oid.eq(&conflict_attempt_head_oid),
+                pull_request_dsl::conflict_retry_after.eq(conflict_retry_after),
                 pull_request_dsl::is_stacked.eq(provider_is_stacked),
                 pull_request_dsl::provider_is_stacked.eq(provider_is_stacked),
                 pull_request_dsl::additions.eq(additions),
@@ -247,6 +256,7 @@ impl PullRequestRepository {
                     || stored.ci_status != ci_status
                     || stored.has_conflict != has_conflict
                     || stored.conflict_attempt_head_oid != conflict_attempt_head_oid
+                    || stored.conflict_retry_after != conflict_retry_after
                     || stored.provider_is_stacked != provider_is_stacked
                     || stored.additions != additions
                     || stored.deletions != deletions

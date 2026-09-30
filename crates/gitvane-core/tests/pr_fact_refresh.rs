@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -7,12 +8,13 @@ use gitvane_core::pr_fact_refresh::{
 };
 use gitvane_core::provider_adapter::{
     sync_pull_requests_for_adapter, sync_pull_requests_for_adapter_full, Adapter,
+    GITLAB_CONFLICT_DETAIL_RETRY_SECONDS,
 };
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
-use providers::contract::time::Clock;
+use providers::contract::time::{Clock, SystemClock};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
@@ -30,6 +32,16 @@ const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const TEST_TIMESTAMP: i64 = 1_700_000_000;
 const TEST_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TEST_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
+
+fn expire_conflict_retry(directory: &Path) {
+    let database = rusqlite::Connection::open(directory.join("state.sqlite3")).unwrap();
+    let due = SystemClock.unix_seconds().unwrap() - RETRY_DUE_OFFSET_SECONDS;
+    let updated = database
+        .execute("UPDATE pull_request SET conflict_retry_after = ?1 WHERE conflict_retry_after IS NOT NULL", [due])
+        .unwrap();
+    assert_eq!(updated, 1);
+}
 
 struct FixedClock;
 
@@ -375,7 +387,7 @@ async fn capped_gitlab_change_size_stays_settled_for_the_same_head() {
 }
 
 #[tokio::test]
-async fn unavailable_gitlab_conflict_attempt_is_not_repeated_for_the_same_head() {
+async fn pending_gitlab_conflict_detail_waits_for_retry_interval() {
     let mut mr = gitlab_merge_request("checking", "checking", false);
     mr.as_object_mut().unwrap().remove("has_conflicts");
     let transport = Arc::new(ScriptedTransport {
@@ -407,7 +419,7 @@ async fn unavailable_gitlab_conflict_attempt_is_not_repeated_for_the_same_head()
         &connected.adapter,
         &connected.account,
         &repository,
-        &FixedClock,
+        &SystemClock,
     )
     .await
     .unwrap();
@@ -415,12 +427,13 @@ async fn unavailable_gitlab_conflict_attempt_is_not_repeated_for_the_same_head()
     assert_eq!(pending.targets.len(), 1);
     assert!(pending.targets[0].needs_fact_refresh);
 
+    let attempted_at = SystemClock.unix_seconds().unwrap();
     sync_pull_requests_for_adapter_full(
         &sql,
         &connected.adapter,
         &connected.account,
         &repository,
-        &FixedClock,
+        &SystemClock,
     )
     .await
     .unwrap();
@@ -437,6 +450,9 @@ async fn unavailable_gitlab_conflict_attempt_is_not_repeated_for_the_same_head()
         cached.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str),
         Some(TEST_HEAD)
     );
+    assert!(cached.facts.conflict_retry_after.is_some_and(|retry_after| {
+        retry_after >= attempted_at + GITLAB_CONFLICT_DETAIL_RETRY_SECONDS
+    }));
     let settled = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(settled.targets.len(), pending.targets.len());
     assert!(!settled.targets[0].needs_fact_refresh);
@@ -446,7 +462,7 @@ async fn unavailable_gitlab_conflict_attempt_is_not_repeated_for_the_same_head()
         &connected.adapter,
         &connected.account,
         &repository,
-        &FixedClock,
+        &SystemClock,
     )
     .await
     .unwrap();
@@ -457,6 +473,99 @@ async fn unavailable_gitlab_conflict_attempt_is_not_repeated_for_the_same_head()
     assert_eq!(requests.len(), 5);
     assert_eq!(requests[3].url().path(), "/api/v4/projects/42/merge_requests/7");
     assert_eq!(requests[4].url().path(), "/api/v4/projects/42/merge_requests");
+    assert!(transport.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn pending_gitlab_conflict_resolves_on_the_same_head_after_retry_and_stays_settled() {
+    let pending = gitlab_merge_request("checking", "checking", false);
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([pending.clone()])),
+                response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(json!([pending.clone()])),
+                response(pending.clone()),
+                response(json!([pending.clone()])),
+                response(gitlab_merge_request("cannot_be_merged", "conflict", true)),
+                response(json!([pending])),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://gitlab.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(waiting.targets.len(), 1);
+    assert!(!waiting.targets[0].needs_fact_refresh);
+    expire_conflict_retry(directory.path());
+    let due = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(due.targets.len(), waiting.targets.len());
+    assert!(due.targets[0].needs_fact_refresh);
+
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let matching =
+        sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
+    assert_eq!(matching.pull_requests.len(), 1);
+    assert_eq!(matching.pull_requests[0].facts.has_conflict, Some(true));
+    assert_eq!(matching.pull_requests[0].facts.conflict_retry_after, None);
+    let settled = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(settled.targets.len(), due.targets.len());
+    assert!(!settled.targets[0].needs_fact_refresh);
+
+    sync_pull_requests_for_adapter_full(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    let retained =
+        sql.list_pull_requests_matching_filter(PrQuery::HasConflict(true)).await.unwrap();
+    assert_eq!(retained.pull_requests.len(), matching.pull_requests.len());
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 7);
+    assert_eq!(requests[3].url().path(), "/api/v4/projects/42/merge_requests/7");
+    assert_eq!(requests[5].url().path(), requests[3].url().path());
+    assert_eq!(requests[6].url().path(), "/api/v4/projects/42/merge_requests");
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -493,7 +602,7 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
         &connected.adapter,
         &connected.account,
         &repository,
-        &FixedClock,
+        &SystemClock,
     )
     .await
     .unwrap();
@@ -501,16 +610,15 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
     assert_eq!(targets.targets.len(), 1);
     assert!(targets.targets[0].needs_fact_refresh);
 
-    let error = sync_pull_requests_for_adapter_full(
+    sync_pull_requests_for_adapter_full(
         &sql,
         &connected.adapter,
         &connected.account,
         &repository,
-        &FixedClock,
+        &SystemClock,
     )
     .await
-    .expect_err("detail request must fail the sync");
-    assert!(matches!(error, Error::ProviderResponse { status_code: 400, .. }));
+    .unwrap();
     let cached = sql
         .find_pull_request_by_provider_repository_and_number(
             targets.targets[0].provider_repository_id.clone(),
@@ -520,23 +628,31 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
         .unwrap()
         .expect("pending merge request");
     assert_eq!(cached.facts.has_conflict, None);
-    assert_eq!(cached.facts.conflict_attempt_head_oid, None);
+    assert_eq!(
+        cached.facts.conflict_attempt_head_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_HEAD)
+    );
+    assert!(cached.facts.conflict_retry_after.is_some());
     let scope = store::PullRequestSyncScope {
         provider_account_id: targets.targets[0].provider_account_id.clone(),
         provider_repository_id: targets.targets[0].provider_repository_id.clone(),
     };
-    let failed = sql.find_pull_request_sync_state(scope).await.unwrap().expect("sync state");
-    assert_eq!(failed.status, store::PullRequestSyncStatus::Failed);
-    let still_pending = sql.list_pull_request_cache_targets(None).await.unwrap();
-    assert_eq!(still_pending.targets.len(), targets.targets.len());
-    assert!(still_pending.targets[0].needs_fact_refresh);
+    let completed = sql.find_pull_request_sync_state(scope).await.unwrap().expect("sync state");
+    assert_eq!(completed.status, store::PullRequestSyncStatus::Complete);
+    let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(waiting.targets.len(), targets.targets.len());
+    assert!(!waiting.targets[0].needs_fact_refresh);
+    expire_conflict_retry(directory.path());
+    let due = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(due.targets.len(), targets.targets.len());
+    assert!(due.targets[0].needs_fact_refresh);
 
     sync_pull_requests_for_adapter_full(
         &sql,
         &connected.adapter,
         &connected.account,
         &repository,
-        &FixedClock,
+        &SystemClock,
     )
     .await
     .unwrap();

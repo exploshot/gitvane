@@ -91,7 +91,11 @@ impl GitlabMergeStatus {
     fn is_pending(&self) -> bool {
         matches!(
             self,
-            Self::Unchecked | Self::Checking | Self::CannotBeMergedRecheck | Self::Preparing
+            Self::Unchecked
+                | Self::Checking
+                | Self::CannotBeMergedRecheck
+                | Self::Preparing
+                | Self::Other
         )
     }
 
@@ -101,10 +105,11 @@ impl GitlabMergeStatus {
             Self::CannotBeMerged | Self::CanBeMerged | Self::Mergeable | Self::Finished => {
                 has_conflicts
             }
-            Self::Unchecked | Self::Checking | Self::CannotBeMergedRecheck | Self::Preparing => {
-                None
-            }
-            Self::Other => has_conflicts,
+            Self::Unchecked
+            | Self::Checking
+            | Self::CannotBeMergedRecheck
+            | Self::Preparing
+            | Self::Other => None,
         }
     }
 }
@@ -478,6 +483,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         ci_status,
         has_conflict,
         conflict_attempt_head_oid: None,
+        conflict_retry_after: None,
         is_stacked: None,
         additions: None,
         deletions: None,

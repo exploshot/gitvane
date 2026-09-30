@@ -1581,6 +1581,29 @@ fn decode_page(
     Ok(page)
 }
 
+fn decode_indexed_page(row: DbReviewAnalysisChunk, generation: &str) -> Result<ReviewAnalysisPage> {
+    #[cfg(feature = "test-fixtures")]
+    REVIEW_ANALYSIS_PAGE_DECODE_COUNT.with(|count| count.set(count.get() + 1));
+    let bytes = usize::try_from(row.payload_bytes)
+        .map_err(|_| invalid("review analysis stack page byte count is invalid"))?;
+    if bytes != row.payload.len() || bytes > MAX_REVIEW_ANALYSIS_CHUNK_BYTES {
+        return Err(invalid("review analysis stack page byte count is invalid"));
+    }
+    let page: ReviewAnalysisPage = serde_json::from_slice(&row.payload)
+        .map_err(|error| invalid(format!("review analysis stack page is invalid: {error}")))?;
+    let ordinal = u32::try_from(row.ordinal)
+        .map_err(|_| invalid("review analysis stack page ordinal is invalid"))?;
+    if page.generation != generation
+        || page.ordinal != ordinal
+        || page.next_ordinal.is_some_and(|next| ordinal.checked_add(1) != Some(next))
+        || page.stack.id != row.stack_id
+        || page.file_tree.stack_id != row.stack_id
+    {
+        return Err(invalid("review analysis stack page identity is invalid"));
+    }
+    Ok(page)
+}
+
 #[derive(diesel::QueryableByName)]
 struct PendingReviewAnalysisId {
     #[diesel(sql_type = diesel::sql_types::Text)]
@@ -1738,10 +1761,6 @@ pub(crate) fn get_review_analysis_page(
     let Some(row) = fetch_review_analysis_file_header(connection, scope)? else {
         return Ok(None);
     };
-    let manifest = get_review_analysis_manifest(connection, scope)?
-        .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
-    let position = usize::try_from(ordinal)
-        .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
     let ordinal = i32::try_from(ordinal)
         .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
     let chunk = review_analysis_chunk::table
@@ -1753,13 +1772,7 @@ pub(crate) fn get_review_analysis_page(
         .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_CHUNK_TABLE, error))?;
     match chunk {
         Some(chunk) if chunk.review_analysis_id == row.id && chunk.ordinal == ordinal => {
-            if position >= manifest.stack_ids.len() {
-                return Err(invalid("review analysis stack page is outside the manifest"));
-            }
-            if manifest.pending_stack_ids.contains(&chunk.stack_id) {
-                return Err(invalid("review analysis pending stack has a page"));
-            }
-            decode_page(chunk, &manifest).map(Some)
+            decode_indexed_page(chunk, &row.generation).map(Some)
         }
         Some(_) => Err(invalid("review analysis stack page identity is invalid")),
         None => {
@@ -1772,10 +1785,7 @@ pub(crate) fn get_review_analysis_page(
                 .map_err(|error| {
                     map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_FILE_INDEX_TABLE, error)
                 })?;
-            if indexed_ordinal.is_some()
-                || position < manifest.stack_ids.len()
-                    && !manifest.pending_stack_ids.contains(&manifest.stack_ids[position])
-            {
+            if indexed_ordinal.is_some() {
                 Err(invalid("review analysis stack page is missing"))
             } else {
                 Ok(None)

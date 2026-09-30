@@ -501,6 +501,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         && this.requestGeneration === generation
         && (this.activeKey === reviewKey(review, headOid) || this.active.manifest?.scope.headOid === headOid)
         && !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading
+        && !Object.values(this.active.pageLoading).some(Boolean)
         && (this.active.error !== null || Object.keys(this.active.pageErrors).length > 0)
         && toasts.items.some(item => item.id === toastId)
       toastId = toasts.show({
@@ -874,13 +875,17 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
         record.analysis = assembledAnalysis(record)
-        record.loading = false
+        record.loading = true
         record.analyzing = !manifest.complete || queuedProgress !== null
         record.error = null
         record.errorDetails = null
         record.failures = {}
         record.recovery = null
-        await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+        try {
+          await Promise.all([this.focusStack(record.activeOrdinal), this.restorePreferences(manifest.scope, key, generation)])
+        } finally {
+          if (this.isCurrent(key, generation)) record.loading = false
+        }
         if (record.analyzing) void this.followPublication(review, headOid, key, generation, record)
         if (this.isCurrent(key, generation)) this.updateFailureToast({ kind: 'success', review, headOid })
       } catch (reason: unknown) {
@@ -974,6 +979,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pinnedOrdinals = []
         record.activeOrdinal = 0
         record.analysis = assembledAnalysis(record)
+        record.analyzing = true
         record.error = null
         record.errorDetails = null
         record.failures = {}

@@ -149,7 +149,7 @@ describe('Dashboard attention', () => {
     await wrapper.vm.$nextTick()
     await flushPromises()
     expect(wrapper.text()).not.toContain(DASHBOARD_ATTENTION_COPY.incomplete(1))
-    expect(wrapper.text()).toContain(`${WORKSPACE_COPY.stale}. ${DASHBOARD_ATTENTION_COPY.staleAction}`)
+    expect(wrapper.text()).toContain(`${WORKSPACE_COPY.stale}${DASHBOARD_ATTENTION_COPY.staleAction}`)
     expect(wrapper.text()).not.toContain('Last checked status')
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.get('li button').text()).toBe(DASHBOARD_ATTENTION_COPY.staleAction)

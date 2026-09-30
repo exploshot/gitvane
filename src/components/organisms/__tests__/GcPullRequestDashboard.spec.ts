@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
-import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
+import { PR_DASHBOARD_COPY, PR_SEARCH_DEBOUNCE_MS } from '@/constants/pullRequestDashboard'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { IpcError, NormalizedPullRequest, PrPageResponse, ProviderRepository } from '@/types/generated/bindings'
 
@@ -66,6 +66,7 @@ function mountDashboard() {
 }
 
 beforeEach(() => { vi.resetAllMocks() })
+afterEach(() => { vi.useRealTimers() })
 
 describe('GcPullRequestDashboard', () => {
   it('switches filter pills and requests the matching cached page', async () => {
@@ -107,6 +108,32 @@ describe('GcPullRequestDashboard', () => {
     await pills[0]?.trigger('click')
     expect(store.activeView).toBeNull()
     expect(wrapper.findAll('.pr-pill-active')).toHaveLength(1)
+  })
+
+  it('cancels a pending search when a saved view is selected', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const matched = pr({ id: 'matching-view-row', title: 'A matching review' })
+    savedViewApi.listSavedPrViewMatches.mockResolvedValue({
+      rows: [{ pullRequest: matched, repositoryRemoteId: repository.remoteId, repositoryFullPath: repository.fullPath }],
+      truncated: false,
+    })
+    const { wrapper, store } = mountDashboard()
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    vi.useFakeTimers()
+
+    const search = wrapper.get('input[type="search"]')
+    await search.setValue('absent')
+    expect(search.element).toHaveProperty('value', 'absent')
+    expect(store.searchQuery).toBe('')
+    store.setSavedView('account-1', { state: 'open' }, 'open-view')
+    await vi.advanceTimersByTimeAsync(PR_SEARCH_DEBOUNCE_MS)
+    await wrapper.vm.$nextTick()
+
+    expect(search.element).toHaveProperty('value', '')
+    expect(store.searchQuery).toBe('')
+    expect(store.displayItems).toHaveLength(1)
+    expect(store.displayItems[0]?.id).toBe(matched.id)
+    expect(savedViewApi.listSavedPrViewMatches).toHaveBeenCalledWith('account-1', { state: 'open' })
   })
 
   it('shows the refresh spinner state while a sync is in flight and clears it after', async () => {

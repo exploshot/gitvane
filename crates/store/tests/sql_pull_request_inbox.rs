@@ -6,7 +6,7 @@ use store::{
     CredentialReference, ProviderAccountRecord, PullRequestInboxBucket, PullRequestInboxListing,
     PullRequestInboxObservation, PullRequestInboxStatus, PullRequestInboxSweep,
     PullRequestInboxSweepOutcome, PullRequestObservation, PullRequestState, PullRequestSyncFailure,
-    RecordId, FIRST_INBOX_SWEEP_GENERATION,
+    RecordId, StoredProviderKind, FIRST_INBOX_SWEEP_GENERATION,
 };
 
 use crate::sql_support::{
@@ -149,6 +149,54 @@ fn sync_state_rows(connection: &mut SqliteConnection) -> i64 {
     use store::sql_schema::pull_request_sync_state::dsl as sync;
 
     sync::pull_request_sync_state.count().get_result(connection).expect("sync state count")
+}
+
+#[test]
+fn gitlab_inbox_page_derives_stack_membership_without_repository_sync() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    use store::sql_schema::provider_account::dsl as account_dsl;
+    diesel::update(account_dsl::provider_account.find(&account))
+        .set(account_dsl::provider_kind.eq(StoredProviderKind::GitLab))
+        .execute(&mut connection)
+        .expect("GitLab account");
+
+    let begun = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP,
+    )
+    .expect("inbox sweep begun");
+    let mut parent = observe(&open_item("parent", 1, NEWER_UPDATED_AT));
+    parent.pull_request.facts.head_ref_name = Some("parent-branch".to_string());
+    parent.pull_request.facts.base_ref_name = Some("main".to_string());
+    let mut child = observe(&open_item("child", 2, NEWER_UPDATED_AT));
+    child.pull_request.facts.head_ref_name = Some("child-branch".to_string());
+    child.pull_request.facts.base_ref_name = Some("parent-branch".to_string());
+    let page = [parent, child];
+    assert_eq!(page.len(), 2);
+    let applied =
+        store::apply_pull_request_inbox_page(&mut connection, &begun, &page, BASE_TIMESTAMP + STEP)
+            .expect("inbox page applied");
+    assert_eq!(applied.applied, page.len());
+    let all = list(
+        &mut connection,
+        &[account.clone()],
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert!(all.rows.len() >= 2);
+    let stacked = list(
+        &mut connection,
+        &[account],
+        PullRequestInboxBucket::Authored,
+        &PrInboxFilter { query: Some(PrQuery::IsStacked(true)), include_drafts: false },
+        LIST_LIMIT,
+    );
+    assert_eq!(titles(&stacked), vec!["child".to_string()]);
 }
 
 #[test]

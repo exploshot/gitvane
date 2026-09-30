@@ -13,6 +13,8 @@ const LIST_OPERATION: &str = "pull_request_list";
 const FIND_OPERATION: &str = "pull_request_find";
 const FIND_BY_NUMBER_OPERATION: &str = "pull_request_find_by_provider_repository_number";
 const RECONCILE_OPERATION: &str = "pull_request_reconcile_head";
+const RECOMPUTE_STACK_MEMBERSHIP_OPERATION: &str = "pull_request_recompute_stacks";
+const RECOMPUTE_STACK_MEMBERSHIP_SQL: &str = "UPDATE pull_request AS child SET is_stacked = CASE WHEN child.provider_is_stacked = 1 THEN 1 WHEN child.base_ref_name IS NULL THEN child.provider_is_stacked WHEN EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = child.provider_repository_id AND parent.id <> child.id AND parent.state = ? AND parent.head_ref_name = child.base_ref_name) THEN 1 ELSE 0 END WHERE child.provider_repository_id = ? AND (child.provider_is_stacked IS NOT NULL OR child.base_ref_name IS NOT NULL OR child.is_stacked IS NOT NULL)";
 const KEY_OWNED_ELSEWHERE: &str =
     "pull request natural key is already recorded against another record";
 const UNKNOWN_PULL_REQUEST: &str = "pull request does not exist";
@@ -39,6 +41,7 @@ pub(crate) struct PullRequestMetadataChange {
     pub inserted: bool,
     pub closed_changed: bool,
     pub base_changed: bool,
+    pub previous_repository_id: Option<RecordId>,
 }
 
 pub(crate) struct PullRequestRepository;
@@ -101,11 +104,11 @@ impl PullRequestRepository {
             record.facts.has_conflict,
             previous.as_ref().and_then(|stored| stored.has_conflict),
         );
-        let is_stacked = merged_fact(
-            presence.is_stacked,
-            record.facts.is_stacked,
-            previous.as_ref().and_then(|stored| stored.is_stacked),
-        );
+        let provider_is_stacked = if presence.is_stacked || previous.is_none() {
+            record.facts.is_stacked
+        } else {
+            previous.as_ref().and_then(|stored| stored.provider_is_stacked)
+        };
         let additions = merged_fact(
             presence.additions,
             record.facts.additions,
@@ -153,7 +156,8 @@ impl PullRequestRepository {
                 pull_request_dsl::assignees_json.eq(&assignees_json),
                 pull_request_dsl::ci_status.eq(&ci_status),
                 pull_request_dsl::has_conflict.eq(has_conflict),
-                pull_request_dsl::is_stacked.eq(is_stacked),
+                pull_request_dsl::is_stacked.eq(provider_is_stacked),
+                pull_request_dsl::provider_is_stacked.eq(provider_is_stacked),
                 pull_request_dsl::additions.eq(additions),
                 pull_request_dsl::deletions.eq(deletions),
                 pull_request_dsl::changes_count.eq(changes_count),
@@ -176,7 +180,7 @@ impl PullRequestRepository {
                     || stored.assignees_json != assignees_json
                     || stored.ci_status != ci_status
                     || stored.has_conflict != has_conflict
-                    || stored.is_stacked != is_stacked
+                    || stored.provider_is_stacked != provider_is_stacked
                     || stored.additions != additions
                     || stored.deletions != deletions
                     || stored.changes_count != changes_count
@@ -206,7 +210,25 @@ impl PullRequestRepository {
             base_changed: previous
                 .as_ref()
                 .is_some_and(|stored| stored.base_oid.as_ref() != record.base_oid.as_ref()),
+            previous_repository_id: previous.as_ref().and_then(|stored| {
+                (stored.provider_repository_id != record.provider_repository_id)
+                    .then(|| stored.provider_repository_id.clone())
+            }),
         })
+    }
+
+    pub(crate) fn recompute_stack_membership(
+        conn: &mut SqliteConnection,
+        provider_repository_id: &RecordId,
+    ) -> Result<()> {
+        diesel::sql_query(RECOMPUTE_STACK_MEMBERSHIP_SQL)
+            .bind::<diesel::sql_types::Text, _>(PullRequestState::Open.as_str())
+            .bind::<diesel::sql_types::Text, _>(provider_repository_id.as_str())
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(RECOMPUTE_STACK_MEMBERSHIP_OPERATION, PULL_REQUEST_TABLE, error)
+            })?;
+        Ok(())
     }
 
     pub(crate) fn reconcile_head(

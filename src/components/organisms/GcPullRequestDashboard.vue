@@ -32,7 +32,13 @@ const debouncedSearch = useDebouncedFn((value: string) => { store.setSearchQuery
 watch(() => props.repository, (repository) => { store.setRepository(repository) }, { immediate: true })
 
 onMounted(() => { searchDraft.value = store.searchQuery })
+watch(activeView, (view) => {
+  if (view === null) return
+  debouncedSearch.cancel()
+  searchDraft.value = ''
+}, { flush: 'sync' })
 watch(searchDraft, (value) => {
+  if (value === store.searchQuery) return
   debouncedSearch.run(value)
 })
 

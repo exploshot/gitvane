@@ -345,6 +345,36 @@ fn make_pr_node(
 }
 
 #[tokio::test]
+async fn github_null_stack_entry_does_not_claim_unstacked_membership() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut node = make_pr_node(1, 1, "Branch child", "OPEN", Some("octocat"), None, &[]);
+    node["headRefName"] = json!("feature-child");
+    node["baseRefName"] = json!("feature-parent");
+    let response = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": [node],
+                "pageInfo": { "hasNextPage": false, "endCursor": null }
+            }
+        }
+    });
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(response, &[]),
+    ]);
+    let adapter = test_adapter(scope, transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert!(page.items[0].facts.presence.is_stacked);
+    assert_eq!(page.items[0].facts.is_stacked, None);
+    assert_eq!(page.items[0].facts.base_ref_name.as_deref(), Some("feature-parent"));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn test_cloud_github_sync_two_pages_120_items() {
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);

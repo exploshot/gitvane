@@ -21,7 +21,7 @@ use crate::sql::tables::{
 };
 use crate::sql::types::{
     CommitOid, PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure,
-    PullRequestSyncStatus, RecordId, StoredProviderKind,
+    PullRequestSyncStatus, RecordId,
 };
 
 pub const BEGIN_REFRESH_OPERATION: &str = "pull_request_sync_begin";
@@ -44,40 +44,6 @@ const SYNC_NOT_BEGUN: &str = "pull request sync refresh was not begun";
 const GENERATION_MISMATCH: &str = "generation fence mismatch";
 const REVISION_MISMATCH: &str = "revision fence mismatch";
 const INVALID_STATUS_FOR_OPERATION: &str = "sync state status does not permit this operation";
-const RECOMPUTE_STACK_MEMBERSHIP_OPERATION: &str = "pull_request_sync_recompute_stacks";
-const RECOMPUTE_STACK_MEMBERSHIP_SQL: &str = "UPDATE pull_request AS child SET is_stacked = CASE WHEN child.base_ref_name IS NULL THEN NULL WHEN EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = child.provider_repository_id AND parent.id <> child.id AND parent.state = ? AND parent.head_ref_name = child.base_ref_name) THEN 1 ELSE 0 END WHERE child.provider_repository_id = ?";
-
-fn recompute_gitlab_stack_membership(
-    conn: &mut SqliteConnection,
-    provider_repository_id: &RecordId,
-) -> Result<()> {
-    use crate::sql::schema::provider_account::dsl as account_dsl;
-    use crate::sql::schema::provider_repository::dsl as repo_dsl;
-
-    let kind: StoredProviderKind = repo_dsl::provider_repository
-        .inner_join(account_dsl::provider_account)
-        .filter(repo_dsl::id.eq(provider_repository_id))
-        .select(account_dsl::provider_kind)
-        .first(conn)
-        .map_err(|error| {
-            map_backend_error(
-                RECOMPUTE_STACK_MEMBERSHIP_OPERATION,
-                PROVIDER_REPOSITORY_TABLE,
-                error,
-            )
-        })?;
-    if kind == StoredProviderKind::GitLab {
-        diesel::sql_query(RECOMPUTE_STACK_MEMBERSHIP_SQL)
-            .bind::<diesel::sql_types::Text, _>(PullRequestState::Open.as_str())
-            .bind::<diesel::sql_types::Text, _>(provider_repository_id.as_str())
-            .execute(conn)
-            .map_err(|error| {
-                map_backend_error(RECOMPUTE_STACK_MEMBERSHIP_OPERATION, PULL_REQUEST_TABLE, error)
-            })?;
-    }
-    Ok(())
-}
-
 pub(crate) fn advance_cache_revision(
     conn: &mut SqliteConnection,
     provider_repository_id: &RecordId,
@@ -492,8 +458,11 @@ pub(crate) fn ingest_page(
         None => (PullRequestSyncStatus::Complete, None, Some(page.observed_at)),
     };
 
-    if page.next_cursor.is_none() {
-        recompute_gitlab_stack_membership(conn, &page.scope.provider_repository_id)?;
+    if !page.items.is_empty() {
+        PullRequestRepository::recompute_stack_membership(
+            conn,
+            &page.scope.provider_repository_id,
+        )?;
     }
 
     let new_state = PullRequestSyncState {

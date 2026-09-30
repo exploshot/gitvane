@@ -145,53 +145,70 @@ impl PrQueryRepository {
 }
 
 pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
+    translate_polarity(query, true)
+}
+
+fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate> {
     match query {
-        PrQuery::And(children) => combine(children, GroupKind::And),
-        PrQuery::Or(children) => combine(children, GroupKind::Or),
-        PrQuery::Not(inner) => {
-            let mut predicate: FilterPredicate = Box::new(not(translate(inner)?));
-            if let Some(known) = known_for_negation(inner) {
-                predicate = Box::new(predicate.and(known));
-            }
-            Ok(predicate)
+        PrQuery::And(children) => {
+            combine(children, if positive { GroupKind::And } else { GroupKind::Or }, positive)
         }
+        PrQuery::Or(children) => {
+            combine(children, if positive { GroupKind::Or } else { GroupKind::And }, positive)
+        }
+        PrQuery::Not(inner) => translate_polarity(inner, !positive),
         PrQuery::Author(name) => {
-            let matched = pull_request_dsl::author.eq(name.clone()).assume_not_null();
+            let matched = if positive {
+                Box::new(pull_request_dsl::author.eq(name.clone()).assume_not_null())
+                    as FilterPredicate
+            } else {
+                Box::new(pull_request_dsl::author.ne(name.clone()).assume_not_null())
+                    as FilterPredicate
+            };
             let predicate = pull_request_dsl::author.is_not_null().and(matched);
             Ok(Box::new(predicate))
         }
         PrQuery::State(state) => {
             let stored = stored_pull_request_state(state);
             let predicate = pull_request_dsl::state.eq(stored);
-            Ok(Box::new(predicate))
+            Ok(polarity(Box::new(predicate), positive))
         }
         PrQuery::Label(label) => {
             let needle = label_needle(label)?;
-            let contains = instr(pull_request_dsl::labels_json.assume_not_null(), needle).gt(0);
+            let contains = if positive {
+                Box::new(instr(pull_request_dsl::labels_json.assume_not_null(), needle).gt(0))
+                    as FilterPredicate
+            } else {
+                Box::new(instr(pull_request_dsl::labels_json.assume_not_null(), needle).eq(0))
+                    as FilterPredicate
+            };
             let predicate = pull_request_dsl::labels_json.is_not_null().and(contains);
             Ok(Box::new(predicate))
         }
         PrQuery::RepoPattern(text) => {
             let needle = text.clone();
             let predicate = instr(provider_repository_dsl::display_name, needle).gt(0);
-            Ok(Box::new(predicate))
+            Ok(polarity(Box::new(predicate), positive))
         }
         PrQuery::RepoIdEquals(text) => {
             let predicate = provider_repository_dsl::id.eq(text.clone());
-            Ok(Box::new(predicate))
+            Ok(polarity(Box::new(predicate), positive))
         }
         PrQuery::TitleContains(text) => {
             let needle = text.clone();
             let predicate = instr(pull_request_dsl::title, needle).gt(0);
-            Ok(Box::new(predicate))
+            Ok(polarity(Box::new(predicate), positive))
         }
         PrQuery::HeadOidEquals(text) => {
             let predicate = pull_request_dsl::head_oid.eq(text.clone());
-            Ok(Box::new(predicate))
+            Ok(polarity(Box::new(predicate), positive))
         }
         PrQuery::ReviewRequested(login) => {
             if login == CURRENT_ACCOUNT_IDENTITY {
-                return Ok(Box::new(diesel::dsl::sql::<Bool>(REVIEW_REQUESTED_ME_SQL)));
+                return Ok(polarity(
+                    Box::new(diesel::dsl::sql::<Bool>(REVIEW_REQUESTED_ME_SQL)),
+                    positive,
+                ));
             }
             // see NGG-339: the request must still be outstanding, or an
             // answered review keeps reading as work the reviewer has yet to do.
@@ -234,68 +251,86 @@ pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
                 .eq_any(requested_of_team)
                 .and(provider_repository_dsl::provider_account_id.eq_any(accounts_signed_in_as));
             let predicate = pull_request_dsl::id.eq_any(requested_of).or(team_predicate);
-            Ok(Box::new(predicate))
+            Ok(polarity(Box::new(predicate), positive))
         }
         PrQuery::Assignee(login) => {
             if login == CURRENT_ACCOUNT_IDENTITY {
-                return Ok(Box::new(diesel::dsl::sql::<Bool>(ASSIGNED_TO_ME_SQL)));
+                let predicate =
+                    polarity(Box::new(diesel::dsl::sql::<Bool>(ASSIGNED_TO_ME_SQL)), positive);
+                return Ok(Box::new(pull_request_dsl::assignees_json.is_not_null().and(predicate)));
             }
             let needle = label_needle(&fold_login(login))?;
-            let matched =
-                instr(ascii_lower(pull_request_dsl::assignees_json.assume_not_null()), needle)
-                    .gt(0);
+            let matched = if positive {
+                Box::new(
+                    instr(ascii_lower(pull_request_dsl::assignees_json.assume_not_null()), needle)
+                        .gt(0),
+                ) as FilterPredicate
+            } else {
+                Box::new(
+                    instr(ascii_lower(pull_request_dsl::assignees_json.assume_not_null()), needle)
+                        .eq(0),
+                ) as FilterPredicate
+            };
             Ok(Box::new(pull_request_dsl::assignees_json.is_not_null().and(matched)))
         }
         PrQuery::CiStatus(status) => {
-            let matched =
-                pull_request_dsl::ci_status.eq(status.to_ascii_lowercase()).assume_not_null();
+            let matched = if positive {
+                Box::new(
+                    pull_request_dsl::ci_status.eq(status.to_ascii_lowercase()).assume_not_null(),
+                ) as FilterPredicate
+            } else {
+                Box::new(
+                    pull_request_dsl::ci_status.ne(status.to_ascii_lowercase()).assume_not_null(),
+                ) as FilterPredicate
+            };
             Ok(Box::new(pull_request_dsl::ci_status.is_not_null().and(matched)))
         }
         PrQuery::HasConflict(value) => {
-            let matched = pull_request_dsl::has_conflict.eq(*value).assume_not_null();
+            let matched = pull_request_dsl::has_conflict
+                .eq(if positive { *value } else { !*value })
+                .assume_not_null();
             Ok(Box::new(pull_request_dsl::has_conflict.is_not_null().and(matched)))
         }
         PrQuery::IsStacked(value) => {
-            let matched = pull_request_dsl::is_stacked.eq(*value).assume_not_null();
+            let matched = pull_request_dsl::is_stacked
+                .eq(if positive { *value } else { !*value })
+                .assume_not_null();
             Ok(Box::new(pull_request_dsl::is_stacked.is_not_null().and(matched)))
         }
         PrQuery::StackedOnMyBranches(login) => {
             if login == CURRENT_ACCOUNT_IDENTITY {
-                return Ok(Box::new(diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_ME_SQL)));
+                let predicate = polarity(
+                    Box::new(diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_ME_SQL)),
+                    positive,
+                );
+                return Ok(Box::new(pull_request_dsl::base_ref_name.is_not_null().and(predicate)));
             }
             let predicate = diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_SQL)
                 .bind::<diesel::sql_types::Text, _>(fold_login(login));
-            Ok(Box::new(predicate))
+            Ok(Box::new(
+                pull_request_dsl::base_ref_name
+                    .is_not_null()
+                    .and(polarity(Box::new(predicate), positive)),
+            ))
         }
     }
 }
 
-fn known_for_negation(query: &PrQuery) -> Option<FilterPredicate> {
-    match query {
-        PrQuery::And(children) | PrQuery::Or(children) => {
-            let mut guards = children.iter().filter_map(known_for_negation);
-            let first = guards.next()?;
-            Some(guards.fold(first, |accumulated, next| Box::new(accumulated.and(next))))
-        }
-        PrQuery::Not(inner) => known_for_negation(inner),
-        PrQuery::Assignee(_) => Some(Box::new(pull_request_dsl::assignees_json.is_not_null())),
-        PrQuery::CiStatus(_) => Some(Box::new(pull_request_dsl::ci_status.is_not_null())),
-        PrQuery::HasConflict(_) => Some(Box::new(pull_request_dsl::has_conflict.is_not_null())),
-        PrQuery::IsStacked(_) => Some(Box::new(pull_request_dsl::is_stacked.is_not_null())),
-        PrQuery::StackedOnMyBranches(_) => {
-            Some(Box::new(pull_request_dsl::base_ref_name.is_not_null()))
-        }
-        _ => None,
+fn polarity(predicate: FilterPredicate, positive: bool) -> FilterPredicate {
+    if positive {
+        predicate
+    } else {
+        Box::new(not(predicate))
     }
 }
 
-fn combine(children: &[PrQuery], kind: GroupKind) -> Result<FilterPredicate> {
+fn combine(children: &[PrQuery], kind: GroupKind, positive: bool) -> Result<FilterPredicate> {
     let (first, rest) = children
         .split_first()
         .ok_or_else(|| Error::Validation { reason: PR_QUERY_EMPTY_GROUP.to_string() })?;
-    let mut accumulated = translate(first)?;
+    let mut accumulated = translate_polarity(first, positive)?;
     for child in rest {
-        let next = translate(child)?;
+        let next = translate_polarity(child, positive)?;
         accumulated = match kind {
             GroupKind::And => Box::new(accumulated.and(next)),
             GroupKind::Or => Box::new(accumulated.or(next)),

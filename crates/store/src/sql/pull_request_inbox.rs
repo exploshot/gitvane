@@ -96,7 +96,7 @@ pub struct PullRequestInboxPageOutcome {
 }
 
 enum ItemDisposition {
-    Applied,
+    Applied(RecordId),
     SkippedStale,
     SkippedPathConflict,
 }
@@ -224,12 +224,19 @@ pub fn apply_pull_request_inbox_page(
                 skipped_stale: 0,
                 skipped_path_conflict: 0,
             };
+            let mut changed_repositories = BTreeSet::new();
             for item in items {
                 match apply_item(conn, sweep, item, observed_at)? {
-                    ItemDisposition::Applied => outcome.applied += 1,
+                    ItemDisposition::Applied(repository_id) => {
+                        outcome.applied += 1;
+                        changed_repositories.insert(repository_id);
+                    }
                     ItemDisposition::SkippedStale => outcome.skipped_stale += 1,
                     ItemDisposition::SkippedPathConflict => outcome.skipped_path_conflict += 1,
                 }
+            }
+            for repository_id in changed_repositories {
+                PullRequestRepository::recompute_stack_membership(conn, &repository_id)?;
             }
             Ok(outcome)
         }),
@@ -533,7 +540,7 @@ fn apply_item(
     if fresh {
         let record = PullRequestRecord {
             id: pull_request_id.clone(),
-            provider_repository_id: repository_id,
+            provider_repository_id: repository_id.clone(),
             remote_pull_request_id: observation.remote_pull_request_id.clone(),
             number: observation.number,
             title: observation.title.clone(),
@@ -574,7 +581,7 @@ fn apply_item(
 
     record_entry(conn, sweep, &pull_request_id, item.is_draft, fresh)?;
     if fresh {
-        Ok(ItemDisposition::Applied)
+        Ok(ItemDisposition::Applied(repository_id))
     } else {
         Ok(ItemDisposition::SkippedStale)
     }

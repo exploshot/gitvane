@@ -226,7 +226,7 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     };
     let is_stacked = match value.get("stackEntry") {
         Some(Value::Object(_)) => Some(true),
-        Some(Value::Null) => Some(false),
+        Some(Value::Null) => None,
         None => None,
         _ => return Err(wire::rejected("stackEntry")),
     };

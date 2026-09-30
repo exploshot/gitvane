@@ -644,6 +644,16 @@ pub fn upsert_pull_request(
                 metadata_change.closed_changed,
                 record.fetched_at,
             )?;
+            PullRequestRepository::recompute_stack_membership(
+                connection,
+                &record.provider_repository_id,
+            )?;
+            if let Some(previous_repository_id) = metadata_change.previous_repository_id {
+                PullRequestRepository::recompute_stack_membership(
+                    connection,
+                    &previous_repository_id,
+                )?;
+            }
             Ok(reconciliation)
         }),
     )

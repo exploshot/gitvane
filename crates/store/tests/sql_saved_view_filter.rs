@@ -1,6 +1,7 @@
 // see NGG-236
 
 use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
 use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::{PrQuery, PrQueryState};
 use store::{
@@ -1306,6 +1307,44 @@ fn unknown_facts_do_not_match_known_value_predicates() {
 }
 
 #[test]
+fn negated_compound_queries_keep_rows_with_a_known_false_child() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let repo = provider_repository();
+    let closed_unknown = pull_request_for("e5", 1, None, None, PullRequestState::Closed, &repo.id);
+    let open_unknown = pull_request_for("e6", 2, None, None, PullRequestState::Open, &repo.id);
+    let mut open_conflicting =
+        pull_request_for("e7", 3, None, None, PullRequestState::Open, &repo.id);
+    open_conflicting.facts.has_conflict = Some(true);
+    let mut open_clear = pull_request_for("e8", 4, None, None, PullRequestState::Open, &repo.id);
+    open_clear.facts.has_conflict = Some(false);
+    for record in [&closed_unknown, &open_unknown, &open_conflicting, &open_clear] {
+        write(&mut connection, record);
+    }
+    let population =
+        store::list_pull_requests(&mut connection, &repo.id).expect("population").len();
+    assert!(population >= 4);
+
+    let not_both = PrQuery::Not(Box::new(PrQuery::And(vec![
+        PrQuery::HasConflict(true),
+        PrQuery::State(PrQueryState::Open),
+    ])));
+    let matched = matching(&mut connection, &not_both);
+    assert_eq!(matched.len(), 2);
+    assert!(matched.iter().any(|record| record.id == closed_unknown.id));
+    assert!(matched.iter().any(|record| record.id == open_clear.id));
+
+    let not_either = PrQuery::Not(Box::new(PrQuery::Or(vec![
+        PrQuery::HasConflict(true),
+        PrQuery::State(PrQueryState::Closed),
+    ])));
+    let matched = matching(&mut connection, &not_either);
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].id, open_clear.id);
+}
+
+#[test]
 fn a_saved_view_combining_state_and_repository_matches_only_the_intersection() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
@@ -1623,6 +1662,97 @@ fn stacked_filter_matches_cached_membership() {
     let matched = matching(&mut connection, &PrQuery::IsStacked(true));
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].id, stacked.id);
+}
+
+#[test]
+fn github_branch_child_matches_both_stack_views_without_provider_entry() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let repo = provider_repository();
+    let mut parent =
+        pull_request_for("e9", 1, Some("octocat"), None, PullRequestState::Open, &repo.id);
+    parent.facts.head_ref_name = Some("feature-parent".to_string());
+    parent.facts.base_ref_name = Some("main".to_string());
+    let mut child =
+        pull_request_for("ea", 2, Some("another"), None, PullRequestState::Open, &repo.id);
+    child.facts.head_ref_name = Some("feature-child".to_string());
+    child.facts.base_ref_name = Some("feature-parent".to_string());
+    write(&mut connection, &parent);
+    write(&mut connection, &child);
+    let population =
+        store::list_pull_requests(&mut connection, &repo.id).expect("population").len();
+    assert!(population >= 2);
+    let on_mine = matching(&mut connection, &PrQuery::StackedOnMyBranches("octocat".to_string()));
+    assert_eq!(on_mine.len(), 1);
+    assert_eq!(on_mine[0].id, child.id);
+    let stacked = matching(&mut connection, &PrQuery::IsStacked(true));
+    assert_eq!(stacked.len(), 1);
+    assert_eq!(stacked[0].id, child.id);
+
+    let cached = store::find_pull_request(&mut connection, &child.id)
+        .expect("cached child lookup")
+        .expect("cached child");
+    write(&mut connection, &cached);
+    parent.state = PullRequestState::Closed;
+    write(&mut connection, &parent);
+    let population = store::list_pull_requests(&mut connection, &repo.id)
+        .expect("population after closing parent")
+        .len();
+    assert!(population >= 2);
+    assert!(matching(&mut connection, &PrQuery::IsStacked(true)).is_empty());
+}
+
+#[test]
+fn provider_stack_migration_backfills_membership_without_losing_branch_children() {
+    const PREVIOUS_MIGRATION: &str = "00000000000049";
+    const LEGACY_INSERT: &str = "INSERT INTO pull_request (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, fetched_at, is_stacked, head_ref_name, base_ref_name) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)";
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    revert_after(&mut connection, PREVIOUS_MIGRATION);
+    seed_provider(&mut connection);
+    let repo = provider_repository();
+    let head = seeded_oid("aa");
+    let parent = seeded_id("eb");
+    let child = seeded_id("ec");
+    let provider_member = seeded_id("ed");
+    for (id, number, provider_stack, head_branch, base_branch) in [
+        (&parent, 1, Some(false), Some("feature-parent"), Some("main")),
+        (&child, 2, Some(false), Some("feature-child"), Some("feature-parent")),
+        (&provider_member, 3, Some(true), Some("provider-stack"), Some("main")),
+    ] {
+        diesel::sql_query(LEGACY_INSERT)
+            .bind::<diesel::sql_types::Text, _>(id.as_str())
+            .bind::<diesel::sql_types::Text, _>(repo.id.as_str())
+            .bind::<diesel::sql_types::Text, _>(id.as_str())
+            .bind::<diesel::sql_types::Integer, _>(number)
+            .bind::<diesel::sql_types::Text, _>(id.as_str())
+            .bind::<diesel::sql_types::Text, _>(head.as_str())
+            .bind::<diesel::sql_types::BigInt, _>(BASE_TIMESTAMP)
+            .bind::<diesel::sql_types::Nullable<diesel::sql_types::Bool>, _>(provider_stack)
+            .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(head_branch)
+            .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(base_branch)
+            .execute(&mut connection)
+            .expect("legacy pull request");
+    }
+
+    connection.run_next_migration(store::MIGRATIONS).expect("provider stack migration");
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let population: i64 =
+        pr_dsl::pull_request.count().get_result(&mut connection).expect("population");
+    assert!(population >= 3);
+    let child_membership: (Option<bool>, Option<bool>) = pr_dsl::pull_request
+        .find(&child)
+        .select((pr_dsl::is_stacked, pr_dsl::provider_is_stacked))
+        .first(&mut connection)
+        .expect("branch child membership");
+    assert_eq!(child_membership, (Some(true), None));
+    let provider_membership: (Option<bool>, Option<bool>) = pr_dsl::pull_request
+        .find(&provider_member)
+        .select((pr_dsl::is_stacked, pr_dsl::provider_is_stacked))
+        .first(&mut connection)
+        .expect("provider stack membership");
+    assert_eq!(provider_membership, (Some(true), Some(true)));
 }
 
 #[test]

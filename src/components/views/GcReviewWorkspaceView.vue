@@ -293,6 +293,8 @@ function selectReviewNode(node: ReviewNodeId): void {
   detailDiffOverride.value = null
   detailAnchorOverride.value = null
   detailReviewNodeId.value = node
+  const diffState = analysis.active.fileDiffs[node.fileId]
+  if (diffState !== undefined && diffState.error !== null) void analysis.ensureFileDiff(node.fileId, true)
   const file = analysis.active.analysis?.files.find(file => file.id === node.fileId)
   const section = node.kind === 'section' ? file?.sectionTree?.sections.find(section => section.id === node.sectionId) : null
   if (section === null || section === undefined || section.changedLineRanges.length === 0) analysis.clearSelectedDiff()

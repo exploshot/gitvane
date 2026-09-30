@@ -16,6 +16,7 @@ export type ReviewKindGroup = 'code' | 'support' | 'noise'
 
 export const REVIEW_UNKNOWN_COUNT = '—'
 export const REVIEW_FAILURE_TOAST_PREFIX = 'review-analysis:'
+export const REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS = 180_000
 export const REVIEW_FIRST_PAGE_ORDINAL = 0
 export const REVIEW_SECOND_PAGE_ORDINAL = 1
 
@@ -51,6 +52,7 @@ export const REVIEW_ANALYSIS_COPY = {
   connectionFailed: 'The review plan could not reach the service. Retry the analysis.',
   busyFailed: 'The review plan is busy. Retry in a moment.',
   providerFailed: 'The pull request provider could not prepare the review plan.',
+  progressLost: 'The review request stopped responding. Retry the review plan.',
   stale: 'The pull request changed before the review plan was ready.',
   rankingUnavailable: 'Ranking details are unavailable.',
   exactDiffLabel: 'Exact review diff',
@@ -122,6 +124,7 @@ export const REVIEW_CONSTELLATION_COPY = {
   atFirstFile: 'This is the first file.',
   noSteps: 'This plan has no reviewable step yet.',
   pageLoad: 'Load this stack',
+  pageLoading: 'Loading stack…',
   pageRetry: 'Retry this stack',
   pageUnavailable: 'This stack could not be loaded.',
   pageTaskDetail: (ordinal: number, total: number, phase: string) => `Stack ${ordinal + 1} of ${total} · ${phase}`,
@@ -331,7 +334,7 @@ export function reviewLineCoverageLabel(coverage: ReviewFileLineCoverage): strin
 
 export const REVIEW_CANVAS_NODE_COPY = {
   diffEmpty: 'This section has no diff lines to show.',
-  diffUnavailable: 'Select this node to load its diff.',
+  diffUnavailable: 'Select this node to retry its diff.',
   crossToStack: (title: string) => `Continue into ${title}`,
   anchorPosition: (index: number, total: number) => `Anchor ${index} of ${total}`,
 } as const

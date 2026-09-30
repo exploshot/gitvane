@@ -224,7 +224,6 @@ const detailedEdges = computed(() => viewport.zoom.value >= REVIEW_CANVAS_EDGE_D
 const actionLabel = computed(() => {
   if (props.recovery === 'linkLocalRepository') return REVIEW_ANALYSIS_COPY.linkLocalRepository
   if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
-  if (props.error !== null) return REVIEW_ANALYSIS_COPY.retry
   return props.analysis === null ? REVIEW_ANALYSIS_COPY.analyze : REVIEW_ANALYSIS_COPY.reanalyze
 })
 const actionDisabled = computed(() => busy.value || props.recovering)
@@ -843,7 +842,7 @@ defineExpose({
     >
       <div v-if="selectedStackId !== null && manifest?.stackIds.includes(selectedStackId) && !stacks.some(stack => stack.id === selectedStackId)"
         class="review-constellation-empty">
-        <p v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">{{ pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1] }}</p>
+        <p v-if="pageErrors[manifest?.stackIds.indexOf(selectedStackId) ?? -1]">{{ copy.pageUnavailable }}</p>
         <GcButton v-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'retry'" @click="emit('requestOrdinal', manifest?.stackIds.indexOf(selectedStackId) ?? 0)">{{ copy.pageRetry }}</GcButton>
         <GcButton v-else-if="pageRecoveries[manifest?.stackIds.indexOf(selectedStackId) ?? -1] === 'reanalyze'" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.reanalyze }}</GcButton>
       </div>

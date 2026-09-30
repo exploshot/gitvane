@@ -319,9 +319,6 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             <p class="review-detail-pane-error-title">
               {{ REVIEW_DETAIL_PANE_COPY.errorTitle }}
             </p>
-            <p class="review-detail-pane-error-detail">
-              {{ error }}
-            </p>
             <div class="review-detail-pane-error-actions">
               <GcButton
                 v-if="recovery === 'syncAndRetry'"
@@ -480,7 +477,6 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
   line-height: var(--gc-line-body);
 }
 .review-detail-pane-error-title { color: var(--gc-red); font-weight: 600; }
-.review-detail-pane-error-detail { color: var(--gc-tx2); }
 .review-detail-pane-error-actions { display: flex; gap: var(--gc-size-8); }
 .review-detail-pane-rail { display: flex; flex: 1; flex-direction: column; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-8) 0; }
 .review-detail-pane-rail-label { writing-mode: vertical-rl; text-orientation: mixed; font-size: var(--gc-size-11); color: var(--gc-tx3); }

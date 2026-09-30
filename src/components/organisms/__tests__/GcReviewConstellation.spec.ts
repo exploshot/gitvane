@@ -406,6 +406,23 @@ function lastAnchor(wrapper: Canvas) {
 }
 
 describe('GcReviewConstellation', () => {
+  it('states the empty, busy and failed canvases', () => {
+    const empty = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })
+    expect(empty.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanBody)
+    expect(empty.find('.review-canvas-stage').exists()).toBe(false)
+    const busy = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
+    expect(busy.find('.gc-skeleton').exists()).toBe(false)
+    const failed = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
+    expect(failed.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.unavailableBody)
+    expect(failed.text()).not.toContain('The saved analysis is stale.')
+  })
+
+  it('leaves a failed plan to the review toast without an inline retry', () => {
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
+    expect(wrapper.findAll('.review-constellation-empty button')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('The saved analysis is stale.')
+  })
+
   it('draws section trees with the entry at the bottom and labelled arrows to children', () => {
     const expected = visible('10x')
     expect(expected.sections).toHaveLength(4)

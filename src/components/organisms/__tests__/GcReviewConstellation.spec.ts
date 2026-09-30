@@ -1242,12 +1242,12 @@ describe('constellation QA regressions', () => {
     expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(3, 4))
   })
 
-  it('shows inline progress while the selected stack page is loading', async () => {
+  it('keeps an uncached stack placeholder free of inline loading indicators', async () => {
     const plan = analysis()
     const stackId = 'pending-stack'
     const wrapper = mount(GcReviewConstellation, {
       props: {
-        analysis: null,
+        analysis: { ...plan, stacks: [], files: [], fileTree: [] },
         density: '1x',
         selectedStackId: stackId,
         manifest: {
@@ -1257,12 +1257,15 @@ describe('constellation QA regressions', () => {
           relationsTruncated: plan.relationsTruncated,
           stackIds: [stackId], fileIds: [], fileTreeStackIds: [stackId],
         },
-        pageLoading: { 0: true },
       },
+      attrs: { 'page-loading': { 0: true } },
     })
-    expect(wrapper.get('[data-ui="review-constellation.page-progress"]').text()).toContain(REVIEW_CONSTELLATION_COPY.pageLoading)
-    await wrapper.setProps({ pageLoading: { 0: false } })
+    expect(wrapper.get('.review-constellation-empty').exists()).toBe(true)
     expect(wrapper.find('[data-ui="review-constellation.page-progress"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/Loading/i)
+    expect(wrapper.find('.review-stack-counts[role="status"]').exists()).toBe(false)
+    await wrapper.setProps({ analysis: { ...plan, stacks: [reviewStack({ id: stackId, title: 'Pending', explanation: '', fileIds: plan.files.map(file => file.id) })] } })
+    expect(wrapper.find('.review-constellation-empty').exists()).toBe(false)
   })
 
   it('aligns rendered pan offsets to device pixels at native scale', async () => {

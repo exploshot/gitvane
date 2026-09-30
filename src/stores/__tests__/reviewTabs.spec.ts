@@ -6,6 +6,7 @@ import { sessionSnapshot } from '@/composables/useSessionPersistence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -287,6 +288,23 @@ describe('auto-paging the files section', () => {
     expect(items.length).toBeGreaterThanOrEqual(1)
     expect(items.map(item => item.path)).toEqual(['first.ts'])
     expect(reviews.records[id].filesAutoPaging).toBe(false)
+  })
+
+  it('ends a superseded file paging task while its page request is still pending', async () => {
+    const reviews = useReviewTabsStore()
+    const tasks = useBackgroundTasksStore()
+    const id = open()
+    await reviews.load(id)
+    const pending = deferred<unknown>()
+    commands.loadProviderReviewPage.mockReturnValueOnce(pending.promise)
+    void reviews.autoPageFiles(id)
+    const oldTask = tasks.tasks.find(task => task.kind === 'pr-files')
+    expect(oldTask).toBeDefined()
+    expect(reviews.records[id].filesAutoPaging).toBe(true)
+    await reviews.load(id)
+    expect(tasks.tasks.some(task => task.id === oldTask?.id)).toBe(false)
+    expect(reviews.records[id].filesAutoPaging).toBe(false)
+    expect(reviews.records[id].filesTaskId).toBeNull()
   })
 
   it('starts a fresh paging run when refresh finishes before the old file page', async () => {

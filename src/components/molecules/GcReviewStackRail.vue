@@ -26,11 +26,10 @@ const props = withDefaults(defineProps<{
   manifest?: ReviewAnalysisManifest | null
   pageErrors?: Readonly<Record<number, string>>
   pageRecoveries?: Readonly<Record<number, ReviewPageRecovery>>
-  pageLoading?: Readonly<Record<number, boolean>>
   selectedStackId: string | null
   selectedFileId?: string | null
   foldedSectionIds?: readonly string[]
-}>(), { selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageRecoveries: () => ({}), pageLoading: () => ({}) })
+}>(), { selectedFileId: null, foldedSectionIds: () => [], manifest: null, pageErrors: () => ({}), pageRecoveries: () => ({}) })
 
 const marks = useReviewMarksStore()
 
@@ -160,7 +159,7 @@ watch(() => props.selectedStackId, (id) => {
       :data-review-stack="row.id"
       :data-review-priority="row.priority"
       :aria-current="row.id === selectedStackId ? 'true' : undefined"
-      :aria-label="row.stack ? copy.selectStack(row.stack.title) : pageRecoveries[row.index] === 'reanalyze' ? routeCopy.pageUnavailable : pageErrors[row.index] ? routeCopy.pageRetry : pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad"
+      :aria-label="row.stack ? copy.selectStack(row.stack.title) : pageRecoveries[row.index] === 'reanalyze' ? routeCopy.pageUnavailable : pageErrors[row.index] ? routeCopy.pageRetry : routeCopy.pageLoad"
       :disabled="row.stack === null && pageRecoveries[row.index] === 'reanalyze'"
       :title="row.stack ? `${row.stack.title}\n${row.stack.explanation}` : row.id"
       :style="{ height: `${REVIEW_STACK_ROW_HEIGHT_PX}px` }"
@@ -172,7 +171,7 @@ watch(() => props.selectedStackId, (id) => {
           <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack?.title ?? row.id }}
         </span>
         <span v-if="row.stack && row.id === selectedStackId" class="review-stack-explanation" :title="row.stack.explanation">{{ row.stack.explanation }}</span>
-        <span v-if="row.stack === null" class="review-stack-counts" role="status" :title="pageErrors[row.index] ?? (pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad)">{{ pageErrors[row.index] ?? (pageLoading[row.index] ? routeCopy.pageLoading : routeCopy.pageLoad) }}</span>
+        <span v-if="row.stack === null && pageErrors[row.index]" class="review-stack-counts" role="alert" :title="pageErrors[row.index]">{{ pageErrors[row.index] }}</span>
         <span v-if="row.stack" class="review-stack-meta">
           <GcReviewPriorityBadge :priority="row.priority" />
           <span class="review-stack-counts" :title="copy.stackCounts(row.fileCount, row.changedLineCount)">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>

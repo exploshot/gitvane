@@ -16,6 +16,7 @@ import {
 } from '@/api/reviewAnalysis'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_CONSTELLATION_COPY,
@@ -83,6 +84,8 @@ export interface ReviewAnalysisRecord {
   pageErrors: Record<number, string>
   pageRecoveries: Record<number, ReviewPageRecovery>
   pageLoading: Record<number, boolean>
+  pageTaskIds: Record<number, BackgroundTaskId>
+  pageGeneration: number
   activeOrdinal: number
   pinnedOrdinals: number[]
   density: ReviewDensity
@@ -206,6 +209,8 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageErrors: {},
     pageRecoveries: {},
     pageLoading: {},
+    pageTaskIds: {},
+    pageGeneration: 0,
     activeOrdinal: 0,
     pinnedOrdinals: [],
     density: REVIEW_DEFAULT_DENSITY,
@@ -340,6 +345,13 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
   },
   actions: {
+    invalidatePageRequests(record: ReviewAnalysisRecord): void {
+      const tasks = useBackgroundTasksStore()
+      for (const taskId of Object.values(record.pageTaskIds)) tasks.abandon(taskId)
+      record.pageTaskIds = {}
+      record.pageLoading = {}
+      record.pageGeneration += 1
+    },
     invalidateFileDiffRequests(): void {
       this.fileDiffGeneration += 1
       const pending = diffRequests.get(toRaw(this))
@@ -436,6 +448,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     evictRecord(key: string): void {
       const record = this.records[key]
       if (record === undefined) return
+      this.invalidatePageRequests(record)
       if (this.activeScopeKey === key) {
         this.clearSelectedDiff()
         this.invalidateFileDiffRequests()
@@ -462,7 +475,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       record.fileDiffs = {}
       record.pageErrors = {}
       record.pageRecoveries = {}
-      record.pageLoading = {}
       record.pinnedOrdinals = []
       pageGenerationReloads.delete(record)
       delete this.records[key]
@@ -489,6 +501,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     activate(scope: ReviewAnalysisScope): ReviewAnalysisRecord {
       const key = reviewAnalysisScopeKey(scope)
       if (this.activeScopeKey !== key) {
+        if (this.activeScopeKey !== null) {
+          const previous = this.records[this.activeScopeKey]
+          if (previous !== undefined) this.invalidatePageRequests(previous)
+        }
         this.clearSelectedDiff()
         this.invalidateFileDiffRequests()
       }
@@ -512,22 +528,26 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         || record.pageRecoveries[ordinal] === 'reanalyze'
         || !retry && record.pageErrors[ordinal] !== undefined) return
       const scopeKey = reviewAnalysisScopeKey(manifest.scope)
+      const generation = record.pageGeneration
       record.pageLoading[ordinal] = true
       delete record.pageErrors[ordinal]
       delete record.pageRecoveries[ordinal]
       const tasks = useBackgroundTasksStore()
       const taskId = tasks.begin({ kind: 'review-analysis-page', subject: `${review.fullPath}#${review.number}`,
         detail: REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY.resolving) })
+      record.pageTaskIds[ordinal] = taskId
+      const current = (): boolean => this.activeScopeKey === scopeKey && this.records[scopeKey] === record
+        && record.manifest === manifest && record.pageGeneration === generation && record.pageTaskIds[ordinal] === taskId
       tasks.report(taskId, 0, REVIEW_PAGE_PROGRESS_TOTAL)
       try {
         const progress = new Channel<ReviewRepositoryProgress>()
         progress.onmessage = (value) => {
-          if (this.records[scopeKey] === record && record.manifest === manifest && record.pageLoading[ordinal]) {
+          if (current()) {
             tasks.describe(taskId, REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY[value.phase]))
           }
         }
         const page = unwrapIpc(await commands.getReviewAnalysisPage(review, ordinal, progress), ReviewAnalysisApiError)
-        if (this.activeScopeKey !== scopeKey || this.records[scopeKey] !== record || record.manifest !== manifest) return
+        if (!current()) return
         if (page !== null && page.generation !== manifest.generation) {
           if (pageGenerationReloads.get(record) === manifest.generation) {
             throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
@@ -545,7 +565,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         tasks.report(taskId, REVIEW_PAGE_PROGRESS_TOTAL, REVIEW_PAGE_PROGRESS_TOTAL)
         tasks.settle(taskId)
       } catch (reason: unknown) {
-        if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record && record.manifest === manifest) {
+        if (current()) {
           const message = reviewAnalysisMessage(reason).message
           record.pageErrors[ordinal] = message
           const recovery = pageRecovery(reason)
@@ -556,7 +576,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           } : null)
         }
       } finally {
-        if (this.records[scopeKey] === record && record.manifest === manifest) record.pageLoading[ordinal] = false
+        if (record.pageTaskIds[ordinal] === taskId) {
+          delete record.pageTaskIds[ordinal]
+          record.pageLoading[ordinal] = false
+        }
         if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
       }
     },
@@ -617,6 +640,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.activeReview = review
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
+      if (this.activeScopeKey !== null) this.invalidatePageRequests(this.active)
       this.activeScopeKey = null
       this.transient = { ...emptyRecord(), loading: true, phase: 'resolving' }
       try {
@@ -642,7 +666,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pages = {}
         record.pageErrors = {}
         record.pageRecoveries = {}
-        record.pageLoading = {}
+        this.invalidatePageRequests(record)
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = Math.min(record.activeOrdinal, Math.max(0, manifest.stackIds.length - 1))
@@ -667,6 +691,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.activeReview = review
       this.clearSelectedDiff()
       this.invalidateFileDiffRequests()
+      if (this.activeScopeKey !== null) this.invalidatePageRequests(this.active)
       this.activeScopeKey = null
       this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving' }
       const pending = this.transient
@@ -689,7 +714,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pages = {}
         record.pageErrors = {}
         record.pageRecoveries = {}
-        record.pageLoading = {}
+        this.invalidatePageRequests(record)
         record.fileDiffs = {}
         record.pinnedOrdinals = []
         record.activeOrdinal = 0

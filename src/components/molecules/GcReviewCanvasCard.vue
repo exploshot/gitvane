@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
-import { REVIEW_CANVAS_CARD_COPY, REVIEW_CANVAS_CARD_PREVIEW_LINES, REVIEW_CANVAS_CARD_SKELETON_LINES } from '@/constants/reviewCanvas'
+import { REVIEW_CANVAS_CARD_COPY, REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY, REVIEW_CANVAS_NODE_COPY } from '@/constants/reviewAnalysis'
@@ -116,9 +115,7 @@ function openFullDetail(event: MouseEvent): void {
     </div>
     <div v-if="density !== '0.1x' && !expanded" class="review-canvas-preview" data-review-canvas-no-pan>
       <p v-if="diffError" role="alert" class="review-canvas-preview-error">{{ diffError }}</p>
-      <div v-else-if="previewPending" class="review-canvas-preview-skeleton" role="status" :aria-label="REVIEW_CANVAS_NODE_COPY.diffLoading">
-        <GcSkeleton :lines="REVIEW_CANVAS_CARD_SKELETON_LINES" mono />
-      </div>
+      <div v-else-if="previewPending" class="review-canvas-preview-pending" aria-hidden="true" />
       <template v-else-if="previewLines.length > 0">
         <GcDiffLine v-for="(line, index) in previewLines" :key="index" :line="line" />
       </template>
@@ -317,7 +314,7 @@ function openFullDetail(event: MouseEvent): void {
   background: var(--gc-review-canvas-bg);
   user-select: text;
 }
-.review-canvas-preview-skeleton { height: 100%; overflow: hidden; padding: var(--gc-size-10) var(--gc-size-12); }
+.review-canvas-preview-pending { height: 100%; }
 .review-canvas-preview-error { padding: var(--gc-size-10); color: var(--gc-red); }
 .review-canvas-preview-empty { padding: var(--gc-size-10); color: var(--gc-tx2); font-size: var(--gc-size-11); }
 </style>

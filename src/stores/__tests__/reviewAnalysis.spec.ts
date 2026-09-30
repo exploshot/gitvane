@@ -601,6 +601,31 @@ it('reports an uncached stack page in the footer until it succeeds or fails', as
   expect(failure?.retry?.available()).toBe(true)
 })
 
+it('ends a pending stack page task on PR switch and drops its late progress', async () => {
+  const plan = analysis()
+  plan.stacks = [reviewStack({ id: 'test-stack', title: 'Test stack', explanation: '', fileIds: [] })]
+  plan.fileTree = [{ stackId: 'test-stack', tree: { branches: [] } }]
+  mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+  const store = useReviewAnalysisStore()
+  const tasks = useBackgroundTasksStore()
+  await store.load(review, headOid)
+  store.active.pages = {}
+  store.active.analysis = null
+  mockCommands.getReviewAnalysisPage.mockImplementationOnce(() => new Promise(() => {}))
+  void store.requestPage(0, true)
+  const task = tasks.tasks.find(candidate => candidate.kind === 'review-analysis-page')
+  expect(task).toBeDefined()
+  const channel = mockCommands.getReviewAnalysisPage.mock.calls.at(-1)?.[2] as { onmessage: (value: { phase: 'preparingRepository' }) => void } | undefined
+  if (channel === undefined) throw new Error('Stack page channel is missing')
+  const describe = vi.spyOn(tasks, 'describe')
+  mockCommands.getReviewAnalysisManifest.mockImplementationOnce(() => new Promise(() => {}))
+  void store.load({ ...review, number: review.number + 1 }, headOid)
+  expect(tasks.tasks.some(candidate => candidate.id === task?.id)).toBe(false)
+  expect(store.records[reviewAnalysisScopeKey(plan.scope)]?.pageLoading[0]).toBeUndefined()
+  channel.onmessage({ phase: 'preparingRepository' })
+  expect(describe).not.toHaveBeenCalled()
+})
+
 it('evicts pages with drafts while retaining draft anchors for a revisited stack', async () => {
   const stackCount = REVIEW_PAGE_WINDOW_RADIUS * 2 + REVIEW_PAGE_PIN_LIMIT + 6
   const plan = analysis()

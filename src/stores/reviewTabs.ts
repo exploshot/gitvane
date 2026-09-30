@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { useBackgroundTasksStore, retryAlways } from '@/stores/backgroundTasks'
+import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { commands } from '@/types/generated/bindings'
@@ -27,6 +28,8 @@ export interface ReviewTabState {
   filesPageError: string | null
   filesAutoPaging: boolean
   filesPagingGeneration: number | null
+  filesTaskId: BackgroundTaskId | null
+  loadTaskId: BackgroundTaskId | null
 }
 function repository(context: WorkspaceReview): ProviderRepository {
   return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }
@@ -40,11 +43,23 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     register(id: string, context: WorkspaceReview): void {
       this.records[id] = { context: { ...context }, detail: null, busy: false, submitting: false, error: null,
         generation: ++this.sequence, pages: 0, drafts: {}, receipt: null, section: 'files', selectedPath: null,
-        filesPageError: null, filesAutoPaging: false, filesPagingGeneration: null }
+        filesPageError: null, filesAutoPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null }
+    },
+    invalidateFiles(record: ReviewTabState): void {
+      if (record.filesTaskId !== null) useBackgroundTasksStore().abandon(record.filesTaskId)
+      record.filesTaskId = null
+      record.filesAutoPaging = false
+      record.filesPagingGeneration = null
+    },
+    invalidateLoad(record: ReviewTabState): void {
+      if (record.loadTaskId !== null) useBackgroundTasksStore().abandon(record.loadTaskId)
+      record.loadTaskId = null
     },
     close(id: string): void {
       const record = this.records[id]
       if (record === undefined) return
+      this.invalidateFiles(record)
+      this.invalidateLoad(record)
       useReviewAnalysisStore().closeReview(record.context)
       delete this.records[id]
     },
@@ -54,8 +69,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!this.available(record)) { record.error = REVIEW_TAB_COPY.unavailable; return false }
       const generation = ++this.sequence
       record.generation = generation
-      record.filesAutoPaging = false
-      record.filesPagingGeneration = null
+      this.invalidateFiles(record)
+      this.invalidateLoad(record)
       record.busy = true
       record.error = null
       try {
@@ -91,8 +106,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!record || record.submitting) return
       const generation = ++this.sequence
       record.generation = generation
-      record.filesAutoPaging = false
-      record.filesPagingGeneration = null
+      this.invalidateFiles(record)
+      this.invalidateLoad(record)
       if (!this.available(record)) {
         const providers = useProvidersStore()
         if (!providers.accountsLoading) { providers.error = null; await providers.loadAccounts() }
@@ -103,6 +118,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       record.error = null
       const tasks = useBackgroundTasksStore()
       const taskId = tasks.begin({ kind: 'pr-load', subject: taskSubject(record.context) })
+      record.loadTaskId = taskId
       try {
         const result = await commands.getProviderReview(repository(record.context), record.context.number)
         if (!this.current(id, record, generation)) return
@@ -129,7 +145,10 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       }
       finally {
         if (this.current(id, record, generation)) record.busy = false
-        if (tasks.tasks.some(task => task.id === taskId)) tasks.settle(taskId)
+        if (record.loadTaskId === taskId) {
+          record.loadTaskId = null
+          if (tasks.tasks.some(task => task.id === taskId)) tasks.settle(taskId)
+        }
       }
     },
     setSectionError(record: ReviewTabState, section: ProviderReviewSection, value: string): void {
@@ -176,6 +195,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const tasks = useBackgroundTasksStore()
       const total = record.detail?.request.changedFiles ?? null
       const taskId = tasks.begin({ kind: 'pr-files', subject: taskSubject(record.context) })
+      record.filesTaskId = taskId
       tasks.report(taskId, record.detail?.files.items.length ?? 0, total)
       try {
         while (this.current(id, record, generation)) {
@@ -196,11 +216,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           tasks.report(taskId, detail?.files.items.length ?? 0, total)
         }
       } finally {
-        if (this.records[id] === record && record.filesPagingGeneration === generation) {
+        if (record.filesTaskId === taskId) {
+          record.filesTaskId = null
           record.filesAutoPaging = false
           record.filesPagingGeneration = null
+          if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
         }
-        if (tasks.tasks.some(task => task.id === taskId)) tasks.abandon(taskId)
       }
     },
     retryFilesAutoPage(id: string): void {

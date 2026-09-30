@@ -172,6 +172,36 @@ describe('review analysis store', () => {
     expect(store.active.expandedNodes).toEqual([{ kind: 'file', fileId: 'request' }])
   })
 
+  it('settles lost preference reads and allows a later load to retry', async () => {
+    vi.useFakeTimers()
+    try {
+      mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
+      mockCommands.getReviewDensity.mockImplementationOnce(() => new Promise(() => {}))
+      mockCommands.getReviewNodeExpansions.mockImplementationOnce(() => new Promise(() => {}))
+      const store = useReviewAnalysisStore()
+      const loading = store.load(review, headOid)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.active.preferencesLoading).toBe(true)
+      expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(1)
+      expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
+      await loading
+      expect(store.active.preferencesLoading).toBe(false)
+      expect(useToastStore().items).toMatchObject([{
+        kind: 'error', message: REVIEW_ANALYSIS_COPY.connectionFailed,
+      }])
+
+      await store.load(review, headOid)
+      expect(mockCommands.getReviewDensity).toHaveBeenCalledTimes(2)
+      expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledTimes(2)
+      expect(store.active.preferencesLoading).toBe(false)
+      expect(useToastStore().items).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('blocks density changes until the persisted preference has loaded', async () => {
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(analysis()))
     let finishRead!: (value: unknown) => void
@@ -208,7 +238,7 @@ describe('review analysis store', () => {
     await saving
     expect(store.active.density).toBe('1x')
     expect(store.active.error).toBeNull()
-    expect(useToastStore().items).toMatchObject([{ kind: 'error', details: 'save failed' }])
+    expect(useToastStore().items).toMatchObject([{ kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed }])
   })
 
   it('restores the confirmed density after two pending selections both fail', async () => {
@@ -224,7 +254,7 @@ describe('review analysis store', () => {
     await Promise.all([first, second])
     expect(store.active.density).toBe('1x')
     expect(store.active.error).toBeNull()
-    expect(useToastStore().items).toMatchObject([{ kind: 'error', details: 'save failed' }])
+    expect(useToastStore().items).toMatchObject([{ kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed }])
   })
 
   it('waits for the earlier density write before persisting a later selection', async () => {
@@ -344,7 +374,6 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toMatchObject([{
       kind: 'error',
       message: REVIEW_ANALYSIS_COPY.anchorScopeMismatch,
-      details: REVIEW_ANALYSIS_COPY.anchorScopeMismatch,
     }])
     expect(useToastStore().sequence).toBe(1)
   })
@@ -361,7 +390,6 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toMatchObject([{
       kind: 'error',
       message: REVIEW_ANALYSIS_COPY.anchorDiffMissing,
-      details: REVIEW_ANALYSIS_COPY.anchorDiffMissing,
     }])
     expect(useToastStore().sequence).toBe(1)
   })
@@ -377,7 +405,6 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toMatchObject([{
       kind: 'error',
       message: REVIEW_ANALYSIS_COPY.anchorTargetMismatch,
-      details: REVIEW_ANALYSIS_COPY.anchorTargetMismatch,
     }])
     expect(useToastStore().sequence).toBe(1)
   })
@@ -475,7 +502,6 @@ describe('review analysis store', () => {
     expect(useToastStore().items).toMatchObject([{
       kind: 'error',
       message: REVIEW_ANALYSIS_COPY.stale,
-      details: REVIEW_ANALYSIS_COPY.stale,
     }])
     expect(useToastStore().sequence).toBe(1)
   })
@@ -490,7 +516,6 @@ describe('review analysis store', () => {
     expect(store.active.recovery).toBeNull()
     expect(useToastStore().items).toMatchObject([{
       kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed,
-      details: 'review analysis manifest is missing',
     }])
   })
 
@@ -504,8 +529,20 @@ describe('review analysis store', () => {
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(useToastStore().items).toMatchObject([{
       kind: 'error', message: REVIEW_REPOSITORY_UNAVAILABLE,
-      details: 'linked repository is missing',
     }])
+  })
+
+  it('keeps provider error text out of the toast', async () => {
+    const providerMessage = 'provider secret from an IPC failure'
+    mockCommands.analyzePullRequest.mockResolvedValueOnce({
+      status: 'error', error: { code: 'provider', message: providerMessage },
+    })
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    const toast = useToastStore().items[0]
+    expect(toast?.message).toBe(REVIEW_ANALYSIS_COPY.providerFailed)
+    expect(toast?.details).toBeUndefined()
+    expect(JSON.stringify(toast)).not.toContain(providerMessage)
   })
 })
 
@@ -791,7 +828,6 @@ it('requires re-analysis when a stored stack page fails validation', async () =>
   expect(useToastStore().items).toMatchObject([{
     kind: 'error',
     message: REVIEW_ANALYSIS_COPY.invalidPayload,
-    details: 'review analysis stack page is missing',
   }])
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
   await store.requestPage(0, true)
@@ -811,7 +847,6 @@ it('requires re-analysis when the manifest disappears during a page read', async
   expect(store.active.pageErrors[0]).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
   expect(useToastStore().items).toMatchObject([{
     kind: 'error', message: REVIEW_ANALYSIS_COPY.loadFailed,
-    details: 'review analysis manifest is missing',
   }])
   await store.requestPage(0, true)
   expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)

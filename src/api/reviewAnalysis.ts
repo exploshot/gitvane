@@ -90,6 +90,20 @@ function exactDiff(value: unknown): value is DiffFile {
 
 export class ReviewAnalysisApiError extends IpcApiError {}
 
+async function withRequestDeadline<T>(request: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new ReviewAnalysisApiError({ code: 'transport', message: REVIEW_ANALYSIS_COPY.progressLost }))
+    }, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([request(), deadline])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 async function withProgressDeadline<T>(
   request: (progress: Channel<ReviewRepositoryProgress>) => Promise<T>,
   onProgress: (progress: ReviewRepositoryProgress) => void,
@@ -152,28 +166,28 @@ export async function getReviewAnalysisPage(review: WorkspaceReview, ordinal: nu
 }
 
 export async function getReviewDensity(providerAccountId: string): Promise<ReviewDensity | null> {
-  const value = unwrapIpc(await commands.getReviewDensity(providerAccountId), ReviewAnalysisApiError)
+  const value = unwrapIpc(await withRequestDeadline(() => commands.getReviewDensity(providerAccountId)), ReviewAnalysisApiError)
   return value === null ? null : validated(value, density)
 }
 
 export async function setReviewDensity(request: SetReviewDensityRequest): Promise<ReviewDensity> {
-  return validated(unwrapIpc(await commands.setReviewDensity(request), ReviewAnalysisApiError), density)
+  return validated(unwrapIpc(await withRequestDeadline(() => commands.setReviewDensity(request)), ReviewAnalysisApiError), density)
 }
 
 export async function getReviewNodeExpansions(scope: ReviewAnalysisScope): Promise<ReviewNodeId[] | null> {
-  const value = unwrapIpc(await commands.getReviewNodeExpansions(scope), ReviewAnalysisApiError)
+  const value = unwrapIpc(await withRequestDeadline(() => commands.getReviewNodeExpansions(scope)), ReviewAnalysisApiError)
   return value === null ? null : validated(value, (candidate): candidate is ReviewNodeId[] => Array.isArray(candidate) && candidate.every(node))
 }
 
 export async function setReviewNodeExpanded(request: SetReviewNodeExpandedRequest): Promise<ReviewNodeId[]> {
-  return validated(unwrapIpc(await commands.setReviewNodeExpanded(request), ReviewAnalysisApiError), (candidate): candidate is ReviewNodeId[] => Array.isArray(candidate) && candidate.every(node))
+  return validated(unwrapIpc(await withRequestDeadline(() => commands.setReviewNodeExpanded(request)), ReviewAnalysisApiError), (candidate): candidate is ReviewNodeId[] => Array.isArray(candidate) && candidate.every(node))
 }
 
 export async function rankPullRequestInbox(): Promise<InboxRanking> {
-  return validated(unwrapIpc(await commands.rankPullRequestInbox(), ReviewAnalysisApiError), ranking)
+  return validated(unwrapIpc(await withRequestDeadline(() => commands.rankPullRequestInbox()), ReviewAnalysisApiError), ranking)
 }
 
 export async function getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId): Promise<DiffFile | null> {
-  const value = unwrapIpc(await commands.getReviewFileDiff(scope, fileId, job), ReviewAnalysisApiError)
+  const value = unwrapIpc(await withRequestDeadline(() => commands.getReviewFileDiff(scope, fileId, job)), ReviewAnalysisApiError)
   return value === null ? null : validated(value, exactDiff)
 }

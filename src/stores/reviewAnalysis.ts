@@ -2,7 +2,6 @@ import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
-import { errorMessage } from '@/utils/ipcError'
 import {
   analyzePullRequest,
   getReviewAnalysisManifest,
@@ -204,7 +203,7 @@ function clearToasts(review: WorkspaceReview): void {
 
 function failureToast(review: WorkspaceReview, reason: unknown, source: string, operation: ReviewAnalysisOperation = 'read'): void {
   const failure = reviewAnalysisMessage(reason, operation)
-  messageToast(review, failure.message, errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed), source)
+  messageToast(review, failure.message, source)
 }
 
 function localFailureToast(review: WorkspaceReview | null, kind: ReviewAnalysisLocalFailureKind, source: string): ReviewAnalysisFailure {
@@ -213,12 +212,11 @@ function localFailureToast(review: WorkspaceReview | null, kind: ReviewAnalysisL
   return reviewAnalysisMessage(reason)
 }
 
-function messageToast(review: WorkspaceReview, message: string, details: string, source: string): void {
+function messageToast(review: WorkspaceReview, message: string, source: string): void {
   useToastStore().show({
     key: `${toastPrefix(review)}${source}`,
     kind: 'error',
     message,
-    details,
   })
 }
 
@@ -357,6 +355,7 @@ function needsFileDiff(state: ReviewFileDiffState | undefined): boolean {
 
 const densityWrites = new WeakMap<object, Promise<void>>()
 const expansionWrites = new WeakMap<object, Promise<void>>()
+const preferenceRequests = new WeakMap<ReviewAnalysisRecord, symbol>()
 interface ReviewDiffRequest {
   scopeKey: string
   state: ReviewFileDiffState
@@ -650,6 +649,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async restorePreferences(scope: ReviewAnalysisScope, key: string, generation: number): Promise<void> {
       const record = this.activate(scope)
+      const request = Symbol()
+      preferenceRequests.set(toRaw(record), request)
       record.preferencesLoading = true
       try {
         const [density, expandedNodes] = await Promise.all([
@@ -668,7 +669,10 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           if (record.review !== null) failureToast(record.review, reason, REVIEW_ANALYSIS_TOAST_SOURCE.preferences)
         }
       } finally {
-        if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) record.preferencesLoading = false
+        if (preferenceRequests.get(toRaw(record)) === request) {
+          record.preferencesLoading = false
+          preferenceRequests.delete(toRaw(record))
+        }
       }
     },
     async load(review: WorkspaceReview, headOid: string | null, reload = false): Promise<void> {

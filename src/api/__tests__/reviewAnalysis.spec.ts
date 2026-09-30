@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ReviewAnalysisApiError, getReviewAnalysisManifest, getReviewAnalysisPage, getReviewFileDiff } from '@/api/reviewAnalysis'
+import { ReviewAnalysisApiError, getReviewAnalysisManifest, getReviewAnalysisPage, getReviewDensity, getReviewNodeExpansions, getReviewFileDiff } from '@/api/reviewAnalysis'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS } from '@/constants/reviewAnalysis'
 import type { DiffFile, ReviewAnalysisScope, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -8,6 +8,8 @@ const mockCommands = vi.hoisted(() => ({
   getReviewFileDiff: vi.fn(),
   getReviewAnalysisManifest: vi.fn(),
   getReviewAnalysisPage: vi.fn(),
+  getReviewDensity: vi.fn(),
+  getReviewNodeExpansions: vi.fn(),
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
@@ -48,6 +50,8 @@ beforeEach(() => {
   mockCommands.getReviewFileDiff.mockReset()
   mockCommands.getReviewAnalysisManifest.mockReset()
   mockCommands.getReviewAnalysisPage.mockReset()
+  mockCommands.getReviewDensity.mockReset()
+  mockCommands.getReviewNodeExpansions.mockReset()
 })
 
 describe('review progress channel', () => {
@@ -76,6 +80,26 @@ describe('review progress channel', () => {
       expect(mockCommands.getReviewAnalysisPage).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
       await rejection
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('review preference reads', () => {
+  it('rejects both lost IPC responses with typed transport errors', async () => {
+    vi.useFakeTimers()
+    try {
+      mockCommands.getReviewDensity.mockImplementation(() => new Promise(() => {}))
+      mockCommands.getReviewNodeExpansions.mockImplementation(() => new Promise(() => {}))
+      const density = expect(getReviewDensity(scope.providerAccountId)).rejects.toMatchObject({
+        ipcError: { code: 'transport', message: REVIEW_ANALYSIS_COPY.progressLost },
+      })
+      const expansions = expect(getReviewNodeExpansions(scope)).rejects.toMatchObject({
+        ipcError: { code: 'transport', message: REVIEW_ANALYSIS_COPY.progressLost },
+      })
+      await vi.advanceTimersByTimeAsync(REVIEW_ANALYSIS_PROGRESS_TIMEOUT_MS)
+      await Promise.all([density, expansions])
     } finally {
       vi.useRealTimers()
     }

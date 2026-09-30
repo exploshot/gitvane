@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PROVIDER_COPY } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import { useToastStore } from '@/stores/toasts'
 import type { ProviderAccountView } from '@/types/generated/bindings'
@@ -22,17 +23,40 @@ beforeEach(() => {
 })
 
 describe('provider accounts', () => {
-  it('surfaces account restoration failures as an error toast', async () => {
+  it.each(['error result', 'IPC rejection'] as const)('maps account restoration %s to safe copy', async failure => {
     const store = useProvidersStore()
     const toasts = useToastStore()
-    commands.listProviderAccounts.mockRejectedValueOnce(new Error('bridge closed'))
+    if (failure === 'error result') {
+      commands.listProviderAccounts.mockResolvedValueOnce({
+        status: 'error', error: { code: 'store', message: 'provider_profiles table read failed: disk detail' },
+      })
+    } else {
+      commands.listProviderAccounts.mockRejectedValueOnce(new Error('provider_profiles table read failed: disk detail'))
+    }
 
     await store.loadAccounts()
 
-    expect(store.error).toBe('bridge closed')
+    expect(store.error).toBe(PROVIDER_COPY.operationFailed)
     expect(toasts.items).toHaveLength(1)
     expect(toasts.items[0]?.kind).toBe('error')
-    expect(toasts.items[0]?.message).toBe('bridge closed')
+    expect(toasts.items[0]?.message).toBe(PROVIDER_COPY.operationFailed)
+    expect(toasts.items[0]?.message).not.toContain('provider_profiles')
+  })
+
+  it('clears the prior account restoration failure after a successful retry', async () => {
+    const store = useProvidersStore()
+    const toasts = useToastStore()
+    commands.listProviderAccounts.mockRejectedValueOnce(new Error('provider_profiles table read failed: disk detail'))
+
+    await store.loadAccounts()
+    expect(store.error).toBe(PROVIDER_COPY.operationFailed)
+    expect(toasts.items).toHaveLength(1)
+
+    await store.loadAccounts()
+
+    expect(store.error).toBeNull()
+    expect(store.accounts).toEqual([account])
+    expect(toasts.items).toHaveLength(0)
   })
 
   it('retains only the latest account restoration result and its loading state', async () => {

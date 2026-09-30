@@ -37,7 +37,7 @@ const navigation = useRepositoryNavigation()
 const connectedAccount = computed(() => accounts.value[0] ?? null)
 const accountMenuLabel = computed(() => connectedAccount.value
   ? PROVIDER_COPY.accountMenuFor(connectedAccount.value.login)
-  : PROVIDER_COPY.accountMenu)
+  : SHELL_COPY.identityUnavailable)
 function navigate(view: ShellView): void {
   if (view === 'repository' && workspace.activeTab?.kind === 'review' && repository.activeTabId !== null) {
     navigation.activateTab(repository.activeTabId)

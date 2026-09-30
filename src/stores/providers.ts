@@ -71,17 +71,18 @@ export const useProvidersStore = defineStore('providers', {
         const result = await commands.listProviderAccounts()
         if (request !== this.accountLoadGeneration) return
         if (result.status === 'error') {
-          const message = result.error.message
+          const message = PROVIDER_COPY.operationFailed
           this.error = message
           toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
           return
         }
         this.accounts = result.data.accounts
         this.unavailable = result.data.unavailable
+        this.error = null
         toasts.remove(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
-      } catch (reason: unknown) {
+      } catch {
         if (request === this.accountLoadGeneration) {
-          const message = errorMessage(reason, PROVIDER_COPY.operationFailed)
+          const message = PROVIDER_COPY.operationFailed
           this.error = message
           toasts.show({ key: PROVIDER_ACCOUNT_LOAD_TOAST_KEY, kind: 'error', message })
         }

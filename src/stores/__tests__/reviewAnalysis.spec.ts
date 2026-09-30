@@ -76,7 +76,8 @@ function paged(plan: ReviewAnalysis): ReviewAnalysisManifest {
     confidence: plan.confidence, orderRuleVersion: plan.orderRuleVersion,
     orderRuleDigest: plan.orderRuleDigest, relationsTruncated: plan.relationsTruncated,
     stackIds: stacks.map(stack => stack.id), fileIds: plan.files.map(file => file.id),
-    stackSummaries: stacks.map(stack => ({ id: stack.id, title: stack.title, fileCount: stack.fileIds.length })),
+    stackSummaries: stacks.every(stack => stack.fileIds.length > 0)
+      ? stacks.map(stack => ({ id: stack.id, title: stack.title, fileCount: stack.fileIds.length })) : [],
     fileTreeStackIds: stacks.map(stack => stack.id),
     pendingStackIds: [], complete: true,
   }
@@ -419,7 +420,9 @@ describe('review analysis store', () => {
       await Promise.resolve()
       await Promise.resolve()
       expect(store.active.progress?.filesDone).toBe(7)
-      await vi.advanceTimersByTimeAsync(REVIEW_PRECOMPUTE_POLL_MS)
+      vi.advanceTimersByTime(REVIEW_PRECOMPUTE_POLL_MS)
+      await Promise.resolve()
+      await Promise.resolve()
       expect(store.active.phase).toBe('analyzing')
       expect(store.active.progress?.filesDone).toBe(7)
       store.closeReview(review)
@@ -438,7 +441,8 @@ describe('review analysis store', () => {
     })
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
-    expect(store.active.error).toContain('authoritative diff failed')
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
+    expect(useToastStore().items[0]?.details).toContain('authoritative diff failed')
     expect(mockCommands.getReviewAnalysisManifest).toHaveBeenCalledTimes(1)
   })
 

@@ -428,12 +428,10 @@ watch(mode, (next) => {
                 :density="analysis.active.density"
                 :density-busy="analysis.active.preferencesLoading"
                 :expanded-nodes="analysis.active.expandedNodes"
-                :error="analysis.active.error"
                 :loading="analysis.active.loading"
                 :analyzing="analysis.active.analyzing"
                 :phase="analysis.active.phase"
                 :progress="analysis.active.progress"
-                :can-recover="canRecover"
                 :recovering="recovering"
                 :selected-stack-id="selectedStackId"
                 :file-diffs="analysis.active.fileDiffs"
@@ -453,7 +451,6 @@ watch(mode, (next) => {
                 @select-stack="selectStack"
                 @request-ordinal="requestStack"
                 @analyze="analyze"
-                @recover="recover"
               >
                 <template #detail>
                   <GcReviewDetailPane

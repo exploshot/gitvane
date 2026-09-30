@@ -336,7 +336,8 @@ function assembledAnalysis(record: ReviewAnalysisRecord): ReviewAnalysis | null 
 export function validManifest(value: ReviewAnalysisManifest): boolean {
   if (typeof value !== 'object' || value === null || !Array.isArray(value.stackIds)
     || !Array.isArray(value.fileIds) || !Array.isArray(value.fileTreeStackIds)
-    || !Array.isArray(value.pendingStackIds)) return false
+    || value.pendingStackIds !== undefined && !Array.isArray(value.pendingStackIds)) return false
+  const pendingStackIds = value.pendingStackIds ?? []
   const summaries = (value as ReviewAnalysisManifest & { stackSummaries?: ReadonlyArray<{ id: string; title: string; fileCount: number }> }).stackSummaries
   if (summaries !== undefined && (!Array.isArray(summaries)
     || summaries.length !== 0 && (summaries.length !== value.stackIds.length
@@ -354,9 +355,9 @@ export function validManifest(value: ReviewAnalysisManifest): boolean {
     && new Set(value.fileTreeStackIds).size === value.stackIds.length
     && value.fileTreeStackIds.every(id => stackIds.has(id))
     && typeof value.complete === 'boolean'
-    && value.pendingStackIds.length <= value.stackIds.length
-    && value.pendingStackIds.every((id, index) => id === value.stackIds[value.stackIds.length - value.pendingStackIds.length + index])
-    && (!value.complete || value.pendingStackIds.length === 0)
+    && pendingStackIds.length <= value.stackIds.length
+    && pendingStackIds.every((id, index) => id === value.stackIds[value.stackIds.length - pendingStackIds.length + index])
+    && (!value.complete || pendingStackIds.length === 0)
     && typeof value.scope === 'object' && value.scope !== null && typeof value.scope.headOid === 'string'
 }
 
@@ -720,7 +721,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const manifest = record.manifest
       const review = record.review
       if (manifest === null || review === null || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= manifest.stackIds.length
-        || manifest.pendingStackIds.includes(manifest.stackIds[ordinal])
+        || manifest.pendingStackIds?.includes(manifest.stackIds[ordinal])
         || record.pageLoading[ordinal] || record.pages[ordinal] !== undefined
         || record.pageRecoveries[ordinal] === 'reanalyze'
         || !retry && record.pageErrors[ordinal] !== undefined) return
@@ -754,7 +755,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       } catch (reason: unknown) {
         if (this.activeScopeKey === scopeKey && this.records[scopeKey] === record
           && record.manifest?.generation === manifest.generation) {
-          record.pageErrors[ordinal] = reviewAnalysisMessage(reason).message
+          record.pageErrors[ordinal] = reason instanceof ReviewAnalysisApiError && reason.ipcError.code === 'not_found'
+            ? REVIEW_ANALYSIS_COPY.loadFailed : reviewAnalysisMessage(reason).message
           record.pageErrorDetails[ordinal] = errorMessage(reason, REVIEW_ANALYSIS_COPY.loadFailed)
           record.pageRecoveries[ordinal] = pageRecovery(reason)
           this.updateFailureToast({ kind: 'failure', review, headOid: manifest.scope.headOid })
@@ -913,7 +915,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             await this.load(review, headOid, true)
             return
           }
-          if (record.manifest.pendingStackIds.length !== manifest.pendingStackIds.length || record.manifest.complete !== manifest.complete) {
+          if ((record.manifest.pendingStackIds?.length ?? 0) !== (manifest.pendingStackIds?.length ?? 0) || record.manifest.complete !== manifest.complete) {
             record.manifest = markRaw(manifest)
             await this.focusStack(record.activeOrdinal)
           }
@@ -934,10 +936,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async analyze(review: WorkspaceReview, headOid: string | null): Promise<void> {
       const key = reviewKey(review, headOid)
-      if (this.activeKey !== key || !this.active.loading && !this.active.analyzing && !this.active.preferencesLoading) {
+      if (this.activeKey === key && this.active.analyzing) return
+      if (this.activeKey !== key) {
         void this.load(review, headOid, true)
       }
       const generation = this.requestGeneration
+      this.active.analyzing = true
       try {
         const manifest = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return

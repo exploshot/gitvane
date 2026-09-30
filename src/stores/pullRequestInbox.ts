@@ -11,6 +11,7 @@ import {
   sweepPullRequestInbox,
   upsertSavedPrInboxFilter,
   PR_INBOX_LIST_LIMIT,
+  PullRequestInboxApiError,
 } from '@/api/pullRequestInbox'
 import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
@@ -206,6 +207,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       }
       const filteredCount = filtered[this.bucket]
       const totalCount = allCounts[this.bucket]
+      if (filteredCount === null) return null
       return Math.max(0, totalCount - filteredCount)
     },
   },
@@ -295,10 +297,12 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         } catch {
           if (generation === this.generation && bucket === this.bucket) this.rankingError = PR_INBOX_COPY.operationFailed
         }
-      } catch {
+      } catch (reason: unknown) {
         if (generation === this.generation) {
-          this.error = PR_INBOX_COPY.operationFailed
-          useToastStore().show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message: PR_INBOX_COPY.operationFailed })
+          const message = reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
+            ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
+          this.error = message
+          useToastStore().show({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY, kind: 'error', message })
         }
       } finally {
         if (generation === this.generation) this.loading = false

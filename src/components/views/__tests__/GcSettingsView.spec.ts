@@ -214,8 +214,10 @@ describe('GcSettingsView', () => {
     const { wrapper } = await panel()
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(0))
     useSettingsStore().setSavedWorkspaceTabCount(1)
+    await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(1))
     useSettingsStore().setSavedWorkspaceTabCount(0)
+    await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionTabsEffect(0))
   })
 

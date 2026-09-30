@@ -12,6 +12,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { PROVIDER_COPY } from '@/constants/providers'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -159,7 +160,7 @@ describe('independent provider review tabs', () => {
     const first = open(7, 'missing')
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'The provider could not list accounts.' } })
     await reviews.load(first)
-    expect(reviews.records[first].error).toBe('The provider could not list accounts.')
+    expect(reviews.records[first].error).toBe(PROVIDER_COPY.operationFailed)
     expect(commands.getProviderReview).not.toHaveBeenCalled()
   })
   it('renders each tab with its retained section and selected file after remount and excludes draft text from durable state', async () => {

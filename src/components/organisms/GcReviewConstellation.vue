@@ -105,8 +105,6 @@ const props = withDefaults(defineProps<{
   phase?: ReviewRepositoryPhase | null
   progress?: ReviewRepositoryProgress | null
   analyzing?: boolean
-  error?: string | null
-  canRecover?: boolean
   recovering?: boolean
   fileDiffs?: Readonly<Record<string, ReviewFileDiffState>>
   reviewTabId?: string | null
@@ -123,8 +121,6 @@ const props = withDefaults(defineProps<{
   analyzing: false,
   phase: null,
   progress: null,
-  error: null,
-  canRecover: false,
   recovering: false,
   fileDiffs: () => ({}),
   reviewTabId: null,
@@ -149,7 +145,6 @@ const emit = defineEmits<{
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
   selectStack: [stack: ReviewStack | null]
   analyze: []
-  recover: []
   requestOrdinal: [ordinal: number]
 }>()
 
@@ -994,6 +989,7 @@ defineExpose({
                 :step-number="steps.indexOf(placed.node.id) + 1"
                 :diff="diffFor(placed.card.fileId)"
                 :diff-loading="props.fileDiffs[placed.card.fileId]?.loading ?? false"
+                :diff-error="props.fileDiffs[placed.card.fileId]?.error ?? null"
                 :file-id="placed.card.fileId"
                 :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
                 :active="placed.node.id === currentStepId"
@@ -1013,8 +1009,9 @@ defineExpose({
                     class="review-canvas-node-diff"
                     data-review-canvas-diff
                   >
+                    <p v-if="props.fileDiffs[placed.card.fileId]?.error" role="status">{{ nodeCopy.diffUnavailable }}</p>
                     <p
-                      v-if="diffFor(placed.card.fileId) === null"
+                      v-else-if="diffFor(placed.card.fileId) === null"
                       role="status"
                     >
                       {{ nodeCopy.diffLoading }}

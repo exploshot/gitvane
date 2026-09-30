@@ -66,7 +66,7 @@ watch(() => props.bucket, async bucket => {
   if (props.bucket !== bucket) return
   const heading = groupsElement.value?.querySelector<HTMLElement>('h3')
   heading?.focus({ preventScroll: true })
-  heading?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  if (typeof heading?.scrollIntoView === 'function') heading.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 })
 onMounted(() => {
   if (!isTauri()) return

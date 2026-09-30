@@ -16,6 +16,7 @@ import { useStackReviewStore } from '@/stores/stackReview'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
@@ -33,6 +34,7 @@ const commands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
   getReviewAnalysisManifest: vi.fn(),
   getReviewAnalysisPage: vi.fn(),
+  getReviewPrecomputeProgress: vi.fn(),
   getReviewDensity: vi.fn(),
   getReviewNodeExpansions: vi.fn(),
   getReviewFileDiff: vi.fn(),
@@ -154,6 +156,7 @@ beforeEach(() => {
     return { status: 'ok', data: paged(result.data as ReviewAnalysis) }
   })
   commands.getReviewAnalysisPage.mockImplementation(async (_review, ordinal: number) => ({ status: 'ok', data: reviewPages[ordinal] }))
+  commands.getReviewPrecomputeProgress.mockResolvedValue({ status: 'ok', data: null })
   commands.getReviewDensity.mockResolvedValue({ status: 'ok', data: '1x' })
   commands.getReviewNodeExpansions.mockResolvedValue({ status: 'ok', data: [] })
   commands.listReviewMarks.mockResolvedValue({ status: 'ok', data: { current: [], olderHead: [] } })
@@ -304,7 +307,8 @@ describe('GcReviewWorkspaceView', () => {
     finish({ status: 'error', error: { code: 'not_found', message: 'Opaque failure' } })
     await pending
     await flushPromises()
-    expect(wrapper.get('.review-analysis-panel').text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(wrapper.get('.review-analysis-panel').text()).not.toContain('Opaque failure')
+    expect(useToastStore().items[0]?.message).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
     expect(store.active.analyzing).toBe(false)
     expect(store.active.recovery).toBe('linkLocalRepository')
     expect(useReviewTabsStore().records[id].selectedPath).toBeNull()

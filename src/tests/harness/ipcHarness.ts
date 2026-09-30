@@ -236,6 +236,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getApplicationIdentity: notFixtured('getApplicationIdentity'),
   openRepository: notFixtured('openRepository'),
   canonicalizeRepositoryPath: notFixtured('canonicalizeRepositoryPath'),
+  probeRepositoryPath: notFixtured('probeRepositoryPath'),
   listRepositoryGrants: notFixtured('listRepositoryGrants'),
   revokeRepositoryGrant: notFixtured('revokeRepositoryGrant'),
   resolveRepositoryProviderLink: notFixtured('resolveRepositoryProviderLink'),

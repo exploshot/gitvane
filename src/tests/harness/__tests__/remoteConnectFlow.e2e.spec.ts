@@ -89,7 +89,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: wi
 const { commands } = await import('@/types/generated/bindings')
 const { REMOTE_EVENT_NAME } = await import('@/composables/remoteRepositoryEvents')
 
-const MENU_TRIGGER_SELECTOR = '[data-ui="menu-button.trigger"]'
+const MENU_TRIGGER_SELECTOR = '[data-ui="repo-source.group"] [data-ui="menu-button.trigger"]'
 const MENU_PANEL_SELECTOR = '[data-ui="menu-button.panel"]'
 const REMOTE_TRIGGER_SELECTOR = '[data-ui="repo-source.remote"]'
 const LIST_STEP_SELECTOR = '[data-ui="remote-connect.list-step"]'

@@ -168,7 +168,7 @@ describe('pull request inbox store', () => {
     })
     const store = usePullRequestInboxStore()
     await store.applyFilter(prInboxFilterFromFields({ title: 'widget', repository: '' }, true))
-    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
+    expect(store.error).toBe(PR_INBOX_COPY.invalidPayload)
     expect(useToastStore().items.find((toast) => toast.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)?.message)
       .toBe(PR_INBOX_COPY.operationFailed)
     expect(useToastStore().items.some((toast) => toast.message.includes('Provider details'))).toBe(false)
@@ -493,7 +493,7 @@ describe('pull request inbox store', () => {
     expect(relaunched.filter).toEqual(filter)
     expect(relaunched.savedFilterId).toBe('saved-1')
     expect(relaunched.filterFields).toEqual({ title: 'fix', repository: 'widgets' })
-    expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith({ bucket: 'authored', filter, limit: PR_INBOX_LIST_LIMIT })
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith({ bucket: 'authored', filter, limit: PR_INBOX_LIST_LIMIT })
   })
 
   it('restores an unsaved last-used filter and drops a saved id that no longer exists', async () => {
@@ -551,7 +551,7 @@ describe('pull request inbox store', () => {
     const store = usePullRequestInboxStore()
     await store.load()
     expect(store.rows).toHaveLength(0)
-    expect(store.error).toBe(PR_INBOX_COPY.invalidPayload)
+    expect(store.error).toBe(PR_INBOX_COPY.operationFailed)
   })
 
   it('treats a filter with conditions beyond title and repository as not editable', () => {

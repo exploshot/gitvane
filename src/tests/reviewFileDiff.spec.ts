@@ -127,7 +127,7 @@ describe('NGG-939 review card request supersession', () => {
     expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
     first.reject(new Error('first file failed'))
     await firstSelection
-    expect(store.active.fileDiffs.first?.error).toBe('first file failed')
+    expect(store.active.fileDiffs.first?.error).toBe(REVIEW_ANALYSIS_COPY.loadFailed)
     expect(store.active.fileDiffs.first?.loading).toBe(false)
     expect(store.active.fileDiffs.second?.loading).toBe(true)
     expect(store.active.fileDiffs.second?.error).toBeNull()

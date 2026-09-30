@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
+import { REVIEW_CANVAS_NODE_COPY } from '@/constants/reviewAnalysis'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile } from '@/types/generated/bindings'
@@ -60,7 +61,7 @@ describe('constellation card density', () => {
     expect(wrapper.get('.review-canvas-step-number').text()).toBe('4')
     await wrapper.setProps({ diff: null, diffError: 'Diff request failed' })
     expect(wrapper.attributes()).toEqual(allocatedBox)
-    expect(wrapper.get('[role="alert"]').text()).toBe('Diff request failed')
+    expect(wrapper.get('.review-canvas-preview-empty').text()).toBe(REVIEW_CANVAS_NODE_COPY.diffUnavailable)
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 
@@ -76,7 +77,7 @@ describe('constellation card density', () => {
     const wrapper = mount(GcReviewCanvasCard, {
       props: { ...props, diffError: 'Diff request failed' }, slots: { expanded: 'Interactive review diff' },
     })
-    expect(wrapper.get('[role="alert"]').text()).toBe('Diff request failed')
+    expect(wrapper.get('.review-canvas-preview-empty').text()).toBe(REVIEW_CANVAS_NODE_COPY.diffUnavailable)
     expect(wrapper.find('.gc-skeleton').exists()).toBe(false)
     await wrapper.setProps({ expanded: true })
     expect(wrapper.find('.review-canvas-preview').exists()).toBe(false)

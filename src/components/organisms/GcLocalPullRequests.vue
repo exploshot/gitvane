@@ -10,9 +10,11 @@ import {
   LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH,
   shortLocalOid,
 } from '@/constants/localPullRequests'
+import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useToastStore } from '@/stores/toasts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { LocalPullRequestRecord } from '@/types/generated/bindings'
 
@@ -20,6 +22,7 @@ const localPullRequests = useLocalPullRequestsStore()
 const repository = useRepositoryStore()
 const workspace = useWorkspaceStore()
 const shell = useShellStore()
+const toasts = useToastStore()
 const dialogOpen = ref(false)
 const title = ref('')
 const baseRef = ref('')
@@ -61,7 +64,19 @@ async function create(): Promise<void> {
     baseRef: baseRef.value,
     headRef: headRef.value,
   })
-  if (record === null) return
+  if (record === null) {
+    const details = localPullRequests.createError
+    if (details !== null) {
+      toasts.show({
+        key: PULL_REQUEST_ERROR_TOAST_KEYS.localCreate,
+        kind: 'error',
+        message: PULL_REQUEST_ERROR_COPY.localCreate,
+        details,
+      })
+      localPullRequests.createError = null
+    }
+    return
+  }
   dialogOpen.value = false
   openReview(record)
 }
@@ -124,7 +139,6 @@ watch(repoPath, (path) => {
         </select>
       </label>
       <p v-if="baseRef === headRef && baseRef.length > 0" role="alert">{{ copy.sameBranch }}</p>
-      <p v-if="localPullRequests.createError" role="alert">{{ localPullRequests.createError }}</p>
       <div class="local-pr-form-actions">
         <GcButton @click="closeDialog">{{ copy.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!canCreate" @click="create">{{ copy.create }}</GcButton>

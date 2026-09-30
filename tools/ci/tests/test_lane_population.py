@@ -23,11 +23,11 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 15)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 393))
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 611))
-        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 613))
-        self.assertEqual(module.FILTERED_TESTS['store'][1], 612)
+        self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 614))
+        self.assertEqual(module.FILTERED_TESTS['store'][1], 613)
         self.assertEqual(
             module.EXPECTED_NAME_DIGESTS['store'],
-            'b403e21e93a11f69c9463d6c64b989f8455b82470bb83fd86e19462bb174afee',
+            '8c8784b2c7580887e1535f7ad98d84243720bc5a4b7e5ede392a08d3b675f7a9',
         )
 
     def test_reduced_inventory_without_commit_row_actions_is_rejected(self):

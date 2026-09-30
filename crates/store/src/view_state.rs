@@ -378,6 +378,40 @@ fn add_candidate(
     }
 }
 
+fn clear_selection_field(
+    state: &mut WorktreeViewState,
+    field: RecoverableField,
+    key: &str,
+) -> Result<&'static str, Error> {
+    let recovery = |detail: &str| Error::ViewStateRecovery {
+        worktree_path: PathBuf::from(key),
+        detail: detail.to_string(),
+    };
+    match field {
+        RecoverableField::WorkingPath => {
+            state.working_path = None;
+            Ok("working_path")
+        }
+        RecoverableField::WorkingRowKey => {
+            state.working_row_key = None;
+            Ok("working_row_key")
+        }
+        RecoverableField::SelectedSha => {
+            state.selected_sha = None;
+            Ok("selected_sha")
+        }
+        RecoverableField::InspectionSelectedPath => {
+            state
+                .inspection
+                .as_mut()
+                .ok_or_else(|| recovery("inspection disappeared during recovery"))?
+                .selected_path = None;
+            Ok("inspection.selected_path")
+        }
+        _ => Err(recovery("regular candidate in selection recovery")),
+    }
+}
+
 fn recover_oversized_view_state(
     key: &str,
     state: &mut WorktreeViewState,
@@ -515,9 +549,24 @@ fn recover_oversized_view_state(
             add_candidate(&mut selection, field, encoded_len(value)?, JSON_NULL_BYTES);
         }
     }
+    let mut shed = Vec::new();
+    let mut individually_oversized_selection = Vec::new();
+    selection.retain(|candidate| {
+        if candidate.savings > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES - JSON_NULL_BYTES {
+            individually_oversized_selection
+                .push(RecoverableCandidate { field: candidate.field, savings: candidate.savings });
+            false
+        } else {
+            true
+        }
+    });
+    for candidate in individually_oversized_selection {
+        let name = clear_selection_field(state, candidate.field, key)?;
+        remaining -= candidate.savings;
+        shed.push(name);
+    }
     regular.sort_unstable_by(|left, right| right.savings.cmp(&left.savings));
     selection.sort_unstable_by(|left, right| right.savings.cmp(&left.savings));
-    let mut shed = Vec::new();
     for candidate in regular {
         if remaining <= WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {
             break;
@@ -633,29 +682,7 @@ fn recover_oversized_view_state(
         if remaining <= WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {
             break;
         }
-        let name = match candidate.field {
-            RecoverableField::WorkingPath => {
-                state.working_path = None;
-                "working_path"
-            }
-            RecoverableField::WorkingRowKey => {
-                state.working_row_key = None;
-                "working_row_key"
-            }
-            RecoverableField::SelectedSha => {
-                state.selected_sha = None;
-                "selected_sha"
-            }
-            RecoverableField::InspectionSelectedPath => {
-                state
-                    .inspection
-                    .as_mut()
-                    .ok_or_else(|| recovery("inspection disappeared during recovery"))?
-                    .selected_path = None;
-                "inspection.selected_path"
-            }
-            _ => return Err(recovery("regular candidate in selection recovery")),
-        };
+        let name = clear_selection_field(state, candidate.field, key)?;
         remaining -= candidate.savings;
         shed.push(name);
     }

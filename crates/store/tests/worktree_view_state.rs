@@ -12,6 +12,7 @@ const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const PINNED_REF_FIELD: &str = "pinnedRef";
 const HISTORICAL_SEARCH_BYTES: usize = store::DURABLE_RECORD_BUDGET_BYTES + 1;
 const OVERSIZED_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES + 1;
+const OVERSIZED_SELECTION_BYTES: usize = 70 * 1024;
 const LARGER_RECOVERY_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES * 3 / 4;
 const SMALLER_RECOVERY_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES / 2;
 const LARGE_REF_FILTER_COUNT: usize = 15_000;
@@ -578,6 +579,37 @@ fn oversized_selection_fields_recover_without_losing_layout_or_scroll() {
         let saved = store::get_worktree_view_state(&sql_store(root.path()), &worktree).unwrap();
         assert_eq!(saved.state.unwrap().search, later.search);
     }
+}
+
+#[test]
+fn oversized_selected_sha_does_not_shed_valid_view_state_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let key = store::worktree_view_state_key(&worktree).unwrap();
+    let mut oversized = view_state(&worktree);
+    oversized.selected_sha = Some("x".repeat(OVERSIZED_SELECTION_BYTES));
+    oversized.graph_seed_filter = Some(shared_types::GraphSeedFilter {
+        hidden_refs: vec!["refs/heads/topic".into()],
+        solo_ref: Some("refs/heads/main".into()),
+    });
+    insert_raw(root.path(), &key, &framed(&key, &oversized));
+    let sql = sql_store(root.path());
+
+    let recovered = store::get_worktree_view_state(&sql, &worktree).unwrap();
+    assert!(matches!(
+        recovered.recovery,
+        Some(shared_errors::Error::ViewStateRecovery { detail, .. })
+            if detail.contains("selected_sha")
+                && !detail.contains("search")
+                && !detail.contains("graph_seed_filter")
+                && !detail.contains("inspection.path")
+    ));
+    let state = recovered.state.unwrap();
+    assert!(state.selected_sha.is_none());
+    assert_eq!(state.search, oversized.search);
+    assert_eq!(state.graph_seed_filter, oversized.graph_seed_filter);
+    assert_eq!(state.inspection.as_ref().unwrap().path, oversized.inspection.unwrap().path);
 }
 
 #[test]

@@ -219,12 +219,8 @@ async fn resolve_remote_branch_review_provider_target_with_accounts(
         let identity =
             match provider.registered_connected_account_identity(&account.connection_id).await {
                 Ok(identity) => identity,
-                Err(error)
-                    if matches!(
-                        error,
-                        shared_errors::Error::Validation { ref reason }
-                            if reason == crate::provider_commands::PROVIDER_ACCOUNT_NOT_CONNECTED
-                    ) =>
+                Err(shared_errors::Error::Validation { reason })
+                    if reason == crate::provider_commands::PROVIDER_ACCOUNT_NOT_CONNECTED =>
                 {
                     continue;
                 }

@@ -118,6 +118,18 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(rows[0]?.text()).toContain('Ship the panel')
   })
 
+  it('renders an error state when provider repository mapping rejects', async () => {
+    const message = 'Provider repository mapping failed'
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapProviderRepository.mockRejectedValue(new Error(message))
+
+    const { wrapper } = mountPanel('/repos/group/project')
+
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('error'))
+    expect(wrapper.text()).toContain(COPY.errorHeading)
+    expect(wrapper.text()).toContain(message)
+  })
+
   it('opens the review tab with the resolved scope when a row is clicked', async () => {
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
     bindings.mapProviderRepository.mockResolvedValue(ok(providerRepository))

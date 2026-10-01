@@ -2,8 +2,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::DbPullRequest;
-use crate::sql::error::{bounded_value, map_backend_error};
-use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
+use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error};
+use crate::sql::limits::{LIST_OVERFLOW_PROBE_ROWS, PULL_REQUEST_LIST_LIMIT};
 use crate::sql::records::PullRequestRecord;
 use crate::sql::tables::PULL_REQUEST_TABLE;
 use crate::sql::types::{AnchorState, CommitOid, PullRequestState, RecordId, ReviewDraftState};
@@ -433,9 +433,16 @@ impl PullRequestRepository {
             .filter(pull_request_dsl::provider_repository_id.eq(provider_repository_id))
             .select(DbPullRequest::as_select())
             .order(pull_request_dsl::number.desc())
-            .limit(PULL_REQUEST_LIST_LIMIT)
+            .limit(PULL_REQUEST_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, PULL_REQUEST_TABLE, error))?;
+        if rows.len() > PULL_REQUEST_LIST_LIMIT as usize {
+            return Err(list_limit_exceeded(
+                LIST_OPERATION,
+                PULL_REQUEST_TABLE,
+                PULL_REQUEST_LIST_LIMIT,
+            ));
+        }
         rows.into_iter().map(DbPullRequest::into_record).collect()
     }
 

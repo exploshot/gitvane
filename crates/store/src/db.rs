@@ -16,6 +16,12 @@ use crate::schema::{
 
 pub type StoreHandle = Database;
 
+pub(crate) enum CacheFileStatus {
+    Open(StoreHandle),
+    Active,
+    Invalid,
+}
+
 const SCHEMA_VERSION_INITIAL: u32 = 1;
 const SCHEMA_VERSION_CACHE_KEY_REBUILD: u32 = 2;
 const SCHEMA_VERSION_WORKTREE_VIEW_STATE: u32 = 3;
@@ -55,10 +61,14 @@ pub(crate) fn open_file(file: File) -> Result<StoreHandle, Error> {
     Database::builder().create_file(file).map_err(store_err("open", META_TABLE.name()))
 }
 
-pub(crate) fn try_open_file(file: File) -> Result<Option<StoreHandle>, Error> {
+pub(crate) fn try_open_file(file: File) -> Result<CacheFileStatus, Error> {
     match Database::builder().create_file(file) {
-        Ok(database) => Ok(Some(database)),
-        Err(redb::DatabaseError::DatabaseAlreadyOpen) => Ok(None),
+        Ok(database) => Ok(CacheFileStatus::Open(database)),
+        Err(redb::DatabaseError::DatabaseAlreadyOpen) => Ok(CacheFileStatus::Active),
+        Err(redb::DatabaseError::Storage(redb::StorageError::Corrupted(_))) => {
+            Ok(CacheFileStatus::Invalid)
+        }
+        Err(redb::DatabaseError::UpgradeRequired(_)) => Ok(CacheFileStatus::Invalid),
         Err(error) => Err(store_err("open", META_TABLE.name())(error)),
     }
 }

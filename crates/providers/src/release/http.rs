@@ -242,27 +242,44 @@ fn check_size(bytes: u64) -> Result<()> {
     Ok(())
 }
 
-fn retry_after_seconds(header: &HeaderValue) -> Option<u64> {
-    let value = header.to_str().ok()?;
+enum RetryAfterParseError {
+    Invalid,
+    Overflow,
+}
+
+fn retry_after_seconds(header: &HeaderValue) -> std::result::Result<u64, RetryAfterParseError> {
+    let value = header.to_str().map_err(|_| RetryAfterParseError::Invalid)?;
     if value.len() > MAX_RETRY_AFTER_BYTES {
-        return None;
+        return Err(RetryAfterParseError::Invalid);
     }
     if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return value.parse().ok();
+        return value.parse().map_err(|error: std::num::ParseIntError| match error.kind() {
+            std::num::IntErrorKind::PosOverflow => RetryAfterParseError::Overflow,
+            _ => RetryAfterParseError::Invalid,
+        });
     }
-    let deadline = httpdate::parse_http_date(value).ok()?;
-    let deadline = deadline.duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    Some(deadline.saturating_sub(now))
+    let deadline = httpdate::parse_http_date(value).map_err(|_| RetryAfterParseError::Invalid)?;
+    let deadline =
+        deadline.duration_since(UNIX_EPOCH).map_err(|_| RetryAfterParseError::Invalid)?.as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| RetryAfterParseError::Invalid)?
+        .as_secs();
+    Ok(deadline.saturating_sub(now))
 }
 
 pub fn release_retry_delay_seconds(headers: &HeaderMap) -> (Option<u64>, u64) {
-    let retry_after_seconds = headers.get(RETRY_AFTER).and_then(retry_after_seconds);
-    let seconds = match retry_after_seconds {
-        Some(seconds) => seconds,
-        None => FALLBACK_RETRY_DELAY_SECONDS,
-    };
-    (retry_after_seconds, seconds.clamp(RELEASE_REQUEST_INTERVAL_SECONDS, MAX_RETRY_DELAY_SECONDS))
+    let retry_after = headers.get(RETRY_AFTER).map(retry_after_seconds);
+    match retry_after {
+        None | Some(Err(RetryAfterParseError::Invalid)) => (None, FALLBACK_RETRY_DELAY_SECONDS),
+        Some(Ok(seconds)) => (
+            Some(seconds),
+            seconds.clamp(RELEASE_REQUEST_INTERVAL_SECONDS, MAX_RETRY_DELAY_SECONDS),
+        ),
+        Some(Err(RetryAfterParseError::Overflow)) => {
+            (Some(MAX_RETRY_DELAY_SECONDS), MAX_RETRY_DELAY_SECONDS)
+        }
+    }
 }
 
 fn failed(ecosystem: Ecosystem, detail: &str) -> shared_errors::Error {

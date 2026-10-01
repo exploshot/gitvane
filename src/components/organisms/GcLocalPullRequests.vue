@@ -49,8 +49,7 @@ function closeDialog(): void {
   localPullRequests.createError = null
 }
 
-function openReview(record: LocalPullRequestRecord): void {
-  const path = repoPath.value
+function openReview(record: LocalPullRequestRecord, path = repoPath.value): void {
   if (path === null) return
   workspace.openLocalReviewTab({ repoPath: path, localPullRequestId: record.id }, record.title)
   shell.navigate({ view: 'review', surface: shell.repositorySurface })
@@ -78,7 +77,7 @@ async function create(): Promise<void> {
     return
   }
   dialogOpen.value = false
-  openReview(record)
+  openReview(record, path)
 }
 
 watch(repoPath, (path) => {

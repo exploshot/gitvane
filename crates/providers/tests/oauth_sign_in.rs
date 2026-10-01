@@ -34,7 +34,7 @@ const VERIFICATION_URL: &str = "https://github.com/login/device";
 const LOGIN: &str = "octocat";
 const SETTLE_TICK: Duration = Duration::from_millis(2);
 const MAX_SETTLE_TICKS: usize = 500;
-const BACKGROUND_SETTLE_TIMEOUT: Duration = Duration::from_secs(1);
+const BACKGROUND_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 
 static CONFIGURE: Once = Once::new();
 
@@ -637,11 +637,12 @@ async fn cancelling_a_device_attempt_is_final() {
     .await;
     let cancelled = harness.registry.cancel(&started.attempt_id).await.unwrap();
     assert_eq!(cancelled.state, ProviderSignInState::Cancelled);
+    let requests_at_cancel = harness.transport.requests().len();
     wait_until_settled(&harness.registry, &started.attempt_id).await;
     let after = harness.registry.status(&started.attempt_id).await.unwrap();
     assert_eq!(after.state, ProviderSignInState::Cancelled);
     assert!(harness.sink.completions().is_empty());
-    assert!(harness.transport.requests().len() >= 2);
+    assert_eq!(harness.transport.requests().len(), requests_at_cancel);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

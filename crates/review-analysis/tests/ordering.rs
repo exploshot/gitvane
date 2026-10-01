@@ -68,6 +68,8 @@ const REMOVED_CALL_PATH: &str = "src/old_caller.rs";
 const REMOVED_SYMBOL: &str = "ghost";
 const SURVIVING_SYMBOL: &str = "live";
 const EXPECTED_CURRENT_SYMBOL_RELATIONS: usize = 2;
+const SIDE_EFFECT_MODULE_PATH: &str = "src/polyfill.ts";
+const SIDE_EFFECT_IMPORTER_PATH: &str = "src/importer.ts";
 
 struct Fixture {
     directory: TempDir,
@@ -691,6 +693,24 @@ fn script_import_with_explicit_extension_resolves_to_extensionless_key() {
 
     assert!(importers.len() >= 1);
     assert_eq!(importers, BTreeSet::from(["src/foo.ts".to_string()]));
+}
+
+#[test]
+fn script_side_effect_import_creates_module_dependency() {
+    let files = [
+        (SIDE_EFFECT_MODULE_PATH, "export const oldValue = 1;\n", "export const value = 2;\n"),
+        (
+            SIDE_EFFECT_IMPORTER_PATH,
+            "export const oldImport = 1;\n",
+            "import './polyfill';\nexport const value = 2;\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let importers = import_sources(&analysis, SIDE_EFFECT_IMPORTER_PATH);
+
+    assert!(importers.len() >= 1);
+    assert_eq!(importers, BTreeSet::from([SIDE_EFFECT_MODULE_PATH.to_string()]));
 }
 
 #[test]

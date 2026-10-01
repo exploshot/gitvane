@@ -13,6 +13,7 @@ const HUNK_HEADER_MARKER: &str = "@@";
 const HUNK_HEADER_SEGMENTS: usize = 3;
 const STRING_DELIMITER: char = '"';
 const IDENTIFIER_JOINER: char = '_';
+const SCRIPT_SIDE_EFFECT_IMPORT_PREFIX: &str = "import ";
 
 const RUST_EXTENSIONS: [&str; 1] = ["rs"];
 const SCRIPT_EXTENSIONS: [&str; 7] = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue"];
@@ -328,7 +329,10 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
             Some((path.to_string(), false))
         }
         LanguageFamily::Script => {
-            if !trimmed.contains(SCRIPT_IMPORT_MARKER) && !trimmed.contains(SCRIPT_REQUIRE_MARKER) {
+            if !trimmed.starts_with(SCRIPT_SIDE_EFFECT_IMPORT_PREFIX)
+                && !trimmed.contains(SCRIPT_IMPORT_MARKER)
+                && !trimmed.contains(SCRIPT_REQUIRE_MARKER)
+            {
                 return None;
             }
             quoted_specifier(trimmed).map(|specifier| (specifier, false))

@@ -25,6 +25,11 @@ pub(crate) enum ShutdownPolicy {
     ProcessDrain,
 }
 
+pub(crate) struct Supervision {
+    pub(crate) timing: WorkerTiming,
+    pub(crate) shutdown: ShutdownPolicy,
+}
+
 pub struct WorkerTiming {
     pub ttl: Duration,
     pub heartbeat_interval: Duration,
@@ -105,7 +110,15 @@ pub fn start_owned_worker<F>(
 where
     F: FnOnce(WorkerContext) -> WorkerResult<()> + Send + 'static,
 {
-    spawn_owned(service, worktree, owner, task, timing, ShutdownPolicy::Bound, job, || ())
+    spawn_owned(
+        service,
+        worktree,
+        owner,
+        task,
+        Supervision { timing, shutdown: ShutdownPolicy::Bound },
+        job,
+        || (),
+    )
 }
 
 pub(crate) fn spawn_owned<F, C>(
@@ -113,8 +126,7 @@ pub(crate) fn spawn_owned<F, C>(
     worktree: WorktreeHandle,
     owner: &str,
     task: &str,
-    timing: WorkerTiming,
-    shutdown: ShutdownPolicy,
+    supervision: Supervision,
     job: F,
     released: C,
 ) -> WorkerResult<OwnedWorker>
@@ -122,6 +134,7 @@ where
     F: FnOnce(WorkerContext) -> WorkerResult<()> + Send + 'static,
     C: FnOnce() + Send + 'static,
 {
+    let Supervision { timing, shutdown } = supervision;
     timing.validate()?;
     let session = service.open_session(owner)?;
     let lease = Arc::new(service.acquire(&session, &worktree, task, timing.ttl)?);

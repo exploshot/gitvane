@@ -1421,6 +1421,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("job_not_found", IpcErrorCode::JobNotFound),
         ("scheduler_saturated", IpcErrorCode::SchedulerSaturated),
         ("remote_request_capacity_busy", IpcErrorCode::RemoteRequestCapacityBusy),
+        ("review_precompute_capacity_busy", IpcErrorCode::ReviewPrecomputeCapacityBusy),
         ("view_state_recovery", IpcErrorCode::ViewStateRecovery),
         ("working_file_stale", IpcErrorCode::WorkingFileStale),
         ("working_file_unsupported", IpcErrorCode::WorkingFileUnsupported),

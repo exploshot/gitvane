@@ -92,7 +92,8 @@ function pageRecovery(reason: unknown): ReviewPageRecovery {
   if (!(reason instanceof ReviewAnalysisApiError)) return 'reanalyze'
   const code = reason.ipcError.code
   return code === 'transport' || code === 'busy' || code === 'scheduler_saturated'
-    || code === 'remote_request_capacity_busy' ? 'retry' : 'reanalyze'
+    || code === 'remote_request_capacity_busy' || code === 'review_precompute_capacity_busy'
+    ? 'retry' : 'reanalyze'
 }
 
 export interface ReviewAnalysisFailure {
@@ -231,6 +232,7 @@ export function reviewAnalysisMessage(reason: unknown, operation: ReviewAnalysis
       : code === 'store' ? REVIEW_ANALYSIS_COPY.storageFailed
         : code === 'transport' ? REVIEW_ANALYSIS_COPY.connectionFailed
           : code === 'busy' || code === 'scheduler_saturated' || code === 'remote_request_capacity_busy'
+            || code === 'review_precompute_capacity_busy'
             ? REVIEW_ANALYSIS_COPY.busyFailed
             : code === 'provider' ? REVIEW_ANALYSIS_COPY.providerFailed : REVIEW_ANALYSIS_COPY.loadFailed
     return { message, recovery: null }

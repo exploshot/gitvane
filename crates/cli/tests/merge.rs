@@ -140,11 +140,12 @@ fn merge_cleanup_sanitizes_removed_worktree_path() {
     let name = "finished\u{1b}[31m-branch";
     let (fixture, linked) = linked_merge_fixture_at(name);
     let output = common::gv_in(&fixture.path, ["merge", "start", THEIRS, "--cleanup"]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let text = String::from_utf8(output.stdout).unwrap();
-    let escaped_path = linked.to_string_lossy().replace('\u{1b}', "\\u{1b}");
-    assert!(text.contains(&format!("worktree removed: {escaped_path}\n")), "{text}");
-    assert!(!text.contains('\u{1b}'));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success(), "{stdout}");
+    assert!(stderr.contains("worktree path must not contain control characters"), "{stderr}");
+    assert!(!stdout.contains('\u{1b}') && !stderr.contains('\u{1b}'));
+    assert!(linked.exists());
 }
 
 #[test]

@@ -17,6 +17,7 @@ const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "repository_provider_link_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const REVERSE_LINK_OPERATION: &str = "resolve_reverse_repository_provider_link";
+const REPOSITORY_PATH_CHECK_OPERATION: &str = "check_repository_path";
 const DANGLING_LINK_REPOSITORY: &str =
     "repository provider link references a repository that is absent";
 pub const REVIEW_TAB_RESOLUTION_OPERATION: &str = "resolve_review_tab_repository";
@@ -41,6 +42,14 @@ fn remote_matches_repository(
     full_path: &str,
 ) -> bool {
     remote.host.eq_ignore_ascii_case(host) && remote.full_path.eq_ignore_ascii_case(full_path)
+}
+
+fn repository_path_exists(path: &Path) -> Result<bool, Error> {
+    path.try_exists().map_err(|source| Error::Repo {
+        operation: REPOSITORY_PATH_CHECK_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: source.to_string(),
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -535,11 +544,11 @@ pub async fn resolve_review_tab_repository_impl(
         let local = store.find_repository(link.local_repository_id.clone()).await?;
         let valid = if let Some(local) = local {
             let git_dir = Path::new(local.canonical_git_dir.as_str());
-            if git_dir.exists() {
+            if repository_path_exists(git_dir)? {
                 match admission.worktree(git_dir) {
                     Ok(Some(repo_path)) => {
                         let path = Path::new(&repo_path);
-                        if path.exists() {
+                        if repository_path_exists(path)? {
                             match admission
                                 .discover(repo_path, local.canonical_git_dir.as_str().to_string())
                                 .await

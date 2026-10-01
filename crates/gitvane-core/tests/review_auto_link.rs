@@ -794,6 +794,49 @@ async fn linked_clone_without_live_grant_keeps_link_until_grant_returns() {
 }
 
 #[tokio::test]
+async fn linked_clone_metadata_error_preserves_the_stored_link() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let local_id = known_clone(&store, &root, "linked", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "linked").await;
+    let original = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("link lookup")
+        .expect("persisted link");
+    let blocker = root.path().join("metadata-blocker");
+    std::fs::write(&blocker, "file").expect("metadata blocker written");
+    let repository = store
+        .find_repository(local_id.clone())
+        .await
+        .expect("repository lookup")
+        .expect("repository exists");
+    store
+        .upsert_repository(RepositoryRecord {
+            canonical_git_dir: LocalDirectoryPath::parse(
+                blocker.join(".git").to_str().expect("blocked git directory path"),
+            )
+            .expect("blocked git directory"),
+            ..repository
+        })
+        .await
+        .expect("repository path updated");
+
+    let error =
+        resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |_| {
+            Ok(None)
+        })
+        .await
+        .expect_err("metadata error propagated");
+    assert!(matches!(error, shared_errors::Error::Repo { .. }));
+    let retained = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("retained link lookup")
+        .expect("link retained");
+    assert_eq!(retained.id, original.id);
+}
+
+#[tokio::test]
 async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft() {
     let (root, store, identity, provider_id) = fixture().await;
     let old_id = known_clone(&store, &root, "old", FULL_PATH, true).await;

@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import { REVIEW_CANVAS_CARD_PREVIEW_LINES } from '@/constants/reviewCanvas'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnchor, ReviewSection } from '@/types/generated/bindings'
 
@@ -57,6 +59,22 @@ describe('GcReviewCanvasCard', () => {
     const wrapper = card()
     const reviewedButton = wrapper.get('.review-canvas-reviewed')
     expect(reviewedButton.attributes('disabled')).toBeDefined()
+  })
+
+  it('fills the fixed-height preview with skeleton lines until its file diff arrives', async () => {
+    const wrapper = mount(GcReviewCanvasCard, {
+      props: { section: section(), fileId: 'file-1', path, diffLoading: true },
+    })
+    const preview = wrapper.get('.review-canvas-preview')
+    expect(preview.attributes('aria-busy')).toBe('true')
+    expect(preview.findAll('.review-canvas-preview-skeleton-line')).toHaveLength(REVIEW_CANVAS_CARD_PREVIEW_LINES)
+    expect(preview.get('.review-canvas-preview-pending').attributes('aria-hidden')).toBe('true')
+
+    await wrapper.setProps({ diffLoading: false, diff: diffFile })
+    expect(wrapper.get('.review-canvas-preview').element).toBe(preview.element)
+    expect(preview.attributes('aria-busy')).toBe('false')
+    expect(preview.find('.review-canvas-preview-pending').exists()).toBe(false)
+    expect(preview.find('.diff-line-body').exists()).toBe(true)
   })
 
   it('exposes the long-diff action in the card header when available', async () => {

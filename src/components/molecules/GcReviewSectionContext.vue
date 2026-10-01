@@ -112,6 +112,15 @@ const relationIndex = computed(() => {
   return index
 })
 const relations = computed(() => relationIndex.value.get(selectedId.value) ?? [])
+const symbol = computed(() => {
+  const reason = selected.value.ranking.orderReason
+  if (reason.kind === 'definesSharedSymbol') return reason.symbol
+  for (const entry of relations.value) {
+    const evidence = entry.relation.evidence
+    if (evidence.kind === 'sharedSymbol') return evidence.symbol
+  }
+  return null
+})
 const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(signal => signal.value.kind === 'available') ?? [])
 </script>
 
@@ -120,6 +129,7 @@ const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(sig
     <div class="review-section-badges"><GcReviewKindBadge :kind="selected.changeKind" /><GcReviewPriorityBadge :priority="selected.reviewPriority" /></div>
     <h2>{{ section?.title ?? file.path }}</h2>
     <p class="review-section-path">{{ file.path }}<template v-for="range in section?.changedLineRanges ?? []" :key="`${range.side}:${range.lineStart}:${range.lineEnd}`">:{{ copy.lineRange(range.lineStart, range.lineEnd) }}</template></p>
+    <p v-if="symbol !== null" class="review-section-symbol">{{ copy.symbol }} <code>{{ symbol }}</code></p>
     <section><h3>{{ copy.why }}</h3><p>{{ selected.explanation }}</p></section>
     <details class="review-section-route">
       <summary><span class="review-section-route-title">{{ copy.route }}</span><span class="review-section-route-meta">{{ copy.routeSummary(parent ? 1 : 0, children.length, relations.length) }}</span></summary>
@@ -143,6 +153,7 @@ const signals = computed(() => selected.value?.ranking.scoreBreakdown.filter(sig
 .review-section-badges { display: flex; gap: var(--gc-size-8); }
 h2 { margin-top: var(--gc-size-12); color: var(--gc-tx); font-size: var(--gc-size-16); font-weight: 600; }
 .review-section-path { font-family: var(--gc-font-mono); overflow-wrap: anywhere; }
+.review-section-symbol code { color: var(--gc-tx); font-family: var(--gc-font-mono); overflow-wrap: anywhere; }
 section { margin-top: var(--gc-size-12); padding-top: var(--gc-size-12); border-top: var(--gc-size-1) solid var(--gc-bd); }
 .review-section-context > section:first-of-type { border-top: none; padding-top: 0; }
 h3 { margin-bottom: var(--gc-size-6); color: var(--gc-tx3); font-size: var(--gc-size-11); text-transform: uppercase; letter-spacing: var(--gc-size-1); }

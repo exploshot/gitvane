@@ -19,6 +19,7 @@ export const REVIEW_DETAIL_PANE_SPLITTER_SHIFT_STEP_PX = 64
 
 export const REVIEW_DETAIL_PANE_COPY = {
   why: 'Why this change',
+  symbol: 'Symbol',
   reachedFrom: 'Reached from',
   leadsTo: 'Leads to',
   root: 'Entry point of this review tree',

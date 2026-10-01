@@ -190,19 +190,29 @@ async fn resolve_remote_branch_review_provider_target(
     snapshot: &RemoteBranchReviewSnapshot,
 ) -> Result<Result<RemoteBranchReviewProviderTarget, RemoteBranchReviewUnavailableReason>, IpcError>
 {
+    let accounts = provider.registered_inbox_accounts().await.map_err(IpcError::from)?;
+    resolve_remote_branch_review_provider_target_with_accounts(store, provider, snapshot, accounts)
+        .await
+}
+
+async fn resolve_remote_branch_review_provider_target_with_accounts(
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    snapshot: &RemoteBranchReviewSnapshot,
+    accounts: Vec<crate::pull_request_inbox_commands::InboxAccountId>,
+) -> Result<Result<RemoteBranchReviewProviderTarget, RemoteBranchReviewUnavailableReason>, IpcError>
+{
     let remote_identity = match providers::parse_remote_repository_identity(&snapshot.remote_url) {
         Ok(identity) => identity,
         Err(_) => return Ok(Err(RemoteBranchReviewUnavailableReason::UnrecognizedSelectedRemote)),
     };
     let host = store::ProviderHost::parse(remote_identity.host()).map_err(IpcError::from)?;
-    let accounts = provider.registered_inbox_accounts().await.map_err(IpcError::from)?;
     let mut matching_accounts = Vec::new();
     for account in accounts {
-        let identity =
-            match provider.registered_connected_account_identity(&account.connection_id).await {
-                Ok((identity, registered_id)) => (identity, registered_id),
-                Err(_) => continue,
-            };
+        let identity = provider
+            .registered_connected_account_identity(&account.connection_id)
+            .await
+            .map_err(IpcError::from)?;
         if identity.0.host != host {
             continue;
         }

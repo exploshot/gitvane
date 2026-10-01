@@ -29,6 +29,7 @@ use gitvane_core::provider_adapter::Adapter;
 const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "fixture/repository";
 const ACCOUNT_ID: &str = "fixture-account";
+const DISCONNECTED_CONNECTION_ID: &str = "disconnected-account";
 const SUBSTITUTED_FULL_PATH: &str = "substituted/repository";
 const PROVIDER_REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 const SECOND_PAGE_URL: &str = "https://api.github.com/repositories/42/pulls?per_page=100&page=2";
@@ -328,6 +329,50 @@ async fn remote_branch_review_refuses_when_the_selected_remote_has_no_live_accou
             reason: RemoteBranchReviewUnavailableReason::DisconnectedAccount,
         }
     );
+    let identity = repository_identity_from_directory(std::path::Path::new(&repo_path)).unwrap();
+    remove_repository_grant(identity.as_str()).unwrap();
+}
+
+#[tokio::test]
+async fn remote_branch_review_returns_a_failed_account_lookup_before_selecting_a_target() {
+    let (_temp, repo_path, _) = admitted_tracking_repository();
+    let transport = ScriptedTransport::new(vec![]);
+    let (_database_dir, database, provider) = command_context(&repo_path, transport).await;
+    let canonical_git_dir = git_engine::repository_identity(&repo_path).unwrap();
+    let snapshot =
+        snapshot_remote_branch_review_at(canonical_git_dir, "refs/remotes/origin/topic".to_owned())
+            .unwrap();
+    let RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot) = snapshot else {
+        panic!("selected remote must have a tracking snapshot");
+    };
+    let mut accounts = provider.registered_inbox_accounts().await.unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert!(matches!(
+        resolve_remote_branch_review_provider_target_with_accounts(
+            database.as_ref(),
+            provider.as_ref(),
+            &snapshot,
+            accounts.clone(),
+        )
+        .await,
+        Ok(Ok(_))
+    ));
+    accounts.push(crate::pull_request_inbox_commands::InboxAccountId {
+        connection_id: DISCONNECTED_CONNECTION_ID.to_owned(),
+        provider_account_id: accounts[0].provider_account_id.clone(),
+    });
+    let result = resolve_remote_branch_review_provider_target_with_accounts(
+        database.as_ref(),
+        provider.as_ref(),
+        &snapshot,
+        accounts,
+    )
+    .await;
+    let Err(error) = result else {
+        panic!("a failed lookup must stop an incomplete account scan");
+    };
+    assert_eq!(error.code, crate::error::IpcErrorCode::Validation);
+    assert!(error.message.contains(crate::provider_commands::PROVIDER_ACCOUNT_NOT_CONNECTED));
     let identity = repository_identity_from_directory(std::path::Path::new(&repo_path)).unwrap();
     remove_repository_grant(identity.as_str()).unwrap();
 }

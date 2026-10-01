@@ -12,10 +12,11 @@ const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
 const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
 const MISSING_DOCUMENT: &str = "listed revision document is unavailable";
 const OID_HEX_LENGTH: usize = 40;
+const MIN_OID_PREFIX_LENGTH: usize = 4;
 
 pub(crate) fn validate_revisions(scope: &DependencyAnalysisScope) -> shared_errors::Result<()> {
     let validate = |revision: &str| {
-        if revision.len() != OID_HEX_LENGTH
+        if !(MIN_OID_PREFIX_LENGTH..=OID_HEX_LENGTH).contains(&revision.len())
             || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             return Err(shared_errors::Error::RevisionInvalid { revision: revision.to_owned() });
@@ -37,7 +38,8 @@ pub(crate) fn read_at(
     let path = repo_path.to_str().ok_or_else(|| revision::invalid(INVALID_REPOSITORY))?;
     let source = git_engine::RevisionBlobSource::open(path)?;
     let parse = |revision: &str| -> shared_errors::Result<Vec<DependencyInsight>> {
-        let reader = source.revision(revision)?;
+        let resolved = git_engine::resolve_commit_oid_prefix(path, revision)?;
+        let reader = source.revision(&resolved)?;
         let names: BTreeSet<_> = revision::MANIFEST_NAMES
             .iter()
             .chain(&revision::RELATED_NAMES)

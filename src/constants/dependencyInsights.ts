@@ -117,6 +117,21 @@ export const DEPENDENCY_PAYLOAD_LIMITS = {
   findings: 256, aliases: 64, links: 32, ecosystems: 2, digest: 64,
   revision: 256, ranges: 256, affectedVersions: 4_096, url: 8_192,
 } as const
+const DEPENDENCY_ADVISORY_LINK_PREFIX = 'https://'
+
+export function dependencyAdvisoryLinks(links: readonly string[]): string[] {
+  return links.flatMap(link => {
+    if (link.length > DEPENDENCY_PAYLOAD_LIMITS.url || !link.startsWith(DEPENDENCY_ADVISORY_LINK_PREFIX)
+      || link.trim() !== link || /[\\\u0000-\u001f\u007f]/.test(link)) return []
+    try {
+      const parsed = new URL(link)
+      return parsed.protocol === 'https:' && parsed.hostname !== '' && parsed.username === '' && parsed.password === ''
+        ? [parsed.href] : []
+    } catch {
+      return []
+    }
+  })
+}
 export const DEPENDENCY_GENERATION_INITIAL = 0
 export const DEPENDENCY_GENERATION_STEP = 1
 export const DEPENDENCY_EXACT_MATCH_COUNT = 1
@@ -167,7 +182,6 @@ export const DEPENDENCY_INTEGRATION_COPY = {
   spanUnavailable: 'Some dependency locations are unavailable; those lines are not decorated.',
   truncated: 'Dependency analysis is incomplete because the report was truncated.',
   title: 'Dependency insights',
-  linkUnavailable: 'Opening advisory links is unavailable in this build.',
 } as const
 export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock.yaml', 'Cargo.lock'] as const
 export const DEPENDENCY_SOURCE_POSITION_BASE = 1

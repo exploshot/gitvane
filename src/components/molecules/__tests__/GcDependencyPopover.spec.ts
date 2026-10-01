@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import GcDependencyPopover from '@/components/molecules/GcDependencyPopover.vue'
 import { DEPENDENCY_POPOVER, DEPENDENCY_POPOVER_COPY } from '@/constants/dependencyPopover'
-import { DEPENDENCY_INTEGRATION_COPY, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
+import { DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
 import type { DependencyInsight, DependencyInsightStatus } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -121,8 +121,10 @@ it('every_state_renders_a_non_green_label_when_not_clear', async () => {
   await check('vulnerable')
   expect(panel().querySelectorAll('li').length).toBeGreaterThanOrEqual(1)
   expect(panel().querySelector('button[aria-label^="Open advisory"]')).toBeNull()
-  expect(panel().textContent).toContain(DEPENDENCY_INTEGRATION_COPY.linkUnavailable)
-  expect(panel().querySelector('a[href]')).toBeNull()
+  const advisoryLinks = panel().querySelectorAll('a[href]')
+  expect(advisoryLinks).toHaveLength(1)
+  expect(advisoryLinks[0]?.getAttribute('href')).toBe('https://osv.dev/vulnerability/GHSA-example')
+  expect(advisoryLinks[0]?.getAttribute('rel')).toBe('noopener noreferrer')
   expect(wrapper.emitted('openAdvisory')).toBeUndefined()
   expect(panel().querySelector('script')).toBeNull()
   const details = Array.from(panel().querySelectorAll('button')).find(button => button.textContent?.trim() === DEPENDENCY_POPOVER_COPY.details)!

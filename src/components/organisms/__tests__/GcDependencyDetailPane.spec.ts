@@ -109,7 +109,9 @@ describe('GcDependencyDetailPane', () => {
     const data = dependencyInsight()
     data.status = 'vulnerable'
     data.findings = [{ identifier: { primary: 'OSV-1', aliases: ['CVE-1'] }, affectedVersions: ['3.0.0'], affectedRanges: [{ kind: 'semver', introduced: '0', fixed: null, lastAffected: '2.0.0', limit: '2.1.0' }],
-      fixedVersions: [], severity: { kind: 'unavailable' }, summary: 'Finding', links: [], sourceLicence: 'CC-BY-4.0', withdrawn: false }]
+      fixedVersions: [], severity: { kind: 'unavailable' }, summary: 'Finding',
+      links: ['javascript:alert(1)', 'https://user:secret@osv.dev/vulnerability/OSV-1', 'https://osv.dev/vulnerability/OSV-1'],
+      sourceLicence: 'CC-BY-4.0', withdrawn: false }]
     vi.mocked(api.getDependencyInsight).mockResolvedValue(data)
     await useDependencyInsightsStore().select(dependencySelection())
     const wrapper = mount(GcDependencyDetailPane)
@@ -120,6 +122,10 @@ describe('GcDependencyDetailPane', () => {
     expect(wrapper.text()).toContain('Unknown')
     expect(wrapper.get('[data-release-status]').text()).toContain('unavailable offline')
     expect(wrapper.get('[data-release-status]').classes()).not.toContain('text-green')
+    const advisoryLinks = wrapper.findAll('a[href]')
+    expect(advisoryLinks).toHaveLength(1)
+    expect(advisoryLinks[0]?.attributes('href')).toBe('https://osv.dev/vulnerability/OSV-1')
+    expect(advisoryLinks[0]?.attributes('rel')).toBe('noopener noreferrer')
     wrapper.unmount()
   })
   it('escape closes and restores focus without scrolling', async () => {

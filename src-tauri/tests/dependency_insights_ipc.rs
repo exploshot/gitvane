@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ngg::dependency_insights_commands::implementation::{require_online, RequestGenerations};
 use ngg::error::{IpcError, IpcErrorCode};
@@ -13,7 +13,9 @@ use std::fs;
 const EXPECTED_COMMANDS: usize = 6;
 const REGISTERED_COMMAND_FLOOR: usize = 200;
 const ABBREVIATED_OID_LENGTH: usize = 8;
+const MIN_OID_PREFIX_LENGTH: usize = 4;
 const OID_HEX_LENGTH: usize = 40;
+const COLLISION_CANDIDATES: usize = 5_000;
 
 #[tokio::test]
 async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_directory() {
@@ -53,9 +55,71 @@ async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_
     .expect("worktree revision read");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].identity.name, "unicode-width");
+    fs::write(
+        directory.path().join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nunicode-width='0.3'\n",
+    )
+    .expect("updated manifest written");
+    index.add_path(std::path::Path::new("Cargo.toml")).expect("updated manifest added");
+    let updated_tree_oid = index.write_tree().expect("updated tree written");
+    let updated_tree = repository.find_tree(updated_tree_oid).expect("updated tree found");
+    let parent = repository.find_commit(oid).expect("base commit found");
+    let updated_oid = repository
+        .commit(Some("HEAD"), &signature, &signature, "update", &updated_tree, &[&parent])
+        .expect("updated commit created");
+    let abbreviated = oid.to_string()[..ABBREVIATED_OID_LENGTH].to_owned();
+    let mut abbreviated_scope = scope.clone();
+    abbreviated_scope.head_revision = updated_oid.to_string()[..ABBREVIATED_OID_LENGTH].to_owned();
+    abbreviated_scope.base_revision = Some(abbreviated);
+    let (base, head) = ngg::ipc::dispatch::dependency_insights::read_local(
+        worktree.to_string_lossy().into_owned(),
+        abbreviated_scope,
+    )
+    .await
+    .expect("abbreviated commit revisions resolve to the selected tree");
+    assert_eq!(base, rows);
+    assert_eq!(head.len(), rows.len());
+    assert_eq!(head[0].declared.raw, "0.3");
+    let mut seen = HashMap::new();
+    let mut collision = None;
+    for number in 0..COLLISION_CANDIDATES {
+        let candidate = repository
+            .commit(
+                None,
+                &signature,
+                &signature,
+                &format!("collision {number}"),
+                &updated_tree,
+                &[&parent],
+            )
+            .expect("collision candidate created");
+        let prefix = candidate.to_string()[..MIN_OID_PREFIX_LENGTH].to_owned();
+        if let Some(previous) = seen.insert(prefix.clone(), candidate) {
+            if previous != candidate {
+                collision = Some((prefix, previous));
+                break;
+            }
+        }
+    }
+    assert!(!seen.is_empty());
+    let (ambiguous_prefix, branch_oid) = collision.expect("fixture contains an ambiguous prefix");
+    let branch_commit = repository.find_commit(branch_oid).expect("branch commit found");
+    repository.branch(&ambiguous_prefix, &branch_commit, false).expect("colliding branch created");
+    let mut ambiguous_scope = scope.clone();
+    ambiguous_scope.head_revision = ambiguous_prefix.clone();
+    let ambiguous_error = ngg::ipc::dispatch::dependency_insights::read_local(
+        worktree.to_string_lossy().into_owned(),
+        ambiguous_scope,
+    )
+    .await
+    .expect_err("ambiguous prefix rejected despite same-named branch");
+    assert_eq!(ambiguous_error.code, IpcErrorCode::Validation);
+    assert_eq!(
+        ambiguous_error.message,
+        Error::RevisionAmbiguous { revision: ambiguous_prefix }.to_string()
+    );
     for (head_revision, base_revision) in [
-        (oid.to_string()[..ABBREVIATED_OID_LENGTH].to_owned(), None),
-        (oid.to_string(), Some(oid.to_string()[..ABBREVIATED_OID_LENGTH].to_owned())),
+        (oid.to_string()[..MIN_OID_PREFIX_LENGTH - 1].to_owned(), None),
         ("g".repeat(OID_HEX_LENGTH), None),
     ] {
         let mut invalid_scope = scope.clone();

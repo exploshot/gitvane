@@ -6,8 +6,8 @@ import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bi
 import type { DependencyPopoverFailure, DependencyPopoverTarget } from '@/composables/useDependencyPopover'
 import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
 import {
-  DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_INTEGRATION_COPY, DEPENDENCY_DETAIL_COPY,
-  DEPENDENCY_SECTION_HEADING_CLASSES, dependencyDefinitionSections,
+  DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_DETAIL_COPY,
+  DEPENDENCY_SECTION_HEADING_CLASSES, dependencyAdvisoryLinks, dependencyDefinitionSections,
 } from '@/constants/dependencyInsights'
 import { DEPENDENCY_POPOVER, DEPENDENCY_POPOVER_COPY as copy, DEPENDENCY_POPOVER_ICONS } from '@/constants/dependencyPopover'
 
@@ -240,9 +240,16 @@ onBeforeUnmount(() => {
                 </dd>
               </div>
             </dl>
-            <p class="text-tx3">
-              {{ DEPENDENCY_INTEGRATION_COPY.linkUnavailable }}
-            </p>
+            <a
+              v-for="link in dependencyAdvisoryLinks(finding.links)"
+              :key="link"
+              :href="link"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="block break-all text-ac2 underline"
+            >
+              {{ link }}
+            </a>
           </li>
         </ul>
         <GcDefinitionList

@@ -59,19 +59,22 @@ fn section_mark_keeps_reviewed_head_identity_and_content_across_head_move() {
     let second = scope(SECOND_HEAD);
     let prior = list_review_marks(&mut connection, &second).expect("older section mark");
     assert!(prior.older_head.len() >= FIXTURE_MARK_FLOOR);
+    assert_eq!(prior.older_head.len(), 1);
+    assert_eq!(prior.older_head[0].node_id, section(FILE_ID));
     assert_eq!(prior.older_head[0].content_anchor.as_deref(), Some(FIRST_ANCHOR));
     assert_eq!(prior.older_head[0].head_oid, FIRST_HEAD);
     set_review_mark(&mut connection, &second, &section(SECOND_FILE_ID), Some(SECOND_ANCHOR))
-        .expect("remark changed section");
+        .expect("mark same section in another file");
     let current = list_review_marks(&mut connection, &second).expect("current mark");
     assert!(current.current.len() >= FIXTURE_MARK_FLOOR);
+    assert_eq!(current.current.len(), 1);
+    assert_eq!(current.current[0].node_id, section(SECOND_FILE_ID));
     assert_eq!(current.current[0].content_anchor.as_deref(), Some(SECOND_ANCHOR));
     clear_review_mark(&mut connection, &second, &section(SECOND_FILE_ID))
-        .expect("clear carried mark");
+        .expect("clear current file mark");
     let cleared = list_review_marks(&mut connection, &second).expect("cleared marks");
-    assert!(current.current.len() >= FIXTURE_MARK_FLOOR);
     assert!(cleared.current.is_empty());
-    assert!(cleared.older_head.is_empty());
+    assert_eq!(cleared.older_head, prior.older_head);
 }
 
 #[test]

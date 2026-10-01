@@ -29,6 +29,7 @@ const CLOSED: &str = "remote connection closed";
 #[derive(Default)]
 struct State {
     executed: AtomicUsize,
+    finished: AtomicUsize,
     release: Notify,
 }
 
@@ -59,14 +60,16 @@ impl ReadHandler for Fixture {
     ) -> Result<LeaseControlResult> {
         self.0.executed.fetch_add(1, Ordering::SeqCst);
         self.0.release.notified().await;
-        match request.params {
+        let result = match request.params {
             LeaseControlOperation::List {} => Ok(LeaseControlResult::Listed {
                 leases: RemoteLeaseList::try_from(Vec::<AgentWorktreeLease>::new())?,
             }),
             LeaseControlOperation::Break { lease_id } => {
                 Ok(LeaseControlResult::BreakRequested { lease_id })
             }
-        }
+        };
+        self.0.finished.fetch_add(1, Ordering::SeqCst);
+        result
     }
 }
 
@@ -112,6 +115,7 @@ async fn interrupted(
 ) -> Fallible<Result<RpcResponse<LeaseControlResult>>> {
     let state = Arc::new(State::default());
     let (client, serving) = connect(Arc::clone(&state)).await?;
+    let is_read = matches!(operation, LeaseControlOperation::List {});
     let client = Arc::new(client);
     let caller = Arc::clone(&client);
     let grant = RemoteGrantId::try_from(GRANT.to_owned())?;
@@ -120,9 +124,23 @@ async fn interrupted(
     client.close().await?;
     let response = timeout(WAIT, request).await??;
     timeout(WAIT, serving).await???;
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
     state.release.notify_waiters();
+    if !is_read {
+        executed_finished(&state, 1).await?;
+    }
     assert_eq!(state.executed.load(Ordering::SeqCst), 1, "no replay");
     Ok(response)
+}
+
+async fn executed_finished(state: &State, expected: usize) -> TestResult {
+    timeout(WAIT, async {
+        while state.finished.load(Ordering::SeqCst) != expected {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    Ok(())
 }
 
 #[tokio::test]

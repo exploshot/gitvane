@@ -998,8 +998,9 @@ async fn close_registered_window(
     label: &str,
 ) -> ConnectResult<()> {
     let registered = registry.get(label)?;
-    service.close_window(&registered).await?;
-    registry.remove(label).map(|_| ())
+    let closed = service.close_window(&registered).await;
+    let removed = registry.remove(label).map(|_| ());
+    merge(closed, removed)
 }
 
 #[tauri::command]

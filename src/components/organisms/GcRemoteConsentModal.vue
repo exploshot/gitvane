@@ -56,15 +56,7 @@ async function onApprove(): Promise<void> {
   if (!props.open || !matchesRequest(props.target) || request.value === null) return
   const approvedRequest = request.value
   const generation = approvalGeneration
-  const target: RemoteDeploymentTarget & { proxyCommand?: string | null; proxyJump?: string | null } = {
-    schemaVersion: approvedRequest.schemaVersion,
-    host: approvedRequest.host,
-    user: approvedRequest.user,
-    port: approvedRequest.port,
-    ...(proxyCommand.value === null ? {} : { proxyCommand: proxyCommand.value }),
-    ...(proxyJump.value === null ? {} : { proxyJump: proxyJump.value }),
-  }
-  const granted = await grant(target)
+  const granted = await grant(approvedRequest)
   if (granted === null || generation !== approvalGeneration || !props.open || request.value !== approvedRequest || !matchesRequest(props.target)) return
   emit('approve')
 }

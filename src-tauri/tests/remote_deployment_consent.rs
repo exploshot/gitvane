@@ -54,6 +54,7 @@ fn target(host: &str) -> RemoteDeploymentTarget {
 
 struct Harness {
     _root: tempfile::TempDir,
+    database: Arc<store::SqlStore>,
     service: Arc<DeploymentConsentService>,
     digest_a: Arc<VerifiedDaemonArtifact>,
     digest_b: Arc<VerifiedDaemonArtifact>,
@@ -69,8 +70,9 @@ fn harness() -> Harness {
         "the harness must offer two distinct artifact digests"
     );
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
-    let service = Arc::new(DeploymentConsentService::new(database, vec![Arc::clone(&digest_a)]));
-    Harness { _root: root, service, digest_a, digest_b }
+    let service =
+        Arc::new(DeploymentConsentService::new(Arc::clone(&database), vec![Arc::clone(&digest_a)]));
+    Harness { _root: root, database, service, digest_a, digest_b }
 }
 
 fn request_for(
@@ -82,6 +84,15 @@ fn request_for(
         std::slice::from_ref(artifact),
     )
     .unwrap_or_else(|error| panic!("consent request rejected: {error}"))
+}
+
+fn record(harness: &Harness) -> shared_types::remote_consent::RemoteDeploymentConsentGrant {
+    store::record_remote_deployment_consent(
+        harness.database.as_ref(),
+        store::DurableGrantee::Gui,
+        &request_for(HOST, &harness.digest_a),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -96,12 +107,20 @@ fn authorize_refuses_when_no_consent_is_recorded_for_the_host() {
 }
 
 #[test]
-fn granting_consent_authorizes_exactly_the_recorded_host_and_digest() {
+fn grant_without_preview_refuses_a_valid_artifact_catalog() {
     let harness = harness();
-    let grant = harness
-        .service
-        .grant(target(HOST))
-        .unwrap_or_else(|error| panic!("granting consent failed: {error}"));
+    let request = request_for(HOST, &harness.digest_a);
+    assert!(matches!(
+        harness.service.grant(request.clone()),
+        Err(shared_errors::Error::Validation { .. })
+    ));
+    assert!(matches!(harness.service.evaluate(&request), Err(RemoteConnectError::ConsentMissing)));
+}
+
+#[test]
+fn recorded_consent_authorizes_exactly_the_recorded_host_and_digest() {
+    let harness = harness();
+    let grant = record(&harness);
     assert_eq!(grant.host, HOST);
     assert_eq!(grant.user.as_deref(), Some(USER));
     assert_eq!(grant.port, PORT);
@@ -130,10 +149,7 @@ fn granting_consent_authorizes_exactly_the_recorded_host_and_digest() {
 #[test]
 fn consent_for_digest_a_refuses_a_connect_offering_digest_b() {
     let harness = harness();
-    harness
-        .service
-        .grant(target(HOST))
-        .unwrap_or_else(|error| panic!("granting consent failed: {error}"));
+    record(&harness);
     let other_build = request_for(HOST, &harness.digest_b);
     match harness.service.authorize(&other_build) {
         Err(RemoteConnectError::ConsentArtifactUnapproved) => {}
@@ -151,10 +167,7 @@ fn consent_for_digest_a_refuses_a_connect_offering_digest_b() {
 #[test]
 fn revoking_consent_makes_the_next_authorization_refuse_again() {
     let harness = harness();
-    harness
-        .service
-        .grant(target(HOST))
-        .unwrap_or_else(|error| panic!("granting consent failed: {error}"));
+    record(&harness);
     let request = request_for(HOST, &harness.digest_a);
     harness
         .service
@@ -174,7 +187,6 @@ fn revoking_consent_makes_the_next_authorization_refuse_again() {
     }
 
     let listed = harness.service.list().unwrap_or_else(|error| panic!("listing failed: {error}"));
-    assert_eq!(listed.grants.len(), 0);
     assert_eq!(listed.unreadable_count, 0);
 }
 

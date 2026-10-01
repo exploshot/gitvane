@@ -180,7 +180,7 @@ describe('GcRemoteConsentModal', () => {
     await flushPromises()
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
-    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(TARGET)
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(REQUEST)
     expect(wrapper.emitted('approve')).toHaveLength(1)
     expect(wrapper.emitted('decline')).toBeUndefined()
   })
@@ -207,7 +207,7 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(targetB.host)
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
-    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(targetB)
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(requestB)
     expect(wrapper.emitted('approve')).toHaveLength(1)
   })
 
@@ -258,7 +258,7 @@ describe('GcRemoteConsentModal', () => {
     expect(wrapper.get('[data-ui="remote-consent.proxy-command"]').text()).toBe(proxyCommand)
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
-    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith({ ...TARGET, proxyCommand })
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith({ ...REQUEST, proxyCommand })
   })
 
 

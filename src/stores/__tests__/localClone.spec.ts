@@ -185,22 +185,6 @@ describe('useLocalCloneStore applyProgressEvent', () => {
     expect(store.pendingEvents).toEqual({})
   })
 
-  it('clears unmatched buffered events when a start settles', async () => {
-    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
-    commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
-    const store = useLocalCloneStore()
-    const startPromise = store.startClone(DRAFT)
-    store.applyProgressEvent(event({
-      jobId: 'different-job',
-      update: { kind: 'finished', value: { type: 'failed', failure: 'destinationConflict', detail: 'unmatched event' } },
-    }))
-    expect(Object.keys(store.pendingEvents)).toHaveLength(1)
-    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
-    await startPromise
-    expect(store.pendingEvents).toEqual({})
-    expect(store.jobFor(JOB)?.status).toBe('starting')
-  })
-
   it('caps buffered events per job while a start is pending', () => {
     let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
     commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
@@ -211,6 +195,28 @@ describe('useLocalCloneStore applyProgressEvent', () => {
     expect(store.pendingEvents[JOB]).toHaveLength(MAX_PENDING_EVENTS_PER_JOB)
     resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     return startPromise
+  })
+
+  it('replays multiple buffered events in arrival order', async () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useLocalCloneStore()
+    const stages: (string | null)[] = []
+    const scope = effectScope()
+    scope.run(() => {
+      watchEffect(() => {
+        const stage = store.jobFor(JOB)?.stage ?? null
+        if (stages.at(-1) !== stage) stages.push(stage)
+      }, { flush: 'sync' })
+    })
+    const startPromise = store.startClone(DRAFT)
+    store.applyProgressEvent(event({ update: { kind: 'progress', value: { stage: 'counting', completedUnits: 2, totalUnits: 10 } } }))
+    store.applyProgressEvent(event({ update: { kind: 'progress', value: { stage: 'receiving', completedUnits: 6, totalUnits: 10 } } }))
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    await startPromise
+    scope.stop()
+    expect(stages).toEqual([null, 'counting', 'receiving'])
+    expect(store.jobFor(JOB)?.completedUnits).toBe(6)
   })
 
   it('caps the number of buffered job ids while a start is pending', () => {

@@ -53,9 +53,6 @@ export const useLocalCloneStore = defineStore('localClone', {
           return null
         }
         const jobId = result.data.jobId
-        for (const pendingJobId of Object.keys(this.pendingEvents)) {
-          if (pendingJobId !== jobId) delete this.pendingEvents[pendingJobId]
-        }
         const job: LocalCloneJobRecord = {
           jobId, url: draft.url, destination: result.data.destination,
           status: 'starting', stage: null, completedUnits: 0, totalUnits: null,

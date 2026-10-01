@@ -1198,6 +1198,23 @@ impl SqlStore {
         .await
     }
 
+    pub async fn begin_review_draft_submission(
+        &self,
+        id: RecordId,
+        expected_pull_request_id: RecordId,
+        updated_at: i64,
+    ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
+        self.call(move |connection| {
+            store::begin_review_draft_submission(
+                connection,
+                &id,
+                &expected_pull_request_id,
+                updated_at,
+            )
+        })
+        .await
+    }
+
     pub async fn discard_review_draft(&self, id: RecordId, discarded_at: i64) -> Result<()> {
         self.call(move |connection| store::discard_review_draft(connection, &id, discarded_at))
             .await

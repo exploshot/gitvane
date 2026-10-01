@@ -122,6 +122,27 @@ fn linked_grant_refuses_a_gitdir_rewritten_to_an_unrelated_repository() {
     assert!(scope.admit(&main).is_ok());
 }
 
+#[test]
+fn granted_repository_identity_lookup_errors_are_propagated_during_worktree_admission() {
+    let (root, main, source) = fixture();
+    let candidate = root.path().join("candidate");
+    git2::Repository::open(&main)
+        .expect("main repository")
+        .worktree("candidate", &candidate, None)
+        .expect("candidate linked checkout");
+    let scope = RepositoryScope::default();
+    grant(&scope, &source);
+    let missing_gitdir = root.path().join("missing-gitdir");
+    std::fs::write(source.join(".git"), format!("gitdir: {}\n", missing_gitdir.display()))
+        .expect("invalidate granted repository gitdir");
+    assert!(matches!(
+        git_engine::repository_identity(source.to_str().expect("source path")),
+        Err(Error::Repo { .. } | Error::Validation { .. })
+    ));
+
+    assert!(matches!(scope.admit(&candidate), Err(Error::Repo { .. } | Error::Validation { .. })));
+}
+
 fn repointed_source_grant_cannot_expand(grant_source: GrantSource) {
     let (_original_root, _original_main, source) = fixture();
     let (_other_root, other_main, other_worktree) = fixture();

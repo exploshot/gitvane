@@ -52,8 +52,8 @@ EXPECTED_NAME_DIGESTS = {
     'ngg': 'a8c437b3eb43ab60563026246958a33e3c763454bc0022862d42ec2d7b7eee85',
     'providers': '0eb44b55f71ca3db606104b593fe9f609e73512e6a32e00b0c96744471f498c9',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',
-    'workspace-runtime': '2c025322996a3f3caaea20291c4366ddb96bf2863a64fd525328d273bcb71185',
-    'workspace-runtime+lease-test-support': 'dd3f863733b7e9e7709fbe3ef97a1ebd14139cd1127899dfe89d45ddd88d81eb',
+    'workspace-runtime': 'febaa54f8b2e6d9989397ae54227ec57a9f09279f512113b89d755ab4000fb6b',
+    'workspace-runtime+lease-test-support': '310e0c87fc38e7ce3ce6f9bfc5d4d7d7c79f162cefe25cdc54bfe60e00afdc62',
     'gitvane-cli': '0d76de8fc95c5072d74ec8b4447e950016eabac73510c55c37dcd3efbfad54b2',
 }
 FILTERED_TESTS = {

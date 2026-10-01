@@ -172,7 +172,7 @@ fn unreadable_unrelated_grant_keeps_unknown_repository_refusal_opaque() {
 }
 
 #[test]
-fn unreadable_matching_grant_propagates_the_recovery_scan_error() {
+fn unreadable_matching_grant_keeps_the_sequencer_refusal_opaque() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
     git2::Repository::init(&source).unwrap();
@@ -182,7 +182,7 @@ fn unreadable_matching_grant_propagates_the_recovery_scan_error() {
     std::fs::create_dir(&sequencer).unwrap();
     std::fs::rename(source.join(".git"), source.join(".git-unavailable")).unwrap();
 
-    assert!(matches!(scope.admit(&sequencer), Err(Error::RepositoryNotFound { .. })));
+    assert!(matches!(scope.admit(&sequencer), Err(Error::RepositoryNotInSession { .. })));
 }
 
 #[test]

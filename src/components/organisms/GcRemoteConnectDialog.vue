@@ -349,6 +349,9 @@ defineExpose({ show, close })
         </div>
         <p class="text-gc-11_5 text-tx2">{{ copy.unavailableHint }}</p>
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
+          <p v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty" class="rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12 text-tx2">
+            {{ copy.catalogEmpty }}
+          </p>
           <label class="flex flex-col gap-gc-4">{{ copy.host }}
             <input
               ref="manualHostInput" v-model.trim="manualHost" type="text" required :placeholder="copy.hostPlaceholder" :disabled="connections.connecting"

@@ -14,6 +14,7 @@ use crate::contract::{
 };
 use crate::transport::{
     ApiClient, GuardedPage, MISSING_NATIVE_STACK,
+    diagnostics::ConnectionFailure,
     pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
 };
 use crate::wire;
@@ -114,7 +115,10 @@ impl GithubAdapter {
         let release = wire::text(&value, "installed_version")?;
         let version = crate::contract::capability::ServerVersion::SelfHosted { release };
         if !version.at_least(&MINIMUM_GHES_VERSION) {
-            return Err(wire::rejected("unsupported provider server version"));
+            return Err(Error::Provider {
+                provider: self.scope().instance().kind().label().to_owned(),
+                detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),
+            });
         }
         Ok(version)
     }

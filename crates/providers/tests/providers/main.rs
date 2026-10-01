@@ -28,6 +28,8 @@ mod oauth_sign_in;
 mod oauth_units;
 #[path = "../os_keychain.rs"]
 mod os_keychain;
+#[path = "../provider_connectivity.rs"]
+mod provider_connectivity;
 #[path = "../provider_contracts.rs"]
 mod provider_contracts;
 #[path = "../provider_identity_structure.rs"]

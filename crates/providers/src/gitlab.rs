@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use shared_errors::{DispatchPhase, Result};
+use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::provider::ProviderIssue;
 
 use crate::contract::{
@@ -14,6 +14,7 @@ use crate::github::{
 };
 use crate::transport::{
     ApiClient,
+    diagnostics::ConnectionFailure,
     pagination::{Page, PageCursor},
 };
 use crate::wire;
@@ -102,7 +103,10 @@ impl GitlabAdapter {
         let release = wire::text(&value, "version")?;
         let version = crate::contract::capability::ServerVersion::SelfHosted { release };
         if !version.at_least(&MINIMUM_GITLAB_VERSION) {
-            return Err(wire::rejected("unsupported provider server version"));
+            return Err(Error::Provider {
+                provider: self.scope().instance().kind().label().to_owned(),
+                detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),
+            });
         }
         Ok(version)
     }

@@ -611,7 +611,7 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
     let cases = [
         (401, ConnectionFailure::Authentication),
         (403, ConnectionFailure::Authorization),
-        (407, ConnectionFailure::Proxy),
+        (407, ConnectionFailure::ProxyAuthentication),
         (429, ConnectionFailure::RateLimited),
         (502, ConnectionFailure::ServerUnavailable),
         (302, ConnectionFailure::Redirect),
@@ -1473,6 +1473,33 @@ async fn account_verification_and_server_version_policy_are_fail_visible() {
     let adapter = GitlabAdapter::new(client(scope, transport.clone())).unwrap();
     assert!(adapter.verify_connection().await.is_err());
     transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn self_hosted_version_failure_has_a_distinct_secret_free_diagnostic() {
+    let github_scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let github_transport = ScriptedTransport::new(vec![
+        response(json!({"id":1})),
+        response(json!({"installed_version":"3.20.0"})),
+    ]);
+    let github = GithubAdapter::new(client(github_scope, github_transport.clone())).unwrap();
+    let github_error = github.verify_connection().await.unwrap_err();
+    assert!(!github_error.to_string().contains(SECRET));
+    assert!(matches!(github_error, Error::Provider { provider, detail }
+        if provider == "github" && detail == ConnectionFailure::UnsupportedVersion.detail()));
+    github_transport.assert_exhausted(2);
+
+    let gitlab_scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "2");
+    let gitlab_transport = ScriptedTransport::new(vec![
+        response(json!({"id":2})),
+        response(json!({"version":"17.0.0"})),
+    ]);
+    let gitlab = GitlabAdapter::new(client(gitlab_scope, gitlab_transport.clone())).unwrap();
+    let gitlab_error = gitlab.verify_connection().await.unwrap_err();
+    assert!(!gitlab_error.to_string().contains(SECRET));
+    assert!(matches!(gitlab_error, Error::Provider { provider, detail }
+        if provider == "gitlab" && detail == ConnectionFailure::UnsupportedVersion.detail()));
+    gitlab_transport.assert_exhausted(2);
 }
 
 #[tokio::test]

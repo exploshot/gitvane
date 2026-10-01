@@ -19,6 +19,7 @@ const TRUST_MARKERS: [&str; 8] = [
     "tls",
 ];
 const PROXY_MARKERS: [&str; 3] = ["proxy", "connect_proxy", "tunnel"];
+const PROXY_AUTH_MARKERS: [&str; 3] = ["407", "proxy authentication", "proxy auth"];
 const DNS_MARKERS: [&str; 4] = ["dns", "name resolution", "failed to lookup", "nodename"];
 const TIMEOUT_MARKERS: [&str; 2] = ["timed out", "timeout"];
 
@@ -28,6 +29,7 @@ pub enum ConnectionFailure {
     Timeout,
     Trust,
     Proxy,
+    ProxyAuthentication,
     Routing,
     Redirect,
     Authentication,
@@ -46,6 +48,7 @@ impl ConnectionFailure {
             Self::Timeout => "the provider did not answer within the configured timeout",
             Self::Trust => "the provider certificate was not trusted by the configured trust store",
             Self::Proxy => "the configured proxy refused or failed the connection",
+            Self::ProxyAuthentication => "the configured proxy rejected its authentication",
             Self::Routing => "the provider host could not be reached",
             Self::Redirect => "the provider redirected the request to another location",
             Self::Authentication => "the stored credential was rejected by the provider",
@@ -162,8 +165,8 @@ pub fn classify_transport(signature: &ErrorSignature) -> ConnectionFailure {
     if signature.decode {
         return ConnectionFailure::Protocol;
     }
-    if signature.connect {
-        return ConnectionFailure::Routing;
+    if contains(&PROXY_AUTH_MARKERS) {
+        return ConnectionFailure::ProxyAuthentication;
     }
     if contains(&TRUST_MARKERS) {
         return ConnectionFailure::Trust;
@@ -176,6 +179,9 @@ pub fn classify_transport(signature: &ErrorSignature) -> ConnectionFailure {
     }
     if contains(&DNS_MARKERS) {
         return ConnectionFailure::Dns;
+    }
+    if signature.connect {
+        return ConnectionFailure::Routing;
     }
     ConnectionFailure::Unclassified
 }
@@ -219,7 +225,7 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
             Some(ConnectionFailure::RateLimited)
         }
         UNAUTHORIZED => Some(ConnectionFailure::Authentication),
-        PROXY_AUTHENTICATION => Some(ConnectionFailure::Proxy),
+        PROXY_AUTHENTICATION => Some(ConnectionFailure::ProxyAuthentication),
         FORBIDDEN => Some(ConnectionFailure::Authorization),
         NOT_FOUND | CONFLICT | UNPROCESSABLE => Some(ConnectionFailure::Protocol),
         _ if status.is_server_error() => Some(ConnectionFailure::ServerUnavailable),

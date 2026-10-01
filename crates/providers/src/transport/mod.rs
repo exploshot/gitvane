@@ -853,7 +853,7 @@ impl ApiClient {
         // see NGG-202: GitHub job logs 302 to a signed, non-origin-fixed URL.
         if classify_status(response.status, &response.headers) == Some(ConnectionFailure::Redirect)
         {
-            let target = redirect_target(self.scope().instance().kind(), &response.headers)?;
+            let target = redirect_target(self.scope().instance(), &response.headers)?;
             let redirected = self
                 .transport
                 .send(unauthenticated_get(&target))
@@ -1396,7 +1396,10 @@ fn failure_error(provider: &str, status_code: u16, failure: ConnectionFailure) -
     }
 }
 
-fn redirect_target(provider: ProviderKind, headers: &HeaderMap) -> Result<Url> {
+fn redirect_target(
+    instance: &crate::contract::identity::ProviderInstance,
+    headers: &HeaderMap,
+) -> Result<Url> {
     let location = headers
         .get(LOCATION)
         .and_then(|value| value.to_str().ok())
@@ -1414,17 +1417,13 @@ fn redirect_target(provider: ProviderKind, headers: &HeaderMap) -> Result<Url> {
     let Some(host) = url.host_str() else {
         return Err(invalid(MALFORMED_REDIRECT_LOCATION));
     };
-    if !allowed_redirect_host(provider, &host.to_ascii_lowercase()) {
+    if instance.kind() != ProviderKind::GitHub
+        || instance.deployment() != crate::contract::identity::Deployment::Cloud
+        || !host.to_ascii_lowercase().ends_with(GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX)
+    {
         return Err(invalid(UNTRUSTED_REDIRECT_HOST));
     }
     Ok(url)
-}
-
-fn allowed_redirect_host(provider: ProviderKind, host: &str) -> bool {
-    match provider {
-        ProviderKind::GitHub => host.ends_with(GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX),
-        ProviderKind::GitLab => false,
-    }
 }
 
 fn unauthenticated_get(url: &Url) -> Request {

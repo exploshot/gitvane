@@ -77,7 +77,7 @@ impl InstanceOrigin {
         format!("{HTTPS_SCHEME}://{}:{}{}", self.host, self.port, self.base_path)
     }
 
-    pub(crate) fn gitlab_graphql_url(&self) -> Result<Url> {
+    pub fn gitlab_graphql_url(&self) -> Result<Url> {
         let prefix = self
             .base_path
             .strip_suffix(GITLAB_REST_SUFFIX)

@@ -179,6 +179,19 @@ fn request() -> RepositoryLeaseAcquire {
     .expect("valid request")
 }
 
+fn deserialized_holder(owner: String, task_id: String) -> RepositoryLeaseHolder {
+    let valid = RepositoryLeaseHolder::new(
+        LeaseId::from_hex("0123456789abcdef0123456789abcdef").expect("valid lease id"),
+        "agent".to_owned(),
+        "task".to_owned(),
+    )
+    .expect("valid holder");
+    let mut value = serde_json::to_value(valid).expect("serializes holder");
+    value["owner"] = owner.into();
+    value["task_id"] = task_id.into();
+    serde_json::from_value(value).expect("deserializes holder")
+}
+
 fn backend(first_fence: usize) -> TestBackend {
     TestBackend {
         next_fence: Arc::new(AtomicUsize::new(first_fence)),
@@ -251,6 +264,31 @@ fn control_record_refuses_unbounded_or_noncanonical_values() {
         Err(LeaseError::InvalidInput)
     ));
     assert!(matches!(RepositoryLeaseFence::new(0), Err(LeaseError::InvalidInput)));
+}
+
+#[test]
+fn acquire_refuses_deserialized_invalid_holder_labels() {
+    const OVERSIZED_LABEL_BYTES: usize = 257;
+
+    let control_character = deserialized_holder("agent\n".to_owned(), "task".to_owned());
+    assert!(matches!(
+        RepositoryLeaseAcquire::new(
+            PathBuf::from("/repository/common"),
+            PathBuf::from("/repository/worktree"),
+            control_character,
+        ),
+        Err(LeaseError::InvalidInput)
+    ));
+
+    let oversized = deserialized_holder("agent".to_owned(), "x".repeat(OVERSIZED_LABEL_BYTES));
+    assert!(matches!(
+        RepositoryLeaseAcquire::new(
+            PathBuf::from("/repository/common"),
+            PathBuf::from("/repository/worktree"),
+            oversized,
+        ),
+        Err(LeaseError::InvalidInput)
+    ));
 }
 
 #[test]

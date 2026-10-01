@@ -47,6 +47,7 @@ const READS_PER_POLL: usize = 64;
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const RETAIN_INTERVAL: Duration = Duration::from_millis(100);
 const RETAIN_PROBE_WINDOW: Duration = Duration::from_secs(2);
+const RETAIN_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
 const NUL: u8 = 0;
 const ASSIGNMENT: u8 = b'=';
 const INVALID_PROFILE: &str = "worker process profile is invalid";
@@ -326,6 +327,7 @@ enum Retention {
 }
 
 fn retain(leader: &mut Leader, group: Pid) -> Retention {
+    let started = Instant::now();
     let mut failure = None;
     let mut failing_since = None;
     loop {
@@ -339,6 +341,9 @@ fn retain(leader: &mut Leader, group: Pid) -> Retention {
                 }
                 failure = failure.or(Some(error));
             }
+        }
+        if started.elapsed() >= RETAIN_DEADLINE {
+            return Retention::Quarantined(WorkerError::ProcessGroupRetentionTimedOut);
         }
         thread::sleep(RETAIN_INTERVAL);
     }

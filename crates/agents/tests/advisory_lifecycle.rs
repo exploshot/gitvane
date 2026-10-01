@@ -24,7 +24,7 @@ const RELEASE_TTL: Duration = Duration::from_secs(20);
 const RELEASE_HEARTBEAT: Duration = Duration::from_secs(10);
 const OBSERVATION_DEADLINE: Duration = Duration::from_secs(5);
 const OBSERVATION_INTERVAL: Duration = Duration::from_millis(20);
-const LOCK_OBSERVATION_TIMEOUT: Duration = Duration::from_millis(500);
+const LOCK_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(8);
 const LOCK_TEST_PATH: &str = "GITVANE_ADVISORY_LOCK_TEST_PATH";
 const LOCK_READY: &str = "GITVANE_ADVISORY_LOCK_READY";
 
@@ -281,7 +281,7 @@ fn advisory_lock_holder() {
 }
 
 #[tokio::test]
-async fn release_waits_for_another_process_holding_the_advisory_lock() {
+async fn advisory_lock_timeout_bounds_refresh_and_release() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().canonicalize().unwrap();
     let common = worktree.join(".git");
@@ -298,7 +298,7 @@ async fn release_waits_for_another_process_holding_the_advisory_lock() {
         handle,
         OWNER,
         TASK,
-        WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: RELEASE_HEARTBEAT },
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
         move |_| {
             released.recv().unwrap();
             Ok(())
@@ -323,13 +323,14 @@ async fn release_waits_for_another_process_holding_the_advisory_lock() {
             break;
         }
     }
+    tokio::time::sleep(HEARTBEAT * 3).await;
     release.send(()).unwrap();
-    assert!(tokio::time::timeout(LOCK_OBSERVATION_TIMEOUT, worker.wait()).await.is_err());
+    let result = tokio::time::timeout(LOCK_OBSERVATION_TIMEOUT, worker.wait()).await.unwrap();
+    assert!(matches!(result, Err(WorkerError::AdvisoryLockTimedOut)));
     assert!(target.is_file());
     holder.stdin.as_mut().unwrap().write_all(b"x").unwrap();
     assert!(holder.wait().unwrap().success());
-    worker.wait().await.unwrap();
-    assert!(!target.exists());
+    assert!(target.is_file());
 }
 
 #[tokio::test]

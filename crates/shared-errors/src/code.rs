@@ -195,6 +195,8 @@ define_error_codes! {
     Error::WorktreeRemoveIgnored { .. } => "worktree_remove_ignored", Refused,
     Error::WorktreeNotAWorkingTree { .. } => "worktree_not_a_working_tree", NotFound,
     Error::WorktreeRemoveLocked { .. } => "worktree_remove_locked", Refused,
+    Error::WorktreeRemoveSymlink { .. } => "worktree_remove_symlink", Refused,
+    Error::WorktreeStagedDeletionFailed { .. } => "worktree_staged_deletion_failed", Internal,
     Error::WorktreeBranchCheckedOut { .. } => "worktree_branch_checked_out", Refused,
     Error::RevertRefused { .. } => "revert_refused", Refused,
     Error::RevertMainlineRequired { .. } => "revert_mainline_required", Refused,

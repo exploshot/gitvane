@@ -245,7 +245,7 @@ pub enum Error {
     #[error("worktree operation '{operation}' failed: {detail}")]
     Worktree { operation: &'static str, detail: String },
 
-    #[error("worktree creation failed ({original}); rollback also failed: {rollback_detail}")]
+    #[error("worktree operation failed ({original}); rollback also failed: {rollback_detail}")]
     WorktreeRollbackFailed {
         #[source]
         original: Box<Error>,
@@ -467,6 +467,12 @@ pub enum Error {
 
     #[error("'{worktree_path}' is locked; use 'worktree remove -f -f' or unlock it first")]
     WorktreeRemoveLocked { worktree_path: String },
+
+    #[error("'{worktree_path}' is a symlink and cannot be removed as a worktree")]
+    WorktreeRemoveSymlink { worktree_path: String },
+
+    #[error("worktree was removed, but staged directory remains at {staging_path}: {detail}")]
+    WorktreeStagedDeletionFailed { staging_path: PathBuf, detail: String },
 
     #[error("branch '{branch_name}' is already checked out in worktree '{worktree_path}'")]
     WorktreeBranchCheckedOut { branch_name: String, worktree_path: String },

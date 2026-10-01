@@ -28,6 +28,15 @@ const PRUNABLE_BRANCH: &str = "prunable";
 const PRUNABLE_WORKTREE_NAME: &str = "prunable-worktree";
 const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
+const README_FILE: &str = "README.md";
+const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
+const GITLINK_FILE: &str = ".git";
+const CHECKOUT_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
+const DIFFERENT_WORKTREE_DIRECTORY: &str = "checkout-with-different-name";
+const SAVED_ADMIN_DIRECTORY: &str = "saved-registration";
+#[cfg(unix)]
+const ACTUAL_CHECKOUT_EXTENSION: &str = "actual";
 const ESCAPE_LINK: &str = "escape-link";
 const ESCAPE_TARGET: &str = "escape-target";
 const DANGLING_LINK: &str = "dangling-link";
@@ -265,12 +274,246 @@ fn remove_worktree_deletes_a_repository_relative_worktree() {
         .expect("worktree must be removed");
     assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     assert!(!worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
 
     let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
     assert_population_and_count(
         worktrees.len(),
         EXPECTED_PRIMARY_WORKTREE_COUNT,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+}
+
+#[test]
+fn remove_worktree_uses_registration_name_when_checkout_directory_has_a_different_name() {
+    let fixture = build_fixture("remove-different-directory-name");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        DIFFERENT_WORKTREE_DIRECTORY,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = worktree_path(&fixture, DIFFERENT_WORKTREE_DIRECTORY);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    assert!(checkout.is_dir());
+    assert!(admin.is_dir());
+
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("worktree with a different directory name must be removed");
+    assert_eq!(removed.worktree.path, added.worktree.path);
+    assert!(!checkout.exists());
+    assert!(!admin.exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+}
+
+#[test]
+fn remove_worktree_from_a_linked_repository_removes_another_linked_worktree() {
+    let fixture = build_fixture("remove-from-linked");
+    let first = git_engine::add_worktree(
+        repo_path(&fixture),
+        ORDER_FIRST_WORKTREE_NAME,
+        ORDER_FIRST_WORKTREE_PATH,
+        ORDER_FIRST_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("first worktree must be created");
+    let second = git_engine::add_worktree(
+        repo_path(&fixture),
+        ORDER_SECOND_WORKTREE_NAME,
+        ORDER_SECOND_WORKTREE_PATH,
+        ORDER_SECOND_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("second worktree must be created");
+    let linked_repo = Repository::open(&first.worktree.path).expect("first worktree must open");
+    assert!(linked_repo.is_worktree());
+    let admin =
+        linked_repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(ORDER_SECOND_WORKTREE_NAME);
+
+    let removed = git_engine::remove_worktree(&first.worktree.path, &second.worktree.path, 0)
+        .expect("another linked worktree must be removable");
+    assert_eq!(removed.worktree.path, second.worktree.path);
+    assert!(Path::new(&first.worktree.path).join(README_FILE).exists());
+    assert!(!Path::new(&second.worktree.path).exists());
+    assert!(!admin.exists());
+    fixture.repo.find_worktree(ORDER_FIRST_WORKTREE_NAME).expect("first registration must remain");
+    assert!(fixture.repo.find_worktree(ORDER_SECOND_WORKTREE_NAME).is_err());
+}
+
+#[test]
+fn remove_worktree_with_missing_checkout_removes_only_registration() {
+    let fixture = build_fixture("remove-missing-checkout");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::remove_dir_all(checkout).expect("checkout must be removable");
+    assert!(admin.is_dir());
+
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("missing checkout registration must be removable");
+    assert_eq!(removed.worktree.path, added.worktree.path);
+    assert!(removed.worktree.prunable);
+    assert!(removed.status.entries.is_empty());
+    assert!(!checkout.exists());
+    assert!(!admin.exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+}
+
+#[test]
+fn remove_worktree_clears_checkout_registration_and_staging_directories() {
+    let fixture = build_fixture("remove-complete");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    assert!(checkout.exists());
+    assert!(admin.exists());
+    assert_eq!(fixture.repo.worktrees().expect("worktree names must list").len(), 1);
+
+    git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("worktree must be removed");
+
+    assert!(!checkout.exists());
+    assert!(!admin.exists());
+    assert_eq!(fixture.repo.worktrees().expect("worktree names must list").len(), 0);
+    let checkout_entries = std::fs::read_dir(&fixture.path)
+        .expect("checkout parent must be readable")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("checkout parent entries must be readable");
+    assert!(!checkout_entries.is_empty());
+    assert!(!checkout_entries
+        .iter()
+        .any(|entry| { entry.file_name().to_string_lossy().starts_with(CHECKOUT_STAGING_PREFIX) }));
+    let admin_entries = std::fs::read_dir(fixture.repo.commondir())
+        .expect("common git directory must be readable")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("common git directory entries must be readable");
+    assert!(!admin_entries.is_empty());
+    assert!(!admin_entries
+        .iter()
+        .any(|entry| { entry.file_name().to_string_lossy().starts_with(ADMIN_STAGING_PREFIX) }));
+}
+
+#[test]
+fn remove_worktree_refuses_a_mismatched_gitlink_without_changes() {
+    let fixture = build_fixture("remove-mismatched-gitlink");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::write(
+        checkout.join(GITLINK_FILE),
+        format!("gitdir: {}\n", fixture.repo.commondir().display()),
+    )
+    .expect("gitlink must be writable");
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
+        .expect_err("mismatched gitlink must be refused");
+    assert!(matches!(error, Error::Worktree { operation: "remove", .. }));
+    assert!(checkout.join(README_FILE).exists());
+    assert!(admin.exists());
+    fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must remain");
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn remove_worktree_refuses_symlinked_registered_root_without_changes() {
+    let fixture = build_fixture("remove-symlinked-root");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let actual = checkout.with_extension(ACTUAL_CHECKOUT_EXTENSION);
+    std::fs::rename(checkout, &actual).expect("checkout must be movable");
+    create_directory_symlink(&actual, checkout);
+
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("symlinked root must be refused");
+    assert!(
+        matches!(error, Error::WorktreeRemoveSymlink { worktree_path } if worktree_path == added.worktree.path)
+    );
+    assert!(std::fs::symlink_metadata(checkout)
+        .expect("symlink must remain")
+        .file_type()
+        .is_symlink());
+    assert!(actual.join(README_FILE).exists());
+    fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must remain");
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+    );
+}
+
+#[test]
+fn remove_worktree_preserves_checkout_when_registration_is_not_a_directory() {
+    let fixture = build_fixture("remove-admin-not-directory");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let admin_parent = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY);
+    let admin = admin_parent.join(FEATURE_WORKTREE_NAME);
+    let saved_admin = admin_parent.join(SAVED_ADMIN_DIRECTORY);
+    std::fs::rename(&admin, &saved_admin).expect("registration must be movable");
+    std::fs::write(&admin, "blocked").expect("non-directory registration must be creatable");
+    git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("non-directory registration must prevent removal");
+    assert!(checkout.join(README_FILE).exists());
+    assert!(admin.is_file());
+    assert!(saved_admin.is_dir());
+    std::fs::remove_file(&admin).expect("non-directory registration must be removable");
+    std::fs::rename(&saved_admin, &admin).expect("registration must be restorable");
+    Repository::open(checkout).expect("restored checkout must open as a worktree");
+    fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must remain");
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
     );
 }
 

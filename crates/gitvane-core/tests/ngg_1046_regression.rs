@@ -15,8 +15,8 @@ use store::{
 };
 use tempfile::TempDir;
 
-const API_ORIGIN: &str = "https://api.github.com";
-const WEB_ORIGIN: &str = "https://github.com";
+const API_ORIGIN: &str = "https://api.github.com:443";
+const WEB_ORIGIN: &str = "https://github.com:443";
 const ACCOUNT_ID: &str = "1046";
 const CREDENTIAL_REFERENCE: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

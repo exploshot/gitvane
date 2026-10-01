@@ -704,11 +704,15 @@ pub(crate) fn tokenize_hunk(
             }
             DiffLineOrigin::Context => continue,
         }
-        let line_scope = line
+        let line_scope_index = line
             .new_lineno
             .and_then(|number| number.checked_sub(1))
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| module_scopes.get(index));
+            .map(usize::try_from)
+            .transpose()
+            .map_err(|_| Error::Validation {
+                reason: "review Rust line index does not fit in usize".to_string(),
+            })?;
+        let line_scope = line_scope_index.and_then(|index| module_scopes.get(index));
         if family == LanguageFamily::Rust {
             let line_scope = line_scope.ok_or_else(|| Error::Validation {
                 reason: "review Rust import module scope is unavailable".to_string(),

@@ -17,6 +17,36 @@ const REPEATED_SECTION_FANOUT: usize = 100;
 const REPEATED_SYMBOL_COUNT: usize = 10;
 const EXPECTED_FILE_COUNT: usize = 2;
 const LEGACY_RELATION_COUNT_LIMIT: usize = 50_000;
+const LINE_INDEX_CONVERSION_ERROR: &str = "review Rust line index does not fit in usize";
+const RUST_PATH: &str = "src/lib.rs";
+
+#[cfg(target_pointer_width = "16")]
+#[test]
+fn rust_line_index_conversion_error_is_preserved() {
+    let hunk = shared_types::DiffHunk {
+        selection: None,
+        header: String::new(),
+        old_start: 0,
+        old_lines: 0,
+        new_start: u32::MAX,
+        new_lines: 1,
+        lines: vec![shared_types::DiffLine {
+            origin: shared_types::DiffLineOrigin::Addition,
+            old_lineno: None,
+            new_lineno: Some(u32::MAX),
+            content: "use crate::module::Item;".to_string(),
+            raw_content: Vec::new(),
+        }],
+    };
+    let scopes = tokens::rust_module_scopes("use crate::module::Item;\n");
+    let result = tokens::tokenize_hunk(RUST_PATH, &hunk, &scopes);
+
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Validation { reason })
+            if reason == LINE_INDEX_CONVERSION_ERROR
+    ));
+}
 
 fn sections(definitions: bool) -> Vec<SectionFacts> {
     (0..SECTION_FANOUT)

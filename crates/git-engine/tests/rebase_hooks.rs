@@ -118,12 +118,12 @@ fn pre_rebase_receives_upstream_and_can_refuse_without_mutating_source() {
 }
 
 #[test]
-fn native_rebase_rejects_stderr_that_exceeds_the_stream_limit() {
+fn native_rebase_succeeds_when_stderr_exceeds_the_stream_limit() {
     let fixture = Fixture::new();
     fixture.hook(
         PRE_REBASE,
         &format!(
-            "dd if=/dev/zero bs={OVERSIZED_REBASE_STDERR_BYTES} count=1 2>/dev/null | tr '\\000' x >&2\nexit 1"
+            "dd if=/dev/zero bs={OVERSIZED_REBASE_STDERR_BYTES} count=1 2>/dev/null | tr '\\000' x >&2\nexit 0"
         ),
     );
     let expected_head = fixture.repository.head().unwrap().target().unwrap().to_string();
@@ -133,7 +133,11 @@ fn native_rebase_rejects_stderr_that_exceeds_the_stream_limit() {
         &expected_head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
-    assert!(matches!(result, Err(Error::OutputLimitExceeded { operation: "native_rebase", .. })));
+    assert!(result.is_ok());
+    assert_ne!(
+        fixture.repository.head().unwrap().target(),
+        Some(Oid::from_str(&expected_head).unwrap())
+    );
 }
 
 #[test]

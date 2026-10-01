@@ -274,16 +274,10 @@ fn run(
         .ok_or_else(|| rebase_error(REBASE_STDERR_PIPE_UNAVAILABLE.to_owned()))?;
     let stderr_reader = thread::spawn(move || read_capped_stderr(stderr));
     let status = child.wait().map_err(|error| rebase_error(error.to_string()))?;
-    let (stderr, exceeded) = stderr_reader
+    let stderr = stderr_reader
         .join()
         .map_err(|_| rebase_error(REBASE_STDERR_READER_FAILED.to_owned()))?
         .map_err(|error| rebase_error(error.to_string()))?;
-    if exceeded {
-        return Err(Error::OutputLimitExceeded {
-            operation: OPERATION,
-            limit: MAX_REBASE_STDERR_BYTES,
-        });
-    }
     if status.success() {
         return Ok(());
     }
@@ -323,19 +317,17 @@ fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<C
     Ok(command)
 }
 
-fn read_capped_stderr(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {
+fn read_capped_stderr(mut reader: impl Read) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(MAX_REBASE_STDERR_BYTES);
     let mut buffer = [0; REBASE_OUTPUT_READ_BUFFER_BYTES];
-    let mut exceeded = false;
     loop {
         let read = reader.read(&mut buffer)?;
         if read == 0 {
-            return Ok((bytes, exceeded));
+            return Ok(bytes);
         }
         let remaining = MAX_REBASE_STDERR_BYTES.saturating_sub(bytes.len());
         let retained = read.min(remaining);
         bytes.extend_from_slice(&buffer[..retained]);
-        exceeded |= retained < read;
     }
 }
 

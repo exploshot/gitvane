@@ -258,7 +258,7 @@ pub fn show_remote(
             operation: REMOTE_SHOW_OPERATION,
             detail: error.to_string(),
         })?;
-    let (stderr, stderr_exceeded) = stderr_reader
+    let (stderr, _stderr_exceeded) = stderr_reader
         .join()
         .map_err(|_| Error::Git {
             operation: REMOTE_SHOW_OPERATION,
@@ -268,7 +268,7 @@ pub fn show_remote(
             operation: REMOTE_SHOW_OPERATION,
             detail: error.to_string(),
         })?;
-    if stdout_exceeded || stderr_exceeded {
+    if stdout_exceeded {
         return Err(Error::OutputLimitExceeded {
             operation: REMOTE_SHOW_OPERATION,
             limit: MAX_REMOTE_SHOW_OUTPUT_BYTES,

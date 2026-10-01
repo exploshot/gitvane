@@ -48,6 +48,11 @@ struct CurrentReviewJobKey {
     order_rule_digest: String,
 }
 
+struct JobScope {
+    order_rule_digest: Option<String>,
+    sync_scope: Option<(String, String)>,
+}
+
 #[derive(Clone)]
 struct ReviewPrecomputeFailure {
     error: Error,
@@ -205,7 +210,14 @@ impl ReviewPrecomputeQueue {
         F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        self.enqueue_inner(account_id, key, head_oid, Some(order_rule_digest), None, true, work_for)
+        self.enqueue_inner(
+            account_id,
+            key,
+            head_oid,
+            JobScope { order_rule_digest: Some(order_rule_digest), sync_scope: None },
+            true,
+            work_for,
+        )
     }
 
     pub fn enqueue<F>(
@@ -218,7 +230,15 @@ impl ReviewPrecomputeQueue {
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
-        self.enqueue_inner(account_id, key, head_oid, None, None, false, |_, _| work).map(|_| ())
+        self.enqueue_inner(
+            account_id,
+            key,
+            head_oid,
+            JobScope { order_rule_digest: None, sync_scope: None },
+            false,
+            |_, _| work,
+        )
+        .map(|_| ())
     }
 
     pub fn enqueue_with_progress_for_sync_scope<F, Fut>(
@@ -227,8 +247,7 @@ impl ReviewPrecomputeQueue {
         key: String,
         head_oid: String,
         order_rule_digest: String,
-        provider_account_id: &str,
-        provider_repository_id: &str,
+        sync_scope: (String, String),
         work_for: F,
     ) -> Result<()>
     where
@@ -239,8 +258,7 @@ impl ReviewPrecomputeQueue {
             account_id,
             key,
             head_oid,
-            Some(order_rule_digest),
-            Some((provider_account_id.to_owned(), provider_repository_id.to_owned())),
+            JobScope { order_rule_digest: Some(order_rule_digest), sync_scope: Some(sync_scope) },
             true,
             work_for,
         )
@@ -252,8 +270,7 @@ impl ReviewPrecomputeQueue {
         account_id: String,
         key: String,
         head_oid: String,
-        order_rule_digest: Option<String>,
-        sync_scope: Option<(String, String)>,
+        scope: JobScope,
         cooperative: bool,
         work_for: F,
     ) -> Result<watch::Receiver<ReviewPrecomputeStatus>>
@@ -261,6 +278,7 @@ impl ReviewPrecomputeQueue {
         F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
+        let JobScope { order_rule_digest, sync_scope } = scope;
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         if state.shutdown {
             return Err(Error::Ipc { detail: QUEUE_CLOSED.to_owned() });
@@ -753,8 +771,10 @@ where
             key.clone(),
             head_oid.clone(),
             order_rule_digest.clone(),
-            scope.provider_account_id.as_str(),
-            scope.provider_repository_id.as_str(),
+            (
+                scope.provider_account_id.as_str().to_owned(),
+                scope.provider_repository_id.as_str().to_owned(),
+            ),
             |sink, cancellation| work_for(review, sink, cancellation),
         ) {
             queue.record_failure_for_sync_scope(

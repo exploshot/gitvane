@@ -67,6 +67,8 @@ const READY: &str = "ready\n";
 const UNKNOWN_LEASE: &str = "0123456789abcdef0123456789abcdef";
 const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not started";
 const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
+const STOP_REQUEST: &str = "gitvane-lease-stop";
+const STOP_CONTROL_UNAVAILABLE: &str = "remote worker control is unavailable";
 
 #[derive(Default)]
 struct ExpireBeforeAdmissionClock {
@@ -737,6 +739,30 @@ async fn shared_break_fences_worker_despite_continuous_output() -> TestResult {
     other.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, other.shutdown_and_drain()).await??;
     daemon.disconnect_and_drain().await
+}
+
+#[tokio::test]
+async fn stop_marker_read_error_fences_worker_and_surfaces_failure() -> TestResult {
+    let mut daemon = daemon().await?;
+    let agent = daemon.agent(0)?;
+    let lease = daemon.launched(&agent, SLEEPER, "task-stop-marker-error", "stop-marker").await?;
+    assert_eq!(daemon.ready().await?, lease);
+    let metadata = git_engine::worktree_metadata_directory(
+        daemon.repository.agents[0].to_str().ok_or("worktree path")?,
+    )?;
+    let marker = metadata.join(STOP_REQUEST);
+    std::os::unix::fs::symlink(daemon.markers.path(), &marker)?;
+    let frames = timeout(FENCE_WAIT, daemon.until_terminal(&lease)).await??;
+    assert_eq!(outcome(&frames)?, WorkerOutcome::Fenced {});
+    std::fs::remove_file(&marker)?;
+    daemon.client.close().await?;
+    timeout(WAIT, daemon.serving).await???;
+    let failure = timeout(WAIT, daemon.binding.shutdown_and_drain()).await?;
+    assert!(matches!(
+        failure,
+        Err(Error::Validation { reason }) if reason == STOP_CONTROL_UNAVAILABLE
+    ));
+    Ok(())
 }
 
 #[tokio::test]

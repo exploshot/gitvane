@@ -5,6 +5,7 @@ use common::{
     write_stdin,
 };
 use gitvane_cli::commands::lease::STDIN_DRAIN_BUFFER_BYTES;
+use gitvane_cli::{GlobalArgs, Target, commands::lease};
 use serde_json::Value;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
@@ -16,6 +17,8 @@ use std::time::{Duration, Instant};
 
 const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
 const BACKGROUND_CHILD_SLEEP_SECONDS: u64 = 5;
+const LEAK_CHILD_SLEEP_SECONDS: u64 = 10;
+const READER_LEAK_INVOCATIONS: usize = 2;
 const CHILD_REPLY_DEADLINE_SECONDS: u64 = 2;
 
 const OWNER: &str = "marc";
@@ -293,6 +296,44 @@ fn json_child_exits_before_background_process_closes_stdout() {
     let (exit, listed) = json_in(&fixture.path, ["lease", "list"]);
     assert_eq!(exit, 0, "{listed}");
     assert_eq!(listed["result"]["data"][0]["state"], "released");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn json_child_output_readers_finish_when_descendant_keeps_pipes_open() {
+    let fixture = common::repository();
+    let global =
+        GlobalArgs { repo: Some(fixture.path.clone()), json: true, ..GlobalArgs::default() };
+    let target = Target::open(&global).await.unwrap();
+    let before = thread_count();
+
+    for _ in 0..READER_LEAK_INVOCATIONS {
+        let command = format!("sleep {LEAK_CHILD_SLEEP_SECONDS} & printf child-output");
+        let output = lease::run(
+            lease::LeaseCommand::Take {
+                owner: OWNER.to_owned(),
+                task: TASK.to_owned(),
+                command: ["sh", "-c", command.as_str()].into_iter().map(Into::into).collect(),
+            },
+            &target,
+            &global,
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.exit_code(), 0);
+    }
+
+    let after = thread_count();
+    assert_eq!(after, before, "child output reader threads remained alive");
+    target.close().await.unwrap();
+}
+
+#[cfg(target_os = "linux")]
+fn thread_count() -> usize {
+    let threads: Vec<_> =
+        std::fs::read_dir("/proc/self/task").unwrap().collect::<Result<_, _>>().unwrap();
+    assert!(!threads.is_empty(), "expected at least one process thread");
+    threads.len()
 }
 
 #[test]

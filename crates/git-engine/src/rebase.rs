@@ -2565,12 +2565,12 @@ fn parse_oid(value: &str) -> Result<Oid, Error> {
 }
 
 fn validate_step_message(step: &RebaseStep, source_subject: Option<&str>) -> Result<(), Error> {
-    if let Some(message) = step.message.as_deref() {
-        if message.contains('\0') {
-            return Err(Error::Validation {
-                reason: "rebase message must not contain NUL".to_string(),
-            });
-        }
+    if let Some(message) = step.message.as_deref()
+        && message.contains('\0')
+    {
+        return Err(Error::Validation {
+            reason: "rebase message must not contain NUL".to_string(),
+        });
     }
     match step.action {
         RebaseAction::Reword => {

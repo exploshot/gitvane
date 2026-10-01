@@ -777,12 +777,11 @@ pub fn get_commit_index_status(
         Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
         Err(error) => return Err(failure(error)),
     };
-    let status = metadata
+    metadata
         .get(key.as_slice())
         .map_err(failure)?
         .map(|value| decode(value.value(), MAX_METADATA_BYTES))
-        .transpose();
-    status
+        .transpose()
 }
 
 pub fn get_commit_range(
@@ -1039,7 +1038,7 @@ where
             .ok_or_else(|| failure("commit index has not begun"))?;
         let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
         require_snapshot(&status, snapshot)?;
-        let lookup = match read.open_table(POSITIONS) {
+        match read.open_table(POSITIONS) {
             Ok(table) => {
                 let candidate = table
                     .get((key.as_slice(), sha.as_str()))
@@ -1051,8 +1050,7 @@ where
             }
             Err(redb::TableError::TableDoesNotExist(_)) => (None, None, status.indexed_count),
             Err(error) => return Err(failure(error)),
-        };
-        lookup
+        }
     };
     if let Some(position) = candidate.filter(|position| *position < indexed) {
         checkpoint()?;

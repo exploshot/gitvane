@@ -172,8 +172,7 @@ impl MockGitlab {
     fn captured(mut self) -> Vec<CapturedRequest> {
         self.stop.store(true, Ordering::Release);
         self.worker.take().unwrap().join().unwrap();
-        let captured = self.requests.lock().unwrap().drain(..).collect();
-        captured
+        self.requests.lock().unwrap().drain(..).collect()
     }
 }
 

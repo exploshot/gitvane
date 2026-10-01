@@ -89,8 +89,7 @@ fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
         let budgets = read
             .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
             .expect("budgets");
-        let used = budgets.get(&digest[..]).expect("used").expect("entry").value();
-        used
+        budgets.get(&digest[..]).expect("used").expect("entry").value()
     };
     let protected =
         [("snapshot".to_owned(), pins[2].to_owned()), ("snapshot".to_owned(), pins[0].to_owned())];

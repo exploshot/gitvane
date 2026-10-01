@@ -1343,21 +1343,22 @@ fn glob_matches(pattern: &[u8], path: &[u8]) -> bool {
     if pattern[0] == b'?' {
         return !path.is_empty() && path[0] != b'/' && glob_matches(&pattern[ONE..], &path[ONE..]);
     }
-    if pattern[0] == b'[' {
-        if let Some(close) = pattern.iter().position(|byte| *byte == b']') {
-            if close > ONE && !path.is_empty() && path[0] != b'/' {
-                let mut class = &pattern[ONE..close];
-                let negated = class.first() == Some(&b'!') || class.first() == Some(&b'^');
-                if negated {
-                    class = &class[ONE..];
-                }
-                let matched = class_matches(class, path[0]);
-                if matched != negated {
-                    return glob_matches(&pattern[close + ONE..], &path[ONE..]);
-                }
-            }
+    if pattern[0] == b'['
+        && let Some(close) = pattern.iter().position(|byte| *byte == b']')
+    {
+        if close <= ONE || path.is_empty() || path[0] == b'/' {
             return false;
         }
+        let mut class = &pattern[ONE..close];
+        let negated = class.first() == Some(&b'!') || class.first() == Some(&b'^');
+        if negated {
+            class = &class[ONE..];
+        }
+        let matched = class_matches(class, path[0]);
+        if matched != negated {
+            return glob_matches(&pattern[close + ONE..], &path[ONE..]);
+        }
+        return false;
     }
     !path.is_empty() && pattern[0] == path[0] && glob_matches(&pattern[ONE..], &path[ONE..])
 }

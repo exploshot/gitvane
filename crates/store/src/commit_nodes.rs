@@ -82,7 +82,7 @@ pub fn put_cached_commit_nodes(
             let table = transaction
                 .open_table(COMMIT_NODE_CACHE_TABLE)
                 .map_err(node_error("open_table"))?;
-            let identical = match table.get(key.as_slice()).map_err(node_error("get"))? {
+            match table.get(key.as_slice()).map_err(node_error("get"))? {
                 None => false,
                 Some(existing) if existing.value() == encoded => true,
                 Some(_) => {
@@ -90,8 +90,7 @@ pub fn put_cached_commit_nodes(
                         "immutable commit OID already has different metadata",
                     ));
                 }
-            };
-            identical
+            }
         };
         if !identical {
             crate::cache_retention::put(

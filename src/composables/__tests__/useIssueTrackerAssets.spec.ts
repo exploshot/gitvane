@@ -17,12 +17,14 @@ it('requests only scoped opaque assets through IPC and validates normalized PNG 
   const { load } = loader()
   ipc.getIssueTrackerAsset.mockResolvedValueOnce({ status: 'ok', data: [...ISSUE_ASSET_PNG_SIGNATURE, 0] })
   const reference = { connectionId: 'tracker', issueId: 'NGG-1' }
-  expect(await load(reference, 'opaque-avatar')).toEqual(Uint8Array.from([...ISSUE_ASSET_PNG_SIGNATURE, 0]))
+  expect(await load(reference, 'opaque-avatar')).toEqual({ kind: 'loaded', bytes: Uint8Array.from([...ISSUE_ASSET_PNG_SIGNATURE, 0]) })
   expect(ipc.getIssueTrackerAsset).toHaveBeenCalledWith('/one', 'tracker', 'NGG-1', 'opaque-avatar')
   ipc.getIssueTrackerAsset.mockResolvedValueOnce({ status: 'ok', data: [...ISSUE_ASSET_PNG_SIGNATURE, 256] })
-  expect(await load(reference, 'invalid')).toBeNull()
+  expect(await load(reference, 'invalid')).toEqual({ kind: 'error' })
   ipc.getIssueTrackerAsset.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Unavailable' } })
-  expect(await load(reference, 'missing')).toBeNull()
+  expect(await load(reference, 'failed')).toEqual({ kind: 'error' })
+  ipc.getIssueTrackerAsset.mockRejectedValueOnce(new Error('offline'))
+  expect(await load(reference, 'rejected')).toEqual({ kind: 'error' })
 })
 it('bounds outstanding work and rejects stale results while retaining occupied request slots', async () => {
   const { load, context, path } = loader()
@@ -31,7 +33,7 @@ it('bounds outstanding work and rejects stale results while retaining occupied r
   const reference = { connectionId: 'tracker', issueId: 'NGG-1' }
   const requests = Array.from({ length: ISSUE_ASSETS.pending }, (_, i) => load(reference, `avatar-${i}`))
   expect(ipc.getIssueTrackerAsset).toHaveBeenCalledTimes(ISSUE_ASSETS.concurrent)
-  expect(await load(reference, 'overflow')).toBeNull()
+  expect(await load(reference, 'overflow')).toEqual({ kind: 'missing' })
   path.value = '/two'; context.value = 'repository-two'
   const queued = load(reference, 'new-avatar')
   expect(ipc.getIssueTrackerAsset).toHaveBeenCalledTimes(ISSUE_ASSETS.concurrent)
@@ -39,6 +41,8 @@ it('bounds outstanding work and rejects stale results while retaining occupied r
   complete[0](valid); await Promise.resolve(); await Promise.resolve()
   expect(ipc.getIssueTrackerAsset).toHaveBeenLastCalledWith('/two', 'tracker', 'NGG-1', 'new-avatar')
   for (const finish of complete.slice(1)) finish(valid)
-  expect(await Promise.all(requests)).toEqual(Array.from({ length: ISSUE_ASSETS.pending }, () => null))
-  expect(await queued).toEqual(Uint8Array.from(ISSUE_ASSET_PNG_SIGNATURE))
+  const stale = await Promise.all(requests)
+  expect(stale).toHaveLength(ISSUE_ASSETS.pending)
+  expect(stale).toEqual(Array.from({ length: ISSUE_ASSETS.pending }, () => ({ kind: 'missing' })))
+  expect(await queued).toEqual({ kind: 'loaded', bytes: Uint8Array.from(ISSUE_ASSET_PNG_SIGNATURE) })
 })

@@ -734,11 +734,22 @@ async fn asset_urls_allow_only_same_https_origin_and_context() {
         "/outside/avatar.png",
         "data:image/png;base64,abc",
         "https://user:secret@tracker.test/youtrack/avatar.png",
+        "/youtrack-evil/avatar.png",
+        "/youtrack/nested/../avatar.png",
+        "/youtrack/%2e%2e/youtrack/avatar.png",
+        "avatars/%2e%2e/secret.png",
+        "avatars/%2e",
         "avatar.png#fragment",
         "avatars/%2fsecret",
+        "avatars/%2f",
+        "avatars/%5c",
+        "avatars/%00",
+        "avatars/%7f",
+        "avatars/bad%GG.png",
+        "avatars/%FF.png",
         "avatar\\other.png",
     ];
-    assert_eq!(denied.len(), 8);
+    assert_eq!(denied.len(), 19);
     for url in denied {
         let mut metadata = issue();
         metadata["project"]["iconUrl"] = json!(url);
@@ -751,25 +762,38 @@ async fn asset_urls_allow_only_same_https_origin_and_context() {
         assert!(issue.project.icon.is_none(), "accepted {url}");
         assert_eq!(server.captured().len(), 1);
     }
-    let mut metadata = issue();
-    metadata["project"]["iconUrl"] = json!("avatars/me.png?size=small");
-    let server = Server::new(vec![
-        Reply::json(200, metadata),
-        Reply {
-            status: 200,
-            body: raster_png(),
-            chunked: false,
-            redirect_host: None,
-            content_type: Some("image/png"),
-        },
-    ]);
-    let client = server.client(true);
-    let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
-    else {
-        panic!("issue missing")
-    };
-    client.asset("NGG-303", &issue.project.icon.unwrap().asset_id).await.unwrap();
-    assert!(server.captured()[1].starts_with("GET /youtrack/avatars/me.png?size=small HTTP/1.1"));
+    let allowed = [
+        ("/youtrack", "GET /youtrack HTTP/1.1"),
+        ("avatars/me.png?size=small", "GET /youtrack/avatars/me.png?size=small HTTP/1.1"),
+        ("avatars/report%20final.png", "GET /youtrack/avatars/report%20final.png HTTP/1.1"),
+    ];
+    assert_eq!(allowed.len(), 3);
+    for (url, request) in allowed {
+        let mut metadata = issue();
+        metadata["project"]["iconUrl"] = json!(url);
+        let server = Server::new(vec![
+            Reply::json(200, metadata),
+            Reply {
+                status: 200,
+                body: raster_png(),
+                chunked: false,
+                redirect_host: None,
+                content_type: Some("image/png"),
+            },
+        ]);
+        let client = server.client(true);
+        let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+        else {
+            panic!("issue missing")
+        };
+        client.asset("NGG-303", &issue.project.icon.unwrap().asset_id).await.unwrap();
+        let requests = server.captured();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].starts_with(request));
+        assert!(requests[1]
+            .to_ascii_lowercase()
+            .contains(&format!("authorization: bearer {TOKEN}")));
+    }
 }
 
 #[tokio::test]

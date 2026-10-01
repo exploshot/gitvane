@@ -1,4 +1,7 @@
-use super::{failure, validate_issue_id, TrackerClient, ValidatedTrackerConnection, REQUEST_LIMIT};
+use super::{
+    config::within_base_path, failure, validate_issue_id, TrackerClient,
+    ValidatedTrackerConnection, REQUEST_LIMIT,
+};
 use crate::wire;
 use image::{ImageEncoder, ImageFormat, ImageReader, Limits};
 use reqwest::{
@@ -21,6 +24,7 @@ const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const MAX_DIMENSION: u32 = 512;
 const MAX_DECODE_ALLOCATION: u64 = 4 * 1024 * 1024;
 const MAX_URL_BYTES: usize = 2048;
+const PERCENT_ENCODING_RADIX: u32 = 16;
 const ID_BYTES: usize = 16;
 const ASSET_TTL: Duration = Duration::from_secs(300);
 
@@ -336,11 +340,48 @@ fn optional_asset_text(value: &Value, field: &str) -> Option<String> {
         None | Some(_) => None,
     }
 }
+fn safe_asset_path(path: &str) -> bool {
+    path.split('/').all(|segment| {
+        if segment == ".." {
+            return false;
+        }
+        let mut decoded = Vec::with_capacity(segment.len());
+        let mut bytes = segment.bytes();
+        while let Some(byte) = bytes.next() {
+            let byte = if byte == b'%' {
+                let Some(high) = bytes
+                    .next()
+                    .and_then(|value| char::from(value).to_digit(PERCENT_ENCODING_RADIX))
+                else {
+                    return false;
+                };
+                let Some(low) = bytes
+                    .next()
+                    .and_then(|value| char::from(value).to_digit(PERCENT_ENCODING_RADIX))
+                else {
+                    return false;
+                };
+                (high * PERCENT_ENCODING_RADIX + low) as u8
+            } else {
+                byte
+            };
+            if byte.is_ascii_control() || matches!(byte, b'/' | b'\\') {
+                return false;
+            }
+            decoded.push(byte);
+        }
+        let Ok(decoded) = std::str::from_utf8(&decoded) else {
+            return false;
+        };
+        !matches!(decoded, "." | "..") && !decoded.chars().any(char::is_control)
+    })
+}
 fn asset_url(connection: &ValidatedTrackerConnection, raw: &str) -> Result<Option<Url>> {
     if raw.is_empty()
         || raw.len() > MAX_URL_BYTES
         || raw.chars().any(|c| c.is_control() || c.is_whitespace())
         || raw.contains('\\')
+        || !raw.split(['?', '#']).next().is_some_and(safe_asset_path)
     {
         return Ok(None);
     }
@@ -350,16 +391,13 @@ fn asset_url(connection: &ValidatedTrackerConnection, raw: &str) -> Result<Optio
         Ok(url) => url,
         Err(_) => return Ok(None),
     };
-    if url.scheme() != "https"
-        || url.origin() != base.origin()
-        || !url.path().starts_with(base.path())
-    {
+    if url.scheme() != "https" || url.origin() != base.origin() || !within_base_path(&base, &url) {
         return Ok(None);
     }
     if !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
-        || url.path().contains('%')
+        || !safe_asset_path(url.path())
     {
         return Ok(None);
     }

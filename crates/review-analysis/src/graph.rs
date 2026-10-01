@@ -735,7 +735,8 @@ fn derive_role(
     match (has_out, has_in) {
         (true, false) => ReviewRole::Contract,
         (false, true) => ReviewRole::Caller,
-        _ => ReviewRole::Core,
+        (false, false) => ReviewRole::Isolated,
+        (true, true) => ReviewRole::Core,
     }
 }
 

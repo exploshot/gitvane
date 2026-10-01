@@ -587,7 +587,10 @@ fn comment_free_line(
             index += 1;
             continue;
         }
-        if character == '"' || (family == LanguageFamily::Python && character == '\'') {
+        if character == '"'
+            || (family == LanguageFamily::Script && character == '`')
+            || (family == LanguageFamily::Python && character == '\'')
+        {
             comment_state.quote = Some(character);
             code[index] = bytes[index];
             index += 1;

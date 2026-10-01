@@ -63,11 +63,11 @@ export function useRemoteDeploymentConsent() {
     }
   }
 
-  async function grant(target: RemoteDeploymentTarget): Promise<RemoteDeploymentConsentGrant | null> {
+  async function grant(approvedRequest: RemoteDeploymentConsentRequest): Promise<RemoteDeploymentConsentGrant | null> {
     granting.value = true
     grantError.value = null
     try {
-      const result = await commands.grantRemoteDeploymentConsent(target)
+      const result = await commands.grantRemoteDeploymentConsent(approvedRequest)
       if (result.status === 'error') { grantError.value = result.error; return null }
       return result.data
     } catch (reason: unknown) {

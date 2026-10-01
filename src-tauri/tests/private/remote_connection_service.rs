@@ -345,7 +345,7 @@ async fn release_window_drops_the_registered_label_and_tolerates_an_absent_one()
 }
 
 #[tokio::test]
-async fn close_registered_window_keeps_the_label_on_failure_and_removes_it_on_success() {
+async fn close_registered_window_removes_the_label_after_each_close_attempt() {
     let service = RemoteConnectionService::with_connector(
         Handle::current(),
         Arc::new(RemoteConnections::default()),
@@ -358,19 +358,58 @@ async fn close_registered_window_keeps_the_label_on_failure_and_removes_it_on_su
     );
     let registry = crate::remote_connections::RemoteWindowRegistry::default();
     let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
-    registry.insert("main".to_owned(), registered).unwrap();
+    registry.insert("main".to_owned(), registered.clone()).unwrap();
     assert!(registry.get("main").is_ok());
     assert!(
         crate::remote_connections::close_registered_window(&foreign, &registry, "main")
             .await
             .is_err()
     );
-    assert!(registry.get("main").is_ok());
+    assert!(registry.get("main").is_err());
+    registry.insert("main".to_owned(), registered).unwrap();
+    assert_eq!(service.0.windows.lock().unwrap().len(), 1);
     crate::remote_connections::close_registered_window(&service, &registry, "main").await.unwrap();
     assert!(registry.get("main").is_err());
     assert!(service.0.windows.lock().unwrap().is_empty());
     service.shutdown().await.unwrap();
     foreign.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_cleanup_allows_the_same_window_label_to_register_again() {
+    let connections = Arc::new(RemoteConnections::default());
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (connector, fixtures) = service_connector(
+        Arc::clone(&connections),
+        1,
+        Arc::clone(&entered),
+        Arc::clone(&release),
+        125,
+    )
+    .await;
+    assert_eq!(fixtures.len(), 1);
+    let service =
+        RemoteConnectionService::with_connector(Handle::current(), connections, connector);
+    let registry = crate::remote_connections::RemoteWindowRegistry::default();
+    let first = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    registry.insert("main".to_owned(), first.clone()).unwrap();
+    release.notify_one();
+    let catalog = service.connect(&first, intent()).await.unwrap();
+    assert_eq!(catalog.repositories().len(), 1);
+    assert_eq!(service.0.windows.lock().unwrap().len(), 1);
+    let result =
+        crate::remote_connections::close_registered_window(&service, &registry, "main").await;
+    assert!(result.is_err());
+    assert!(registry.get("main").is_err());
+    assert_eq!(service.0.windows.lock().unwrap().len(), 0);
+    let second = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    registry.insert("main".to_owned(), second).unwrap();
+    crate::remote_connections::close_registered_window(&service, &registry, "main").await.unwrap();
+    service.shutdown().await.unwrap();
+    for fixture in fixtures {
+        fixture.joined().await;
+    }
 }
 
 #[tokio::test]

@@ -242,8 +242,8 @@ fn validate_artifacts(artifacts: &[RemoteConsentArtifact]) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteDeploymentConsentRequest {
     schema_version: u16,
     host: String,

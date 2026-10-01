@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use providers_remote::{
     DaemonDeploymentConsent, VerifiedDaemonArtifact, daemon_deployment_consent_request,
@@ -13,9 +15,21 @@ use tauri::State;
 
 use crate::error::IpcError;
 
+const PREVIEW_TTL: Duration = Duration::from_secs(300);
+const MAX_PENDING_PREVIEWS: usize = 16;
+const PREVIEW_UNAVAILABLE: &str = "remote deployment consent preview unavailable";
+const PREVIEW_MISMATCH: &str = "remote deployment consent preview mismatch";
+const PREVIEW_STATE_UNAVAILABLE: &str = "remote deployment consent preview state unavailable";
+
+struct PendingPreview {
+    request: RemoteDeploymentConsentRequest,
+    created_at: Instant,
+}
+
 pub struct DeploymentConsentService {
     database: Arc<store::SqlStore>,
     artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    previews: Mutex<HashMap<String, PendingPreview>>,
 }
 
 impl DeploymentConsentService {
@@ -42,17 +56,19 @@ impl DeploymentConsentService {
         let host = discover_ssh_host_for_consent(&target, &resolved, ssh_binary, known_hosts)
             .await
             .map_err(crate::remote_connections::ipc_error)?;
-        request
+        let request = request
             .for_discovered_host(host.target(), host.uid(), host.runtime_base())
             .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })
-            .map_err(IpcError::from)
+            .map_err(IpcError::from)?;
+        self.remember_preview(request.clone()).map_err(IpcError::from)?;
+        Ok(request)
     }
 
     pub fn new(
         database: Arc<store::SqlStore>,
         artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     ) -> Self {
-        Self { database, artifacts }
+        Self { database, artifacts, previews: Mutex::new(HashMap::new()) }
     }
 
     pub fn request(
@@ -81,12 +97,51 @@ impl DeploymentConsentService {
         Ok((target, request))
     }
 
+    fn remember_preview(
+        &self,
+        request: RemoteDeploymentConsentRequest,
+    ) -> shared_errors::Result<()> {
+        let mut previews = self.previews.lock().map_err(|_| shared_errors::Error::Ipc {
+            detail: PREVIEW_STATE_UNAVAILABLE.to_owned(),
+        })?;
+        let now = Instant::now();
+        previews.retain(|_, preview| now.duration_since(preview.created_at) < PREVIEW_TTL);
+        let key = request.consent_key();
+        if !previews.contains_key(&key) && previews.len() >= MAX_PENDING_PREVIEWS {
+            return Err(shared_errors::Error::Validation {
+                reason: PREVIEW_UNAVAILABLE.to_owned(),
+            });
+        }
+        previews.insert(key, PendingPreview { request, created_at: now });
+        Ok(())
+    }
+
     pub fn grant(
         &self,
-        target: RemoteDeploymentTarget,
+        approved_request: RemoteDeploymentConsentRequest,
     ) -> shared_errors::Result<RemoteDeploymentConsentGrant> {
-        let request = daemon_deployment_consent_request(target, &self.artifacts)
-            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
+        let request = {
+            let mut previews = self.previews.lock().map_err(|_| shared_errors::Error::Ipc {
+                detail: PREVIEW_STATE_UNAVAILABLE.to_owned(),
+            })?;
+            let now = Instant::now();
+            previews.retain(|_, preview| now.duration_since(preview.created_at) < PREVIEW_TTL);
+            let key = approved_request.consent_key();
+            let preview = previews.get(&key).ok_or_else(|| shared_errors::Error::Validation {
+                reason: PREVIEW_UNAVAILABLE.to_owned(),
+            })?;
+            if preview.request != approved_request {
+                return Err(shared_errors::Error::Validation {
+                    reason: PREVIEW_MISMATCH.to_owned(),
+                });
+            }
+            previews
+                .remove(&key)
+                .ok_or_else(|| shared_errors::Error::Ipc {
+                    detail: PREVIEW_STATE_UNAVAILABLE.to_owned(),
+                })?
+                .request
+        };
         store::record_remote_deployment_consent(
             self.database.as_ref(),
             store::DurableGrantee::Gui,
@@ -139,17 +194,21 @@ pub async fn prepare_remote_deployment_consent(
 #[tauri::command]
 #[specta::specta]
 pub async fn grant_remote_deployment_consent(
-    target: RemoteDeploymentTarget,
+    approved_request: RemoteDeploymentConsentRequest,
     consent: State<'_, Arc<DeploymentConsentService>>,
 ) -> Result<RemoteDeploymentConsentGrant, IpcError> {
     let consent = Arc::clone(consent.inner());
-    tokio::task::spawn_blocking(move || consent.grant(target))
+    tokio::task::spawn_blocking(move || consent.grant(approved_request))
         .await
         .map_err(|_| shared_errors::Error::Ipc {
             detail: "remote deployment consent task failed".to_owned(),
         })?
         .map_err(IpcError::from)
 }
+
+#[cfg(test)]
+#[path = "../tests/private/remote_consent.rs"]
+mod tests;
 
 #[tauri::command]
 #[specta::specta]

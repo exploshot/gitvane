@@ -537,7 +537,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     await flushPromises()
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
-    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith({ schemaVersion: 1, host: 'box-96core', user: null, port: 22 })
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(CONSENT_REQUEST)
     expect(commands.connect).toHaveBeenCalledTimes(2)
     expect(navigation.openPath).toHaveBeenCalledWith(ENDPOINT)
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(false)
@@ -560,9 +560,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe(resolved.host)
     await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
     await flushPromises()
-    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith({
-      schemaVersion: 1, host: resolved.host, user: resolved.user, port: resolved.port,
-    })
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(resolved)
   })
 
   it('declining calls no grant, connects nothing further and returns to the dialog', async () => {

@@ -283,6 +283,11 @@ test-cargo-snapshot: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) cargo-snapshot-tests --source=. --run-id="$$(python3 -c 'import uuid; print(uuid.uuid4())')"
 
+.PHONY: license-audit
+license-audit: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) license-audit --source=. --run-id="$$(python3 -c 'import uuid; print(uuid.uuid4())')"
+
 .PHONY: test-ci
 test-ci:
 	$(DAGGER_RUN) ci-tests --source=.

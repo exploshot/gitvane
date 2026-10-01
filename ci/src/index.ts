@@ -984,11 +984,12 @@ export class Ci {
     }
   }
 
-  async licenseAudit(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  @func()
+  async licenseAudit(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const rust = this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
       .withExec(['cargo', 'install', '--locked', '--version', CARGO_DENY_VERSION, 'cargo-deny'])
       .withExec(['cargo', 'deny', '--locked', '--all-features', 'check', 'licenses', 'bans'])
-      .withExec(['sh', '-ec', "if cargo deny --config /src/deny.toml --manifest-path /src/ci/tests/fixtures/gpl3/Cargo.toml check licenses > /tmp/gpl3-deny.log 2>&1; then echo 'GPL-3.0-only fixture was accepted' >&2; exit 1; fi; grep -q GPL-3.0-only /tmp/gpl3-deny.log"])
+      .withExec(['sh', '-ec', "if cargo deny --manifest-path /src/ci/tests/fixtures/gpl3/Cargo.toml check --config /src/deny.toml licenses > /tmp/gpl3-deny.log 2>&1; then echo 'GPL-3.0-only fixture was accepted' >&2; exit 1; fi; grep -q GPL-3.0-only /tmp/gpl3-deny.log || { cat /tmp/gpl3-deny.log >&2; exit 1; }"])
       .withExec(['sh', '-ec', 'cargo metadata --locked --format-version=1 --all-features > /tmp/cargo-license-metadata.json'])
     const npm = this.withLaneRunId(dag.container().from(YOUTRACK_IMAGE)
       .withWorkdir('/src')

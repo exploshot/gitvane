@@ -46,6 +46,8 @@ const MAX_PAGE_NODES: u32 = 5_000;
 const PAGE_LOOKAHEAD_NODES: usize = 1;
 const MAX_SEED_TIPS: usize = 10_000;
 const MAX_GRAPH_PARENT_WALK_TIME: Duration = Duration::from_secs(5);
+const HIDDEN: u8 = 1;
+const PARENT: u8 = 2;
 const MAX_REVISION_BYTES: usize = 4096;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const MAX_AGE: Duration = Duration::from_secs(600);
@@ -1094,23 +1096,68 @@ fn visible_graph_parents_batch(
         .into_iter()
         .map(|parent| Ok((crate::validation::validated_oid(&parent)?, parent)))
         .collect::<Result<HashMap<_, _>, Error>>()?;
+    visible_parents.retain(|oid, _| !hidden_tips.contains(oid));
     if !visible_parents.is_empty() && !hidden_tips.is_empty() {
-        let mut ancestry = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let mut flags = HashMap::<Oid, u8>::new();
+        let mut queue = BinaryHeap::<(i64, Oid)>::new();
+        let mut queued = HashSet::new();
+        let mut parent_only = HashSet::new();
         for tip in hidden_tips {
-            ancestry.push(tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            let commit = repo.find_commit(tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            flags.insert(tip, HIDDEN);
+            queued.insert(tip);
+            queue.push((commit.time().seconds(), tip));
         }
-        for (index, oid) in ancestry.enumerate() {
-            if index.is_multiple_of(CHECKPOINT_INTERVAL)
-                && deadline.is_some_and(|limit| Instant::now() >= limit)
-            {
-                return Err(invalid("filtered graph parent exceeds the page time budget"));
+        for parent in visible_parents.keys() {
+            let commit =
+                repo.find_commit(*parent).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            flags.insert(*parent, PARENT);
+            queued.insert(*parent);
+            parent_only.insert(*parent);
+            queue.push((commit.time().seconds(), *parent));
+        }
+        while let Some((_, oid)) = queue.pop() {
+            check_graph_parent_deadline(deadline)?;
+            queued.remove(&oid);
+            let current = *flags
+                .get(&oid)
+                .ok_or_else(|| invalid("filtered graph parent has no paint state"))?;
+            parent_only.remove(&oid);
+            if current != PARENT && parent_only.is_empty() {
+                break;
             }
-            visible_parents.remove(&oid.map_err(|error| git_err(PAGE_OPERATION, error))?);
-            if visible_parents.is_empty() {
+            let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            for parent in commit.parent_ids() {
+                let state = flags.entry(parent).or_insert(0);
+                let gained = current & !*state;
+                if gained == 0 {
+                    continue;
+                }
+                if *state == PARENT {
+                    parent_only.remove(&parent);
+                }
+                *state |= current;
+                if *state == PARENT {
+                    parent_only.insert(parent);
+                }
+                if *state & HIDDEN != 0 {
+                    visible_parents.remove(&parent);
+                }
+                if visible_parents.is_empty() {
+                    break;
+                }
+                if queued.insert(parent) {
+                    let ancestor =
+                        repo.find_commit(parent).map_err(|error| git_err(PAGE_OPERATION, error))?;
+                    queue.push((ancestor.time().seconds(), parent));
+                }
+            }
+            if visible_parents.is_empty() || parent_only.is_empty() {
                 break;
             }
         }
     }
+    check_graph_parent_deadline(deadline)?;
     let visible_parent_set = visible_parents.into_values().collect::<HashSet<_>>();
     Ok(parent_rows
         .iter()
@@ -1124,6 +1171,13 @@ fn visible_graph_parents_batch(
             visible
         })
         .collect())
+}
+
+fn check_graph_parent_deadline(deadline: Option<Instant>) -> Result<(), Error> {
+    if deadline.is_some_and(|limit| Instant::now() >= limit) {
+        return Err(invalid("filtered graph parent exceeds the page time budget"));
+    }
+    Ok(())
 }
 
 fn render_batched_log_bodies(

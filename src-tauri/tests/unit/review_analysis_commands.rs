@@ -29,7 +29,7 @@ use shared_types::{
     provider::{ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind},
     AppSettings, InboxSignalValue, ReviewAnalysisScope, ReviewDensity, ReviewNodeExpansion,
     ReviewNodeId, ReviewOrderRuleOverride, ReviewOrderRuleTable, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, DEFAULT_MAX_SYMBOL_FANOUT,
+    SetReviewNodeExpandedRequest, DEFAULT_MAX_SYMBOL_FANOUT, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
 };
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
@@ -2866,7 +2866,7 @@ async fn publish_card_fixture_with_stacks(
 }
 
 #[tokio::test]
-async fn manifest_and_pages_cover_large_published_inventory() {
+async fn large_repository_review_reads_stay_within_page_and_cache_byte_budgets() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     let analysis = publish_card_fixture_with_stacks(
         &fixture,
@@ -2875,8 +2875,11 @@ async fn manifest_and_pages_cover_large_published_inventory() {
         Some(LARGE_REVIEW_STACK_COUNT),
     )
     .await;
-    assert!(analysis.files.len() > 3_000);
-    assert!(analysis.stacks.len() > 256);
+    assert_eq!(analysis.files.len(), LARGE_REVIEW_FILE_COUNT);
+    assert_eq!(analysis.stacks.len(), LARGE_REVIEW_STACK_COUNT);
+    let last_file_id = analysis.files.last().unwrap().id.clone();
+    let scope = analysis.scope.clone();
+    drop(analysis);
     let initial_loads = fixture.store.review_analysis_load_count();
     let manifest = get_review_analysis_manifest_with_progress(
         workspace_review(),
@@ -2888,12 +2891,13 @@ async fn manifest_and_pages_cover_large_published_inventory() {
     )
     .await
     .unwrap();
-    assert!(!manifest.stack_ids.is_empty());
-    assert_eq!(manifest.file_ids.len(), analysis.files.len());
-    assert_eq!(manifest.stack_ids.len(), analysis.stacks.len());
+    assert_eq!(manifest.file_ids.len(), LARGE_REVIEW_FILE_COUNT);
+    assert_eq!(manifest.stack_ids.len(), LARGE_REVIEW_STACK_COUNT);
     assert!(!manifest.generation.is_empty());
     assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
     let mut page_files = 0usize;
+    let mut largest_page_bytes = 0usize;
+    let mut page_file_ids = Vec::with_capacity(LARGE_REVIEW_STACK_COUNT);
     for ordinal in 0..manifest.stack_ids.len() {
         let page = get_review_analysis_page_impl(
             workspace_review(),
@@ -2906,14 +2910,40 @@ async fn manifest_and_pages_cover_large_published_inventory() {
         .await
         .unwrap();
         assert_eq!(page.generation, manifest.generation);
+        assert_eq!(page.stack.id, manifest.stack_ids[ordinal]);
+        let page_bytes = serde_json::to_vec(&page).unwrap().len();
+        largest_page_bytes = largest_page_bytes.max(page_bytes);
+        assert!(page_bytes <= MAX_REVIEW_ANALYSIS_CHUNK_BYTES);
         page_files += page.files.len();
+        page_file_ids.push(page.files.first().unwrap().id.clone());
     }
+    assert!(largest_page_bytes > 0);
     assert_eq!(page_files, manifest.file_ids.len());
+    assert_eq!(page_file_ids.len(), LARGE_REVIEW_STACK_COUNT);
     assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
-    let last_file = analysis.files.last().unwrap();
+    let initial_decodes = fixture.store.review_analysis_page_decode_count().unwrap();
+    let cache_budget = fixture.store.review_analysis_page_cache_budget_bytes();
+    let mut peak_cached_bytes = 0usize;
+    for file_id in page_file_ids {
+        assert!(fixture
+            .store
+            .get_review_analysis_file(scope.clone(), file_id)
+            .await
+            .unwrap()
+            .is_some());
+        let cached_bytes = fixture.store.review_analysis_page_cache_bytes().unwrap();
+        peak_cached_bytes = peak_cached_bytes.max(cached_bytes);
+        assert!(cached_bytes <= cache_budget);
+    }
+    assert!(peak_cached_bytes > 0);
+    assert_eq!(
+        fixture.store.review_analysis_page_decode_count().unwrap() - initial_decodes,
+        LARGE_REVIEW_STACK_COUNT
+    );
+    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
     let diff = get_review_file_diff_impl(
-        analysis.scope.clone(),
-        last_file.id.clone(),
+        scope,
+        last_file_id,
         JobId { query_key: "large-review-file-page".to_owned(), sequence: 1 },
         &fixture.store,
         &fixture.provider,
@@ -2923,6 +2953,7 @@ async fn manifest_and_pages_cover_large_published_inventory() {
     .unwrap();
     assert!(diff.is_some());
     assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
+    assert!(fixture.store.review_analysis_page_cache_bytes().unwrap() <= cache_budget);
 }
 
 #[tokio::test]

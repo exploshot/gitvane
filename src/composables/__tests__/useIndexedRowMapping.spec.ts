@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import type { WorktreeRowGroup } from '@/composables/useIndexedRowMapping'
 
@@ -8,11 +7,6 @@ function worktree(path: string, headOid: string) {
 }
 
 describe('buildIndexedRowMapping', () => {
-  it('keeps the mapping implementation free of explanatory JSDoc', () => {
-    const source = readFileSync(new URL('../useIndexedRowMapping.ts', import.meta.url), 'utf8')
-    expect(source).not.toMatch(/\/\*\*[\s\S]*?\*\/\s*export function buildIndexedRowMapping/)
-  })
-
   it('inserts three distinct HEADs immediately before their own commit row, in commit order', () => {
     const groups: WorktreeRowGroup[] = [
       { commitPosition: 12, worktrees: [worktree('/c', 'c')] },

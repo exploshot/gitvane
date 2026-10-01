@@ -40,6 +40,7 @@ fn concurrent_stop_and_checkpoint_refusal_preserve_real_completion_failures() {
                 ttl: Duration::from_secs(20),
                 heartbeat_interval: Duration::from_millis(5),
             },
+            ShutdownPolicy::Bound,
             move |context, guard| {
                 stopped.store(true, Ordering::Release);
                 thread::Builder::new().spawn(move || {
@@ -85,7 +86,8 @@ fn early_supervisor_failure_preserves_worker_join_panic() {
         lease,
         state,
     };
-    let result = cleanup_retained(Err(WorkerError::Cancelled), Some(retained));
+    let result =
+        cleanup_retained(Err(WorkerError::Cancelled), Some(retained), ShutdownPolicy::Bound);
     assert!(matches!(
         result,
         Err(WorkerError::StoppingFailed { cause, completion })
@@ -129,6 +131,7 @@ fn startup_cancellation_and_actual_factory_failure_release_without_starting_effe
                 ttl: Duration::from_secs(20),
                 heartbeat_interval: Duration::from_millis(5),
             },
+            ShutdownPolicy::Bound,
             |_, _guard| {
                 invoked.fetch_add(1, Ordering::SeqCst);
                 Err(std::io::Error::new(
@@ -207,6 +210,7 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
                 ttl: Duration::from_secs(20),
                 heartbeat_interval: Duration::from_millis(5),
             },
+            ShutdownPolicy::Bound,
             move |context, guard| {
                 thread::Builder::new().spawn(move || {
                     let _guard = guard;

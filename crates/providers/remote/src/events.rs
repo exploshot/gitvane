@@ -75,6 +75,17 @@ pub struct InvalidationReceiver {
     pub(crate) discontinuity: Cancellation,
 }
 
+impl InvalidationReceiver {
+    pub async fn next(&mut self) -> Result<RepositoryInvalidation> {
+        let pending =
+            self.receiver.recv().await.ok_or_else(|| transport("invalidation stream closed"))?;
+        (pending.checkpoint)()?;
+        pending.validate.await?;
+        (pending.checkpoint)()?;
+        Ok(pending.event)
+    }
+}
+
 impl Drop for InvalidationReceiver {
     fn drop(&mut self) {
         let _previous =

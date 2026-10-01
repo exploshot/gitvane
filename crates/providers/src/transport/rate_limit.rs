@@ -27,6 +27,7 @@ const NEGATIVE_SIGN: u8 = b'-';
 const EXHAUSTED_BUDGET: u64 = 0;
 const POISONED_LEDGER: &str = "provider rate limit ledger is unavailable";
 const OVERSIZED_LEDGER: &str = "provider rate limit ledger exceeds its tracked account ceiling";
+const FULL_LEDGER: &str = "provider rate limit ledger is full of active cooldowns";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryAdvice {
@@ -265,7 +266,11 @@ impl RateLimitLedger {
             limited_until: limited_until.clone(),
             header_faults: header_faults.clone(),
         };
-        accounts.insert_evicting_expired(&scope.id(), state, |existing| existing.is_expired(now));
+        if !accounts
+            .insert_evicting_expired(&scope.id(), state, |existing| existing.is_expired(now))
+        {
+            return Err(Error::Validation { reason: FULL_LEDGER.to_owned() });
+        }
         drop(accounts);
         Ok(RateLimitVerdict { status: status_for(limited_until, remaining, now), header_faults })
     }

@@ -10,6 +10,7 @@ use providers::transport::rate_limit::{
 };
 use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use shared_errors::Error;
 
 const NOW_SECONDS: i64 = 1_700_000_000;
 const RETRY_AFTER_DATE: &str = "Tue, 14 Nov 2023 22:15:20 GMT";
@@ -528,4 +529,46 @@ fn eviction_prefers_an_expired_entry_over_an_in_force_cool_off() {
         None,
         "the oldest expired entry should have been evicted first"
     );
+}
+
+#[test]
+fn a_full_ledger_of_active_cooldowns_refuses_new_accounts() {
+    let ledger = RateLimitLedger::new().unwrap();
+    let accounts: Vec<usize> = (0..MAX_TRACKED_RATE_LIMIT_ACCOUNTS).collect();
+    assert!(accounts.len() >= 2, "the cooldown population is too small");
+    for index in &accounts {
+        ledger
+            .observe(
+                &scope(&index.to_string()),
+                StatusCode::TOO_MANY_REQUESTS,
+                &headers(&[("retry-after", "300")]),
+                &now(),
+            )
+            .unwrap();
+    }
+    let active: Vec<usize> = accounts
+        .iter()
+        .filter(|index| {
+            matches!(
+                ledger.verdict(&scope(&index.to_string()), &now()).unwrap().status,
+                RateLimitStatus::Limited { .. }
+            )
+        })
+        .copied()
+        .collect();
+    assert!(active.len() >= 2, "the active cooldown population is too small");
+    assert_eq!(active.len(), accounts.len());
+    assert!(matches!(
+        ledger.observe(
+            &scope("overflow"),
+            StatusCode::TOO_MANY_REQUESTS,
+            &headers(&[("retry-after", "300")]),
+            &now(),
+        ),
+        Err(Error::Validation { .. })
+    ));
+    assert!(matches!(
+        ledger.verdict(&scope("0"), &now()).unwrap().status,
+        RateLimitStatus::Limited { .. }
+    ));
 }

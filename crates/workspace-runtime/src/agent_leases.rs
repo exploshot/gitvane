@@ -105,7 +105,7 @@ fn to_status(status: LeaseStatus) -> AgentLeaseStatus {
         LeaseStatus::Expired => AgentLeaseStatus::Expired,
         LeaseStatus::Broken => AgentLeaseStatus::Broken,
         LeaseStatus::OwnerClosed => AgentLeaseStatus::OwnerClosed,
-        LeaseStatus::Draining => AgentLeaseStatus::Draining,
+        LeaseStatus::Draining | LeaseStatus::Quarantined => AgentLeaseStatus::Draining,
     }
 }
 

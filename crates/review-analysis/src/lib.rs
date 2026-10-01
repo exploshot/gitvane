@@ -61,6 +61,7 @@ const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
 const STACK_ID_PREFIX: &str = "stack";
 const SECTION_ID_PREFIX: &str = "section";
 const SECTION_ID_HEX_BYTES: usize = 24;
+const SECTION_ID_OCCURRENCE_SEPARATOR: &str = "-";
 const ID_DIGITS: usize = 4;
 const FIRST_ORDER_RANK: u32 = 0;
 const MAX_BUCKET_STATUSES_PER_ACCOUNT: usize = 2;
@@ -594,8 +595,6 @@ fn section_fingerprints(path: &str, hunk: &DiffHunk) -> (String, String) {
     let mut identity = Sha256::new();
     identity.update(path.as_bytes());
     identity.update([0]);
-    identity.update(hunk.old_start.to_be_bytes());
-    identity.update(hunk.new_start.to_be_bytes());
     if let Some(symbol) = tokens::function_context(&hunk.header) {
         identity.update(symbol.as_bytes());
     }
@@ -648,12 +647,16 @@ fn build_file(
         } else {
             Vec::new()
         };
-        let mut section_ids = BTreeSet::new();
+        let mut section_id_occurrences = BTreeMap::new();
         for hunk in &diff_file.hunks {
-            let (id, content_anchor) = section_fingerprints(&inventory_file.path, hunk);
-            if !section_ids.insert(id.clone()) {
-                return Err(invalid("review section identity is ambiguous"));
-            }
+            let (fingerprint, content_anchor) = section_fingerprints(&inventory_file.path, hunk);
+            let occurrence = section_id_occurrences.entry(fingerprint.clone()).or_insert(0);
+            *occurrence += 1;
+            let id = if *occurrence == 1 {
+                fingerprint
+            } else {
+                format!("{fingerprint}{SECTION_ID_OCCURRENCE_SEPARATOR}{occurrence}")
+            };
             sections.push(SectionFacts {
                 id,
                 content_anchor,

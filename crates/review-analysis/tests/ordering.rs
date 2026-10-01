@@ -27,6 +27,8 @@ const TEST_PATH: &str = "tests/engine.rs";
 const LOCAL_ENGINE_PATH: &str = "crates/a/src/engine.rs";
 const LOCAL_ENGINE_TEST_PATH: &str = "crates/a/tests/engine.rs";
 const OTHER_ENGINE_PATH: &str = "crates/b/src/engine.rs";
+const REPEATED_CONTEXT_PATH: &str = "src/repeated.rs";
+const INSERTED_HUNK_SOURCE: &str = "fn inserted() {\n    let value = 2;\n}\n";
 const PATH_AFFINITY_FILE_COUNT: usize = 3;
 const PATH_AFFINITY_RELATION_COUNT: usize = 1;
 const SAME_STEM_CASE_COUNT: usize = 32;
@@ -285,7 +287,7 @@ fn path_affinity_fixture() -> Fixture {
 fn repeated_context_fixture() -> Fixture {
     let directory = tempfile::tempdir().expect("create fixture directory");
     let repository = Repository::init(directory.path()).expect("initialize fixture repository");
-    let path = "src/repeated.rs";
+    let path = REPEATED_CONTEXT_PATH;
     let padding = "    let padding = 0;\n".repeat(16);
     let base_source = format!(
         "fn repeated() {{\n{padding}    let value = 0;\n{padding}    let value = 0;\n{padding}}}\n"
@@ -395,15 +397,33 @@ fn test_subject_prefers_closest_shared_directory() {
 
 #[test]
 fn identical_hunk_contexts_get_distinct_section_ids() {
-    let analysis = analyze(&repeated_context_fixture());
+    let mut fixture = repeated_context_fixture();
+    let analysis = analyze(&fixture);
     let sections = &analysis.files[0]
         .section_tree
         .as_ref()
         .expect("repeated context file has sections")
         .sections;
     assert!(sections.len() >= 2);
-    let ids = sections.iter().map(|section| section.id.as_str()).collect::<BTreeSet<_>>();
-    assert_eq!(ids.len(), sections.len());
+    let original_ids = sections.iter().map(|section| section.id.clone()).collect::<BTreeSet<_>>();
+    assert_eq!(original_ids.len(), sections.len());
+
+    let path = fixture.directory.path().join(REPEATED_CONTEXT_PATH);
+    let source = fs::read_to_string(&path).expect("read repeated context fixture");
+    fs::write(&path, format!("{INSERTED_HUNK_SOURCE}{source}"))
+        .expect("insert unrelated hunk before repeated contexts");
+    let repository = Repository::open(fixture.directory.path()).expect("open fixture");
+    fixture.inventory.scope.head_oid = commit(&repository, "insert unrelated hunk");
+    let updated = analyze(&fixture);
+    let updated_sections = &updated.files[0]
+        .section_tree
+        .as_ref()
+        .expect("updated repeated context file has sections")
+        .sections;
+    let updated_ids =
+        updated_sections.iter().map(|section| section.id.clone()).collect::<BTreeSet<_>>();
+    assert!(updated_ids.len() >= original_ids.len() + 1);
+    assert!(original_ids.is_subset(&updated_ids));
 }
 
 #[test]

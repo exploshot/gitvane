@@ -11,6 +11,8 @@ use shared_types::{
 };
 
 const EVALUATED_AT: i64 = 2_000_000;
+const SECONDS_PER_DAY: i64 = 86_400;
+const FUTURE_AGE_DAYS: i64 = 2;
 
 fn row(
     id: &str,
@@ -198,7 +200,13 @@ fn ranking_breakdown_has_all_signals_and_checked_arithmetic() {
 #[test]
 fn future_provider_update_has_zero_age_score() {
     let inputs = vec![InboxRankingInput {
-        row: row("future", "account", Some(EVALUATED_AT + 1), 10, false),
+        row: row(
+            "future",
+            "account",
+            Some(EVALUATED_AT + FUTURE_AGE_DAYS * SECONDS_PER_DAY),
+            10,
+            false,
+        ),
         review_requested_from_me: None,
         mentioned_me: None,
         ci_urgency: None,

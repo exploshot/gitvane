@@ -290,6 +290,13 @@ fn copy_checkout(
     Ok(entries)
 }
 
+pub(crate) fn copy_checkout_for_recovery(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<(), Error> {
+    copy_checkout(source, target).map(|_| ())
+}
+
 fn remove_snapshot_checkout(
     root: &std::path::Path,
     entries: &[SnapshotEntry],

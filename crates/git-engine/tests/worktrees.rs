@@ -28,6 +28,8 @@ const PRUNABLE_BRANCH: &str = "prunable";
 const PRUNABLE_WORKTREE_NAME: &str = "prunable-worktree";
 const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
+const README_FILE: &str = "README.md";
+const INJECTED_DELETION_FAILURE: &str = "injected deletion failure";
 const ESCAPE_LINK: &str = "escape-link";
 const ESCAPE_TARGET: &str = "escape-target";
 const DANGLING_LINK: &str = "dangling-link";
@@ -272,6 +274,52 @@ fn remove_worktree_deletes_a_repository_relative_worktree() {
         EXPECTED_PRIMARY_WORKTREE_COUNT,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
     );
+}
+
+#[test]
+fn remove_worktree_restores_checkout_and_registration_after_partial_deletion_failure() {
+    let fixture = build_fixture("remove-partial-failure");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let original = std::fs::read(checkout.join(README_FILE)).expect("checkout must be readable");
+
+    let error = git_engine::remove_worktree_with_deletion(
+        repo_path(&fixture),
+        &added.worktree.path,
+        0,
+        |staged| {
+            std::fs::remove_file(staged.join(README_FILE))?;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                INJECTED_DELETION_FAILURE,
+            ))
+        },
+    )
+    .expect_err("partial deletion must fail");
+    assert!(
+        matches!(error, Error::Worktree { operation: "remove", .. }),
+        "unexpected error: {error}"
+    );
+    assert_eq!(
+        std::fs::read(checkout.join(README_FILE)).expect("checkout must be restored"),
+        original
+    );
+    Repository::open(checkout).expect("restored checkout must open as a worktree");
+    fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must be preserved");
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+    );
+    assert!(listed.iter().any(|worktree| worktree.path == added.worktree.path));
 }
 
 #[test]

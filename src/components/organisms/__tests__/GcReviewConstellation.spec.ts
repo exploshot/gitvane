@@ -21,6 +21,7 @@ import {
   REVIEW_DENSITY_COPY,
 } from '@/constants/reviewAnalysis'
 import {
+  REVIEW_CANVAS_CARD_PREVIEW_LINES,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RELATION_EDGES,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
@@ -947,6 +948,24 @@ describe('GcReviewConstellation', () => {
     const node = wrapper.get('[data-review-canvas-node="section:docs:guide"]')
     expect(node.attributes('style')).toContain(`width: ${REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX}px`)
     expect(node.classes()).toContain('expanded')
+  })
+
+  it('keeps an expanded card at its final size while its file diff loads', async () => {
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: analysis(), density: '10x', fileDiffs: { docs: { diff: null, loading: true, error: null } } },
+    })
+    await card(wrapper, 'guide').get('.review-canvas-expand').trigger('click')
+    const node = wrapper.get('[data-review-canvas-node="section:docs:guide"]')
+    const sizeBefore = node.attributes('style')
+    const pending = card(wrapper, 'guide').get('[data-review-canvas-diff]')
+    expect(pending.attributes('aria-busy')).toBe('true')
+    expect(pending.findAll('.review-canvas-expanded-skeleton-line')).toHaveLength(REVIEW_CANVAS_CARD_PREVIEW_LINES)
+
+    await wrapper.setProps({ fileDiffs: { docs: { diff: diffOf('docs/request.md'), loading: false, error: null } } })
+    expect(node.attributes('style')).toBe(sizeBefore)
+    expect(card(wrapper, 'guide').get('[data-review-canvas-diff]').attributes('aria-busy')).toBe('false')
+    expect(card(wrapper, 'guide').find('.review-canvas-expanded-pending').exists()).toBe(false)
+    expect(card(wrapper, 'guide').find('.diff-viewport').exists()).toBe(true)
   })
 
   it('scopes the expanded diff to the node changed ranges and reveals the rest on demand', async () => {

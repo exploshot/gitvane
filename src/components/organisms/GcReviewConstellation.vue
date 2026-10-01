@@ -41,6 +41,7 @@ import {
 import {
   REVIEW_CANVAS_CULL_MARGIN_PX,
   REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY,
+  REVIEW_CANVAS_CARD_PREVIEW_LINES,
   REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY,
   REVIEW_CANVAS_EDGE_DETAIL_ZOOM,
   REVIEW_CANVAS_EDGE_LABEL_MAX_CHARS,
@@ -1012,9 +1013,12 @@ defineExpose({
                   <div
                     class="review-canvas-node-diff"
                     data-review-canvas-diff
+                    :aria-busy="!props.fileDiffs[placed.card.fileId]?.error && (props.fileDiffs[placed.card.fileId]?.loading || diffFor(placed.card.fileId) === null)"
                   >
                     <p v-if="props.fileDiffs[placed.card.fileId]?.error" role="status">{{ nodeCopy.diffUnavailable }}</p>
-                    <div v-else-if="diffFor(placed.card.fileId) === null" class="review-canvas-preview-pending" :aria-label="nodeCopy.diffLoading" />
+                    <div v-else-if="diffFor(placed.card.fileId) === null" class="review-canvas-expanded-pending" :aria-label="nodeCopy.diffLoading">
+                      <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-expanded-skeleton-line" aria-hidden="true" />
+                    </div>
                     <div
                       v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
                       class="review-canvas-node-diff-content"
@@ -1323,6 +1327,8 @@ defineExpose({
   font-size: var(--gc-size-11);
   user-select: text;
 }
+.review-canvas-expanded-pending { display: grid; align-content: start; gap: var(--gc-size-8); height: 100%; }
+.review-canvas-expanded-skeleton-line { height: var(--gc-size-12); border-radius: var(--gc-size-4); background: var(--gc-elev2); }
 .review-canvas-tile {
   display: flex;
   align-items: center;

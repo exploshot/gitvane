@@ -113,9 +113,11 @@ function openFullDetail(event: MouseEvent): void {
         </button>
       </div>
     </div>
-    <div v-if="density !== '0.1x' && !expanded" class="review-canvas-preview" data-review-canvas-no-pan>
+    <div v-if="density !== '0.1x' && !expanded" class="review-canvas-preview" data-review-canvas-no-pan :aria-busy="!diffError && previewPending">
       <p v-if="diffError" class="review-canvas-preview-empty">{{ REVIEW_CANVAS_NODE_COPY.diffUnavailable }}</p>
-      <div v-else-if="previewPending" class="review-canvas-preview-pending" aria-hidden="true" />
+      <div v-else-if="previewPending" class="review-canvas-preview-pending" aria-hidden="true">
+        <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-preview-skeleton-line" />
+      </div>
       <template v-else-if="previewLines.length > 0">
         <GcDiffLine v-for="(line, index) in previewLines" :key="index" :line="line" />
       </template>
@@ -314,6 +316,7 @@ function openFullDetail(event: MouseEvent): void {
   background: var(--gc-review-canvas-bg);
   user-select: text;
 }
-.review-canvas-preview-pending { height: 100%; }
+.review-canvas-preview-pending { display: grid; align-content: start; gap: var(--gc-size-8); height: 100%; padding: var(--gc-size-10); }
+.review-canvas-preview-skeleton-line { height: var(--gc-size-12); border-radius: var(--gc-size-4); background: var(--gc-elev2); }
 .review-canvas-preview-empty { padding: var(--gc-size-10); color: var(--gc-tx2); font-size: var(--gc-size-11); }
 </style>

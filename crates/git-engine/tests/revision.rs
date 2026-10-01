@@ -15,11 +15,11 @@ fn missing_and_ambiguous_revisions_have_typed_errors() {
     for number in 0..5000 {
         let oid = repo.blob(format!("collision candidate {number}").as_bytes()).unwrap();
         let prefix = oid.to_string()[..4].to_string();
-        if let Some(previous) = seen.insert(prefix.clone(), oid) {
-            if previous != oid {
-                collision = Some(prefix);
-                break;
-            }
+        if let Some(previous) = seen.insert(prefix.clone(), oid)
+            && previous != oid
+        {
+            collision = Some(prefix);
+            break;
         }
     }
     assert!(!seen.is_empty());

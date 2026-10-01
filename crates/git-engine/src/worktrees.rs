@@ -242,11 +242,11 @@ fn add_worktree_with_placement_internal(
         return Err(with_rollback(original, rollback_directories(&created_parents)));
     }
     let existed = target_path.is_dir();
-    if target_path.is_dir() {
-        if let Err(error) = std::fs::remove_dir(&target_path) {
-            let original = worktree_err(ADD_OPERATION, &error.to_string());
-            return Err(with_rollback(original, rollback_directories(&created_parents)));
-        }
+    if target_path.is_dir()
+        && let Err(error) = std::fs::remove_dir(&target_path)
+    {
+        let original = worktree_err(ADD_OPERATION, &error.to_string());
+        return Err(with_rollback(original, rollback_directories(&created_parents)));
     }
     let mut rollback = AddRollback {
         name,
@@ -437,22 +437,22 @@ pub fn add_worktree_at_revision_with_placement(
             )
         }
         Err(resolution_err) => {
-            if start_is_branch_name {
-                // NGG-590: mirrors unique_tracking_name — no local branch, no
-                // direct revision, but exactly one remote-tracking branch of
-                // this short name: create and track it.
-                if let Some(tracking) = unique_tracking_branch(&repo, start_point)? {
-                    return add_worktree_from_tracking_branch(
-                        repo_path,
-                        &repo,
-                        name,
-                        worktree_path,
-                        start_point,
-                        tracking,
-                        placement,
-                        environment,
-                    );
-                }
+            // NGG-590: mirrors unique_tracking_name — no local branch, no
+            // direct revision, but exactly one remote-tracking branch of
+            // this short name: create and track it.
+            if start_is_branch_name
+                && let Some(tracking) = unique_tracking_branch(&repo, start_point)?
+            {
+                return add_worktree_from_tracking_branch(
+                    repo_path,
+                    &repo,
+                    name,
+                    worktree_path,
+                    start_point,
+                    tracking,
+                    placement,
+                    environment,
+                );
             }
             Err(resolution_err)
         }
@@ -807,10 +807,10 @@ fn rollback_add(
             Err(error) => failures.push(error.to_string()),
         }
     }
-    if rollback.created_branch {
-        if let Err(error) = delete_created_branch(repo, rollback.branch_name) {
-            failures.push(error.to_string());
-        }
+    if rollback.created_branch
+        && let Err(error) = delete_created_branch(repo, rollback.branch_name)
+    {
+        failures.push(error.to_string());
     }
     if let Err(error) = rollback_directories(rollback.created_parents) {
         failures.push(error.to_string());
@@ -1306,10 +1306,10 @@ pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<Worktr
     let repo = open_repository(repo_path)?;
     let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION)?;
 
-    if let Some(current_path) = repo.workdir() {
-        if paths_match(current_path, &target_path)? {
-            return repository_worktree_state(&repo, true);
-        }
+    if let Some(current_path) = repo.workdir()
+        && paths_match(current_path, &target_path)?
+    {
+        return repository_worktree_state(&repo, true);
     }
 
     if repo.is_worktree() {

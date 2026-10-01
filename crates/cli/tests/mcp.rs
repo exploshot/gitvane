@@ -116,10 +116,10 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
     }) {
         return false;
     }
-    if let Some(parts) = schema["allOf"].as_array() {
-        if parts.iter().any(|part| !schema_accepts(part, input)) {
-            return false;
-        }
+    if let Some(parts) = schema["allOf"].as_array()
+        && parts.iter().any(|part| !schema_accepts(part, input))
+    {
+        return false;
     }
     if !schema["not"].is_null() && schema_accepts(&schema["not"], input) {
         return false;
@@ -153,26 +153,26 @@ fn schema_accepts(schema: &Value, input: &Value) -> bool {
         if !field["const"].is_null() && field["const"] != *value {
             return false;
         }
-        if let Some(minimum) = field["minimum"].as_u64() {
-            if !value.as_u64().is_some_and(|number| number >= minimum) {
-                return false;
-            }
+        if let Some(minimum) = field["minimum"].as_u64()
+            && !value.as_u64().is_some_and(|number| number >= minimum)
+        {
+            return false;
         }
-        if let Some(maximum) = field["maximum"].as_u64() {
-            if !value.as_u64().is_some_and(|number| number <= maximum) {
-                return false;
-            }
+        if let Some(maximum) = field["maximum"].as_u64()
+            && !value.as_u64().is_some_and(|number| number <= maximum)
+        {
+            return false;
         }
         if let Some(items) = value.as_array() {
-            if let Some(minimum) = field["minItems"].as_u64() {
-                if (items.len() as u64) < minimum {
-                    return false;
-                }
+            if let Some(minimum) = field["minItems"].as_u64()
+                && (items.len() as u64) < minimum
+            {
+                return false;
             }
-            if let Some(maximum) = field["maxItems"].as_u64() {
-                if (items.len() as u64) > maximum {
-                    return false;
-                }
+            if let Some(maximum) = field["maxItems"].as_u64()
+                && (items.len() as u64) > maximum
+            {
+                return false;
             }
             if let Some(minimum) = field["items"]["minLength"].as_u64() {
                 return items

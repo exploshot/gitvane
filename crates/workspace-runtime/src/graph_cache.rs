@@ -113,10 +113,10 @@ impl GraphCacheService {
             let sequence = state.sequence;
             let mut previous =
                 state.memo.iter_mut().find(|entry| entry.repository_id == repository_id);
-            if let Some(entry) = previous.as_deref_mut() {
-                if entry.cache_key == cache_key {
-                    entry.sequence = sequence;
-                }
+            if let Some(entry) = previous.as_deref_mut()
+                && entry.cache_key == cache_key
+            {
+                entry.sequence = sequence;
             }
             (
                 sequence,

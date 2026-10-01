@@ -298,11 +298,11 @@ async fn closed_session_cancels_host_grant_while_initial_admission_is_queued() {
     tokio::time::timeout(DEADLINE, async {
         loop {
             let key = lock(&session.jobs).unwrap().keys().next().cloned();
-            if let Some(key) = key {
-                if let Ok(progress) = scheduler.poll(&job_id(&session, &key)) {
-                    assert_eq!(progress.phase, JobPhase::Queued);
-                    break;
-                }
+            if let Some(key) = key
+                && let Ok(progress) = scheduler.poll(&job_id(&session, &key))
+            {
+                assert_eq!(progress.phase, JobPhase::Queued);
+                break;
             }
             tokio::task::yield_now().await;
         }

@@ -68,10 +68,10 @@ impl<'ast> Visit<'ast> for PatchWork {
     }
 
     fn visit_expr_call(&mut self, call: &'ast ExprCall) {
-        if let Expr::Path(path) = &*call.func {
-            if path.path.segments.last().is_some_and(|segment| segment.ident == "patch_identity") {
-                self.record_patch_hash();
-            }
+        if let Expr::Path(path) = &*call.func
+            && path.path.segments.last().is_some_and(|segment| segment.ident == "patch_identity")
+        {
+            self.record_patch_hash();
         }
         visit::visit_expr_call(self, call);
     }

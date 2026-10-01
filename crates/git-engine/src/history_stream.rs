@@ -370,17 +370,17 @@ where
         }
         let parents = parents_from_bytes(object.data())?;
         #[cfg(unix)]
-        if let Some(entry) = metadata.get(&oid) {
-            if let Some(expected) = entry.expected_parents {
-                crate::history_topology::validate_object(
-                    oid,
-                    object.data(),
-                    immutable_timestamp(object.data())?,
-                    &parents,
-                    entry.timestamp,
-                    expected,
-                )?;
-            }
+        if let Some(entry) = metadata.get(&oid)
+            && let Some(expected) = entry.expected_parents
+        {
+            crate::history_topology::validate_object(
+                oid,
+                object.data(),
+                immutable_timestamp(object.data())?,
+                &parents,
+                entry.timestamp,
+                expected,
+            )?;
         }
         node.parents = parents.iter().map(Oid::to_string).collect();
         let encoded_size =

@@ -956,10 +956,10 @@ impl<'t, 'a> SideMatcher<'t, 'a> {
                     by_digest.entry(side.digest(*child)?).or_default().1.push(*child);
                 }
                 for (digest_bases, digest_sides) in by_digest.values() {
-                    if let ([one], [other]) = (digest_bases.as_slice(), digest_sides.as_slice()) {
-                        if self.link_identical(*one, *other, budget)? {
-                            pending.insert(*one);
-                        }
+                    if let ([one], [other]) = (digest_bases.as_slice(), digest_sides.as_slice())
+                        && self.link_identical(*one, *other, budget)?
+                    {
+                        pending.insert(*one);
                     }
                 }
                 let rest = (self.free_bases(bases)?, self.free_sides(sides)?);
@@ -988,11 +988,11 @@ impl<'t, 'a> SideMatcher<'t, 'a> {
             let mut siblings = Vec::new();
             let mut positions = Vec::new();
             for child in self.base.children(base_parent)? {
-                if let Some(partner) = self.pairs.side_of(*child)? {
-                    if self.side.node(partner)?.parent == Some(side_parent) {
-                        siblings.push(*child);
-                        positions.push(partner);
-                    }
+                if let Some(partner) = self.pairs.side_of(*child)?
+                    && self.side.node(partner)?.parent == Some(side_parent)
+                {
+                    siblings.push(*child);
+                    positions.push(partner);
                 }
             }
             budget.spend(positions.len())?;

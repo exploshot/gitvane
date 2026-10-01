@@ -203,13 +203,10 @@ async fn download(
         let provenance = previous
             .filter(|_| cached.is_some())
             .ok_or_else(|| invalid(BUNDLE_ID, "unsolicited not-modified response"))?;
-        if let Some(expected) = request.expected_sha256 {
-            if provenance.bundle_revision_sha256.as_deref() != Some(expected) {
-                return Err(invalid(
-                    BUNDLE_ID,
-                    "not-modified revision does not match expected digest",
-                ));
-            }
+        if let Some(expected) = request.expected_sha256
+            && provenance.bundle_revision_sha256.as_deref() != Some(expected)
+        {
+            return Err(invalid(BUNDLE_ID, "not-modified revision does not match expected digest"));
         }
         let fetched_at =
             provenance.fetched_at_millis.ok_or_else(|| invalid(BUNDLE_ID, INVALID_REVALIDATION))?;
@@ -251,13 +248,13 @@ async fn download(
         return Err(invalid(BUNDLE_ID, "bundle content length mismatch"));
     }
     let digest = format!("{:x}", hash.finalize());
-    if let Some(expected) = request.expected_sha256 {
-        if expected != digest {
-            return Err(rejected(DependencyInsightsRejection::BundleDigestMismatch {
-                expected: expected.to_owned(),
-                observed: digest,
-            }));
-        }
+    if let Some(expected) = request.expected_sha256
+        && expected != digest
+    {
+        return Err(rejected(DependencyInsightsRejection::BundleDigestMismatch {
+            expected: expected.to_owned(),
+            observed: digest,
+        }));
     }
     file.seek(SeekFrom::Start(0)).map_err(|error| invalid(BUNDLE_ID, error))?;
     let ecosystem = request.ecosystem;

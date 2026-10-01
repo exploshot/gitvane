@@ -179,10 +179,10 @@ impl AdvisoryPublication {
 
 impl Drop for AdvisoryPublication {
     fn drop(&mut self) {
-        if self.active {
-            if let Err(error) = self.release() {
-                eprintln!("{AGENT_LEASE_ADVISORY_OPERATION}: {error}");
-            }
+        if self.active
+            && let Err(error) = self.release()
+        {
+            eprintln!("{AGENT_LEASE_ADVISORY_OPERATION}: {error}");
         }
     }
 }

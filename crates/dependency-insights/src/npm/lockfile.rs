@@ -308,10 +308,11 @@ impl<'a> ParsedLockfile<'a> {
 }
 
 fn location_source(document: Document<'_>, raw: &str) -> Result<PackageSource> {
-    if let Some(source) = source_from_specifier(raw) {
-        if !raw.starts_with("https://") && !raw.starts_with("http://") {
-            return Ok(source);
-        }
+    if let Some(source) = source_from_specifier(raw)
+        && !raw.starts_with("https://")
+        && !raw.starts_with("http://")
+    {
+        return Ok(source);
     }
     let url = url::Url::parse(raw).map_err(|error| document.error(error))?;
     if url.scheme() == HTTPS_SCHEME

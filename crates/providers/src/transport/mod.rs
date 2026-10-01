@@ -625,10 +625,10 @@ impl ApiClient {
         let rate_limit = RateLimit::from_headers(&response.headers, || self.clock.now())?;
         let value = decode_response(&response)?;
         let observed = fingerprint(&value, &response.headers)?;
-        if let Some(current) = &observed {
-            if self.validators.holds_fingerprint(&key, &quoted_fingerprint(current))? {
-                return Ok(ConditionalOutcome::NotModified { poll_interval });
-            }
+        if let Some(current) = &observed
+            && self.validators.holds_fingerprint(&key, &quoted_fingerprint(current))?
+        {
+            return Ok(ConditionalOutcome::NotModified { poll_interval });
         }
         let validator = ValidatorCache::capture_fingerprint(
             &self.scope().id(),

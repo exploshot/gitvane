@@ -596,10 +596,10 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         SubmodulePresence::Present => {
             let checkout =
                 open_child(&repository, &workdir, &exact, &entry, &mut resolver, checkpoint)?;
-            if let SubmoduleCheckout::Available { dirty, .. } = checkout {
-                if !matches!(dirty, SubmoduleDirty::Clean) {
-                    return Err(Error::Validation { reason: SUBMODULE_DIRTY_REASON.to_string() });
-                }
+            if let SubmoduleCheckout::Available { dirty, .. } = checkout
+                && !matches!(dirty, SubmoduleDirty::Clean)
+            {
+                return Err(Error::Validation { reason: SUBMODULE_DIRTY_REASON.to_string() });
             }
         }
         SubmodulePresence::NotARepository => {
@@ -809,11 +809,11 @@ fn collect_head_gitlinks(
     let mut cancelled = None;
     let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
         visited += 1;
-        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL) {
-            if let Err(error) = checkpoint() {
-                cancelled = Some(error);
-                return TreeWalkResult::Abort;
-            }
+        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
+            && let Err(error) = checkpoint()
+        {
+            cancelled = Some(error);
+            return TreeWalkResult::Abort;
         }
         if visited > MAX_HEAD_TREE_ENTRIES || gitlinks.len() >= MAX_SUBMODULE_ENTRIES {
             overflowed = true;

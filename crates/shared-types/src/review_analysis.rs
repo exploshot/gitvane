@@ -787,14 +787,13 @@ impl<'a> ReviewAnalysisPageValidator<'a> {
         {
             return Err(invalid("review analysis page order or stack identity is invalid"));
         }
-        if let Some(summary) = self.manifest.stack_summaries.get(self.next_ordinal) {
-            if summary.title != page.stack.title
+        if let Some(summary) = self.manifest.stack_summaries.get(self.next_ordinal)
+            && (summary.title != page.stack.title
                 || usize::try_from(summary.file_count)
                     .map_err(|_| invalid("review stack file count is unrepresentable"))?
-                    != page.files.len()
-            {
-                return Err(invalid("review stack page does not match its manifest summary"));
-            }
+                    != page.files.len())
+        {
+            return Err(invalid("review stack page does not match its manifest summary"));
         }
         validate_text(&page.stack.title, MAX_REVIEW_TITLE_BYTES, "stack title")?;
         validate_text(&page.stack.explanation, MAX_REVIEW_EXPLANATION_BYTES, "stack explanation")?;

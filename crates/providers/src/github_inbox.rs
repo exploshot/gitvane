@@ -51,10 +51,9 @@ impl GithubAdapter {
         let next = parse_next_cursor(self.scope(), search, bucket)?;
         if let (Some(incoming), Some(outgoing)) =
             (cursor.checkpoint(), next.as_ref().and_then(PullRequestInboxCursor::checkpoint))
+            && incoming == outgoing
         {
-            if incoming == outgoing {
-                return Err(Error::Validation { reason: REPEATED_CURSOR.to_owned() });
-            }
+            return Err(Error::Validation { reason: REPEATED_CURSOR.to_owned() });
         }
         Ok(CapabilityOutcome::Available(PullRequestInboxPage::new(
             items,

@@ -218,10 +218,11 @@ fn scan_terminal_stops(group: Pid) -> Result<Option<TerminalStops>, Error> {
                     info_bytes,
                 )
             };
-            if read == 0 && unsafe { libc::kill(raw_pid, 0) } == -1 {
-                if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-                    continue;
-                }
+            if read == 0
+                && unsafe { libc::kill(raw_pid, 0) } == -1
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+            {
+                continue;
             }
             if read != info_bytes || info.pbi_pid != raw_pid as u32 {
                 return Err(transport_failed());

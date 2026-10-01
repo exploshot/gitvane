@@ -259,10 +259,8 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
                 }
             }
         }
-        if asymmetric {
-            if let Some(err) = missing {
-                return Err(git_err("branches_find_commit", err));
-            }
+        if asymmetric && let Some(err) = missing {
+            return Err(git_err("branches_find_commit", err));
         }
     }
 

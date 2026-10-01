@@ -353,15 +353,15 @@ pub fn get_diff_file_stats_with_checkpoint(
         }
         let old_path = delta.old_file().path();
         let new_path = delta.new_file().path();
-        if let Some(path) = old_path {
-            if let Some(selection) = selected.get_mut(path) {
-                select_delta(selection, index);
-            }
+        if let Some(path) = old_path
+            && let Some(selection) = selected.get_mut(path)
+        {
+            select_delta(selection, index);
         }
-        if let Some(path) = new_path.filter(|path| Some(*path) != old_path) {
-            if let Some(selection) = selected.get_mut(path) {
-                select_delta(selection, index);
-            }
+        if let Some(path) = new_path.filter(|path| Some(*path) != old_path)
+            && let Some(selection) = selected.get_mut(path)
+        {
+            select_delta(selection, index);
         }
     }
     paths

@@ -645,15 +645,11 @@ pub(crate) fn rust_module_scopes(source: &str) -> Vec<RustLineScope> {
                         .skip(index + 1)
                         .find(|next| next.kind == RustCodeToken::Semicolon)
                         .map(|next| next.start)
+                        && let Some(source) = code.get(located.start..end)
+                        && let Some((specifier, _)) = import_specifier(LanguageFamily::Rust, source)
                     {
-                        if let Some(source) = code.get(located.start..end) {
-                            if let Some((specifier, _)) =
-                                import_specifier(LanguageFamily::Rust, source)
-                            {
-                                let scope = modules.iter().map(|(_, name)| name.clone()).collect();
-                                scopes[line_index].imports.push((specifier, scope));
-                            }
-                        }
+                        let scope = modules.iter().map(|(_, name)| name.clone()).collect();
+                        scopes[line_index].imports.push((specifier, scope));
                     }
                     pending_module = None;
                     awaiting_name = false;
@@ -741,12 +737,11 @@ pub(crate) fn tokenize_hunk(
             tokens.definitions.insert(symbol);
         }
     }
-    if tokens.definitions.is_empty() {
-        if let Some(stem) = path_stem(path).filter(|stem| usable_symbol(stem)) {
-            if tokens.references.remove(stem) {
-                tokens.definitions.insert(stem.to_string());
-            }
-        }
+    if tokens.definitions.is_empty()
+        && let Some(stem) = path_stem(path).filter(|stem| usable_symbol(stem))
+        && tokens.references.remove(stem)
+    {
+        tokens.definitions.insert(stem.to_string());
     }
     Ok(tokens)
 }

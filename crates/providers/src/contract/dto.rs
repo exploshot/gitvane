@@ -411,10 +411,10 @@ fn search_bounded(
 
 impl JobLog {
     pub fn build(check_id: String, raw_bytes: Vec<u8>, query: Option<&str>) -> Result<Self> {
-        if let Some(query) = query {
-            if query.is_empty() || query.len() > MAX_JOB_LOG_SEARCH_QUERY_BYTES {
-                return Err(Error::Validation { reason: OVERSIZED_SEARCH_QUERY.to_owned() });
-            }
+        if let Some(query) = query
+            && (query.is_empty() || query.len() > MAX_JOB_LOG_SEARCH_QUERY_BYTES)
+        {
+            return Err(Error::Validation { reason: OVERSIZED_SEARCH_QUERY.to_owned() });
         }
         let byte_length = raw_bytes.len() as u64;
         let (bounded, truncated) = truncate_to_cap(raw_bytes, MAX_JOB_LOG_BODY_BYTES);

@@ -149,11 +149,11 @@ async fn supervise(
             result = child.wait() => break result.map_err(|source| io("wait_ssh_probe", source)),
         }
     };
-    if status.is_err() {
-        if let Err(error) = reap(&mut child).await {
-            tokio::spawn(async move { child.wait().await });
-            return Err(error);
-        }
+    if status.is_err()
+        && let Err(error) = reap(&mut child).await
+    {
+        tokio::spawn(async move { child.wait().await });
+        return Err(error);
     }
     let drained = tokio::time::timeout(CLEANUP_LIMIT, async {
         let stdout = match output {

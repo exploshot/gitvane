@@ -132,12 +132,12 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                                 eprintln!("PR fact refresh event failed: {error}");
                             }
                             let mut pending = queue.pending.lock().await;
-                            if let Some(queued) = pending.get_mut(&provider_account_id) {
-                                if matches!(queued.state, FactRefreshRunState::RerunRequested) {
-                                    queued.state = FactRefreshRunState::Running;
-                                    queued.wake = Arc::new(tokio::sync::Notify::new());
-                                    continue;
-                                }
+                            if let Some(queued) = pending.get_mut(&provider_account_id)
+                                && matches!(queued.state, FactRefreshRunState::RerunRequested)
+                            {
+                                queued.state = FactRefreshRunState::Running;
+                                queued.wake = Arc::new(tokio::sync::Notify::new());
+                                continue;
                             }
                             pending.remove(&provider_account_id);
                             break;

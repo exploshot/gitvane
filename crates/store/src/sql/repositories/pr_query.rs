@@ -84,14 +84,14 @@ impl PrQueryRepository {
         filter: &PrQuery,
     ) -> Result<SavedPrViewMatches> {
         filter.validated()?;
-        if let Some(accounts) = scope {
-            if accounts.is_empty() {
-                return Ok(SavedPrViewMatches {
-                    pull_requests: Vec::new(),
-                    repositories: Vec::new(),
-                    truncated: false,
-                });
-            }
+        if let Some(accounts) = scope
+            && accounts.is_empty()
+        {
+            return Ok(SavedPrViewMatches {
+                pull_requests: Vec::new(),
+                repositories: Vec::new(),
+                truncated: false,
+            });
         }
         let predicate = translate(filter)?;
         let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT)

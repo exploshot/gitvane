@@ -299,19 +299,17 @@ pub(crate) fn open_repository_directory(
     let repository = Repository::open(path).map_err(|error| git_err(operation, error))?;
     REPOSITORY_BINDING.with(|binding| -> Result<(), Error> {
         let binding = binding.borrow();
-        if let Some(binding) = binding.as_ref() {
-            if path == binding.metadata.gitdir || path == binding.metadata.common {
-                let actual = directory_identity(path)?;
-                let expected = if path == binding.metadata.gitdir {
-                    binding.metadata.gitdir_identity
-                } else {
-                    binding.metadata.common_identity
-                };
-                if actual != expected {
-                    return Err(Error::Validation {
-                        reason: REPOSITORY_METADATA_CHANGED.to_owned(),
-                    });
-                }
+        if let Some(binding) = binding.as_ref()
+            && (path == binding.metadata.gitdir || path == binding.metadata.common)
+        {
+            let actual = directory_identity(path)?;
+            let expected = if path == binding.metadata.gitdir {
+                binding.metadata.gitdir_identity
+            } else {
+                binding.metadata.common_identity
+            };
+            if actual != expected {
+                return Err(Error::Validation { reason: REPOSITORY_METADATA_CHANGED.to_owned() });
             }
         }
         Ok(())
@@ -375,10 +373,10 @@ pub fn status_relative_paths(repo_path: &str) -> Result<bool, Error> {
 }
 
 pub(crate) fn apply_subprocess_repository_selection(command: &mut Command) {
-    if let Some(selection) = REPOSITORY_SELECTION.get() {
-        if let Some(index_file) = &selection.index_file {
-            command.env(GIT_INDEX_FILE_ENV, index_file);
-        }
+    if let Some(selection) = REPOSITORY_SELECTION.get()
+        && let Some(index_file) = &selection.index_file
+    {
+        command.env(GIT_INDEX_FILE_ENV, index_file);
     }
 }
 

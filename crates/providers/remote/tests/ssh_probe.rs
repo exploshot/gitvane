@@ -405,10 +405,10 @@ async fn stdout_overflow_fails_and_stderr_flood_is_drained_with_bounded_tail() {
 async fn wait_for_pid(fixture: &Fixture) -> i32 {
     tokio::time::timeout(DEADLINE, async {
         loop {
-            if let Ok(text) = std::fs::read_to_string(fixture.root.path().join("pid")) {
-                if let Ok(pid) = text.parse() {
-                    return pid;
-                }
+            if let Ok(text) = std::fs::read_to_string(fixture.root.path().join("pid"))
+                && let Ok(pid) = text.parse()
+            {
+                return pid;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

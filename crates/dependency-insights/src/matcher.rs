@@ -162,13 +162,12 @@ fn range_contains(range: &AdvisoryVersionRange, version: &Version) -> Result<boo
         None | Some(OSV_UNBOUNDED_LIMIT) => None,
         Some(value) => Some(parse_version(value)?),
     };
-    if let Some(start) = &introduced {
-        if fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
+    if let Some(start) = &introduced
+        && (fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
             || last.as_ref().is_some_and(|end| start.cmp_precedence(end).is_gt())
-            || limit.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
-        {
-            return Err(invalid(INVALID_RANGE));
-        }
+            || limit.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge()))
+    {
+        return Err(invalid(INVALID_RANGE));
     }
     Ok(introduced.as_ref().is_none_or(|start| version.cmp_precedence(start).is_ge())
         && fixed.as_ref().is_none_or(|end| version.cmp_precedence(end).is_lt())

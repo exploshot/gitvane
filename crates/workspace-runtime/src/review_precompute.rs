@@ -552,10 +552,10 @@ pub async fn complete_pr_sync_with_precompute<F>(
 where
     F: Future<Output = Result<()>>,
 {
-    if matches!(summary, PrSyncSummary::Synced { .. }) {
-        if let Err(error) = scheduling.await {
-            eprintln!("review precompute reconciliation failed: {error}");
-        }
+    if matches!(summary, PrSyncSummary::Synced { .. })
+        && let Err(error) = scheduling.await
+    {
+        eprintln!("review precompute reconciliation failed: {error}");
     }
     summary
 }
@@ -590,8 +590,8 @@ where
         };
         let target = async {
             let current = store.current_review_analysis_scope(selector).await?;
-            if let Some(analysis_scope) = current {
-                if store.get_review_analysis_manifest(analysis_scope).await?.as_ref().is_some_and(
+            if let Some(analysis_scope) = current
+                && store.get_review_analysis_manifest(analysis_scope).await?.as_ref().is_some_and(
                     |manifest| {
                         precompute_manifest_current(
                             manifest,
@@ -599,12 +599,12 @@ where
                             &order_rule_digest,
                         )
                     },
-                ) {
-                    if !queue.has_job(&key, row.head_oid.as_str(), &order_rule_digest)? {
-                        queue.cancel(&key)?;
-                    }
-                    return Ok(None);
+                )
+            {
+                if !queue.has_job(&key, row.head_oid.as_str(), &order_rule_digest)? {
+                    queue.cancel(&key)?;
                 }
+                return Ok(None);
             }
             let number = u64::try_from(row.number).map_err(|_| Error::Validation {
                 reason: "review precompute pull request number is invalid".to_owned(),

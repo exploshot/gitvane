@@ -661,39 +661,39 @@ fn index_snapshot(
             } else {
                 None
             };
-            if let (Some(pin), Some((pin_rows, pin_edges))) = (preferred_pin.as_deref(), pinned) {
-                if end > preferred_coverage {
-                    let offset = preferred_coverage.saturating_sub(start) as usize;
-                    let edges = pin_edges
-                        .into_iter()
-                        .filter(|(_, edge)| edge.parent_row as u64 >= preferred_coverage)
-                        .collect::<Vec<_>>();
-                    let _guard = loop {
-                        match worker_guard.try_lock() {
-                            Ok(guard) => break guard,
-                            Err(TryLockError::WouldBlock) => {
-                                context.checkpoint()?;
-                                admission.checkpoint()?;
-                                ensure_live(&cancel)?;
-                                std::thread::sleep(PIN_COVERAGE_POLL);
-                            }
-                            Err(TryLockError::Poisoned(_)) => {
-                                return Err(invalid("pin eviction lock poisoned"));
-                            }
+            if let (Some(pin), Some((pin_rows, pin_edges))) = (preferred_pin.as_deref(), pinned)
+                && end > preferred_coverage
+            {
+                let offset = preferred_coverage.saturating_sub(start) as usize;
+                let edges = pin_edges
+                    .into_iter()
+                    .filter(|(_, edge)| edge.parent_row as u64 >= preferred_coverage)
+                    .collect::<Vec<_>>();
+                let _guard = loop {
+                    match worker_guard.try_lock() {
+                        Ok(guard) => break guard,
+                        Err(TryLockError::WouldBlock) => {
+                            context.checkpoint()?;
+                            admission.checkpoint()?;
+                            ensure_live(&cancel)?;
+                            std::thread::sleep(PIN_COVERAGE_POLL);
                         }
-                    };
-                    ensure_live(&cancel)?;
-                    admission.checkpoint()?;
-                    store::append_pinned_layout(
-                        &db,
-                        &worker_key,
-                        &token,
-                        pin,
-                        start.max(preferred_coverage),
-                        &pin_rows[offset..],
-                        &edges,
-                    )?;
-                }
+                        Err(TryLockError::Poisoned(_)) => {
+                            return Err(invalid("pin eviction lock poisoned"));
+                        }
+                    }
+                };
+                ensure_live(&cancel)?;
+                admission.checkpoint()?;
+                store::append_pinned_layout(
+                    &db,
+                    &worker_key,
+                    &token,
+                    pin,
+                    start.max(preferred_coverage),
+                    &pin_rows[offset..],
+                    &edges,
+                )?;
             }
             if let Some(status) = indexed {
                 progress(IndexProgress {
@@ -1025,11 +1025,11 @@ impl HistoryIndexService {
             old.cancel.store(true, Ordering::Release);
             retired.push(old);
         }
-        if let Some(victim) = victim {
-            if let Some(old) = entries.remove(&victim) {
-                old.cancel.store(true, Ordering::Release);
-                retired.push(old);
-            }
+        if let Some(victim) = victim
+            && let Some(old) = entries.remove(&victim)
+        {
+            old.cancel.store(true, Ordering::Release);
+            retired.push(old);
         }
         entries.insert(live, entry);
         drop(entries);
@@ -1038,10 +1038,10 @@ impl HistoryIndexService {
         let mut history_failure = None;
         let mut retirement_errors = Vec::new();
         for mut old in retired {
-            if let Some(worker) = old.worker.take() {
-                if worker.join().is_err() {
-                    history_failure = Some("retired history worker panicked");
-                }
+            if let Some(worker) = old.worker.take()
+                && worker.join().is_err()
+            {
+                history_failure = Some("retired history worker panicked");
             }
             if let Err(error) = join_pin_workers(&mut old) {
                 match self.retirement_failures.lock() {
@@ -1079,10 +1079,11 @@ impl HistoryIndexService {
             let failure =
                 entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?;
             let failed = failure.is_some();
-            if entry.snapshot == token && (!retry_failed || !finished) {
-                if let Some(error) = failure.as_ref() {
-                    return Err(error.clone());
-                }
+            if entry.snapshot == token
+                && (!retry_failed || !finished)
+                && let Some(error) = failure.as_ref()
+            {
+                return Err(error.clone());
             }
             let authority_live = entry.authority.checkpoint().is_ok();
             if entry.snapshot == token
@@ -1090,11 +1091,11 @@ impl HistoryIndexService {
                 && !failed
                 && !entry.cancel.load(Ordering::Acquire)
             {
-                if let Some(status) = store::get_commit_index_status(&self.db, store_key)? {
-                    if status.snapshot == token {
-                        self.validate(admission)?;
-                        return Ok(Some(live_status(status, &entry.total)));
-                    }
+                if let Some(status) = store::get_commit_index_status(&self.db, store_key)?
+                    && status.snapshot == token
+                {
+                    self.validate(admission)?;
+                    return Ok(Some(live_status(status, &entry.total)));
                 }
                 if !finished {
                     self.validate(admission)?;
@@ -1160,10 +1161,10 @@ impl HistoryIndexService {
         count: u32,
         pinned_sha: Option<&str>,
     ) -> Result<CommitRange> {
-        if let Some(sha) = pinned_sha {
-            if !crate::graph_layout::valid_pinned_sha(sha) {
-                return Err(invalid("pinned commit is not an object id"));
-            }
+        if let Some(sha) = pinned_sha
+            && !crate::graph_layout::valid_pinned_sha(sha)
+        {
+            return Err(invalid("pinned commit is not an object id"));
         }
         let mut entries =
             self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
@@ -1402,10 +1403,10 @@ impl HistoryIndexService {
         drop(shutdown);
         let mut failures = Vec::new();
         for mut entry in stopped {
-            if let Some(worker) = entry.worker.take() {
-                if worker.join().is_err() {
-                    failures.push(invalid("history worker panicked during owner shutdown"));
-                }
+            if let Some(worker) = entry.worker.take()
+                && worker.join().is_err()
+            {
+                failures.push(invalid("history worker panicked during owner shutdown"));
             }
             if let Err(error) = join_pin_workers(&mut entry) {
                 failures.push(error);
@@ -1452,10 +1453,10 @@ impl HistoryIndexService {
         }
         drop(shutdown);
         for (_, mut entry) in entries {
-            if let Some(worker) = entry.worker.take() {
-                if worker.join().is_err() {
-                    failures.push(invalid("history worker panicked during shutdown"));
-                }
+            if let Some(worker) = entry.worker.take()
+                && worker.join().is_err()
+            {
+                failures.push(invalid("history worker panicked during shutdown"));
             }
             if let Err(error) = join_pin_workers(&mut entry) {
                 failures.push(error);

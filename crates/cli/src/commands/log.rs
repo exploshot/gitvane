@@ -185,35 +185,33 @@ async fn walk(
             page.next_cursor.as_ref().map(|next| encode_selection(next, &selection)).transpose()?;
         let hint = if complete_history { None } else { page.next_cursor.as_ref().map(cursor_hint) };
         let mut text = String::new();
-        if render_text {
-            if graph || oneline {
-                let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
-                text.push_str(
-                    &stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n"),
-                );
-                if let Some(cursor) = hint.as_deref() {
-                    text.push_str(NEXT_PREFIX);
-                    text.push_str(&views::sanitize(cursor));
-                    text.push('\n');
-                }
-            } else {
-                let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;
-                text.push_str(&views::log(&page, decorations, hint.as_deref()));
+        if render_text && (graph || oneline) {
+            let stock_text = stock_text.as_deref().ok_or_else(|| result_mismatch(COMMAND))?;
+            text.push_str(
+                &stock_text.split('\n').map(views::sanitize).collect::<Vec<_>>().join("\n"),
+            );
+            if let Some(cursor) = hint.as_deref() {
+                text.push_str(NEXT_PREFIX);
+                text.push_str(&views::sanitize(cursor));
+                text.push('\n');
             }
-            if let Some(reason) = page.truncation {
-                if !complete_history || next.is_none() {
-                    append_truncation(&mut text, reason);
-                }
-            }
+        } else {
+            let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;
+            text.push_str(&views::log(&page, decorations, hint.as_deref()));
         }
-        emit(page, text)?;
-        if !complete_history {
-            return Ok(());
+        if let Some(reason) = page.truncation
+            && (!complete_history || next.is_none())
+        {
+            append_truncation(&mut text, reason);
         }
-        match next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(()),
-        }
+    }
+    emit(page, text)?;
+    if !complete_history {
+        return Ok(());
+    }
+    match next {
+        Some(next) => cursor = Some(next),
+        None => return Ok(()),
     }
 }
 

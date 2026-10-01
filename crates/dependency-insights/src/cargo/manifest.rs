@@ -130,17 +130,15 @@ pub(super) fn parse(
         &manifest.spans,
         &mut declarations,
     )?;
-    if is_root_manifest {
-        if let Some(workspace) = manifest.workspace.as_ref() {
-            append_tables(
-                [&workspace.dependencies, &None, &None],
-                None,
-                input,
-                &source_map,
-                &manifest.spans,
-                &mut declarations,
-            )?;
-        }
+    if is_root_manifest && let Some(workspace) = manifest.workspace.as_ref() {
+        append_tables(
+            [&workspace.dependencies, &None, &None],
+            None,
+            input,
+            &source_map,
+            &manifest.spans,
+            &mut declarations,
+        )?;
     }
     if let Some(targets) = &manifest.target {
         for tables in targets.values() {
@@ -168,16 +166,15 @@ pub(super) fn document(text: &str, path: &str) -> Result<Manifest> {
     let syntax = toml_edit::ImDocument::parse(text)
         .map_err(|_| input::manifest_error(path, INVALID_DEPENDENCY))?;
     let _ = collect_spans(syntax.as_item(), &mut manifest.spans, path, SpanContext::Root)?;
-    if let Some(features) = &manifest.features {
-        if features.len() > MAX_DEPENDENCY_INSIGHTS
+    if let Some(features) = &manifest.features
+        && (features.len() > MAX_DEPENDENCY_INSIGHTS
             || features.iter().any(|(name, values)| {
                 name.len() > MAX_DEPENDENCY_NAME_BYTES
                     || values.len() > MAX_DEPENDENCY_INSIGHTS
                     || values.iter().any(|value| value.len() > MAX_DEPENDENCY_NAME_BYTES)
-            })
-        {
-            return Err(input::manifest_error(path, INVALID_FEATURES));
-        }
+            }))
+    {
+        return Err(input::manifest_error(path, INVALID_FEATURES));
     }
     Ok(manifest)
 }

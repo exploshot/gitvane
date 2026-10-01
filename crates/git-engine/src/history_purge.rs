@@ -461,10 +461,10 @@ fn ensure_no_remaining_purge_references(
         if name.starts_with(&own_backups) {
             continue;
         }
-        if let Some(oid) = reference.target() {
-            if history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs)? {
-                return Err(refused(format!("purged content remains reachable from {name}")));
-            }
+        if let Some(oid) = reference.target()
+            && history_contains_purge(repo, oid, &manifest.request, &regexes, purged_blobs)?
+        {
+            return Err(refused(format!("purged content remains reachable from {name}")));
         }
     }
     let mut detached = Vec::new();
@@ -814,14 +814,13 @@ fn selected_refs(repo: &Repository, scope: &RefScope) -> Result<Vec<(String, Oid
             for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
                 let reference = reference.map_err(|error| git_err(OPERATION, error))?;
                 let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-                if name.starts_with(LOCAL_BRANCH_REF_PREFIX)
+                if (name.starts_with(LOCAL_BRANCH_REF_PREFIX)
                     || name.starts_with("refs/tags/")
                     || name.starts_with("refs/notes/")
-                    || name == "refs/stash"
+                    || name == "refs/stash")
+                    && let Some(oid) = reference.target()
                 {
-                    if let Some(oid) = reference.target() {
-                        selected.push((name.to_owned(), oid));
-                    }
+                    selected.push((name.to_owned(), oid));
                 }
             }
         }
@@ -1366,14 +1365,14 @@ fn glob_matches(pattern: &[u8], path: &[u8]) -> bool {
 fn class_matches(class: &[u8], byte: u8) -> bool {
     let mut index = EMPTY;
     while index < class.len() {
-        if class.get(index + ONE) == Some(&b'-') {
-            if let Some(end) = class.get(index + 2) {
-                if class[index] <= byte && byte <= *end {
-                    return true;
-                }
-                index += 3;
-                continue;
+        if class.get(index + ONE) == Some(&b'-')
+            && let Some(end) = class.get(index + 2)
+        {
+            if class[index] <= byte && byte <= *end {
+                return true;
             }
+            index += 3;
+            continue;
         }
         if class[index] == byte {
             return true;

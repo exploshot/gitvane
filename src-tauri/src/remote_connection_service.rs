@@ -204,12 +204,12 @@ impl RemoteConnectionService {
         let weak_service = Arc::downgrade(&self.0);
         let weak_scope = Arc::downgrade(&registered.0);
         window.on_window_event(move |event| {
-            if let Some(scope) = weak_scope.upgrade() {
-                if matches!(event, tauri::WindowEvent::Destroyed) {
-                    scope.retire();
-                    if let Some(service) = weak_service.upgrade() {
-                        RemoteConnectionService(service).destroyed(scope);
-                    }
+            if let Some(scope) = weak_scope.upgrade()
+                && matches!(event, tauri::WindowEvent::Destroyed)
+            {
+                scope.retire();
+                if let Some(service) = weak_service.upgrade() {
+                    RemoteConnectionService(service).destroyed(scope);
                 }
             }
         });

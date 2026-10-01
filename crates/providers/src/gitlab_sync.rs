@@ -390,22 +390,20 @@ impl GitlabAdapter {
             let mut states =
                 parse_gitlab_reviewer_states(&response.value, repository, &reviewer_iids)?;
             for item in &mut items {
-                if let Some(reviewers) = &mut item.reviewers {
-                    if !reviewers.is_empty() {
-                        let graphql_reviewers = states
-                            .remove(&item.number)
-                            .ok_or_else(|| wire::rejected("mergeRequests.nodes"))?;
-                        let rest_logins: BTreeSet<_> =
-                            reviewers.iter().map(|reviewer| reviewer.login.as_str()).collect();
-                        let graphql_logins: BTreeSet<_> = graphql_reviewers
-                            .iter()
-                            .map(|reviewer| reviewer.login.as_str())
-                            .collect();
-                        if rest_logins != graphql_logins {
-                            return Err(wire::rejected("mergeRequests.reviewers.nodes"));
-                        }
-                        *reviewers = graphql_reviewers;
+                if let Some(reviewers) = &mut item.reviewers
+                    && !reviewers.is_empty()
+                {
+                    let graphql_reviewers = states
+                        .remove(&item.number)
+                        .ok_or_else(|| wire::rejected("mergeRequests.nodes"))?;
+                    let rest_logins: BTreeSet<_> =
+                        reviewers.iter().map(|reviewer| reviewer.login.as_str()).collect();
+                    let graphql_logins: BTreeSet<_> =
+                        graphql_reviewers.iter().map(|reviewer| reviewer.login.as_str()).collect();
+                    if rest_logins != graphql_logins {
+                        return Err(wire::rejected("mergeRequests.reviewers.nodes"));
                     }
+                    *reviewers = graphql_reviewers;
                 }
             }
         }

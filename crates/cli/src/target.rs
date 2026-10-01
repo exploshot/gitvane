@@ -428,11 +428,11 @@ impl Local {
         operation: TransportOperation,
         token: &TokenArgs,
     ) -> Result<TransportResponse, Failure> {
-        if token.selected() {
-            if let Some(credentials) = self.credentials(&operation, token)? {
-                let result = self.execute_transport(operation, credentials).await?;
-                return Ok(TransportResponse { result, warning: None });
-            }
+        if token.selected()
+            && let Some(credentials) = self.credentials(&operation, token)?
+        {
+            let result = self.execute_transport(operation, credentials).await?;
+            return Ok(TransportResponse { result, warning: None });
         }
         let source = Arc::clone(&self.credential_source);
         let result = self.execute_transport(operation, source.clone()).await;

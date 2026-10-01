@@ -538,15 +538,13 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
                         break;
                     }
                 }
-                if target.is_none() {
-                    if let Some(resolved) = script_import_candidate(&file.path, specifier) {
-                        target = by_script_key
-                            .get(&resolved)
-                            .or_else(|| {
-                                by_script_key.get(&format!("{resolved}{SCRIPT_INDEX_SUFFIX}"))
-                            })
-                            .copied();
-                    }
+                if target.is_none()
+                    && let Some(resolved) = script_import_candidate(&file.path, specifier)
+                {
+                    target = by_script_key
+                        .get(&resolved)
+                        .or_else(|| by_script_key.get(&format!("{resolved}{SCRIPT_INDEX_SUFFIX}")))
+                        .copied();
                 }
                 let Some(target) = target.filter(|index| *index != importer_index) else {
                     continue;

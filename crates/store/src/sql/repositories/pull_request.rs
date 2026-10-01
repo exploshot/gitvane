@@ -314,13 +314,13 @@ impl PullRequestRepository {
                 conn,
                 &record.provider_repository_id,
             )?;
-            if let Some(stored) = &previous {
-                if stored.provider_repository_id != record.provider_repository_id {
-                    crate::sql::pull_request_sync::advance_cache_revision(
-                        conn,
-                        &stored.provider_repository_id,
-                    )?;
-                }
+            if let Some(stored) = &previous
+                && stored.provider_repository_id != record.provider_repository_id
+            {
+                crate::sql::pull_request_sync::advance_cache_revision(
+                    conn,
+                    &stored.provider_repository_id,
+                )?;
             }
         }
         let change = PullRequestMetadataChange {

@@ -870,12 +870,11 @@ fn recover_oversized_view_state(
     if remaining > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES
         && hidden_count == 0
         && state.graph_seed_filter.is_some()
+        && let Some(savings) = empty_filter_candidate
     {
-        if let Some(savings) = empty_filter_candidate {
-            state.graph_seed_filter = None;
-            remaining -= savings;
-            shed.push("graph_seed_filter");
-        }
+        state.graph_seed_filter = None;
+        remaining -= savings;
+        shed.push("graph_seed_filter");
     }
     for candidate in selection {
         if remaining <= WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES {

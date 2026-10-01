@@ -1292,23 +1292,19 @@ async fn run_review_analysis(
     send_analysis_progress(progress, 0, expected_file_count, None, None, Some(0))?;
     if let Some(scope) =
         store.current_review_analysis_scope(selector(&target)).await.map_err(IpcError::from)?
-    {
-        if let Some(manifest) =
+        && let Some(manifest) =
             store.get_review_analysis_manifest(scope.clone()).await.map_err(IpcError::from)?
-        {
-            if manifest.complete
-                && manifest.order_rule_digest == table.digest()
-                && published_scope_matches_capture(&scope, &captured).map_err(IpcError::from)?
-            {
-                revalidate_repository(&review, &target, store, provider).await?;
-                repository_access(&target)?.analyzed().await?;
-                if let Some(cancellation) = cancellation {
-                    cancellation.checkpoint().map_err(IpcError::from)?;
-                }
-                send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
-                return Ok(scope);
-            }
+        && manifest.complete
+        && manifest.order_rule_digest == table.digest()
+        && published_scope_matches_capture(&scope, &captured).map_err(IpcError::from)?
+    {
+        revalidate_repository(&review, &target, store, provider).await?;
+        repository_access(&target)?.analyzed().await?;
+        if let Some(cancellation) = cancellation {
+            cancellation.checkpoint().map_err(IpcError::from)?;
         }
+        send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+        return Ok(scope);
     }
     let baseline =
         store.snapshot_review_publication(selector(&target)).await.map_err(IpcError::from)?;

@@ -379,12 +379,10 @@ pub(crate) fn validate_rich_pr_fields(
     if let Some(label_list) = labels {
         let _ = serialize_labels(label_list)?;
     }
-    if let Some(ts) = provider_updated_at {
-        if ts < 0 {
-            return Err(Error::Validation {
-                reason: format!("{NEGATIVE_PROVIDER_TIMESTAMP}: {ts}"),
-            });
-        }
+    if let Some(ts) = provider_updated_at
+        && ts < 0
+    {
+        return Err(Error::Validation { reason: format!("{NEGATIVE_PROVIDER_TIMESTAMP}: {ts}") });
     }
     Ok(())
 }

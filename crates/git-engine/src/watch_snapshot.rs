@@ -69,10 +69,10 @@ impl RepositoryWatchSnapshotReader {
             match self.repo.head() {
                 Ok(head) => {
                     let name = head.name().map_err(|error| git_err(OPERATION, error))?;
-                    if let Some(oid) = head.target() {
-                        if name.starts_with("refs/") {
-                            current.refs.insert(name.to_owned(), oid.to_string());
-                        }
+                    if let Some(oid) = head.target()
+                        && name.starts_with("refs/")
+                    {
+                        current.refs.insert(name.to_owned(), oid.to_string());
                     }
                 }
                 Err(error)

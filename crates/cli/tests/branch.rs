@@ -596,11 +596,11 @@ fn branch_create_refuses_ambiguous_abbreviated_oid() {
         let oid = fixture.repo.blob(number.to_string().as_bytes()).unwrap();
         let full = oid.to_string();
         let prefix = full[..ABBREVIATION_LENGTH].to_owned();
-        if let Some(previous) = prefixes.insert(prefix.clone(), oid) {
-            if previous != oid {
-                ambiguous = Some(prefix);
-                break;
-            }
+        if let Some(previous) = prefixes.insert(prefix.clone(), oid)
+            && previous != oid
+        {
+            ambiguous = Some(prefix);
+            break;
         }
     }
     assert!(prefixes.len() >= 2);

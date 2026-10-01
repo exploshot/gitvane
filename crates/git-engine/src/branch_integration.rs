@@ -761,18 +761,17 @@ pub fn continue_branch_integration_rebase(
         Err(Error::RebaseConflict { sequencer_path, paths, .. }) => {
             let recoveries = list_rebase_recoveries(source_worktree_path)?;
             for entry in recoveries.entries {
-                if let RebaseRecoveryEntry::Available(recovery) = entry {
-                    if let Some(pause) = recovery.execution.pause {
-                        if same_path(Path::new(&pause.sequencer_path), &sequencer_path)? {
-                            return Ok(BranchIntegrationOutcome::Conflicted {
-                                operation: BranchIntegrationOperation::Rebase,
-                                worktree_path: pause.sequencer_path.clone(),
-                                source_worktree_path: Some(source_worktree_path.to_owned()),
-                                paths,
-                                pause: Some(pause),
-                            });
-                        }
-                    }
+                if let RebaseRecoveryEntry::Available(recovery) = entry
+                    && let Some(pause) = recovery.execution.pause
+                    && same_path(Path::new(&pause.sequencer_path), &sequencer_path)?
+                {
+                    return Ok(BranchIntegrationOutcome::Conflicted {
+                        operation: BranchIntegrationOperation::Rebase,
+                        worktree_path: pause.sequencer_path.clone(),
+                        source_worktree_path: Some(source_worktree_path.to_owned()),
+                        paths,
+                        pause: Some(pause),
+                    });
                 }
             }
             return Err(Error::Validation { reason: REBASE_CONFLICT_NOT_REGISTERED.to_owned() });
@@ -1284,15 +1283,13 @@ fn require_registered_conflict(
     let recoveries = list_rebase_recoveries(source_worktree_path)?;
     let mut matching = false;
     for entry in &recoveries.entries {
-        if let RebaseRecoveryEntry::Available(recovery) = entry {
-            if recovery.phase == RebaseRecoveryPhase::Conflict {
-                if let Some(pause) = &recovery.execution.pause {
-                    if same_path(Path::new(&pause.sequencer_path), Path::new(sequencer_path))? {
-                        matching = true;
-                        break;
-                    }
-                }
-            }
+        if let RebaseRecoveryEntry::Available(recovery) = entry
+            && recovery.phase == RebaseRecoveryPhase::Conflict
+            && let Some(pause) = &recovery.execution.pause
+            && same_path(Path::new(&pause.sequencer_path), Path::new(sequencer_path))?
+        {
+            matching = true;
+            break;
         }
     }
     if !matching {

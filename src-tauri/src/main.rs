@@ -362,10 +362,9 @@ fn handle_run_event(
         tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => {
             if let Some(service) =
                 app.try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+                && let Err(error) = service.release_window(&label)
             {
-                if let Err(error) = service.release_window(&label) {
-                    eprintln!("{REPOSITORY_WATCH_WINDOW_CLEANUP_FAILED}: {error}");
-                }
+                eprintln!("{REPOSITORY_WATCH_WINDOW_CLEANUP_FAILED}: {error}");
             }
             release_remote_window(app.clone(), label);
         }
@@ -462,10 +461,9 @@ fn main() {
                 if let Some(service) = webview
                     .app_handle()
                     .try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+                    && let Err(error) = service.release_window(&label)
                 {
-                    if let Err(error) = service.release_window(&label) {
-                        eprintln!("repository watcher reload cleanup failed: {error}");
-                    }
+                    eprintln!("repository watcher reload cleanup failed: {error}");
                 }
                 let app_handle = webview.app_handle().clone();
                 release_remote_window(app_handle, label);

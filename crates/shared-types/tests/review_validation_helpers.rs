@@ -43,15 +43,15 @@ impl<'ast> Visit<'ast> for ReconciliationSyntax {
     }
 
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-        if let syn::Expr::Path(path) = &*call.func {
-            if let Some(segment) = path.path.segments.last() {
-                let name = segment.ident.to_string();
-                if matches!(
-                    name.as_str(),
-                    "validate_text" | "validate_repository_path" | "validate_id" | "validate_oid"
-                ) {
-                    self.validator_calls.insert(name);
-                }
+        if let syn::Expr::Path(path) = &*call.func
+            && let Some(segment) = path.path.segments.last()
+        {
+            let name = segment.ident.to_string();
+            if matches!(
+                name.as_str(),
+                "validate_text" | "validate_repository_path" | "validate_id" | "validate_oid"
+            ) {
+                self.validator_calls.insert(name);
             }
         }
         syn::visit::visit_expr_call(self, call);

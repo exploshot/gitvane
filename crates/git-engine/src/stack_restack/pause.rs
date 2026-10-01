@@ -397,10 +397,10 @@ fn create_site(
             pick_into(&isolated, halt.picked)?
         }
     };
-    if let Some(tree) = cached_tree {
-        if let CachedTreeApplication::Applied = apply_cached_resolution(&isolated, tree)? {
-            conflicted_paths.clear();
-        }
+    if let Some(tree) = cached_tree
+        && let CachedTreeApplication::Applied = apply_cached_resolution(&isolated, tree)?
+    {
+        conflicted_paths.clear();
     }
     write_pause_site(repository, operation_id, &line.branch_name, &pause_refs(halt))?;
     Ok(Materialized { worktree_path: site.path_string()?, conflicted_paths })
@@ -496,10 +496,10 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
         .head()
         .and_then(|head| head.peel_to_commit())
         .map_err(|err| git_err(OPERATION, err))?;
-    if let Some(intent) = repause_intent(repository, operation_id, &line.branch_name)? {
-        if head.id() == intent.base {
-            return recover_repause(repository, &isolated, operation_id, line, &intent, journal);
-        }
+    if let Some(intent) = repause_intent(repository, operation_id, &line.branch_name)?
+        && head.id() == intent.base
+    {
+        return recover_repause(repository, &isolated, operation_id, line, &intent, journal);
     }
     if head.id() != base {
         return Err(rejected(StackRejection::RestackPauseHeadMoved {
@@ -517,10 +517,10 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
         }));
     }
     let tree = index.write_tree().map_err(|err| git_err(OPERATION, err))?;
-    if reason == StackPauseReason::Conflict {
-        if let Some(key) = resolution_key(repository, line, picked, base, secondary_tip)? {
-            journal.record_resolution(&key, tree.to_string())?;
-        }
+    if reason == StackPauseReason::Conflict
+        && let Some(key) = resolution_key(repository, line, picked, base, secondary_tip)?
+    {
+        journal.record_resolution(&key, tree.to_string())?;
     }
     let picked_commit = repository.find_commit(picked).map_err(|err| git_err(OPERATION, err))?;
     let parent = repository.find_commit(head.id()).map_err(|err| git_err(OPERATION, err))?;
@@ -602,18 +602,16 @@ fn recover_repause<J: StackOperationJournal + ?Sized>(
         recovered_halt(repository, line, intent.picked, intent.base, intent.secondary_tip)?;
     if let Some(paths) = repicked_paths {
         conflicted_paths = paths;
-    } else if matches!(&cause, HaltCause::Conflict) {
-        if let Some(key) =
+    } else if matches!(&cause, HaltCause::Conflict)
+        && let Some(key) =
             resolution_key(repository, line, intent.picked, intent.base, intent.secondary_tip)?
+        && let Some(tree) = cached_tree(journal, &key)?
+    {
+        let mut index = isolated.index().map_err(|error| git_err(OPERATION, error))?;
+        if !index.has_conflicts()
+            && index.write_tree().map_err(|error| git_err(OPERATION, error))? == tree
         {
-            if let Some(tree) = cached_tree(journal, &key)? {
-                let mut index = isolated.index().map_err(|error| git_err(OPERATION, error))?;
-                if !index.has_conflicts()
-                    && index.write_tree().map_err(|error| git_err(OPERATION, error))? == tree
-                {
-                    conflicted_paths.clear();
-                }
-            }
+            conflicted_paths.clear();
         }
     }
     Ok(Resolution::Paused { conflicted_paths, cause })
@@ -633,16 +631,13 @@ fn repick<J: StackOperationJournal + ?Sized>(
     isolated.checkout_head(Some(&mut checkout)).map_err(|err| git_err(OPERATION, err))?;
     let mut conflicted_paths =
         apply_pause_pick(isolated, line, intent.picked, intent.secondary_tip)?;
-    if !conflicted_paths.is_empty() {
-        if let Some(key) =
+    if !conflicted_paths.is_empty()
+        && let Some(key) =
             resolution_key(repository, line, intent.picked, intent.base, intent.secondary_tip)?
-        {
-            if let Some(tree) = cached_tree(journal, &key)? {
-                if let CachedTreeApplication::Applied = apply_cached_resolution(isolated, tree)? {
-                    conflicted_paths.clear();
-                }
-            }
-        }
+        && let Some(tree) = cached_tree(journal, &key)?
+        && let CachedTreeApplication::Applied = apply_cached_resolution(isolated, tree)?
+    {
+        conflicted_paths.clear();
     }
     mark_repause_picked(repository, operation_id, &line.branch_name, intent.picked)?;
     Ok(conflicted_paths)

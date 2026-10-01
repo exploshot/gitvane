@@ -874,10 +874,10 @@ fn matched(
     response: RpcResponse<RepositoryResult>,
     operation: &RepositoryOperation,
 ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
-    if let RpcResponse::Success(success) = &response {
-        if !success.result.matches(operation) {
-            return Err(transport("remote result mismatch"));
-        }
+    if let RpcResponse::Success(success) = &response
+        && !success.result.matches(operation)
+    {
+        return Err(transport("remote result mismatch"));
     }
     Ok(response)
 }

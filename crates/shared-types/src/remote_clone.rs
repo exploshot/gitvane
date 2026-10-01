@@ -623,12 +623,11 @@ pub enum CloneCompletion {
 
 impl CloneCompletion {
     pub fn validate(&self) -> Result<()> {
-        if let Self::Succeeded { head_oid: Some(oid), .. } = self {
-            if !HEX_OID_LENGTHS.contains(&oid.len())
-                || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-            {
-                return Err(invalid_frame());
-            }
+        if let Self::Succeeded { head_oid: Some(oid), .. } = self
+            && (!HEX_OID_LENGTHS.contains(&oid.len())
+                || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            return Err(invalid_frame());
         }
         Ok(())
     }

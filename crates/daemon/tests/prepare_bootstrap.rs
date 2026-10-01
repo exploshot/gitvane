@@ -369,10 +369,10 @@ mod supported {
             let token_path = Path::new(&request.runtime_directory()).join("token");
             let end = Instant::now() + DEADLINE;
             loop {
-                if let Ok(token) = fs::read(&token_path) {
-                    if token == [71; 32] {
-                        break;
-                    }
+                if let Ok(token) = fs::read(&token_path)
+                    && token == [71; 32]
+                {
+                    break;
                 }
                 assert!(
                     child.0.try_wait().unwrap().is_none(),

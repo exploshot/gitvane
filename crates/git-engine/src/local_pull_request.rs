@@ -1007,16 +1007,13 @@ fn validated_comment(
     if body.is_empty() || body.as_bytes().contains(&0) || created_at < 0 {
         return Err(Error::Validation { reason: "local review comment is invalid".to_string() });
     }
-    if let LocalReviewAuthor::Agent { name } = author {
-        if name.is_empty()
+    if let LocalReviewAuthor::Agent { name } = author
+        && (name.is_empty()
             || name.len() > MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES
             || name.as_bytes().contains(&0)
-            || name.chars().any(char::is_control)
-        {
-            return Err(Error::Validation {
-                reason: "local review agent name is invalid".to_string(),
-            });
-        }
+            || name.chars().any(char::is_control))
+    {
+        return Err(Error::Validation { reason: "local review agent name is invalid".to_string() });
     }
     Ok(LocalReviewComment {
         id: id.to_string(),

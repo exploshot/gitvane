@@ -167,13 +167,12 @@ where
                     renewed = Instant::now();
                     match lease.heartbeat(timing.ttl) {
                         Ok(()) => {
-                            if let Some(publication) = advisory.as_mut() {
-                                if let Err(error) = publication.refresh(service) {
-                                    if !refresh_failure_reported {
-                                        eprintln!("gitvane-worker-advisory refresh: {error}");
-                                        refresh_failure_reported = true;
-                                    }
-                                }
+                            if let Some(publication) = advisory.as_mut()
+                                && let Err(error) = publication.refresh(service)
+                                && !refresh_failure_reported
+                            {
+                                eprintln!("gitvane-worker-advisory refresh: {error}");
+                                refresh_failure_reported = true;
                             }
                             Ok(())
                         }

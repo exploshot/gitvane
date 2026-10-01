@@ -6,10 +6,10 @@ const LOW_NIBBLE_MASK: u8 = 0x0f;
 const HEX_ALPHA_OFFSET: u8 = 10;
 
 pub(crate) fn encode(bytes: &[u8]) -> String {
-    if let Ok(path) = std::str::from_utf8(bytes) {
-        if !path.starts_with(RAW_PATH_PREFIX) {
-            return path.to_owned();
-        }
+    if let Ok(path) = std::str::from_utf8(bytes)
+        && !path.starts_with(RAW_PATH_PREFIX)
+    {
+        return path.to_owned();
     }
     let mut encoded = String::with_capacity(RAW_PATH_PREFIX.len() + bytes.len() * 2);
     encoded.push_str(RAW_PATH_PREFIX);

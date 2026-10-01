@@ -158,12 +158,11 @@ impl JobContext {
         if !matches!(
             self.record.kind,
             GitOperationKind::Mutation | GitOperationKind::TransportMutation
-        ) {
-            if let Some(reason) = state.cancellation {
-                state.progress.phase =
-                    JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
-                return Err(cancelled_error(&state.progress.job, reason));
-            }
+        ) && let Some(reason) = state.cancellation
+        {
+            state.progress.phase =
+                JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
+            return Err(cancelled_error(&state.progress.job, reason));
         }
         Ok(())
     }
@@ -800,10 +799,10 @@ impl Drop for AsyncReadGuard {
             return;
         }
         let context = JobContext { record: Arc::clone(&self.0) };
-        if let Err(error) = context.checkpoint() {
-            if !matches!(error, Error::JobCancelled { .. }) {
-                eprintln!("{error}");
-            }
+        if let Err(error) = context.checkpoint()
+            && !matches!(error, Error::JobCancelled { .. })
+        {
+            eprintln!("{error}");
         }
     }
 }

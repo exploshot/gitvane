@@ -87,15 +87,15 @@ fn serde_value(attributes: &[Attribute], key: &str) -> Option<String> {
         let args =
             attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated).unwrap();
         for argument in args {
-            if let Meta::NameValue(value) = argument {
-                if value.path.is_ident(key) {
-                    if let Expr::Lit(expression) = value.value {
-                        if let Lit::Str(value) = expression.lit {
-                            return Some(value.value());
-                        }
-                    }
-                    panic!("serde {key} must be a string");
+            if let Meta::NameValue(value) = argument
+                && value.path.is_ident(key)
+            {
+                if let Expr::Lit(expression) = value.value
+                    && let Lit::Str(value) = expression.lit
+                {
+                    return Some(value.value());
                 }
+                panic!("serde {key} must be a string");
             }
         }
     }
@@ -118,10 +118,10 @@ fn derives_serde(attributes: &[Attribute]) -> bool {
         if let Ok(args) = attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
         {
             for meta in args {
-                if let Some(last_segment) = meta.path().segments.last() {
-                    if last_segment.ident == "Serialize" || last_segment.ident == "Deserialize" {
-                        return true;
-                    }
+                if let Some(last_segment) = meta.path().segments.last()
+                    && (last_segment.ident == "Serialize" || last_segment.ident == "Deserialize")
+                {
+                    return true;
                 }
             }
         }

@@ -258,10 +258,10 @@ fn read_refs(git: &Repository) -> Result<Option<ForeignRead>, Error> {
             serde_json::from_slice(blob.content()).map_err(|err| Error::Validation {
                 reason: format!("{MALFORMED_REF_REASON}: {err}"),
             })?;
-        if let Some(revision) = &metadata.branch_revision {
-            if !is_canonical_oid_hex(revision) {
-                return Err(Error::Validation { reason: MALFORMED_REF_REASON.to_string() });
-            }
+        if let Some(revision) = &metadata.branch_revision
+            && !is_canonical_oid_hex(revision)
+        {
+            return Err(Error::Validation { reason: MALFORMED_REF_REASON.to_string() });
         }
         if let Some(version) = metadata.submitted_version {
             validate_submitted_version(&version)?;
@@ -603,10 +603,10 @@ fn validate_children(
         if row.trunk_marked && !trunks.contains(name) {
             return Err(Error::Validation { reason: TRUNK_MARK_REASON.to_string() });
         }
-        if let Some(parent_row) = row.parent.as_ref().and_then(|parent| rows.get(parent)) {
-            if !parent_row.children.contains(name) {
-                return Err(Error::Validation { reason: CHILDREN_MISMATCH_REASON.to_string() });
-            }
+        if let Some(parent_row) = row.parent.as_ref().and_then(|parent| rows.get(parent))
+            && !parent_row.children.contains(name)
+        {
+            return Err(Error::Validation { reason: CHILDREN_MISMATCH_REASON.to_string() });
         }
         for child in &row.children {
             let consistent = rows

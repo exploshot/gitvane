@@ -1177,23 +1177,21 @@ fn changed_lines(file: &DiffFile) -> Result<BTreeMap<(u8, u32), usize>> {
         for line in &hunk.lines {
             match line.origin {
                 DiffLineOrigin::Deletion => {
-                    if let Some(line_number) = line.old_lineno {
-                        if lines
+                    if let Some(line_number) = line.old_lineno
+                        && lines
                             .insert((side_key(DiffSide::Old), line_number), hunk_index)
                             .is_some()
-                        {
-                            return Err(invalid("authoritative diff repeats an old changed line"));
-                        }
+                    {
+                        return Err(invalid("authoritative diff repeats an old changed line"));
                     }
                 }
                 DiffLineOrigin::Addition => {
-                    if let Some(line_number) = line.new_lineno {
-                        if lines
+                    if let Some(line_number) = line.new_lineno
+                        && lines
                             .insert((side_key(DiffSide::New), line_number), hunk_index)
                             .is_some()
-                        {
-                            return Err(invalid("authoritative diff repeats a new changed line"));
-                        }
+                    {
+                        return Err(invalid("authoritative diff repeats a new changed line"));
                     }
                 }
                 DiffLineOrigin::Context => {}

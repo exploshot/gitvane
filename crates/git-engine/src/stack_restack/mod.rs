@@ -833,10 +833,10 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
         {
             return Ok(None);
         }
-        if let Some(backup) = ref_tip(&repository, &backup_ref(&operation.id, &node.branch_name))? {
-            if recorded.get(&node.branch_name) != Some(&backup) {
-                return Ok(None);
-            }
+        if let Some(backup) = ref_tip(&repository, &backup_ref(&operation.id, &node.branch_name))?
+            && recorded.get(&node.branch_name) != Some(&backup)
+        {
+            return Ok(None);
         }
     }
     let plan = restore_plan(&repository, validated, operation)?;
@@ -1000,10 +1000,10 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             )?;
             let cancelled =
                 ref_tip(&self.repository, &cancelled_ref(&self.operation.id, &line.branch_name))?;
-            if let Some(original) = cancelled {
-                if original != line.original_tip {
-                    return Err(Error::Validation { reason: CANCELLED_PAUSE_MISMATCH.to_string() });
-                }
+            if let Some(original) = cancelled
+                && original != line.original_tip
+            {
+                return Err(Error::Validation { reason: CANCELLED_PAUSE_MISMATCH.to_string() });
             }
             if site.is_none() && (cancelled.is_none() || self.settled_tip(line)?.is_some()) {
                 continue;
@@ -1174,17 +1174,16 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                     }
                     _ => None,
                 };
-                if let Some(target) = target {
-                    if !moves
+                if let Some(target) = target
+                    && !moves
                         .iter()
                         .any(|branch_move| branch_move.branch_name == entry.line.branch_name)
-                    {
-                        moves.push(BranchMove {
-                            branch_name: entry.line.branch_name.clone(),
-                            expected: self.expected_tip(entry.line)?,
-                            target,
-                        });
-                    }
+                {
+                    moves.push(BranchMove {
+                        branch_name: entry.line.branch_name.clone(),
+                        expected: self.expected_tip(entry.line)?,
+                        target,
+                    });
                 }
             }
         }

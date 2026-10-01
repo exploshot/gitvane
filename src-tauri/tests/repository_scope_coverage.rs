@@ -1237,10 +1237,10 @@ impl<'ast> Visit<'ast> for EngineScan {
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         self.calls.insert(call.method.to_string());
-        if let Some(name) = receiver_binding(&call.receiver) {
-            if self.engine_bindings.contains(&name) {
-                self.engine_sites += 1;
-            }
+        if let Some(name) = receiver_binding(&call.receiver)
+            && self.engine_bindings.contains(&name)
+        {
+            self.engine_sites += 1;
         }
         syn::visit::visit_expr_method_call(self, call);
     }
@@ -1396,24 +1396,23 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-        if let syn::UseTree::Path(path) = &item.tree {
-            if path.ident == GIT_ENGINE
-                && matches!(path.tree.as_ref(), syn::UseTree::Name(name)
+        if let syn::UseTree::Path(path) = &item.tree
+            && path.ident == GIT_ENGINE
+            && matches!(path.tree.as_ref(), syn::UseTree::Name(name)
                     if name.ident == "StackOperationJournal"
                         || INERT_ENGINE_VALUES.contains(&name.ident.to_string().as_str()))
-            {
-                return;
-            }
+        {
+            return;
         }
-        if let syn::UseTree::Path(path) = &item.tree {
-            if path.ident == GIT_ENGINE {
-                self.library.sites.insert((self.file.clone(), ENGINE_IMPORT_SITE.to_owned()));
-            }
+        if let syn::UseTree::Path(path) = &item.tree
+            && path.ident == GIT_ENGINE
+        {
+            self.library.sites.insert((self.file.clone(), ENGINE_IMPORT_SITE.to_owned()));
         }
-        if let syn::UseTree::Name(name) = &item.tree {
-            if name.ident == GIT_ENGINE {
-                self.library.sites.insert((self.file.clone(), ENGINE_IMPORT_SITE.to_owned()));
-            }
+        if let syn::UseTree::Name(name) = &item.tree
+            && name.ident == GIT_ENGINE
+        {
+            self.library.sites.insert((self.file.clone(), ENGINE_IMPORT_SITE.to_owned()));
         }
         if shadows_core_engine(&item.tree) {
             self.library.sites.insert((self.file.clone(), CORE_ENGINE_IMPORT_SITE.to_owned()));
@@ -2722,12 +2721,11 @@ struct EndpointMatchSites {
 }
 impl<'ast> Visit<'ast> for EndpointMatchSites {
     fn visit_local(&mut self, node: &'ast syn::Local) {
-        if let Some(init) = &node.init {
-            if match_scrutinee_call_name(&init.expr).as_deref() == Some(PARSE_REPOSITORY_ENDPOINT) {
-                if let Some(name) = bound_variable_name(&node.pat) {
-                    self.bound.insert(name);
-                }
-            }
+        if let Some(init) = &node.init
+            && match_scrutinee_call_name(&init.expr).as_deref() == Some(PARSE_REPOSITORY_ENDPOINT)
+            && let Some(name) = bound_variable_name(&node.pat)
+        {
+            self.bound.insert(name);
         }
         syn::visit::visit_local(self, node);
     }
@@ -2976,10 +2974,10 @@ struct OrderedReadCalls {
 }
 impl<'ast> Visit<'ast> for OrderedReadCalls {
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-        if let Expr::Path(path) = call.func.as_ref() {
-            if let Some(last) = path.path.segments.last() {
-                self.calls.push(last.ident.to_string());
-            }
+        if let Expr::Path(path) = call.func.as_ref()
+            && let Some(last) = path.path.segments.last()
+        {
+            self.calls.push(last.ident.to_string());
         }
         syn::visit::visit_expr_call(self, call);
     }
@@ -3411,10 +3409,10 @@ fn scheduler_mutation_kind() -> String {
     }
     impl<'ast> Visit<'ast> for SubmittedKinds {
         fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-            if call.method == "submit" {
-                if let Some(Expr::Path(path)) = call.args.first() {
-                    self.kinds.push(path.path.segments.last().unwrap().ident.to_string());
-                }
+            if call.method == "submit"
+                && let Some(Expr::Path(path)) = call.args.first()
+            {
+                self.kinds.push(path.path.segments.last().unwrap().ident.to_string());
             }
             syn::visit::visit_expr_method_call(self, call);
         }
@@ -3460,10 +3458,10 @@ fn typed_mutations_preserve_admission_and_mutation_queue() {
     }
     impl<'ast> Visit<'ast> for MutationQueue {
         fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-            if call.method == "run" {
-                if let Some(Expr::Path(path)) = call.args.first() {
-                    self.kinds.push(path.path.segments.last().unwrap().ident.to_string());
-                }
+            if call.method == "run"
+                && let Some(Expr::Path(path)) = call.args.first()
+            {
+                self.kinds.push(path.path.segments.last().unwrap().ident.to_string());
             }
             if call.method == "run_mutation" {
                 self.kinds.push(scheduler_mutation_kind());
@@ -5069,10 +5067,10 @@ struct InterruptionProperties(Vec<String>);
 impl<'ast> Visit<'ast> for InterruptionProperties {
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
         let mut segments = path.path.segments.iter().rev();
-        if let (Some(property), Some(owner)) = (segments.next(), segments.next()) {
-            if owner.ident == STACK_MUTATION_PROPERTY_TYPE {
-                self.0.push(property.ident.to_string());
-            }
+        if let (Some(property), Some(owner)) = (segments.next(), segments.next())
+            && owner.ident == STACK_MUTATION_PROPERTY_TYPE
+        {
+            self.0.push(property.ident.to_string());
         }
         syn::visit::visit_expr_path(self, path);
     }
@@ -5091,10 +5089,10 @@ fn only_restack_apply_and_submission_confirm_submit_through_the_resumable_stack_
     struct StackSubmissions(Vec<String>);
     impl<'ast> Visit<'ast> for StackSubmissions {
         fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-            if let Some(name) = called_name(&call.func) {
-                if name == STACK_MUTATION_HELPER || name == RESUMABLE_STACK_MUTATION_HELPER {
-                    self.0.push(name);
-                }
+            if let Some(name) = called_name(&call.func)
+                && (name == STACK_MUTATION_HELPER || name == RESUMABLE_STACK_MUTATION_HELPER)
+            {
+                self.0.push(name);
             }
             syn::visit::visit_expr_call(self, call);
         }

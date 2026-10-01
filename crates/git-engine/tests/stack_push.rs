@@ -413,14 +413,13 @@ fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path, race: &mut O
         body.resize(length, 0);
         stream.read_exact(&mut body).unwrap();
     }
-    if method == HTTP_REQUEST_LINE_METHODS[1] && path.ends_with(GIT_RECEIVE_PACK_PATH) {
-        if let Some(race) = race.take() {
-            let remote_path = root.join(common::bare_remote::BARE_DIRECTORY);
-            let remote = Repository::open_bare(remote_path).unwrap();
-            remote
-                .reference(&race.branch_ref, race.observed_oid, true, REMOTE_RACE_REFLOG)
-                .unwrap();
-        }
+    if method == HTTP_REQUEST_LINE_METHODS[1]
+        && path.ends_with(GIT_RECEIVE_PACK_PATH)
+        && let Some(race) = race.take()
+    {
+        let remote_path = root.join(common::bare_remote::BARE_DIRECTORY);
+        let remote = Repository::open_bare(remote_path).unwrap();
+        remote.reference(&race.branch_ref, race.observed_oid, true, REMOTE_RACE_REFLOG).unwrap();
     }
     let mut backend = Command::new(GIT_COMMAND);
     backend

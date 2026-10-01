@@ -444,28 +444,28 @@ fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<Rpc
             typed: None,
         });
     }
-    if method == RpcMethod::RepositoryMutation {
-        if let Error::GitExit { exit_code, stdout, stderr, .. } = &error {
-            let stream_cap = GIT_EXIT_STREAM_CAP_BYTES.min(
-                response_bytes.saturating_sub(GIT_EXIT_ENVELOPE_RESERVE_BYTES)
-                    / (GIT_EXIT_STREAM_COUNT * JSON_ESCAPE_EXPANSION),
-            );
-            let (stdout, stdout_truncated) = truncated_git_output(stdout, stream_cap);
-            let (stderr, stderr_truncated) = truncated_git_output(stderr, stream_cap);
-            return Ok(RpcFailure {
-                code: RpcFailureCode::GitExit,
-                message: ProtocolText::try_from(GIT_COMMAND_FAILED.to_owned())?,
-                data: None,
-                git_exit: Some(RemoteGitExit {
-                    exit_code: *exit_code,
-                    stdout,
-                    stderr,
-                    stdout_truncated,
-                    stderr_truncated,
-                }),
-                typed: None,
-            });
-        }
+    if method == RpcMethod::RepositoryMutation
+        && let Error::GitExit { exit_code, stdout, stderr, .. } = &error
+    {
+        let stream_cap = GIT_EXIT_STREAM_CAP_BYTES.min(
+            response_bytes.saturating_sub(GIT_EXIT_ENVELOPE_RESERVE_BYTES)
+                / (GIT_EXIT_STREAM_COUNT * JSON_ESCAPE_EXPANSION),
+        );
+        let (stdout, stdout_truncated) = truncated_git_output(stdout, stream_cap);
+        let (stderr, stderr_truncated) = truncated_git_output(stderr, stream_cap);
+        return Ok(RpcFailure {
+            code: RpcFailureCode::GitExit,
+            message: ProtocolText::try_from(GIT_COMMAND_FAILED.to_owned())?,
+            data: None,
+            git_exit: Some(RemoteGitExit {
+                exit_code: *exit_code,
+                stdout,
+                stderr,
+                stdout_truncated,
+                stderr_truncated,
+            }),
+            typed: None,
+        });
     }
     if method == RpcMethod::RepositoryMutation {
         let code = match &error {

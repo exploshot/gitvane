@@ -27,12 +27,11 @@ fn literal_pin(left: &Expr, right: &Expr) -> Option<u16> {
 
 impl<'ast> Visit<'ast> for VersionPins {
     fn visit_item_const(&mut self, node: &'ast ItemConst) {
-        if node.ident == "PREVIOUS_VERSION" {
-            if let Expr::Lit(literal) = node.expr.as_ref() {
-                if let Lit::Int(value) = &literal.lit {
-                    self.values.push(value.base10_parse::<u16>().unwrap() + 1);
-                }
-            }
+        if node.ident == "PREVIOUS_VERSION"
+            && let Expr::Lit(literal) = node.expr.as_ref()
+            && let Lit::Int(value) = &literal.lit
+        {
+            self.values.push(value.base10_parse::<u16>().unwrap() + 1);
         }
         syn::visit::visit_item_const(self, node);
     }
@@ -42,14 +41,11 @@ impl<'ast> Visit<'ast> for VersionPins {
             Punctuated::<Expr, Token![,]>::parse_terminated.parse2(node.tokens.clone())
         {
             let mut expressions = arguments.iter();
-            if node.path.is_ident("assert_eq") || node.path.is_ident("debug_assert_eq") {
-                if let (Some(left), Some(right)) = (expressions.next(), expressions.next()) {
-                    if let Some(value) =
-                        literal_pin(left, right).or_else(|| literal_pin(right, left))
-                    {
-                        self.values.push(value);
-                    }
-                }
+            if (node.path.is_ident("assert_eq") || node.path.is_ident("debug_assert_eq"))
+                && let (Some(left), Some(right)) = (expressions.next(), expressions.next())
+                && let Some(value) = literal_pin(left, right).or_else(|| literal_pin(right, left))
+            {
+                self.values.push(value);
             }
             for expression in &arguments {
                 self.visit_expr(expression);
@@ -58,12 +54,11 @@ impl<'ast> Visit<'ast> for VersionPins {
     }
 
     fn visit_expr_binary(&mut self, node: &'ast ExprBinary) {
-        if matches!(node.op, BinOp::Eq(_)) {
-            if let Some(value) = literal_pin(&node.left, &node.right)
+        if matches!(node.op, BinOp::Eq(_))
+            && let Some(value) = literal_pin(&node.left, &node.right)
                 .or_else(|| literal_pin(&node.right, &node.left))
-            {
-                self.values.push(value);
-            }
+        {
+            self.values.push(value);
         }
         syn::visit::visit_expr_binary(self, node);
     }

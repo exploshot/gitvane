@@ -14,13 +14,13 @@ struct CollectorCalls {
 
 impl<'ast> Visit<'ast> for CollectorCalls {
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-        if let syn::Expr::Path(path) = call.func.as_ref() {
-            if let Some(segment) = path.path.segments.last() {
-                match segment.ident.to_string().as_str() {
-                    "conflicted_index_paths" => self.union += 1,
-                    "first_conflict_side_entry" => self.first_side += 1,
-                    _ => {}
-                }
+        if let syn::Expr::Path(path) = call.func.as_ref()
+            && let Some(segment) = path.path.segments.last()
+        {
+            match segment.ident.to_string().as_str() {
+                "conflicted_index_paths" => self.union += 1,
+                "first_conflict_side_entry" => self.first_side += 1,
+                _ => {}
             }
         }
         syn::visit::visit_expr_call(self, call);

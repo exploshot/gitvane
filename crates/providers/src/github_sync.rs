@@ -49,10 +49,9 @@ impl GithubAdapter {
         let (items, next) = parse_sync_page(&response.value, self.scope(), repository)?;
         if let (Some(incoming), Some(next_cursor)) =
             (cursor.end_cursor(), next.as_ref().and_then(|n| n.end_cursor()))
+            && incoming == next_cursor
         {
-            if incoming == next_cursor {
-                return Err(Error::Validation { reason: REPEATED_CURSOR.to_owned() });
-            }
+            return Err(Error::Validation { reason: REPEATED_CURSOR.to_owned() });
         }
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,

@@ -505,18 +505,16 @@ fn collect_seed_tips(
     repo: &Repository,
     filter: Option<&GraphSeedFilter>,
 ) -> Result<Vec<SeedTip>, Error> {
-    if let Some(revision) = filter.and_then(|filter| filter.solo_ref.as_deref()) {
-        if is_full_oid(revision) {
-            let target_oid = Oid::from_str(revision)
-                .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
-            repo.find_commit(target_oid).map_err(|error| match error.code() {
-                git2::ErrorCode::NotFound => {
-                    Error::RevisionNotFound { revision: revision.to_string() }
-                }
-                _ => git_err(FIND_COMMIT_OPERATION, error),
-            })?;
-            return Ok(vec![SeedTip { name: revision.to_string(), target_oid }]);
-        }
+    if let Some(revision) = filter.and_then(|filter| filter.solo_ref.as_deref())
+        && is_full_oid(revision)
+    {
+        let target_oid = Oid::from_str(revision)
+            .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
+        repo.find_commit(target_oid).map_err(|error| match error.code() {
+            git2::ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_string() },
+            _ => git_err(FIND_COMMIT_OPERATION, error),
+        })?;
+        return Ok(vec![SeedTip { name: revision.to_string(), target_oid }]);
     }
     let selection = SeedSelection {
         hidden: filter

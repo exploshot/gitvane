@@ -202,11 +202,10 @@ impl CargoConfig {
                 }
             }
         }
-        if let Some(value) = table.get("registry") {
-            if let Some(index) = as_table(value)?.get("index") {
-                self.registries
-                    .insert(CRATES_IO.to_owned(), PUBLIC_CARGO.contains(&as_string(index)?));
-            }
+        if let Some(value) = table.get("registry")
+            && let Some(index) = as_table(value)?.get("index")
+        {
+            self.registries.insert(CRATES_IO.to_owned(), PUBLIC_CARGO.contains(&as_string(index)?));
         }
         if let Some(value) = table.get("patch") {
             for (registry, patches) in as_table(value)? {

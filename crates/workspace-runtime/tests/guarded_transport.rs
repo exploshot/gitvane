@@ -257,13 +257,13 @@ impl MutationGuard for ObservedGuard {
     fn checkpoint(&self) -> Result<(), Error> {
         self.inner.checkpoint()?;
         let repo = git2::Repository::open(&self.hold.path).unwrap();
-        if repo.refname_to_id("refs/remotes/origin/main").unwrap() == self.hold.fetched {
-            if let Some(entered) = self.hold.entered.lock().unwrap().take() {
-                entered.send(()).unwrap();
-                self.hold.release.lock().unwrap().recv_timeout(WAIT).unwrap();
-                if matches!(self.hold.action, Action::Refuse) {
-                    return Err(Error::Validation { reason: GUARD_REFUSAL.into() });
-                }
+        if repo.refname_to_id("refs/remotes/origin/main").unwrap() == self.hold.fetched
+            && let Some(entered) = self.hold.entered.lock().unwrap().take()
+        {
+            entered.send(()).unwrap();
+            self.hold.release.lock().unwrap().recv_timeout(WAIT).unwrap();
+            if matches!(self.hold.action, Action::Refuse) {
+                return Err(Error::Validation { reason: GUARD_REFUSAL.into() });
             }
         }
         Ok(())
@@ -283,13 +283,13 @@ impl MutationGuard for ObservedGuard {
             operation(&|| {
                 checkpoint()?;
                 let repo = git2::Repository::open(&hold.path).unwrap();
-                if repo.refname_to_id("refs/remotes/origin/main").unwrap() == hold.fetched {
-                    if let Some(entered) = hold.entered.lock().unwrap().take() {
-                        entered.send(()).unwrap();
-                        hold.release.lock().unwrap().recv_timeout(WAIT).unwrap();
-                        if matches!(hold.action, Action::Refuse) {
-                            return Err(Error::Validation { reason: GUARD_REFUSAL.into() });
-                        }
+                if repo.refname_to_id("refs/remotes/origin/main").unwrap() == hold.fetched
+                    && let Some(entered) = hold.entered.lock().unwrap().take()
+                {
+                    entered.send(()).unwrap();
+                    hold.release.lock().unwrap().recv_timeout(WAIT).unwrap();
+                    if matches!(hold.action, Action::Refuse) {
+                        return Err(Error::Validation { reason: GUARD_REFUSAL.into() });
                     }
                 }
                 Ok(())

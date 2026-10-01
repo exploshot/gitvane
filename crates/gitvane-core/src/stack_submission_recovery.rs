@@ -79,13 +79,12 @@ pub fn recover_uncertain_submission(
             .collect();
         if let Some(recovered_state) =
             detail.strip_prefix(store::STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX)
-        {
-            if resolved.iter().any(|step| {
+            && resolved.iter().any(|step| {
                 crate::stack_convert::stack_step_state_to_stored(step.state).as_str()
                     == recovered_state
-            }) {
-                return Ok(operation);
-            }
+            })
+        {
+            return Ok(operation);
         }
     }
     let [step] = uncertain.as_slice() else {

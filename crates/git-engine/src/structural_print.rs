@@ -198,30 +198,29 @@ fn layout_gap(
     current_role: ChildRole,
     separator: Option<&Separator>,
 ) -> PrintResult<Vec<u8>> {
-    if let (Some(left), Some(right)) = (previous, current) {
-        if let Some(pair) =
+    if let (Some(left), Some(right)) = (previous, current)
+        && let Some(pair) =
             children.windows(2).find(|pair| pair[0].index == left && pair[1].index == right)
-        {
-            return gap(frame, pair[0].span.end, pair[1].span.start, separator);
-        }
+    {
+        return gap(frame, pair[0].span.end, pair[1].span.start, separator);
     }
-    if let Some(left) = previous {
-        if let Some(pair) = children.windows(2).find(|pair| {
+    if let Some(left) = previous
+        && let Some(pair) = children.windows(2).find(|pair| {
             pair[0].index == left
                 && (frame.nodes[pair[1].index].named != (current_role == ChildRole::Token))
-        }) {
-            return gap(frame, pair[0].span.end, pair[1].span.start, separator);
-        }
+        })
+    {
+        return gap(frame, pair[0].span.end, pair[1].span.start, separator);
     }
-    if let Some(right) = current {
-        if let Some(pair) = children.windows(2).find(|pair| {
+    if let Some(right) = current
+        && let Some(pair) = children.windows(2).find(|pair| {
             pair[1].index == right
                 && previous_role.is_some_and(|role| {
                     frame.nodes[pair[0].index].named != (role == ChildRole::Token)
                 })
-        }) {
-            return gap(frame, pair[0].span.end, pair[1].span.start, separator);
-        }
+        })
+    {
+        return gap(frame, pair[0].span.end, pair[1].span.start, separator);
     }
     if let Some(pair) = children
         .windows(2)
@@ -269,10 +268,10 @@ fn render_frame(
             used_spans.push((*side, span));
         }
         let current = anchor(&child.node, side, node, frame);
-        if let Some(index) = current {
-            if !seen.insert(index) {
-                return Err(PrintDeclineReason::OverlappingSpans);
-            }
+        if let Some(index) = current
+            && !seen.insert(index)
+        {
+            return Err(PrintDeclineReason::OverlappingSpans);
         }
         if position > 0 {
             let separator_due = pending_separator

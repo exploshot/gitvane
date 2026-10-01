@@ -136,15 +136,15 @@ impl ReviewPageCache {
     }
 
     fn evict_stale_generation(&mut self, analysis_id: &RecordId, generation: &str) -> Result<()> {
-        if let Some((cached_generation, ordinals)) = self.analyses.get(analysis_id) {
-            if cached_generation != generation {
-                let keys: Vec<_> = ordinals
-                    .iter()
-                    .map(|ordinal| (analysis_id.clone(), cached_generation.clone(), *ordinal))
-                    .collect();
-                for key in keys {
-                    self.remove_page(&key)?;
-                }
+        if let Some((cached_generation, ordinals)) = self.analyses.get(analysis_id)
+            && cached_generation != generation
+        {
+            let keys: Vec<_> = ordinals
+                .iter()
+                .map(|ordinal| (analysis_id.clone(), cached_generation.clone(), *ordinal))
+                .collect();
+            for key in keys {
+                self.remove_page(&key)?;
             }
         }
         Ok(())
@@ -1342,14 +1342,13 @@ pub(crate) fn publish_review_analysis_stack(
     }
     let ordinal = usize::try_from(page.ordinal)
         .map_err(|_| invalid("review analysis page ordinal is unrepresentable"))?;
-    if let Some(summary) = manifest.stack_summaries.get(ordinal) {
-        if summary.title != page.stack.title
+    if let Some(summary) = manifest.stack_summaries.get(ordinal)
+        && (summary.title != page.stack.title
             || usize::try_from(summary.file_count)
                 .map_err(|_| invalid("review stack file count is unrepresentable"))?
-                != page.files.len()
-        {
-            return Err(invalid("review stack page does not match its manifest summary"));
-        }
+                != page.files.len())
+    {
+        return Err(invalid("review stack page does not match its manifest summary"));
     }
     if manifest.stack_ids.get(ordinal) != Some(&page.stack.id)
         || page.generation != manifest.generation

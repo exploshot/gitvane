@@ -87,13 +87,13 @@ pub fn cleanup_plan(report: &BranchHygieneReport) -> Vec<BranchCleanupDecision> 
         .filter(|entry| is_removable_verdict(&entry.verdict))
         .map(|entry| cleanup_decision(entry, &report.base_ref_name))
         .collect();
-    if let Some(base_branch) = report.base_ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
-        if !report.entries.iter().any(|entry| entry.branch_name == base_branch) {
-            decisions.push(BranchCleanupDecision::Skip {
-                branch_name: base_branch.to_owned(),
-                reason: BranchCleanupSkipReason::Base,
-            });
-        }
+    if let Some(base_branch) = report.base_ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+        && !report.entries.iter().any(|entry| entry.branch_name == base_branch)
+    {
+        decisions.push(BranchCleanupDecision::Skip {
+            branch_name: base_branch.to_owned(),
+            reason: BranchCleanupSkipReason::Base,
+        });
     }
     decisions
 }

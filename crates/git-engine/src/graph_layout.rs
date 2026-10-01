@@ -103,10 +103,10 @@ pub(crate) fn layout_streamed(
             edges: Vec::new(),
         });
     }
-    if let Some(next) = next_sha {
-        if let Some(lane) = lanes.iter().position(|occupant| occupant.as_deref() == Some(next)) {
-            positions.insert(next, (row_offset + commits.len(), lane));
-        }
+    if let Some(next) = next_sha
+        && let Some(lane) = lanes.iter().position(|occupant| occupant.as_deref() == Some(next))
+    {
+        positions.insert(next, (row_offset + commits.len(), lane));
     }
     for (row, commit) in rows.iter_mut().zip(commits) {
         for parent in &commit.parents {

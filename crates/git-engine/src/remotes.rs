@@ -1115,18 +1115,17 @@ fn push_named_branch_with_checkpoint(
                 });
             }
         }
-    } else if let Some(remote_oid) = advertised_oid {
-        if !target.force
-            && target.expected_oid.is_none()
-            && !is_fast_forward(&repo, local_oid, remote_oid)?
-        {
-            return Err(Error::PushNonFastForward {
-                remote_name,
-                branch_name,
-                remote_oid: Some(remote_oid.to_string()),
-                local_oid: local_oid.to_string(),
-            });
-        }
+    } else if let Some(remote_oid) = advertised_oid
+        && !target.force
+        && target.expected_oid.is_none()
+        && !is_fast_forward(&repo, local_oid, remote_oid)?
+    {
+        return Err(Error::PushNonFastForward {
+            remote_name,
+            branch_name,
+            remote_oid: Some(remote_oid.to_string()),
+            local_oid: local_oid.to_string(),
+        });
     }
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let warning = pre_push_hook::run(

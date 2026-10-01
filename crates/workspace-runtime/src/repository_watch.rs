@@ -168,16 +168,17 @@ impl RecoveryCoverage {
             }
             self.parent_scanned = true;
         }
-        if self.parent_attached && !self.root_attached {
-            if let Some(identity) = dir_state(&self.root)? {
-                watcher.watch(&self.root, RecursiveMode::NonRecursive).map_err(watch_error)?;
-                match dir_state(&self.root)? {
-                    Some(post) if post == identity => {}
-                    _ => return Ok(true),
-                }
-                self.root_attached = true;
-                self.root_identity = Some(identity);
+        if self.parent_attached
+            && !self.root_attached
+            && let Some(identity) = dir_state(&self.root)?
+        {
+            watcher.watch(&self.root, RecursiveMode::NonRecursive).map_err(watch_error)?;
+            match dir_state(&self.root)? {
+                Some(post) if post == identity => {}
+                _ => return Ok(true),
             }
+            self.root_attached = true;
+            self.root_identity = Some(identity);
         }
         Ok(false)
     }

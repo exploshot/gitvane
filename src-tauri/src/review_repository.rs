@@ -266,16 +266,16 @@ impl ReviewRepositoryService {
                     let settled = worker
                         .await
                         .map_err(|_| refused(ReviewRepositoryRejection::Interrupted))?;
-                    if let Err(worker_error) = settled {
-                        if !matches!(
+                    if let Err(worker_error) = settled
+                        && !matches!(
                             &worker_error,
                             Error::ReviewAnalysisCancelled
                                 | Error::ReviewRepository {
                                     reason: ReviewRepositoryRejection::Interrupted
                                 }
-                        ) {
-                            return Err(IpcError::from(worker_error));
-                        }
+                        )
+                    {
+                        return Err(IpcError::from(worker_error));
                     }
                     return Err(IpcError::from(error));
                 }

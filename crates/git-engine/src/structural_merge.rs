@@ -1130,15 +1130,15 @@ impl<'a> Context<'a> {
         if let Some(key) = tree.entity_at(node) {
             return Ok(ItemKey::Entity(key.clone()));
         }
-        if tree.kind(node)? == SCOPED_USE_LIST_KIND {
-            if let Some(path) = tree.field_child(node, PATH_FIELD)? {
-                return Ok(ItemKey::Group(collapse(tree.text(path)?)));
-            }
+        if tree.kind(node)? == SCOPED_USE_LIST_KIND
+            && let Some(path) = tree.field_child(node, PATH_FIELD)?
+        {
+            return Ok(ItemKey::Group(collapse(tree.text(path)?)));
         }
-        if tree.kind(node)? == IMPORT_SPECIFIER_KIND {
-            if let Some(name) = tree.field_child(node, NAME_FIELD)? {
-                return Ok(ItemKey::Text(collapse(tree.text(name)?)));
-            }
+        if tree.kind(node)? == IMPORT_SPECIFIER_KIND
+            && let Some(name) = tree.field_child(node, NAME_FIELD)?
+        {
+            return Ok(ItemKey::Text(collapse(tree.text(name)?)));
         }
         Ok(ItemKey::Text(collapse(tree.text(node)?)))
     }
@@ -1435,11 +1435,11 @@ impl<'a> Context<'a> {
     ) -> Flow<BTreeMap<Gap, Vec<MergedChild>>> {
         let mut settled = Vec::new();
         for (gap, items) in &mut ours {
-            if let Some(other) = theirs.get(gap) {
-                if self.identical_items(state, items, other)? {
-                    items.iter_mut().for_each(|item| mark_both(&mut item.merged));
-                    settled.push(*gap);
-                }
+            if let Some(other) = theirs.get(gap)
+                && self.identical_items(state, items, other)?
+            {
+                items.iter_mut().for_each(|item| mark_both(&mut item.merged));
+                settled.push(*gap);
             }
         }
         for gap in &settled {
@@ -1594,10 +1594,10 @@ impl Merger<'_> {
             return self.conflict_node(base, ours, theirs, ConflictReason::KindChanged);
         }
         let depth = depth + 1;
-        if kind == USE_DECLARATION_KIND {
-            if let Some(merged) = self.merge_use(base, ours, theirs, depth)? {
-                return Ok(merged);
-            }
+        if kind == USE_DECLARATION_KIND
+            && let Some(merged) = self.merge_use(base, ours, theirs, depth)?
+        {
+            return Ok(merged);
         }
         let grammar = self.context.grammar;
         if listed(grammar.keyed, kind) {

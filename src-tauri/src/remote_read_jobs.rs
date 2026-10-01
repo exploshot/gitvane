@@ -207,18 +207,17 @@ impl ReadJobs {
 
     pub(super) fn abandon(&mut self, job: &JobId, registration: ReadRegistration) {
         let entry = self.jobs.get_mut(job).filter(|entry| entry.registration == registration);
-        if let Some(entry) = entry {
-            if !terminal(&entry.progress.phase) {
-                let reason =
-                    *entry.cancellation.get_or_insert(JobCancellationReason::RequestedByUser);
-                entry.progress.phase = match entry.kind {
-                    JobKind::Read => {
-                        JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint }
-                    }
-                    JobKind::Transport => outcome_unknown(),
-                };
-                entry.stop.request();
-            }
+        if let Some(entry) = entry
+            && !terminal(&entry.progress.phase)
+        {
+            let reason = *entry.cancellation.get_or_insert(JobCancellationReason::RequestedByUser);
+            entry.progress.phase = match entry.kind {
+                JobKind::Read => {
+                    JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint }
+                }
+                JobKind::Transport => outcome_unknown(),
+            };
+            entry.stop.request();
         }
     }
 

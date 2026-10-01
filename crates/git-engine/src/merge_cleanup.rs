@@ -1034,24 +1034,21 @@ pub fn cleanup_branch(
         })();
         if let Err(error) = pruning {
             let mut restoration_errors = Vec::new();
-            if prune_attempted {
-                if let Err(restore_error) = restore_pruned_admin(recovery) {
-                    restoration_errors
-                        .push(format!("registration restoration failed: {restore_error}"));
-                }
+            if prune_attempted && let Err(restore_error) = restore_pruned_admin(recovery) {
+                restoration_errors
+                    .push(format!("registration restoration failed: {restore_error}"));
             }
             if let Err(restore_error) = recreate_branch(&repo, environment, &branch_ref, tip) {
                 restoration_errors.push(format!("branch restoration failed: {restore_error}"));
             }
-            if let Some((linked, backup)) = &staged {
-                if let Err(restore_error) =
+            if let Some((linked, backup)) = &staged
+                && let Err(restore_error) =
                     restore_recovery_checkout(linked, path, backup, &branch_ref)
-                {
-                    restoration_errors.push(format!(
-                        "checkout restoration failed: {restore_error}; backup at {}",
-                        backup.display()
-                    ));
-                }
+            {
+                restoration_errors.push(format!(
+                    "checkout restoration failed: {restore_error}; backup at {}",
+                    backup.display()
+                ));
             }
             if !restoration_errors.is_empty() {
                 let snapshot = prune_recovery

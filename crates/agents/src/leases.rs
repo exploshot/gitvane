@@ -398,10 +398,10 @@ impl Drop for WorkerLease {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if let Ok(entry) = self.reservation.current(&mut state) {
-            if entry.status == LeaseStatus::Active {
-                entry.status = LeaseStatus::Draining;
-            }
+        if let Ok(entry) = self.reservation.current(&mut state)
+            && entry.status == LeaseStatus::Active
+        {
+            entry.status = LeaseStatus::Draining;
         }
     }
 }

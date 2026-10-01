@@ -295,10 +295,10 @@ impl CloneProcess {
                 let mut detail = excerpt;
                 // see NGG-291: this process never created a conflicting
                 // destination, so it must not delete another job's tree.
-                if failure != CloneFailure::DestinationConflict {
-                    if let Err(fault) = remove_destination(&parent, &segment) {
-                        push_detail(&mut detail, &fault.to_string());
-                    }
+                if failure != CloneFailure::DestinationConflict
+                    && let Err(fault) = remove_destination(&parent, &segment)
+                {
+                    push_detail(&mut detail, &fault.to_string());
                 }
                 Ok(CloneCompletion::Failed { failure, detail: failure_detail(&detail) })
             }

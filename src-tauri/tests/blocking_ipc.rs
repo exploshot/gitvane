@@ -91,10 +91,10 @@ fn review_settings_use_the_shared_blocking_ipc_helper() {
     struct CallNames(Vec<String>);
     impl<'ast> Visit<'ast> for CallNames {
         fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-            if let syn::Expr::Path(path) = call.func.as_ref() {
-                if let Some(segment) = path.path.segments.last() {
-                    self.0.push(segment.ident.to_string());
-                }
+            if let syn::Expr::Path(path) = call.func.as_ref()
+                && let Some(segment) = path.path.segments.last()
+            {
+                self.0.push(segment.ident.to_string());
             }
             syn::visit::visit_expr_call(self, call);
         }

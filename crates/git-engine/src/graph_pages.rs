@@ -3032,8 +3032,8 @@ impl GraphPageStore {
                             .map_err(|_| invalid("graph reference is not an object id"))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                if let Some(first) = first.filter(|first| *first != pinned_oid) {
-                    if pin_requires_reserved_lane(
+                if let Some(first) = first.filter(|first| *first != pinned_oid)
+                    && pin_requires_reserved_lane(
                         walk.repo,
                         &tips,
                         first,
@@ -3049,9 +3049,9 @@ impl GraphPageStore {
                             }
                             Ok(())
                         },
-                    )? {
-                        opening_lanes.push(Some(pinned_oid.to_string()));
-                    }
+                    )?
+                {
+                    opening_lanes.push(Some(pinned_oid.to_string()));
                 }
             }
         }

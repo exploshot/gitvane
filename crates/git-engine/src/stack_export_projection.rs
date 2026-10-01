@@ -226,14 +226,14 @@ pub fn project_for_providers(validated: &ValidatedStack) -> StackProviderProject
             BTreeMap::new();
         for &child in children {
             let eligibility = graph.eligibility(child, fork, &native_edges);
-            if override_child == Some(child) {
-                if let Some(reason) = eligibility.override_rejection() {
-                    rejected_overrides.push(StackRejectedOverride {
-                        fork_branch: fork.to_string(),
-                        native_child_branch: child.to_string(),
-                        reason,
-                    });
-                }
+            if override_child == Some(child)
+                && let Some(reason) = eligibility.override_rejection()
+            {
+                rejected_overrides.push(StackRejectedOverride {
+                    fork_branch: fork.to_string(),
+                    native_child_branch: child.to_string(),
+                    reason,
+                });
             }
             if eligibility != NativeEligibility::Eligible {
                 continue;
@@ -350,10 +350,10 @@ fn native_chains<'a>(
 ) -> Vec<Vec<&'a str>> {
     let mut native_child_by_parent: BTreeMap<&'a str, &'a str> = BTreeMap::new();
     for &child in native_edges.iter() {
-        if let Some(&parent) = graph.primary_parent_by_child.get(child) {
-            if native_edges.contains(parent) {
-                native_child_by_parent.insert(parent, child);
-            }
+        if let Some(&parent) = graph.primary_parent_by_child.get(child)
+            && native_edges.contains(parent)
+        {
+            native_child_by_parent.insert(parent, child);
         }
     }
     let mut chains: Vec<Vec<&'a str>> = Vec::new();

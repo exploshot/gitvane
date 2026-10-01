@@ -160,10 +160,10 @@ impl TrackerClient {
             let state = self.assets.lock()?;
             let entry =
                 lookup(&state, &self.connection, &self.asset_generation, issue_id, asset_id)?;
-            if let Some(bytes) = &entry.bytes {
-                if bytes.stored.elapsed() < ASSET_TTL {
-                    return Ok(bytes.bytes.as_ref().clone());
-                }
+            if let Some(bytes) = &entry.bytes
+                && bytes.stored.elapsed() < ASSET_TTL
+            {
+                return Ok(bytes.bytes.as_ref().clone());
             }
             entry.url.clone()
         };

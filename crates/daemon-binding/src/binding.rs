@@ -818,15 +818,13 @@ impl DaemonReadBinding {
     ) -> Result<Vec<AgentWorktreeLease>> {
         let mut listed = list_admitted_leases(&admission, &self.leases)?;
         let shared = inspect_repository_lease(Arc::clone(&self.scope), Arc::clone(&admission))?;
-        if let Some(view) = shared {
-            if listed.is_empty() && worker_repository_lease(&view) {
-                if let Some(worker) = listed_worker(&admission)? {
-                    if worker.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
-                    {
-                        listed.push(worker);
-                    }
-                }
-            }
+        if let Some(view) = shared
+            && listed.is_empty()
+            && worker_repository_lease(&view)
+            && let Some(worker) = listed_worker(&admission)?
+            && worker.owner.starts_with(&format!("{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}"))
+        {
+            listed.push(worker);
         }
         Ok(listed)
     }

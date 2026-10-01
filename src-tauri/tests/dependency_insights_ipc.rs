@@ -94,11 +94,11 @@ async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_
             )
             .expect("collision candidate created");
         let prefix = candidate.to_string()[..MIN_OID_PREFIX_LENGTH].to_owned();
-        if let Some(previous) = seen.insert(prefix.clone(), candidate) {
-            if previous != candidate {
-                collision = Some((prefix, previous));
-                break;
-            }
+        if let Some(previous) = seen.insert(prefix.clone(), candidate)
+            && previous != candidate
+        {
+            collision = Some((prefix, previous));
+            break;
         }
     }
     assert!(!seen.is_empty());

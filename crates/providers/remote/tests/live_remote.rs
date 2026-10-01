@@ -100,13 +100,12 @@ fn discover_ssh_binary() -> PathBuf {
         .unwrap_or_else(|| panic!("live_remote: PATH is not set; cannot locate the ssh binary"));
     for directory in std::env::split_paths(&path_var) {
         let candidate = directory.join("ssh");
-        if let Ok(metadata) = candidate.metadata() {
-            if candidate.is_absolute()
-                && metadata.is_file()
-                && metadata.permissions().mode() & 0o111 != 0
-            {
-                return candidate;
-            }
+        if let Ok(metadata) = candidate.metadata()
+            && candidate.is_absolute()
+            && metadata.is_file()
+            && metadata.permissions().mode() & 0o111 != 0
+        {
+            return candidate;
         }
     }
     panic!("live_remote: no executable `ssh` was found on PATH={path_var:?}");

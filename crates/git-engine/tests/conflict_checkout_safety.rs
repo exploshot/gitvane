@@ -20,15 +20,14 @@ impl<'ast> Visit<'ast> for CheckoutCalls {
     }
 
     fn visit_expr_call(&mut self, expression: &'ast syn::ExprCall) {
-        if let syn::Expr::Path(path) = expression.func.as_ref() {
-            if path
+        if let syn::Expr::Path(path) = expression.func.as_ref()
+            && path
                 .path
                 .segments
                 .last()
                 .is_some_and(|segment| segment.ident == "publish_conflict_path")
-            {
-                self.publish_conflict_path += 1;
-            }
+        {
+            self.publish_conflict_path += 1;
         }
         syn::visit::visit_expr_call(self, expression);
     }

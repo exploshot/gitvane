@@ -516,10 +516,12 @@ fn publish_staging(
             } else {
                 destination.clone()
             };
-            if let Some(old_oid) = before.get(&target) {
-                if *old_oid != *oid && !mapping.forced && !is_fast_forward(repo, *oid, *old_oid)? {
-                    return Err(Error::RemoteTransport { reason: STAGING_FAILED });
-                }
+            if let Some(old_oid) = before.get(&target)
+                && *old_oid != *oid
+                && !mapping.forced
+                && !is_fast_forward(repo, *oid, *old_oid)?
+            {
+                return Err(Error::RemoteTransport { reason: STAGING_FAILED });
             }
             desired.insert(target, *oid);
         }
@@ -875,18 +877,17 @@ pub(super) fn push(
                 });
             }
         }
-    } else if let Some(remote_oid) = advertised_oid {
-        if !push_target.force
-            && push_target.expected_oid.is_none()
-            && !is_fast_forward(repo, local_oid, remote_oid)?
-        {
-            return Err(Error::PushNonFastForward {
-                remote_name: remote_name.to_owned(),
-                branch_name: branch_name.to_owned(),
-                remote_oid: Some(remote_oid.to_string()),
-                local_oid: local_oid.to_string(),
-            });
-        }
+    } else if let Some(remote_oid) = advertised_oid
+        && !push_target.force
+        && push_target.expected_oid.is_none()
+        && !is_fast_forward(repo, local_oid, remote_oid)?
+    {
+        return Err(Error::PushNonFastForward {
+            remote_name: remote_name.to_owned(),
+            branch_name: branch_name.to_owned(),
+            remote_oid: Some(remote_oid.to_string()),
+            local_oid: local_oid.to_string(),
+        });
     }
     let mut command = git(repo_path, interactive, &policy, environment)?;
     let gate = HookGate::new(repo)?;
@@ -955,15 +956,15 @@ pub(super) fn delete(
         environment,
     )?;
     source.authenticated();
-    if let Some(expected) = expected_oid {
-        if observed != Some(expected) {
-            return Err(Error::RemoteBranchDeleteRefused {
-                remote_name: remote_name.to_owned(),
-                branch_name: branch_name.to_owned(),
-                expected_remote_oid: expected.to_string(),
-                advertised_remote_oid: observed.map(|oid| oid.to_string()),
-            });
-        }
+    if let Some(expected) = expected_oid
+        && observed != Some(expected)
+    {
+        return Err(Error::RemoteBranchDeleteRefused {
+            remote_name: remote_name.to_owned(),
+            branch_name: branch_name.to_owned(),
+            expected_remote_oid: expected.to_string(),
+            advertised_remote_oid: observed.map(|oid| oid.to_string()),
+        });
     }
     let deleted_oid = observed
         .ok_or_else(|| Error::GitRefNotFound { operation: PUSH, git_ref: branch_ref.to_owned() })?;

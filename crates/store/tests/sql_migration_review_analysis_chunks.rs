@@ -732,13 +732,11 @@ fn assert_invalid_sibling_payloads(manifest: Value, page: Value) {
     let invalid_page = serde_json::to_vec(&page).expect("invalid page JSON");
     if let Ok(decoded_manifest) =
         serde_json::from_slice::<ReviewAnalysisManifest>(&invalid_manifest)
+        && let Ok(decoded_page) = serde_json::from_slice::<ReviewAnalysisPage>(&invalid_page)
     {
-        if let Ok(decoded_page) = serde_json::from_slice::<ReviewAnalysisPage>(&invalid_page) {
-            assert!(
-                shared_types::ReviewAnalysis::from_pages(decoded_manifest, vec![decoded_page])
-                    .is_err()
-            );
-        }
+        assert!(
+            shared_types::ReviewAnalysis::from_pages(decoded_manifest, vec![decoded_page]).is_err()
+        );
     }
     diesel::sql_query(
         "INSERT INTO review_analysis (id, provider_account_id, provider_repository_id, \

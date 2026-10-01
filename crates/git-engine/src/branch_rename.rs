@@ -29,10 +29,10 @@ pub fn rename_branch(repo_path: &str, request: &BranchRenameRequest) -> Result<(
     let mut branch = find_local_branch(&repository, &request.current_name)?
         .ok_or_else(|| refused(&request.current_name, MISSING_BRANCH_DETAIL))?;
     let current_ref = full_reference_name(&branch, &request.current_name)?;
-    if let Some(existing) = find_local_branch(&repository, &request.new_name)? {
-        if full_reference_name(&existing, &request.current_name)? != current_ref {
-            return Err(refused(&request.current_name, COLLISION_DETAIL));
-        }
+    if let Some(existing) = find_local_branch(&repository, &request.new_name)?
+        && full_reference_name(&existing, &request.current_name)? != current_ref
+    {
+        return Err(refused(&request.current_name, COLLISION_DETAIL));
     }
     branch.rename(&request.new_name, FORCE_RENAME).map(drop).map_err(|err| {
         if err.code() == ErrorCode::Exists {

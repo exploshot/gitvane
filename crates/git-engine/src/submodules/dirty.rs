@@ -234,11 +234,11 @@ fn collect_tree(
     let mut cancelled = None;
     let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
         visited += 1;
-        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL) {
-            if let Err(error) = checkpoint() {
-                cancelled = Some(error);
-                return TreeWalkResult::Abort;
-            }
+        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
+            && let Err(error) = checkpoint()
+        {
+            cancelled = Some(error);
+            return TreeWalkResult::Abort;
         }
         if visited > MAX_CHILD_HEAD_TREE_ENTRIES
             || root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH

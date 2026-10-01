@@ -23,13 +23,13 @@ pub async fn refresh_viewer_teams<T: TeamMembershipSource>(
     source: &T,
     now: i64,
 ) -> Result<PrTeamMembershipStatus> {
-    if let Some(refresh) = store.find_provider_account_team_refresh(account.clone()).await? {
-        if is_current(&refresh, now) {
-            return Ok(PrTeamMembershipStatus::Current {
-                teams: refresh.teams,
-                refreshed_at: refresh.refreshed_at,
-            });
-        }
+    if let Some(refresh) = store.find_provider_account_team_refresh(account.clone()).await?
+        && is_current(&refresh, now)
+    {
+        return Ok(PrTeamMembershipStatus::Current {
+            teams: refresh.teams,
+            refreshed_at: refresh.refreshed_at,
+        });
     }
     match source.viewer_teams().await {
         Err(error) => Ok(PrTeamMembershipStatus::RefreshFailed { detail: error.to_string() }),

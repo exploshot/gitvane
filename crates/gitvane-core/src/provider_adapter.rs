@@ -908,12 +908,13 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 .map(store::CommitOid::as_str)
                                 == item.facts.conflict_target_oid.as_deref()
                     });
-                    if item.facts.presence.has_conflict && item.facts.has_conflict.is_none() {
-                        if let Some(record) = cached.as_ref().filter(|record| {
+                    if item.facts.presence.has_conflict
+                        && item.facts.has_conflict.is_none()
+                        && let Some(record) = cached.as_ref().filter(|record| {
                             cached_target_matches && record.facts.has_conflict.is_some()
-                        }) {
-                            item.facts.has_conflict = record.facts.has_conflict;
-                        }
+                        })
+                    {
+                        item.facts.has_conflict = record.facts.has_conflict;
                     }
                     if self.refresh_pending_conflicts
                         && item.facts.presence.has_conflict

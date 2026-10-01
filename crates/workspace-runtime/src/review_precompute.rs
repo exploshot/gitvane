@@ -69,6 +69,7 @@ struct QueueState {
     jobs: HashMap<String, ActiveJob>,
     progress: HashMap<String, ReviewRepositoryProgress>,
     failures: HashMap<(String, String), ReviewPrecomputeFailure>,
+    failure_order: VecDeque<(String, String)>,
     next_sequence: u64,
     shutdown: bool,
 }
@@ -292,6 +293,7 @@ impl ReviewPrecomputeQueue {
         state.backlog.retain(|job| job.key != key);
         state.progress.remove(&key);
         state.failures.retain(|(job_key, _), _| job_key != &key);
+        retain_failure_order(&mut state);
         let (cancel, cancelled) = watch::channel(false);
         let initial = ReviewRepositoryProgress {
             phase: ReviewRepositoryPhase::Resolving,
@@ -393,6 +395,7 @@ impl ReviewPrecomputeQueue {
             match result {
                 Some(Ok(())) => {
                     state.failures.remove(&(key.to_owned(), head_oid.to_owned()));
+                    retain_failure_order(&mut state);
                 }
                 Some(Err(error)) => {
                     record_failure(&mut state, key, head_oid, error, sync_scope);
@@ -483,6 +486,7 @@ impl ReviewPrecomputeQueue {
         state.failures.retain(|key, failure| {
             failure.sync_scope.as_ref() != Some(&sync_scope) || current_rows.contains(key)
         });
+        retain_failure_order(&mut state);
         Ok(())
     }
 
@@ -500,6 +504,7 @@ impl ReviewPrecomputeQueue {
             cancel_key(&mut state, key);
         }
         state.failures.retain(|(job_key, old_head), _| job_key != key || old_head == head_oid);
+        retain_failure_order(&mut state);
         drop(state);
         self.changed.notify_one();
         self.dispatch()
@@ -595,11 +600,13 @@ fn record_failure(
         state.failures.get(&failure_key).and_then(|failure| failure.sync_scope.clone())
     });
     state.failures.insert(
-        failure_key,
+        failure_key.clone(),
         ReviewPrecomputeFailure { error: precompute_failure(key, head_oid, error), sync_scope },
     );
+    state.failure_order.retain(|existing| existing != &failure_key);
+    state.failure_order.push_back(failure_key);
     while state.failures.len() > REVIEW_PRECOMPUTE_FAILURE_CAPACITY {
-        if let Some(oldest_key) = state.failures.keys().next().cloned() {
+        if let Some(oldest_key) = state.failure_order.pop_front() {
             state.failures.remove(&oldest_key);
         }
     }
@@ -614,6 +621,12 @@ fn cancel_key(state: &mut QueueState, key: &str) {
     state.backlog.retain(|job| job.key != key);
     state.progress.remove(key);
     state.failures.retain(|(job_key, _), _| job_key != key);
+    retain_failure_order(state);
+}
+
+fn retain_failure_order(state: &mut QueueState) {
+    let failures = &state.failures;
+    state.failure_order.retain(|key| failures.contains_key(key));
 }
 
 #[derive(Clone)]

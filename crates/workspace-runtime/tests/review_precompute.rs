@@ -284,8 +284,14 @@ fn sync_reconciliation_prunes_scoped_failures_and_bounds_retention() {
         .iter()
         .filter(|key| bounded_queue.failure(key, "head").expect("failure lookup").is_some())
         .count();
-    assert!(retained >= REVIEW_PRECOMPUTE_FAILURE_CAPACITY);
-    assert!(retained <= REVIEW_PRECOMPUTE_FAILURE_CAPACITY);
+    assert_eq!(retained, REVIEW_PRECOMPUTE_FAILURE_CAPACITY);
+    let oldest = inserted.first().expect("oldest inserted failure");
+    let newest = inserted.last().expect("newest inserted failure");
+    assert!(bounded_queue.progress(oldest, "head").expect("old failure lookup").is_none());
+    assert_eq!(
+        bounded_queue.progress(newest, "head").expect_err("new failure remains visible").code(),
+        "review_precompute_failed"
+    );
 }
 
 #[tokio::test]

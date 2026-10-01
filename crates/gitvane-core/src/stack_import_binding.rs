@@ -234,7 +234,8 @@ pub fn bind_import_hints(
                             (request.number == hint.change_request_number
                                 && request.source.ref_name.as_str() == branch_name
                                 && request.source.repository_id.as_ref().is_some_and(|id| {
-                                    id.as_str() == observation.remote_repository_id.as_str()
+                                    request.from_fork
+                                        || id.as_str() == observation.remote_repository_id.as_str()
                                 })
                                 && request.target.repository_id.as_ref().is_some_and(|id| {
                                     id.as_str() == observation.remote_repository_id.as_str()

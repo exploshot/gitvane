@@ -69,6 +69,16 @@ export const useShellStore = defineStore('shell', {
     },
   },
   actions: {
+    setRepositorySurface(tabId: TabId, surface: RepositorySurface): boolean {
+      if (this.activeTabId === tabId) {
+        this.repositorySurface = surface
+        return true
+      }
+      const tabState = this.tabStates[tabId]
+      if (tabState === undefined) return false
+      tabState.repositorySurface = surface
+      return true
+    },
     registerTab(tabId: TabId): boolean {
       if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false
       if (this.activeTabId === null) {

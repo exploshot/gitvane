@@ -133,6 +133,25 @@ describe('session restore', () => {
     expect(useRepositoryStore().loadRepository).toHaveBeenCalledWith(ABSENT_REPO, active?.id)
   })
 
+  it('restores different surfaces to each tab when the first tab is active', async () => {
+    enableRestore()
+    stubLoadRepository(null)
+    commands.getWorkspaceSession.mockResolvedValue({
+      status: 'ok',
+      data: { ...session, activeTabId: 'tab-1' },
+    })
+
+    expect(await restoreSession()).toBe(true)
+
+    const workspace = useWorkspaceStore()
+    const shell = useShellStore()
+    const first = workspace.repositoryTabFor(PRESENT_REPO)
+    const second = workspace.repositoryTabFor(ABSENT_REPO)
+    expect(workspace.activeTabId).toBe(first?.id)
+    expect(shell.repositorySurface).toBe('rebase')
+    expect(shell.tabStates[second?.id ?? '']?.repositorySurface).toBe('conflicts')
+  })
+
   it('retains a tab whose repository fails to load and surfaces the reason', async () => {
     enableRestore()
     stubLoadRepository(ABSENT_REPO)

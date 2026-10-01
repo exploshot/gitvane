@@ -158,7 +158,7 @@ export async function restoreSession(): Promise<boolean> {
       return false
     }
     restored.set(tab.id, id)
-    shell.repositorySurface = knownSurface(tab.surface)
+    shell.setRepositorySurface(id, knownSurface(tab.surface))
   }
   const firstTab = session.tabs[0]
   const stored = session.activeTabId === null ? undefined : restored.get(session.activeTabId)

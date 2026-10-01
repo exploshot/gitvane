@@ -471,7 +471,7 @@ pub enum Error {
     #[error("'{worktree_path}' is a symlink and cannot be removed as a worktree")]
     WorktreeRemoveSymlink { worktree_path: String },
 
-    #[error("worktree registration was removed, but checkout remains at {staging_path}: {detail}")]
+    #[error("worktree was removed, but staged directory remains at {staging_path}: {detail}")]
     WorktreeStagedDeletionFailed { staging_path: PathBuf, detail: String },
 
     #[error("branch '{branch_name}' is already checked out in worktree '{worktree_path}'")]

@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
     Branch, BranchType, ErrorCode, Oid, Reference, Repository, Status as GitStatus, StatusOptions,
-    Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus, WorktreePruneOptions,
+    Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus,
 };
 #[cfg(unix)]
 use rustix::{fs::Access, io::Errno};
@@ -60,6 +60,7 @@ const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
 const REMOVE_OPERATION: &str = "remove";
 const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 const REMOVAL_BLOCKED: &str = "worktree removal with branch deletion is blocked";
 const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
@@ -999,19 +1000,28 @@ pub fn remove_worktree(
     let parent = checkout
         .parent()
         .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
+    let name = worktree
+        .name()
+        .map_err(|err| git_err(REMOVE_OPERATION, err))?
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
     let staging = tempfile::Builder::new()
         .prefix(REMOVAL_STAGING_PREFIX)
         .tempdir_in(parent)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     let staged = staging.path().to_path_buf();
     staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    let admin_staging = tempfile::Builder::new()
+        .prefix(REMOVAL_ADMIN_STAGING_PREFIX)
+        .tempdir_in(repo.commondir())
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    let staged_admin = admin_staging.path().to_path_buf();
+    admin_staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     std::fs::rename(checkout, &staged)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
 
-    let mut options = WorktreePruneOptions::new();
-    options.valid(true).working_tree(false).locked(force >= FORCE_OVERRIDE_LOCKED);
-    if let Err(error) = worktree.prune(Some(&mut options)) {
-        let original = git_err(PRUNE_OPERATION, error);
+    if let Err(error) = std::fs::rename(&admin, &staged_admin) {
+        let original = worktree_err(REMOVE_OPERATION, &error.to_string());
         return match std::fs::rename(&staged, checkout) {
             Ok(()) => Err(original),
             Err(rollback_error) => Err(Error::WorktreeRollbackFailed {
@@ -1024,10 +1034,22 @@ pub fn remove_worktree(
             }),
         };
     }
-    std::fs::remove_dir_all(&staged).map_err(|error| Error::WorktreeStagedDeletionFailed {
-        staging_path: staged,
-        detail: error.to_string(),
-    })?;
+    let mut deletion_failures = Vec::new();
+    for path in [&staged, &staged_admin] {
+        if let Err(error) = std::fs::remove_dir_all(path) {
+            deletion_failures.push((path.to_path_buf(), error));
+        }
+    }
+    if let Some((staging_path, _)) = deletion_failures.first() {
+        return Err(Error::WorktreeStagedDeletionFailed {
+            staging_path: staging_path.clone(),
+            detail: deletion_failures
+                .iter()
+                .map(|(path, error)| format!("{}: {error}", path.display()))
+                .collect::<Vec<_>>()
+                .join(BLOCKER_SEPARATOR),
+        });
+    }
     Ok(state)
 }
 

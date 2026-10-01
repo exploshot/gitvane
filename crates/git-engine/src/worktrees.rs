@@ -108,7 +108,8 @@ const BRANCH_CHECKOUT_FLAG: &str = "1";
 const WORKTREE_COMMAND_FAILED: &str = "worktree command failed without a diagnostic";
 const MAX_GIT_DIAGNOSTIC_CHARS: usize = 4096;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum WorktreePlacement {
     ContainedInRepository,
     UserChosenPath,

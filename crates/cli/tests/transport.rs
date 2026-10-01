@@ -1388,6 +1388,20 @@ fn push_refspec_publishes_source_to_distinct_destination() {
 }
 
 #[test]
+fn push_refspec_preserves_a_fully_qualified_destination() {
+    let fixture = common::repository();
+    let bare_path = init_bare_remote(fixture.temp.path(), "qualified-refspec-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let refspec = format!("{}:refs/heads/release", fixture.head);
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(fixture.head));
+    assert!(bare.find_reference("refs/heads/refs/heads/release").is_err());
+}
+
+#[test]
 fn push_refspec_refuses_stale_expected_oid_and_non_fast_forward() {
     let fixture = common::repository();
     let source = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

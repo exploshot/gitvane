@@ -60,7 +60,7 @@ const OP_BRANCH_NAME_IS_VALID: &str = "branch_name_is_valid";
 const OP_REMOTE_TRACKING_SNAPSHOT: &str = "remote_tracking_snapshot";
 const OP_FIND_REVIEW_COMMIT: &str = "find_review_commit";
 const REVIEW_COMMIT_OID_LENGTH: usize = 40;
-const REVIEW_SOURCE_REF_PREFIX: &str = "refs/";
+const FULL_REF_PREFIX: &str = "refs/";
 const REVIEW_REFSPEC_WILDCARD: char = '*';
 const REVIEW_REFSPEC_SEPARATOR: char = ':';
 const EMPTY_REVIEW_COMMIT_SET: &str = "review commit set is empty";
@@ -488,7 +488,7 @@ fn validated_review_commit_oids(commit_oids: &[String]) -> Result<Vec<Oid>, Erro
 }
 
 fn validated_review_source_ref(source_ref: &str) -> Result<String, Error> {
-    if !source_ref.starts_with(REVIEW_SOURCE_REF_PREFIX)
+    if !source_ref.starts_with(FULL_REF_PREFIX)
         || source_ref.contains(REVIEW_REFSPEC_WILDCARD)
         || source_ref.contains(REVIEW_REFSPEC_SEPARATOR)
         || !git2::Reference::is_valid_name(source_ref)
@@ -1026,7 +1026,12 @@ fn push_named_branch_with_checkpoint(
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = target.source_branch;
     let branch_name = validated_branch_name(target.destination_branch)?;
-    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    let fully_qualified_destination = branch_name.starts_with(FULL_REF_PREFIX);
+    let branch_ref = if fully_qualified_destination {
+        branch_name.clone()
+    } else {
+        format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}")
+    };
     let (source_ref, local_oid, is_tag) =
         resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?;
     let refspec_prefix = if target.force || target.expected_oid.is_some() {
@@ -1034,8 +1039,11 @@ fn push_named_branch_with_checkpoint(
     } else {
         PLAIN_REFSPEC_PREFIX
     };
-    let destination_ref =
-        if is_tag { format!("{LOCAL_TAG_REF_PREFIX}{branch_name}") } else { branch_ref };
+    let destination_ref = if is_tag && !fully_qualified_destination {
+        format!("{LOCAL_TAG_REF_PREFIX}{branch_name}")
+    } else {
+        branch_ref
+    };
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{destination_ref}"))?;
     let effective_url = if environment == crate::GitEnvironmentPolicy::HonourCaller {

@@ -870,10 +870,17 @@ async fn github_files_follow_canonical_repository_id_links_without_relaxing_scop
             let file =
                 |path| json!({"filename":path,"status":"modified","additions":1,"deletions":0});
             let mut first = response(json!([file("first.rs")])).unwrap();
+            let linked_path = match deployment {
+                Deployment::Cloud => format!("/repositories/{linked_id}/pulls/7/files"),
+                Deployment::SelfHosted if linked_id == 42 => {
+                    "/repos/group/project/pulls/7/files".to_owned()
+                }
+                Deployment::SelfHosted => "/repos/group/other/pulls/7/files".to_owned(),
+            };
             first.headers.insert(
                 "link",
                 HeaderValue::from_str(&format!(
-                    "<{}/repositories/{linked_id}/pulls/7/files?per_page=100&page=2>; rel=\"next\"",
+                    "<{}{linked_path}?per_page=100&page=2>; rel=\"next\"",
                     scope.instance().origin().canonical(),
                 ))
                 .unwrap(),
@@ -905,7 +912,7 @@ async fn github_files_follow_canonical_repository_id_links_without_relaxing_scop
             transport.assert_exhausted(4);
             let requests = transport.requests.lock().unwrap();
             for index in [1, 3] {
-                assert!(requests[index].url().path().ends_with("/repositories/42/pulls/7/files"));
+                assert!(requests[index].url().path().ends_with(&linked_path));
             }
             assert!(
                 requests[3].url().query_pairs().any(|(key, value)| key == "page" && value == "2")
@@ -981,6 +988,7 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         response(github_pull(scope.instance())),
+        response(github_repository(scope.instance())),
         response(github_review()),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -997,9 +1005,9 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
     };
     let result = adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap();
     assert!(matches!(result, WriteOutcome::Confirmed(_)));
-    transport.assert_exhausted(3);
+    transport.assert_exhausted(4);
     let requests = transport.requests.lock().unwrap();
-    let request = &requests[2];
+    let request = &requests[3];
     assert_eq!(request.method(), Method::POST);
     assert_eq!(request.url().path(), "/repositories/42/pulls/7/reviews");
     let payload: Value =
@@ -1067,12 +1075,16 @@ async fn ghes_fork_pr_diff_review_checks_and_submission_use_documented_paths() {
     transport.assert_exhausted(14);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), 14);
-    for index in [1, 3, 5, 7, 9, 11, 13] {
+    for index in [1, 3, 5, 7, 11, 13] {
         assert!(
             requests[index].url().path().starts_with("/api/v3/repos/group/project/pulls/7")
                 || requests[index].url().path() == "/api/v3/repos/group/project/pulls"
         );
     }
+    assert_eq!(
+        requests[9].url().path(),
+        format!("/api/v3/repos/group/project/commits/{HEAD}/check-runs")
+    );
     assert_eq!(requests[13].method(), Method::POST);
     assert_eq!(requests[13].url().path(), "/api/v3/repos/group/project/pulls/7/reviews");
     let payload: Value =
@@ -1813,6 +1825,7 @@ async fn github_bodyless_approval_is_submitted_with_the_inspected_head() {
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         response(github_pull(scope.instance())),
+        response(github_repository(scope.instance())),
         response(github_review()),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -1826,10 +1839,10 @@ async fn github_bodyless_approval_is_submitted_with_the_inspected_head() {
         adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap(),
         WriteOutcome::Confirmed(_)
     ));
-    transport.assert_exhausted(3);
+    transport.assert_exhausted(4);
     let requests = transport.requests.lock().unwrap();
     let payload: Value =
-        serde_json::from_slice(requests[2].body().unwrap().as_bytes().unwrap()).unwrap();
+        serde_json::from_slice(requests[3].body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(payload["event"], "APPROVE");
     assert_eq!(payload["commit_id"], HEAD);
     assert_eq!(payload["body"], "");

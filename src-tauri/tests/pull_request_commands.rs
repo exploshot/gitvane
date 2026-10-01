@@ -391,7 +391,7 @@ async fn an_unavailable_capability_reports_unsupported_not_a_zero_count_success(
     let (_dir, store, scope) = setup_test_store().await;
     let clock = TestClock::new(BASE_TIMESTAMP);
 
-    let api_origin = InstanceOrigin::parse("https://ghes.example.com").unwrap();
+    let api_origin = InstanceOrigin::parse("https://ghes.example.com/api/v3").unwrap();
     let web_origin = InstanceOrigin::parse("https://ghes.example.com").unwrap();
     let instance = ProviderInstance::new(
         ProviderKind::GitHub,
@@ -413,7 +413,7 @@ async fn an_unavailable_capability_reports_unsupported_not_a_zero_count_success(
         deployment: ProviderDeployment::SelfHosted,
         account_id: "12345".to_string(),
         login: "reviewer".to_string(),
-        api_origin: "https://ghes.example.com".to_string(),
+        api_origin: "https://ghes.example.com/api/v3".to_string(),
         web_origin: "https://ghes.example.com".to_string(),
         server_version: None,
     };

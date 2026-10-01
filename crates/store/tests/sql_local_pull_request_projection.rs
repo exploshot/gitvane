@@ -242,8 +242,8 @@ fn local_pull_request_projection_round_trips_replaces_drift_and_scopes_exact_del
     connection
         .batch_execute(
             "INSERT INTO provider_account \
-             (id, provider_kind, deployment, host, remote_account_id, credential_reference, login) \
-             VALUES ('provider-account', 'github', 'cloud', 'github.com', 'account', \
+             (id, provider_kind, deployment, host, origin, remote_account_id, credential_reference, login) \
+             VALUES ('provider-account', 'github', 'cloud', 'github.com', 'https://api.github.com:443', 'account', \
              'keychain://provider-account', 'octocat')",
         )
         .expect("provider row independent of local projection");

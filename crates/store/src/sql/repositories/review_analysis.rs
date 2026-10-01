@@ -20,15 +20,17 @@ use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::repositories::pull_request::PullRequestRepository;
 use crate::sql::schema::{
-    pull_request_review_comparison, pull_request_review_publication_state, review_analysis,
-    review_analysis_chunk, review_analysis_configured_teammate, review_analysis_file_index,
-    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    provider_account, pull_request_review_comparison, pull_request_review_publication_state,
+    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
+    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
+    review_analysis_settings,
 };
 use crate::sql::tables::{
-    PULL_REQUEST_REVIEW_COMPARISON_TABLE, PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE,
-    REVIEW_ANALYSIS_CHUNK_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
-    REVIEW_ANALYSIS_FILE_INDEX_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-    REVIEW_ANALYSIS_SECTIONS_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
+    PROVIDER_ACCOUNT_TABLE, PULL_REQUEST_REVIEW_COMPARISON_TABLE,
+    PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE, REVIEW_ANALYSIS_CHUNK_TABLE,
+    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, REVIEW_ANALYSIS_FILE_INDEX_TABLE,
+    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SECTIONS_TABLE,
+    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
 };
 use crate::sql::types::{CommitOid, PullRequestState, RecordId, StoredProviderKind};
 
@@ -1843,10 +1845,15 @@ fn validate_preindex_analysis(
         .map_err(|error| invalid(format!("review analysis manifest is invalid: {error}")))?;
     row.generation = stored_manifest.generation.clone();
     row.order_rule_digest = stored_manifest.order_rule_digest.clone();
-    let account = ProviderAccountRepository::find(connection, &row.provider_account_id)?
+    let provider_kind = provider_account::table
+        .find(&row.provider_account_id)
+        .select(provider_account::provider_kind)
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(BACKFILL_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?
         .ok_or_else(|| invalid(INVALID_PROVENANCE))?;
     let scope = ReviewAnalysisScope {
-        provider_kind: review_provider_kind(account.provider_kind),
+        provider_kind: review_provider_kind(provider_kind),
         provider_account_id: row.provider_account_id.as_str().to_owned(),
         provider_repository_id: row.provider_repository_id.as_str().to_owned(),
         pull_request_id: row.pull_request_id.as_str().to_owned(),

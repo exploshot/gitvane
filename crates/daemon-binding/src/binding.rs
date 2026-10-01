@@ -550,10 +550,10 @@ impl DaemonReadBinding {
             .collect();
         let mut index_stopped = Ok(());
         for (id, _) in &sessions {
-            if let Err(error) = self.close_session(id) {
-                if index_stopped.is_ok() {
-                    index_stopped = Err(error);
-                }
+            if let Err(error) = self.close_session(id)
+                && index_stopped.is_ok()
+            {
+                index_stopped = Err(error);
             }
         }
         for (_, scope) in sessions {
@@ -1248,10 +1248,10 @@ impl DaemonReadBinding {
                 }
                 Err(error) => cleanup_error = Some(error),
             }
-            if let Err(error) = cancel_workers(&session, None) {
-                if cleanup_error.is_none() {
-                    cleanup_error = Some(error);
-                }
+            if let Err(error) = cancel_workers(&session, None)
+                && cleanup_error.is_none()
+            {
+                cleanup_error = Some(error);
             }
             match cleanup_lock(&session.worker_output_receiver) {
                 Ok(mut receiver) => *receiver = None,

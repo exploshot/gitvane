@@ -594,6 +594,8 @@ fn section_fingerprints(path: &str, hunk: &DiffHunk) -> (String, String) {
     let mut identity = Sha256::new();
     identity.update(path.as_bytes());
     identity.update([0]);
+    identity.update(hunk.old_start.to_be_bytes());
+    identity.update(hunk.new_start.to_be_bytes());
     if let Some(symbol) = tokens::function_context(&hunk.header) {
         identity.update(symbol.as_bytes());
     }
@@ -1018,6 +1020,7 @@ pub struct ReviewAnalysisPhaseDurations {
     pub relation_graph: Duration,
     pub stack_grouping: Duration,
     pub stack_cohesion_relation_visits: usize,
+    pub test_subject_directory_lookups: usize,
     pub node_ordering: Duration,
     pub validation: Duration,
 }
@@ -1160,6 +1163,7 @@ pub fn analyze_pull_request_with_rules_and_publication(
         relation_graph: relation_graph_duration,
         stack_grouping: stack_grouping_duration,
         stack_cohesion_relation_visits,
+        test_subject_directory_lookups: graph.test_subject_directory_lookups,
         node_ordering: node_ordering_duration,
         validation: validation_duration,
     };
@@ -1580,7 +1584,7 @@ fn ci_value(value: Option<InboxCiUrgency>) -> InboxSignalValue {
 fn age_value(evaluated_at: i64, updated_at: Option<i64>) -> Result<InboxSignalValue> {
     match updated_at {
         Some(updated_at) if updated_at >= 0 => {
-            let elapsed = evaluated_at.saturating_sub(updated_at);
+            let elapsed = evaluated_at.saturating_sub(updated_at).max(0);
             Ok(InboxSignalValue::Available {
                 raw_value: (elapsed / SECONDS_PER_DAY).min(MAX_AGE_DAYS),
             })

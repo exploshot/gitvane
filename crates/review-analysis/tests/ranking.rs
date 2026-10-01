@@ -6,8 +6,8 @@ use shared_errors::Error;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::{PrInboxProviderFailure, PrInboxStaleReason};
 use shared_types::{
-    InboxSignalValue, NormalizedPullRequest, PrInboxAccountState, PrInboxAccountStatus, PrInboxRow,
-    PrQueryState, PrTeamMembershipStatus,
+    InboxRankingSignal, InboxSignalValue, NormalizedPullRequest, PrInboxAccountState,
+    PrInboxAccountStatus, PrInboxRow, PrQueryState, PrTeamMembershipStatus,
 };
 
 const EVALUATED_AT: i64 = 2_000_000;
@@ -193,6 +193,28 @@ fn ranking_breakdown_has_all_signals_and_checked_arithmetic() {
         .collect::<Vec<_>>();
     assert!(!unavailable_components.is_empty());
     assert!(unavailable_components.iter().all(|component| component.contribution == 0));
+}
+
+#[test]
+fn future_provider_update_has_zero_age_score() {
+    let inputs = vec![InboxRankingInput {
+        row: row("future", "account", Some(EVALUATED_AT + 1), 10, false),
+        review_requested_from_me: None,
+        mentioned_me: None,
+        ci_urgency: None,
+        additions: None,
+        deletions: None,
+        configured_teammate_author: None,
+    }];
+
+    let ranking = rank_pull_request_inbox(&inputs, &context()).expect("rank future update");
+    assert!(ranking.rows.len() >= 1);
+    let age = ranking.rows[0]
+        .score_breakdown
+        .iter()
+        .find(|component| component.signal == InboxRankingSignal::AgeDays)
+        .expect("age score exists");
+    assert_eq!(age.value, InboxSignalValue::Available { raw_value: 0 });
 }
 
 #[test]

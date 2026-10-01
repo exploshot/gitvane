@@ -39,6 +39,7 @@ fn host_grant() -> Result<RemoteGrantId> {
 enum Operation {
     Immediate { value: u32 },
     Held { value: u32 },
+    Stuck { value: u32 },
     Mutation { value: u32 },
     HeldMutation { value: u32 },
     RefusedMutation { value: u32 },
@@ -57,9 +58,10 @@ impl RpcOperation for Operation {
             | Self::InvalidMutation { .. } => RpcMethod::RepositoryMutation,
             Self::UncertainMutation { .. } => RpcMethod::RepositoryMutation,
             Self::UncertainTransport { .. } => RpcMethod::RepositoryTransport,
-            Self::Immediate { .. } | Self::Held { .. } | Self::Padded { .. } => {
-                RpcMethod::RepositoryRead
-            }
+            Self::Immediate { .. }
+            | Self::Held { .. }
+            | Self::Stuck { .. }
+            | Self::Padded { .. } => RpcMethod::RepositoryRead,
         }
     }
 }
@@ -95,6 +97,7 @@ impl ReadHandler for Handler {
         match operation {
             Operation::Immediate { value }
             | Operation::Held { value }
+            | Operation::Stuck { value }
             | Operation::Mutation { value }
             | Operation::HeldMutation { value }
             | Operation::RefusedMutation { value }
@@ -111,6 +114,11 @@ impl ReadHandler for Handler {
     ) -> Result<u32> {
         self.0.started.fetch_add(1, Ordering::SeqCst);
         let value = match request.params {
+            Operation::Stuck { .. } => {
+                cancellation.cancelled().await;
+                self.0.cancelled.fetch_add(1, Ordering::SeqCst);
+                std::future::pending().await
+            }
             Operation::RefusedMutation { value } => {
                 return Err(Error::RevertMainlineRequired { commit_oid: format!("{value:040x}") });
             }
@@ -340,6 +348,32 @@ async fn dropped_request_signals_cancellation_without_freeing_server_capacity() 
     count(&state.finished, 1).await?;
     next.close().await?;
     timeout(WAIT, next_task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stuck_cancelled_read_is_aborted_and_releases_server_capacity() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut constrained = limits();
+    constrained.pending = 1;
+    let (client, task) = connect(server(Arc::clone(&state), constrained)?).await?;
+    let client = Arc::new(client);
+    let stuck_client = Arc::clone(&client);
+    let stuck =
+        tokio::spawn(
+            async move { stuck_client.request(grant()?, Operation::Stuck { value: 1 }).await },
+        );
+    count(&state.started, 1).await?;
+    stuck.abort();
+    let Err(join) = stuck.await else { panic!("aborted request must fail") };
+    assert!(join.is_cancelled(), "{join:?}");
+    count(&state.cancelled, 1).await?;
+    let replacement =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await??;
+    assert_eq!(value(replacement)?, 2);
+    assert_eq!(state.started.load(Ordering::SeqCst), 2);
+    client.close().await?;
+    timeout(WAIT, task).await???;
     Ok(())
 }
 

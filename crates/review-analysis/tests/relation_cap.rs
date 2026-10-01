@@ -31,6 +31,7 @@ fn sections(definitions: bool) -> Vec<SectionFacts> {
                 id: format!("section-{index:04}"),
                 change_kind: ReviewChangeKind::Runtime,
                 tokens,
+                content_anchor: format!("anchor-{index:04}"),
             }
         })
         .collect()
@@ -51,6 +52,7 @@ fn repeated_symbol_sections(definitions: bool) -> Vec<SectionFacts> {
                 id: format!("section-{index:04}"),
                 change_kind: ReviewChangeKind::Runtime,
                 tokens,
+                content_anchor: format!("anchor-{index:04}"),
             }
         })
         .collect()

@@ -13,8 +13,7 @@ const PATH_ORIGIN: &str = "https://github.com:443/enterprise";
 const REMOTE_ACCOUNT_ID: &str = "4711";
 const CREDENTIAL: &str = "keychain:github.com/ngg";
 const LEGACY_ACCOUNT_SEED: &str = "c3";
-const PORT_ACCOUNT_SEED: &str = "c4";
-const PATH_ACCOUNT_SEED: &str = "c5";
+const LEGACY_REPOSITORY_SEED: &str = "c4";
 const EXPECTED_ACCOUNT_ROWS: usize = 3;
 
 #[test]
@@ -23,7 +22,7 @@ fn origin_migration_backfills_and_preserves_legacy_account_identity() {
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, PREVIOUS_VERSION);
     let id = seeded_id(LEGACY_ACCOUNT_SEED);
-    let repository_id = seeded_id(PORT_ACCOUNT_SEED);
+    let repository_id = seeded_id(LEGACY_REPOSITORY_SEED);
     diesel::sql_query(format!(
         "INSERT INTO provider_account \
          (id, provider_kind, deployment, host, remote_account_id, credential_reference) \

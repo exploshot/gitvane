@@ -111,10 +111,11 @@ pub struct ReviewInventoryDiscrepancy {
     pub divergent_file_count: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ProviderCorroboration {
     Absent,
     Divergent,
+    PatchRejected { reason: String },
     Confirmed,
 }
 
@@ -685,16 +686,16 @@ fn corroborate(
     local: &ReviewDiffFileEvidence,
     previous_path: Option<&str>,
     coverage: ReviewFileLineCoverage,
-) -> ProviderCorroboration {
+) -> Result<ProviderCorroboration> {
     let Some(provider) = provider else {
-        return ProviderCorroboration::Absent;
+        return Ok(ProviderCorroboration::Absent);
     };
     if status(provider.status) != local.status
         || normalized_previous_path(provider) != previous_path
     {
-        return ProviderCorroboration::Divergent;
+        return Ok(ProviderCorroboration::Divergent);
     }
-    match provider.coverage {
+    Ok(match provider.coverage {
         ProviderPatchCoverage::Unavailable { .. } => ProviderCorroboration::Absent,
         ProviderPatchCoverage::NoTextualChanges { reason } => match coverage {
             ReviewFileLineCoverage::NoTextualChanges { reason: local_reason }
@@ -707,10 +708,13 @@ fn corroborate(
         ProviderPatchCoverage::Complete { hunk_count, line_count } => {
             match confirm_provider_patch(provider, local, hunk_count, line_count) {
                 Ok(()) => ProviderCorroboration::Confirmed,
-                Err(_) => ProviderCorroboration::Divergent,
+                Err(Error::Validation { reason }) => {
+                    ProviderCorroboration::PatchRejected { reason }
+                }
+                Err(error) => return Err(error),
             }
         }
-    }
+    })
 }
 
 struct ProofDigest(Sha256);
@@ -739,10 +743,11 @@ impl ProofDigest {
     }
 }
 
-fn corroboration_tag(value: ProviderCorroboration) -> &'static str {
+fn corroboration_tag(value: &ProviderCorroboration) -> &'static str {
     match value {
         ProviderCorroboration::Absent => "absent",
         ProviderCorroboration::Divergent => "divergent",
+        ProviderCorroboration::PatchRejected { .. } => "patch-rejected",
         ProviderCorroboration::Confirmed => "confirmed",
     }
 }
@@ -816,7 +821,10 @@ fn digest_local_file(
     }
     digest.text(local_status_tag(local.status))?;
     digest.text(inventory_coverage_tag(file.line_coverage))?;
-    digest.text(corroboration_tag(corroboration))?;
+    digest.text(corroboration_tag(&corroboration))?;
+    if let ProviderCorroboration::PatchRejected { reason } = &corroboration {
+        digest.text(&reason)?;
+    }
     match &local.patch {
         ReviewDiffPatchEvidence::Available { hunks } => {
             digest_count(digest, hunks.len(), "digest hunk")?;
@@ -839,8 +847,8 @@ pub fn reconcile_review_capture(
     capture: ProviderReviewCapture,
 ) -> Result<ReconciledReviewCapture> {
     let capture_phase = PhaseTimer::start();
-    validate_capture(&capture)?;
     checked_capture_bytes(&capture)?;
+    validate_capture(&capture)?;
     let mut provider_by_path = BTreeMap::new();
     let mut collector_ids = BTreeSet::new();
     for file in &capture.files {
@@ -904,13 +912,13 @@ pub fn reconcile_review_capture(
         }
         let previous_path = local_previous_path(local)?;
         let corroboration =
-            corroborate(provider_by_path.get(path.as_str()), local, previous_path, line_coverage);
-        match corroboration {
+            corroborate(provider_by_path.get(path.as_str()), local, previous_path, line_coverage)?;
+        match &corroboration {
             ProviderCorroboration::Confirmed => {
                 corroborated_file_count =
                     checked_increment(corroborated_file_count, "corroborated file")?;
             }
-            ProviderCorroboration::Divergent => {
+            ProviderCorroboration::Divergent | ProviderCorroboration::PatchRejected { .. } => {
                 divergent_file_count = checked_increment(divergent_file_count, "divergent file")?;
             }
             ProviderCorroboration::Absent => {

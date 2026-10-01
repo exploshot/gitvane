@@ -226,6 +226,28 @@ fn degrades_patch_counter_and_raw_line_mismatches_to_local_evidence() {
 }
 
 #[test]
+fn records_provider_patch_rejection_reason_in_the_reconciliation_proof() {
+    let fixture = fixture();
+    let mut first_failure = complete_file();
+    first_failure.patch = Some(b"invalid patch\n".to_vec());
+    let first = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        capture(&fixture, vec![first_failure]),
+    )
+    .expect("reconcile rejected provider patch");
+
+    let mut second_failure = complete_file();
+    second_failure.patch = Some(b"@@ -1 +1 @@\n-before\n+other\n".to_vec());
+    let second = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        capture(&fixture, vec![second_failure]),
+    )
+    .expect("reconcile mismatched provider patch");
+
+    assert_ne!(first.proof.digest, second.proof.digest);
+}
+
+#[test]
 fn reconciles_raw_no_newline_markers() {
     let (directory, capture) = no_newline_capture(b"before", b"after", NO_NEWLINE_PATCH);
 
@@ -562,7 +584,7 @@ fn binds_scope_and_acquisition_fence_into_the_digest() {
 #[test]
 fn rejects_an_aggregate_capture_over_the_byte_limit_before_git_access() {
     let fixture = fixture();
-    let files = (0..(MAX_REVIEW_ANALYSIS_JSON_BYTES / (2 * MAX_REVIEW_PATH_BYTES) + 1))
+    let mut files = (0..(MAX_REVIEW_ANALYSIS_JSON_BYTES / (2 * MAX_REVIEW_PATH_BYTES) + 1))
         .map(|index| {
             let path = format!("src/{}{:04}", "a".repeat(MAX_REVIEW_PATH_BYTES - 8), index);
             let previous_path =
@@ -579,6 +601,7 @@ fn rejects_an_aggregate_capture_over_the_byte_limit_before_git_access() {
             }
         })
         .collect::<Vec<_>>();
+    files[0].collector_id.clear();
     let capture = capture(&fixture, files);
     let dynamic_bytes = capture.files.iter().fold(0usize, |total, file| {
         total
@@ -589,5 +612,9 @@ fn rejects_an_aggregate_capture_over_the_byte_limit_before_git_access() {
     assert!(dynamic_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES);
     let result = reconcile_review_capture("/not/a/repository", capture);
 
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason })
+            if reason == "provider review capture bytes exceed the capture limit"
+    ));
 }

@@ -25,6 +25,14 @@ pub use crate::gitlab_sync::{
 };
 
 pub const MINIMUM_GITLAB_VERSION: [u32; 2] = [18, 0];
+pub const GITLAB_VERSION_UPDATE_POLICY: &str = "GitLab 18.0 or newer REST v4 is accepted; live support for each release requires smoke acceptance";
+
+pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
+    Capability::ReviewSummaries,
+    Capability::CheckRuns,
+    Capability::TeamMembership,
+    Capability::NativeStacks,
+];
 
 const GITLAB_QUERY_STATE_KEY: &str = "state";
 pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
@@ -47,11 +55,18 @@ pub struct GitlabAdapter {
     client: ApiClient,
 }
 
+pub struct GitlabCompatibility {
+    pub version: crate::contract::capability::ServerVersion,
+    pub supported: CapabilitySet,
+    pub unavailable: &'static [Capability],
+}
+
 impl GitlabAdapter {
     pub fn new(client: ApiClient) -> Result<Self> {
         if client.scope().instance().kind() != ProviderKind::GitLab {
             return Err(wire::rejected("provider kind"));
         }
+        client.scope().instance().origin().gitlab_graphql_url()?;
         Ok(Self { client })
     }
     pub fn save_credential(
@@ -109,6 +124,15 @@ impl GitlabAdapter {
             });
         }
         Ok(version)
+    }
+
+    pub async fn verify_compatibility(&self) -> Result<GitlabCompatibility> {
+        let version = self.verify_connection().await?;
+        Ok(GitlabCompatibility {
+            version,
+            supported: self.capabilities(),
+            unavailable: &GITLAB_UNAVAILABLE_CAPABILITIES,
+        })
     }
 
     pub async fn verify_account(&self) -> Result<AccountId> {
@@ -506,14 +530,14 @@ impl GitlabAdapter {
             comments: vec![comment.clone()],
         }
         .validated()?;
-        let current = self.change_request(repository, number).await?;
-        if current.head_oid != version.head_oid || current.base_oid != version.base_oid {
-            return Err(wire::rejected("review head changed"));
-        }
         let base = version.base_oid.as_ref().ok_or_else(|| wire::rejected("diff base SHA"))?;
         let start = version.start_oid.as_ref().ok_or_else(|| wire::rejected("diff start SHA"))?;
         wire::commit_oid(base, "base_sha")?;
         wire::commit_oid(start, "start_sha")?;
+        let current = self.review_diff_version(repository, number, &version.head_oid, base).await?;
+        if current.start_oid.as_deref() != Some(start) {
+            return Err(wire::rejected("review diff start changed"));
+        }
         if comment.line == 0 {
             return Err(wire::rejected("comment line"));
         }
@@ -542,6 +566,11 @@ pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<Re
     let full_path = wire::text(value, "path_with_namespace")?;
     RepositoryLocator::parse(&full_path)?;
     let upstream = wire::optional_object(value, "forked_from_project")?;
+    let upstream_full_path =
+        upstream.map(|project| wire::text(project, "path_with_namespace")).transpose()?;
+    if let Some(path) = &upstream_full_path {
+        RepositoryLocator::parse(path)?;
+    }
     let permissions = match wire::optional_object(value, "permissions")? {
         None => RepositoryPermissions::default(),
         Some(permissions) => {
@@ -568,9 +597,7 @@ pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<Re
         upstream: upstream
             .map(|value| wire::count(value, "id").map(RemoteRepositoryId::from_number))
             .transpose()?,
-        upstream_full_path: upstream
-            .map(|value| wire::text(value, "path_with_namespace"))
-            .transpose()?,
+        upstream_full_path,
         permissions,
         web_url: web_url_within(&wire::text(value, "web_url")?, instance.web_origin(), "web_url")?,
     })

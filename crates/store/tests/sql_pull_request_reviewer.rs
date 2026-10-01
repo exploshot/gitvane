@@ -1,5 +1,8 @@
 // see NGG-339
 
+use std::cell::Cell;
+
+use diesel::connection::{set_default_instrumentation, Instrumentation, InstrumentationEvent};
 use shared_errors::Error;
 use shared_types::{PrQuery, PrQueryState};
 use store::{
@@ -27,7 +30,26 @@ const MATCHING_POPULATION: usize = 2;
 const PATH_SHAPED_LOGIN: &str = "../etc/passwd";
 const PRESET_SEEDED_POPULATION: usize = 2;
 const MIXED_CASE_ACCOUNT_LOGIN: &str = "OctoCat";
-const MIXED_PAGE_ITEMS: usize = 4;
+const MIXED_PAGE_ITEMS: usize = 5;
+const CHUNKED_REVIEWER_NUMBER: i32 = 6;
+const REVIEWER_INSERT_CHUNK_ROWS: usize = 200;
+const REVIEWERS_ACROSS_CHUNKS: usize = REVIEWER_INSERT_CHUNK_ROWS + 1;
+const REVIEWER_INSERT_TABLE: &str = "pull_request_reviewer";
+
+thread_local! {
+    static REVIEWER_INSERT_QUERIES: Cell<usize> = const { Cell::new(0) };
+}
+
+fn count_reviewer_insert_queries() -> Option<Box<dyn Instrumentation>> {
+    Some(Box::new(|event: InstrumentationEvent<'_>| {
+        if let InstrumentationEvent::StartQuery { query, .. } = event {
+            let sql = query.to_string();
+            if sql.starts_with("INSERT") && sql.contains(REVIEWER_INSERT_TABLE) {
+                REVIEWER_INSERT_QUERIES.with(|count| count.set(count.get() + 1));
+            }
+        }
+    }))
+}
 
 fn seed_provider(connection: &mut diesel::SqliteConnection) {
     store::upsert_provider_account(connection, &provider_account()).expect("account written");
@@ -48,6 +70,18 @@ fn reviewer(
     state: PullRequestReviewerState,
 ) -> PullRequestReviewer {
     PullRequestReviewer { login: login.to_string(), kind, state }
+}
+
+fn chunk_reviewers(start: usize, count: usize) -> Vec<PullRequestReviewer> {
+    (start..start + count)
+        .map(|index| {
+            reviewer(
+                &format!("chunk-reviewer-{index:03}"),
+                PullRequestReviewerKind::User,
+                PullRequestReviewerState::Requested,
+            )
+        })
+        .collect()
 }
 
 fn observation(
@@ -330,6 +364,8 @@ fn a_page_without_a_reviewer_field_keeps_the_cached_set_and_an_empty_set_clears_
 
 #[test]
 fn multi_item_page_replaces_only_present_reviewer_sets() {
+    set_default_instrumentation(count_reviewer_insert_queries)
+        .expect("install reviewer insert query counter");
     let directory = scratch();
     let mut connection = open_in(directory.path());
     seed_provider(&mut connection);
@@ -369,40 +405,55 @@ fn multi_item_page_replaces_only_present_reviewer_sets() {
             REQUESTED_NUMBER,
             &head,
             None,
-            Some(vec![reviewer(
-                OTHER_LOGIN,
-                PullRequestReviewerKind::User,
-                PullRequestReviewerState::Approved,
-            )]),
+            Some(chunk_reviewers(0, MAX_PULL_REQUEST_REVIEWERS)),
         ),
         observation(AUTHOR_ONLY_NUMBER, &head, None, None),
         observation(
             TEAM_ONLY_NUMBER,
             &head,
             None,
-            Some(vec![reviewer(
-                ACCOUNT_LOGIN,
-                PullRequestReviewerKind::Team,
-                PullRequestReviewerState::Requested,
-            )]),
+            Some(chunk_reviewers(MAX_PULL_REQUEST_REVIEWERS, MAX_PULL_REQUEST_REVIEWERS)),
         ),
         observation(APPROVED_NUMBER, &head, None, Some(Vec::new())),
+        observation(
+            CHUNKED_REVIEWER_NUMBER,
+            &head,
+            None,
+            Some(chunk_reviewers(REVIEWERS_ACROSS_CHUNKS - 1, 1)),
+        ),
     ];
     assert_eq!(page_items.len(), MIXED_PAGE_ITEMS);
+    REVIEWER_INSERT_QUERIES.with(|count| count.set(0));
     let outcome = ingest(&mut connection, 2, page_items);
 
-    assert_eq!(outcome.inserted, 2);
+    assert_eq!(outcome.inserted, 3);
     assert_eq!(outcome.updated, 2);
     assert_eq!(outcome.reviewer_replacement.removed, 1);
-    assert_eq!(outcome.reviewer_replacement.inserted, 2);
+    assert_eq!(outcome.reviewer_replacement.inserted, REVIEWERS_ACROSS_CHUNKS);
+    assert!(outcome.reviewer_replacement.inserted > REVIEWER_INSERT_CHUNK_ROWS);
+    REVIEWER_INSERT_QUERIES.with(|count| assert_eq!(count.get(), 2));
     assert_eq!(record_for(&mut connection, REQUESTED_NUMBER).id, first_id);
     assert_eq!(record_for(&mut connection, AUTHOR_ONLY_NUMBER).id, second_id);
-    assert_eq!(reviewers_of(&mut connection, &first_id), vec![OTHER_LOGIN.to_string()]);
+    assert_eq!(
+        store::list_pull_request_reviewers(&mut connection, &first_id)
+            .expect("first reviewer set listed"),
+        chunk_reviewers(0, MAX_PULL_REQUEST_REVIEWERS)
+    );
     assert_eq!(reviewers_of(&mut connection, &second_id), vec![OTHER_LOGIN.to_string()]);
     let third_id = record_for(&mut connection, TEAM_ONLY_NUMBER).id;
-    assert_eq!(reviewers_of(&mut connection, &third_id), vec![ACCOUNT_LOGIN.to_string()]);
+    assert_eq!(
+        store::list_pull_request_reviewers(&mut connection, &third_id)
+            .expect("third reviewer set listed"),
+        chunk_reviewers(MAX_PULL_REQUEST_REVIEWERS, MAX_PULL_REQUEST_REVIEWERS)
+    );
     let fourth_id = record_for(&mut connection, APPROVED_NUMBER).id;
     assert!(reviewers_of(&mut connection, &fourth_id).is_empty());
+    let fifth_id = record_for(&mut connection, CHUNKED_REVIEWER_NUMBER).id;
+    assert_eq!(
+        store::list_pull_request_reviewers(&mut connection, &fifth_id)
+            .expect("fifth reviewer set listed"),
+        chunk_reviewers(REVIEWERS_ACROSS_CHUNKS - 1, 1)
+    );
 }
 
 #[test]

@@ -97,17 +97,6 @@ impl PullRequestRepository {
             });
         }
 
-        let labels_json = match &record.labels {
-            Some(labels) => Some(crate::sql::records::serialize_labels(labels)?),
-            None => None,
-        };
-        let assignees_json = record
-            .facts
-            .assignees
-            .as_ref()
-            .map(|names| crate::sql::records::serialize_labels(names))
-            .transpose()?;
-
         let previous: Option<DbPullRequest> = pull_request_dsl::pull_request
             .find(&record.id)
             .select(DbPullRequest::as_select())
@@ -135,6 +124,16 @@ impl PullRequestRepository {
     ) -> Result<(PullRequestMetadataChange, Option<CommitOid>)> {
         use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 
+        let labels_json = match &record.labels {
+            Some(labels) => Some(crate::sql::records::serialize_labels(labels)?),
+            None => None,
+        };
+        let assignees_json = record
+            .facts
+            .assignees
+            .as_ref()
+            .map(|names| crate::sql::records::serialize_labels(names))
+            .transpose()?;
         let presence = record.facts.presence;
         let assignees_json = merged_fact(
             presence.assignees,

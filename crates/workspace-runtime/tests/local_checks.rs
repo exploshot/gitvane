@@ -8,7 +8,7 @@ use shared_errors::WorkerProcessWaitError;
 use shared_errors::{Error, WorkerError};
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
-use workspace_runtime::local_checks::{classify_wait, run_local_check_suite};
+use workspace_runtime::local_checks::{classify_wait, finish_check, run_local_check_suite};
 
 const PR_ID: &str = "fixture-pr";
 const AUTHOR: &str = "GitVane";
@@ -183,6 +183,24 @@ fn recorded_zero_exit_does_not_pass_after_worker_failure() {
         .filter(|status| matches!(status, LocalCheckStatus::LaunchFailed { .. }))
         .count();
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn check_and_cleanup_failures_are_both_preserved() {
+    let check =
+        Error::Repo { operation: "run_local_check", path: None, detail: "check marker".to_owned() };
+    let cleanup = Error::Worktree {
+        operation: "remove_local_check_worktree",
+        detail: "cleanup marker".to_owned(),
+    };
+    let error = finish_check(Err(check), Err(cleanup)).expect_err("both failures");
+    match error {
+        Error::LocalCheckCleanupFailed { check, cleanup } => {
+            assert!(check.to_string().contains("check marker"));
+            assert!(cleanup.to_string().contains("cleanup marker"));
+        }
+        other => panic!("wrong error: {other}"),
+    }
 }
 
 #[tokio::test]

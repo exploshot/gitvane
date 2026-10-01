@@ -252,6 +252,13 @@ pub enum Error {
         rollback_detail: String,
     },
 
+    #[error("local check failed ({check}); worktree cleanup also failed: {cleanup}")]
+    LocalCheckCleanupFailed {
+        #[source]
+        check: Box<Error>,
+        cleanup: Box<Error>,
+    },
+
     #[error("worktree index remains locked after bounded retries: {worktree_path}")]
     WorktreeLockedByAgent { worktree_path: String },
 

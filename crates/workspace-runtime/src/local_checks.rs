@@ -147,10 +147,21 @@ async fn run_one(
     let worktree = git_engine::create_local_check_worktree(repo_path, head_oid)?;
     let result = execute_in_worktree(search_path, executable, &definition, &worktree).await;
     let cleanup = worktree.remove();
+    finish_check(result, cleanup)
+}
+
+pub fn finish_check(
+    result: Result<LocalCheckResult, Error>,
+    cleanup: Result<(), Error>,
+) -> Result<LocalCheckResult, Error> {
     match (result, cleanup) {
         (Ok(result), Ok(())) => Ok(result),
         (Err(error), Ok(())) => Err(error),
-        (Ok(_), Err(error)) | (Err(_), Err(error)) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Err(check), Err(cleanup)) => Err(Error::LocalCheckCleanupFailed {
+            check: Box::new(check),
+            cleanup: Box::new(cleanup),
+        }),
     }
 }
 

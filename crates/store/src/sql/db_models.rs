@@ -43,6 +43,7 @@ const MISSING_FAILURE_DETAIL: &str =
     "failed stack operation row is missing its failure_detail column";
 const MISSING_FAILURE_CAUSE: &str =
     "provider sync failure row is missing its failure cause columns";
+const INVALID_FAILURE_STATUS: &str = "provider sync failure status is outside the supported range";
 
 pub(crate) fn failure_columns(
     failure: &Option<PullRequestSyncFailure>,
@@ -65,7 +66,10 @@ pub(crate) fn failure_from_columns(
 ) -> Result<Option<PullRequestSyncFailure>> {
     match (failure, code, message) {
         (Some(PullRequestSyncFailure::Provider(_)), Some(code), Some(message)) => {
-            let status_code = status.and_then(|value| u16::try_from(value).ok());
+            let status_code = status
+                .map(u16::try_from)
+                .transpose()
+                .map_err(|_| Error::Validation { reason: INVALID_FAILURE_STATUS.to_string() })?;
             Ok(Some(PullRequestSyncFailure::provider(&code, status_code, &message)))
         }
         (Some(PullRequestSyncFailure::Provider(_)), _, _) => {

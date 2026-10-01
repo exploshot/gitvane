@@ -4,7 +4,7 @@ use store::{MIGRATIONS, ProviderAccountRegistration, RecordId, StoredProviderKin
 
 use crate::sql_support::{open_in, provider_account, revert_after, scratch, seeded_id};
 
-const PREVIOUS_VERSION: &str = "00000000000056";
+const PREVIOUS_VERSION: &str = "00000000000057";
 const ORIGIN_VERSION: &str = "00000000000058";
 const ACCOUNT_HOST: &str = "github.com";
 const DEFAULT_ORIGIN: &str = "https://github.com:443";

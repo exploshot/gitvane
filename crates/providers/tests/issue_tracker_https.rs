@@ -737,11 +737,19 @@ async fn asset_urls_allow_only_same_https_origin_and_context() {
         "/youtrack-evil/avatar.png",
         "/youtrack/nested/../avatar.png",
         "/youtrack/%2e%2e/youtrack/avatar.png",
+        "avatars/%2e%2e/secret.png",
+        "avatars/%2e",
         "avatar.png#fragment",
         "avatars/%2fsecret",
+        "avatars/%2f",
+        "avatars/%5c",
+        "avatars/%00",
+        "avatars/%7f",
+        "avatars/bad%GG.png",
+        "avatars/%FF.png",
         "avatar\\other.png",
     ];
-    assert_eq!(denied.len(), 11);
+    assert_eq!(denied.len(), 19);
     for url in denied {
         let mut metadata = issue();
         metadata["project"]["iconUrl"] = json!(url);
@@ -757,8 +765,9 @@ async fn asset_urls_allow_only_same_https_origin_and_context() {
     let allowed = [
         ("/youtrack", "GET /youtrack HTTP/1.1"),
         ("avatars/me.png?size=small", "GET /youtrack/avatars/me.png?size=small HTTP/1.1"),
+        ("avatars/report%20final.png", "GET /youtrack/avatars/report%20final.png HTTP/1.1"),
     ];
-    assert_eq!(allowed.len(), 2);
+    assert_eq!(allowed.len(), 3);
     for (url, request) in allowed {
         let mut metadata = issue();
         metadata["project"]["iconUrl"] = json!(url);

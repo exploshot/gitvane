@@ -920,15 +920,25 @@ impl DaemonReadBinding {
         }
         stop.checkpoint()?;
         let repository_lease = self.worker_repository_lease(bound.admission(), &owner, task_id)?;
-        let (process, output) = start_owned_process(
+        let started = start_owned_process(
             Arc::clone(&self.leases),
             worktree,
             &owner,
             task_id.as_str(),
             WorkerTiming { ttl: host.ttl, heartbeat_interval: host.heartbeat },
             WorkerProcessLaunch { profile, input, limits: host.limits },
-        )
-        .map_err(worker_error)?;
+        );
+        let (process, output) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                remove_worker_repository_lease(
+                    &self.worker_repository_leases,
+                    bound.grant.admission.common(),
+                    &repository_lease,
+                )?;
+                return Err(worker_error(error));
+            }
+        };
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
         let process = Arc::new(process);
         let (activate, activation) = oneshot::channel();
@@ -978,6 +988,7 @@ impl DaemonReadBinding {
         task_id: &WorkerTaskId,
     ) -> Result<Arc<RepositoryLeaseHold>> {
         let mut held = lock(&self.worker_repository_leases)?;
+        held.retain(|_, lease| lease.strong_count() > 0);
         if let Some(existing) = held.get(admission.common()).and_then(Weak::upgrade) {
             let current = inspect_repository_lease(Arc::clone(&self.scope), admission)?;
             if current.as_ref().is_some_and(|view| {
@@ -997,6 +1008,22 @@ impl DaemonReadBinding {
         held.insert(admission.common().to_path_buf(), Arc::downgrade(&permit));
         Ok(permit)
     }
+}
+
+fn remove_worker_repository_lease(
+    repository_leases: &Mutex<BTreeMap<PathBuf, Weak<RepositoryLeaseHold>>>,
+    common: &Path,
+    repository_lease: &Arc<RepositoryLeaseHold>,
+) -> Result<()> {
+    let mut held = lock(repository_leases)?;
+    if held
+        .get(common)
+        .and_then(Weak::upgrade)
+        .is_some_and(|existing| Arc::ptr_eq(&existing, repository_lease))
+    {
+        held.remove(common);
+    }
+    Ok(())
 }
 
 fn worker_repository_lease(

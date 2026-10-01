@@ -1,5 +1,5 @@
 use super::*;
-use shared_types::remote_workers::WorkerOutcome;
+use shared_types::remote_workers::{WorkerOutcome, WorkerProfileLabel};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 struct NoopCloneProgressPublisher;
@@ -115,6 +115,79 @@ fn recorded_exit_does_not_hide_worker_failure() {
 }
 fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
+}
+
+#[tokio::test]
+async fn failed_worker_launch_removes_its_repository_lease_entry() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-worker-launch-failed");
+    binding.session_opened(&session).unwrap();
+    let grant_id = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let profile_id = WorkerProfileId::try_from("failed-launch".to_owned()).unwrap();
+    let profile = WorkerProfile {
+        profile_id: profile_id.clone(),
+        label: WorkerProfileLabel::try_from("failed-launch".to_owned()).unwrap(),
+    };
+    let process =
+        WorkerProcessProfile::new(PathBuf::from("/bin/sh"), Vec::new(), Vec::new()).unwrap();
+    let host = WorkerHost::new(
+        vec![(profile, process)],
+        WorkerProcessLimits {
+            max_runtime: Duration::from_secs(1),
+            termination_grace: Duration::from_secs(1),
+            drain_deadline: Duration::from_secs(1),
+            output_updates: agents::MAX_WORKER_OUTPUT_UPDATES,
+        },
+        Duration::ZERO,
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    let binding = binding.with_worker_host(host);
+    let task_id = WorkerTaskId::try_from("failed-launch-task".to_owned()).unwrap();
+    let request = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(1).unwrap(),
+        grant_id,
+        method: RpcMethod::RepositoryWorkerControl,
+        params: RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
+            profile_id,
+            task_id,
+            input: WorkerTaskInput::try_from("input".to_owned()).unwrap(),
+        }),
+    };
+    let requests = [request];
+    let launch_population = requests.len();
+    assert!(launch_population >= 1);
+    for request in requests {
+        assert!(binding.execute(request, Cancellation::default()).await.is_err());
+    }
+    let entries = lock(&binding.worker_repository_leases).unwrap();
+    assert_eq!(entries.len(), 0);
+}
+
+#[test]
+fn repository_lease_insert_prunes_dead_entries() {
+    let (root, scope, _, binding) = fixture();
+    let second_root = tempfile::tempdir().unwrap();
+    git2::Repository::init(second_root.path()).unwrap();
+    enroll(&scope, second_root.path());
+    let roots = [root.path(), second_root.path()];
+    let population = roots.len();
+    assert!(population >= 2);
+    for (index, path) in roots.iter().enumerate() {
+        let task_id = WorkerTaskId::try_from(format!("lease-task-{index}")).unwrap();
+        let lease = binding
+            .worker_repository_lease(Arc::new(scope.admit(path).unwrap()), "worker", &task_id)
+            .unwrap();
+        drop(lease);
+    }
+    let entries = lock(&binding.worker_repository_leases).unwrap();
+    let live = entries.values().filter(|lease| lease.strong_count() > 0).count();
+    assert!(live >= 1);
+    assert_eq!(entries.len(), 1);
 }
 use shared_types::JobPhase;
 use shared_types::remote_clone::{

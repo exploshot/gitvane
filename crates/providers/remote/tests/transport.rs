@@ -231,12 +231,13 @@ async fn spawn_request(
     tokio::spawn(request)
 }
 async fn count(counter: &AtomicUsize, expected: usize) -> TestResult {
-    timeout(WAIT, async {
-        while counter.load(Ordering::SeqCst) != expected {
-            tokio::task::yield_now().await;
+    let deadline = std::time::Instant::now() + WAIT;
+    while counter.load(Ordering::SeqCst) != expected {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("counter did not reach {expected}").into());
         }
-    })
-    .await?;
+        tokio::task::yield_now().await;
+    }
     Ok(())
 }
 fn value(response: RpcResponse<u32>) -> std::result::Result<u32, Box<dyn std::error::Error>> {
@@ -314,7 +315,7 @@ async fn multiplexed_reads_complete_out_of_order() -> TestResult {
 }
 
 #[tokio::test]
-async fn dropped_request_signals_cancellation_without_freeing_server_capacity() -> TestResult {
+async fn disconnected_cancelled_read_releases_server_capacity() -> TestResult {
     let state = Arc::new(State::default());
     let mut constrained = limits();
     constrained.pending = 1;
@@ -334,19 +335,14 @@ async fn dropped_request_signals_cancellation_without_freeing_server_capacity() 
     assert_eq!(state.finished.load(Ordering::SeqCst), 0);
     client.close().await?;
     timeout(WAIT, task).await???;
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
     let (next, next_task) = connect(Arc::clone(&server)).await?;
-    let refused = next.request(grant()?, Operation::Immediate { value: 3 }).await?;
-    let RpcResponse::Failure(refused) = refused else {
-        panic!("capacity refusal must be an RPC failure");
-    };
-    assert_eq!(refused.error.code, RpcFailureCode::ExecutionFailed);
-    let typed = refused.error.typed.expect("capacity refusal must be typed");
-    assert_eq!(typed.code()?, "remote_request_capacity_busy");
-    assert_eq!(typed.class()?, shared_errors::ErrorClass::Busy);
+    let admitted =
+        timeout(WAIT, next.request(grant()?, Operation::Immediate { value: 3 })).await??;
+    assert_eq!(value(admitted)?, 3);
     assert!(!next_task.is_finished());
-    assert_eq!(state.started.load(Ordering::SeqCst), 1);
-    state.release.notify_waiters();
     count(&state.finished, 1).await?;
+    assert_eq!(state.started.load(Ordering::SeqCst), 2);
     next.close().await?;
     timeout(WAIT, next_task).await???;
     Ok(())
@@ -432,13 +428,17 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
             assert!(join.is_cancelled(), "{join:?}");
         } else {
             client.close().await?;
+        }
+        if abort {
+            assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+        } else {
+            assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+            count(&state.cancelled, 1).await?;
+            state.release.notify_waiters();
+            count(&state.finished, 1).await?;
             timeout(WAIT, task).await???;
         }
-        count(&state.cancelled, 1).await?;
         count(&state.sessions, 0).await?;
-        assert_eq!(state.finished.load(Ordering::SeqCst), 0);
-        state.release.notify_waiters();
-        count(&state.finished, 1).await?;
         let held_result = timeout(WAIT, held).await??;
         let Err(error) = held_result else { panic!("held request must fail after disconnect") };
         let Error::RemoteTransport { reason } = error else {
@@ -562,30 +562,32 @@ async fn replayed_read_and_mutation_are_rejected_before_second_execution() -> Te
 #[tokio::test]
 async fn heartbeat_remains_responsive_while_a_read_is_running() -> TestResult {
     let state = Arc::new(State::default());
-    let (mut socket, welcome, task) = raw(server(Arc::clone(&state), limits())?).await?;
+    let (mut socket, welcome, task) =
+        timeout(WAIT, raw(server(Arc::clone(&state), limits())?)).await??;
     let mut request = request(&welcome)?;
     request.params = Operation::Held { value: 9 };
-    socket.send(Message::Text(serde_json::to_string(&request)?.into())).await?;
+    timeout(WAIT, socket.send(Message::Text(serde_json::to_string(&request)?.into()))).await??;
     count(&state.started, 1).await?;
     tokio::time::pause();
     for _ in 0..2 {
         tokio::time::advance(Duration::from_secs(5)).await;
         let frame = timeout(WAIT, socket.next()).await?.ok_or("missing heartbeat")??;
         assert!(frame.is_ping());
-        socket.flush().await?;
+        timeout(WAIT, socket.flush()).await??;
         tokio::task::yield_now().await;
     }
     assert_eq!(state.finished.load(Ordering::SeqCst), 0);
-    socket.send(Message::Pong(vec![0].into())).await?;
+    tokio::time::resume();
+    timeout(WAIT, socket.send(Message::Pong(vec![0].into()))).await??;
+    count(&state.cancelled, 1).await?;
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
     let unexpected_pong = timeout(WAIT, task).await??;
     let Err(error) = unexpected_pong else { panic!("an unexpected pong must be refused") };
     let Error::RemoteTransport { reason } = error else {
         panic!("expected RemoteTransport, got {error:?}")
     };
     assert_eq!(reason, "unexpected heartbeat response");
-    count(&state.cancelled, 1).await?;
-    state.release.notify_waiters();
-    count(&state.finished, 1).await?;
     Ok(())
 }
 

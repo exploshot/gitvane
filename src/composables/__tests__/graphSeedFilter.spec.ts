@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { clearGraphSeedFilters, graphSeedFilterFor, seedGraphFilter, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
-import { fetchCommitGraph } from '@/composables/useRepository'
+import { fetchCommitGraph, fetchRepositoryChangeTokenSeed } from '@/composables/useRepository'
 
-const { getCommitGraph } = vi.hoisted(() => ({ getCommitGraph: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getCommitGraph } }))
+const { getCommitGraph, getRepositoryChangeToken } = vi.hoisted(() => ({ getCommitGraph: vi.fn(), getRepositoryChangeToken: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getCommitGraph, getRepositoryChangeToken } }))
 beforeEach(() => { clearGraphSeedFilters(); vi.resetAllMocks() })
 
 it('retains hidden refs while solo is active and restores them when solo is cleared', () => {
@@ -38,4 +38,11 @@ it('passes the selected pin to the graph request', async () => {
   getCommitGraph.mockResolvedValue({ status: 'ok', data: { nodes: [], layout: [] } })
   await fetchCommitGraph('/repo', pinnedSha)
   expect(getCommitGraph).toHaveBeenCalledWith('/repo', null, pinnedSha)
+})
+
+it('propagates a rejected change token request', async () => {
+  const failure = new Error('Change token IPC failed')
+  getRepositoryChangeToken.mockRejectedValueOnce(failure)
+
+  await expect(fetchRepositoryChangeTokenSeed('/repo')).rejects.toBe(failure)
 })

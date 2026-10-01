@@ -47,10 +47,6 @@ export function fetchSubtrees(repoPath: string, job: JobId): Promise<Result<Subt
 }
 
 export async function fetchRepositoryChangeTokenSeed(repoPath: string): Promise<string | null> {
-  try {
-    const result = await commands.getRepositoryChangeToken(repoPath)
-    return result.status === 'ok' && isRepositoryChangeToken(result.data) ? result.data : null
-  } catch {
-    return null
-  }
+  const result = await commands.getRepositoryChangeToken(repoPath)
+  return result.status === 'ok' && isRepositoryChangeToken(result.data) ? result.data : null
 }

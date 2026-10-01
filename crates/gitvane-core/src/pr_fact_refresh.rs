@@ -13,6 +13,7 @@ use crate::provider_adapter::{
 };
 
 const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
+pub const TARGET_LISTING_RETRY_SECONDS: u64 = 30;
 
 pub type FactRefreshEmitter = Arc<dyn Fn(PrFactRefreshEvent) -> Result<()> + Send + Sync>;
 
@@ -50,6 +51,12 @@ enum FactRefreshRunState {
     Running,
     RerunRequested,
     Cancelled,
+}
+
+#[derive(Clone, Copy)]
+enum FactRefreshResult {
+    Completed { should_backoff: bool },
+    TargetListingFailed,
 }
 
 struct QueuedConnection<C> {
@@ -104,9 +111,9 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                 let Some(connection) = connection else {
                     break;
                 };
-                let should_backoff =
+                let refresh_result =
                     match queue.refresh(&provider_account_id, &connection, &emit).await {
-                        Ok(should_backoff) => should_backoff,
+                        Ok(result) => result,
                         Err(error) => {
                             eprintln!("PR fact refresh event failed: {error}");
                             queue.pending.lock().await.remove(&provider_account_id);
@@ -114,7 +121,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                         }
                     };
                 let retry_delay =
-                    match queue.retry_delay(&provider_account_id, should_backoff).await {
+                    match queue.retry_delay(&provider_account_id, refresh_result).await {
                         Ok(delay) => delay,
                         Err(error) => {
                             eprintln!("PR fact refresh retry deadline failed: {error}");
@@ -194,8 +201,11 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
     async fn retry_delay(
         &self,
         provider_account_id: &str,
-        should_backoff: bool,
+        refresh_result: FactRefreshResult,
     ) -> Result<Option<Duration>> {
+        if matches!(refresh_result, FactRefreshResult::TargetListingFailed) {
+            return Ok(Some(Duration::from_secs(TARGET_LISTING_RETRY_SECONDS)));
+        }
         let account_id = store::RecordId::parse(provider_account_id)?;
         let deadline = self.sql.next_conflict_retry_after(account_id).await?;
         let Some(deadline) = deadline else { return Ok(None) };
@@ -204,7 +214,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
             deadline
                 .checked_sub(now)
                 .ok_or_else(|| Error::Validation { reason: INVALID_RETRY_TIME.to_owned() })?
-        } else if should_backoff {
+        } else if matches!(refresh_result, FactRefreshResult::Completed { should_backoff: true }) {
             CONFLICT_DETAIL_RETRY_SECONDS
         } else {
             return Ok(Some(Duration::ZERO));
@@ -219,18 +229,19 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
         provider_account_id: &str,
         connection: &C,
         emit: &FactRefreshEmitter,
-    ) -> Result<bool> {
+    ) -> Result<FactRefreshResult> {
         let mut cursor = None;
         let mut should_backoff = false;
         loop {
             let page = match self.sql.list_pull_request_cache_targets(cursor).await {
                 Ok(page) => page,
-                Err(_) => {
+                Err(error) => {
+                    eprintln!("PR fact refresh target listing failed: {error}");
                     emit(PrFactRefreshEvent {
                         provider_account_id: provider_account_id.to_owned(),
                         outcome: PrFactRefreshOutcome::TargetListingFailed,
                     })?;
-                    return Ok(true);
+                    return Ok(FactRefreshResult::TargetListingFailed);
                 }
             };
             for target in page.targets {
@@ -266,7 +277,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
             }
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
-                None => return Ok(should_backoff),
+                None => return Ok(FactRefreshResult::Completed { should_backoff }),
             }
         }
     }

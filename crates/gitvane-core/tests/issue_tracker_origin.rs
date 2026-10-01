@@ -25,6 +25,7 @@ const LOCKED_BASE_URL: &str = "https://locked.example/";
 const HEALTHY_CONNECTION_ID: &str = "healthy-tracker";
 const HEALTHY_BASE_URL: &str = "https://healthy.example/";
 const HEALTHY_TOKEN: &[u8] = b"healthy-token";
+const INDEPENDENT_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct TrackerCredentialFixture;
 
@@ -359,6 +360,53 @@ async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
         .await
         .unwrap();
     assert_eq!(calls, 3);
+}
+
+#[tokio::test]
+async fn slow_project_list_fetch_does_not_block_another_connection() {
+    let cache = Arc::new(ProjectListCache::new());
+    let (started_sender, started_receiver) = tokio::sync::oneshot::channel();
+    let (release_sender, release_receiver) = tokio::sync::oneshot::channel();
+    let slow_cache = Arc::clone(&cache);
+    let slow = tokio::spawn(async move {
+        slow_cache
+            .get_or_fetch("slow", &[], false, || async move {
+                started_sender.send(()).unwrap();
+                release_receiver.await.unwrap();
+                Ok(Ok(HashSet::from(["SLOW".to_owned()])))
+            })
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    started_receiver.await.unwrap();
+    let shared_cache = Arc::clone(&cache);
+    let shared = tokio::spawn(async move {
+        shared_cache
+            .get_or_fetch("slow", &[], false, || async {
+                Ok(Ok(HashSet::from(["DUPLICATE".to_owned()])))
+            })
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    tokio::task::yield_now().await;
+    let fast = tokio::time::timeout(
+        INDEPENDENT_FETCH_TIMEOUT,
+        cache.get_or_fetch("fast", &[], false, || async {
+            Ok(Ok(HashSet::from(["FAST".to_owned()])))
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    assert!(fast.contains("FAST"));
+    release_sender.send(()).unwrap();
+    assert!(slow.await.unwrap().contains("SLOW"));
+    let shared = shared.await.unwrap();
+    assert!(shared.contains("SLOW"));
+    assert!(!shared.contains("DUPLICATE"));
 }
 
 #[tokio::test]

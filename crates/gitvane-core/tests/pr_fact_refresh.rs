@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gitvane_core::pr_fact_refresh::{
     FactRefreshConnection, FactRefreshEmitter, FactRefreshQueue, PrFactRefreshOutcome,
+    TARGET_LISTING_RETRY_SECONDS,
 };
 use gitvane_core::provider_adapter::{
     sync_pull_requests_for_adapter, sync_pull_requests_for_adapter_full, Adapter,
@@ -1415,4 +1416,11 @@ async fn shared_queue_reports_target_listing_failure_without_a_tauri_service() {
     let event = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
     assert_eq!(event.provider_account_id, "account");
     assert_eq!(event.outcome, PrFactRefreshOutcome::TargetListingFailed);
+    tokio::time::pause();
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(TARGET_LISTING_RETRY_SECONDS)).await;
+    let retried = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
+    assert_eq!(retried.provider_account_id, "account");
+    assert_eq!(retried.outcome, PrFactRefreshOutcome::TargetListingFailed);
+    queue.cancel("account").await;
 }

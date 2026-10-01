@@ -6,6 +6,7 @@ use workspace_runtime::repository_scope::{
 };
 
 const EXPECTED_WORKTREES: usize = 2;
+const EXPECTED_GRANTS: usize = 2;
 
 #[test]
 fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
@@ -141,6 +142,33 @@ fn granted_repository_identity_lookup_errors_are_propagated_during_worktree_admi
     ));
 
     assert!(matches!(scope.admit(&candidate), Err(Error::Repo { .. } | Error::Validation { .. })));
+}
+
+#[test]
+fn unreadable_grant_does_not_block_a_matching_worktree_grant() {
+    let (root, main, source) = fixture();
+    let second_source = root.path().join("second-source");
+    let candidate = root.path().join("candidate");
+    let repository = git2::Repository::open(&main).expect("main repository");
+    repository.worktree("second-source", &second_source, None).expect("second linked source");
+    repository.worktree("candidate", &candidate, None).expect("candidate linked checkout");
+    let scope = RepositoryScope::default();
+    grant(&scope, &source);
+    grant(&scope, &second_source);
+    let grants = scope.list().expect("grants");
+    assert_eq!(grants.len(), EXPECTED_GRANTS);
+    let stale = &grants[0].1.canonical;
+    let missing_gitdir = root.path().join("missing-gitdir");
+    std::fs::write(stale.join(".git"), format!("gitdir: {}\n", missing_gitdir.display()))
+        .expect("invalidate granted repository gitdir");
+    assert!(matches!(
+        git_engine::repository_identity(stale.to_str().expect("source path")),
+        Err(Error::Repo { .. } | Error::Validation { .. })
+    ));
+
+    let admission = scope.admit(&candidate).expect("matching grant admits candidate");
+    assert_eq!(admission.canonical(), candidate.as_path());
+    scope.validate_repository_admission(&admission).expect("candidate admission remains valid");
 }
 
 fn repointed_source_grant_cannot_expand(grant_source: GrantSource) {

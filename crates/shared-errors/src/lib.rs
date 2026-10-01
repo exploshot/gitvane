@@ -332,7 +332,7 @@ pub enum Error {
     RevisionNotFound { revision: String },
 
     #[error(
-        "revision '{revision}' is invalid; dependency analysis requires a full commit object ID"
+        "revision '{revision}' is invalid; dependency analysis requires 4 to 40 hexadecimal commit ID characters"
     )]
     RevisionInvalid { revision: String },
 

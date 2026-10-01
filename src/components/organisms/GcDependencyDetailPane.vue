@@ -7,7 +7,7 @@ import {
   ADVISORY_CONFIGURATION_ICONS, advisoryConfigurationState, DEPENDENCY_ACTION_CLASSES,
   DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY, DEPENDENCY_INTEGRATION_COPY,
   DEPENDENCY_SECTION_HEADING_CLASSES, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
-  dependencyDefinitionSections, dependencyFetchedAt,
+  dependencyAdvisoryLinks, dependencyDefinitionSections, dependencyFetchedAt,
 } from '@/constants/dependencyInsights'
 import type { DefinitionEntry } from '@/constants/definitionList'
 import type { AdvisoryBundleProvenance } from '@/types/generated/bindings'
@@ -315,13 +315,16 @@ onMounted(() => header.value?.focus({ preventScroll: true }))
             {{ COPY.limit }}: {{ range.limit ?? COPY.unknown }}
           </dd>
         </dl>
-        <p
-          v-for="link in finding.links"
+        <a
+          v-for="link in dependencyAdvisoryLinks(finding.links)"
           :key="link"
-          class="break-all text-tx3"
+          :href="link"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="break-all text-ac2 underline"
         >
           {{ link }}
-        </p>
+        </a>
       </article>
     </template>
     <section

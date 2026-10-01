@@ -12,6 +12,8 @@ pub enum WorkerError {
     JoinFailed,
     #[error("owned worker was cancelled")]
     Cancelled,
+    #[error("owned worker did not stop before the shutdown deadline")]
+    ShutdownTimedOut,
     #[error("owned worker completion was already observed")]
     AlreadyObserved,
     #[error("owned worker stopping failed ({cause}); completion also failed ({completion})")]

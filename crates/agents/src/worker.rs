@@ -4,7 +4,7 @@ use shared_errors::{WorkerError, WorkerResult};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,6 +12,10 @@ use tokio::sync::{Mutex, oneshot};
 
 const MAX_TTL: Duration = Duration::from_secs(3600);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
+const JOB_RUNNING: u8 = 0;
+const JOB_TIMED_OUT: u8 = 1;
+const JOB_FINISHED: u8 = 2;
 const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
 const WORKER_NAME: &str = "gitvane-worker";
 
@@ -125,13 +129,20 @@ where
     thread::Builder::new()
         .name(SUPERVISOR_NAME.to_owned())
         .spawn(move || {
-            let result =
-                supervise(lease, &service, advisory, worker_cancel, timing, move |context| {
+            let result = supervise(
+                lease,
+                &service,
+                advisory,
+                worker_cancel,
+                timing,
+                move |context, guard| {
                     thread::Builder::new().name(WORKER_NAME.to_owned()).spawn(move || {
+                        let _guard = guard;
                         context.checkpoint()?;
                         job(context)
                     })
-                });
+                },
+            );
             drop(session);
             released();
             let _observed = sender.send(result);
@@ -149,19 +160,23 @@ fn supervise<F>(
     job: F,
 ) -> WorkerResult<()>
 where
-    F: FnOnce(WorkerContext) -> std::io::Result<thread::JoinHandle<WorkerResult<()>>>,
+    F: FnOnce(WorkerContext, JobGuard) -> std::io::Result<thread::JoinHandle<WorkerResult<()>>>,
 {
     let mut retained = None;
     let result = match catch_unwind(AssertUnwindSafe(|| -> WorkerResult<()> {
         let context = WorkerContext { lease: Arc::clone(&lease), cancel: Arc::clone(&cancel) };
         context.checkpoint()?;
-        let worker = job(context).map_err(WorkerError::Spawn)?;
+        let state = Arc::new(AtomicU8::new(JOB_RUNNING));
+        let guard = JobGuard { lease: Arc::clone(&lease), state: Arc::clone(&state) };
+        let worker = job(context, guard).map_err(WorkerError::Spawn)?;
         retained = Some(RetainedJob {
             worker: Some(worker),
             cancel: Arc::clone(&cancel),
-            _lease: Arc::clone(&lease),
+            lease: Arc::clone(&lease),
+            state,
         });
         let mut stopping = None;
+        let mut stopping_since = None;
         let mut renewed = Instant::now();
         let mut refresh_failure_reported = false;
         loop {
@@ -189,7 +204,11 @@ where
                 if let Err(error) = state {
                     cancel.store(true, Ordering::Release);
                     stopping = Some(error);
+                    stopping_since = Some(Instant::now());
                 }
+            }
+            if stopping_since.is_some_and(|started| started.elapsed() >= SHUTDOWN_TIMEOUT) {
+                return retained.take().ok_or(WorkerError::JoinFailed)?.timeout();
             }
             if retained.as_ref().ok_or(WorkerError::JoinFailed)?.is_finished()? {
                 break;
@@ -236,7 +255,16 @@ where
 }
 
 fn cleanup_retained(result: WorkerResult<()>, retained: Option<RetainedJob>) -> WorkerResult<()> {
-    let completion = retained.map(|mut job| job.join()).transpose();
+    let completion = retained
+        .map(|mut job| {
+            job.cancel.store(true, Ordering::Release);
+            let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+            while !job.is_finished()? && Instant::now() < deadline {
+                thread::sleep(POLL_INTERVAL);
+            }
+            if job.is_finished()? { job.join() } else { job.timeout() }
+        })
+        .transpose();
     match (result, completion) {
         (Err(cause), Err(completion))
             if cancellation_refusal(&cause) && cancellation_refusal(&completion) =>
@@ -264,7 +292,8 @@ pub fn cancellation_refusal(error: &WorkerError) -> bool {
 struct RetainedJob {
     worker: Option<thread::JoinHandle<WorkerResult<()>>>,
     cancel: Arc<AtomicBool>,
-    _lease: Arc<WorkerLease>,
+    lease: Arc<WorkerLease>,
+    state: Arc<AtomicU8>,
 }
 impl RetainedJob {
     fn is_finished(&self) -> WorkerResult<bool> {
@@ -277,12 +306,30 @@ impl RetainedJob {
             .join()
             .map_err(|_| WorkerError::JoinFailed)?
     }
+    fn timeout(self) -> WorkerResult<()> {
+        self.cancel.store(true, Ordering::Release);
+        self.lease.quarantine_for_shutdown()?;
+        match self.state.compare_exchange(
+            JOB_RUNNING,
+            JOB_TIMED_OUT,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => {}
+            Err(JOB_FINISHED) => self.lease.finish_shutdown_quarantine(),
+            Err(_) => return Err(WorkerError::JoinFailed),
+        }
+        Err(WorkerError::ShutdownTimedOut)
+    }
 }
-impl Drop for RetainedJob {
+struct JobGuard {
+    lease: Arc<WorkerLease>,
+    state: Arc<AtomicU8>,
+}
+impl Drop for JobGuard {
     fn drop(&mut self) {
-        if let Some(worker) = self.worker.take() {
-            self.cancel.store(true, Ordering::Release);
-            let _completion = worker.join();
+        if self.state.swap(JOB_FINISHED, Ordering::AcqRel) == JOB_TIMED_OUT {
+            self.lease.finish_shutdown_quarantine();
         }
     }
 }

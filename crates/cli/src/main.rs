@@ -65,12 +65,18 @@ async fn run() -> Result<ExitCode, Error> {
             Ok(ExitCode::from(output.exit_code()))
         }
         Ok(output) => {
-            write_output(std::io::stdout().lock(), &output.text)?;
+            write_output(
+                std::io::stdout().lock(),
+                gitvane_cli::output::terminal_safe(&output.text),
+            )?;
             if let Some(stderr) = output.stderr() {
-                write_error(std::io::stderr().lock(), stderr)?;
+                write_error(std::io::stderr().lock(), gitvane_cli::output::terminal_safe(stderr))?;
             }
             if let Some(warning) = output.warning() {
-                write_error(std::io::stderr().lock(), format!("{WARNING_PREFIX}{warning}\n"))?;
+                write_error(
+                    std::io::stderr().lock(),
+                    format!("{WARNING_PREFIX}{}\n", gitvane_cli::output::terminal_safe(warning)),
+                )?;
             }
             Ok(ExitCode::from(output.exit_code()))
         }
@@ -80,13 +86,25 @@ async fn run() -> Result<ExitCode, Error> {
                 write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
             } else {
                 if let Some((stdout, stderr)) = failure.git_output() {
-                    write_output(std::io::stdout().lock(), stdout)?;
-                    write_error(std::io::stderr().lock(), stderr)?;
+                    write_output(
+                        std::io::stdout().lock(),
+                        gitvane_cli::output::terminal_safe(stdout),
+                    )?;
+                    write_error(
+                        std::io::stderr().lock(),
+                        gitvane_cli::output::terminal_safe(stderr),
+                    )?;
                 } else {
                     write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
                 }
                 if let Some(warning) = failure.warning() {
-                    write_error(std::io::stderr().lock(), format!("{WARNING_PREFIX}{warning}\n"))?;
+                    write_error(
+                        std::io::stderr().lock(),
+                        format!(
+                            "{WARNING_PREFIX}{}\n",
+                            gitvane_cli::output::terminal_safe(warning)
+                        ),
+                    )?;
                 }
             }
             Ok(ExitCode::from(failure.exit_code()))

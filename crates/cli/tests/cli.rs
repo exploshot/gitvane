@@ -33,6 +33,19 @@ fn non_pipe_stdout_and_closed_stderr_write_errors_remain_typed() {
 }
 
 #[test]
+fn human_git_output_escapes_terminal_controls_and_json_keeps_raw_values() {
+    use gitvane_cli::reply::{Output, Reply};
+
+    let raw = "remote\u{001b}[31mred\u{0007}\r\nnext";
+    let output =
+        Output::new("fetch", &serde_json::json!({ "stderr": raw }), raw.to_owned()).unwrap();
+    let safe = gitvane_cli::output::terminal_safe(&output.text);
+    assert_eq!(safe, "remote\\u{1b}[31mred\\u{7}\\r\nnext");
+    let json = serde_json::to_value(Reply::from_output(&output)).unwrap();
+    assert_eq!(json["result"]["stderr"], raw);
+}
+
+#[test]
 fn global_options_parse_before_or_after_the_subcommand() {
     let expected = Cli {
         global: GlobalArgs {

@@ -1,8 +1,10 @@
 {
   "version": 1,
-  "baselineCommit": "70e514f6bbb23247d9e7aa26d05d72d8877b1099",
-  "commandCount": 251,
+  "baselineCommit": "365beeeb97b36fb48ada96ba4c7230e90619373f",
+  "commandCount": 253,
   "commands": [
+    "load_recent_repositories",
+    "replace_recent_repositories",
     "list_issue_tracker_connections",
     "connect_issue_tracker",
     "disconnect_issue_tracker",
@@ -255,6 +257,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 180610,
-  "sha256": "640d63114f06915764668342b8ceb50e13cce0cf1ada7e203db73c6a3a77605c"
+  "byteLength": 181652,
+  "sha256": "88cae1611253addb20a2bad1dffa922804edce6e98f37a7138cc0c351ee1d62f"
 }

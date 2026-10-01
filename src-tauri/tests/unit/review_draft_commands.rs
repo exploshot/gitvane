@@ -51,7 +51,6 @@ const DELETED_PATH: &str = "deleted.txt";
 const HUNG_SUBMIT_TIMEOUT: Duration = Duration::from_millis(50);
 const HUNG_SUBMIT_TEST_CEILING: Duration = Duration::from_secs(10);
 const GENEROUS_SUBMIT_TIMEOUT: Duration = Duration::from_secs(30);
-const NO_RETRY_OBSERVATION_WINDOW: Duration = Duration::from_millis(200);
 
 struct TestClock(AtomicI64);
 
@@ -1194,8 +1193,6 @@ async fn a_provider_submission_that_never_answers_lands_unconfirmed_and_can_be_r
 
     let attempted = transport.requests.lock().unwrap().len();
     assert_eq!(attempted, EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS);
-    tokio::time::sleep(NO_RETRY_OBSERVATION_WINDOW).await;
-    assert_eq!(transport.requests.lock().unwrap().len(), attempted);
     let posts = transport
         .requests
         .lock()

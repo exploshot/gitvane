@@ -2,7 +2,9 @@ use crate::common;
 
 use common::{
     assert_failure, assert_success, close_and_wait, close_broken_and_wait, json_in, spawn_take,
+    write_stdin,
 };
+use gitvane_cli::commands::lease::STDIN_DRAIN_BUFFER_BYTES;
 use serde_json::Value;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
@@ -55,6 +57,8 @@ fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
         .to_owned();
     assert_eq!(held.reply["result"]["data"]["owner"], "marc");
     assert_eq!(held.reply["result"]["data"]["state"], "active");
+    let input = vec![b'x'; STDIN_DRAIN_BUFFER_BYTES + 1];
+    write_stdin(&mut held, &input);
 
     let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
     assert_eq!(list_exit, 0, "{listed}");

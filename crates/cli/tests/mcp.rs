@@ -3,7 +3,7 @@ use crate::common;
 use clap::CommandFactory;
 use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
 use gitvane_cli::{
-    mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES},
+    mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT},
     Cli,
 };
 use serde_json::{json, Value};
@@ -531,6 +531,29 @@ fn worktree_remove_double_force_removes_a_locked_worktree() {
 #[test]
 fn optional_empty_ref_array_matches_clap_and_mcp_dispatch() {
     let fixture = common::repository();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let mut parent = fixture.repo.find_commit(fixture.head).unwrap();
+    for index in 0..MCP_LOG_PAGE_LIMIT {
+        std::fs::write(fixture.path.join(common::TRACKED), format!("commit {index}\n")).unwrap();
+        let mut repository_index = fixture.repo.index().unwrap();
+        repository_index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+        repository_index.write().unwrap();
+        let tree_id = repository_index.write_tree().unwrap();
+        let tree = fixture.repo.find_tree(tree_id).unwrap();
+        let commit_id = fixture
+            .repo
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("commit {index}"),
+                &tree,
+                &[&parent],
+            )
+            .unwrap();
+        drop(tree);
+        parent = fixture.repo.find_commit(commit_id).unwrap();
+    }
     let mut server = Server::start(&fixture.path);
     let listed = server.send(&json!({"jsonrpc": "2.0", "id": 100, "method": "tools/list"}));
     let tools = listed["result"]["tools"].as_array().unwrap();
@@ -544,12 +567,22 @@ fn optional_empty_ref_array_matches_clap_and_mcp_dispatch() {
         .try_get_matches_from(["log"])
         .is_ok());
     assert!(schema_accepts(&log["inputSchema"], &arguments));
-    let (_, expected) = json_in(&fixture.path, ["log"]);
     let actual = server.send(&json!({
         "jsonrpc": "2.0", "id": 101, "method": "tools/call",
         "params": {"name": "log", "arguments": arguments}
     }));
-    assert_eq!(actual["result"]["structuredContent"], expected);
+    let data = &actual["result"]["structuredContent"]["result"]["data"];
+    assert_eq!(data["nodes"].as_array().unwrap().len(), MCP_LOG_PAGE_LIMIT as usize);
+    assert_eq!(data["hasMore"], true);
+    assert!(!data["nextCursor"].is_null());
+    let explicit_over_limit = server.send(&json!({
+        "jsonrpc": "2.0", "id": 102, "method": "tools/call",
+        "params": {"name": "log", "arguments": {"limit": MCP_LOG_PAGE_LIMIT + 1}}
+    }));
+    let explicit_data = &explicit_over_limit["result"]["structuredContent"]["result"]["data"];
+    assert_eq!(explicit_data["nodes"].as_array().unwrap().len(), MCP_LOG_PAGE_LIMIT as usize);
+    assert_eq!(explicit_data["hasMore"], true);
+    assert!(!explicit_data["nextCursor"].is_null());
 }
 
 #[test]

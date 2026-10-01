@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 use serde_json::Value;
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -194,6 +194,11 @@ pub fn close_and_wait(held: Held) -> Value {
     let status = child.wait().unwrap_or_else(|error| panic!("wait gv lease take: {error}"));
     assert!(status.success(), "{status:?}");
     released
+}
+
+pub fn write_stdin(held: &mut Held, bytes: &[u8]) {
+    held.stdin.write_all(bytes).unwrap();
+    held.stdin.flush().unwrap();
 }
 
 pub fn close_broken_and_wait(held: Held) -> Value {

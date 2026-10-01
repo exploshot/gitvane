@@ -34,6 +34,7 @@ const STDIN_WAIT_OPERATION: &str = "cli_lease_take_stdin_wait";
 const CHILD_OPERATION: &str = "cli_lease_take_child";
 const CHILD_MISSING: &str = "lease child command is missing";
 const CHILD_FAILED: &str = "lease child command failed";
+pub const STDIN_DRAIN_BUFFER_BYTES: usize = 8_192;
 pub const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
 const CHILD_OUTPUT_READ_BYTES: usize = 8_192;
 const CHILD_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
@@ -408,11 +409,16 @@ fn write_early(output: &Output, json: bool) -> Result<(), Error> {
 }
 
 async fn wait_for_stdin_eof() -> Result<(), Error> {
-    let mut sink = Vec::new();
-    tokio::io::stdin().read_to_end(&mut sink).await.map_err(|error| Error::Repo {
-        operation: STDIN_WAIT_OPERATION,
-        path: None,
-        detail: error.to_string(),
-    })?;
-    Ok(())
+    let mut stdin = tokio::io::stdin();
+    let mut buffer = [0; STDIN_DRAIN_BUFFER_BYTES];
+    loop {
+        let bytes_read = stdin.read(&mut buffer).await.map_err(|error| Error::Repo {
+            operation: STDIN_WAIT_OPERATION,
+            path: None,
+            detail: error.to_string(),
+        })?;
+        if bytes_read == 0 {
+            return Ok(());
+        }
+    }
 }

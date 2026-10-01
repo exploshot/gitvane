@@ -44,6 +44,7 @@ const NESTED_UNKNOWN: &str = "lease.take trailing command must name an advertise
 const NESTED_TAKE: &str = "lease.take must not nest another lease.take";
 const NESTED_COMMAND_ARG: &str = "command";
 const FIRST_POSITIONAL_INDEX: usize = 1;
+pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -541,6 +542,25 @@ async fn run_tool(
             let output = output?;
             closed?;
             Ok(output)
+        }
+        Command::Log { limit, cursor, graph, author, since, until, oneline, refs } => {
+            run_contained(
+                Command::Log {
+                    limit: Some(
+                        limit.map_or(MCP_LOG_PAGE_LIMIT, |value| value.min(MCP_LOG_PAGE_LIMIT)),
+                    ),
+                    cursor,
+                    graph,
+                    author,
+                    since,
+                    until,
+                    oneline,
+                    refs,
+                },
+                &cli.global,
+                None,
+            )
+            .await
         }
         command => run_contained(command, &cli.global, None).await,
     }

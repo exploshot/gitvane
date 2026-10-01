@@ -17,17 +17,27 @@ fn main() -> ExitCode {
     }
 }
 
+const TARGET_ARGUMENT: &str = "target";
+const VERSION_ARGUMENT: &str = "version";
+
 fn verify() -> Result<(), DaemonArtifactError> {
     let mut arguments = std::env::args_os().skip(1);
     let path = PathBuf::from(arguments.next().ok_or(DaemonArtifactError::InvalidManifest)?);
-    let target = arguments
-        .next()
-        .and_then(|argument| argument.into_string().ok())
-        .ok_or(DaemonArtifactError::InvalidManifest)?;
+    let target =
+        arguments.next().ok_or(DaemonArtifactError::InvalidManifest)?.into_string().map_err(
+            |value| DaemonArtifactError::InvalidArgumentEncoding {
+                argument: TARGET_ARGUMENT,
+                value,
+            },
+        )?;
     let version = arguments
         .next()
-        .and_then(|argument| argument.into_string().ok())
-        .ok_or(DaemonArtifactError::InvalidExpectedVersion)?;
+        .ok_or(DaemonArtifactError::InvalidExpectedVersion)?
+        .into_string()
+        .map_err(|value| DaemonArtifactError::InvalidArgumentEncoding {
+            argument: VERSION_ARGUMENT,
+            value,
+        })?;
     if arguments.next().is_some() {
         return Err(DaemonArtifactError::InvalidManifest);
     }

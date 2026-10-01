@@ -1,7 +1,9 @@
 use std::collections::HashSet;
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc as std_mpsc;
+use std::task::Poll;
 use std::time::Duration;
 
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
@@ -818,4 +820,41 @@ async fn shutdown_rejects_new_work_after_running_jobs_drain() {
         .expect("join drain")
         .expect("drain");
     assert!(queue.enqueue("one".into(), "next".into(), "head".into(), async { Ok(()) },).is_err());
+}
+
+#[tokio::test]
+async fn concurrent_shutdown_drains_all_wake_when_running_jobs_finish() {
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, mut received) = mpsc::unbounded_channel();
+    let (release, wait) = tokio::sync::oneshot::channel::<()>();
+    queue
+        .enqueue("one".into(), "review".into(), "head".into(), async move {
+            started.send(()).expect("running review starts");
+            wait.await.expect("release running review");
+            Ok(())
+        })
+        .expect("admit running review");
+    tokio::time::timeout(TEST_DEADLINE, received.recv())
+        .await
+        .expect("running review starts before drains");
+
+    let first_drain = queue.shutdown_and_drain();
+    let second_drain = queue.shutdown_and_drain();
+    tokio::pin!(first_drain);
+    tokio::pin!(second_drain);
+    std::future::poll_fn(|context| {
+        assert!(first_drain.as_mut().poll(context).is_pending());
+        assert!(second_drain.as_mut().poll(context).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    release.send(()).expect("release running review");
+
+    tokio::time::timeout(TEST_DEADLINE, async {
+        let (first_result, second_result) = tokio::join!(first_drain, second_drain);
+        first_result.expect("first drain completes");
+        second_result.expect("second drain completes");
+    })
+    .await
+    .expect("all concurrent drains complete");
 }

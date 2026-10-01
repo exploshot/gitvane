@@ -422,7 +422,7 @@ impl ReviewPrecomputeQueue {
             }
         }
         drop(state);
-        self.changed.notify_one();
+        self.changed.notify_waiters();
         self.dispatch()
     }
 
@@ -560,6 +560,8 @@ impl ReviewPrecomputeQueue {
         }
         loop {
             let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             {
                 let state = self.state.lock().map_err(|_| queue_lock_error())?;
                 if state.running_accounts.is_empty() {

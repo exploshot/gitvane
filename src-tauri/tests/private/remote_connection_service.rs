@@ -110,6 +110,58 @@ async fn spontaneous_published_daemon_exit_reconnects_with_fresh_route() {
     }
 }
 
+#[tokio::test]
+async fn failed_reconnects_discharge_retired_error_after_disconnected_event() {
+    let registry = Arc::new(RemoteConnections::default());
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (connector, fixtures) =
+        service_connector(Arc::clone(&registry), 1, Arc::clone(&entered), Arc::clone(&release), 0)
+            .await;
+    assert_eq!(fixtures.len(), 1);
+    let initial_connector = connector.clone();
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reconnect_connector: Connector = Arc::new(move |owner, intent| {
+        if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            initial_connector(owner, intent)
+        } else {
+            Box::pin(async {
+                Err(RemoteConnectError::Io {
+                    phase: shared_errors::RemoteConnectPhase::Launch,
+                    operation: "fixture_reconnect",
+                    source: std::io::Error::other("fixture reconnect failed"),
+                })
+            })
+        }
+    });
+    let service = RemoteConnectionService::with_connector(
+        Handle::current(),
+        Arc::clone(&registry),
+        reconnect_connector,
+    );
+    let (owner, events) = window();
+    let registered = service.insert(service.scope("main".into(), owner)).await.unwrap();
+    release.notify_one();
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+    tokio::time::timeout(WAIT, entered.notified()).await.unwrap();
+    let pid = std::fs::read_to_string(fixtures[0].root.path().join("launcher-pid")).unwrap();
+    let killed = std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap();
+    assert!(killed.success());
+    wait_for_event(&events, "reconnecting").await;
+    let retained = lock(&registry.unreported).unwrap();
+    assert_eq!(retained.len(), 1);
+    drop(retained);
+    let disconnected = wait_for_event(&events, "disconnected").await;
+    assert_eq!(disconnected["event"]["type"], "disconnected");
+    assert_eq!(attempts.load(Ordering::SeqCst), RECONNECT_ATTEMPTS + 1);
+    assert!(lock(&registry.unreported).unwrap().is_empty());
+    assert_eq!(catalog.repositories().len(), 1);
+    service.shutdown().await.unwrap();
+    for fixture in fixtures {
+        fixture.joined().await;
+    }
+}
+
 #[test]
 fn retry_requires_observed_launcher_exit_without_other_cleanup_failures() {
     let exit = RemoteConnectError::Protocol(shared_errors::Error::RemoteTransport {

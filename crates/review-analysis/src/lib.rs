@@ -29,16 +29,18 @@ use crate::ordering::{
 use crate::phase::PhaseTimer;
 use crate::tokens::{LanguageFamily, language_family, rust_module_scopes, tokenize_hunk};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
+use shared_types::account_registry::MAX_ACCOUNTS;
+use shared_types::pull_request_inbox::PrInboxStaleReason;
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffSide, INBOX_RANKING_POLICY_VERSION,
     InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue,
-    MAX_REVIEW_ANCHOR_SPAN_LINES, PR_INBOX_LIST_LIMIT, PrInboxAccountStatus, PrInboxRow,
-    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, RankedInboxRow,
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnchor,
-    ReviewBranch, ReviewChangeKind, ReviewDensity, ReviewFile, ReviewFileLineCoverage,
-    ReviewNodeId, ReviewOrderRuleTable, ReviewPriority, ReviewScoreComponent, ReviewSection,
-    ReviewSectionTree, ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree,
-    UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
+    MAX_REVIEW_ANCHOR_SPAN_LINES, PR_INBOX_LIST_LIMIT, PrInboxAccountState, PrInboxAccountStatus,
+    PrInboxRow, PrTeamMembershipStatus, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    REVIEW_ORDER_RULE_TABLE_VERSION, RankedInboxRow, ReviewAnalysis, ReviewAnalysisInventory,
+    ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnchor, ReviewBranch, ReviewChangeKind,
+    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewNodeId, ReviewOrderRuleTable,
+    ReviewPriority, ReviewScoreComponent, ReviewSection, ReviewSectionTree, ReviewStack,
+    ReviewStackCohesion, ReviewStackTree, ReviewTree, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -61,6 +63,9 @@ const SECTION_ID_PREFIX: &str = "section";
 const SECTION_ID_HEX_BYTES: usize = 24;
 const ID_DIGITS: usize = 4;
 const FIRST_ORDER_RANK: u32 = 0;
+const MAX_BUCKET_STATUSES_PER_ACCOUNT: usize = 2;
+pub const MAX_INBOX_ACCOUNT_STATUSES: usize = MAX_ACCOUNTS * MAX_BUCKET_STATUSES_PER_ACCOUNT;
+pub const MAX_INBOX_ACCOUNT_STATUS_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnchorVerification {
@@ -129,6 +134,36 @@ pub struct InboxRankingContext {
 
 fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
+}
+
+fn charge_account_status_bytes(remaining: &mut usize, value: &str) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(value.len())
+        .ok_or_else(|| invalid("inbox account statuses exceed their byte limit"))?;
+    Ok(())
+}
+
+fn validate_account_status_allocation(accounts: &[PrInboxAccountStatus]) -> Result<()> {
+    if accounts.len() > MAX_INBOX_ACCOUNT_STATUSES {
+        return Err(invalid("inbox account status count exceeds its limit"));
+    }
+    let mut remaining = MAX_INBOX_ACCOUNT_STATUS_BYTES;
+    for account in accounts {
+        charge_account_status_bytes(&mut remaining, &account.connection_id)?;
+        if let Some(id) = &account.provider_account_id {
+            charge_account_status_bytes(&mut remaining, id)?;
+        }
+        if let PrInboxAccountState::Failed { reason: PrInboxStaleReason::Provider(failure) } =
+            &account.state
+        {
+            charge_account_status_bytes(&mut remaining, &failure.code)?;
+            charge_account_status_bytes(&mut remaining, &failure.message)?;
+        }
+        if let Some(PrTeamMembershipStatus::RefreshFailed { detail }) = &account.team_membership {
+            charge_account_status_bytes(&mut remaining, detail)?;
+        }
+    }
+    Ok(())
 }
 
 struct AuthoritativeDiffFile {
@@ -1607,6 +1642,7 @@ pub fn rank_pull_request_inbox(
     if context.evaluated_at < 0 || inputs.len() > PR_INBOX_LIST_LIMIT as usize {
         return Err(invalid("inbox ranking context or row count is invalid"));
     }
+    validate_account_status_allocation(&context.accounts)?;
     if context.weights != InboxRankingWeights::default() {
         return Err(invalid("inbox ranking weights do not match policy version 1"));
     }

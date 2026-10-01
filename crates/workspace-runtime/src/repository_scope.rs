@@ -552,6 +552,7 @@ impl RepositoryScope {
         })?;
         let common =
             git_engine::repository_identity(target).map_err(|_| refuse_repository(path))?;
+        let mut lookup_error = None;
         for (identity, entry) in self.list()? {
             let current = match RepositoryIdentity::from_directory(&entry.canonical) {
                 Ok(current) => current,
@@ -564,7 +565,13 @@ impl RepositoryScope {
             let source = entry.canonical.to_str().ok_or_else(|| {
                 shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
             })?;
-            let source_common = git_engine::repository_identity(source)?;
+            let source_common = match git_engine::repository_identity(source) {
+                Ok(source_common) => source_common,
+                Err(error) => {
+                    lookup_error.get_or_insert(error);
+                    continue;
+                }
+            };
             if source_common != common {
                 continue;
             }
@@ -584,6 +591,13 @@ impl RepositoryScope {
                 !worktree.prunable && Path::new(&worktree.path) == canonical.as_path()
             }) {
                 return self.grant_linked_worktree(&common, &canonical);
+            }
+        }
+        if let Some(error) = lookup_error {
+            let metadata =
+                git_engine::repository_metadata(target).map_err(|_| refuse_repository(path))?;
+            if metadata.gitdir() != metadata.common() {
+                return Err(error);
             }
         }
         Err(refuse_repository(path))

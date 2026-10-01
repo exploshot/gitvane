@@ -94,6 +94,10 @@ describe('workspace issue integration', () => {
       connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
       apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1',
     }], unavailable: [] } })
+    ipc.mapProviderRepository.mockResolvedValue({ status: 'ok', data: {
+      connectionId: 'github', remoteId: '1', fullPath: 'owner/repo',
+      webUrl: 'https://github.com/owner/repo', canWrite: true,
+    } })
     ipc.resolveRepositoryProviderLink.mockImplementation((path: string) => path === '/one'
       ? Promise.reject(new Error('Provider link IPC failed'))
       : Promise.resolve({ status: 'error', error: { code: 'provider', message: 'Provider link unavailable' } }))
@@ -106,9 +110,11 @@ describe('workspace issue integration', () => {
     await flushPromises()
 
     const toasts = useToastStore().items
-    expect(toasts.length).toBeGreaterThan(0)
-    expect(toasts.some(item => item.message === REPOSITORY_ISSUES_COPY.loadFailed
-      && item.details === REPOSITORY_ISSUES_COPY.providerUnavailable)).toBe(true)
+    expect(ipc.mapProviderRepository).toHaveBeenCalledWith('github', 'owner/repo')
+    expect(toasts).toEqual([expect.objectContaining({
+      message: REPOSITORY_ISSUES_COPY.loadFailed,
+      details: REPOSITORY_ISSUES_COPY.providerUnavailable,
+    })])
     expect(useIssueTrackerStore().repoPath).toBeNull()
   })
   it('keeps PR issue chips after rebinding a repository tab without changing the tab count', async () => {

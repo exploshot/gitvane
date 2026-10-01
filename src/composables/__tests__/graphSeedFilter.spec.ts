@@ -46,3 +46,10 @@ it('propagates a rejected change token request', async () => {
 
   await expect(fetchRepositoryChangeTokenSeed('/repo')).rejects.toBe(failure)
 })
+
+it('propagates a typed change token error result', async () => {
+  const failure = { code: 'git', message: 'Change token unavailable' }
+  getRepositoryChangeToken.mockResolvedValueOnce({ status: 'error', error: failure })
+
+  await expect(fetchRepositoryChangeTokenSeed('/repo')).rejects.toBe(failure)
+})

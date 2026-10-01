@@ -8,7 +8,7 @@ import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type {
   ProviderAccountView, ProviderConnectRequest, ProviderAccountUnavailable,
-  ProviderKind, ProviderOAuthAvailability, ProviderScopeProfile, ProviderSignInState, ProviderSignInStatus,
+  ProviderKind, ProviderOAuthAvailability, ProviderRepository, ProviderScopeProfile, ProviderSignInState, ProviderSignInStatus,
 } from '@/types/generated/bindings'
 
 interface ProviderState {
@@ -94,6 +94,9 @@ export const useProvidersStore = defineStore('providers', {
       } finally {
         if (request === this.accountLoadGeneration) this.accountsLoading = false
       }
+    },
+    async getIssue(repository: ProviderRepository, issueNumber: number) {
+      return commands.getProviderIssue(repository, issueNumber)
     },
     async connect(request: ProviderConnectRequest): Promise<boolean> {
       if (this.connecting || this.signingIn) return false

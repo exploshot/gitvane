@@ -5,6 +5,8 @@ import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
 
@@ -34,6 +36,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   resetProviderAccountsBootstrap()
   setActivePinia(createPinia())
+  vi.spyOn(useProvidersStore(), 'getIssue').mockImplementation((target, number) => ipc.getProviderIssue(target, number))
+  vi.spyOn(useIssueTrackerStore(), 'listConnections').mockImplementation(() => ipc.listIssueTrackerConnections())
   ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
   ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
     resolution: { kind: 'resolved', repository: linked }, unrecognizedRemotes: [], unconnectedHosts: [],
@@ -368,8 +372,8 @@ it('looks up a closed GitHub issue mentioned by multiple branches without fetchi
   await flushPromises()
   await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
   await flushPromises()
-  expect(ipc.getProviderIssue).toHaveBeenCalledTimes(1)
-  expect(ipc.getProviderIssue).toHaveBeenCalledWith(repository, 978)
+  expect(useProvidersStore().getIssue).toHaveBeenCalledTimes(1)
+  expect(useProvidersStore().getIssue).toHaveBeenCalledWith(repository, 978)
   expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
   expect(wrapper.text()).toContain('Closed GitHub issue')
   expect(wrapper.text()).toContain('closed')
@@ -394,7 +398,7 @@ it('looks up a closed GitLab issue mentioned by a branch', async () => {
   await flushPromises()
   await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
   await flushPromises()
-  expect(ipc.getProviderIssue).toHaveBeenCalledWith(gitlabRepository, 47)
+  expect(useProvidersStore().getIssue).toHaveBeenCalledWith(gitlabRepository, 47)
   expect(wrapper.findAll('[data-source="gitlab"]')).toHaveLength(1)
   expect(wrapper.text()).toContain('Closed GitLab issue')
   expect(wrapper.text()).toContain('closed')
@@ -456,7 +460,7 @@ it('toasts a failed mention lookup and keeps issues from another source visible'
   await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
   await flushPromises()
   expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
-  expect(ipc.getProviderIssue).not.toHaveBeenCalled()
+  expect(useProvidersStore().getIssue).not.toHaveBeenCalled()
   expect(wrapper.text()).not.toContain('private tracker error')
   expect(useToastStore().items).toEqual([expect.objectContaining({ message: copy.trackerFailed, details: copy.connectionUnavailable })])
 })
@@ -478,7 +482,7 @@ it('keeps a mentioned YouTrack issue visible when a provider mention lookup fail
   await flushPromises()
   await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
   await flushPromises()
-  expect(ipc.getProviderIssue).toHaveBeenCalledWith(repository, 47)
+  expect(useProvidersStore().getIssue).toHaveBeenCalledWith(repository, 47)
   expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
   expect(wrapper.findAll('[data-source="youtrack"]')).toHaveLength(1)
   expect(wrapper.text()).not.toContain('private provider error')

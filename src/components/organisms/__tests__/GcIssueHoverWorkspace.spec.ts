@@ -9,6 +9,7 @@ import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import { childCommit, FIXTURE_NOW_MS } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { useProvidersStore } from '@/stores/providers'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
 import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
@@ -24,6 +25,8 @@ vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONS
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.useFakeTimers(); setActivePinia(createPinia()); vi.resetAllMocks(); resetProviderAccountsBootstrap()
+  vi.spyOn(useProvidersStore(), 'getIssue').mockImplementation((target, number) => ipc.getProviderIssue(target, number))
+  vi.spyOn(useIssueTrackerStore(), 'listConnections').mockImplementation(() => ipc.listIssueTrackerConnections())
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
   ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: { bindings: [{ repositoryPath: repoPath, connectionId: 'work', prefixes: ['NGG'] }], lookupFailures: [] } }))
@@ -268,7 +271,7 @@ it('shows GitHub issue chips in a PR title and opens their provider hovercard', 
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Fix issue')
-  expect(ipc.getProviderIssue).toHaveBeenCalledWith(repository, 973)
+  expect(useProvidersStore().getIssue).toHaveBeenCalledWith(repository, 973)
   expect(ipc.listProviderIssues).not.toHaveBeenCalled()
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('reviewer')
   expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
@@ -309,7 +312,7 @@ it('resolves a PR issue through its connected account with no repository tab', a
   await wrapper.get('.issue-pill').trigger('focus')
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   await flushPromises()
-  expect(ipc.getProviderIssue).toHaveBeenCalledWith(repository, 973)
+  expect(useProvidersStore().getIssue).toHaveBeenCalledWith(repository, 973)
   expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('PR repository issue')
   document.querySelector<HTMLButtonElement>('[data-ui="issue-hover.open"]')?.click()
   await flushPromises()

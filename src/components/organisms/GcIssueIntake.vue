@@ -8,6 +8,7 @@ import { ISSUE_FILTER_IDS, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_W
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
+import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
@@ -112,7 +113,7 @@ async function loadMentionedIssues(path: string, owner: number): Promise<void> {
   const results = await Promise.allSettled(selected.map(async lookup => {
     if (lookup.kind === 'provider') {
       if (target === null) throw new Error(copy.providerUnavailable)
-      return { kind: 'provider' as const, lookup, result: await commands.getProviderIssue(target, lookup.number) }
+      return { kind: 'provider' as const, lookup, result: await useProvidersStore().getIssue(target, lookup.number) }
     }
     return { kind: 'tracker' as const, lookup, result: await commands.getIssueTrackerPreview(path, lookup.connectionId, lookup.issueId) }
   }))
@@ -172,7 +173,7 @@ async function loadTrackers(path: string, owner: number, more = false, refresh =
   if (!more) { trackerListReady.value = false; trackerIssues.value = []; trackerOffsets.value = new Map() }
   try {
     const [connections, bindings] = await Promise.all([
-      commands.listIssueTrackerConnections(), commands.getIssueTrackerBindings(path, refresh),
+      useIssueTrackerStore().listConnections(), commands.getIssueTrackerBindings(path, refresh),
     ])
     if (owner !== generation || requestId !== trackerRequest) return
     if (connections.status === 'error') { trackerFailure(path, 'connections'); return }

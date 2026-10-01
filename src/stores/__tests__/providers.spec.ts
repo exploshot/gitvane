@@ -7,7 +7,7 @@ import { useToastStore } from '@/stores/toasts'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  listProviderAccounts: vi.fn(), connectProvider: vi.fn(), disconnectProvider: vi.fn(),
+  listProviderAccounts: vi.fn(), getProviderIssue: vi.fn(), connectProvider: vi.fn(), disconnectProvider: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -23,6 +23,19 @@ beforeEach(() => {
 })
 
 describe('provider accounts', () => {
+  it('routes provider issue lookup through the generated IPC command', async () => {
+    const store = useProvidersStore()
+    const repository = { connectionId: account.connectionId, remoteId: '42', fullPath: 'owner/repo',
+      webUrl: 'https://github.com/owner/repo', canWrite: true }
+    const issue = { number: 973, id: '973', title: 'Fix issue', author: 'reviewer', state: 'open', assignee: null,
+      assignees: [], labels: [], source: 'gitHub', webUrl: 'https://github.com/owner/repo/issues/973' }
+    commands.getProviderIssue.mockResolvedValue({ status: 'ok', data: issue })
+
+    await expect(store.getIssue(repository, 973)).resolves.toEqual({ status: 'ok', data: issue })
+
+    expect(commands.getProviderIssue).toHaveBeenCalledWith(repository, 973)
+  })
+
   it.each(['error result', 'IPC rejection'] as const)('maps account restoration %s to safe copy', async failure => {
     const store = useProvidersStore()
     const toasts = useToastStore()

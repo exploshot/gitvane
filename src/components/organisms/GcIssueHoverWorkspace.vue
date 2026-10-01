@@ -153,7 +153,7 @@ const hover = useIssueHovercard(context, async reference => {
       reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
       return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
     }
-    const result = await commands.getProviderIssue(target, number)
+    const result = await useProvidersStore().getIssue(target, number)
     if (result.status === 'error') {
       reportFailure('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
       return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }

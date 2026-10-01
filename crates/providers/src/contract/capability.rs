@@ -127,6 +127,8 @@ pub enum ServerVersion {
 }
 
 pub const MAX_VERSION_BYTES: usize = 64;
+const VERSION_PROVIDER: &str = "server version";
+const INVALID_VERSION_DETAIL: &str = "the server reported a malformed version";
 
 impl ServerVersion {
     pub fn release(&self) -> Option<&str> {
@@ -136,41 +138,50 @@ impl ServerVersion {
         }
     }
 
-    pub fn numeric(&self) -> Option<Vec<u32>> {
-        let release = self.release()?;
-        if release.is_empty() || release.len() > MAX_VERSION_BYTES {
-            return None;
-        }
-        let core = match release.split_once('-') {
-            Some((core, _)) => core,
-            None => release,
+    pub fn numeric(&self) -> Result<Option<semver::Version>> {
+        let Some(release) = self.release() else {
+            return Ok(None);
         };
-        if !core.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
-            return None;
+        if release.is_empty() || release.len() > MAX_VERSION_BYTES {
+            return Err(invalid_version());
         }
-        core.split('.').map(|part| part.parse::<u32>().ok()).collect()
+        let version = semver::Version::parse(release).map_err(|_| invalid_version())?;
+        u32::try_from(version.major).map_err(|_| invalid_version())?;
+        u32::try_from(version.minor).map_err(|_| invalid_version())?;
+        u32::try_from(version.patch).map_err(|_| invalid_version())?;
+        Ok(Some(version))
     }
 
-    pub fn at_least(&self, minimum: &[u32]) -> bool {
+    pub fn at_least(&self, minimum: &[u32]) -> Result<bool> {
         match self {
-            Self::Cloud => true,
-            Self::Undisclosed => false,
-            Self::SelfHosted { .. } => match self.numeric() {
-                Some(parts) => version_at_least(&parts, minimum),
-                None => false,
-            },
+            Self::Cloud => Ok(true),
+            Self::Undisclosed => Ok(false),
+            Self::SelfHosted { .. } => self
+                .numeric()?
+                .map(|version| version_at_least(&version, minimum))
+                .ok_or_else(invalid_version),
         }
     }
 }
 
-fn version_at_least(parts: &[u32], minimum: &[u32]) -> bool {
+fn invalid_version() -> Error {
+    Error::Provider {
+        provider: VERSION_PROVIDER.to_owned(),
+        detail: INVALID_VERSION_DETAIL.to_owned(),
+    }
+}
+
+fn version_at_least(version: &semver::Version, minimum: &[u32]) -> bool {
+    let parts = [version.major, version.minor, version.patch];
     let mut actual = parts.iter();
     let mut required = minimum.iter();
     loop {
         match (actual.next(), required.next()) {
-            (_, None) => return true,
+            (_, None) => return version.pre.is_empty(),
             (None, Some(component)) => {
-                return *component == 0 && required.all(|remaining| *remaining == 0);
+                return *component == 0
+                    && required.all(|remaining| *remaining == 0)
+                    && version.pre.is_empty();
             }
             (Some(left), Some(right)) if left > right => return true,
             (Some(left), Some(right)) if left < right => return false,

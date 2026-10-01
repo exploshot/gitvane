@@ -1816,7 +1816,28 @@ fn foreign_repository_response_ids_and_unsafe_check_urls_are_rejected() {
     );
     let check = json!({"id":1,"name":"tests","head_sha":HEAD,"status":"completed","conclusion":"success","html_url":"javascript:alert(1)"});
     assert!(github::parse_check(&check, HEAD).is_err());
-    assert!(!ServerVersion::SelfHosted { release: "garbage3.21".into() }.at_least(&[3, 21]));
+    assert!(
+        ServerVersion::SelfHosted { release: "garbage3.21".into() }.at_least(&[3, 21]).is_err()
+    );
+}
+
+#[test]
+fn server_version_prereleases_sort_below_the_matching_stable_minimum() {
+    let version = ServerVersion::SelfHosted { release: "18.0.0-rc1".into() };
+    assert!(!version.at_least(&[18, 0, 0]).unwrap());
+    assert!(
+        ServerVersion::SelfHosted { release: "18.0.1-rc1".into() }.at_least(&[18, 0, 0]).unwrap()
+    );
+}
+
+#[test]
+fn malformed_server_version_components_return_validation_errors() {
+    let malformed = ["", "18..0", "18.x.0", "18.0.4294967296"];
+    for release in malformed {
+        let version = ServerVersion::SelfHosted { release: release.into() };
+        assert!(version.numeric().is_err());
+        assert!(version.at_least(&[18, 0, 0]).is_err());
+    }
 }
 
 #[tokio::test]

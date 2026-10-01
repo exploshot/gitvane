@@ -83,6 +83,7 @@ function insight(value: unknown): value is DependencyInsight {
     || !(value.resolved === null || fields(value.resolved) && text(value.resolved.version, LIMIT.version)
       && span(value.resolved.span) && text(value.resolved.lockfilePath, LIMIT.path))
     || !['resolved', 'unresolved', 'unsupportedSource', 'lockfileMissing', 'lockfileMalformed'].includes(String(value.resolutionState))
+    || !optionalText(value.unsupportedReason, LIMIT.summary)
     || !list(value.findings, LIMIT.findings, finding) || !fields(value.releases)
     || !optionalText(value.releases.latestWithinConstraint, LIMIT.version)
     || !optionalText(value.releases.latestStableOverall, LIMIT.version)

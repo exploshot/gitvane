@@ -118,8 +118,13 @@ pub fn analyze_with_cargo_parser(
                     }
                     _ => true,
                 };
+                let reason = match (&configured, &workspace_configured) {
+                    (Configuration::Invalid(error), _) => Some(error.to_string()),
+                    (_, Configuration::Invalid(error)) => Some(error.to_string()),
+                    _ => None,
+                };
                 if redirected {
-                    registry::refuse(row);
+                    registry::refuse(row, reason);
                 }
             }
             rows
@@ -142,7 +147,7 @@ pub fn analyze_with_cargo_parser(
             let configured = Configuration::from_result(npm_configuration(documents, path));
             let context = match &configured {
                 Configuration::Parsed(config) => config.context(),
-                Configuration::Invalid => npm::RegistryContext::default(),
+                Configuration::Invalid(_) => npm::RegistryContext::default(),
             };
             let workspace_path = match lock {
                 Some(lock) => join(directory(lock.path), npm::NPM_MANIFEST_NAME),
@@ -159,8 +164,13 @@ pub fn analyze_with_cargo_parser(
                     }
                     _ => true,
                 };
+                let reason = match (&configured, &workspace_configured) {
+                    (Configuration::Invalid(error), _) => Some(error.to_string()),
+                    (_, Configuration::Invalid(error)) => Some(error.to_string()),
+                    _ => None,
+                };
                 if redirected {
-                    registry::refuse(row);
+                    registry::refuse(row, reason);
                 }
             }
             rows

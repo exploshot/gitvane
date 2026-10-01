@@ -7,7 +7,7 @@ export function dependencyInsight(name = 'example'): DependencyInsight {
     identity: { ecosystem: 'npm', name, aliasOf: null, source: 'registry', manifestPath: 'package.json', workspaceRoot: '' },
     declared: { raw: '^1.0.0', kind: 'caret', span: null },
     resolved: { version: '1.0.0', span: null, lockfilePath: 'pnpm-lock.yaml' },
-    resolutionState: 'resolved', findings: [],
+    resolutionState: 'resolved', unsupportedReason: null, findings: [],
     releases: { state: 'offline', latestWithinConstraint: null, latestStableOverall: null, majorUpgrade: false },
     provenance: { source: 'osvBulkExport', bundleRevisionSha256: 'a'.repeat(64), fetchedAtMillis: 1000, freshness: 'fresh' },
     status: 'clear',

@@ -224,6 +224,7 @@ pub fn parse_manifest(
                 declared,
                 resolved,
                 resolution_state,
+                unsupported_reason: None,
                 status,
                 findings: Vec::new(),
                 releases: ReleaseAvailability::default(),

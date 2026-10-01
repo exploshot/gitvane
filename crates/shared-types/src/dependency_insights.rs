@@ -3,7 +3,7 @@ use specta::Type;
 
 use crate::WorkspaceReview;
 
-pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 1;
+pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 2;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
 pub const PACKAGE_SOURCE_COUNT: usize = 5;
@@ -505,6 +505,7 @@ pub struct DependencyInsight {
     pub declared: DeclaredConstraint,
     pub resolved: Option<ResolvedVersion>,
     pub resolution_state: ResolutionState,
+    pub unsupported_reason: Option<String>,
     pub findings: Vec<AdvisoryFinding>,
     pub releases: ReleaseAvailability,
     pub provenance: AdvisoryProvenance,

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{
     DependencyInsight, DependencyInsightStatus, PackageSource, ReleaseState, ResolutionState,
 };
@@ -32,14 +32,14 @@ const _: () = assert!(MAX_CONFIG_ENTRIES <= crate::npm::MAX_NPM_REGISTRY_SCOPES)
 
 pub enum Configuration<T> {
     Parsed(T),
-    Invalid,
+    Invalid(Error),
 }
 
 impl<T> Configuration<T> {
     pub fn from_result(result: Result<T>) -> Self {
         match result {
             Ok(value) => Self::Parsed(value),
-            Err(_) => Self::Invalid,
+            Err(error) => Self::Invalid(error),
         }
     }
 }
@@ -263,13 +263,14 @@ impl CargoConfig {
     }
 }
 
-pub fn refuse(row: &mut DependencyInsight) {
+pub fn refuse(row: &mut DependencyInsight, reason: Option<String>) {
     if matches!(row.identity.source, PackageSource::Registry | PackageSource::Unsupported) {
         row.identity.source = PackageSource::Unsupported;
         row.resolution_state = ResolutionState::UnsupportedSource;
         row.status = DependencyInsightStatus::Unsupported;
         row.resolved = None;
         row.releases.state = ReleaseState::Unsupported;
+        row.unsupported_reason = reason;
     }
 }
 

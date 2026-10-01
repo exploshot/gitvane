@@ -117,6 +117,25 @@ fn revision_registry_configuration_prevents_public_cargo_classification() {
 }
 
 #[test]
+fn oversized_revision_registry_configuration_reports_unsupported_reason() {
+    let documents = BTreeMap::from([
+        (
+            "Cargo.toml".to_owned(),
+            b"[package]\nname='app'\nversion='1.0.0'\n[dependencies]\nserde='1'\n".to_vec(),
+        ),
+        (".cargo/config.toml".to_owned(), vec![b'a'; revision::MAX_CONFIG_BYTES.saturating_add(1)]),
+    ]);
+    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo])
+        .expect("oversized repository config should not abort analysis");
+    assert!(!rows.is_empty());
+    let dependency = row(&rows, "serde");
+    assert_eq!(dependency.status, DependencyInsightStatus::Unsupported);
+    assert_eq!(dependency.resolution_state, ResolutionState::UnsupportedSource);
+    let reason = dependency.unsupported_reason.as_deref().expect("unsupported reason");
+    assert!(reason.contains("repository registry configuration is invalid or exceeds bounds"));
+}
+
+#[test]
 fn revision_rejects_competing_npm_lockfiles() {
     let documents = BTreeMap::from([
         ("package.json".to_owned(), b"{}".to_vec()),

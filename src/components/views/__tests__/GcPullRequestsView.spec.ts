@@ -11,6 +11,7 @@ import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useToastStore } from '@/stores/toasts'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
@@ -46,6 +47,45 @@ beforeEach(() => {
 })
 
 describe('GcPullRequestsView', () => {
+  it('opens a newly created local pull request under the repository captured at submission', async () => {
+    const originalPath = '/work/original'
+    const nextPath = '/work/next'
+    const repository = useRepositoryStore()
+    repository.repoPath = originalPath
+    repository.branches = [
+      { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', remoteName: null, targetSha: 'a'.repeat(40), isHead: true, upstream: null, ahead: 0, behind: 0 },
+      { name: 'feature', fullName: 'refs/heads/feature', kind: 'localBranch', remoteName: null, targetSha: 'b'.repeat(40), isHead: false, upstream: null, ahead: 0, behind: 0 },
+    ]
+    const localReview = {
+      repository_identity: 'repository-1',
+      id: 'local-review-1071',
+      title: 'Review local changes',
+      state: 'open' as const,
+      base_oid: 'a'.repeat(40),
+      head_oid: 'b'.repeat(40),
+      revision: 0,
+      revision_oid: 'c'.repeat(40),
+    }
+    let resolveCreation!: (value: unknown) => void
+    mockCommands.createLocalPullRequest.mockReturnValueOnce(new Promise((resolve) => { resolveCreation = resolve }))
+    const openLocalReviewTab = vi.spyOn(useWorkspaceStore(), 'openLocalReviewTab')
+    const wrapper = mount(GcPullRequestsView, { global: { stubs: { teleport: true } } })
+    await flushPromises()
+    await wrapper.get('.local-pr-header button').trigger('click')
+    await wrapper.get('input').setValue(localReview.title)
+    await wrapper.get('form').trigger('submit')
+
+    repository.repoPath = nextPath
+    resolveCreation(ok({ kind: 'Created', data: { record: localReview, projection: { kind: 'Current' } } }))
+    await flushPromises()
+
+    expect(openLocalReviewTab.mock.calls.length).toBeGreaterThanOrEqual(1)
+    expect(openLocalReviewTab).toHaveBeenCalledWith(
+      { repoPath: originalPath, localPullRequestId: localReview.id },
+      localReview.title,
+    )
+  })
+
   it('shows restoration pending instead of claiming no accounts before credential loading settles', async () => {
     let release!: (value: unknown) => void
     mockCommands.listProviderAccounts.mockImplementation(() => new Promise((resolve) => { release = resolve }))

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use git2::{Commit, Oid, Repository};
+use git2::{Commit, ErrorCode, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
@@ -1091,26 +1091,42 @@ fn visible_graph_parents_batch(
                 Ok(oid)
             }
         })
-        .collect::<Result<HashSet<_>, Error>>()?;
+        .collect::<Result<Vec<_>, Error>>()?;
     let mut visible_parents = selected
         .into_iter()
         .map(|parent| Ok((crate::validation::validated_oid(&parent)?, parent)))
         .collect::<Result<HashMap<_, _>, Error>>()?;
-    visible_parents.retain(|oid, _| !hidden_tips.contains(oid));
+    let hidden_tip_set = hidden_tips.iter().copied().collect::<HashSet<_>>();
+    visible_parents.retain(|oid, _| !hidden_tip_set.contains(oid));
     if !visible_parents.is_empty() && !hidden_tips.is_empty() {
-        let hidden_tips = hidden_tips.into_iter().collect::<Vec<_>>();
-        let mut hidden_parents = Vec::new();
-        for parent in visible_parents.keys() {
+        let mut pending = hidden_tips.into_iter().rev().collect::<Vec<_>>();
+        let mut visited = HashSet::new();
+        let mut missing_ancestor = None;
+        while let Some(oid) = pending.pop() {
             check_graph_parent_deadline(deadline)?;
-            if repo
-                .graph_reachable_from_any(*parent, &hidden_tips)
-                .map_err(|error| git_err(PAGE_OPERATION, error))?
-            {
-                hidden_parents.push(*parent);
+            if !visited.insert(oid) {
+                continue;
+            }
+            visible_parents.remove(&oid);
+            if visible_parents.is_empty() {
+                break;
+            }
+            match repo.find_commit(oid) {
+                Ok(commit) => pending.extend(commit.parent_ids().rev()),
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    if missing_ancestor.is_none() {
+                        missing_ancestor = Some(git_err(PAGE_OPERATION, error));
+                    }
+                }
+                Err(error) => {
+                    check_graph_parent_deadline(deadline)?;
+                    return Err(git_err(PAGE_OPERATION, error));
+                }
             }
         }
-        for parent in hidden_parents {
-            visible_parents.remove(&parent);
+        check_graph_parent_deadline(deadline)?;
+        if let Some(error) = missing_ancestor.filter(|_| !visible_parents.is_empty()) {
+            return Err(error);
         }
     }
     check_graph_parent_deadline(deadline)?;

@@ -4135,6 +4135,33 @@ fn filtered_graph_hidden_tip_parent_skips_unavailable_ancestry() {
 }
 
 #[test]
+fn filtered_graph_reachable_parent_survives_another_hidden_tip_missing_ancestor() {
+    let fixture = Fixture::new();
+    let unavailable = Oid::from_str("1111111111111111111111111111111111111111").unwrap();
+    let parent = fixture.commit(1, &[], "parent");
+    let broken_tip = fixture.commit(2, &[unavailable], "broken hidden tip");
+    let reachable_tip = fixture.commit(3, &[parent], "reachable hidden tip");
+    let tip = fixture.commit(4, &[parent], "tip");
+    fixture.tip("refs/heads/main", tip);
+    let case = LogCase::new(tip, &[], None, 1);
+    let store = GraphPageStore::new_portable(test_limits()).unwrap();
+    let page = case_page(&store, &fixture, &case, true, None, 1).unwrap();
+    assert_eq!(page.nodes.len(), 1);
+    assert_eq!(page.nodes[0].parents, vec![parent.to_string()]);
+    let rendered = git_engine::render_graph_page_with_details(
+        fixture.path(),
+        None,
+        &page,
+        true,
+        &[broken_tip.to_string(), reachable_tip.to_string()],
+        &case.filter,
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .unwrap();
+    assert_eq!(rendered.resolved_parents, vec![Vec::<String>::new()]);
+}
+
+#[test]
 fn filtered_graph_since_and_until_excluded_parents_match_stock_git() {
     const SINCE: &str = "1970-01-03 12:00:00 +0000";
     const UNTIL: &str = "1970-01-06 00:00:00 +0000";

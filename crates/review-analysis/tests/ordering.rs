@@ -676,6 +676,24 @@ fn rust_crate_import_stays_in_the_importing_crate() {
 }
 
 #[test]
+fn script_import_with_explicit_extension_resolves_to_extensionless_key() {
+    let files = [
+        ("src/foo.ts", "export const oldValue = 1;\n", "export const value = 2;\n"),
+        (
+            "src/importer.ts",
+            "export const oldImport = 1;\n",
+            "import { value } from './foo.ts';\nexport { value };\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let importers = import_sources(&analysis, "src/importer.ts");
+
+    assert!(importers.len() >= 1);
+    assert_eq!(importers, BTreeSet::from(["src/foo.ts".to_string()]));
+}
+
+#[test]
 fn rust_nested_module_declaration_does_not_resolve_to_crate_root() {
     let files = [
         ("crates/a/src/engine.rs", "pub fn old_root() {}\n", "pub fn new_root() {}\n"),

@@ -538,6 +538,12 @@ export const useRepositoryStore = defineStore('repository', {
     },
   },
   actions: {
+    async listDiffFiles(repoPath: string, target: DiffTarget): Promise<Result<DiffFileSummary[], IpcError>> {
+      return commands.listDiffFiles(repoPath, target)
+    },
+    async getWorktreeWipDiff(repoPath: string, target: string): Promise<Result<DiffFile[], IpcError>> {
+      return commands.getWorktreeWipDiff(repoPath, target)
+    },
     resolveTab(tabId: TabId | null): RepositoryTabSlice | null {
       if (tabId === null || tabId === this.activeTabId) return { state: this, handles: this }
       const state = this.tabStates[tabId]

@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 
-vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles: vi.fn().mockResolvedValue({ status: 'ok', data: [] }) } }))
+const { listDiffFiles } = vi.hoisted(() => ({ listDiffFiles: vi.fn().mockResolvedValue({ status: 'ok', data: [] }) }))
+vi.mock('@/stores/repository', () => ({ useRepositoryStore: () => ({ listDiffFiles }) }))
 vi.mock('@/composables/useDiffStatsViewport', () => ({ useDiffStatsViewport: () => ({ refresh: vi.fn() }) }))
 enableAutoUnmount(afterEach)
 

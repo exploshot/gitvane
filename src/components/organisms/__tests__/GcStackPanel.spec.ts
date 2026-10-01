@@ -68,7 +68,6 @@ import {
 import type { IpcError, Stack, StackImportPreview, StackNavigationView, StackOperation, StackResolutionDetail, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
-  getStackProviderProjection: vi.fn(),
   getStackOperation: vi.fn(),
   reconcileStack: vi.fn(),
   listStacksForRepository: vi.fn(),
@@ -317,10 +316,6 @@ it('shows a mapped error toast when a repository lease holder blocks recovery', 
 
 beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
-  mockCommands.getStackProviderProjection.mockImplementation(async (_repoPath: string, stack: Stack) => ok({
-    stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],
-    changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
-  }))
   mockCommands.getStackOperation.mockImplementation(async (_repoPath: string, operationId: string) =>
     ok(stackOperationFixture({ id: operationId })),
   )
@@ -361,11 +356,16 @@ function seedBranches(pinia: Pinia, tips: ReadonlyMap<string, string>): void {
 function panel(tips: ReadonlyMap<string, string> = liveTips()) {
   const pinia = createPinia()
   seedBranches(pinia, tips)
+  const stacks = useStacksStore(pinia)
+  vi.spyOn(stacks, 'getStackProviderProjection').mockImplementation(async (_repoPath, stack) => ok({
+    stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],
+    changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
+  }))
   const wrapper = mount(GcStackPanel, {
     props: { repoPath },
     global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true, Teleport: true } },
   })
-  return { wrapper, store: useStacksStore(pinia), toasts: useToastStore(pinia) }
+  return { wrapper, store: stacks, toasts: useToastStore(pinia) }
 }
 
 function stackRows(wrapper: ReturnType<typeof panel>['wrapper']) {
@@ -405,6 +405,17 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('loads provider projection through the stacks store', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const { wrapper, store } = panel()
+
+    await flushPromises()
+
+    expect(store.getStackProviderProjection).toHaveBeenCalledWith(repoPath, expect.objectContaining({ id: stack.id }))
+    wrapper.unmount()
+  })
+
   it('labels the stack list for assistive technology', async () => {
     mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
     const { wrapper } = panel()

@@ -104,6 +104,8 @@ mod first_parent_history;
 mod git_subprocess_binding;
 #[path = "../gitmodules_safe_write.rs"]
 mod gitmodules_safe_write;
+#[path = "../graph_cursor_key_publication.rs"]
+mod graph_cursor_key_publication;
 #[path = "../graph_layout.rs"]
 mod graph_layout;
 #[path = "../graph_pages.rs"]

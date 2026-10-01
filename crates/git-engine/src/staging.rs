@@ -1,7 +1,9 @@
 use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
+use std::fs::OpenOptions;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
@@ -44,6 +46,9 @@ const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
 const GITIGNORE_LINE_BREAK_PATH: &str = "Git ignore patterns cannot contain line breaks";
 const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
+const GITIGNORE_LOCK_FILE: &str = "gitvane-gitignore.lock";
+const GITIGNORE_LOCK_MODE: u32 = 0o600;
+const LOCK_GITIGNORE: &str = "lock_gitignore";
 const PATHSPEC_COMMENT_MARKER: char = '#';
 const PATHSPEC_NEGATION_MARKER: char = '!';
 const PATHSPEC_ESCAPE: char = '\\';
@@ -486,6 +491,21 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
         .workdir()
         .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
     let gitignore = workdir.join(GITIGNORE_FILE);
+    let lock_path = repo.commondir().join(GITIGNORE_LOCK_FILE);
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .mode(GITIGNORE_LOCK_MODE)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&lock_path)
+        .map_err(|error| Error::Repo {
+            operation: LOCK_GITIGNORE,
+            path: Some(lock_path.clone()),
+            detail: error.to_string(),
+        })?;
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).map_err(|error| {
+        Error::Repo { operation: LOCK_GITIGNORE, path: Some(lock_path), detail: error.to_string() }
+    })?;
     match std::fs::symlink_metadata(&gitignore) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(Error::Validation { reason: GITIGNORE_SYMLINK.to_string() });

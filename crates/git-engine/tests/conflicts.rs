@@ -27,6 +27,7 @@ const RESTRICTIVE_UMASK: u32 = 0o077;
 const REGULAR_RESTRICTED_PERMISSIONS: u32 = 0o600;
 const EXECUTABLE_RESTRICTED_PERMISSIONS: u32 = 0o700;
 const UMASK_TEST_CHILD: &str = "GITVANE_CONFLICT_UMASK_TEST_CHILD";
+const OVERSIZED_CONFLICT_BYTES: u64 = 8 * 1024 * 1024 + 1;
 
 struct Fixture {
     path: PathBuf,
@@ -253,6 +254,20 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
     assert_eq!(hunk.ancestor, None, "normal merge conflicts omit a diff3 ancestor hunk");
     assert_eq!(hunk.ours, OURS_CONTENT.as_bytes());
     assert_eq!(hunk.theirs, THEIRS_CONTENT.as_bytes());
+}
+
+#[test]
+fn get_merge_conflicts_rejects_oversized_worktree_file() {
+    let fixture = build_fixture("oversized-worktree");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(fixture.path.join(&fixture.conflict_path))
+        .expect("open conflict worktree file");
+    file.set_len(OVERSIZED_CONFLICT_BYTES).expect("extend conflict worktree file");
+
+    let result = git_engine::get_merge_conflicts(repo_path(&fixture));
+
+    assert!(matches!(result, Err(shared_errors::Error::Conflict { .. })));
 }
 
 #[test]

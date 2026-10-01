@@ -3609,26 +3609,30 @@ fn streamed_cursor_key(repo: &Repository) -> Result<[u8; STREAMED_CURSOR_KEY_BYT
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             getrandom::fill(&mut key).map_err(git_log_failure)?;
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
+            let mut builder = tempfile::Builder::new();
             #[cfg(unix)]
             {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(PRIVATE_FILE_MODE);
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(std::fs::Permissions::from_mode(PRIVATE_FILE_MODE));
             }
-            match options.open(&path) {
-                Ok(mut file) => {
-                    file.write_all(&key).map_err(git_log_failure)?;
-                    file.sync_all().map_err(git_log_failure)?;
+            let mut temporary = builder.tempfile_in(repo.commondir()).map_err(git_log_failure)?;
+            temporary.write_all(&key).map_err(git_log_failure)?;
+            temporary.as_file().sync_all().map_err(git_log_failure)?;
+            match temporary.persist_noclobber(&path) {
+                Ok(_) => {
+                    File::open(repo.commondir())
+                        .map_err(git_log_failure)?
+                        .sync_all()
+                        .map_err(git_log_failure)?;
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
                     let bytes = std::fs::read(&path).map_err(git_log_failure)?;
                     if bytes.len() != key.len() {
                         return Err(invalid("log cursor key has an invalid length"));
                     }
                     key.copy_from_slice(&bytes);
                 }
-                Err(error) => return Err(git_log_failure(error)),
+                Err(error) => return Err(git_log_failure(error.error)),
             }
         }
         Err(error) => return Err(git_log_failure(error)),

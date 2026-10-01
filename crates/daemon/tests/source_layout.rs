@@ -104,3 +104,20 @@ fn daemon_progress_placeholder_comment_is_ticket_only() {
         )
     );
 }
+
+#[test]
+fn daemon_drains_sessions_before_stopping_history_index() {
+    let source = include_str!("../src/main.rs");
+    let shutdown = source
+        .split("async fn serve_claimed(")
+        .nth(1)
+        .and_then(|source| source.split("let outcome = serve_listener").nth(1))
+        .and_then(|source| source.split("let cache_drained").next());
+    assert!(shutdown.is_some(), "daemon shutdown sequence is missing");
+    let shutdown = shutdown.unwrap();
+    let drained = shutdown.find("binding.shutdown_and_drain()");
+    let index_joined = shutdown.find("join_history_index(&history_index)");
+    assert!(drained.is_some(), "session drain is missing");
+    assert!(index_joined.is_some(), "history index shutdown is missing");
+    assert!(drained.unwrap() < index_joined.unwrap());
+}

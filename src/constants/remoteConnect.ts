@@ -178,6 +178,7 @@ export const REMOTE_CONNECT_COPY = {
   payloadTooLarge: 'The connection request is too large to send.',
   registrationFailed: 'Could not prepare this window for a remote connection.',
   connectFailed: 'Could not connect to the remote host.',
+  catalogEmpty: 'No repositories were found. Enter a repository path below and connect again.',
   notificationsUnavailable: 'Remote connection notifications unavailable.',
   // see NGG-273: browsing landed; a pre-connect latency check still has not.
   unavailableHint: 'A pre-connect latency check is not available yet; Connect is the only connectivity test.',

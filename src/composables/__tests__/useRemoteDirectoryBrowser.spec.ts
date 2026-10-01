@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useRemoteDirectoryBrowser } from '@/composables/useRemoteDirectoryBrowser'
+import { REMOTE_DIRECTORY_CACHE_LIMIT, useRemoteDirectoryBrowser } from '@/composables/useRemoteDirectoryBrowser'
 
 const mockCommands = vi.hoisted(() => ({ listRemoteDirectory: vi.fn() }))
 
@@ -50,6 +50,20 @@ describe('useRemoteDirectoryBrowser', () => {
     await browser.list(COORDS, '/home/ada')
     await browser.list(COORDS, '/home/ada/project')
     expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+  })
+
+  it('evicts least recently used directory listings when the cache reaches its bound', async () => {
+    mockCommands.listRemoteDirectory.mockImplementation(async (request: { path: string }) => ({
+      status: 'ok', data: listingOf(request.path),
+    }))
+    const browser = useRemoteDirectoryBrowser()
+    const paths = Array.from({ length: REMOTE_DIRECTORY_CACHE_LIMIT + 1 }, (_, index) => `/home/ada/${index}`)
+    for (const path of paths) await browser.list(COORDS, path)
+
+    await browser.list(COORDS, paths[paths.length - 1] ?? '')
+    await browser.list(COORDS, paths[0] ?? '')
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(REMOTE_DIRECTORY_CACHE_LIMIT + 2)
   })
 
   it('discards a slower stale response that resolves after a newer request already landed', async () => {

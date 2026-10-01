@@ -19,7 +19,6 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(10);
 const MAX_COMMIT_DELIVERY: Duration = Duration::from_millis(150);
 const COMMIT_SAMPLES: usize = 7;
-const SECRET: [u8; 32] = [7; 32];
 const LEASE_CAPACITY: usize = 4;
 
 #[tokio::test]

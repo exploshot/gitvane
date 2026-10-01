@@ -548,10 +548,14 @@ impl DaemonReadBinding {
             .iter()
             .map(|(id, session)| (id.clone(), session_owner_scope(id, &session.incarnation)))
             .collect();
-        for (id, _) in &sessions {
-            self.session_closed(id);
-        }
         let mut index_stopped = Ok(());
+        for (id, _) in &sessions {
+            if let Err(error) = self.session_closed(id) {
+                if index_stopped.is_ok() {
+                    index_stopped = Err(error);
+                }
+            }
+        }
         for (_, scope) in sessions {
             let outcome = self.join_history_owners(scope).await;
             if index_stopped.is_ok() {
@@ -1292,55 +1296,57 @@ impl ReadHandler for DaemonReadBinding {
         Ok(())
     }
 
-    fn session_closed(&self, id: &RemoteSessionId) {
-        let mut sessions = match cleanup_lock(&self.sessions) {
-            Ok(sessions) => sessions,
-            Err(_) => {
-                self.lifecycle.cleanup_failed.store(true, Ordering::Release);
-                return;
-            }
-        };
+    fn session_closed(&self, id: &RemoteSessionId) -> Result<()> {
+        let mut sessions = cleanup_lock(&self.sessions)?;
         if let Some(session) = sessions.remove(id) {
             session.active.store(false, Ordering::Release);
             session.closed.request();
             session.invalidations.close();
             let owned = session_owner_scope(id, &session.incarnation);
-            let mut grants = match cleanup_lock(&session.grants) {
-                Ok(grants) => grants,
-                Err(_) => {
-                    self.lifecycle.cleanup_failed.store(true, Ordering::Release);
-                    return;
+            let mut cleanup_error = None;
+            match cleanup_lock(&session.grants) {
+                Ok(mut grants) => {
+                    for grant in grants.values() {
+                        grant.active.store(false, Ordering::Release);
+                        grant.revoked.request();
+                    }
+                    grants.clear();
                 }
-            };
-            for grant in grants.values() {
-                grant.active.store(false, Ordering::Release);
-                grant.revoked.request();
+                Err(error) => cleanup_error = Some(error),
             }
-            grants.clear();
-            drop(grants);
-            if cancel_workers(&session, None).is_err() {
-                self.lifecycle.cleanup_failed.store(true, Ordering::Release);
+            if let Err(error) = cancel_workers(&session, None) {
+                if cleanup_error.is_none() {
+                    cleanup_error = Some(error);
+                }
             }
             match cleanup_lock(&session.worker_output_receiver) {
                 Ok(mut receiver) => *receiver = None,
-                Err(_) => {
-                    self.lifecycle.cleanup_failed.store(true, Ordering::Release);
-                    return;
+                Err(error) => {
+                    if cleanup_error.is_none() {
+                        cleanup_error = Some(error);
+                    }
                 }
             }
-            let jobs = match cleanup_lock(&session.jobs) {
-                Ok(jobs) => jobs,
-                Err(_) => {
-                    self.lifecycle.cleanup_failed.store(true, Ordering::Release);
-                    return;
+            match cleanup_lock(&session.jobs) {
+                Ok(jobs) => {
+                    for cancellation in jobs.values() {
+                        cancellation.request();
+                    }
                 }
-            };
-            for cancellation in jobs.values() {
-                cancellation.request();
+                Err(error) => {
+                    if cleanup_error.is_none() {
+                        cleanup_error = Some(error);
+                    }
+                }
             }
             session.clone_jobs.cancel_all();
             self.fence_history_owners(&owned);
+            if let Some(error) = cleanup_error {
+                self.lifecycle.cleanup_failed.store(true, Ordering::Release);
+                return Err(error);
+            }
         }
+        Ok(())
     }
 
     fn repository_grants(&self, welcome: &ServerWelcome) -> Result<Option<RepositoryGrants>> {

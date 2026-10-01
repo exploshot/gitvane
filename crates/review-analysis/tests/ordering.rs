@@ -696,6 +696,25 @@ fn script_import_with_explicit_extension_resolves_to_extensionless_key() {
 }
 
 #[test]
+fn script_import_resolves_uppercase_extension_to_extensionless_key() {
+    let files = [
+        ("src/foo.TS", "export const oldValue = 1;\n", "export const value = 2;\n"),
+        (
+            "src/importer.ts",
+            "export const oldImport = 1;\n",
+            "import { value } from './foo';\nexport { value };\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let importers = import_sources(&analysis, "src/importer.ts");
+
+    assert_eq!(analysis.files.len(), files.len());
+    assert!(!importers.is_empty());
+    assert_eq!(importers, BTreeSet::from(["src/foo.TS".to_string()]));
+}
+
+#[test]
 fn script_side_effect_import_creates_module_dependency() {
     let files = [
         (SIDE_EFFECT_MODULE_PATH, "export const oldValue = 1;\n", "export const value = 2;\n"),

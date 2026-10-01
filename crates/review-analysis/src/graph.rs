@@ -371,7 +371,11 @@ fn script_import_candidate(importer: &str, specifier: &str) -> Option<String> {
 
 fn script_resolution_key(path: &str) -> String {
     let stripped = match path.rsplit_once('.') {
-        Some((head, extension)) if SCRIPT_STRIPPED_EXTENSIONS.contains(&extension) => head,
+        Some((head, extension))
+            if SCRIPT_STRIPPED_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()) =>
+        {
+            head
+        }
         _ => path,
     };
     stripped.to_string()

@@ -30,6 +30,18 @@ pub(crate) fn validate_revisions(scope: &DependencyAnalysisScope) -> shared_erro
     Ok(())
 }
 
+pub(crate) fn validate_review_revisions(
+    scope: &DependencyAnalysisScope,
+) -> shared_errors::Result<()> {
+    validate_revisions(scope)?;
+    for revision in std::iter::once(&scope.head_revision).chain(scope.base_revision.iter()) {
+        if revision.len() != OID_HEX_LENGTH {
+            return Err(shared_errors::Error::RevisionInvalid { revision: revision.to_owned() });
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn read_at(
     repo_path: &Path,
     scope: &DependencyAnalysisScope,

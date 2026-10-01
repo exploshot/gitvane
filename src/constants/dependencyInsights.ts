@@ -118,11 +118,22 @@ export const DEPENDENCY_PAYLOAD_LIMITS = {
   revision: 256, ranges: 256, affectedVersions: 4_096, url: 8_192,
 } as const
 const DEPENDENCY_ADVISORY_LINK_PREFIX = 'https://'
+const DEPENDENCY_LINK_C0_MAX = 0x1f
+const DEPENDENCY_LINK_DEL = 0x7f
+const DEPENDENCY_LINK_BACKSLASH = 0x5c
+
+function containsDisallowedAdvisoryLinkCharacter(link: string): boolean {
+  for (const character of link) {
+    const code = character.charCodeAt(0)
+    if (code <= DEPENDENCY_LINK_C0_MAX || code === DEPENDENCY_LINK_DEL || code === DEPENDENCY_LINK_BACKSLASH) return true
+  }
+  return false
+}
 
 export function dependencyAdvisoryLinks(links: readonly string[]): string[] {
   return links.flatMap(link => {
     if (link.length > DEPENDENCY_PAYLOAD_LIMITS.url || !link.startsWith(DEPENDENCY_ADVISORY_LINK_PREFIX)
-      || link.trim() !== link || /[\\\u0000-\u001f\u007f]/.test(link)) return []
+      || link.trim() !== link || containsDisallowedAdvisoryLinkCharacter(link)) return []
     try {
       const parsed = new URL(link)
       return parsed.protocol === 'https:' && parsed.hostname !== '' && parsed.username === '' && parsed.password === ''

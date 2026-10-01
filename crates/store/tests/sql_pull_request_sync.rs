@@ -893,6 +893,51 @@ fn review_identity_insert_during_page_fetch_preserves_sync_revision() {
 }
 
 #[test]
+fn multi_item_page_sets_fact_refresh_per_conflict_attempt() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+    let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("refresh started");
+    let mut pending = observation_item("pr-22", 22, "pending", PullRequestState::Open, &head);
+    pending.facts.presence.has_conflict = true;
+    let mut attempted =
+        observation_item("pr-attempted", 23, "attempted", PullRequestState::Open, &head);
+    attempted.facts.presence.has_conflict = true;
+    attempted.facts.conflict_attempt_head_oid = Some(head.clone());
+    let observed_at = BASE_TIMESTAMP + TIME_STEP_SECONDS;
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: started.revision,
+        items: vec![
+            pending,
+            attempted,
+            observation_item("pr-ready", 24, "ready", PullRequestState::Open, &head),
+        ],
+        next_cursor: None,
+        observed_at,
+    };
+    let outcome = store::ingest_pull_request_page(&mut connection, &page).expect("page ingested");
+    assert_eq!(outcome.inserted, 2);
+    assert_eq!(outcome.updated, 1);
+
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let rows: Vec<(String, Option<i64>)> = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+        .select((pr_dsl::remote_pull_request_id, pr_dsl::facts_refreshed_at))
+        .load(&mut connection)
+        .expect("fact refresh rows");
+    assert_eq!(rows.len(), 3);
+    let by_key: HashMap<String, Option<i64>> = rows.into_iter().collect();
+    assert_eq!(by_key.get("pr-22"), Some(&None));
+    assert_eq!(by_key.get("pr-attempted"), Some(&Some(observed_at)));
+    assert_eq!(by_key.get("pr-ready"), Some(&Some(observed_at)));
+}
+
+#[test]
 fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

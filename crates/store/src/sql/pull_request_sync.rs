@@ -1,10 +1,10 @@
 // see NGG-226
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{failure_columns, DbPullRequestSyncState};
+use crate::sql::db_models::{failure_columns, DbPullRequest, DbPullRequestSyncState};
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::MAX_PULL_REQUEST_PAGE_SIZE;
 use crate::sql::records::{
@@ -362,23 +362,31 @@ pub(crate) fn ingest_page(
         });
     }
 
+    let remote_ids: Vec<&str> =
+        page.items.iter().map(|item| item.remote_pull_request_id.as_str()).collect();
+    let existing: Vec<DbPullRequest> = if remote_ids.is_empty() {
+        Vec::new()
+    } else {
+        pull_request_dsl::pull_request
+            .filter(pull_request_dsl::provider_repository_id.eq(&page.scope.provider_repository_id))
+            .filter(pull_request_dsl::remote_pull_request_id.eq_any(remote_ids))
+            .select(DbPullRequest::as_select())
+            .load(conn)
+            .map_err(|error| map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error))?
+    };
+    let mut existing_by_remote_id: HashMap<String, DbPullRequest> =
+        existing.into_iter().map(|row| (row.remote_pull_request_id.clone(), row)).collect();
+    let mut refreshed_fact_ids = Vec::new();
+    let mut pending_fact_ids = Vec::new();
+    let mut reviewer_replacements = Vec::new();
     let mut inserted = 0usize;
     let mut updated = 0usize;
     let mut total_reconciliation =
         HeadReconciliation { advanced_drafts: 0, staled_comments: 0, head_changed: false };
-    let mut total_reviewers = ReviewerReplacement { removed: 0, inserted: 0 };
-
     for item in &page.items {
-        let existing_id: Option<RecordId> = pull_request_dsl::pull_request
-            .filter(pull_request_dsl::provider_repository_id.eq(&page.scope.provider_repository_id))
-            .filter(pull_request_dsl::remote_pull_request_id.eq(&item.remote_pull_request_id))
-            .select(pull_request_dsl::id)
-            .first(conn)
-            .optional()
-            .map_err(|error| map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error))?;
-
-        let (record_id, was_inserted) = match existing_id {
-            Some(id) => (id, false),
+        let previous = existing_by_remote_id.remove(&item.remote_pull_request_id);
+        let (record_id, was_inserted) = match previous.as_ref() {
+            Some(row) => (row.id.clone(), false),
             None => (RecordId::generate()?, true),
         };
 
@@ -399,22 +407,15 @@ pub(crate) fn ingest_page(
             facts: item.facts.clone(),
         };
 
-        let metadata_change = PullRequestRepository::upsert_metadata(conn, &record, false)?;
-        let conflict_attempt_head_oid: Option<crate::sql::types::CommitOid> =
-            pull_request_dsl::pull_request
-                .find(&record.id)
-                .select(pull_request_dsl::conflict_attempt_head_oid)
-                .first(conn)
-                .map_err(|error| {
-                    map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error)
-                })?;
-        let facts_refreshed_at = (!item.facts.has_pending_conflict()
-            || conflict_attempt_head_oid.as_ref() == Some(&record.head_oid))
-        .then_some(page.observed_at);
-        diesel::update(pull_request_dsl::pull_request.find(&record.id))
-            .set(pull_request_dsl::facts_refreshed_at.eq(facts_refreshed_at))
-            .execute(conn)
-            .map_err(|error| map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error))?;
+        let (metadata_change, conflict_attempt_head_oid) =
+            PullRequestRepository::upsert_page_metadata(conn, &record, previous)?;
+        if item.facts.has_pending_conflict()
+            && conflict_attempt_head_oid.as_ref() != Some(&record.head_oid)
+        {
+            pending_fact_ids.push(record.id.clone());
+        } else {
+            refreshed_fact_ids.push(record.id.clone());
+        }
         review_analysis::register_review_publication_for_pull_request(
             conn,
             &record.id,
@@ -440,11 +441,7 @@ pub(crate) fn ingest_page(
         )?;
 
         if let Some(reviewers) = &item.reviewers {
-            let replacement = PullRequestReviewerRepository::replace_for_pull_request(
-                conn, &record.id, reviewers,
-            )?;
-            total_reviewers.removed += replacement.removed;
-            total_reviewers.inserted += replacement.inserted;
+            reviewer_replacements.push((record.id.clone(), reviewers.as_slice()));
         }
 
         if was_inserted {
@@ -456,6 +453,25 @@ pub(crate) fn ingest_page(
         total_reconciliation.staled_comments += reconciliation.staled_comments;
         total_reconciliation.head_changed |= reconciliation.head_changed;
     }
+
+    if !refreshed_fact_ids.is_empty() {
+        diesel::update(
+            pull_request_dsl::pull_request.filter(pull_request_dsl::id.eq_any(refreshed_fact_ids)),
+        )
+        .set(pull_request_dsl::facts_refreshed_at.eq(Some(page.observed_at)))
+        .execute(conn)
+        .map_err(|error| map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error))?;
+    }
+    if !pending_fact_ids.is_empty() {
+        diesel::update(
+            pull_request_dsl::pull_request.filter(pull_request_dsl::id.eq_any(pending_fact_ids)),
+        )
+        .set(pull_request_dsl::facts_refreshed_at.eq(Option::<i64>::None))
+        .execute(conn)
+        .map_err(|error| map_backend_error(INGEST_PAGE_OPERATION, PULL_REQUEST_TABLE, error))?;
+    }
+    let total_reviewers =
+        PullRequestReviewerRepository::replace_for_page(conn, &reviewer_replacements)?;
 
     let next_revision = page
         .expected_revision

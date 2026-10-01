@@ -10,6 +10,7 @@ use crate::sql::types::RecordId;
 
 const REPLACE_OPERATION: &str = "pull_request_reviewer_replace";
 const LIST_OPERATION: &str = "pull_request_reviewer_list";
+const MAX_REVIEWER_INSERT_ROWS: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReviewerReplacement {
@@ -20,6 +21,47 @@ pub struct ReviewerReplacement {
 pub(crate) struct PullRequestReviewerRepository;
 
 impl PullRequestReviewerRepository {
+    pub(crate) fn replace_for_page(
+        conn: &mut SqliteConnection,
+        replacements: &[(RecordId, &[PullRequestReviewer])],
+    ) -> Result<ReviewerReplacement> {
+        use crate::sql::schema::pull_request_reviewer::dsl as reviewer_dsl;
+
+        if replacements.is_empty() {
+            return Ok(ReviewerReplacement { removed: 0, inserted: 0 });
+        }
+
+        let mut rows = Vec::new();
+        for (id, reviewers) in replacements {
+            validate_reviewers(reviewers)?;
+            rows.extend(
+                reviewers
+                    .iter()
+                    .map(|reviewer| DbNewPullRequestReviewer::from_record(id, reviewer)),
+            );
+        }
+
+        let ids: Vec<&RecordId> = replacements.iter().map(|(id, _)| id).collect();
+        let removed = diesel::delete(
+            reviewer_dsl::pull_request_reviewer.filter(reviewer_dsl::pull_request_id.eq_any(ids)),
+        )
+        .execute(conn)
+        .map_err(|error| {
+            map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEWER_TABLE, error)
+        })?;
+
+        let mut inserted = 0;
+        for chunk in rows.chunks(MAX_REVIEWER_INSERT_ROWS) {
+            inserted += diesel::insert_into(reviewer_dsl::pull_request_reviewer)
+                .values(chunk)
+                .execute(conn)
+                .map_err(|error| {
+                    map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEWER_TABLE, error)
+                })?;
+        }
+        Ok(ReviewerReplacement { removed, inserted })
+    }
+
     pub(crate) fn replace_for_pull_request(
         conn: &mut SqliteConnection,
         pull_request_id: &RecordId,

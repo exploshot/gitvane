@@ -56,7 +56,6 @@ import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegrat
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { StashLoadState } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
 import type { BranchRef, DiffFile, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
@@ -190,7 +189,7 @@ async function loadComparison(): Promise<void> {
   comparisonFiles.value = []
   comparisonSelectedPath.value = null
   try {
-    const result = await commands.getWorktreeWipDiff(path, target)
+    const result = await store.getWorktreeWipDiff(path, target)
     if (generation !== comparisonGeneration || comparisonPath.value !== path) return
     if (result.status === 'error') comparisonError.value = result.error.message
     else if (!await validateDiffFiles(result.data, () => generation === comparisonGeneration && comparisonPath.value === path)) {

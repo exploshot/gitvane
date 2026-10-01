@@ -25,9 +25,9 @@ import type { FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison, WorkingListScope } from '@/constants/repositoryWorkbench'
 import { diffTargetKey } from '@/composables/useDiffTarget'
-import { commands } from '@/types/generated/bindings'
 import type { DiffFileSummary, DiffTarget } from '@/types/generated/bindings'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
+import { useRepositoryStore } from '@/stores/repository'
 
 const props = defineProps<{
   repoPath: string
@@ -47,6 +47,7 @@ const props = defineProps<{
   stagingBatch?: FileStagingBatch
 }>()
 const historyPurge = useHistoryPurgeStore()
+const repository = useRepositoryStore()
 const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage']; ignoreFile: [path: string] }>()
 const bulkPending = computed(() => props.stagingBatch?.pending === true)
 const bulkProgress = computed(() => props.stagingBatch?.progress ?? null)
@@ -189,7 +190,7 @@ async function loadPeer(): Promise<void> {
     && peerComparison.value === comparison && props.revision === revision
     && props.collectionRevision === collectionRevision
   try {
-    const result = await commands.listDiffFiles(path, { kind: comparison })
+    const result = await repository.listDiffFiles(path, { kind: comparison })
     if (!current()) return
     if (result.status === 'error') { peerError.value = result.error.message; return }
     if (!isDiffFileSummaryArray(result.data)) { peerError.value = copy.invalidDiff; return }

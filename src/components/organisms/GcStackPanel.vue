@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 
-import { commands } from '@/types/generated/bindings'
 import { isRecord } from '@/composables/validation'
 import { toIpcError } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -54,7 +53,7 @@ watch([() => props.repoPath, stack], async ([repoPath, candidate], _, onCleanup)
   projectionError.value = null
   if (repoPath === null || candidate === null) return
   try {
-    const result = await commands.getStackProviderProjection(repoPath, candidate)
+    const result = await stacks.getStackProviderProjection(repoPath, candidate)
     if (!current) return
     if (result.status === 'error') throw result.error
     if (result.data.stackId !== candidate.id || !isRecord(result.data.nativeChildByBranch) ||

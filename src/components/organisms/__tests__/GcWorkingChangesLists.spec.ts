@@ -19,7 +19,8 @@ const { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile, ref
   listDiffFiles: vi.fn(), getDiffFileStats: vi.fn(), openWorkdirFile: vi.fn(), revealWorkdirFile: vi.fn(),
   refresh: vi.fn(), viewport: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getDiffFileStats, openWorkdirFile, revealWorkdirFile } }))
+vi.mock('@/stores/repository', () => ({ useRepositoryStore: () => ({ listDiffFiles }) }))
 vi.mock('@/composables/useDiffStatsViewport', () => ({ useDiffStatsViewport: viewport }))
 
 type Pending = { resolve: (value: Result<DiffFileSummary[], IpcError>) => void }

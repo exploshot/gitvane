@@ -382,6 +382,9 @@ export const useStacksStore = defineStore('stacks', {
     },
   },
   actions: {
+    async getStackProviderProjection(repoPath: string, stack: Stack) {
+      return commands.getStackProviderProjection(repoPath, stack)
+    },
     repoState(repoPath: string): StackRepoState {
       const existing = this.repos[repoPath]
       if (existing !== undefined) return existing

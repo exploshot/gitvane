@@ -30,7 +30,6 @@ const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   remoteHostSpecs: vi.fn(),
-  getWorktreeWipDiff: vi.fn(),
   listRemotes: vi.fn(), fetchRemote: vi.fn(), previewBranchIntegration: vi.fn(),
   resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), listSavedPrViews: vi.fn(), previewSavedPrViewMatches: vi.fn(),
 }))
@@ -134,7 +133,6 @@ beforeEach(() => {
   commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
   commands.previewDestructiveOperation.mockImplementation((_repoPath: string, operation: DestructiveOperation) =>
     Promise.resolve({ status: 'ok', data: consequenceFor(operation) }))
-  commands.getWorktreeWipDiff.mockResolvedValue({ status: 'ok', data: [] })
   commands.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: { resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [] } })
   resetProviderAccountsBootstrap()
   localStorage.clear()
@@ -1061,17 +1059,18 @@ describe('GcWorkspaceSidebar worktree actions', () => {
   }
 
   it('compares a selected worktree WIP with a ref and renders the returned diff', async () => {
-    const { wrapper } = await mountLoaded()
+    const { wrapper, store } = await mountLoaded()
     const files = [{ ...diffFile, oldPath: 'overlap.txt', newPath: 'overlap.txt' }]
     expect(files.length).toBeGreaterThan(0)
-    commands.getWorktreeWipDiff.mockResolvedValue({ status: 'ok', data: files })
+    const getWorktreeWipDiff = vi.spyOn(store, 'getWorktreeWipDiff')
+      .mockResolvedValue({ status: 'ok', data: files })
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, WORKTREE_COPY.compareWip).trigger('click')
     const comparison = () => wrapper.get(ui('worktree-wip-comparison'))
     await comparison().get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
     await comparison().get('form').trigger('submit')
     await flushPromises()
-    expect(commands.getWorktreeWipDiff).toHaveBeenCalledWith(LINKED_PATH, ROOT_BRANCH)
+    expect(getWorktreeWipDiff).toHaveBeenCalledWith(LINKED_PATH, ROOT_BRANCH)
     expect(comparison().text()).toContain('overlap.txt')
     expect(comparison().find('article').exists()).toBe(true)
   })

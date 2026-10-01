@@ -426,12 +426,9 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
             task.abort();
             let Err(join) = task.await else { panic!("aborted server task must fail") };
             assert!(join.is_cancelled(), "{join:?}");
-        } else {
-            client.close().await?;
-        }
-        if abort {
             assert_eq!(state.finished.load(Ordering::SeqCst), 0);
         } else {
+            client.close().await?;
             assert_eq!(state.finished.load(Ordering::SeqCst), 0);
             count(&state.cancelled, 1).await?;
             state.release.notify_waiters();

@@ -25,7 +25,7 @@ CONSOLIDATED_TESTS = {
     'ngg': ('ngg_integration', 393),
     'providers': ('providers_integration', 644),
     'shared-types': ('shared_types_integration', 287),
-    'workspace-runtime': ('workspace_runtime_integration', 306),
+    'workspace-runtime': ('workspace_runtime_integration', 307),
     'gitvane-cli': ('gitvane_cli_integration', 551),
 }
 RESTORED_COMMIT_ROW_TESTS = (

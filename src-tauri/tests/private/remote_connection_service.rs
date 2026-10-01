@@ -149,9 +149,7 @@ async fn failed_reconnects_discharge_retired_error_after_disconnected_event() {
     let killed = std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap();
     assert!(killed.success());
     wait_for_event(&events, "reconnecting").await;
-    let retained = lock(&registry.unreported).unwrap();
-    assert_eq!(retained.len(), 1);
-    drop(retained);
+    assert_eq!(lock(&registry.unreported).unwrap().len(), 1);
     let disconnected = wait_for_event(&events, "disconnected").await;
     assert_eq!(disconnected["event"]["type"], "disconnected");
     assert_eq!(attempts.load(Ordering::SeqCst), RECONNECT_ATTEMPTS + 1);

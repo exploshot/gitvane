@@ -57,8 +57,8 @@ watch([() => props.repositoryKey, history.error, commitIndexError], ([repository
     message: INDEX_COPY.historyLoadFailed,
     details: error,
     action: { label: INDEX_COPY.retry, run: async () => {
-      if (indexError !== null && repositoryStore.repoPath === repositoryKey) await repositoryStore.loadRepository(repositoryKey)
-      else await history.retry()
+      await history.retry()
+      if (repositoryKey !== null) repositoryStore.clearCommitIndexError(repositoryKey)
     } },
   })
   else toasts.remove(key)

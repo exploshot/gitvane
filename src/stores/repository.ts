@@ -1699,6 +1699,11 @@ export const useRepositoryStore = defineStore('repository', {
         if (live !== null) live.state.remoteEntriesError = toIpcError(reason, SHELL_COPY.ipcFailed)
       }
     },
+    clearCommitIndexError(repoPath: string, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null || tab.state.repoPath !== repoPath) return
+      tab.state.commitIndexError = null
+    },
     async loadRepository(repoPath: string, tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)

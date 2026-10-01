@@ -19,6 +19,9 @@ const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
 const BACKGROUND_CHILD_SLEEP_SECONDS: u64 = 5;
 const LEAK_CHILD_SLEEP_SECONDS: u64 = 10;
 const READER_LEAK_INVOCATIONS: usize = 2;
+const READER_LEAK_CHILD_ENV: &str = "GITVANE_LEASE_READER_LEAK_CHILD";
+const READER_LEAK_TEST_NAME: &str =
+    "json_child_output_readers_finish_when_descendant_keeps_pipes_open";
 const CHILD_REPLY_DEADLINE_SECONDS: u64 = 2;
 
 const OWNER: &str = "marc";
@@ -301,6 +304,21 @@ fn json_child_exits_before_background_process_closes_stdout() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn json_child_output_readers_finish_when_descendant_keeps_pipes_open() {
+    if std::env::var_os(READER_LEAK_CHILD_ENV).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", READER_LEAK_TEST_NAME, "--nocapture"])
+            .env(READER_LEAK_CHILD_ENV, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        return;
+    }
+
+    assert_reader_threads_finish().await;
+}
+
+#[cfg(target_os = "linux")]
+async fn assert_reader_threads_finish() {
     let fixture = common::repository();
     let global =
         GlobalArgs { repo: Some(fixture.path.clone()), json: true, ..GlobalArgs::default() };

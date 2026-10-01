@@ -334,7 +334,7 @@ async fn remote_branch_review_refuses_when_the_selected_remote_has_no_live_accou
 }
 
 #[tokio::test]
-async fn remote_branch_review_returns_a_failed_account_lookup_before_selecting_a_target() {
+async fn remote_branch_review_skips_disconnected_extra_accounts() {
     let (_temp, repo_path, _) = admitted_tracking_repository();
     let transport = ScriptedTransport::new(vec![]);
     let (_database_dir, database, provider) = command_context(&repo_path, transport).await;
@@ -347,11 +347,14 @@ async fn remote_branch_review_returns_a_failed_account_lookup_before_selecting_a
     };
     let mut accounts = provider.registered_inbox_accounts().await.unwrap();
     assert_eq!(accounts.len(), 1);
+    let remote_identity =
+        providers::parse_remote_repository_identity(&snapshot.remote_url).unwrap();
     assert!(matches!(
         resolve_remote_branch_review_provider_target_with_accounts(
             database.as_ref(),
             provider.as_ref(),
             &snapshot,
+            remote_identity.clone(),
             accounts.clone(),
         )
         .await,
@@ -365,14 +368,23 @@ async fn remote_branch_review_returns_a_failed_account_lookup_before_selecting_a
         database.as_ref(),
         provider.as_ref(),
         &snapshot,
-        accounts,
+        remote_identity.clone(),
+        accounts.clone(),
     )
     .await;
-    let Err(error) = result else {
-        panic!("a failed lookup must stop an incomplete account scan");
-    };
-    assert_eq!(error.code, crate::error::IpcErrorCode::Validation);
-    assert!(error.message.contains(crate::provider_commands::PROVIDER_ACCOUNT_NOT_CONNECTED));
+    assert!(matches!(result, Ok(Ok(_))));
+    let stale_only = resolve_remote_branch_review_provider_target_with_accounts(
+        database.as_ref(),
+        provider.as_ref(),
+        &snapshot,
+        remote_identity,
+        vec![accounts[1].clone()],
+    )
+    .await;
+    assert!(matches!(
+        stale_only,
+        Ok(Err(RemoteBranchReviewUnavailableReason::DisconnectedAccount))
+    ));
     let identity = repository_identity_from_directory(std::path::Path::new(&repo_path)).unwrap();
     remove_repository_grant(identity.as_str()).unwrap();
 }

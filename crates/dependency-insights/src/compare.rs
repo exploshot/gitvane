@@ -50,6 +50,7 @@ pub fn compare_dependencies(
     let keys: BTreeSet<_> = base_groups.keys().chain(head_groups.keys()).collect();
     let mut before = Vec::new();
     let mut after = Vec::new();
+    let mut incomparable_identifiers = BTreeSet::new();
     let mut before_keys = OrderedFindingKeys::default();
     let mut after_keys = OrderedFindingKeys::default();
     let mut revisions = BTreeMap::new();
@@ -80,11 +81,17 @@ pub fn compare_dependencies(
             result.removed.push(first.identity.clone());
         }
         let mut valid = !mismatched.contains(&first.identity.ecosystem);
-        for row in rows {
+        for row in &rows {
             valid &= comparable(row)?;
         }
         if !valid {
             result.incomparable.push(first.identity.clone());
+            for row in &rows {
+                for finding in row.findings.iter().filter(|finding| !finding.withdrawn) {
+                    incomparable_identifiers.insert(finding.identifier.primary.clone());
+                    incomparable_identifiers.extend(finding.identifier.aliases.iter().cloned());
+                }
+            }
             continue;
         }
         for row in left.into_iter().flatten() {
@@ -102,7 +109,13 @@ pub fn compare_dependencies(
         match (in_base, in_head) {
             (true, true) => result.unchanged.push(identifier),
             (false, true) => result.introduced.push(identifier),
-            (true, false) if result.incomparable.is_empty() => result.fixed.push(identifier),
+            (true, false)
+                if !incomparable_identifiers
+                    .iter()
+                    .any(|candidate| identifier.matches(candidate)) =>
+            {
+                result.fixed.push(identifier)
+            }
             (true, false) => {}
             (false, false) => return Err(invalid(INVALID_COMPARISON)),
         }

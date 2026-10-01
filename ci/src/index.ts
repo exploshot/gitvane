@@ -1,4 +1,4 @@
-import { Container, Directory, File, Secret, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
+import { Container, Directory, ExecError, File, Secret, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { AUTO_SIZING, sizeGate, type EngineCapacity } from './resource-sizing.js'
 import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
@@ -78,7 +78,6 @@ const RUST_HOST_PREFIX = 'host: '
 const RUST_HOST_UNKNOWN = 'The engine Rust toolchain did not report a native host target'
 const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git', 'xdotool', 'python3']
 const TAURI_WDIO_STATUS_PREFIX = 'WDIO_EXIT_STATUS='
-const TAURI_WDIO_SUCCESS_STATUS = '0'
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const RUST_TEST_USER = 'rust-test'
@@ -1151,14 +1150,10 @@ export class Ci {
       .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
       .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
       .withEnvVariable(TAURI_E2E_PROFILE_ENV, TAURI_E2E_PROFILE_ENABLED)
-      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER}; export GITVANE_E2E_APP_BINARY=/usr/bin/ngg; if dbus-run-session -- xvfb-run -a node run.mjs 2>&1; then printf '\\n${TAURI_WDIO_STATUS_PREFIX}%s\\n' '${TAURI_WDIO_SUCCESS_STATUS}'; else status=$?; printf '\\n${TAURI_WDIO_STATUS_PREFIX}%s\\n' "$status"; fi`])
-      .stdout().then(output => {
-        const status = output.trimEnd().split('\n').at(-1)
-        if (status === undefined || !status.startsWith(TAURI_WDIO_STATUS_PREFIX)) {
-          throw new Error(`tauriWdio did not report its exit status\n${output}`)
-        }
-        if (status !== `${TAURI_WDIO_STATUS_PREFIX}${TAURI_WDIO_SUCCESS_STATUS}`) throw new Error(output)
-        return output
+      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER}; export GITVANE_E2E_APP_BINARY=/usr/bin/ngg; dbus-run-session -- xvfb-run -a node run.mjs 2>&1`])
+      .stdout().catch(error => {
+        if (error instanceof ExecError) throw new Error(`${TAURI_WDIO_STATUS_PREFIX}${error.exitCode}\n${error.stdout}`)
+        throw error
       })
   }
 

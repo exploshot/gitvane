@@ -12,6 +12,8 @@ mod feedback;
 mod git_config_credentials;
 #[path = "../issue_preview_cache.rs"]
 mod issue_preview_cache;
+#[path = "../issue_retry_after.rs"]
+mod issue_retry_after;
 #[path = "../issue_tracker.rs"]
 mod issue_tracker;
 #[path = "../issue_tracker_https.rs"]

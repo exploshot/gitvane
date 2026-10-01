@@ -1,3 +1,4 @@
+use std::num::IntErrorKind;
 use std::time::SystemTime;
 
 use reqwest::header::{HeaderMap, RETRY_AFTER};
@@ -14,7 +15,11 @@ pub fn cooldown(headers: &HeaderMap) -> u64 {
             return None;
         }
         if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-            return value.parse::<u64>().ok();
+            return match value.parse::<u64>() {
+                Ok(seconds) => Some(seconds),
+                Err(error) if *error.kind() == IntErrorKind::PosOverflow => Some(MAX_RETRY_SECONDS),
+                Err(_) => None,
+            };
         }
         let deadline = httpdate::parse_http_date(value).ok()?;
         let seconds = match deadline.duration_since(SystemTime::now()) {

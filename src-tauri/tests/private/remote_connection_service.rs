@@ -121,8 +121,9 @@ async fn failed_reconnects_discharge_retired_error_after_disconnected_event() {
     assert_eq!(fixtures.len(), 1);
     let initial_connector = connector.clone();
     let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let connector_attempts = Arc::clone(&attempts);
     let reconnect_connector: Connector = Arc::new(move |owner, intent| {
-        if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+        if connector_attempts.fetch_add(1, Ordering::SeqCst) == 0 {
             initial_connector(owner, intent)
         } else {
             Box::pin(async {

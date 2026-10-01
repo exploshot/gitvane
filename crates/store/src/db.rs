@@ -69,8 +69,17 @@ pub(crate) fn try_open_file(file: File) -> Result<CacheFileStatus, Error> {
             Ok(CacheFileStatus::Invalid)
         }
         Err(redb::DatabaseError::UpgradeRequired(_)) => Ok(CacheFileStatus::Invalid),
+        Err(redb::DatabaseError::Storage(redb::StorageError::Io(error)))
+            if is_foreign_content(&error) =>
+        {
+            Ok(CacheFileStatus::Invalid)
+        }
         Err(error) => Err(store_err("open", META_TABLE.name())(error)),
     }
+}
+
+fn is_foreign_content(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof)
 }
 
 pub(crate) fn open_cache_file(file: File) -> Result<StoreHandle, Error> {

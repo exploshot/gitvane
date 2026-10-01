@@ -99,11 +99,11 @@ fn recoverable_stack_list_stops_at_its_row_limit() {
     assert!(population >= SEEDED_STACK_ROWS);
     assert!(population > STACK_INCOMPLETE_OPERATION_LIST_LIMIT);
 
-    let rows = list_recoverable_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY)
-        .expect("recoverable operations listed");
-    assert_eq!(
-        rows.len(),
-        usize::try_from(STACK_INCOMPLETE_OPERATION_LIST_LIMIT).expect("row limit")
-    );
-    assert_eq!(rows[0].created_at_unix_ms, stack.created_at_unix_ms);
+    let refused = list_recoverable_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY)
+        .expect_err("an overfull recoverable list is refused, not truncated");
+    assert!(matches!(
+        refused,
+        shared_errors::Error::Store { operation, .. }
+            if operation == "stack_operation_list_recoverable"
+    ));
 }

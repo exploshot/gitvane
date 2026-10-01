@@ -309,6 +309,7 @@ struct Lifecycle {
     workers: AtomicUsize,
     workers_drained: Notify,
     worker_failed: AtomicBool,
+    worker_failure_reason: Mutex<Option<Error>>,
     cleanup_failed: Arc<AtomicBool>,
 }
 
@@ -473,58 +474,70 @@ impl DaemonReadBinding {
     }
 
     fn start_watches(&self, session_id: &RemoteSessionId, session: &Arc<Session>) -> Result<()> {
+        let grants = lock(&session.grants)?;
+        for (grant_id, grant) in grants.iter() {
+            self.start_watch(session_id, session, grant_id, grant)?;
+        }
+        Ok(())
+    }
+
+    fn start_watch(
+        &self,
+        session_id: &RemoteSessionId,
+        session: &Arc<Session>,
+        grant_id: &RemoteGrantId,
+        grant: &Arc<Grant>,
+    ) -> Result<()> {
         let Some(hub) = &self.watches else { return Ok(()) };
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| refusal(SESSION_REFUSED))?;
-        let grants = lock(&session.grants)?;
-        if self.lifecycle.watches.load(Ordering::Acquire) + grants.len() > MAX_SUBSCRIPTIONS {
-            return Err(refusal(CAPACITY));
-        }
-        for (grant_id, grant) in grants.iter() {
-            let repository =
-                BoundRepository { session: Arc::clone(session), grant: Arc::clone(grant) };
-            let owner = RemoteWatchOwner {
-                session: session_id.clone(),
-                incarnation: session.incarnation.clone(),
-                grant: grant_id.clone(),
-            };
-            let hub = hub.clone();
-            let lifecycle = Arc::clone(&self.lifecycle);
-            lifecycle.watches.fetch_add(1, Ordering::AcqRel);
-            let registration =
-                WatchRegistration { lifecycle: Arc::clone(&lifecycle), completed: false };
-            runtime.spawn(async move {
-                let mut registration = registration;
-                let result = run_watch_with_retry(&repository, || {
-                    let repository = repository.clone();
-                    let hub = hub.clone();
-                    let owner = owner.clone();
-                    async move {
-                        let Some(lease) = hub.start(repository.clone(), owner).await? else {
-                            return Ok(WatchOutcome::Revoked);
-                        };
-                        lease.wait_until_revoked(&repository).await?;
-                        if repository.checkpoint().is_err() {
-                            return Ok(WatchOutcome::Revoked);
-                        }
-                        Ok(WatchOutcome::Restart)
+        self.lifecycle
+            .watches
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < MAX_SUBSCRIPTIONS).then_some(count + 1)
+            })
+            .map_err(|_| refusal(CAPACITY))?;
+        let repository = BoundRepository { session: Arc::clone(session), grant: Arc::clone(grant) };
+        let owner = RemoteWatchOwner {
+            session: session_id.clone(),
+            incarnation: session.incarnation.clone(),
+            grant: grant_id.clone(),
+        };
+        let hub = hub.clone();
+        let lifecycle = Arc::clone(&self.lifecycle);
+        let registration =
+            WatchRegistration { lifecycle: Arc::clone(&lifecycle), completed: false };
+        runtime.spawn(async move {
+            let mut registration = registration;
+            let result = run_watch_with_retry(&repository, || {
+                let repository = repository.clone();
+                let hub = hub.clone();
+                let owner = owner.clone();
+                async move {
+                    let Some(lease) = hub.start(repository.clone(), owner).await? else {
+                        return Ok(WatchOutcome::Revoked);
+                    };
+                    lease.wait_until_revoked(&repository).await?;
+                    if repository.checkpoint().is_err() {
+                        return Ok(WatchOutcome::Revoked);
                     }
-                })
-                .await;
-                if let Err(Error::RemoteWatchRetriesExhausted { reason, .. }) = &result {
-                    lifecycle.watch_retries_exhausted.store(true, Ordering::Release);
-                    match cleanup_lock(&lifecycle.watch_failure_reason) {
-                        Ok(mut reason_slot) => *reason_slot = Some(reason.clone()),
-                        Err(_) => lifecycle.cleanup_failed.store(true, Ordering::Release),
-                    }
+                    Ok(WatchOutcome::Restart)
                 }
-                if result.is_err() {
-                    lifecycle.watch_failed.store(true, Ordering::Release);
-                    repository.session.invalidations.discontinue();
+            })
+            .await;
+            if let Err(Error::RemoteWatchRetriesExhausted { reason, .. }) = &result {
+                lifecycle.watch_retries_exhausted.store(true, Ordering::Release);
+                match cleanup_lock(&lifecycle.watch_failure_reason) {
+                    Ok(mut reason_slot) => *reason_slot = Some(reason.clone()),
+                    Err(_) => lifecycle.cleanup_failed.store(true, Ordering::Release),
                 }
-                registration.completed = true;
-            });
-        }
+            }
+            if result.is_err() {
+                lifecycle.watch_failed.store(true, Ordering::Release);
+                repository.session.invalidations.discontinue();
+            }
+            registration.completed = true;
+        });
         Ok(())
     }
 
@@ -604,6 +617,10 @@ impl DaemonReadBinding {
                     return Err(refusal(WATCH_FAILED));
                 }
                 if self.lifecycle.worker_failed.load(Ordering::Acquire) {
+                    if let Some(error) = cleanup_lock(&self.lifecycle.worker_failure_reason)?.take()
+                    {
+                        return Err(error);
+                    }
                     return Err(refusal(WORKER_FAILED));
                 }
                 return index_stopped;
@@ -664,15 +681,19 @@ impl DaemonReadBinding {
         if grants.contains_key(&id) {
             return Err(refusal(RANDOM_FAILED));
         }
-        grants.insert(
-            id.clone(),
-            Arc::new(Grant {
-                admission: admitted.admission,
-                active: AtomicBool::new(true),
-                revoked: Cancellation::default(),
-                label: None,
-            }),
-        );
+        let grant = Arc::new(Grant {
+            admission: admitted.admission,
+            active: AtomicBool::new(true),
+            revoked: Cancellation::default(),
+            label: None,
+        });
+        grants.insert(id.clone(), Arc::clone(&grant));
+        if let Err(error) = self.start_watch(session_id, &session, &id, &grant) {
+            grants.remove(&id);
+            grant.active.store(false, Ordering::Release);
+            grant.revoked.request();
+            return Err(error);
+        }
         Ok(id)
     }
 
@@ -991,18 +1012,23 @@ fn fence_worker_if_lease_revoked(
     repository_lease: &RepositoryLeaseHold,
     leases: &LeaseService,
     process: &OwnedProcess,
-) {
-    let current = inspect_repository_lease(Arc::clone(scope), bound.admission());
-    let shared_active = matches!(current, Ok(Some(view))
-        if view.lease_id == repository_lease.view().lease_id
-            && view.state == RepositoryLeaseState::Active);
-    let stop_requested = worker_stop_requested(&bound.admission(), &process.id().to_hex());
-    if !shared_active || !matches!(stop_requested, Ok(false)) {
+) -> Result<()> {
+    let inspection: Result<bool> = (|| {
+        let current = inspect_repository_lease(Arc::clone(scope), bound.admission())?;
+        let shared_active = current.is_some_and(|view| {
+            view.lease_id == repository_lease.view().lease_id
+                && view.state == RepositoryLeaseState::Active
+        });
+        let stop_requested = worker_stop_requested(&bound.admission(), &process.id().to_hex())?;
+        Ok(shared_active && !stop_requested)
+    })();
+    if !matches!(inspection, Ok(true)) {
         if let Err(error) = leases.break_lease(process.id()) {
             eprintln!("remote worker lease fence: {error}");
         }
         process.cancel();
     }
+    inspection.map(|_| ())
 }
 
 async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
@@ -1025,12 +1051,17 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         stream = None;
     }
     let mut terminal = None;
+    let mut fence_error = None;
     let mut lease_check = tokio::time::interval(SHARED_LEASE_CHECK_INTERVAL);
     loop {
         let update = tokio::select! {
             biased;
             _ = lease_check.tick() => {
-                fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process);
+                if let Err(error) = fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process)
+                    && fence_error.is_none()
+                {
+                    fence_error = Some(error);
+                }
                 continue;
             }
             update = output.recv() => update,
@@ -1052,7 +1083,11 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
                 tokio::select! {
                     biased;
                     _ = lease_check.tick() => {
-                        fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process);
+                        if let Err(error) = fence_worker_if_lease_revoked(&scope, &bound, &repository_lease, &leases, &process)
+                            && fence_error.is_none()
+                        {
+                            fence_error = Some(error);
+                        }
                     }
                     result = &mut sending => break result,
                 }
@@ -1072,8 +1107,20 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
         &scope,
         &bound,
     );
-    let failed = worker_completion_failed(terminal.as_ref(), &waited)
+    let failed = fence_error.is_some()
+        || worker_completion_failed(terminal.as_ref(), &waited)
         || repository_lease_release_failed(&released);
+    if let Some(error) = fence_error {
+        eprintln!("remote worker lease inspection: {error}");
+        match cleanup_lock(&lifecycle.worker_failure_reason) {
+            Ok(mut reason) => {
+                if reason.is_none() {
+                    *reason = Some(error);
+                }
+            }
+            Err(_) => lifecycle.cleanup_failed.store(true, Ordering::Release),
+        }
+    }
     if let Err(error) = &waited {
         eprintln!("remote worker completion: {error}");
     }
@@ -1346,7 +1393,11 @@ impl ReadHandler for DaemonReadBinding {
             workers: Mutex::new(BTreeMap::new()),
             cleanup_failed: Arc::clone(&self.lifecycle.cleanup_failed),
         });
-        self.start_watches(&welcome.session_id, &session)?;
+        if let Err(error) = self.start_watches(&welcome.session_id, &session) {
+            session.active.store(false, Ordering::Release);
+            session.closed.request();
+            return Err(error);
+        }
         sessions.insert(welcome.session_id.clone(), session);
         Ok(())
     }

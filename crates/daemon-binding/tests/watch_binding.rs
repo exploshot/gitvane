@@ -18,6 +18,86 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(10);
 const MAX_COMMIT_DELIVERY: Duration = Duration::from_millis(150);
 const COMMIT_SAMPLES: usize = 7;
+const SECRET: [u8; 32] = [7; 32];
+const LEASE_CAPACITY: usize = 4;
+
+#[tokio::test]
+async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestResult {
+    let initial = tempfile::tempdir()?;
+    git2::Repository::init(initial.path())?;
+    let dynamic = tempfile::tempdir()?;
+    let repo = git2::Repository::init(dynamic.path())?;
+    let scope = Arc::new(RepositoryScope::default());
+    for path in [initial.path(), dynamic.path()] {
+        scope.grant_repository_identity(
+            repository_identity_from_directory(path)?,
+            path,
+            GrantSource::UserDialog,
+        )?;
+    }
+    let binding = DaemonReadBinding::with_repositories_and_watches(
+        Arc::clone(&scope),
+        GitScheduler::default(),
+        ReadServices::default(),
+        Arc::new(agents::LeaseService::new(
+            LEASE_CAPACITY,
+            Arc::new(agents::SystemLeaseClock::default()),
+        )?),
+        vec![(
+            ProtocolText::try_from("Initial".to_owned())?,
+            Arc::new(scope.admit(initial.path())?),
+        )],
+    )?;
+    let server = RemoteServer::new(
+        binding.clone(),
+        AuthSecret::from_bytes(SECRET),
+        RemoteIncarnationId::try_from("daemon-dynamic-watch".to_owned())?,
+        ProtocolText::try_from("fixture".to_owned())?,
+        TransportLimits::default(),
+    )?;
+    let (left, right) = tokio::net::UnixStream::pair()?;
+    let serving = tokio::spawn(async move { server.serve_private_stream(left).await });
+    let hello = ClientHello {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("nonce-dynamic-watch".to_owned())?,
+        client_version: ProtocolText::try_from("fixture".to_owned())?,
+    };
+    let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
+        right,
+        &AuthSecret::from_bytes(SECRET),
+        hello,
+        TransportLimits::default(),
+    )
+    .await?;
+    let mut events = client.take_invalidations().ok_or("missing invalidation receiver")?;
+    let initial_event = tokio::time::timeout(WAIT, events.next()).await??;
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    assert_eq!(initial_event.grant_id, client.repository_grants().repositories[0].grant_id);
+    let grant = binding.grant_repository(&client.welcome().session_id, dynamic.path()).await?;
+    let bootstrap = tokio::time::timeout(WAIT, events.next()).await??;
+    assert_eq!(bootstrap.grant_id, grant);
+    let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
+    std::fs::write(dynamic.path().join("source.txt"), "dynamic change\n")?;
+    let mut index = repo.index()?;
+    index.add_path(std::path::Path::new("source.txt"))?;
+    index.write()?;
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let oid = repo.commit(Some("HEAD"), &signature, &signature, "dynamic", &tree, &[])?;
+    let changed = tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.next().await?;
+            if event.grant_id == grant && event.head_oid == Some(oid.to_string()) {
+                return Ok::<_, shared_errors::Error>(event);
+            }
+        }
+    })
+    .await??;
+    assert!(changed.sequence > bootstrap.sequence);
+    client.close().await?;
+    tokio::time::timeout(WAIT, serving).await???;
+    tokio::time::timeout(WAIT, binding.shutdown_and_drain()).await??;
+    Ok(())
+}
 
 #[tokio::test]
 async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() -> TestResult {

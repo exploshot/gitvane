@@ -13,7 +13,7 @@ use shared_types::remote_connect::{
 };
 use shared_types::remote_protocol::ProtocolText;
 use shared_types::{JobCancelRequest, JobId, JobProgress};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -37,6 +37,46 @@ const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 const RECONNECT_ATTEMPTS: usize = 3;
 const RECONNECT_DELAY: Duration = Duration::from_millis(500);
+const RECONNECT_EVENT_CAPACITY: usize = 16;
+type SessionKey = (String, String);
+struct ReconnectQueue<T> {
+    sender: mpsc::Sender<(SessionKey, T)>,
+    pending: Arc<Mutex<HashSet<SessionKey>>>,
+}
+enum QueuePush<T> {
+    Enqueued,
+    Full(T),
+    Closed(T),
+}
+impl<T> ReconnectQueue<T> {
+    fn new() -> (Self, mpsc::Receiver<(SessionKey, T)>) {
+        let (sender, receiver) = mpsc::channel(RECONNECT_EVENT_CAPACITY);
+        (Self { sender, pending: Arc::new(Mutex::new(HashSet::new())) }, receiver)
+    }
+
+    fn reserve(&self, key: &SessionKey) -> bool {
+        super::recover(&self.pending).insert(key.clone())
+    }
+
+    fn push_reserved(&self, key: SessionKey, value: T) -> QueuePush<T> {
+        let mut pending = super::recover(&self.pending);
+        match self.sender.try_send((key.clone(), value)) {
+            Ok(()) => QueuePush::Enqueued,
+            Err(mpsc::error::TrySendError::Full((_, value))) => {
+                pending.remove(&key);
+                QueuePush::Full(value)
+            }
+            Err(mpsc::error::TrySendError::Closed((_, value))) => {
+                pending.remove(&key);
+                QueuePush::Closed(value)
+            }
+        }
+    }
+
+    fn release(&self, key: &SessionKey) {
+        super::recover(&self.pending).remove(key);
+    }
+}
 type PublicationFuture = Pin<Box<dyn Future<Output = ConnectResult<RemotePublication>> + Send>>;
 pub(super) type Connector =
     Arc<dyn Fn(RemoteWindow, RemoteConnectIntent) -> PublicationFuture + Send + Sync>;
@@ -226,11 +266,14 @@ impl RemoteConnectionService {
     pub(super) fn scope(&self, label: String, owner: RemoteWindow) -> RegisteredRemoteWindow {
         let stop = Cancellation::default();
         let intents = Arc::new(Mutex::new(HashMap::new()));
-        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let (queue, mut receiver) = ReconnectQueue::new();
         let mut owner = owner;
         let emit = Arc::clone(&owner.emit);
         let event_intents = Arc::clone(&intents);
         let event_stop = stop.clone();
+        let event_sender = queue.sender.clone();
+        let event_reconnect_queue =
+            ReconnectQueue { sender: event_sender, pending: Arc::clone(&queue.pending) };
         owner.emit = Arc::new(move |event: RemoteRepositoryEvent| {
             if !matches!(
                 event.event(),
@@ -243,13 +286,34 @@ impl RemoteConnectionService {
             }
             let key =
                 (event.session_id().as_str().to_owned(), event.incarnation().as_str().to_owned());
-            match lock(&event_intents)?.remove(&key) {
-                None => emit(event),
+            if !event_reconnect_queue.reserve(&key) {
+                return Ok(());
+            }
+            let intent = match lock(&event_intents) {
+                Ok(mut intents) => intents.remove(&key),
+                Err(error) => {
+                    event_reconnect_queue.release(&key);
+                    return Err(error);
+                }
+            };
+            match intent {
+                None => {
+                    event_reconnect_queue.release(&key);
+                    emit(event)
+                }
                 Some(intent) => {
-                    emit(event.clone().reconnecting())?;
-                    match sender.send((event, intent)) {
-                        Ok(()) => Ok(()),
-                        Err(mpsc::error::SendError((event, _))) => emit(event),
+                    if let Err(error) = emit(event.clone().reconnecting()) {
+                        lock(&event_intents)?.insert(key.clone(), intent);
+                        event_reconnect_queue.release(&key);
+                        return Err(error);
+                    }
+                    match event_reconnect_queue.push_reserved(key.clone(), (event, intent)) {
+                        QueuePush::Enqueued => Ok(()),
+                        QueuePush::Full((event, intent)) => {
+                            lock(&event_intents)?.insert(key, intent);
+                            emit(event)
+                        }
+                        QueuePush::Closed((event, _)) => emit(event),
                     }
                 }
             }
@@ -266,14 +330,16 @@ impl RemoteConnectionService {
         }));
         let weak = Arc::downgrade(&registered.0);
         let weak_service = Arc::downgrade(&self.0);
+        let receiver_pending = Arc::clone(&queue.pending);
         self.0.runtime.spawn(async move {
-            while let Some((event, intent)) = receiver.recv().await {
+            while let Some((key, (event, intent))) = receiver.recv().await {
                 let Some(scope) = weak.upgrade() else { break };
                 let Some(service) = weak_service.upgrade() else { break };
                 let service = RemoteConnectionService(service);
                 if let Err(error) = service.reconnect(scope, event, intent).await {
                     eprintln!("remote reconnect failed: {error}");
                 }
+                super::recover(&receiver_pending).remove(&key);
             }
         });
         registered

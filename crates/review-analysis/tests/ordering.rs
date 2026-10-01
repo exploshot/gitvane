@@ -4,7 +4,8 @@ use std::path::Path;
 
 use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{
-    analyze_pull_request, analyze_pull_request_with_rules, validate_review_analysis,
+    analyze_pull_request, analyze_pull_request_with_rules,
+    analyze_pull_request_with_rules_and_phase_durations, validate_review_analysis,
     validate_review_analysis_with_rules,
 };
 use shared_errors::{Error, ReviewOrderRuleSource, ReviewOrderRulesRejection};
@@ -28,6 +29,8 @@ const LOCAL_ENGINE_TEST_PATH: &str = "crates/a/tests/engine.rs";
 const OTHER_ENGINE_PATH: &str = "crates/b/src/engine.rs";
 const PATH_AFFINITY_FILE_COUNT: usize = 3;
 const PATH_AFFINITY_RELATION_COUNT: usize = 1;
+const SAME_STEM_CASE_COUNT: usize = 32;
+const SAME_STEM_MAX_DIRECTORY_LOOKUPS_PER_TEST: usize = 2;
 const LOCAL_SHARED_DIRECTORY: &str = "crates/a";
 const SIBLING_ALPHA_PATH: &str = "src/alpha.rs";
 const SIBLING_BETA_PATH: &str = "src/beta.rs";
@@ -279,6 +282,97 @@ fn path_affinity_fixture() -> Fixture {
     }
 }
 
+fn repeated_context_fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let path = "src/repeated.rs";
+    let padding = "    let padding = 0;\n".repeat(16);
+    let base_source = format!(
+        "fn repeated() {{\n{padding}    let value = 0;\n{padding}    let value = 0;\n{padding}}}\n"
+    );
+    let head_source = format!(
+        "fn repeated() {{\n{padding}    let value = 1;\n{padding}    let value = 1;\n{padding}}}\n"
+    );
+    write_files(directory.path(), &[(path, base_source)]);
+    let base_oid = commit(&repository, "base");
+    write_files(directory.path(), &[(path, head_source)]);
+    let head_oid = commit(&repository, "head");
+    Fixture {
+        directory,
+        inventory: ReviewAnalysisInventory {
+            scope: ReviewAnalysisScope {
+                provider_kind: ProviderKind::GitHub,
+                provider_account_id: "account-1".to_string(),
+                provider_repository_id: REPOSITORY_ID.to_string(),
+                pull_request_id: "pull-request-1".to_string(),
+                base_oid,
+                head_oid,
+            },
+            completeness: ReviewInventoryCompleteness::Complete,
+            files: vec![ReviewInventoryFile {
+                id: "repeated-file".to_string(),
+                path: path.to_string(),
+                previous_path: None,
+                line_coverage: ReviewFileLineCoverage::Complete,
+            }],
+        },
+    }
+}
+
+fn repeated_stem_fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let mut base = Vec::with_capacity(SAME_STEM_CASE_COUNT * 2);
+    let mut head = Vec::with_capacity(SAME_STEM_CASE_COUNT * 2);
+    for index in 0..SAME_STEM_CASE_COUNT {
+        let subject_path = format!("packages/p{index:02}/src/core.rs");
+        let test_path = format!("packages/p{index:02}/tests/core.rs");
+        base.push((subject_path.clone(), "pub fn core() -> u32 { 0 }\n".to_string()));
+        base.push((test_path.clone(), "fn core_test() {}\n".to_string()));
+        head.push((subject_path, "pub fn core() -> u32 { 1 }\n".to_string()));
+        head.push((test_path, "fn core_test() { assert_eq!(1, 1); }\n".to_string()));
+    }
+    for (path, content) in &base {
+        let target = directory.path().join(path);
+        fs::create_dir_all(target.parent().expect("fixture file has a parent"))
+            .expect("create fixture directory");
+        fs::write(target, content).expect("write fixture file");
+    }
+    let base_oid = commit(&repository, "base");
+    for (path, content) in &head {
+        let target = directory.path().join(path);
+        fs::create_dir_all(target.parent().expect("fixture file has a parent"))
+            .expect("create fixture directory");
+        fs::write(target, content).expect("write fixture file");
+    }
+    let head_oid = commit(&repository, "head");
+    let files = head
+        .iter()
+        .enumerate()
+        .map(|(index, (path, _))| ReviewInventoryFile {
+            id: format!("file-{index:04}"),
+            path: path.clone(),
+            previous_path: None,
+            line_coverage: ReviewFileLineCoverage::Complete,
+        })
+        .collect();
+    Fixture {
+        directory,
+        inventory: ReviewAnalysisInventory {
+            scope: ReviewAnalysisScope {
+                provider_kind: ProviderKind::GitHub,
+                provider_account_id: "account-1".to_string(),
+                provider_repository_id: REPOSITORY_ID.to_string(),
+                pull_request_id: "pull-request-1".to_string(),
+                base_oid,
+                head_oid,
+            },
+            completeness: ReviewInventoryCompleteness::Complete,
+            files,
+        },
+    }
+}
+
 #[test]
 fn test_subject_prefers_closest_shared_directory() {
     let fixture = path_affinity_fixture();
@@ -297,6 +391,65 @@ fn test_subject_prefers_closest_shared_directory() {
             shared_prefix: LOCAL_SHARED_DIRECTORY.to_string(),
         }
     );
+}
+
+#[test]
+fn identical_hunk_contexts_get_distinct_section_ids() {
+    let analysis = analyze(&repeated_context_fixture());
+    let sections = &analysis.files[0]
+        .section_tree
+        .as_ref()
+        .expect("repeated context file has sections")
+        .sections;
+    assert!(sections.len() >= 2);
+    let ids = sections.iter().map(|section| section.id.as_str()).collect::<BTreeSet<_>>();
+    assert_eq!(ids.len(), sections.len());
+}
+
+#[test]
+fn same_stem_subject_lookup_handles_many_directories() {
+    let fixture = repeated_stem_fixture();
+    let (analysis, durations) = analyze_pull_request_with_rules_and_phase_durations(
+        &repository_path(&fixture),
+        &fixture.inventory,
+        &ReviewOrderRuleTable::default(),
+        &ReviewOrderRuleSource::Global,
+    )
+    .expect("analyze repeated stem fixture");
+    let relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::TestSubject)
+        .collect::<Vec<_>>();
+    assert!(relations.len() >= SAME_STEM_CASE_COUNT);
+    assert_eq!(relations.len(), SAME_STEM_CASE_COUNT);
+    assert!(
+        durations.test_subject_directory_lookups
+            <= SAME_STEM_CASE_COUNT * SAME_STEM_MAX_DIRECTORY_LOOKUPS_PER_TEST
+    );
+    let paths = analysis
+        .files
+        .iter()
+        .map(|file| (file.id.as_str(), file.path.as_str()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let matched_pairs = relations
+        .iter()
+        .filter(|relation| {
+            let Some(ReviewNodeId::File { file_id: subject_id }) = &relation.from_node_id else {
+                return false;
+            };
+            let Some(ReviewNodeId::File { file_id: test_id }) = &relation.to_node_id else {
+                return false;
+            };
+            matches!(
+                (paths.get(subject_id.as_str()), paths.get(test_id.as_str())),
+                (Some(subject), Some(test))
+                    if subject.strip_prefix("packages/").and_then(|path| path.split('/').next())
+                        == test.strip_prefix("packages/").and_then(|path| path.split('/').next())
+            )
+        })
+        .count();
+    assert_eq!(matched_pairs, SAME_STEM_CASE_COUNT);
 }
 
 fn analyze_with(fixture: &Fixture, rules: &ReviewOrderRules) -> ReviewAnalysis {

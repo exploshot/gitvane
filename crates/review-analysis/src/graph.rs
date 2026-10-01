@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, Result};
@@ -84,6 +83,7 @@ pub(crate) struct RelationGraph {
     pub shared_symbols: Vec<BTreeMap<String, u32>>,
     pub evidence: BTreeMap<(usize, usize, ReviewRelationKind), ReviewRelationEvidence>,
     pub file_nodes: usize,
+    pub test_subject_directory_lookups: usize,
 }
 
 impl RelationGraph {
@@ -562,19 +562,26 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
     }
 }
 
-fn test_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
-    let mut subjects: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+fn test_relations(
+    files: &[FileFacts],
+    nodes: &[NodeFacts],
+    builder: &mut RelationBuilder,
+) -> usize {
+    let mut subjects: BTreeMap<(String, String), usize> = BTreeMap::new();
     for (index, file) in files.iter().enumerate() {
         if test_kind(file.change_kind) {
             continue;
         }
         if let Some(stem) = path_stem(&file.path) {
-            subjects.entry(stem).or_default().push(index);
+            for directory in directory_prefixes(&file.path) {
+                subjects.entry((stem.to_owned(), directory)).or_insert(index);
+            }
         }
     }
+    let mut directory_lookups = 0usize;
     for (test_index, file) in files.iter().enumerate() {
         if builder.truncated {
-            return;
+            return directory_lookups;
         }
         if !test_kind(file.change_kind) {
             continue;
@@ -582,23 +589,43 @@ fn test_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Relati
         let Some(stem) = path_stem(&file.path) else {
             continue;
         };
-        let Some(candidates) = subjects.get(stem) else {
+        let mut subject_index = None;
+        for directory in directory_prefixes(&file.path).into_iter().rev() {
+            directory_lookups = directory_lookups.saturating_add(1);
+            subject_index = subjects.get(&(stem.to_owned(), directory)).copied();
+            if subject_index.is_some() {
+                break;
+            }
+        }
+        let Some(subject_index) = subject_index else {
             continue;
         };
-        let Some(subject_index) = candidates.iter().max_by_key(|index| {
-            (shared_directory(&files[**index].path, &file.path).len(), Reverse(**index))
-        }) else {
-            continue;
-        };
-        let shared_prefix = shared_directory(&files[*subject_index].path, &file.path);
+        let shared_prefix = shared_directory(&files[subject_index].path, &file.path);
         builder.insert(
-            &nodes[*subject_index].node_id,
+            &nodes[subject_index].node_id,
             &nodes[test_index].node_id,
             ReviewRelationKind::TestSubject,
             stem.to_owned(),
             ReviewRelationEvidence::PathAffinity { shared_prefix },
         );
     }
+    directory_lookups
+}
+
+fn directory_prefixes(path: &str) -> Vec<String> {
+    let mut prefixes = vec![String::new()];
+    let mut current = String::new();
+    for component in path_directory(path).split('/') {
+        if component.is_empty() {
+            continue;
+        }
+        if !current.is_empty() {
+            current.push('/');
+        }
+        current.push_str(component);
+        prefixes.push(current.clone());
+    }
+    prefixes
 }
 
 fn derivation_relations(
@@ -717,7 +744,7 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
     let mut builder = RelationBuilder::new();
     symbol_relations(files, &nodes, file_nodes, table, &mut builder)?;
     import_relations(files, &nodes, &mut builder);
-    test_relations(files, &nodes, &mut builder);
+    let test_subject_directory_lookups = test_relations(files, &nodes, &mut builder);
     derivation_relations(files, &nodes, table, &mut builder);
     sibling_relations(files, &nodes, &mut builder);
 
@@ -783,5 +810,6 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
         shared_symbols,
         evidence: evidence_by_edge,
         file_nodes,
+        test_subject_directory_lookups,
     })
 }

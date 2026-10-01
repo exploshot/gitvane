@@ -1,4 +1,5 @@
 export const VIEW_STATE_SAVE_DELAY_MS = 400
+export const VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES = 32
 export const VIEW_STATE_MAX_UNSIGNED = 4_294_967_295
 export const VIEW_STATE_RENDER_FRAMES = 180
 export const VIEW_STATE_SELECTORS = { retry: '[data-ui="repo.view-state.retry"]', graph: '[data-ui="indexed-history-scroll"], [data-ui="history-scroll"]', diff: '[data-ui="repo.diff"] .diff-viewport', preparing: '[data-ui="repo.diff"] .diff-preparing' } as const

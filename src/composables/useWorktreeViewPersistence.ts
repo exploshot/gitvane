@@ -5,7 +5,7 @@ import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/compo
 import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/types/generated/bindings'
 import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bindings'
 
@@ -121,6 +121,16 @@ function queuePatch(path: string, changes: ViewChanges): void {
   next.set(path, { patch: { worktreePath: path, changes: mergeChanges(prior?.patch.changes ?? {}, changes) }, message: prior?.message ?? null })
   queued.value = next
 }
+function rememberRemoteView(cache: Map<string, WorktreeViewState>, path: string, state: WorktreeViewState): void {
+  cache.delete(path)
+  cache.set(path, clone(state))
+  if (cache.size > VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES) {
+    for (const oldestPath of cache.keys()) {
+      cache.delete(oldestPath)
+      break
+    }
+  }
+}
 async function drain(paths: string[]): Promise<void> {
   pendingWrites = pendingWrites.then(async () => {
     for (const path of paths) {
@@ -191,7 +201,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     previous = clone(current)
     if (Object.keys(changes).length === 0) return
     if (!loaded) editsSinceRead = mergeChanges(editsSinceRead, changes)
-    if (isRemoteRepository(activePath)) remoteMemory.set(activePath, clone(current))
+    if (isRemoteRepository(activePath)) rememberRemoteView(remoteMemory, activePath, current)
     else queuePatch(activePath, changes)
     schedule()
   }
@@ -216,7 +226,12 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
       let state: WorktreeViewState | null
       if (isRemoteRepository(path)) {
         const remembered = remoteMemory.get(path)
-        state = remembered !== undefined ? clone(remembered) : null
+        if (remembered === undefined) state = null
+        else {
+          remoteMemory.delete(path)
+          remoteMemory.set(path, remembered)
+          state = clone(remembered)
+        }
       } else {
         const result = await commands.getWorktreeViewState(path)
         if (!current()) return

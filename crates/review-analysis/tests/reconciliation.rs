@@ -26,6 +26,8 @@ const MISPLACED_NO_NEWLINE_PATCH: &[u8] =
     b"@@ -1 +1 @@\n-before\n+after\n\\ No newline at end of file\n";
 const TRUNCATED_NO_NEWLINE_MARKER_PATCH: &[u8] =
     b"@@ -1 +1 @@\n-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file";
+const PROVIDER_PATCH_LINE_LIMIT: usize = 16_384;
+const PROVIDER_PATCH_HUNK_LIMIT: usize = 1_024;
 
 struct Fixture {
     directory: TempDir,
@@ -137,6 +139,82 @@ fn capture(fixture: &Fixture, files: Vec<ProviderReviewFile>) -> ProviderReviewC
         prefer_local: false,
         files,
     }
+}
+
+#[test]
+fn rejects_provider_patch_with_more_than_the_parsed_line_limit() {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    write(directory.path(), "src/lib.rs", BASE_CONTENT.as_bytes());
+    let base_oid = commit(&repository, "base");
+    let mut head_content = String::new();
+    let mut patch = format!("@@ -1 +1,{} @@\n-before\n", PROVIDER_PATCH_LINE_LIMIT);
+    for index in 0..PROVIDER_PATCH_LINE_LIMIT {
+        let line = format!("after-{index}\n");
+        head_content.push_str(&line);
+        patch.push('+');
+        patch.push_str(&line);
+    }
+    write(directory.path(), "src/lib.rs", head_content.as_bytes());
+    let head_oid = commit(&repository, "head");
+    let parsed_line_count = PROVIDER_PATCH_LINE_LIMIT + 1;
+    assert!(parsed_line_count > PROVIDER_PATCH_LINE_LIMIT);
+    assert!(patch.len() < MAX_REVIEW_ANALYSIS_JSON_BYTES);
+
+    let fixture = Fixture { directory, base_oid, head_oid };
+    let mut file = complete_file();
+    file.patch = Some(patch.into_bytes());
+    file.coverage =
+        ProviderPatchCoverage::Complete { hunk_count: 1, line_count: parsed_line_count };
+    let reconciled = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        capture(&fixture, vec![file]),
+    )
+    .expect("oversized patch falls back to local evidence");
+
+    assert!(reconciled.inventory.files.len() >= 1);
+    assert_eq!(reconciled.proof.divergent_file_count, 1);
+    assert_eq!(reconciled.proof.inventory_source, ReviewInventorySource::Local);
+}
+
+#[test]
+fn rejects_provider_patch_with_more_than_the_parsed_hunk_limit() {
+    let fixture = fixture();
+    let hunk_header = b"@@ -0,0 +0,0 @@\n";
+    let mut oversized_patch = Vec::new();
+    for _ in 0..=PROVIDER_PATCH_HUNK_LIMIT {
+        oversized_patch.extend_from_slice(hunk_header);
+    }
+    let mut ordinary_mismatch = Vec::new();
+    for _ in 0..2 {
+        ordinary_mismatch.extend_from_slice(hunk_header);
+    }
+    assert!(oversized_patch.len() < MAX_REVIEW_ANALYSIS_JSON_BYTES);
+
+    let mut oversized_file = complete_file();
+    oversized_file.patch = Some(oversized_patch);
+    oversized_file.coverage = ProviderPatchCoverage::Complete {
+        hunk_count: PROVIDER_PATCH_HUNK_LIMIT + 1,
+        line_count: 0,
+    };
+    let oversized = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        capture(&fixture, vec![oversized_file]),
+    )
+    .expect("oversized patch falls back to local evidence");
+
+    let mut mismatch_file = complete_file();
+    mismatch_file.patch = Some(ordinary_mismatch);
+    mismatch_file.coverage = ProviderPatchCoverage::Complete { hunk_count: 2, line_count: 0 };
+    let mismatch = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        capture(&fixture, vec![mismatch_file]),
+    )
+    .expect("ordinary hunk mismatch falls back to local evidence");
+
+    assert!(oversized.inventory.files.len() >= 1);
+    assert!(mismatch.inventory.files.len() >= 1);
+    assert_ne!(oversized.proof.digest, mismatch.proof.digest);
 }
 
 fn no_newline_capture(

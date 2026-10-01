@@ -23,6 +23,8 @@ const PATCH_HEADER_PREFIX: &[u8] = b"@@ ";
 const PATCH_NO_NEWLINE_MARKER: &[u8] = b"\\ No newline at end of file";
 const DIGEST_DOMAIN: &[u8] = b"ngg-review-reconciliation-v2";
 const MAX_REVIEW_COLLECTOR_ID_BYTES: usize = MAX_REVIEW_ID_BYTES + MAX_REVIEW_PATH_BYTES + 1;
+const MAX_PROVIDER_PATCH_HUNKS: usize = 1_024;
+const MAX_PROVIDER_PATCH_LINES: usize = 16_384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderReviewFileStatus {
@@ -464,11 +466,15 @@ fn parse_patch(bytes: &[u8]) -> Result<ParsedPatch<'_>> {
     }
     let mut hunks = Vec::new();
     let mut current: Option<ParsedHunk> = None;
+    let mut parsed_line_count = 0usize;
     for line in patch_lines(bytes) {
         if line.starts_with(PATCH_HEADER_PREFIX) {
             if let Some(hunk) = current.take() {
                 validate_hunk(&hunk)?;
                 hunks.push(hunk);
+            }
+            if hunks.len() >= MAX_PROVIDER_PATCH_HUNKS {
+                return Err(invalid("provider patch hunk count exceeds the limit"));
             }
             let (old_start, old_lines, new_start, new_lines) = parse_hunk_header(line)?;
             current = Some(ParsedHunk {
@@ -521,6 +527,12 @@ fn parse_patch(bytes: &[u8]) -> Result<ParsedPatch<'_>> {
             }
             _ => return Err(invalid("provider patch line origin is invalid")),
         };
+        parsed_line_count = parsed_line_count
+            .checked_add(1)
+            .ok_or_else(|| invalid("provider patch line count overflowed"))?;
+        if parsed_line_count > MAX_PROVIDER_PATCH_LINES {
+            return Err(invalid("provider patch line count exceeds the limit"));
+        }
         hunk.record_line_use(origin)?;
         hunk.lines.push(ParsedLine {
             origin,

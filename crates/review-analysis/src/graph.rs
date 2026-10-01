@@ -542,6 +542,7 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
                 if target.is_none()
                     && let Some(resolved) = script_import_candidate(&file.path, specifier)
                 {
+                    let resolved = script_resolution_key(&resolved);
                     target = by_script_key
                         .get(&resolved)
                         .or_else(|| by_script_key.get(&format!("{resolved}{SCRIPT_INDEX_SUFFIX}")))

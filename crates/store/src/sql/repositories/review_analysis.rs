@@ -15,6 +15,7 @@ use shared_types::{
 };
 
 use crate::sql::error::{bounded_value, map_backend_error, sql_err, transaction};
+use crate::sql::limits::MAX_CONFIGURED_REVIEW_TEAMMATES;
 use crate::sql::records::{fold_login, validate_login};
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
@@ -2162,6 +2163,9 @@ pub(crate) fn replace_configured_review_teammates(
     let account_id = RecordId::parse(provider_account_id)?;
     ProviderAccountRepository::find(connection, &account_id)?
         .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    if logins.len() > MAX_CONFIGURED_REVIEW_TEAMMATES {
+        return Err(invalid("review analysis teammate set exceeds limit"));
+    }
     let mut normalized = BTreeSet::new();
     for login in logins {
         validate_login(login)?;
@@ -2207,6 +2211,7 @@ pub(crate) fn list_configured_review_teammates(
         .filter(review_analysis_configured_teammate::provider_account_id.eq(account_id))
         .select(review_analysis_configured_teammate::login)
         .order(review_analysis_configured_teammate::login.asc())
+        .limit(MAX_CONFIGURED_REVIEW_TEAMMATES as i64)
         .load(connection)
         .map_err(|error| {
             map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error)

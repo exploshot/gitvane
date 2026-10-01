@@ -67,6 +67,7 @@ const CACHE_LRU_PAGE_BYTES: usize = MAX_REVIEW_ANALYSIS_CHUNK_BYTES / 3;
 const MANY_CACHE_STACK_COUNT: usize = 160;
 const MANY_CACHE_FILE_COUNT: usize = MANY_CACHE_STACK_COUNT * 2;
 const MANY_CACHE_PAGE_BYTES: usize = 128_000;
+const TEAMMATE_OVERFLOW: usize = 1;
 
 #[derive(Debug, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = store::sql_schema::review_analysis)]
@@ -3293,6 +3294,40 @@ fn valid_open_analysis_retains_exactly_ninety_days_then_cascades_after_boundary(
             .is_none(),
         "the unchanged open scope must lose expansions only after the row cascade"
     );
+}
+
+#[test]
+fn configured_review_teammates_are_bounded_on_write_and_read() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account saved");
+    let oversized: Vec<String> = (0..=store::MAX_CONFIGURED_REVIEW_TEAMMATES)
+        .map(|index| format!("teammate-{index:03}"))
+        .collect();
+    assert!(oversized.len() >= store::MAX_CONFIGURED_REVIEW_TEAMMATES + TEAMMATE_OVERFLOW);
+    assert!(
+        replace_configured_review_teammates(&mut connection, account.id.as_str(), &oversized,)
+            .is_err()
+    );
+
+    let allowed = &oversized[..store::MAX_CONFIGURED_REVIEW_TEAMMATES];
+    replace_configured_review_teammates(&mut connection, account.id.as_str(), allowed)
+        .expect("bounded teammate set saved");
+    use store::sql_schema::review_analysis_configured_teammate;
+    diesel::insert_into(review_analysis_configured_teammate::table)
+        .values((
+            review_analysis_configured_teammate::provider_account_id.eq(account.id.as_str()),
+            review_analysis_configured_teammate::login.eq("zz-overflow"),
+        ))
+        .execute(&mut connection)
+        .expect("legacy overflow row inserted");
+
+    let listed = list_configured_review_teammates(&mut connection, account.id.as_str())
+        .expect("bounded teammate list");
+    assert!(listed.len() >= store::MAX_CONFIGURED_REVIEW_TEAMMATES);
+    assert_eq!(listed.len(), store::MAX_CONFIGURED_REVIEW_TEAMMATES);
+    assert!(!listed.iter().any(|login| login == "zz-overflow"));
 }
 
 #[test]

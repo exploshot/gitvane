@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -66,7 +68,7 @@ pub trait CloneProgressPublisher: Send + Sync + 'static {
 
 struct ActiveCloneJob {
     handle: git_engine::CloneCancelHandle,
-    destination: CloneDestination,
+    normalized_destination: PathBuf,
 }
 
 #[derive(Default)]
@@ -121,6 +123,7 @@ impl CloneJobRegistry {
             + 'static,
     {
         let destination = request.destination().clone();
+        let normalized_destination = normalize_destination(&destination)?;
         let process = new_clone_process(&request, destination.clone());
         let handle = process.cancel_handle();
         {
@@ -131,13 +134,13 @@ impl CloneJobRegistry {
             if state.jobs.len() >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
                 return Err(transport(CLONE_JOB_CAPACITY));
             }
-            if state.jobs.values().any(|job| job.destination == destination) {
+            if state.jobs.values().any(|job| {
+                normalized_destination.starts_with(&job.normalized_destination)
+                    || job.normalized_destination.starts_with(&normalized_destination)
+            }) {
                 return Err(transport(CLONE_JOB_DESTINATION_CONFLICT));
             }
-            state.jobs.insert(
-                job_id.clone(),
-                ActiveCloneJob { handle, destination: destination.clone() },
-            );
+            state.jobs.insert(job_id.clone(), ActiveCloneJob { handle, normalized_destination });
             let registry = Arc::clone(self);
             let thread_job_id = job_id.clone();
             let spawned = std::thread::Builder::new()
@@ -214,6 +217,39 @@ impl CloneJobRegistry {
         state.threads.remove(job_id);
         state.jobs.remove(job_id);
     }
+}
+
+fn normalize_destination(destination: &CloneDestination) -> Result<PathBuf> {
+    let path = Path::new(destination.as_str());
+    for ancestor in path.ancestors() {
+        match ancestor.canonicalize() {
+            Ok(mut normalized) => {
+                let remainder = path.strip_prefix(ancestor).map_err(|_| Error::RemoteClone {
+                    reason: RemoteCloneRefusal::InvalidDestination,
+                })?;
+                for component in remainder.components() {
+                    match component {
+                        Component::Normal(segment) => normalized.push(segment),
+                        Component::ParentDir => {
+                            normalized.pop();
+                        }
+                        Component::CurDir => {}
+                        Component::RootDir | Component::Prefix(_) => {
+                            return Err(Error::RemoteClone {
+                                reason: RemoteCloneRefusal::InvalidDestination,
+                            });
+                        }
+                    }
+                }
+                return Ok(normalized);
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => {
+                return Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination });
+            }
+        }
+    }
+    Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
 }
 
 // see NGG-285

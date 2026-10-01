@@ -141,15 +141,7 @@ impl GraphCacheService {
         }
         let cached = match previous_nodes {
             Some(nodes) => nodes.as_ref().clone(),
-            None => {
-                match store::get_repository_cached_commit_nodes(&self.database, repository_id) {
-                    Ok(nodes) => nodes,
-                    Err(error) => {
-                        (self.diagnostic)(&error)?;
-                        Vec::new()
-                    }
-                }
-            }
+            None => store::get_repository_cached_commit_nodes(&self.database, repository_id)?,
         };
         let build = compute(cached)?;
         let nodes = Arc::new(build.nodes);

@@ -177,6 +177,21 @@ fn cache_read_failure_is_diagnosed_and_reconstructed_then_repaired() {
 }
 
 #[test]
+fn cached_node_read_failure_is_returned_without_computing() {
+    let database = Arc::new(store::open_in_memory().unwrap());
+    let transaction = database.begin_write().unwrap();
+    transaction.delete_table(store::COMMIT_NODE_CACHE_TABLE).unwrap();
+    transaction.commit().unwrap();
+
+    let service = GraphCacheService::new(Arc::clone(&database)).unwrap();
+    let result = service.load_with("repository", &snapshot_key("repository", 1), |_| {
+        panic!("cached-node read failure must stop graph computation")
+    });
+    assert!(matches!(result, Err(Error::Store { operation: "open_table", .. })));
+    service.shutdown().unwrap();
+}
+
+#[test]
 fn writer_failure_is_reported_and_the_process_memo_remains_usable() {
     let directory = tempfile::tempdir().unwrap();
     let database = Arc::new(store::open_or_create(&directory.path().join("state.redb")).unwrap());

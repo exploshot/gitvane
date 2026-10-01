@@ -38,6 +38,7 @@ const MAX_CONNECTIONS: usize = 32;
 const SOCKET_MODE: u32 = 0o600;
 const READY: &str = "GitVane daemon ready";
 const FAILED: &str = "GitVane daemon refused startup or shutdown";
+const CONNECTION_FAILED: &str = "GitVane daemon connection failed";
 const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -295,7 +296,11 @@ async fn serve_listener(
                 }
             },
             completed = connections.join_next(), if !connections.is_empty() => {
-                if completed.is_some_and(|result| result.is_err()) { break Err(owned_runtime::lifecycle(invalid())); }
+                match completed {
+                    Some(Ok(Ok(()))) | None => {}
+                    Some(Ok(Err(error))) => eprintln!("{CONNECTION_FAILED}: {error}"),
+                    Some(Err(_)) => break Err(owned_runtime::lifecycle(invalid())),
+                }
             },
         }
     };

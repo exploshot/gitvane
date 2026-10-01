@@ -1146,7 +1146,7 @@ fn sibling_path_fallback_does_not_confer_contract_or_caller_role() {
     assert_eq!(relation_kinds, vec![ReviewRelationKind::SiblingPath]);
     for path in [SIBLING_ALPHA_PATH, SIBLING_BETA_PATH] {
         let role = file_of(&analysis, path).ranking.role;
-        assert_eq!(role, ReviewRole::Core, "unexpected role for {path}");
+        assert_eq!(role, ReviewRole::Isolated, "unexpected role for {path}");
     }
 }
 

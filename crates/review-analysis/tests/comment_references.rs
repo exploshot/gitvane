@@ -7,6 +7,7 @@ use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
 
 const COMMENT_CASE_COUNT: usize = 5;
 const EXPECTED_REFERENCE_FLOOR: usize = 1;
+const EXPECTED_TEMPLATE_REFERENCE_FLOOR: usize = 1;
 
 fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
     let lines = source_lines
@@ -51,4 +52,15 @@ fn comment_identifiers_do_not_create_symbol_references() {
         assert!(!tokens.references.contains("phantom_dependency"));
         assert!(tokens.references.contains("source_value"));
     }
+}
+
+#[test]
+fn template_literal_slashes_do_not_hide_following_code() {
+    let tokens = tokenize(
+        "src/file.ts",
+        &["const endpoint = `https://example.test`; const live_value = source_value;"],
+    );
+
+    assert!(tokens.references.len() >= EXPECTED_TEMPLATE_REFERENCE_FLOOR);
+    assert!(tokens.references.contains("source_value"));
 }

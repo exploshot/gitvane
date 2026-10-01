@@ -175,6 +175,7 @@ const CONFIG_ASSIGNMENT: &str = "=";
 const MULTIPLE_PUSH_URLS_UNSUPPORTED: &str = "SSH push has multiple configured push URLs";
 const HOOK_GATE_PREFIX: &str = "gitvane-hook-";
 const HOOK_GATE_LOCK_FILE: &str = "owner.lock";
+const HOOK_GATE_SWEEP_LOCK_FILE: &str = "gitvane-hook-sweep.lock";
 const HOOK_GATE_NAME_SEPARATOR: char = '-';
 const LEGACY_HOOK_SUFFIX_LENGTH: usize = 6;
 const SSH_REMOTE_URL_INVALID: &str = "SSH remote URL configuration is invalid";
@@ -595,6 +596,17 @@ struct HookGate {
 
 impl HookGate {
     fn new(repo: &Repository) -> Result<Self, Error> {
+        let sweep_lock = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(STAGING_LOCK_MODE)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(repo.commondir().join(HOOK_GATE_SWEEP_LOCK_FILE))
+            .map_err(|_| hook_gate_failed())?;
+        if unsafe { libc::flock(sweep_lock.as_raw_fd(), libc::LOCK_EX) } == -1 {
+            return Err(hook_gate_failed());
+        }
         sweep_stale_hook_gates(repo)?;
         let prefix = format!("{HOOK_GATE_PREFIX}{}{HOOK_GATE_NAME_SEPARATOR}", std::process::id());
         let directory = tempfile::Builder::new()

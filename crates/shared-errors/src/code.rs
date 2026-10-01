@@ -146,6 +146,7 @@ define_error_codes! {
     Error::Conflict { .. } => "conflict", Conflict,
     Error::Worktree { .. } => "worktree", Internal,
     Error::WorktreeRollbackFailed { .. } => "worktree_rollback_failed", Internal,
+    Error::LocalCheckCleanupFailed { .. } => "local_check_cleanup_failed", Internal,
     Error::WorktreeLockedByAgent { .. } => "worktree_locked_by_agent", Busy,
     Error::Store { .. } => "store", Internal,
     Error::RecordNotFound { .. } => "record_not_found", NotFound,

@@ -389,10 +389,17 @@ const REMOTE_HOST_SPECS_COMMAND: &str = "remote_host_specs";
 // request_host already authenticated, not the local repository the grant
 // chokepoint guards.
 const START_REMOTE_CLONE_COMMAND: &str = "start_remote_clone";
+// see NGG-1027: staging and runtime paths name the remote host, approved
+// only from a preview the consent service issued.
+const GRANT_REMOTE_DEPLOYMENT_CONSENT_COMMAND: &str = "grant_remote_deployment_consent";
 // see NGG-193: remote_host_specs carries no path-bearing field (host/port/
 // user only), so it stays out of the path-payload classification triad.
-const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 3] =
-    [CONNECT_COMMAND, LIST_REMOTE_DIRECTORY_COMMAND, START_REMOTE_CLONE_COMMAND];
+const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 4] = [
+    CONNECT_COMMAND,
+    LIST_REMOTE_DIRECTORY_COMMAND,
+    START_REMOTE_CLONE_COMMAND,
+    GRANT_REMOTE_DEPLOYMENT_CONSENT_COMMAND,
+];
 const REMOTE_HOST_PAYLOAD_COMMAND_FLOOR: usize = 1;
 const REMOTE_TRUST_ANCHOR_FUNCTION: &str = "user_known_hosts";
 const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";

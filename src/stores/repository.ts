@@ -174,6 +174,7 @@ export interface RepositoryTabState {
   error: IpcError | null
   branchLoadError: IpcError | null
   graphLoadError: IpcError | null
+  commitIndexError: IpcError | null
   commitGraph: CommitNode[]
   commitGraphLayout: GraphLayoutRow[]
   indexedCommits: CommitNode[]
@@ -264,6 +265,7 @@ function initialTabState(): RepositoryTabState {
     error: null,
     branchLoadError: null,
     graphLoadError: null,
+    commitIndexError: null,
     commitGraph: [],
     commitGraphLayout: [],
     indexedCommits: [],
@@ -334,6 +336,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     error: source.error,
     branchLoadError: source.branchLoadError,
     graphLoadError: source.graphLoadError,
+    commitIndexError: source.commitIndexError,
     commitGraph: source.commitGraph,
     commitGraphLayout: source.commitGraphLayout,
     indexedCommits: source.indexedCommits,
@@ -1696,6 +1699,11 @@ export const useRepositoryStore = defineStore('repository', {
         if (live !== null) live.state.remoteEntriesError = toIpcError(reason, SHELL_COPY.ipcFailed)
       }
     },
+    clearCommitIndexError(repoPath: string, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null || tab.state.repoPath !== repoPath) return
+      tab.state.commitIndexError = null
+    },
     async loadRepository(repoPath: string, tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
@@ -1723,6 +1731,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.error = null
       tab.state.branchLoadError = null
       tab.state.graphLoadError = null
+      tab.state.commitIndexError = null
       tab.state.commitGraph = []
       tab.state.commitGraphLayout = []
       tab.state.indexedCommits = []
@@ -1731,7 +1740,17 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.remoteEntriesError = null
       tab.state.status = null
 
-      void Promise.resolve().then(() => commands.getCommitIndexStatus(repoPath, null, false)).catch(() => undefined)
+      const recordIndexFailure = (error: IpcError): void => {
+        const live = this.resolveTab(scope)
+        if (live !== null && generation === live.handles.loadGeneration && live.state.repoPath === repoPath) {
+          live.state.commitIndexError = error
+        }
+      }
+      void Promise.resolve().then(() => commands.getCommitIndexStatus(repoPath, null, false)).then(result => {
+        if (result.status === 'error') recordIndexFailure(result.error)
+      }).catch((reason: unknown) => {
+        recordIndexFailure(toIpcError(reason, SHELL_COPY.ipcFailed))
+      })
 
       const changeToken = await fetchRepositoryChangeTokenSeed(repoPath)
 

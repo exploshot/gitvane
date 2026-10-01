@@ -9,6 +9,8 @@ import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
+import { useRepositoryStore } from '@/stores/repository'
+import { useToastStore } from '@/stores/toasts'
 import type { CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
@@ -27,6 +29,32 @@ function layoutAt(index: number, row = index): GraphLayoutRow {
 function layoutFor(count: number): GraphLayoutRow[] {
   return Array.from({ length: count }, (_, index) => layoutAt(index))
 }
+
+it('retries a failed commit index and clears its repository error', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.repoPath = '/repo'
+  repository.commitIndexError = { code: 'git', message: 'Index unavailable' }
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    snapshot: 'retry', indexedCount: 0, totalCount: 0, isComplete: true,
+  } })
+  mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'retry-index', seedFilter: null,
+      commits: [], layout: [], refsBySha: new Map(), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true, GcCommitGraphRow: true } },
+  })
+  const toast = useToastStore(pinia).items.find(item => item.key === 'history-index:/repo')
+
+  expect(toast).toBeDefined()
+  await useToastStore(pinia).act(toast!.id)
+
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledWith('/repo', null, true)
+  expect(repository.commitIndexError).toBeNull()
+})
 
 it('reveals and selects a clean worktree through its indexed HEAD commit', async () => {
   const head = commitAt(OLD_POSITION)

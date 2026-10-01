@@ -8,6 +8,26 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const WAIT: Duration = Duration::from_secs(20);
 const STILL_PENDING: Duration = Duration::from_millis(50);
+async fn launcher_pid(root: &std::path::Path) -> String {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match std::fs::read_to_string(root.join("launcher-pid")) {
+                Ok(pid)
+                    if pid.ends_with('\n')
+                        && pid.trim().parse::<std::num::NonZeroU32>().is_ok() =>
+                {
+                    break pid;
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => panic!("launcher pid could not be read: {error}"),
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
 fn intent() -> RemoteConnectIntent {
     decode_remote_connect_intent(br#"{"schemaVersion":1,"host":"fixture.example.test","port":22,"repository":{"label":"Remote fixture","path":"/fixture/repository"}}"#).unwrap()
 }
@@ -82,7 +102,7 @@ async fn spontaneous_published_daemon_exit_reconnects_with_fresh_route() {
     tokio::time::timeout(WAIT, entered.notified()).await.unwrap();
     let old_endpoint = first.repositories()[0].endpoint().to_owned();
     read(&service, &registered, &old_endpoint).await;
-    let pid = std::fs::read_to_string(fixtures[0].root.path().join("launcher-pid")).unwrap();
+    let pid = launcher_pid(fixtures[0].root.path()).await;
     let killed = std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap();
     assert!(killed.success());
     let reconnecting = wait_for_event(&events, "reconnecting").await;
@@ -145,7 +165,7 @@ async fn failed_reconnects_discharge_retired_error_after_disconnected_event() {
     release.notify_one();
     let catalog = service.connect(&registered, intent()).await.unwrap();
     tokio::time::timeout(WAIT, entered.notified()).await.unwrap();
-    let pid = std::fs::read_to_string(fixtures[0].root.path().join("launcher-pid")).unwrap();
+    let pid = launcher_pid(fixtures[0].root.path()).await;
     let killed = std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap();
     assert!(killed.success());
     wait_for_event(&events, "reconnecting").await;

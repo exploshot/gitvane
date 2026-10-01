@@ -20,16 +20,24 @@ const MERGED_PULL_REQUEST_UNREADABLE: &str = "merged local pull request is unrea
 enum MergeGateInputs {
     Ready { checks: LocalCheckVerdict, unresolved_threads: u64 },
     Refused(LocalMergeRefusal),
+    Failed(Error),
+}
+
+enum MergeThreadCount {
+    Unavailable,
+    Available(usize),
 }
 
 fn unresolved_thread_count_for_merge(
     repo: &str,
     id: &LocalPullRequestId,
-) -> Result<usize, LocalMergeRefusal> {
-    let id = git_engine::LocalPullRequestId::parse(id.as_str())
-        .map_err(|_| LocalMergeRefusal::ThreadStateUnavailable)?;
-    git_engine::unresolved_local_review_thread_count(repo, &id)
-        .map_err(|_| LocalMergeRefusal::ThreadStateUnavailable)
+) -> Result<MergeThreadCount, Error> {
+    let id = match git_engine::LocalPullRequestId::parse(id.as_str()) {
+        Ok(id) => id,
+        Err(_) => return Ok(MergeThreadCount::Unavailable),
+    };
+    let count = git_engine::unresolved_local_review_thread_count(repo, &id)?;
+    Ok(MergeThreadCount::Available(count))
 }
 
 fn latest_local_check_verdict(
@@ -54,11 +62,14 @@ fn merge_gate_inputs(
     head_oid: &LocalCommitOid,
 ) -> MergeGateInputs {
     let unresolved_threads = match unresolved_thread_count_for_merge(worktree, id) {
-        Ok(count) => match u64::try_from(count) {
+        Ok(MergeThreadCount::Available(count)) => match u64::try_from(count) {
             Ok(count) => count,
             Err(_) => return MergeGateInputs::Refused(LocalMergeRefusal::ThreadStateUnavailable),
         },
-        Err(reason) => return MergeGateInputs::Refused(reason),
+        Ok(MergeThreadCount::Unavailable) => {
+            return MergeGateInputs::Refused(LocalMergeRefusal::ThreadStateUnavailable);
+        }
+        Err(error) => return MergeGateInputs::Failed(error),
     };
     match latest_local_check_verdict(store, identity, id, head_oid) {
         Ok(checks) => MergeGateInputs::Ready { checks, unresolved_threads },
@@ -146,6 +157,7 @@ pub async fn merge_local_pull_request(
                 MergeGateInputs::Refused(reason) => {
                     return Ok(MergeLocalPullRequestOutcome::Refused { reason });
                 }
+                MergeGateInputs::Failed(error) => return Err(error),
             };
             workspace_runtime::mutations::merge_local_pull_request_mutation(
                 repo,

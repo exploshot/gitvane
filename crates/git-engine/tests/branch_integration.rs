@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use git2::{build::CheckoutBuilder, Oid, Repository, Signature, WorktreeAddOptions};
+use git2::{Oid, Repository, Signature, WorktreeAddOptions, build::CheckoutBuilder};
 use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationOperation, BranchIntegrationOutcome,
@@ -202,10 +202,12 @@ fn rebase_replays_source_onto_target_without_touching_target() {
     assert_eq!(moved_commits, 1);
     assert_eq!(tip(&fixture.repository, MAIN), main);
     assert_eq!(tip(&fixture.repository, FEATURE).to_string(), result_oid);
-    assert!(fixture
-        .repository
-        .graph_descendant_of(tip(&fixture.repository, FEATURE), main)
-        .expect("descendant"));
+    assert!(
+        fixture
+            .repository
+            .graph_descendant_of(tip(&fixture.repository, FEATURE), main)
+            .expect("descendant")
+    );
     let undone = git_engine::undo_branch_integration(
         fixture.path(),
         FEATURE,
@@ -454,14 +456,16 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
         &[ConflictResolution { path: FILE.to_owned(), choice: ConflictResolutionChoice::Theirs }],
     )
     .expect("resolve retained conflict");
-    assert!(git_engine::get_branch_integration_conflicts(
-        fixture.path(),
-        Some(&source_path),
-        &worktree_path,
-        None
-    )
-    .expect("resolved conflict read")
-    .is_empty());
+    assert!(
+        git_engine::get_branch_integration_conflicts(
+            fixture.path(),
+            Some(&source_path),
+            &worktree_path,
+            None
+        )
+        .expect("resolved conflict read")
+        .is_empty()
+    );
     let request = fixture.request(MAIN, main, BranchIntegrationOperation::Rebase);
     let outcome = git_engine::continue_branch_integration_rebase(
         fixture.path(),

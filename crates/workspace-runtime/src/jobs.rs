@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::future::{poll_fn, Future};
+use std::future::{Future, poll_fn};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -897,7 +897,7 @@ fn request_cancellation(
         match (policy, record.interruption) {
             (RunningMutationPolicy::Leave, _) => return Ok(()),
             (RunningMutationPolicy::Interrupt, MutationInterruption::Unsupported) => {
-                return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE))
+                return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE));
             }
             (RunningMutationPolicy::Interrupt, MutationInterruption::ResumableAtSafePoint) => {
                 if state.publication_started {

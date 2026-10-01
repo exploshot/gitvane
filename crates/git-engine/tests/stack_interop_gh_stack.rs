@@ -5,21 +5,21 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH};
-use git2::Oid;
 use git_engine::{
-    confirm_foreign_stack_import, detect_foreign_stack, preview_foreign_stack_import,
-    FOREIGN_STACK_JSON_MAX_BYTES,
+    FOREIGN_STACK_JSON_MAX_BYTES, confirm_foreign_stack_import, detect_foreign_stack,
+    preview_foreign_stack_import,
 };
-use serde_json::{json, Value};
+use git2::Oid;
+use serde_json::{Value, json};
 use shared_errors::StackRejection;
 use shared_types::{
     ForeignStackTool, StackId, StackImportBindingHint, StackMembershipChoice, StackMembershipKeep,
     StackProvenance, StackUnimportableItem, StackUnimportableReason,
 };
 use stack_interop_support::{
-    assert_files_unchanged, assert_validation, branch_commit, commit_on, edge_triples, file_states,
-    git_dir, install_capture, main_tip, native_stack, node_names, ref_snapshot, repo_path, request,
-    set_branch, stack_rejection, IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS,
+    IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS, assert_files_unchanged, assert_validation,
+    branch_commit, commit_on, edge_triples, file_states, git_dir, install_capture, main_tip,
+    native_stack, node_names, ref_snapshot, repo_path, request, set_branch, stack_rejection,
 };
 
 const TOOL: ForeignStackTool = ForeignStackTool::GhStack;

@@ -256,7 +256,7 @@ impl CargoConfig {
                     return match self.registries.get(current) {
                         Some(public) => !public,
                         None => current != CRATES_IO,
-                    }
+                    };
                 }
             }
         }

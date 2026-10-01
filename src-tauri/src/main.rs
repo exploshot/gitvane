@@ -5,8 +5,8 @@ compile_error!("The mcp-bridge feature is restricted to debug builds.");
 #[cfg(all(feature = "wdio-webdriver", not(debug_assertions)))]
 compile_error!("The wdio-webdriver feature is restricted to debug builds.");
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use providers_remote::TransportLimits;

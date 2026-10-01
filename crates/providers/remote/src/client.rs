@@ -1,49 +1,49 @@
 use crate::events::{
-    client_clone_progress_channel, client_invalidation_channel, client_worker_output_channel,
-    ClientCloneProgress, ClientInvalidations, ClientWorkerOutput,
-    CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT, CLONE_PROGRESS_QUEUE_EXHAUSTED,
-    WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT, WORKER_OUTPUT_QUEUE_EXHAUSTED,
+    CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT, CLONE_PROGRESS_QUEUE_EXHAUSTED, ClientCloneProgress,
+    ClientInvalidations, ClientWorkerOutput, WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT,
+    WORKER_OUTPUT_QUEUE_EXHAUSTED, client_clone_progress_channel, client_invalidation_channel,
+    client_worker_output_channel,
 };
-use shared_types::remote_catalog::{RepositoryGrants, MAX_GRANT_CATALOG_BYTES};
+use shared_types::remote_catalog::{MAX_GRANT_CATALOG_BYTES, RepositoryGrants};
 use shared_types::remote_clone::{
     CloneProgressFrame, CloneProgressOrder, MAX_CLONE_PROGRESS_BYTES,
 };
 use shared_types::remote_events::{
-    InvalidationOrder, RepositoryInvalidation, ServerMessage, MAX_INVALIDATION_BYTES,
+    InvalidationOrder, MAX_INVALIDATION_BYTES, RepositoryInvalidation, ServerMessage,
 };
 use shared_types::remote_leases::LeaseControlOperation;
 use shared_types::remote_workers::{
-    WorkerControlOperation, WorkerOutputFrame, WorkerOutputOrder, MAX_WORKER_OUTPUT_FRAME_BYTES,
-    WORKER_LAUNCH_NOT_ACKNOWLEDGED,
+    MAX_WORKER_OUTPUT_FRAME_BYTES, WORKER_LAUNCH_NOT_ACKNOWLEDGED, WorkerControlOperation,
+    WorkerOutputFrame, WorkerOutputOrder,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{Error, Result};
-use shared_types::remote_codec::{decode_welcome, encode_hello, ProtocolBinding};
+use shared_types::remote_codec::{ProtocolBinding, decode_welcome, encode_hello};
 use shared_types::remote_protocol::{
-    CancelMethod, CancelNotification, ClientHello, JsonRpcVersion, ProtocolText, RemoteGrantId,
-    RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcMethod, RpcOperation, RpcRequest,
-    RpcResponse, RpcSuccess, ServerWelcome, REMOTE_PROTOCOL_VERSION,
+    CancelMethod, CancelNotification, ClientHello, JsonRpcVersion, ProtocolText,
+    REMOTE_PROTOCOL_VERSION, RemoteGrantId, RequestId, RpcErrorResponse, RpcFailure,
+    RpcFailureCode, RpcMethod, RpcOperation, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, oneshot, Mutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
-use tokio::time::{timeout, Instant};
+use tokio::time::{Instant, timeout};
 use tokio_tungstenite::client_async_with_config;
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
-use tokio_tungstenite::tungstenite::Message;
 
 use crate::connection::{
-    self, send, transport, AuthSecret, Cancellation, Heartbeat, Socket, TransportLimits,
-    CLIENT_URL, HANDSHAKE_TIMEOUT, TICK,
+    self, AuthSecret, CLIENT_URL, Cancellation, HANDSHAKE_TIMEOUT, Heartbeat, Socket, TICK,
+    TransportLimits, send, transport,
 };
 
 const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
@@ -98,10 +98,8 @@ impl Drop for CancelOnDrop {
     }
 }
 
-impl<
-        P: RpcOperation + Clone + Serialize + Send + 'static,
-        R: DeserializeOwned + Send + 'static,
-    > RemoteClient<P, R>
+impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned + Send + 'static>
+    RemoteClient<P, R>
 {
     pub async fn connect_private_stream(
         stream: UnixStream,

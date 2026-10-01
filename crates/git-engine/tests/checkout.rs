@@ -6,8 +6,8 @@ use common::bare_remote::{
     BareRemoteFixture, DIRTY_CONTENT, FETCH_REFSPEC, INITIAL_CONTENT, MAIN_BRANCH, ORIGIN,
     REMOTE_CONTENT, TRACKED_FILE,
 };
-use git2::{BranchType, Oid};
 use git_engine::{checkout_branch, create_branch, delete_branch};
+use git2::{BranchType, Oid};
 use shared_errors::{Error, ErrorClass};
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutRequest};
 

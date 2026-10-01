@@ -1,8 +1,8 @@
 use crate::common;
 
 use common::{commit_all, scratch_repo_path, write_file};
+use git_engine::{GitEnvironmentPolicy, create_tag};
 use git2::{ObjectType, Oid, Repository};
-use git_engine::{create_tag, GitEnvironmentPolicy};
 use shared_errors::Error;
 use shared_types::{TagAnnotation, TagCreateRequest};
 

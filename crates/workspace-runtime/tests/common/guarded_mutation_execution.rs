@@ -6,7 +6,7 @@ use std::sync::Arc;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
-    execute_admitted_guarded_mutation, MutationAdmission, MutationOperation, MutationResult,
+    MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
 };
 use workspace_runtime::repository_scope::RepositoryScope;
 

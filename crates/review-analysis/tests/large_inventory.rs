@@ -5,8 +5,8 @@ use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::analyze_pull_request_with_rules_and_phase_durations_and_progress;
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
-    provider::ProviderKind, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
-    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewOrderRuleTable,
+    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
+    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewOrderRuleTable, provider::ProviderKind,
 };
 
 const FILE_COUNT: usize = 3_145;

@@ -12,9 +12,10 @@ use review_analysis::{
 };
 use shared_errors::Error;
 use shared_types::{
-    provider::ProviderKind, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind,
-    ReviewDensity, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind, ReviewDensity,
+    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
     ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeId, ReviewOrderRuleTable,
+    provider::ProviderKind,
 };
 use tempfile::TempDir;
 
@@ -441,11 +442,13 @@ fn validation_rejects_populated_out_of_diff_inventory_and_wrong_anchor() {
     assert!(fixture.inventory.files.len() >= 11);
     let mut foreign = fixture.inventory.clone();
     foreign.files[0].path = "foreign/not-in-diff.rs".to_string();
-    assert!(analyze_pull_request(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &foreign,
-    )
-    .is_err());
+    assert!(
+        analyze_pull_request(
+            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+            &foreign,
+        )
+        .is_err()
+    );
 
     let mut analysis = analyze_pull_request(
         fixture.directory.path().to_str().expect("fixture path is UTF-8"),
@@ -459,12 +462,14 @@ fn validation_rejects_populated_out_of_diff_inventory_and_wrong_anchor() {
         .expect("fixture has anchored file");
     assert!(!anchored.sections.is_empty());
     anchored.sections[0].changed_line_ranges[0].line_start = 999_999;
-    assert!(validate_review_analysis(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &analysis,
-        &fixture.inventory,
-    )
-    .is_err());
+    assert!(
+        validate_review_analysis(
+            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+            &analysis,
+            &fixture.inventory,
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -503,12 +508,14 @@ fn validation_rejects_an_outranked_file_tree_root() {
             branch.child_id = old_root.clone();
         }
     }
-    assert!(validate_review_analysis(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &analysis,
-        &fixture.inventory,
-    )
-    .is_err());
+    assert!(
+        validate_review_analysis(
+            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+            &analysis,
+            &fixture.inventory,
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -579,11 +586,13 @@ fn truncated_inventory_is_rejected_before_analysis() {
     inventory.completeness = ReviewInventoryCompleteness::Truncated {
         reason: shared_types::ReviewInventoryTruncationReason::ProviderTruncated,
     };
-    assert!(analyze_pull_request(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &inventory,
-    )
-    .is_err());
+    assert!(
+        analyze_pull_request(
+            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+            &inventory,
+        )
+        .is_err()
+    );
 }
 
 #[test]

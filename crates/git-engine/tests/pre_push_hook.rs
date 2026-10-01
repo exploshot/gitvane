@@ -9,8 +9,9 @@ use common::{
     commit_all, install_pre_push_hook, write_file,
 };
 use git_engine::{
-    delete_remote_branch, push_branch, push_refspec_with_checkpoint, CredentialRequest,
-    CredentialSource, DeleteRemoteBranchRequest, GitCredential, PushRefspecRequest, PushRequest,
+    CredentialRequest, CredentialSource, DeleteRemoteBranchRequest, GitCredential,
+    PushRefspecRequest, PushRequest, delete_remote_branch, push_branch,
+    push_refspec_with_checkpoint,
 };
 use shared_errors::{Error, Result};
 use shared_types::PushWarning;

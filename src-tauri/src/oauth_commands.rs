@@ -10,7 +10,7 @@ use shared_types::provider::{
 use tauri::{AppHandle, State};
 
 use crate::error::IpcError;
-use crate::provider_commands::{app_fact_refresh_emitter, FactRefreshEmitter, ProviderService};
+use crate::provider_commands::{FactRefreshEmitter, ProviderService, app_fact_refresh_emitter};
 
 const BROWSER_UNAVAILABLE: &str = "the system browser could not be opened";
 

@@ -2,12 +2,12 @@ use diesel::SqliteConnection;
 use shared_errors::Result;
 use shared_types::{
     AdvisoryCorpusStatus, AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind,
-    EcosystemAdvisoryCount, DEPENDENCY_ECOSYSTEMS,
+    DEPENDENCY_ECOSYSTEMS, EcosystemAdvisoryCount,
 };
 
 use super::{
-    check_budget, database_error, invalid, pointer, queries, read_provenance, AdvisoryStore,
-    ADVISORY_DATABASE_FILE_NAME, INVALID_STATE, OPERATION,
+    ADVISORY_DATABASE_FILE_NAME, AdvisoryStore, INVALID_STATE, OPERATION, check_budget,
+    database_error, invalid, pointer, queries, read_provenance,
 };
 use crate::sql::error::transaction;
 

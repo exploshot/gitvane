@@ -2,15 +2,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::{Error, Result};
 use shared_types::remote_consent::{
-    RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, MAX_REMOTE_CONSENT_KEY_BYTES,
+    MAX_REMOTE_CONSENT_KEY_BYTES, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest,
 };
 
+use crate::SqlStore;
 use crate::authorized_repository::DurableGrantee;
 use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::error::write_transaction;
 use crate::sql::tables::DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE;
-use crate::SqlStore;
 
 pub const REMOTE_DEPLOYMENT_CONSENT_ENCODING_VERSION: u8 = 1;
 pub const REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES: usize = 8 * 1024;

@@ -3,16 +3,16 @@ use std::time::Duration;
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 use shared_errors::Result;
-use shared_types::{pull_request_inbox::ConditionalValidatorRecord, PrInboxBucket};
+use shared_types::{PrInboxBucket, pull_request_inbox::ConditionalValidatorRecord};
 
 use crate::contract::inbox::InboxSignal;
 use crate::gitlab::GitlabAdapter;
 use crate::gitlab_inbox::{
-    open_merge_request_filter, ACCOUNT_ID_FIELD, MERGE_REQUESTS_SEGMENT, ORDER_BY_KEY,
-    SORT_DESCENDING, SORT_KEY,
+    ACCOUNT_ID_FIELD, MERGE_REQUESTS_SEGMENT, ORDER_BY_KEY, SORT_DESCENDING, SORT_KEY,
+    open_merge_request_filter,
 };
 use crate::transport::conditional::{ConditionalOutcome, InboxSignalPoll, ValidatorCapture};
-use crate::transport::headers::{read_numeric_header, HeaderReading};
+use crate::transport::headers::{HeaderReading, read_numeric_header};
 use crate::wire::{self, invalid};
 
 const PER_PAGE_PARAMETER: &str = "per_page";

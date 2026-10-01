@@ -1,6 +1,6 @@
-use shared_types::history_purge::PurgeManifest;
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
+use shared_types::history_purge::PurgeManifest;
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
 use shared_types::{MergeConflict, RebasePlan, RebaseRecoveryListing};

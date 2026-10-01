@@ -1,8 +1,8 @@
 use providers::feedback::{
-    form_field, submission_payload, validate_draft, FEEDBACK_ANONYMOUS_EMAIL, FEEDBACK_FORM_UUID,
-    FEEDBACK_MAX_DESCRIPTION_BYTES,
+    FEEDBACK_ANONYMOUS_EMAIL, FEEDBACK_FORM_UUID, FEEDBACK_MAX_DESCRIPTION_BYTES, form_field,
+    submission_payload, validate_draft,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::{FeedbackDraft, FeedbackKind, FeedbackReporter};
 

@@ -11,36 +11,36 @@ const JSON_ESCAPE_EXPANSION: usize = 6;
 const GIT_EXIT_STREAM_COUNT: usize = 2;
 
 use crate::events::{
-    clone_refusal, CloneProgressReceiver, InvalidationReceiver, PendingInvalidation,
-    WorkerFrameReceiver, CLONE_PROGRESS_STREAM_CLOSED, WORKER_OUTPUT_STREAM_CLOSED,
+    CLONE_PROGRESS_STREAM_CLOSED, CloneProgressReceiver, InvalidationReceiver, PendingInvalidation,
+    WORKER_OUTPUT_STREAM_CLOSED, WorkerFrameReceiver, clone_refusal,
 };
-use futures_util::{future::BoxFuture, FutureExt, SinkExt, StreamExt};
-use serde::{de::DeserializeOwned, Serialize};
+use futures_util::{FutureExt, SinkExt, StreamExt, future::BoxFuture};
+use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{Error, ErrorClass, RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, RepositoryGrants};
 use shared_types::remote_clone::MAX_CLONE_PROGRESS_BYTES;
 use shared_types::remote_codec::{
-    decode_hello, encode_welcome, ProtocolBinding, RequestReplayGuard,
+    ProtocolBinding, RequestReplayGuard, decode_hello, encode_welcome,
 };
 use shared_types::remote_events::{InvalidationOrder, RepositoryInvalidation};
 use shared_types::remote_leases::RemoteOccupiedRefusal;
 use shared_types::remote_protocol::{
-    ClientMessage, JsonRpcVersion, ProtocolText, RemoteGitExit, RemoteGrantId, RemoteIncarnationId,
-    RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcRequest,
-    RpcResponse, RpcSuccess, RpcTypedFailure, ServerWelcome, REMOTE_PROTOCOL_VERSION,
+    ClientMessage, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGitExit,
+    RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure,
+    RpcFailureCode, RpcRequest, RpcResponse, RpcSuccess, RpcTypedFailure, ServerWelcome,
 };
 use shared_types::remote_workers::WORKER_OUTPUT_FOREIGN_SESSION;
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
-use tokio::time::{timeout, Instant};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::time::{Instant, timeout};
 use tokio_tungstenite::accept_hdr_async_with_config;
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
-use tokio_tungstenite::tungstenite::Message;
 
 use crate::connection::{
-    self, send, transport, AuthSecret, Cancellation, Heartbeat, Socket, TransportLimits, ENDPOINT,
-    HANDSHAKE_TIMEOUT, TICK,
+    self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, Heartbeat, Socket, TICK,
+    TransportLimits, send, transport,
 };
 
 struct AuthenticateUpgrade {

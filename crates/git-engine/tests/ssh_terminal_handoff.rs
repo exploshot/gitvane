@@ -18,15 +18,15 @@ use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use git_engine::{
-    fetch_remote_with_checkpoint, CredentialRequest, CredentialSource, GitCredential,
-    GitEnvironmentPolicy, SshTransport,
+    CredentialRequest, CredentialSource, GitCredential, GitEnvironmentPolicy, SshTransport,
+    fetch_remote_with_checkpoint,
 };
-use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use shared_errors::Error;
 use shared_types::FetchRequest;
 use terminal_resume::{
-    child_stopped, handoff_process_group, resume_late_terminal_stops, resume_terminal_access_stop,
-    resume_terminal_stops, terminal_stops, ChildResume,
+    ChildResume, child_stopped, handoff_process_group, resume_late_terminal_stops,
+    resume_terminal_access_stop, resume_terminal_stops, terminal_stops,
 };
 
 const STAGE_ENV: &str = "GITVANE_TEST_SSH_HANDOFF_STAGE";
@@ -380,8 +380,8 @@ fn drive_late_terminal_session(root: &Path) {
     let mut permissions = std::fs::metadata(&script).unwrap().permissions();
     permissions.set_mode(0o700);
     std::fs::set_permissions(&script, permissions).unwrap();
-    std::env::set_var("GIT_SSH_COMMAND", &script);
-    std::env::set_var("GIT_SSH_VARIANT", "ssh");
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", &script) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
     let terminal = File::open("/dev/tty").unwrap();
     let own_group = unsafe { libc::getpgrp() };
     unsafe { libc::signal(libc::SIGTTOU, libc::SIG_IGN) };

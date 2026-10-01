@@ -72,11 +72,13 @@ fn worktree_wip_diff_unions_commits_staged_unstaged_and_untracked_with_one_final
         .map(|line| line.content.as_str())
         .collect();
     assert_eq!(added, ["final overlap\n"]);
-    assert!(!overlap
-        .hunks
-        .iter()
-        .flat_map(|hunk| &hunk.lines)
-        .any(|line| line.content == "committed overlap\n"));
+    assert!(
+        !overlap
+            .hunks
+            .iter()
+            .flat_map(|hunk| &hunk.lines)
+            .any(|line| line.content == "committed overlap\n")
+    );
     let against_tag = git_engine::get_worktree_wip_diff(path, "refs/tags/target-tag").unwrap();
     assert_eq!(against_tag.len(), EXPECTED_FILES);
     let against_sha = git_engine::get_worktree_wip_diff(path, &target.to_string()).unwrap();

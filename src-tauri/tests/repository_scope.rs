@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
-    grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
-    run_repository_mutation, run_repository_read, GrantSource,
+    GrantSource, grant_repository_to_scope, remove_repository_grant,
+    repository_identity_from_directory, run_repository_mutation, run_repository_read,
 };
 use ngg::ipc::{record_repository_scope, revoke_repository_scope, seed_repository_scope};
 use shared_types::{
@@ -149,10 +149,12 @@ async fn a_persisted_workspace_session_does_not_authorise_its_repository() {
     };
     store::put_workspace_session(&sql_store, &session).unwrap();
     assert_eq!(store::get_workspace_session(&sql_store).unwrap(), Some(session));
-    assert!(store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
-        .unwrap()
-        .grants
-        .is_empty());
+    assert!(
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+            .unwrap()
+            .grants
+            .is_empty()
+    );
 
     let seeded = seed_repository_scope(&sql_store).unwrap();
     assert_eq!(seeded.restored, 0);
@@ -219,10 +221,12 @@ async fn revoking_a_grant_refuses_the_next_call() {
             .unwrap()
     );
     assert!(remove_repository_grant(&identity).unwrap());
-    assert!(store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
-        .unwrap()
-        .grants
-        .is_empty());
+    assert!(
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+            .unwrap()
+            .grants
+            .is_empty()
+    );
 
     let refused = list_branches(text(&repo)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
@@ -371,10 +375,12 @@ async fn a_recorded_identity_that_no_longer_matches_its_path_is_not_restored() {
 
     let refused = list_branches(text(&occupant)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
-    assert!(store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
-        .unwrap()
-        .grants
-        .is_empty());
+    assert!(
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+            .unwrap()
+            .grants
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -409,10 +415,12 @@ async fn revoking_a_mismatched_grant_reports_no_success_and_leaves_nothing_reach
     );
     let refused = list_branches(text(&occupant)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
-    assert!(store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
-        .unwrap()
-        .grants
-        .is_empty());
+    assert!(
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+            .unwrap()
+            .grants
+            .is_empty()
+    );
 }
 
 #[tokio::test]

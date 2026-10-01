@@ -1,6 +1,6 @@
-use std::future::{poll_fn, Future};
+use std::future::{Future, poll_fn};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -8,9 +8,9 @@ use shared_errors::Error;
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
-use workspace_runtime::reads::{execute_read, ReadOperation, ReadServices};
+use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);

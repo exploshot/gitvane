@@ -13,11 +13,11 @@ use providers::contract::{
 use shared_errors::{Error, Result};
 pub use shared_errors::{PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE};
 use store::{
-    CommitOid, PullRequestObservation, PullRequestPage,
+    CommitOid, PULL_REQUEST_SYNC_STATE_TABLE, PullRequestObservation, PullRequestPage,
     PullRequestReviewDecision as StoreReviewDecision, PullRequestReviewer as StoreReviewer,
     PullRequestReviewerKind as StoreReviewerKind, PullRequestReviewerState as StoreReviewerState,
     PullRequestState, PullRequestSyncFailure, PullRequestSyncScope,
-    PullRequestSyncState as StoreSyncState, SqlStore, PULL_REQUEST_SYNC_STATE_TABLE,
+    PullRequestSyncState as StoreSyncState, SqlStore,
 };
 
 pub const MAX_SYNC_PAGE_COUNT: usize = 500;

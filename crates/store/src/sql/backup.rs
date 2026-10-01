@@ -10,7 +10,7 @@ use crate::secure_fs::{
 use crate::sql::connection::establish;
 use crate::sql::error::{sql_err, sql_failure};
 use crate::sql::migrate::ensure_restorable;
-use crate::sql::open::{sidecar_path, SHM_SIDECAR_SUFFIX, WAL_SIDECAR_SUFFIX};
+use crate::sql::open::{SHM_SIDECAR_SUFFIX, WAL_SIDECAR_SUFFIX, sidecar_path};
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 
 const BACKUP_OPERATION: &str = "sql_database_backup";
@@ -133,7 +133,7 @@ fn require_sqlite_file(path: &Path) -> Result<()> {
                 STAGE_OPERATION,
                 SQL_DATABASE_SUBJECT,
                 ABSENT_SOURCE.to_string(),
-            ))
+            ));
         }
         Err(error) => return Err(sql_err(STAGE_OPERATION, SQL_DATABASE_SUBJECT)(error)),
     };

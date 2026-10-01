@@ -311,7 +311,10 @@ pub enum Error {
     )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
-    #[error("deletion of '{branch_name}' from '{remote_name}' refused: expected {expected_remote_oid}, advertised {}", remote_oid_display(advertised_remote_oid))]
+    #[error(
+        "deletion of '{branch_name}' from '{remote_name}' refused: expected {expected_remote_oid}, advertised {}",
+        remote_oid_display(advertised_remote_oid)
+    )]
     RemoteBranchDeleteRefused {
         remote_name: String,
         branch_name: String,
@@ -578,7 +581,9 @@ pub enum Error {
 
     // see NGG-193: a rollback attempted after another failure also failed;
     // both must reach the caller, not just the original error.
-    #[error("subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}")]
+    #[error(
+        "subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}"
+    )]
     SubtreeRollbackFailed {
         operation: &'static str,
         prefix: String,
@@ -587,7 +592,9 @@ pub enum Error {
         rollback_detail: String,
     },
 
-    #[error("lease settlement '{operation}' preserved primary failure ({primary}) and cleanup failure ({cleanup})")]
+    #[error(
+        "lease settlement '{operation}' preserved primary failure ({primary}) and cleanup failure ({cleanup})"
+    )]
     LeaseSettlement {
         operation: &'static str,
         #[source]
@@ -650,7 +657,7 @@ pub use ssh_host_specs::SshHostSpecsError;
 
 mod worker;
 pub use worker::{
-    WorkerError, WorkerProcessWaitError, WorkerResult, AGENT_LEASE_ADVISORY_OPERATION,
+    AGENT_LEASE_ADVISORY_OPERATION, WorkerError, WorkerProcessWaitError, WorkerResult,
 };
 
 mod agent_lease;
@@ -658,6 +665,6 @@ pub use agent_lease::AgentLeaseAdvisoryError;
 
 mod code;
 pub use code::{
-    canonical_error_code, error_class_for_code, ErrorClass, ERROR_CODES, PROVIDER_FAILURE_CODE,
-    PROVIDER_RESPONSE_FAILURE_CODE,
+    ERROR_CODES, ErrorClass, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE,
+    canonical_error_code, error_class_for_code,
 };

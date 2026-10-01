@@ -147,7 +147,7 @@ pub fn resolve_client_id(
         Ok(_) => return Err(Error::Validation { reason: INVALID_CLIENT_ID.to_owned() }),
         Err(std::env::VarError::NotPresent) => None,
         Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(Error::Validation { reason: INVALID_CLIENT_ID.to_owned() })
+            return Err(Error::Validation { reason: INVALID_CLIENT_ID.to_owned() });
         }
     };
     if let Some(raw) = runtime_value {

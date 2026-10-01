@@ -3,7 +3,7 @@ use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
 use clap::Subcommand;
-use gitvane_core::stack_commands::{self, StackExecutionScope, STACK_SERVICES};
+use gitvane_core::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
 use shared_errors::Error;
 use shared_types::{
     JobId, Stack, StackBackupRestore, StackOperation, StackOperationState, StackPauseReason,

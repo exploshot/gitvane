@@ -8,7 +8,7 @@ use crate::submodules::limits::{
     MAX_GITMODULES_BYTES, MAX_GITMODULES_LINES, MAX_GITMODULES_STANZAS, MAX_SUBMODULE_NAME_BYTES,
     MAX_URL_BYTES,
 };
-use crate::submodules::safe_read::{read_bounded, BoundedRead, Located, OpenMode, Resolver};
+use crate::submodules::safe_read::{BoundedRead, Located, OpenMode, Resolver, read_bounded};
 
 const GITMODULES_FILE: &str = ".gitmodules";
 const SUBMODULE_SECTION: &str = "submodule";
@@ -42,10 +42,10 @@ pub(super) fn read_gitmodules(
         Located::Opened(file) => file,
         Located::Absent => return Ok(None),
         Located::Symlink | Located::Refused => {
-            return Ok(report(issues, SubmoduleIssueReason::GitmodulesIsSymlink))
+            return Ok(report(issues, SubmoduleIssueReason::GitmodulesIsSymlink));
         }
         Located::Unreadable => {
-            return Ok(report(issues, SubmoduleIssueReason::GitmodulesUnreadable))
+            return Ok(report(issues, SubmoduleIssueReason::GitmodulesUnreadable));
         }
     };
     match file.metadata() {
@@ -56,10 +56,10 @@ pub(super) fn read_gitmodules(
     let bytes = match read_bounded(&file, MAX_GITMODULES_BYTES, checkpoint)? {
         BoundedRead::Complete(bytes) => bytes,
         BoundedRead::TooLarge => {
-            return Ok(report(issues, SubmoduleIssueReason::GitmodulesTooLarge))
+            return Ok(report(issues, SubmoduleIssueReason::GitmodulesTooLarge));
         }
         BoundedRead::Unreadable => {
-            return Ok(report(issues, SubmoduleIssueReason::GitmodulesUnreadable))
+            return Ok(report(issues, SubmoduleIssueReason::GitmodulesUnreadable));
         }
     };
     let Ok(text) = String::from_utf8(bytes) else {

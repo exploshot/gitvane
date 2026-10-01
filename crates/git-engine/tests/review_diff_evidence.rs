@@ -9,8 +9,8 @@ use shared_errors::Error;
 use shared_types::{DiffFileStatus, DiffTarget};
 
 use git_engine::{
-    checked_review_file_diff, exact_tree_to_tree_review_evidence, ReviewDiffLineOrigin,
-    ReviewDiffPatchEvidence, MAX_REVIEW_DIFF_PATCH_BYTES,
+    MAX_REVIEW_DIFF_PATCH_BYTES, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
+    checked_review_file_diff, exact_tree_to_tree_review_evidence,
 };
 
 const COPY_SOURCE_PATH: &str = "copy-source.txt";
@@ -221,16 +221,18 @@ fn checked_projection_returns_none_for_absence_and_refuses_invalid_identity() {
     let fixture = Fixture::new("review-diff-projection-identity");
     fixture.write_and_stage(SOURCE_PATH, b"head\n");
     let head = fixture.commit("head", fixture.base);
-    assert!(checked_review_file_diff(
-        fixture.path(),
-        &fixture.base.to_string(),
-        &head.to_string(),
-        "missing.txt",
-        None,
-        &|| Ok(())
-    )
-    .expect("missing review file query")
-    .is_none());
+    assert!(
+        checked_review_file_diff(
+            fixture.path(),
+            &fixture.base.to_string(),
+            &head.to_string(),
+            "missing.txt",
+            None,
+            &|| Ok(())
+        )
+        .expect("missing review file query")
+        .is_none()
+    );
     assert!(matches!(
         checked_review_file_diff(
             fixture.path(),
@@ -287,12 +289,14 @@ fn evidence_resolves_the_requested_commit_objects_and_refuses_invalid_inputs() {
         ),
         Err(Error::Git { .. })
     ));
-    assert!(exact_tree_to_tree_review_evidence(
-        "/not/a/repository",
-        &base.to_string(),
-        &head.to_string()
-    )
-    .is_err());
+    assert!(
+        exact_tree_to_tree_review_evidence(
+            "/not/a/repository",
+            &base.to_string(),
+            &head.to_string()
+        )
+        .is_err()
+    );
 }
 
 #[test]

@@ -2,12 +2,12 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
-use crate::sql::filter::{parse_persisted_filter, validate_supported, SavedPrViewRecord};
+use crate::sql::filter::{SavedPrViewRecord, parse_persisted_filter, validate_supported};
 use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
-    deserialize_labels, fold_login, serialize_labels, DraftCommentRecord, ProviderAccountRecord,
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkRecord,
-    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
+    PullRequestReviewer, RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord,
+    StoredDraftComment, WorktreeRecord, deserialize_labels, fold_login, serialize_labels,
 };
 use crate::sql::schema::{
     conditional_request_validator, draft_comment, pr_inbox_last_used_filter, provider_account,
@@ -19,12 +19,12 @@ use crate::sql::schema::{
     stack_operation_step, stack_provider_binding, worktree,
 };
 use crate::sql::stack_records::{
+    StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,
+    StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+    StackProvenanceRecord, StackProviderBindingDetails, StackRecord,
     deserialize_merge_base_collapses, deserialize_pauses, deserialize_step_action,
     resolution_detail_from_columns, serialize_merge_base_collapses, serialize_pauses,
-    serialize_step_action, validate_resolution_detail, StackEdgeRecord, StackImportRecord,
-    StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
-    StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord,
-    StackProviderBindingDetails, StackRecord,
+    serialize_step_action, validate_resolution_detail,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,

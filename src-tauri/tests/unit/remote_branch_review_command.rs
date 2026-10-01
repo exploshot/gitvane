@@ -8,10 +8,10 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::transport::{
-    origin::InstanceOrigin, ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, origin::InstanceOrigin,
 };
-use reqwest::{header::HeaderMap, Request, StatusCode};
-use serde_json::{json, Value};
+use reqwest::{Request, StatusCode, header::HeaderMap};
+use serde_json::{Value, json};
 
 use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
@@ -20,8 +20,8 @@ use shared_types::{
 
 use super::*;
 use crate::ipc::dispatch::{
-    grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
-    GrantSource,
+    GrantSource, grant_repository_to_scope, remove_repository_grant,
+    repository_identity_from_directory,
 };
 use crate::provider_commands::Connection;
 use gitvane_core::provider_adapter::Adapter;

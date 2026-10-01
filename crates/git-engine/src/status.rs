@@ -1,4 +1,4 @@
-use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
+use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
 use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -135,7 +135,7 @@ pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Erro
                 if error.code() == git2::ErrorCode::Locked
                     && repo.path().join(INDEX_LOCK_FILE).exists() =>
             {
-                return Ok(IndexAttempt::Locked)
+                return Ok(IndexAttempt::Locked);
             }
             Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
         };
@@ -166,7 +166,7 @@ pub fn get_repository_status_with_retry(
                 if error.code() == git2::ErrorCode::Locked
                     && repo.path().join(INDEX_LOCK_FILE).exists() =>
             {
-                return Ok(IndexAttempt::Locked)
+                return Ok(IndexAttempt::Locked);
             }
             Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
         };

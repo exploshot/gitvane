@@ -7,16 +7,16 @@ use crate::contract::{
     capability::{Capability, CapabilityOutcome},
     identity::{AccountScope, Deployment, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
     sync::{
-        bounded_title, checked_labels, checked_pr_number, checked_reviewers, FullDatabaseId,
+        FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
         PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
         PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
-        PullRequestSyncPage, PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS,
-        MAX_SYNC_REVIEWERS,
+        PullRequestSyncPage, PullRequestSyncState, bounded_title, checked_labels,
+        checked_pr_number, checked_reviewers,
     },
-    time::{Timestamp, MIN_EPOCH_SECONDS},
+    time::{MIN_EPOCH_SECONDS, Timestamp},
 };
 use crate::github::GithubAdapter;
-use crate::transport::{is_cloud_github_api, GitHubSyncRequest};
+use crate::transport::{GitHubSyncRequest, is_cloud_github_api};
 use crate::wire;
 
 const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";

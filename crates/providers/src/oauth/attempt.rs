@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use shared_errors::{Error, Result};
@@ -10,16 +10,16 @@ use shared_types::provider::{
     ProviderAccountView, ProviderOAuthGrant, ProviderScopeProfile, ProviderSignInErrorCode,
     ProviderSignInFailure, ProviderSignInState, ProviderSignInStatus,
 };
-use tokio::sync::{oneshot, Mutex, Notify, OwnedMutexGuard};
+use tokio::sync::{Mutex, Notify, OwnedMutexGuard, oneshot};
 
-use super::code::{exchange_code, AuthorizationRequest, CallbackOutcome};
+use super::code::{AuthorizationRequest, CallbackOutcome, exchange_code};
 use super::config::OAuthClientConfig;
-use super::device::{next_interval, poll_device_token, request_device_code, DevicePoll};
+use super::device::{DevicePoll, next_interval, poll_device_token, request_device_code};
 use super::grant::GrantedToken;
-use super::pkce::{random_hex, ATTEMPT_ID_BYTES};
+use super::pkce::{ATTEMPT_ID_BYTES, random_hex};
 use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;
-use crate::contract::time::{seconds_as_i64, seconds_as_u32, Clock, Sleeper};
+use crate::contract::time::{Clock, Sleeper, seconds_as_i64, seconds_as_u32};
 use crate::transport::HttpTransport;
 
 pub const MAX_ACTIVE_ATTEMPTS: usize = 4;

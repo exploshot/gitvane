@@ -7,11 +7,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use providers_remote::{list_remote_directory, user_known_hosts_at, SshDirectoryConfig};
+use providers_remote::{SshDirectoryConfig, list_remote_directory, user_known_hosts_at};
 use shared_errors::SshDirectoryError;
 use shared_types::remote_connect::{
-    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteEntryKind, MAX_REMOTE_DIRECTORY_ENTRIES,
-    MAX_REMOTE_DIRECTORY_PATH_BYTES, REMOTE_HOME_ALIAS, REMOTE_HOME_PREFIX,
+    MAX_REMOTE_DIRECTORY_ENTRIES, MAX_REMOTE_DIRECTORY_PATH_BYTES, REMOTE_HOME_ALIAS,
+    REMOTE_HOME_PREFIX, RemoteDirectoryListing, RemoteDirectoryRequest, RemoteEntryKind,
 };
 
 const SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-directory-shim.sh");

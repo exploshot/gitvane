@@ -1,17 +1,17 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use shared_errors::{Error, Result};
 use shared_types::{
-    RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection, MAX_REPOSITORY_ISSUE_PREFIXES,
+    MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection,
 };
 
+use crate::SqlStore;
 use crate::error::store_err;
 use crate::sql::durable_records;
 use crate::sql::error::{transaction, write_transaction};
 use crate::sql::tables::{DURABLE_TRACKER_BINDINGS_TABLE, DURABLE_TRACKER_CONNECTIONS_TABLE};
-use crate::SqlStore;
 
 pub const TRACKER_ENCODING_VERSION: u8 = 1;
 pub const TRACKER_RECORD_BUDGET_BYTES: usize = 16 * 1024;
@@ -207,10 +207,10 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
                 bounded(count, TRACKER_CONNECTION_LIMIT)?;
                 match existing {
                     Some(previous) if previous.base_url != base_url => {
-                        return Err(invalid(CONNECTION_ORIGIN_CHANGED))
+                        return Err(invalid(CONNECTION_ORIGIN_CHANGED));
                     }
                     None if count >= TRACKER_CONNECTION_LIMIT => {
-                        return Err(invalid(LIMIT_REACHED))
+                        return Err(invalid(LIMIT_REACHED));
                     }
                     _ => {}
                 }

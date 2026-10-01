@@ -1,8 +1,8 @@
 use providers::issue_sources;
 use providers::issue_tracker::{
-    parse_issue_preview, validate_prefix, TrackerIssueQuery, ValidatedTrackerConnection,
+    TrackerIssueQuery, ValidatedTrackerConnection, parse_issue_preview, validate_prefix,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::TrackerConnection;
 
 fn connection(base: &str) -> TrackerConnection {
@@ -86,10 +86,9 @@ fn missing_optional_custom_fields_and_single_or_null_assignee_are_valid() {
         1
     );
     value["customFields"] = json!([{"name": "Assignee", "value": null}]);
-    assert!(parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
-        .unwrap()
-        .assignees
-        .is_empty());
+    assert!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().assignees.is_empty()
+    );
 }
 
 #[test]

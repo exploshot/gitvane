@@ -8,8 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    branch_issue_short_name, connect_impl, detected_prefixes, get_bindings_impl,
-    limit_verified_bindings, matched_projects, resolve_bindings, ProjectListCache, TrackerService,
+    ProjectListCache, TrackerService, branch_issue_short_name, connect_impl, detected_prefixes,
+    get_bindings_impl, limit_verified_bindings, matched_projects, resolve_bindings,
 };
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
@@ -237,9 +237,9 @@ fn detected_project_is_considered_on_each_connected_tracker() {
     let bindings = resolve_bindings("/repo", Vec::new(), &connections, &["NGG".to_owned()]);
     assert_eq!(connections.len(), 2);
     assert_eq!(bindings.len(), 2);
-    assert!(bindings
-        .iter()
-        .all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG"));
+    assert!(
+        bindings.iter().all(|binding| binding.prefixes.len() == 1 && binding.prefixes[0] == "NGG")
+    );
 }
 
 #[test]

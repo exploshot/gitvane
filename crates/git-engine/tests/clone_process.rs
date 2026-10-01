@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use git_engine::{
-    classify_clone_failure, parse_clone_progress_record, CloneCancelHandle, CloneProcess,
-    GIT_PROGRAM, STDERR_FAILURE_MARKERS,
+    CloneCancelHandle, CloneProcess, GIT_PROGRAM, STDERR_FAILURE_MARKERS, classify_clone_failure,
+    parse_clone_progress_record,
 };
 use shared_errors::{Error, RemoteCloneRefusal};
 use shared_types::remote_clone::{

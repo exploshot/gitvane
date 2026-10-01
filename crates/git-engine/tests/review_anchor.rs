@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use git_engine::{
-    build_anchor, reconcile_anchor, AnchorReconciliationRequest, AnchorRequest, RevisionText,
+    AnchorReconciliationRequest, AnchorRequest, RevisionText, build_anchor, reconcile_anchor,
 };
 use shared_errors::{Error, ReviewAnchorRejection};
 use shared_types::{

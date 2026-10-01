@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use workspace_runtime::repository_watch::{

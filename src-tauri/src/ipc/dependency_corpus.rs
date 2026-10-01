@@ -3,16 +3,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use providers::advisory::{
-    download_bundle, AdvisoryDownload, AdvisoryTransport, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST,
+    AdvisoryDownload, AdvisoryTransport, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
 };
 use providers::transport::conditional::ValidatorCache;
 use shared_types::{
-    AdvisoryCorpusStatus, AdvisoryFreshness, DependencyInsightSettings, Ecosystem,
-    SyncAdvisoryCorpusRequest, DEPENDENCY_ECOSYSTEMS, MAX_ADVISORY_BUNDLE_BYTES,
+    AdvisoryCorpusStatus, AdvisoryFreshness, DEPENDENCY_ECOSYSTEMS, DependencyInsightSettings,
+    Ecosystem, MAX_ADVISORY_BUNDLE_BYTES, SyncAdvisoryCorpusRequest,
 };
 use tokio::sync::Mutex;
 
-use super::{dispatch, invalid, now, GitOperationKind, IpcError};
+use super::{GitOperationKind, IpcError, dispatch, invalid, now};
 
 const INSTALL_WORKER: &str = "advisory installation worker failed";
 const SYNC_BUSY: &str = "an advisory corpus sync is already running";

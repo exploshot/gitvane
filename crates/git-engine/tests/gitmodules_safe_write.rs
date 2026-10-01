@@ -12,7 +12,7 @@ mod submodules {
 
     use std::os::unix::fs::symlink;
 
-    use safe_read::{read_bounded, BoundedRead, Located, OpenMode, Resolver};
+    use safe_read::{BoundedRead, Located, OpenMode, Resolver, read_bounded};
 
     const GITMODULES: &str = ".gitmodules";
 

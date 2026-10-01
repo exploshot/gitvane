@@ -1,7 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 use providers_remote::{
-    discover_ssh_host, discover_ssh_host_for_consent, stage_daemon, verify_daemon_artifact_bundle,
     DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, VerifiedDaemonArtifact,
+    discover_ssh_host, discover_ssh_host_for_consent, stage_daemon, verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -9,7 +9,7 @@ use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use std::fs;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -70,10 +70,18 @@ impl Fixture {
             "binaryVersion":probe_version,"protocolVersion":REMOTE_PROTOCOL_VERSION,
             "os":target().os(),"arch":target().arch()});
         let waiting = match mode {
-            "held" => format!("printf ready > {}\nattempt=0; while [ ! -f {} ] && [ \"$attempt\" -lt 6000 ]; do sleep 0.01; attempt=$((attempt + 1)); done; printf done > {}\n",
-                quote(&root.path().join("probe-ready")), quote(&root.path().join("release")), quote(&root.path().join("holder-done"))),
-            "inherited" => format!("(printf ready > {}; attempt=0; while [ ! -f {} ] && [ \"$attempt\" -lt 6000 ]; do sleep 0.01; attempt=$((attempt + 1)); done; printf done > {}) &\n",
-                quote(&root.path().join("probe-ready")), quote(&root.path().join("release")), quote(&root.path().join("holder-done"))),
+            "held" => format!(
+                "printf ready > {}\nattempt=0; while [ ! -f {} ] && [ \"$attempt\" -lt 6000 ]; do sleep 0.01; attempt=$((attempt + 1)); done; printf done > {}\n",
+                quote(&root.path().join("probe-ready")),
+                quote(&root.path().join("release")),
+                quote(&root.path().join("holder-done"))
+            ),
+            "inherited" => format!(
+                "(printf ready > {}; attempt=0; while [ ! -f {} ] && [ \"$attempt\" -lt 6000 ]; do sleep 0.01; attempt=$((attempt + 1)); done; printf done > {}) &\n",
+                quote(&root.path().join("probe-ready")),
+                quote(&root.path().join("release")),
+                quote(&root.path().join("holder-done"))
+            ),
             "normal" | "fail" | "binary" => String::new(),
             _ => panic!("unknown fixture mode"),
         };
@@ -83,7 +91,9 @@ impl Fixture {
         } else {
             format!("printf '%s\\n' '{}'\n", probe)
         };
-        let image = format!("#!/bin/sh\n[ \"$#\" = 1 ] && [ \"$1\" = --probe ] || exit 99\n{waiting}{output}{ending}");
+        let image = format!(
+            "#!/bin/sh\n[ \"$#\" = 1 ] && [ \"$1\" = --probe ] || exit 99\n{waiting}{output}{ending}"
+        );
         fs::write(bundle.join("gitvane-daemon"), &image).unwrap();
         let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon",
             "binaryVersion":env!("CARGO_PKG_VERSION"),"protocolVersion":REMOTE_PROTOCOL_VERSION,

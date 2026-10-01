@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use git2::{Commit, ObjectType, Oid, Repository};
 use git_engine::ForeignStackImportRequest;
+use git2::{Commit, ObjectType, Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    ForeignStackTool, Stack, StackEdge, StackId, StackNode, StackProvenance, STACK_SCHEMA_VERSION,
+    ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance,
 };
 
 use crate::common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF};
@@ -21,12 +21,46 @@ const GRAPHITE_REF_PREFIX: &str = "refs/branch-metadata/";
 const GRAPHITE_CONFIG: &[u8] =
     include_bytes!("../fixtures/stack_interop/graphite/repo_config.json");
 const GRAPHITE_BLOBS: [(&str, &[u8], &str); 6] = [
-    ("CI_add_report_generation", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/CI_add_report_generation.json"), "0000000000000000000000000000000000000008"),
-    ("ABC-101-nested-report-hierarchy", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/ABC-101-nested-report-hierarchy.json"), "000000000000000000000000000000000000000f"),
-    ("ABC-102-services-missing-from-report", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/ABC-102-services-missing-from-report.json"), "0000000000000000000000000000000000000002"),
-    ("dependencies_try_overrides", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/dependencies_try_overrides.json"), "0000000000000000000000000000000000000005"),
-    ("fix-ci-with-package-feed", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/fix-ci-with-package-feed.json"), "000000000000000000000000000000000000000d"),
-    ("main", include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/main.json"), "0000000000000000000000000000000000000015"),
+    (
+        "CI_add_report_generation",
+        include_bytes!(
+            "../fixtures/stack_interop/graphite/branch_metadata/CI_add_report_generation.json"
+        ),
+        "0000000000000000000000000000000000000008",
+    ),
+    (
+        "ABC-101-nested-report-hierarchy",
+        include_bytes!(
+            "../fixtures/stack_interop/graphite/branch_metadata/ABC-101-nested-report-hierarchy.json"
+        ),
+        "000000000000000000000000000000000000000f",
+    ),
+    (
+        "ABC-102-services-missing-from-report",
+        include_bytes!(
+            "../fixtures/stack_interop/graphite/branch_metadata/ABC-102-services-missing-from-report.json"
+        ),
+        "0000000000000000000000000000000000000002",
+    ),
+    (
+        "dependencies_try_overrides",
+        include_bytes!(
+            "../fixtures/stack_interop/graphite/branch_metadata/dependencies_try_overrides.json"
+        ),
+        "0000000000000000000000000000000000000005",
+    ),
+    (
+        "fix-ci-with-package-feed",
+        include_bytes!(
+            "../fixtures/stack_interop/graphite/branch_metadata/fix-ci-with-package-feed.json"
+        ),
+        "000000000000000000000000000000000000000d",
+    ),
+    (
+        "main",
+        include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/main.json"),
+        "0000000000000000000000000000000000000015",
+    ),
 ];
 const GRAPHITE_CHILD: &str = "dependencies_try_overrides";
 const GRAPHITE_PARENT: &str = "CI_add_report_generation";

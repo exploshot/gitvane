@@ -190,11 +190,13 @@ fn rejects_unsafe_listener_configuration() {
 fn rejects_empty_short_and_nonhex_secrets() {
     assert!(AuthPolicy::new(address(), "").is_err());
     assert!(AuthPolicy::new(address(), "abc").is_err());
-    assert!(AuthPolicy::new(
-        address(),
-        "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
-    )
-    .is_err());
+    assert!(
+        AuthPolicy::new(
+            address(),
+            "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -249,9 +251,9 @@ async fn websocket_upgrade_permits_discovery_then_concurrent_clients() {
 #[tokio::test]
 async fn websocket_upgrade_rejects_browser_origin_before_acceptance() {
     use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::Error;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::handshake::server::Response;
-    use tokio_tungstenite::tungstenite::Error;
     use tokio_tungstenite::{accept_hdr_async, connect_async};
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind fixture listener");

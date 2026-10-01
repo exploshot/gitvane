@@ -1,10 +1,10 @@
 use std::sync::Mutex;
 
-use providers::release::{lookup_release, ReleaseFuture, ReleaseRequest, ReleaseTransport};
+use providers::release::{ReleaseFuture, ReleaseRequest, ReleaseTransport, lookup_release};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
-    DependencyIdentity, DependencyInsightSettings, Ecosystem, ReleaseAvailability,
-    MAX_DEPENDENCY_NAME_BYTES,
+    DependencyIdentity, DependencyInsightSettings, Ecosystem, MAX_DEPENDENCY_NAME_BYTES,
+    ReleaseAvailability,
 };
 
 const TEST_CONSTRAINT: &str = "*";
@@ -129,11 +129,11 @@ async fn oversized_public_name_never_reaches_transport() {
 }
 
 use providers::release::{
-    release_retry_delay_seconds, RegistryReleaseTransport, ReleaseBody, ReleaseHttp,
-    ReleaseHttpFuture, ReleaseHttpRequest, ReleaseResponse, MAX_RELEASE_RESPONSE_BYTES,
-    RELEASE_USER_AGENT,
+    MAX_RELEASE_RESPONSE_BYTES, RELEASE_USER_AGENT, RegistryReleaseTransport, ReleaseBody,
+    ReleaseHttp, ReleaseHttpFuture, ReleaseHttpRequest, ReleaseResponse,
+    release_retry_delay_seconds,
 };
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
 use shared_types::dependency_insights::ReleaseState;
 use std::collections::VecDeque;

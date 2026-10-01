@@ -5,10 +5,10 @@ use shared_types::provider::{
     ProviderOAuthGrantRecord, ProviderProfile, ProviderTokenKind,
 };
 use store::{
-    get_provider_profile, list_provider_profiles, open_app_sql_store, put_provider_profile,
-    remove_provider_profile, validate_provider_profile, PROVIDER_PROFILE_BUDGET_BYTES,
-    PROVIDER_PROFILE_ENCODING_VERSION, PROVIDER_PROFILE_LEGACY_ENCODING_VERSION,
-    PROVIDER_PROFILE_LIMIT,
+    PROVIDER_PROFILE_BUDGET_BYTES, PROVIDER_PROFILE_ENCODING_VERSION,
+    PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, get_provider_profile,
+    list_provider_profiles, open_app_sql_store, put_provider_profile, remove_provider_profile,
+    validate_provider_profile,
 };
 
 fn profile(id: u64) -> ProviderProfile {
@@ -106,10 +106,12 @@ fn corrupt_future_and_secret_profile_rows_do_not_hide_valid_profiles() {
     let loaded = list_provider_profiles(&store(root.path())).unwrap();
     assert_profiles_eq(&loaded.profiles, &[profile(1)]);
     assert_eq!(loaded.unavailable.len(), 3);
-    assert!(loaded
-        .unavailable
-        .iter()
-        .all(|failure| !failure.error.to_string().contains("secret-must-not-appear")));
+    assert!(
+        loaded
+            .unavailable
+            .iter()
+            .all(|failure| !failure.error.to_string().contains("secret-must-not-appear"))
+    );
 }
 
 #[test]

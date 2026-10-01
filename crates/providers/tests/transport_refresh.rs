@@ -1,5 +1,5 @@
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use providers::contract::identity::{
@@ -8,8 +8,8 @@ use providers::contract::identity::{
 use providers::contract::time::Clock;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::refresh::{
-    RefreshAdmission, RefreshKey, RefreshLimiter, RefreshRefusal, MAX_REFRESH_CONCURRENCY,
-    MAX_REFRESH_INTERVAL_SECONDS, MAX_REFRESH_TOPIC_BYTES, MIN_REFRESH_INTERVAL_SECONDS,
+    MAX_REFRESH_CONCURRENCY, MAX_REFRESH_INTERVAL_SECONDS, MAX_REFRESH_TOPIC_BYTES,
+    MIN_REFRESH_INTERVAL_SECONDS, RefreshAdmission, RefreshKey, RefreshLimiter, RefreshRefusal,
 };
 use shared_errors::Result;
 
@@ -242,12 +242,14 @@ fn limiter_bounds_are_validated() {
         .map(|(label, _, _)| *label)
         .collect();
     assert!(accepted.is_empty(), "out-of-range limiters accepted: {accepted:?}");
-    assert!(RefreshLimiter::new(
-        MAX_REFRESH_CONCURRENCY,
-        Duration::from_secs(MIN_REFRESH_INTERVAL_SECONDS),
-        Arc::clone(&clock),
-    )
-    .is_ok());
+    assert!(
+        RefreshLimiter::new(
+            MAX_REFRESH_CONCURRENCY,
+            Duration::from_secs(MIN_REFRESH_INTERVAL_SECONDS),
+            Arc::clone(&clock),
+        )
+        .is_ok()
+    );
 }
 
 #[test]

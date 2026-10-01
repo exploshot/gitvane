@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use shared_types::provider::ProviderKind;
 use shared_types::{ReviewAnalysisScope, ReviewNodeId};
 use store::{
-    clear_review_mark, list_review_marks, prune_review_marks, set_review_mark,
-    MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
+    MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS, clear_review_mark, list_review_marks,
+    prune_review_marks, set_review_mark,
 };
 
 use crate::sql_support::{

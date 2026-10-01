@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use serde::{de::DeserializeOwned, Serialize};
-use serde_json::{json, Map, Value};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
 use shared_types::*;
 
 fn wire<T: Serialize>(value: &T) -> Value {

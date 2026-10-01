@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::{Command, Output, Stdio};
 
 use crate::command_failure::bounded_failure_detail;
-use crate::git_environment::{select_repository_location, GitEnvironmentPolicy};
+use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
 use crate::repository::{git_err, open_repository};
 use crate::structural_replay;
 

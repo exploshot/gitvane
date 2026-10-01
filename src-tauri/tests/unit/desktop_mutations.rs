@@ -1,7 +1,7 @@
 use super::*;
 use crate::error::IpcErrorCode;
 use shared_types::{BranchRef, CheckoutOutcome, CheckoutRequest, JobPhase, WorktreeState};
-use std::future::{poll_fn, Future};
+use std::future::{Future, poll_fn};
 use std::sync::mpsc;
 use std::task::Poll;
 use std::time::Duration;

@@ -7,15 +7,15 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::transport::{
-    origin::InstanceOrigin, ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, origin::InstanceOrigin,
 };
-use reqwest::{header::HeaderMap, Request, StatusCode};
-use serde_json::{json, Value};
+use reqwest::{Request, StatusCode, header::HeaderMap};
+use serde_json::{Value, json};
 use shared_types::{
+    RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewResolution, WorkspaceReview,
     provider::{
         ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind, ProviderRepository,
     },
-    RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewResolution, WorkspaceReview,
 };
 use store::RecordId;
 

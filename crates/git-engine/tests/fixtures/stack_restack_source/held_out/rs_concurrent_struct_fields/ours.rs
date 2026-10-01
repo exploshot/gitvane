@@ -1,1 +1,4 @@
-struct Packet { source: u8, sequence: u16 }
+struct Packet {
+    source: u8,
+    sequence: u16,
+}

@@ -469,9 +469,11 @@ fn changed_control_character_names_list_and_refresh_stats() {
     let paths: Vec<String> =
         before.iter().map(|file| file.new_path.clone().expect("changed path")).collect();
     for path in CONTROL_NAME_PATHS {
-        assert!(before
-            .iter()
-            .any(|file| { file.new_path.as_deref() == Some(path) && file.identity.is_some() }));
+        assert!(
+            before
+                .iter()
+                .any(|file| { file.new_path.as_deref() == Some(path) && file.identity.is_some() })
+        );
     }
     let first_stats =
         git_engine::get_diff_file_stats(repo_path, &target, &paths).expect("initial stats");

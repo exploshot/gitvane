@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{
-    de::{value::Error, DeserializeOwned, IntoDeserializer, Visitor},
-    ser::{Impossible, SerializeSeq, SerializeStruct},
     Deserializer, Serialize, Serializer,
+    de::{DeserializeOwned, IntoDeserializer, Visitor, value::Error},
+    ser::{Impossible, SerializeSeq, SerializeStruct},
 };
 use shared_types::*;
 

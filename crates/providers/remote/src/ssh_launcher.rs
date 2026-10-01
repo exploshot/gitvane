@@ -1,9 +1,9 @@
-use crate::ssh_invocation::{add_pinned_host, add_port, HARDENED_SSH_ARGUMENTS};
-use crate::ssh_spawn::spawn_with_retry;
 use crate::Cancellation;
+use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port};
+use crate::ssh_spawn::spawn_with_retry;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
-use shared_types::remote_connect::{ssh_label, valid_ssh_host, HOST_BYTES, USER_BYTES};
+use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label, valid_ssh_host};
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

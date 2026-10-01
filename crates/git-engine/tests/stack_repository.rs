@@ -4,11 +4,11 @@ use common::{
     bare_remote::{BareRemoteFixture, FETCH_REFSPEC, MAIN_BRANCH, MAIN_REF, ORIGIN, TRACKING_REF},
     test_signature,
 };
-use git2::{Commit, Oid, Repository};
 use git_engine::{
-    validate_stack, CommitAncestry, ProviderBaseLink, StackDiscovery, StackRepository,
-    ValidatedStack, STACK_ANCESTRY_MAX_COMMITS, STACK_DISCOVERY_MAX_BRANCHES,
+    CommitAncestry, ProviderBaseLink, STACK_ANCESTRY_MAX_COMMITS, STACK_DISCOVERY_MAX_BRANCHES,
+    StackDiscovery, StackRepository, ValidatedStack, validate_stack,
 };
+use git2::{Commit, Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{

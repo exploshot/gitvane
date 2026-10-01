@@ -8,9 +8,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use git2::{ObjectType, Oid, Repository};
-use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
-use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::Error;
 
 use crate::validation::is_canonical_oid_hex;
@@ -548,11 +548,7 @@ impl Diagnostics {
     fn render(&self) -> String {
         let text = String::from_utf8_lossy(&self.retained);
         let text = text.trim_end();
-        if self.truncated {
-            format!("{text}{STDERR_TRUNCATED}")
-        } else {
-            text.to_owned()
-        }
+        if self.truncated { format!("{text}{STDERR_TRUNCATED}") } else { text.to_owned() }
     }
 }
 

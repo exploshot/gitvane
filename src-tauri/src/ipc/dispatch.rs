@@ -6,7 +6,7 @@ use crate::error::IpcError;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
 pub use jobs::{GitScheduler, JobContext, MutationInterruption, SchedulerLimits};
 use serde::Serialize;
-use shared_types::endpoint::{parse_repository_endpoint, REMOTE_SCHEME};
+use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
 use shared_types::{JobCancelRequest, JobId, JobProgress, RepositoryEndpoint, RepositoryIdentity};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use workspace_runtime::credential_settlement::{
 };
 use workspace_runtime::repository_scope::RepositoryAdmission;
 pub use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope, RestoredGrant, ScopeEntry,
+    GrantSource, RepositoryScope, RestoredGrant, ScopeEntry, repository_identity_from_directory,
 };
 
 const CUSTOM_MUTATION_PUBLICATION_MISSING_RESULT: &str =
@@ -139,7 +139,7 @@ async fn identity_on(
                 RepositoryEndpoint::Remote { .. } => {
                     return Err(shared_errors::Error::RepositoryEndpointUnsupported {
                         scheme: REMOTE_SCHEME,
-                    })
+                    });
                 }
             };
             let admission = log_scope_result(&local, repository_scope().admit(&local))?;
@@ -361,7 +361,7 @@ pub async fn run_repository_read(
     let path = match parse_repository_endpoint(&repo_path)? {
         RepositoryEndpoint::Local { path } => path,
         RepositoryEndpoint::Remote { .. } => {
-            return remote_routing::read_job(route, &repo_path, operation, job).await
+            return remote_routing::read_job(route, &repo_path, operation, job).await;
         }
     };
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
@@ -377,7 +377,7 @@ pub async fn run_repository_mutation(
     let path = match parse_repository_endpoint(&repo_path)? {
         RepositoryEndpoint::Local { path } => path,
         RepositoryEndpoint::Remote { .. } => {
-            return remote_routing::mutation(route, &repo_path, operation, job).await
+            return remote_routing::mutation(route, &repo_path, operation, job).await;
         }
     };
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
@@ -557,7 +557,7 @@ pub async fn run_repository_transport(
     let path = match parse_repository_endpoint(&repo_path)? {
         RepositoryEndpoint::Local { path } => path,
         RepositoryEndpoint::Remote { .. } => {
-            return remote_routing::repository_transport(route, &repo_path, operation, job).await
+            return remote_routing::repository_transport(route, &repo_path, operation, job).await;
         }
     };
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;

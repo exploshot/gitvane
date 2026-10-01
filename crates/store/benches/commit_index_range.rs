@@ -55,8 +55,13 @@ fn node(index: usize) -> CommitNode {
             timestamp: 1_700_000_000 - index as i64,
             offset_minutes: 0,
         },
-        summary: format!("package-{}: update build inputs and regression coverage ({index})", index % 1024),
-        body: Some(format!("Refresh the package definition after upstream changes.\n\nVerify dependency resolution, preserve platform checks, and document the resulting behavior.\nFixture change: {index}; review: https://example.test/review/{index}\n")),
+        summary: format!(
+            "package-{}: update build inputs and regression coverage ({index})",
+            index % 1024
+        ),
+        body: Some(format!(
+            "Refresh the package definition after upstream changes.\n\nVerify dependency resolution, preserve platform checks, and document the resulting behavior.\nFixture change: {index}; review: https://example.test/review/{index}\n"
+        )),
     }
 }
 
@@ -216,11 +221,19 @@ fn main() -> Result<(), Error> {
         case.at_least_two_ms = sorted.iter().filter(|value| **value >= TWO_MS_NS).count();
     }
     let report = Report {
-        schema_version: 1, run_id, revision_label, profile: "ordinary-deterministic-v1",
-        os: std::env::consts::OS, architecture: std::env::consts::ARCH,
-        debug_assertions: cfg!(debug_assertions), population: status.indexed_count as usize,
-        database_bytes: std::fs::metadata(&path).map_err(failure)?.len(), node_json_bytes_min,
-        node_json_bytes_max, warmups_per_case: WARMUPS, repetitions_per_case: REPETITIONS,
+        schema_version: 1,
+        run_id,
+        revision_label,
+        profile: "ordinary-deterministic-v1",
+        os: std::env::consts::OS,
+        architecture: std::env::consts::ARCH,
+        debug_assertions: cfg!(debug_assertions),
+        population: status.indexed_count as usize,
+        database_bytes: std::fs::metadata(&path).map_err(failure)?.len(),
+        node_json_bytes_min,
+        node_json_bytes_max,
+        warmups_per_case: WARMUPS,
+        repetitions_per_case: REPETITIONS,
         cache_state: "same process after fixture writes, validation and explicit warmups; OS cache not evicted",
         timed_boundary: "public store::get_commit_range call through owned return; excludes result validation, destruction and final IPC encoding",
         limitations: "synthetic ordinary profile; quiet benchmark has no writer; shared host contention is uncontrolled; not native IPC, paint, cold-storage or zero-copy evidence",

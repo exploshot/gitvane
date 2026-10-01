@@ -297,13 +297,15 @@ fn review_analysis_migration_adds_the_five_private_projection_tables() {
         "migration 25 down must remove its tables"
     );
     use store::sql_schema::pull_request::dsl as pull_request_dsl;
-    assert!(pull_request_dsl::pull_request
-        .find(crate::sql_support::seeded_id("e5"))
-        .select(pull_request_dsl::id)
-        .first::<store::RecordId>(&mut reopened)
-        .optional()
-        .expect("pre-migration pull request survives down migration")
-        .is_some());
+    assert!(
+        pull_request_dsl::pull_request
+            .find(crate::sql_support::seeded_id("e5"))
+            .select(pull_request_dsl::id)
+            .first::<store::RecordId>(&mut reopened)
+            .optional()
+            .expect("pre-migration pull request survives down migration")
+            .is_some()
+    );
     let migrated_again = apply_next_migration(&mut reopened);
     assert_eq!(migrated_again, REVIEW_ANALYSIS_VERSION);
     drop(reopened);
@@ -393,12 +395,14 @@ fn review_publication_migration_round_trips_nonempty_and_refuses_lossy_down() {
         .expect("v26 successor expansion fixture");
 
     assert!(connection.revert_last_migration(store::MIGRATIONS).is_err());
-    assert!(applied_migration_versions(&mut connection)
-        .iter()
-        .any(|version| version == REVIEW_PUBLICATION_VERSION));
-    assert!(user_table_names(&mut connection)
-        .iter()
-        .any(|name| name == REVIEW_PUBLICATION_STATE_TABLE));
+    assert!(
+        applied_migration_versions(&mut connection)
+            .iter()
+            .any(|version| version == REVIEW_PUBLICATION_VERSION)
+    );
+    assert!(
+        user_table_names(&mut connection).iter().any(|name| name == REVIEW_PUBLICATION_STATE_TABLE)
+    );
     let retained_rows = diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis")
         .get_result::<Count>(&mut connection)
         .expect("retained analysis count after failed down")
@@ -421,9 +425,9 @@ fn review_publication_migration_round_trips_nonempty_and_refuses_lossy_down() {
             .to_string(),
         REVIEW_PUBLICATION_VERSION
     );
-    assert!(user_table_names(&mut connection)
-        .iter()
-        .all(|name| name != REVIEW_PUBLICATION_STATE_TABLE));
+    assert!(
+        user_table_names(&mut connection).iter().all(|name| name != REVIEW_PUBLICATION_STATE_TABLE)
+    );
     let downgraded_triggers = trigger_names(&mut connection);
     for trigger in REVIEW_PUBLICATION_TRIGGERS {
         assert!(

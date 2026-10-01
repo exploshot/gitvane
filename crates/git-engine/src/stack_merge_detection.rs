@@ -10,7 +10,7 @@ use shared_types::{
     StackEdge, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,
 };
 
-use crate::conflicts::{conflicted_index_paths, ConflictPathsError};
+use crate::conflicts::{ConflictPathsError, conflicted_index_paths};
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{JoinSecondaryParent, ValidatedStack};
 use crate::validation::{is_canonical_oid_hex, local_branch_name_is_valid, validated_oid};
@@ -418,7 +418,7 @@ impl StackMergeDetector {
         let fork = match self.repository.merge_base(parent_tip, upstream_tip) {
             Ok(fork) => fork,
             Err(err) if err.code() == ErrorCode::NotFound => {
-                return Ok(StackMergeDetection::NotMerged)
+                return Ok(StackMergeDetection::NotMerged);
             }
             Err(err) => return Err(git_err(OPERATION, err)),
         };
@@ -437,7 +437,7 @@ impl StackMergeDetector {
                 return Err(Error::GitRefNotFound {
                     operation: OPERATION,
                     git_ref: branch_name.to_string(),
-                })
+                });
             }
             Err(err) => return Err(git_err(OPERATION, err)),
         };

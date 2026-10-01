@@ -10,18 +10,18 @@ use providers::contract::{
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::PageCursor;
 use providers::transport::{
-    diagnostics::ConnectionFailure, ApiClient, HttpResponse, HttpTransport, ResponseFuture,
-    TransportFault, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportFault, TransportResult,
+    diagnostics::ConnectionFailure,
 };
 use providers::{
-    github::{parse_provider_stack, GithubAdapter},
+    github::{GithubAdapter, parse_provider_stack},
     gitlab::GitlabAdapter,
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Method, Request, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

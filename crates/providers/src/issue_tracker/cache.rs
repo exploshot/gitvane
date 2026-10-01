@@ -1,4 +1,4 @@
-use super::{validate_issue_id, TrackerClient, ValidatedTrackerConnection};
+use super::{TrackerClient, ValidatedTrackerConnection, validate_issue_id};
 use shared_errors::{Error, Result};
 use shared_types::{TrackerIssueOutcome, TrackerUnavailableReason};
 use std::collections::HashMap;

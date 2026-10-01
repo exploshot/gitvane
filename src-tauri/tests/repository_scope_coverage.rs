@@ -693,12 +693,13 @@ fn admitted_history_status_preserves_the_capability_inside_read_dispatch() {
         panic!("shared capability clone required")
     };
     let Expr::Path(path) = clone.func.as_ref() else { panic!("qualified Arc clone required") };
-    assert!(path
-        .path
-        .segments
-        .iter()
-        .map(|part| part.ident.to_string())
-        .eq(["Arc", "clone"].map(str::to_owned)));
+    assert!(
+        path.path
+            .segments
+            .iter()
+            .map(|part| part.ident.to_string())
+            .eq(["Arc", "clone"].map(str::to_owned))
+    );
     assert_eq!(clone.args.len(), 1);
     let Expr::Reference(reference) = &clone.args[0] else { panic!("borrow original capability") };
     let Expr::Field(field) = reference.expr.as_ref() else { panic!("original capability field") };

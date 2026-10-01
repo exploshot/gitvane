@@ -1,10 +1,10 @@
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
-use store::{PullRequestSyncScope, MIGRATIONS};
+use store::{MIGRATIONS, PullRequestSyncScope};
 
 use crate::sql_support::{
-    open_in, revert_after, scratch, seed_chain, seeded_id, seeded_oid, user_table_names,
-    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED, open_in, revert_after, scratch,
+    seed_chain, seeded_id, seeded_oid, user_table_names,
 };
 
 const VERSION: &str = "00000000000040";

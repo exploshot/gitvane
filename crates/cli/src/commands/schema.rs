@@ -1,7 +1,7 @@
-use crate::reply::{exit_code, Failure, Output, EXIT_SUCCESS, INCOMPLETE_CODE, SCHEMA_VERSION};
+use crate::reply::{EXIT_SUCCESS, Failure, INCOMPLETE_CODE, Output, SCHEMA_VERSION, exit_code};
 use clap::CommandFactory;
 use serde::Serialize;
-use shared_errors::{ErrorClass, ERROR_CODES};
+use shared_errors::{ERROR_CODES, ErrorClass};
 
 const COMMAND: &str = "schema";
 const SUCCESS_CLASS: &str = "success";

@@ -6,9 +6,9 @@ use shared_types::{
     LocalPullRequestState, LocalRepositoryIdentity,
 };
 use store::{
-    delete_local_pull_request_projection, delete_local_pull_request_projection_if_unchanged,
-    get_local_pull_request_projection, list_local_pull_request_projections, open_app_sql_store,
-    upsert_local_pull_request_projection, LocalPullRequestProjectionRecord, MIGRATIONS,
+    LocalPullRequestProjectionRecord, MIGRATIONS, delete_local_pull_request_projection,
+    delete_local_pull_request_projection_if_unchanged, get_local_pull_request_projection,
+    list_local_pull_request_projections, open_app_sql_store, upsert_local_pull_request_projection,
 };
 
 use crate::sql_support::{open_in, revert_after, scratch};
@@ -64,11 +64,10 @@ fn stale_projection_snapshot_cannot_delete_a_replacement() {
     upsert_local_pull_request_projection(&mut connection, &replacement)
         .expect("replacement projection");
 
-    assert!(!delete_local_pull_request_projection_if_unchanged(
-        &mut connection,
-        &original_snapshot
-    )
-    .expect("compare and delete original"));
+    assert!(
+        !delete_local_pull_request_projection_if_unchanged(&mut connection, &original_snapshot)
+            .expect("compare and delete original")
+    );
     assert_eq!(
         get_local_pull_request_projection(
             &mut connection,
@@ -86,11 +85,10 @@ fn stale_projection_snapshot_cannot_delete_a_replacement() {
     )
     .expect("read replacement snapshot")
     .expect("replacement exists");
-    assert!(delete_local_pull_request_projection_if_unchanged(
-        &mut connection,
-        &replacement_snapshot
-    )
-    .expect("compare and delete replacement"));
+    assert!(
+        delete_local_pull_request_projection_if_unchanged(&mut connection, &replacement_snapshot)
+            .expect("compare and delete replacement")
+    );
 }
 
 #[test]
@@ -109,8 +107,10 @@ fn same_second_recreation_survives_stale_projection_snapshot() {
     upsert_local_pull_request_projection(&mut connection, &original)
         .expect("recreate same projection");
 
-    assert!(!delete_local_pull_request_projection_if_unchanged(&mut connection, &snapshot)
-        .expect("compare and delete stale snapshot"));
+    assert!(
+        !delete_local_pull_request_projection_if_unchanged(&mut connection, &snapshot)
+            .expect("compare and delete stale snapshot")
+    );
     let recreated = get_local_pull_request_projection(
         &mut connection,
         &original.record.repository_identity,
@@ -135,24 +135,30 @@ fn deleted_row_generation_is_not_reused_on_same_second_recreation() {
     )
     .expect("read original")
     .expect("original exists");
-    assert!(delete_local_pull_request_projection(
-        &mut connection,
-        &original.record.repository_identity,
-        &original.record.id,
-    )
-    .expect("delete original"));
+    assert!(
+        delete_local_pull_request_projection(
+            &mut connection,
+            &original.record.repository_identity,
+            &original.record.id,
+        )
+        .expect("delete original")
+    );
     upsert_local_pull_request_projection(&mut connection, &original)
         .expect("recreate same projection");
 
-    assert!(!delete_local_pull_request_projection_if_unchanged(&mut connection, &snapshot)
-        .expect("compare and delete stale snapshot"));
-    assert!(get_local_pull_request_projection(
-        &mut connection,
-        &original.record.repository_identity,
-        &original.record.id,
-    )
-    .expect("read recreated")
-    .is_some());
+    assert!(
+        !delete_local_pull_request_projection_if_unchanged(&mut connection, &snapshot)
+            .expect("compare and delete stale snapshot")
+    );
+    assert!(
+        get_local_pull_request_projection(
+            &mut connection,
+            &original.record.repository_identity,
+            &original.record.id,
+        )
+        .expect("read recreated")
+        .is_some()
+    );
 }
 
 #[test]
@@ -275,12 +281,14 @@ fn local_pull_request_projection_round_trips_replaces_drift_and_scopes_exact_del
         vec![replacement.clone(), second.clone()]
     );
 
-    assert!(delete_local_pull_request_projection(
-        &mut connection,
-        &LocalRepositoryIdentity::new("repo-a"),
-        &LocalPullRequestId::new("review-1"),
-    )
-    .expect("delete exact projection"));
+    assert!(
+        delete_local_pull_request_projection(
+            &mut connection,
+            &LocalRepositoryIdentity::new("repo-a"),
+            &LocalPullRequestId::new("review-1"),
+        )
+        .expect("delete exact projection")
+    );
     assert_eq!(
         list_local_pull_request_projections(
             &mut connection,

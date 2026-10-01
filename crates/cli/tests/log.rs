@@ -1,7 +1,7 @@
 use crate::common;
 
-use common::{assert_failure, assert_success, gv_in, json_in, AUTHOR, EMAIL, TRACKED};
-use gitvane_cli::{commands::log, Failure, GlobalArgs, Target};
+use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json_in};
+use gitvane_cli::{Failure, GlobalArgs, Target, commands::log};
 use shared_types::{GraphPageRequest, GraphSeedFilter};
 use std::collections::{BTreeSet, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -1222,9 +1222,11 @@ fn plain_log_reports_response_budget_truncation() {
     assert_eq!(total, COMMIT_COUNT + 1);
     let plain = gv_in(&fixture.path, ["log", "--limit", "5000"]);
     assert!(plain.status.success());
-    assert!(String::from_utf8(plain.stdout)
-        .unwrap()
-        .contains("truncated: response size budget exhausted\n"));
+    assert!(
+        String::from_utf8(plain.stdout)
+            .unwrap()
+            .contains("truncated: response size budget exhausted\n")
+    );
 }
 
 #[cfg(unix)]

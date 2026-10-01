@@ -1,7 +1,7 @@
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId,
-    RemoteSessionId, RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
-    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, REMOTE_PROTOCOL_VERSION,
+    ClientHello, HandshakeNonce, JsonRpcVersion, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
+    ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+    RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
 use shared_types::{CommitNode, CommitRange, HistoryIndexStatus, Signature};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -229,16 +229,20 @@ fn indexed_request_limits_and_unknown_or_duplicate_fields_are_refused() {
         .validate_indexed_history()
         .unwrap();
     }
-    assert!(ReadOperation::CommitIndexProgress { snapshot: "é".repeat(513) }
-        .validate_indexed_history()
-        .is_err());
+    assert!(
+        ReadOperation::CommitIndexProgress { snapshot: "é".repeat(513) }
+            .validate_indexed_history()
+            .is_err()
+    );
     let filter = shared_types::GraphSeedFilter {
         hidden_refs: vec!["refs/heads/main".into(); 10_001],
         solo_ref: None,
     };
-    assert!(ReadOperation::CommitIndexStatus { seed_filter: Some(filter), retry_failed: false }
-        .validate_indexed_history()
-        .is_err());
+    assert!(
+        ReadOperation::CommitIndexStatus { seed_filter: Some(filter), retry_failed: false }
+            .validate_indexed_history()
+            .is_err()
+    );
 }
 #[test]
 fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_completion() {

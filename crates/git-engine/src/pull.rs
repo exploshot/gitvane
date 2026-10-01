@@ -1,4 +1,4 @@
-use git2::{build::CheckoutBuilder, ErrorCode, Oid, Repository, RepositoryState, StatusOptions};
+use git2::{ErrorCode, Oid, Repository, RepositoryState, StatusOptions, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
@@ -57,11 +57,7 @@ fn configured_pull_ff(
         Some(value) if value == FF_ONLY => Ok(PullFastForward::Only),
         Some(value) => {
             let enabled = git2::Config::parse_bool(value).map_err(|error| git_err(PULL, error))?;
-            if enabled {
-                Ok(PullFastForward::Default)
-            } else {
-                Ok(PullFastForward::Never)
-            }
+            if enabled { Ok(PullFastForward::Default) } else { Ok(PullFastForward::Never) }
         }
         None => Ok(PullFastForward::Default),
     }
@@ -219,14 +215,14 @@ fn pull_branch_with_conflict_policy(
         let remote = match repo.branch_upstream_remote(&branch_ref) {
             Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
             Err(err) if err.code() == ErrorCode::NotFound => {
-                return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
+                return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
             }
             Err(err) => return Err(git_err(PULL, err)),
         };
         let merge = match repo.branch_upstream_merge(&branch_ref) {
             Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
             Err(err) if err.code() == ErrorCode::NotFound => {
-                return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
+                return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
             }
             Err(err) => return Err(git_err(PULL, err)),
         };
@@ -314,7 +310,7 @@ fn pull_branch_with_conflict_policy(
     match repo.merge_base(previous, target.id()) {
         Ok(_) => {}
         Err(err) if err.code() == ErrorCode::NotFound => {
-            return Ok(refused(outcome, PullRefusalReason::UnrelatedHistories))
+            return Ok(refused(outcome, PullRefusalReason::UnrelatedHistories));
         }
         Err(err) => return Err(git_err(PULL, err)),
     }

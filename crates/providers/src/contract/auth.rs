@@ -1,8 +1,8 @@
 use std::fmt;
 
 use reqwest::{
-    header::{HeaderName, HeaderValue, AUTHORIZATION},
     Url,
+    header::{AUTHORIZATION, HeaderName, HeaderValue},
 };
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderOAuthGrant;

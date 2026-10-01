@@ -8,7 +8,7 @@ use shared_types::{
     SetReviewNodeExpandedRequest,
 };
 
-use crate::sql::error::{unwrap_transaction, write_transaction, SqlTransactionError};
+use crate::sql::error::{SqlTransactionError, unwrap_transaction, write_transaction};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::presets;

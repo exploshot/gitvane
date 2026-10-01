@@ -1,9 +1,9 @@
 use shared_errors::RepositoryConfigurationRejection as Rejection;
 use shared_types::repository_configuration::{
-    branch_pattern_matches, resolve_configuration, ConfigurationRule, ConfigurationScope,
-    McpDecision, McpPolicy, McpPolicyEntry, RepositoryConfiguration, ResolutionContext,
-    SkillReference, MAX_BRANCH_PATTERN_BYTES, MAX_IDENTIFIER_BYTES, MAX_REVISION_BYTES,
-    REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+    ConfigurationRule, ConfigurationScope, MAX_BRANCH_PATTERN_BYTES, MAX_IDENTIFIER_BYTES,
+    MAX_REVISION_BYTES, McpDecision, McpPolicy, McpPolicyEntry,
+    REPOSITORY_CONFIGURATION_SCHEMA_VERSION, RepositoryConfiguration, ResolutionContext,
+    SkillReference, branch_pattern_matches, resolve_configuration,
 };
 
 const SERVER: &str = "filesystem";

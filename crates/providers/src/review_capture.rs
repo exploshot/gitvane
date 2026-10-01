@@ -8,7 +8,7 @@ use crate::contract::{
     dto::ChangedFile,
     identity::{AccountScope, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
 };
-use crate::github::{borrow_path, page_query, positive_number, GithubAdapter};
+use crate::github::{GithubAdapter, borrow_path, page_query, positive_number};
 use crate::gitlab::GitlabAdapter;
 use crate::transport::pagination::PageCursor;
 use crate::{github, gitlab, wire};
@@ -584,7 +584,7 @@ async fn gitlab_selected_version(
                 return Ok(match selected {
                     Some((version, count)) => (Some(version), Some(count)),
                     None => (None, None),
-                })
+                });
             }
         }
     }

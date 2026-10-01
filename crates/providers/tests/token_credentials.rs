@@ -15,11 +15,11 @@ fn identity(url: &str) -> RemoteIdentity {
 
 #[test]
 fn environment_token_is_read_by_name_without_exposing_its_value() {
-    std::env::set_var(TOKEN_ENV, SECRET);
+    unsafe { std::env::set_var(TOKEN_ENV, SECRET) };
     let source =
         EnvFileCredentialSource::from_env(identity(REMOTE), RemoteIntent::Fetch, TOKEN_ENV)
             .unwrap();
-    std::env::remove_var(TOKEN_ENV);
+    unsafe { std::env::remove_var(TOKEN_ENV) };
     assert!(matches!(
         EnvFileCredentialSource::from_env(identity(REMOTE), RemoteIntent::Fetch, TOKEN_ENV),
         Err(Error::MissingCredential { .. })
@@ -80,7 +80,7 @@ fn private_token_refuses_other_hosts_ports_and_intents_without_leaking() {
 #[cfg(unix)]
 #[test]
 fn group_readable_and_symlink_token_files_are_refused() {
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("token");

@@ -9,12 +9,12 @@ use review_analysis::{
 };
 use shared_errors::{Error, ReviewOrderRuleSource, ReviewOrderRulesRejection};
 use shared_types::{
-    provider::ProviderKind, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope,
-    ReviewDerivationRule, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
-    ReviewInventoryFile, ReviewNodeId, ReviewOrderReason, ReviewOrderRuleOverride,
-    ReviewOrderRuleTable, ReviewOrderRules, ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
-    ReviewSignalValue, ReviewStack, ReviewStackCohesion, REVIEW_ORDER_RULE_TABLE_VERSION,
-    REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
+    REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS, ReviewAnalysis,
+    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDerivationRule, ReviewFile,
+    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile, ReviewNodeId,
+    ReviewOrderReason, ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules,
+    ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewSignalValue, ReviewStack,
+    ReviewStackCohesion, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE, provider::ProviderKind,
 };
 use tempfile::TempDir;
 

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
@@ -8,6 +8,7 @@ use redb::{Database, ReadableTable, TableDefinition, TableHandle, WriteTransacti
 use shared_errors::Result;
 use shared_types::repository_configuration::SCOPE_KEY_SEPARATOR;
 
+use crate::SqlStore;
 use crate::account_registry;
 use crate::authorized_repository;
 use crate::durable;
@@ -32,7 +33,6 @@ use crate::sql::tables::{
     DURABLE_WORKTREE_VIEW_STATE_TABLE,
 };
 use crate::view_state;
-use crate::SqlStore;
 
 pub const LEGACY_DURABLE_MIGRATION_ID: &str = "redb-durable-v12";
 pub const FRESH_DURABLE_MIGRATION_ID: &str = "fresh-durable-v12";
@@ -182,7 +182,7 @@ pub(crate) fn import_legacy_rows(
                     Ok(LegacyRowMessage::Failed(error)) => return Err(error),
                     Ok(LegacyRowMessage::Complete) => break,
                     Err(_) => {
-                        return Err(migration_error("legacy row reader stopped unexpectedly"))
+                        return Err(migration_error("legacy row reader stopped unexpectedly"));
                     }
                 };
                 if row.security {
@@ -386,7 +386,7 @@ fn validate_completion_marker(marker: CompletionRow, source_path: &str) -> Resul
         _ => {
             return Err(migration_error(
                 "completion marker has an unsupported migration identifier",
-            ))
+            ));
         }
     };
     if marker.source_version != expected_version {
@@ -448,8 +448,8 @@ fn finalize_legacy_store(transaction: &WriteTransaction) -> Result<()> {
     Ok(())
 }
 
-fn legacy_durable_tables(
-) -> [TableDefinition<'static, &'static str, &'static [u8]>; LEGACY_DURABLE_TABLE_COUNT] {
+fn legacy_durable_tables()
+-> [TableDefinition<'static, &'static str, &'static [u8]>; LEGACY_DURABLE_TABLE_COUNT] {
     [
         APP_SETTINGS_TABLE,
         WORKSPACE_SESSION_TABLE,

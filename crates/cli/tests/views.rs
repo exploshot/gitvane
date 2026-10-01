@@ -1,7 +1,7 @@
 use clap::Parser;
 use gitvane_cli::commands::worktree::WorktreeCommand;
-use gitvane_cli::{views, Cli, Command};
-use serde_json::{json, Value};
+use gitvane_cli::{Cli, Command, views};
+use serde_json::{Value, json};
 use shared_types::{DeleteRemoteBranchOutcome, PushOutcome, PushWarning, Worktree};
 use std::process::Command as Process;
 use unicode_width::UnicodeWidthStr;

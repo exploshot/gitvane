@@ -4,28 +4,28 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpListener,
-    os::unix::fs::{symlink, PermissionsExt},
+    os::unix::fs::{PermissionsExt, symlink},
     path::PathBuf,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use git2::{Direction, Oid, RemoteCallbacks, RemoteRedirect, Repository, Signature};
 use git_engine::{
-    checked_review_file_diff,
+    ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote, ManagedReviewRequest,
+    ManagedReviewRoot, checked_review_file_diff,
     managed_review::{
+        FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
         ensure_managed_review_repository_with_driver as ensure, managed_review_account_copy_bytes,
         managed_review_copy_commit_with_budget, managed_review_full_scan_count,
         managed_review_matching_fallback_refs, managed_review_pair_verification_count,
         managed_review_stat_count, managed_review_usage_stat_count, managed_review_waiter_count,
-        FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
     },
-    open_managed_review_repository, ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote,
-    ManagedReviewRequest, ManagedReviewRoot,
+    open_managed_review_repository,
 };
+use git2::{Direction, Oid, RemoteCallbacks, RemoteRedirect, Repository, Signature};
 use shared_errors::{
     Error, Result, ReviewRepositoryBudget as Budget, ReviewRepositoryRejection as Rejection,
 };
@@ -743,9 +743,11 @@ fn active_preparations_are_counted_before_fetch_starts() {
     observed.sort_by(|left, right| left.0.cmp(&right.0));
     assert_eq!(observed[0].0, expected_first);
     assert_eq!(observed[1].0, expected_second);
-    assert!(observed
-        .iter()
-        .all(|(_, stage_exists, root_lock_available)| { *stage_exists && !*root_lock_available }));
+    assert!(
+        observed.iter().all(|(_, stage_exists, root_lock_available)| {
+            *stage_exists && !*root_lock_available
+        })
+    );
     let third = Arc::clone(&fixture);
     let third_called = Arc::new(AtomicUsize::new(0));
     let third_called_in_driver = Arc::clone(&third_called);
@@ -834,7 +836,7 @@ fn first_advertisement_rejects_excessive_ref_count_and_name_bytes() {
     assert!(boundary.downloads > 0);
     assert_eq!(boundary.unguarded, 0);
     use git_engine::managed_review::{
-        managed_review_download_after_advertisement, MAX_ADVERTISED_REFS, MAX_REF_BYTES,
+        MAX_ADVERTISED_REFS, MAX_REF_BYTES, managed_review_download_after_advertisement,
     };
     let normal_fixture = Fixture::new();
     let normal = vec![("refs/heads/main".to_owned(), normal_fixture.request.base)];
@@ -973,7 +975,7 @@ fn populate_storage(fixture: &Fixture) -> Vec<ManagedReviewRequest> {
 
 #[test]
 fn eviction_skips_an_in_flight_repository() {
-    use git_engine::managed_review::{with_managed_review_repository, MAX_SANDBOX_REPOSITORIES};
+    use git_engine::managed_review::{MAX_SANDBOX_REPOSITORIES, with_managed_review_repository};
     let fixture = Arc::new(Fixture::new());
     let requests = populate_storage(&fixture);
     let protected = requests[0].clone();
@@ -1005,7 +1007,7 @@ fn eviction_skips_an_in_flight_repository() {
 
 #[test]
 fn eviction_uses_last_successful_analysis_not_fetch_order() {
-    use git_engine::managed_review::{with_managed_review_repository, MAX_SANDBOX_REPOSITORIES};
+    use git_engine::managed_review::{MAX_SANDBOX_REPOSITORIES, with_managed_review_repository};
     let fixture = Fixture::new();
     let requests = populate_storage(&fixture);
     with_managed_review_repository(&fixture.root, &requests[0], true, |path| {
@@ -1054,9 +1056,11 @@ fn symlinked_sandbox_entry_is_refused_not_followed() {
     assert_eq!(reason(result), Rejection::UnsafeDirectory);
     assert_eq!(fixture.calls.load(Ordering::SeqCst), calls);
     assert!(Repository::open_bare(&fixture.source).unwrap().find_commit(fixture.next).is_ok());
-    assert!(fs::symlink_metadata(host.join(STORAGE_FIXTURE_REMOTE_ID.to_string()))
-        .unwrap()
-        .is_symlink());
+    assert!(
+        fs::symlink_metadata(host.join(STORAGE_FIXTURE_REMOTE_ID.to_string()))
+            .unwrap()
+            .is_symlink()
+    );
 }
 
 #[test]
@@ -1086,7 +1090,7 @@ fn over_budget_yields_typed_refusal_never_success() {
 
 #[test]
 fn failed_analysis_does_not_refresh_eviction_recency() {
-    use git_engine::managed_review::{with_managed_review_repository, MAX_SANDBOX_REPOSITORIES};
+    use git_engine::managed_review::{MAX_SANDBOX_REPOSITORIES, with_managed_review_repository};
     let fixture = Fixture::new();
     let requests = populate_storage(&fixture);
     let result: Result<()> =
@@ -1441,15 +1445,17 @@ fn card_diff_refuses_missing_commit_without_reverifying_published_pair() {
     assert!(repo.find_commit(fixture.request.head).is_err());
     let before = managed_review_pair_verification_count();
     open_managed_review_repository(&fixture.root, &fixture.request).unwrap();
-    assert!(checked_review_file_diff(
-        lease.path().to_str().unwrap(),
-        &fixture.request.base.to_string(),
-        &fixture.request.head.to_string(),
-        "file.txt",
-        None,
-        &|| Ok(()),
-    )
-    .is_err());
+    assert!(
+        checked_review_file_diff(
+            lease.path().to_str().unwrap(),
+            &fixture.request.base.to_string(),
+            &fixture.request.head.to_string(),
+            "file.txt",
+            None,
+            &|| Ok(()),
+        )
+        .is_err()
+    );
     assert_eq!(managed_review_pair_verification_count(), before);
 }
 

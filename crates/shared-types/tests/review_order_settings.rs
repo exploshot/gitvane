@@ -1,6 +1,6 @@
 use shared_types::{
-    AppSettings, ReviewOrderRules, SurfaceDensity, REVIEW_ORDER_RULE_TABLE_VERSION,
-    REVIEW_RELATION_KIND_COUNT, REVIEW_SIGNAL_COUNT,
+    AppSettings, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KIND_COUNT, REVIEW_SIGNAL_COUNT,
+    ReviewOrderRules, SurfaceDensity,
 };
 
 #[test]

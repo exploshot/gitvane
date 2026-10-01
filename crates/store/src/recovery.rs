@@ -6,7 +6,7 @@ use redb::{Database, TableHandle};
 use shared_errors::Error;
 use shared_types::CommitNode;
 
-use crate::{get_commit_graph, put_commit_graph, COMMIT_GRAPH_CACHE_TABLE};
+use crate::{COMMIT_GRAPH_CACHE_TABLE, get_commit_graph, put_commit_graph};
 
 const CACHE_MISS_OPERATION: &str = "reconstruct_cache_miss";
 const CACHE_MISS_DETAIL: &str = "cache absent or transaction not committed; reconstructing";

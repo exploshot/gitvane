@@ -21,8 +21,7 @@ const CONTEXT_MENU_COMMANDS: &[RegisteredCommand] = &[
         declaration: "async addDetachedWorktree(",
         argument: "commitOid: string",
         result: "Promise<Result<WorktreeState, IpcError>>",
-        invoke:
-            "TAURI_INVOKE(\"add_detached_worktree\", { repoPath, name, worktreePath, commitOid })",
+        invoke: "TAURI_INVOKE(\"add_detached_worktree\", { repoPath, name, worktreePath, commitOid })",
     },
     RegisteredCommand {
         declaration: "async createPatchFromCommit(",
@@ -425,8 +424,8 @@ async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::Ipc
 async fn every_context_command_preserves_scope_refusals_and_typed_engine_errors() {
     common::initialize_desktop_workers();
     use ngg::ipc::dispatch::{
-        grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
-        GrantSource,
+        GrantSource, grant_repository_to_scope, remove_repository_grant,
+        repository_identity_from_directory,
     };
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().canonicalize().unwrap();

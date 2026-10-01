@@ -1,14 +1,14 @@
 use std::collections::BTreeSet;
 
-use reqwest::{header::HeaderMap, Url};
+use reqwest::{Url, header::HeaderMap};
 use shared_errors::{Error, Result};
 
 use crate::contract::time::Timestamp;
 use crate::transport::{
     headers::{
-        first_numeric_header, read_numeric_header, retry_after_date_seconds, HeaderReading,
-        MALFORMED_NUMERIC_HEADER, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
-        RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER,
+        HeaderReading, MALFORMED_NUMERIC_HEADER, RATE_LIMIT_LIMIT_HEADERS,
+        RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER,
+        first_numeric_header, read_numeric_header, retry_after_date_seconds,
     },
     origin::InstanceOrigin,
 };

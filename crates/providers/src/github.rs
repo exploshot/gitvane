@@ -1,9 +1,9 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::provider::ProviderIssue;
 use shared_types::{
-    PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
-    MAX_VIEWER_TEAMS,
+    MAX_VIEWER_TEAMS, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
+    ViewerTeamsOutcome,
 };
 
 use crate::contract::{
@@ -13,8 +13,8 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::transport::{
-    pagination::{Page, PageCursor, DEFAULT_PAGE_SIZE},
     ApiClient, GuardedPage, MISSING_NATIVE_STACK,
+    pagination::{DEFAULT_PAGE_SIZE, Page, PageCursor},
 };
 use crate::wire;
 
@@ -885,7 +885,9 @@ pub(crate) fn confirm_native_stack(
     if actual != expected_bottom_to_top {
         return Err(Error::Provider {
             provider: provider.to_string(),
-            detail: format!("{NATIVE_STACK_READBACK_MISMATCH}: expected {expected_bottom_to_top:?}, found {actual:?}"),
+            detail: format!(
+                "{NATIVE_STACK_READBACK_MISMATCH}: expected {expected_bottom_to_top:?}, found {actual:?}"
+            ),
         });
     }
     Ok(match fault {
@@ -924,7 +926,9 @@ fn confirm_native_stack_member_at_top(
     if verified.pull_requests.last().map(|item| item.number) != Some(expected_top) {
         return Err(Error::Provider {
             provider: provider.to_string(),
-            detail: format!("{NATIVE_STACK_READBACK_MISMATCH}: pull request {expected_top} is not at the stack top"),
+            detail: format!(
+                "{NATIVE_STACK_READBACK_MISMATCH}: pull request {expected_top} is not at the stack top"
+            ),
         });
     }
     Ok(match fault {

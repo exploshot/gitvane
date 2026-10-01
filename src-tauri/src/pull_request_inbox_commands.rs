@@ -19,11 +19,10 @@ use providers::contract::{
 use providers::transport::conditional::{InboxSignalPoll, ValidatorCapture};
 use shared_errors::Error;
 use shared_types::pull_request_inbox::{
-    PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxChangedEvent, PrInboxFilter,
-    PrInboxLastUsedFilter, PrInboxListRequest, PrInboxPage, PrInboxPollOutcome,
-    PrInboxProviderFailure, PrInboxRow, PrInboxStaleReason, PrInboxSyncSummary,
-    SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
-    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_CHANGED_EVENT,
+    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_CHANGED_EVENT, PrInboxAccountState, PrInboxAccountStatus,
+    PrInboxBucket, PrInboxChangedEvent, PrInboxFilter, PrInboxLastUsedFilter, PrInboxListRequest,
+    PrInboxPage, PrInboxPollOutcome, PrInboxProviderFailure, PrInboxRow, PrInboxStaleReason,
+    PrInboxSyncSummary, SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
 };
 use shared_types::{PrTeamMembershipStatus, PrTeamMembershipUnavailableReason};
 use tauri::{AppHandle, Emitter, State};
@@ -32,16 +31,16 @@ use workspace_runtime::pull_request_inbox_sweep::{
 };
 
 use crate::error::IpcError;
-use crate::provider_commands::{app_fact_refresh_emitter, Connection, ProviderService};
+use crate::provider_commands::{Connection, ProviderService, app_fact_refresh_emitter};
 use gitvane_core::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, partial_sync_in_progress,
 };
-use gitvane_core::pull_request_teams::{refresh_viewer_teams, TeamMembershipSource};
+use gitvane_core::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use gitvane_core::pull_requests::normalize_pull_request;
 
 pub const MIN_PR_INBOX_POLL_SECONDS: u32 = 60;
 pub const PR_INBOX_FALLBACK_SWEEP_SECONDS: i64 = 300;
-pub use workspace_runtime::pull_request_inbox_sweep::{PullRequestInboxGate, PR_INBOX_BUCKETS};
+pub use workspace_runtime::pull_request_inbox_sweep::{PR_INBOX_BUCKETS, PullRequestInboxGate};
 
 const INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
 const DERIVE_INBOX_STATE_OPERATION: &str = "derive_pr_inbox_account_state";

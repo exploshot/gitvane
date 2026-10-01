@@ -1,5 +1,5 @@
-use crate::error::refusal::{IpcRefusal, IpcStackRefusal};
 use crate::error::IpcErrorCode;
+use crate::error::refusal::{IpcRefusal, IpcStackRefusal};
 use gitvane_core::provider_adapter::Adapter;
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
@@ -726,7 +726,7 @@ fn scripted_repositories(transport: Arc<ScriptedProviderTransport>) -> BoundRepo
         AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind as DomainProviderKind,
     };
     use providers::github::GithubAdapter;
-    use providers::transport::{origin::InstanceOrigin, ApiClient};
+    use providers::transport::{ApiClient, origin::InstanceOrigin};
     use shared_types::provider::{ProviderAccount, ProviderDeployment};
 
     let api = InstanceOrigin::parse("https://api.github.com").unwrap();
@@ -1314,10 +1314,12 @@ async fn preview_performs_no_push_and_no_provider_write() {
     .await
     .unwrap();
     assert_eq!(preview.planned_actions.len(), 3);
-    assert!(preview
-        .planned_actions
-        .iter()
-        .all(|action| matches!(action, StackSubmissionAction::LeasePush { .. })));
+    assert!(
+        preview
+            .planned_actions
+            .iter()
+            .all(|action| matches!(action, StackSubmissionAction::LeasePush { .. }))
+    );
     assert!(!fixture.layers.is_empty());
     for layer in &fixture.layers {
         assert_eq!(fixture.remote_tip(&layer.branch_name), None);
@@ -1767,8 +1769,8 @@ async fn confirm_refuses_while_another_process_holds_the_repository_lease() {
     assert!(child.0.wait().unwrap().success());
 }
 
-async fn uncertain_push_fixture(
-) -> (BareRemoteFixture, Arc<store::SqlStore>, Arc<dyn RepositoryCredentials>, StackOperationId) {
+async fn uncertain_push_fixture()
+-> (BareRemoteFixture, Arc<store::SqlStore>, Arc<dyn RepositoryCredentials>, StackOperationId) {
     let (fixture, store, _provider, credentials, stack) = prepared_fixture().await;
     assert!(fixture.layers.len() >= 2);
     git(&fixture.local, &["push", "origin", &fixture.layers[0].branch_name]);

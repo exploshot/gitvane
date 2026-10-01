@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use std::path::Path;
 
-use super::{run_repository_operation, GitOperationKind};
+use super::{GitOperationKind, run_repository_operation};
 use crate::error::IpcError;
 use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
 use shared_types::{DependencyAnalysisScope, DependencyInsight};

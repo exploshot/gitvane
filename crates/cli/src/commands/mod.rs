@@ -24,9 +24,9 @@ pub mod tag;
 pub mod transport;
 pub mod worktree;
 
+use crate::GlobalArgs;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
-use crate::GlobalArgs;
 use clap::Subcommand;
 use shared_types::GraphCursor;
 use std::sync::Arc;

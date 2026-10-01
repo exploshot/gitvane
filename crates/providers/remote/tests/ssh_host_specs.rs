@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use providers_remote::{probe_host_specs, SshHostSpecsConfig};
+use providers_remote::{SshHostSpecsConfig, probe_host_specs};
 use shared_errors::SshHostSpecsError;
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 

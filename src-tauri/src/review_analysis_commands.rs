@@ -11,48 +11,48 @@ use providers::review_capture::{
     ReviewComparisonBaseSource, ReviewInventoryTruncation, ReviewPatchCoverage,
 };
 use review_analysis::{
-    analyze_pull_request_with_rules_and_publication,
-    rank_pull_request_inbox as rank_cached_pull_request_inbox, reconcile_review_capture,
     InboxRankingContext, InboxRankingInput, InboxRankingWeights, ProviderPatchCoverage,
     ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
     ProviderReviewFileStatus, ReviewAnalysisPhaseDurations,
+    analyze_pull_request_with_rules_and_publication,
+    rank_pull_request_inbox as rank_cached_pull_request_inbox, reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
 };
 use shared_types::{
-    DiffFile, InboxRanking, JobId, PrInboxBucket, PrInboxRow, ReviewAnalysis,
+    DiffFile, InboxRanking, JobId, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxRow, ReviewAnalysis,
     ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnalysisStage,
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason,
     ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleTable,
     ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
+    SetReviewNodeExpandedRequest, WorkspaceReview,
 };
-use tauri::{ipc::Channel, State};
+use tauri::{State, ipc::Channel};
 
 use crate::error::{IpcError, IpcErrorCode};
 use crate::ipc::blocking_ipc;
 use crate::ipc::dispatch::managed_review::{
-    checked_review_file_diff, fetch_missing_review_commits, list_remotes, managed_request,
-    missing_review_commits, RemoteEntry, ReviewCommitFetch,
+    RemoteEntry, ReviewCommitFetch, checked_review_file_diff, fetch_missing_review_commits,
+    list_remotes, managed_request, missing_review_commits,
 };
 use crate::ipc::dispatch::{
-    run_repository_operation, scheduler, with_repository_credentials, GitOperationKind,
-    RepositoryCredentials,
+    GitOperationKind, RepositoryCredentials, run_repository_operation, scheduler,
+    with_repository_credentials,
 };
-use crate::provider_commands::{ProviderService, PROVIDER_ACCOUNT_NOT_CONNECTED};
+use crate::provider_commands::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
 use crate::pull_request_inbox_commands::{
-    account_statuses, every_bucket_filter, provider_account_ids, PR_INBOX_BUCKETS,
+    PR_INBOX_BUCKETS, account_statuses, every_bucket_filter, provider_account_ids,
 };
 use crate::review_repository::{
-    linked_repository, managed_identity, progress as send_review_progress,
-    refused as repository_refused, ResolvedReviewRepository, ReviewRepositoryService,
+    ResolvedReviewRepository, ReviewRepositoryService, linked_repository, managed_identity,
+    progress as send_review_progress, refused as repository_refused,
 };
 use gitvane_core::pull_requests::normalize_pull_request;
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use workspace_runtime::review_inventory::{
-    select_review_inventory, ReviewInventoryFence, ReviewInventorySelection,
-    ReviewInventorySnapshot,
+    ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
+    select_review_inventory,
 };
 use workspace_runtime::review_precompute::{
     ReviewPrecomputeCancellation, ReviewPrecomputeProgressSink, ReviewPrecomputeQueue,
@@ -1208,7 +1208,7 @@ async fn run_review_analysis(
         ) {
             ReviewCacheDecision::Analyze => break captured,
             ReviewCacheDecision::Refuse => {
-                return Err(IpcError::from(rejected(ReviewCaptureRejection::HeadMoved)))
+                return Err(IpcError::from(rejected(ReviewCaptureRejection::HeadMoved)));
             }
             ReviewCacheDecision::Heal => {
                 target = heal_cached_review_target(

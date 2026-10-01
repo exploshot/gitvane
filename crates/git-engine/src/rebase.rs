@@ -18,8 +18,8 @@ use shared_types::{
 use tempfile::TempDir;
 
 use crate::{
-    conflicts::{conflicted_index_paths, ConflictPathsError},
-    git_environment::{select_repository_location, GitEnvironmentPolicy},
+    conflicts::{ConflictPathsError, conflicted_index_paths},
+    git_environment::{GitEnvironmentPolicy, select_repository_location},
     native_rebase::native_rebase_state,
     repository::open_repository,
     validation::validated_oid,
@@ -1044,7 +1044,7 @@ fn remove_sequencer_directory(path: &Path) -> Result<(), Error> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
         Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
-            return Err(invalid_sequencer_path())
+            return Err(invalid_sequencer_path());
         }
         Ok(_) => {}
     }
@@ -1423,7 +1423,7 @@ fn lock_session(repository: &Repository) -> Result<SessionOperationLock, Error> 
     let path = repository.path().join(SESSION_OPERATION_LOCK);
     match fs::symlink_metadata(&path) {
         Ok(metadata) if !metadata.is_file() || metadata.file_type().is_symlink() => {
-            return Err(invalid_recovery())
+            return Err(invalid_recovery());
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -2319,7 +2319,7 @@ fn persist_rebase_result(
                     sequencer_repository,
                     session,
                     rebase_error(REBASE_CHECKOUT_STEP, SOURCE_INDEX_LOCK_DETAIL),
-                )
+                );
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
@@ -2328,7 +2328,7 @@ fn persist_rebase_result(
                     sequencer_repository,
                     session,
                     rebase_error(REBASE_CHECKOUT_STEP, error.to_string()),
-                )
+                );
             }
         }
         if let Err(error) =
@@ -2350,7 +2350,7 @@ fn persist_rebase_result(
                 sequencer_repository,
                 session,
                 rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL),
-            )
+            );
         }
         Err(error) => {
             return rollback_checkout_failure(
@@ -2358,7 +2358,7 @@ fn persist_rebase_result(
                 sequencer_repository,
                 session,
                 error,
-            )
+            );
         }
     }
     transaction.commit().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;

@@ -2,9 +2,9 @@ mod http;
 mod payload;
 
 pub use http::{
-    release_retry_delay_seconds, RegistryReleaseTransport, ReleaseBody, ReleaseHttp,
-    ReleaseHttpFuture, ReleaseHttpRequest, ReleaseResponse, ReqwestReleaseHttp,
     MAX_RELEASE_RESPONSE_BYTES, RELEASE_ORIGIN_ALLOWLIST, RELEASE_USER_AGENT,
+    RegistryReleaseTransport, ReleaseBody, ReleaseHttp, ReleaseHttpFuture, ReleaseHttpRequest,
+    ReleaseResponse, ReqwestReleaseHttp, release_retry_delay_seconds,
 };
 
 pub use payload::{MAX_RELEASE_JSON_DEPTH, MAX_RELEASE_RECORDS};
@@ -14,8 +14,8 @@ use std::pin::Pin;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    DependencyIdentity, DependencyInsightSettings, Ecosystem, ReleaseAvailability, ReleaseState,
-    TransmittablePackageName, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+    DependencyIdentity, DependencyInsightSettings, Ecosystem, MAX_DEPENDENCY_NAME_BYTES,
+    MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState, TransmittablePackageName,
 };
 
 pub struct ReleaseRequest {

@@ -1,6 +1,6 @@
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 
 use git_engine::{AllowedCredentialKinds, GitCredential, RemoteIdentity, RemoteIntent};
@@ -13,7 +13,7 @@ use providers::{
         },
     },
     review_repository::{CachedReviewRepository, ReviewRepositoryIdentity},
-    transport::{origin::InstanceOrigin, ApiClient, HttpTransport, ResponseFuture},
+    transport::{ApiClient, HttpTransport, ResponseFuture, origin::InstanceOrigin},
 };
 use shared_errors::{Error, ReviewRepositoryRejection};
 

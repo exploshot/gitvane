@@ -1,6 +1,6 @@
 use std::collections::{
-    hash_map::{self, RandomState},
     BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque,
+    hash_map::{self, RandomState},
 };
 use std::fs::File;
 use std::hash::BuildHasher;
@@ -8,8 +8,8 @@ use std::io::{BufRead, BufReader, Read, Seek, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use git2::{Commit, ErrorCode, Oid, Repository};
@@ -21,11 +21,11 @@ use shared_types::{
 };
 
 use crate::commit_graph::{
-    capture_commit_graph_refs_for_log, capture_commit_graph_refs_for_log_resume, commit_node,
-    order_commit_window, CommitFrontier,
+    CommitFrontier, capture_commit_graph_refs_for_log, capture_commit_graph_refs_for_log_resume,
+    commit_node, order_commit_window,
 };
 use crate::repository::{git_err, open_captured_repository, open_repository};
-use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
+use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
 use text_graph::{TextGraph, TextGraphCommit, TextGraphState};
 
 mod text_graph;
@@ -1247,11 +1247,7 @@ fn render_log_slice(
         }
         Ok(LogSlice::Exhausted { text, complete }) => {
             stream.finish()?;
-            if complete {
-                Ok(text)
-            } else {
-                Err(invalid("log rendering omits a selected commit"))
-            }
+            if complete { Ok(text) } else { Err(invalid("log rendering omits a selected commit")) }
         }
         Err(error) => {
             stream.stop()?;
@@ -1332,11 +1328,7 @@ fn log_commit_token(line: &str, graph: bool, oneline: bool) -> Option<&str> {
 }
 
 fn commit_token_matches(token: &str, commit: &str, oneline: bool) -> bool {
-    if oneline {
-        commit.starts_with(token)
-    } else {
-        token == commit
-    }
+    if oneline { commit.starts_with(token) } else { token == commit }
 }
 
 struct GitLogStream {

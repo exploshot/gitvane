@@ -581,8 +581,8 @@ fn clap_rejects_missing_and_empty_stack_arguments() {
 
 #[test]
 fn clap_parses_every_stack_subcommand_shape() {
-    use gitvane_cli::commands::stack::StackCommand;
     use gitvane_cli::Command;
+    use gitvane_cli::commands::stack::StackCommand;
 
     let cli = gitvane_cli::Cli::try_parse_from(["gv", "stack", "list"]).unwrap();
     assert_eq!(cli.command, Command::Stack { command: StackCommand::List });

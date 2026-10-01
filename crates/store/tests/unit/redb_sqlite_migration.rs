@@ -7,7 +7,7 @@ use std::time::Duration;
 use redb::{ReadableTable, ReadableTableMetadata};
 
 use crate::redb_sqlite_migration::{
-    import_legacy_rows, read_rows, LegacyRow, LegacyRowMessage, LEGACY_ROW_CHANNEL_CAPACITY,
+    LEGACY_ROW_CHANNEL_CAPACITY, LegacyRow, LegacyRowMessage, import_legacy_rows, read_rows,
 };
 use crate::schema::ACCOUNT_REGISTRY_TABLE;
 use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;

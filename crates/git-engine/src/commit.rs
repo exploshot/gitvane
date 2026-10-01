@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::command_failure::bounded_failure_detail;
-use crate::git_environment::{select_repository_location, GitEnvironmentPolicy};
+use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
 use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";

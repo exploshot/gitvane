@@ -426,9 +426,11 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
             git_engine::cleanup_rebase_session(fixture_path(&fixture), pause)
                 .expect("explicit source-bound cleanup must remove retained conflict");
             assert!(!sequencer_path.exists(), "explicitly cleaned sequencer must be gone");
-            assert!(sequencer_recoveries(fixture_path(&fixture))
-                .expect("journal remains readable")
-                .is_empty());
+            assert!(
+                sequencer_recoveries(fixture_path(&fixture))
+                    .expect("journal remains readable")
+                    .is_empty()
+            );
         }
         other => panic!("expected durable rebase conflict, got {other:?}"),
     }

@@ -571,7 +571,7 @@ pub trait MutationGuard: Send {
 }
 pub trait MutationAdmission: Send + Sync {
     fn acquire(&self, admission: Arc<RepositoryAdmission>)
-        -> Result<Box<dyn MutationGuard>, Error>;
+    -> Result<Box<dyn MutationGuard>, Error>;
 }
 
 pub fn guarded_mutation_path(

@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
-use workspace_runtime::reads::{execute_read, ReadOperation, ReadResult, ReadServices};
+use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const CALLER_PULL_CASE: &str = "GITVANE_CALLER_PULL_CASE";

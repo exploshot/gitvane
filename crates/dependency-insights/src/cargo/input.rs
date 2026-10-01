@@ -1,5 +1,5 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
-use shared_types::dependency_insights::{SourceSpan, MAX_DEPENDENCY_PATH_BYTES};
+use shared_types::dependency_insights::{MAX_DEPENDENCY_PATH_BYTES, SourceSpan};
 
 use super::CargoAnalysisInput;
 

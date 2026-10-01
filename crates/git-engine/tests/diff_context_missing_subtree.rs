@@ -3,8 +3,8 @@ use crate::common;
 use std::path::Path;
 
 use common::{commit_all, scratch_repo_path, write_file};
-use git2::{Oid, Repository};
 use git_engine::{get_diff, get_diff_context};
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{DiffContextRequest, DiffFile, DiffTarget};
 

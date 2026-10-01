@@ -1,4 +1,4 @@
-use super::{failure, ValidatedTrackerConnection};
+use super::{ValidatedTrackerConnection, failure};
 use crate::contract::auth::ApiToken;
 use shared_errors::Result;
 

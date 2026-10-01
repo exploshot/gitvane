@@ -955,8 +955,10 @@ fn unsupported_url_form_is_reported_without_metadata() {
 
     let listing = fixture.list();
     assert!(listing.issues.len() >= MINIMUM_REPORTED_ISSUES);
-    assert!(issue_reasons(&listing, Some(ALPHA_PATH))
-        .contains(&SubmoduleIssueReason::UrlUnsupportedForm));
+    assert!(
+        issue_reasons(&listing, Some(ALPHA_PATH))
+            .contains(&SubmoduleIssueReason::UrlUnsupportedForm)
+    );
     assert_eq!(configured_url(&entry_at(&listing, ALPHA_PATH).metadata), None);
 }
 
@@ -1056,14 +1058,15 @@ fn entry_discovery_is_bounded_and_reports_truncation() {
     assert_eq!(listing.entries.len(), MAX_SUBMODULE_ENTRIES);
     assert!(listing.truncation.is_some(), "expected a truncation reason");
     assert!(listing.entries.iter().any(|entry| entry.path == overflow_path(0)));
-    assert!(listing
-        .entries
-        .iter()
-        .all(|entry| entry.path != overflow_path(OVERFLOW_GITLINK_COUNT - 1)));
-    assert!(listing
-        .entries
-        .iter()
-        .all(|entry| matches!(entry.index_pin, SubmoduleIndexPin::Staged { .. })));
+    assert!(
+        listing.entries.iter().all(|entry| entry.path != overflow_path(OVERFLOW_GITLINK_COUNT - 1))
+    );
+    assert!(
+        listing
+            .entries
+            .iter()
+            .all(|entry| matches!(entry.index_pin, SubmoduleIndexPin::Staged { .. }))
+    );
 }
 
 #[test]

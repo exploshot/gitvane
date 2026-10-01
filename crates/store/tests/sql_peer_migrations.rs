@@ -3,8 +3,8 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{
-    open_app_sql_store, open_migrated, open_peer_sql_store, sidecar_path, sql_database_path,
-    MIGRATIONS,
+    MIGRATIONS, open_app_sql_store, open_migrated, open_peer_sql_store, sidecar_path,
+    sql_database_path,
 };
 
 const CHILD_ROOT: &str = "NGG621_PEER_CHILD_ROOT";
@@ -76,7 +76,7 @@ fn a_peer_waits_for_the_other_process_migration_lock() {
     use std::process::Command;
     use std::time::Instant;
 
-    use rustix::fs::{flock, open, FlockOperation, Mode, OFlags};
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
     if let Some(root) = std::env::var_os(CHILD_ROOT) {
         let root = std::path::Path::new(&root);

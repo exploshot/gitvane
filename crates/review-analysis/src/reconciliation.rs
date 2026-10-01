@@ -1,17 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use git_engine::{
-    exact_tree_to_tree_review_evidence, ReviewDiffFileEvidence, ReviewDiffHunkEvidence,
-    ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
+    ReviewDiffFileEvidence, ReviewDiffHunkEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
+    exact_tree_to_tree_review_evidence,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{
-    validate_id, validate_oid, validate_repository_path, validate_text, DiffFileStatus,
-    DiffLineOrigin, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
+    DiffFileStatus, DiffLineOrigin, MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_ID_BYTES,
+    MAX_REVIEW_PATH_BYTES, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
     ReviewInventoryCompleteness, ReviewInventoryFile, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_ID_BYTES,
-    MAX_REVIEW_PATH_BYTES,
+    ReviewNoTextualChangeReason, validate_id, validate_oid, validate_repository_path,
+    validate_text,
 };
 
 use crate::phase::PhaseTimer;

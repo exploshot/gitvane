@@ -8,8 +8,8 @@ use store::{
 };
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, pull_request, scratch, seeded_id, seeded_oid,
-    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED, open_in, provider_account,
+    provider_repository, pull_request, scratch, seeded_id, seeded_oid,
 };
 
 const SECOND_ACCOUNT_ID_SEED: &str = "c4";

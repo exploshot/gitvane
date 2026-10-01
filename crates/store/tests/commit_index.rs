@@ -224,10 +224,12 @@ fn completed_membership_and_compact_layout_inputs_match_commits() {
         .expect("compact layout inputs");
     assert_eq!(inputs.len(), nodes.len());
     assert!(!inputs.is_empty());
-    assert!(inputs
-        .iter()
-        .zip(nodes.iter())
-        .all(|((sha, parents), node)| sha == &node.sha && parents == &node.parents));
+    assert!(
+        inputs
+            .iter()
+            .zip(nodes.iter())
+            .all(|((sha, parents), node)| sha == &node.sha && parents == &node.parents)
+    );
 }
 
 #[test]

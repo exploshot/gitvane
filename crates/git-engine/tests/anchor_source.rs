@@ -1,8 +1,8 @@
 use crate::common;
 
 use common::commit_all;
+use git_engine::{MAX_BLOB_TEXT_BYTES, RevisionBlobSource};
 use git2::Repository;
-use git_engine::{RevisionBlobSource, MAX_BLOB_TEXT_BYTES};
 use shared_errors::Error;
 
 const TEXT_PATH: &str = "notes/alpha.txt";

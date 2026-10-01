@@ -7,20 +7,20 @@ mod parser;
 pub use assets::TrackerAssets;
 
 pub use cache::{
-    PreviewCache, PreviewClock, PreviewFetch, PreviewFetcher, PreviewGeneration, PreviewResult,
     PREVIEW_CACHE_CAPACITY, PREVIEW_CACHE_TTL, PREVIEW_CONNECTION_CAPACITY,
-    PREVIEW_PENDING_CAPACITY,
+    PREVIEW_PENDING_CAPACITY, PreviewCache, PreviewClock, PreviewFetch, PreviewFetcher,
+    PreviewGeneration, PreviewResult,
 };
 
 pub use config::{
-    validate_issue_id, validate_prefix, ValidatedTrackerConnection, MAX_PROJECT_KEY_BYTES,
+    MAX_PROJECT_KEY_BYTES, ValidatedTrackerConnection, validate_issue_id, validate_prefix,
 };
 pub use parser::parse_issue_preview;
 
 use crate::contract::auth::ApiToken;
 use crate::issue_retry_after;
 use crate::wire;
-use reqwest::{header::AUTHORIZATION, redirect::Policy, Client, Response, StatusCode};
+use reqwest::{Client, Response, StatusCode, header::AUTHORIZATION, redirect::Policy};
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -139,7 +139,7 @@ impl TrackerClient {
             let value = match read_body(response).await {
                 Ok(value) => value,
                 Err(TrackerUnavailableReason::Network) => {
-                    return Ok(Err(TrackerIssueListFailure::Network))
+                    return Ok(Err(TrackerIssueListFailure::Network));
                 }
                 Err(_) => return Ok(Err(TrackerIssueListFailure::InvalidResponse)),
             };
@@ -232,7 +232,7 @@ impl TrackerClient {
                 return Ok(TrackerIssueFetch::Failed(match reason {
                     TrackerUnavailableReason::Network => TrackerIssueListFailure::Network,
                     _ => TrackerIssueListFailure::InvalidResponse,
-                }))
+                }));
             }
         };
         let parsed = (|| {
@@ -307,13 +307,13 @@ impl TrackerClient {
                 return Ok(TrackerIssueOutcome::NotFound {
                     connection_id: self.connection.connection().connection_id.clone(),
                     issue_id: issue_id.to_owned(),
-                })
+                });
             }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 return Ok(TrackerIssueOutcome::SignInRequired {
                     connection_id: self.connection.connection().connection_id.clone(),
                     issue_id: issue_id.to_owned(),
-                })
+                });
             }
             StatusCode::TOO_MANY_REQUESTS => {
                 return Ok(self.unavailable(
@@ -321,13 +321,13 @@ impl TrackerClient {
                     TrackerUnavailableReason::RateLimited {
                         retry_after_seconds: issue_retry_after::cooldown(response.headers()),
                     },
-                ))
+                ));
             }
             StatusCode::OK => {}
             _ => {
                 return Ok(
                     self.unavailable(issue_id, TrackerUnavailableReason::ConnectionUnavailable)
-                )
+                );
             }
         }
         let value = match read_body(response).await {
@@ -368,7 +368,10 @@ impl TrackerClient {
         match response.status() {
             StatusCode::OK => {}
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err(Error::Authentication { host: self.connection.host()?, username: None })
+                return Err(Error::Authentication {
+                    host: self.connection.host()?,
+                    username: None,
+                });
             }
             _ => return Err(failure("could not verify issue tracker account")),
         }

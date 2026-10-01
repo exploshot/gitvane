@@ -1,4 +1,5 @@
 use diesel::prelude::*;
+use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
     advisory_corpus_pointer, conditional_request_validator, dependency_analysis_provenance,
     draft_comment, dropped_entity_change, durable_account_registry, durable_app_settings,
@@ -18,7 +19,6 @@ use store::sql_schema::{
     stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
     stack_operation_step, stack_provider_binding, stack_recorded_resolution, worktree,
 };
-use store::SQL_TABLE_NAMES;
 
 use crate::sql_support::{open_in, scratch, user_table_names};
 

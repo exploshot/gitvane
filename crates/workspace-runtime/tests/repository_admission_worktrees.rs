@@ -2,7 +2,7 @@ use std::path::Path;
 
 use shared_errors::Error;
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope, RestoredGrant,
+    GrantSource, RepositoryScope, RestoredGrant, repository_identity_from_directory,
 };
 
 const EXPECTED_WORKTREES: usize = 2;
@@ -72,9 +72,9 @@ fn admitted_main_and_linked_checkout_resolve_through_the_gitdir_file() {
     let nonrepository = root.path().join("nonrepository");
     std::fs::create_dir(&nonrepository).expect("nonrepository directory");
     let identity = repository_identity_from_directory(&nonrepository).expect("directory identity");
-    assert!(scope
-        .grant_repository_identity(identity, &nonrepository, GrantSource::UserDialog)
-        .is_err());
+    assert!(
+        scope.grant_repository_identity(identity, &nonrepository, GrantSource::UserDialog).is_err()
+    );
     let main_admission = scope.admit(&main).expect("main admission");
     let linked_admission = scope.admit(&linked).expect("linked admission");
     assert_eq!(main_admission.common(), linked_admission.common());

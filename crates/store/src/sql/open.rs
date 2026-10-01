@@ -46,7 +46,7 @@ pub(crate) fn open_migrated_unlocked(path: &Path) -> Result<SqliteConnection> {
 
 #[cfg(unix)]
 pub(crate) fn with_migration_lock<T>(path: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
-    use rustix::fs::{flock, open, FlockOperation, Mode, OFlags};
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
     let guard = MIGRATION_MUTEX.lock().map_err(|_| {
         sql_failure(

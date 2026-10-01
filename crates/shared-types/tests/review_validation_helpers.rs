@@ -1,6 +1,6 @@
 use shared_types::{
-    validate_id, validate_oid, validate_repository_path, validate_text, MAX_REVIEW_ID_BYTES,
-    MAX_REVIEW_PATH_BYTES,
+    MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES, validate_id, validate_oid,
+    validate_repository_path, validate_text,
 };
 use syn::visit::Visit;
 
@@ -116,12 +116,10 @@ fn shared_review_text_validation_enforces_length_and_controls() {
     assert!(validate_text("account-1", MAX_REVIEW_PATH_BYTES, "account").is_ok());
     assert!(validate_text("", MAX_REVIEW_PATH_BYTES, "account").is_err());
     assert!(validate_text("account\n1", MAX_REVIEW_PATH_BYTES, "account").is_err());
-    assert!(validate_text(
-        &"a".repeat(MAX_REVIEW_PATH_BYTES + 1),
-        MAX_REVIEW_PATH_BYTES,
-        "account"
-    )
-    .is_err());
+    assert!(
+        validate_text(&"a".repeat(MAX_REVIEW_PATH_BYTES + 1), MAX_REVIEW_PATH_BYTES, "account")
+            .is_err()
+    );
 }
 
 #[test]

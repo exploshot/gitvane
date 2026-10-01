@@ -4,8 +4,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::CommitNode;
 
-use crate::schema::COMMIT_NODE_CACHE_TABLE;
 use crate::REPOSITORY_CACHE_BUDGET_BYTES;
+use crate::schema::COMMIT_NODE_CACHE_TABLE;
 
 const NODE_ENCODING_VERSION: u8 = 1;
 const NODE_KEY_VERSION: u8 = 1;
@@ -144,6 +144,6 @@ fn decode(bytes: &[u8]) -> Result<CommitNode, Error> {
         .map_err(node_error("decode"))
 }
 
-fn node_error<E: std::fmt::Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
+fn node_error<E: std::fmt::Display>(operation: &'static str) -> impl FnOnce(E) -> Error + use<E> {
     crate::error::store_err(operation, COMMIT_NODE_CACHE_TABLE.name())
 }

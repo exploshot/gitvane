@@ -16,8 +16,8 @@ use tauri::State;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    admitted_worktree_for_common_directory, run_persistence_write,
-    run_repository_identity_operation, GitOperationKind,
+    GitOperationKind, admitted_worktree_for_common_directory, run_persistence_write,
+    run_repository_identity_operation,
 };
 use crate::local_command_support::repository_path_str;
 use crate::provider_commands::ProviderService;

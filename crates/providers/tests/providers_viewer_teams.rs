@@ -13,14 +13,14 @@ use providers::github::{GithubAdapter, MAX_VIEWER_TEAM_PAGES};
 use providers::gitlab::GitlabAdapter;
 use providers::transport::backoff::MAX_RETRY_ATTEMPTS;
 use providers::transport::{
-    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger, ApiClient, HttpResponse,
-    HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, jitter::Jitter,
+    origin::InstanceOrigin, rate_limit::RateLimitLedger,
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Request, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::{
     PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,

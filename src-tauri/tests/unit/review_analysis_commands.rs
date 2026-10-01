@@ -20,16 +20,16 @@ use providers::review_capture::{
     ReviewPatchProvenance,
 };
 use providers::transport::{
-    origin::InstanceOrigin, ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, origin::InstanceOrigin,
 };
-use reqwest::{header::HeaderMap, Request, StatusCode};
-use serde_json::{json, Value};
+use reqwest::{Request, StatusCode, header::HeaderMap};
+use serde_json::{Value, json};
 use shared_errors::{Error, ReviewCaptureRejection};
 use shared_types::{
+    AppSettings, DEFAULT_MAX_SYMBOL_FANOUT, InboxSignalValue, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
+    ReviewAnalysisScope, ReviewDensity, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleOverride,
+    ReviewOrderRuleTable, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
     provider::{ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind},
-    AppSettings, InboxSignalValue, ReviewAnalysisScope, ReviewDensity, ReviewNodeExpansion,
-    ReviewNodeId, ReviewOrderRuleOverride, ReviewOrderRuleTable, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, DEFAULT_MAX_SYMBOL_FANOUT, MAX_REVIEW_ANALYSIS_CHUNK_BYTES,
 };
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
@@ -39,8 +39,8 @@ use store::{
 };
 
 use crate::ipc::dispatch::{
-    grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
-    GrantSource,
+    GrantSource, grant_repository_to_scope, remove_repository_grant,
+    repository_identity_from_directory,
 };
 
 use crate::error::refusal::{
@@ -411,14 +411,18 @@ async fn startup_schedules_existing_synced_reviews_with_cached_repositories() {
     .unwrap();
     assert_eq!(discovered, STARTUP_REPOSITORY_COUNT);
     assert_eq!(scheduled.len(), STARTUP_REPOSITORY_COUNT);
-    assert!(scheduled
-        .iter()
-        .any(|(scope, repository)| scope.provider_repository_id == target.repository.id
-            && repository.remote_id == REMOTE_REPOSITORY_ID));
-    assert!(scheduled
-        .iter()
-        .any(|(scope, repository)| scope.provider_repository_id == unlinked_repository.id
-            && repository.remote_id == UNRELATED_REMOTE_REPOSITORY_ID));
+    assert!(
+        scheduled
+            .iter()
+            .any(|(scope, repository)| scope.provider_repository_id == target.repository.id
+                && repository.remote_id == REMOTE_REPOSITORY_ID)
+    );
+    assert!(
+        scheduled
+            .iter()
+            .any(|(scope, repository)| scope.provider_repository_id == unlinked_repository.id
+                && repository.remote_id == UNRELATED_REMOTE_REPOSITORY_ID)
+    );
 }
 
 #[tokio::test]
@@ -428,14 +432,16 @@ async fn live_review_without_cached_pull_request_persists_durable_draft_id() {
     let target = target();
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     store.upsert_provider_repository(target.repository.clone()).await.unwrap();
-    assert!(store
-        .find_pull_request_by_provider_repository_and_number(
-            target.repository.id.clone(),
-            PULL_REQUEST_NUMBER,
-        )
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .find_pull_request_by_provider_repository_and_number(
+                target.repository.id.clone(),
+                PULL_REQUEST_NUMBER,
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
     let transport = ScriptedTransport::new(vec![
         response(github_repository_for_capture()),
         response(github_pull_for_capture(HEAD_OID, 1)),
@@ -765,8 +771,8 @@ fn refusal_is_rejected_before_capture_can_reach_local_reconciliation() {
     assert_eq!(capture_rejection(result), ReviewCaptureRejection::CandidateBaseUnavailable);
 }
 
-fn provider_refusal_cases(
-) -> Vec<(ReviewCaptureRefusal, ReviewCaptureRejection, IpcReviewCaptureRefusal)> {
+fn provider_refusal_cases()
+-> Vec<(ReviewCaptureRefusal, ReviewCaptureRejection, IpcReviewCaptureRefusal)> {
     vec![
         (
             ReviewCaptureRefusal::CandidateBaseUnavailable,
@@ -1326,17 +1332,19 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         .unwrap(),
         ReviewNodeExpansion { node_id: node, expanded: false }
     );
-    assert!(get_review_file_diff_impl(
-        analysis.scope.clone(),
-        "missing-file".to_owned(),
-        JobId { query_key: "missing-review-file".to_owned(), sequence: 1 },
-        &store,
-        &provider,
-        &ReviewRepositoryService::new(directory.path().join("app"))
-    )
-    .await
-    .unwrap()
-    .is_none());
+    assert!(
+        get_review_file_diff_impl(
+            analysis.scope.clone(),
+            "missing-file".to_owned(),
+            JobId { query_key: "missing-review-file".to_owned(), sequence: 1 },
+            &store,
+            &provider,
+            &ReviewRepositoryService::new(directory.path().join("app"))
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
     let projected = get_review_file_diff_impl(
         analysis.scope.clone(),
         analysis.files[0].id.clone(),
@@ -1944,12 +1952,16 @@ impl ManagedCommandFixture {
 #[tokio::test]
 async fn no_link_analysis_and_cached_lookup_use_sandbox() {
     let fixture = ManagedCommandFixture::new(false, false).await;
-    assert!(fixture
-        .store
-        .find_repository_provider_link_by_provider_repository(fixture.target.repository.id.clone())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        fixture
+            .store
+            .find_repository_provider_link_by_provider_repository(
+                fixture.target.repository.id.clone()
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
     let analysis = fixture.analyze().await.unwrap();
     assert!(analysis.files.len() >= MINIMUM_MANAGED_FILE_POPULATION);
     assert!(git2::Repository::open_bare(fixture.sandbox()).unwrap().is_bare());
@@ -1977,12 +1989,16 @@ async fn no_link_analysis_and_cached_lookup_use_sandbox() {
     assert_eq!(cached, Some(analysis));
     assert_eq!(fixture.wants.lock().unwrap().len(), EXPECTED_MANAGED_FETCHES);
     fixture.assert_captured_requests();
-    assert!(fixture
-        .store
-        .find_repository_provider_link_by_provider_repository(fixture.target.repository.id.clone())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        fixture
+            .store
+            .find_repository_provider_link_by_provider_repository(
+                fixture.target.repository.id.clone()
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -2205,15 +2221,21 @@ async fn dangling_link_is_not_treated_as_absent() {
         ResolvedReviewRepository::Linked { .. }
     ));
     drop(grant);
-    assert!(fixture
-        .store
-        .find_repository_provider_link_by_provider_repository(fixture.target.repository.id.clone())
-        .await
-        .unwrap()
-        .is_some());
-    assert!(resolve_review_target(&workspace_review(), &fixture.store, &fixture.provider)
-        .await
-        .is_err());
+    assert!(
+        fixture
+            .store
+            .find_repository_provider_link_by_provider_repository(
+                fixture.target.repository.id.clone()
+            )
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        resolve_review_target(&workspace_review(), &fixture.store, &fixture.provider)
+            .await
+            .is_err()
+    );
     assert!(!fixture.sandbox().exists());
 }
 
@@ -2229,12 +2251,14 @@ async fn offline_preparation_retains_link_local_recovery() {
     ));
     assert_eq!(fixture.wants.lock().unwrap().len(), EXPECTED_MANAGED_FETCHES);
     fixture.assert_captured_requests();
-    assert!(fixture
-        .store
-        .current_review_analysis_scope(selector(&fixture.target))
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        fixture
+            .store
+            .current_review_analysis_scope(selector(&fixture.target))
+            .await
+            .unwrap()
+            .is_none()
+    );
     let _grant = link_admitted_repository(
         &fixture.store,
         fixture.target.repository.clone(),
@@ -2925,12 +2949,9 @@ async fn large_repository_review_reads_stay_within_page_and_cache_byte_budgets()
     let cache_budget = fixture.store.review_analysis_page_cache_budget_bytes();
     let mut peak_cached_bytes = 0usize;
     for file_id in page_file_ids {
-        assert!(fixture
-            .store
-            .get_review_analysis_file(scope.clone(), file_id)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            fixture.store.get_review_analysis_file(scope.clone(), file_id).await.unwrap().is_some()
+        );
         let cached_bytes = fixture.store.review_analysis_page_cache_bytes().unwrap();
         peak_cached_bytes = peak_cached_bytes.max(cached_bytes);
         assert!(cached_bytes <= cache_budget);
@@ -2962,32 +2983,39 @@ async fn card_reads_do_not_load_full_analysis_across_heads() {
     let first = publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "first").await;
     let initial_loads = fixture.store.review_analysis_load_count();
     for (index, file) in first.files.iter().enumerate() {
-        assert!(get_review_file_diff_impl(
-            first.scope.clone(),
-            file.id.clone(),
-            JobId { query_key: "card-analysis-load-count".to_owned(), sequence: index as u32 + 1 },
+        assert!(
+            get_review_file_diff_impl(
+                first.scope.clone(),
+                file.id.clone(),
+                JobId {
+                    query_key: "card-analysis-load-count".to_owned(),
+                    sequence: index as u32 + 1
+                },
+                &fixture.store,
+                &fixture.provider,
+                &fixture.service,
+            )
+            .await
+            .unwrap()
+            .is_some()
+        );
+    }
+    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
+    let second = publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "second").await;
+    assert_ne!(first.scope.head_oid, second.scope.head_oid);
+    assert!(
+        get_review_file_diff_impl(
+            second.scope.clone(),
+            second.files[0].id.clone(),
+            JobId { query_key: "card-analysis-load-count".to_owned(), sequence: 3 },
             &fixture.store,
             &fixture.provider,
             &fixture.service,
         )
         .await
         .unwrap()
-        .is_some());
-    }
-    assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
-    let second = publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "second").await;
-    assert_ne!(first.scope.head_oid, second.scope.head_oid);
-    assert!(get_review_file_diff_impl(
-        second.scope.clone(),
-        second.files[0].id.clone(),
-        JobId { query_key: "card-analysis-load-count".to_owned(), sequence: 3 },
-        &fixture.store,
-        &fixture.provider,
-        &fixture.service,
-    )
-    .await
-    .unwrap()
-    .is_some());
+        .is_some()
+    );
     assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
 }
 
@@ -3102,17 +3130,19 @@ async fn republished_same_head_keeps_file_reads_current() {
                 publish_card_fixture(&fixture, CARD_LOAD_COUNT_FILES, "republish").await;
             assert_eq!(replacement.scope, first.scope);
         }
-        assert!(get_review_file_diff_impl(
-            first.scope.clone(),
-            first.files[0].id.clone(),
-            JobId { query_key: "republished-card-analysis".to_owned(), sequence },
-            &fixture.store,
-            &fixture.provider,
-            &fixture.service,
-        )
-        .await
-        .unwrap()
-        .is_some());
+        assert!(
+            get_review_file_diff_impl(
+                first.scope.clone(),
+                first.files[0].id.clone(),
+                JobId { query_key: "republished-card-analysis".to_owned(), sequence },
+                &fixture.store,
+                &fixture.provider,
+                &fixture.service,
+            )
+            .await
+            .unwrap()
+            .is_some()
+        );
         assert_eq!(fixture.store.review_analysis_load_count(), initial_loads);
     }
 }

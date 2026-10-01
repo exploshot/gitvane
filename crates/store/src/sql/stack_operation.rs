@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result, StackRejection};
 
-use crate::sql::error::{unwrap_transaction, SqlTransactionError};
+use crate::sql::error::{SqlTransactionError, unwrap_transaction};
 use crate::sql::repositories::stack::StackRepository;
 use crate::sql::repositories::stack_operation::StackOperationRepository;
 use crate::sql::stack_records::{

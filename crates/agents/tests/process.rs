@@ -1,20 +1,20 @@
 use agents::{
-    start_owned_process, LeaseClock, LeaseError, LeaseResult, LeaseService, OwnedProcess,
-    SystemLeaseClock, WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
-    MAX_WORKER_PROCESS_STOP_WINDOW, MIN_WORKER_OUTPUT_UPDATES, WORKER_PROCESS_OUTPUT_OPERATION,
-    WORKER_PROCESS_RUNTIME_OPERATION,
+    LeaseClock, LeaseError, LeaseResult, LeaseService, MAX_WORKER_PROCESS_STOP_WINDOW,
+    MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, SystemLeaseClock, WORKER_PROCESS_OUTPUT_OPERATION,
+    WORKER_PROCESS_RUNTIME_OPERATION, WorkerOutputReceiver, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
+    start_owned_process,
 };
 use rustix::io::Errno;
-use rustix::process::{test_kill_process, test_kill_process_group, Pid, Signal};
+use rustix::process::{Pid, Signal, test_kill_process, test_kill_process_group};
 use shared_errors::{Error, WorkerError, WorkerResult};
 use shared_types::remote_workers::{
-    WorkerOutcome, WorkerOutputUpdate, WorkerStream, WorkerTaskInput, MAX_WORKER_TASK_INPUT_BYTES,
+    MAX_WORKER_TASK_INPUT_BYTES, WorkerOutcome, WorkerOutputUpdate, WorkerStream, WorkerTaskInput,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(20);

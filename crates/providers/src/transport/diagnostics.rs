@@ -1,9 +1,9 @@
 use std::error::Error as StdError;
 
-use reqwest::{header::HeaderMap, StatusCode};
+use reqwest::{StatusCode, header::HeaderMap};
 
 use crate::transport::headers::{
-    read_first_numeric_header, HeaderReading, RATE_LIMIT_REMAINING_HEADERS, RETRY_AFTER_HEADER,
+    HeaderReading, RATE_LIMIT_REMAINING_HEADERS, RETRY_AFTER_HEADER, read_first_numeric_header,
 };
 
 pub const MAX_DIAGNOSTIC_CHAIN_BYTES: usize = 4_096;

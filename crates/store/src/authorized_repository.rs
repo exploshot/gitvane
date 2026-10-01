@@ -3,10 +3,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 
+use crate::SqlStore;
 use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::tables::DURABLE_AUTHORIZED_REPOSITORIES_TABLE;
-use crate::SqlStore;
 
 pub const AUTHORIZED_REPOSITORY_ENCODING_VERSION: u8 = 1;
 pub const AUTHORIZED_REPOSITORY_MAX_PATH_BYTES: usize = 4096;

@@ -22,5 +22,8 @@ fn non_fast_forward_without_advertised_oid_is_explicit() {
         remote_oid: None,
         local_oid: "2222222222222222222222222222222222222222".into(),
     };
-    assert_eq!(error.to_string(), "push of 'main' to 'origin' refused: non-fast-forward (remote not advertised, local 2222222222222222222222222222222222222222)");
+    assert_eq!(
+        error.to_string(),
+        "push of 'main' to 'origin' refused: non-fast-forward (remote not advertised, local 2222222222222222222222222222222222222222)"
+    );
 }

@@ -4,8 +4,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use git_engine::structural_helper::{
-    configure_helper_executable, resolve_helper_path_for_executable, resolve_structurally,
-    StructuralBlobs,
+    StructuralBlobs, configure_helper_executable, resolve_helper_path_for_executable,
+    resolve_structurally,
 };
 use shared_errors::Error;
 

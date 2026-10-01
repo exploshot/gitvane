@@ -8,7 +8,7 @@ use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::repository_scope::RepositoryScope;
 use workspace_runtime::transport::{
-    execute_admitted_guarded_transport, TransportAuthority, TransportOperation, TransportResult,
+    TransportAuthority, TransportOperation, TransportResult, execute_admitted_guarded_transport,
 };
 
 const LEASE_CAPACITY: usize = 2;

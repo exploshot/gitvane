@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{gv_in, json_in, repository, TRACKED};
+use common::{TRACKED, gv_in, json_in, repository};
 use serde_json::Value;
 use std::fs;
 #[cfg(unix)]

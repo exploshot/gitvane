@@ -1,9 +1,9 @@
-use crate::worker::{spawn_owned, OwnedWorker, WorkerContext, WorkerTiming};
+use crate::worker::{OwnedWorker, WorkerContext, WorkerTiming, spawn_owned};
 use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
-use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
 use rustix::process::{
-    kill_process_group, test_kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions,
+    Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
 };
 use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
 use shared_types::remote_workers::{
@@ -18,11 +18,11 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc::{self, error::TrySendError, OwnedPermit, Receiver, Sender};
+use tokio::sync::mpsc::{self, OwnedPermit, Receiver, Sender, error::TrySendError};
 
 pub const MAX_WORKER_PROFILE_ARGUMENTS: usize = 64;
 pub const MAX_WORKER_PROFILE_ENVIRONMENT: usize = 64;

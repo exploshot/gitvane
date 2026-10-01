@@ -4,9 +4,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use providers_remote::{
-    worker_frame_channel, AuthSecret, Cancellation, ClientWorkerOutput, ReadHandler, RemoteClient,
-    RemoteServer, TransportLimits, WorkerFrameReceiver, WorkerFrameSink,
-    WORKER_OUTPUT_STREAM_CLOSED,
+    AuthSecret, Cancellation, ClientWorkerOutput, ReadHandler, RemoteClient, RemoteServer,
+    TransportLimits, WORKER_OUTPUT_STREAM_CLOSED, WorkerFrameReceiver, WorkerFrameSink,
+    worker_frame_channel,
 };
 use shared_errors::{Error, Result};
 use shared_types::remote_leases::RemoteLeaseId;

@@ -1,23 +1,23 @@
 use serde_json::json;
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
-    AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
-    AdvisoryIdentifier, AdvisoryProvenance, AdvisorySeverity, AdvisorySeverityScale,
-    AdvisorySourceKind, AdvisoryVersionRange, AppSettings, ConstraintKind, DeclaredConstraint,
-    DependencyAnalysisScope, DependencyComparison, DependencyIdentity, DependencyInsight,
-    DependencyInsightReport, DependencyInsightSettings, DependencyInsightStatus, Ecosystem,
-    EcosystemAdvisoryCount, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState,
-    ResolvedVersion, SourceSpan, SurfaceDensity, SyncAdvisoryCorpusRequest,
-    TransmittablePackageName, ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS,
-    DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
-    DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEMS, DEPENDENCY_ECOSYSTEM_COUNT,
-    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_INSIGHT_STATUSES,
-    DEPENDENCY_INSIGHT_STATUS_COUNT, MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES,
-    MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS,
-    MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS,
-    MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES,
-    MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS,
-    OSV_BULK_EXPORT_SOURCE_NAME, PACKAGE_SOURCES, PACKAGE_SOURCE_COUNT,
+    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS, AdvisoryBundleProvenance,
+    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
+    AdvisoryProvenance, AdvisorySeverity, AdvisorySeverityScale, AdvisorySourceKind,
+    AdvisoryVersionRange, AppSettings, ConstraintKind, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
+    DEFAULT_ADVISORY_SYNC_CADENCE_HOURS, DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEM_COUNT,
+    DEPENDENCY_ECOSYSTEMS, DEPENDENCY_INSIGHT_STATUS_COUNT, DEPENDENCY_INSIGHT_STATUSES,
+    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint, DependencyAnalysisScope,
+    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
+    DependencyInsightSettings, DependencyInsightStatus, Ecosystem, EcosystemAdvisoryCount,
+    MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES,
+    MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS, MAX_ADVISORY_LINKS,
+    MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS,
+    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+    MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS, OSV_BULK_EXPORT_SOURCE_NAME,
+    PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource, ReleaseAvailability, ReleaseState,
+    ResolutionState, ResolvedVersion, SourceSpan, SurfaceDensity, SyncAdvisoryCorpusRequest,
+    TransmittablePackageName,
 };
 
 const DEPENDENCY_INSIGHTS_SOURCE: &str = include_str!("../src/dependency_insights.rs");
@@ -396,10 +396,12 @@ fn a_report_round_trips_in_camel_case_and_refuses_snake_case_keys() {
             "a snake_case key must not decode into the camelCase contract"
         );
     }
-    assert!(serde_json::from_value::<AdvisorySeverity>(
-        json!({ "kind": "known", "scale": "cvss3", "vector": "x", "extra": 1 })
-    )
-    .is_err());
+    assert!(
+        serde_json::from_value::<AdvisorySeverity>(
+            json!({ "kind": "known", "scale": "cvss3", "vector": "x", "extra": 1 })
+        )
+        .is_err()
+    );
 }
 
 #[test]

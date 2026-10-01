@@ -6,10 +6,10 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use providers_remote::{probe_daemon, DaemonProbeState, SshProbeConfig};
+use providers_remote::{DaemonProbeState, SshProbeConfig, probe_daemon};
 use shared_errors::SshProbeError;
 use shared_types::daemon_probe::{
-    DaemonProbeIdentity, DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, MAX_DAEMON_PROBE_BYTES,
+    DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES,
 };
 use shared_types::remote_connect::SSH_CONFIG_PORT;
 
@@ -287,14 +287,16 @@ async fn configured_identity_and_proxy_jump_remain_available_to_ssh() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let effective = String::from_utf8(output.stdout).unwrap();
     assert!(effective.lines().any(|line| line == "hostname fixture.example.test"));
-    assert!(effective
-        .lines()
-        .any(|line| line == format!("identityfile {}", identity_file.display())));
+    assert!(
+        effective.lines().any(|line| line == format!("identityfile {}", identity_file.display()))
+    );
     assert!(effective.lines().any(|line| line == "proxyjump jump.example.test"));
     assert!(effective.lines().any(|line| line == "port 2244"));
-    assert!(effective
-        .lines()
-        .any(|line| line == format!("userknownhostsfile {}", configured_known_hosts.display())));
+    assert!(
+        effective
+            .lines()
+            .any(|line| line == format!("userknownhostsfile {}", configured_known_hosts.display()))
+    );
 }
 
 #[tokio::test]

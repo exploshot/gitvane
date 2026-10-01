@@ -1,5 +1,5 @@
 use super::{
-    canonical_oid, reject_git_directory_path, validated_path, STACK_RESTACK_WORKTREE_DIR_NAME,
+    STACK_RESTACK_WORKTREE_DIR_NAME, canonical_oid, reject_git_directory_path, validated_path,
 };
 use git2::{Repository, Signature};
 use shared_errors::Error;

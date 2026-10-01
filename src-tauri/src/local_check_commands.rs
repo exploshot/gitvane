@@ -7,7 +7,7 @@ use tauri::State;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    run_custom_repository_mutation, run_repository_identity_operation, GitOperationKind,
+    GitOperationKind, run_custom_repository_mutation, run_repository_identity_operation,
 };
 use gitvane_core::stack_journal::block_on;
 
@@ -38,13 +38,13 @@ fn run_local_checks_impl(
                 reason: LocalCheckRunRefusal::HeadMoved {
                     observed_head_oid: LocalCommitOid::new(record.head_oid),
                 },
-            })
+            });
         }
         git_engine::OpenLocalPullRequestOutcome::Missing => {
-            return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::Missing })
+            return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::Missing });
         }
         git_engine::OpenLocalPullRequestOutcome::Refused(_) => {
-            return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::NotOpen })
+            return Ok(RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::NotOpen });
         }
     }
     let definitions = block_on(store.list_local_check_definitions(repository_identity.clone()))?;

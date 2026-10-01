@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use git_engine::{review_commit_pair_present, ReviewDiffFileEvidence};
+use git_engine::{ReviewDiffFileEvidence, review_commit_pair_present};
 use shared_errors::{Error, Result, ReviewCaptureRejection};
-use shared_types::{validate_repository_path, DiffFileStatus};
+use shared_types::{DiffFileStatus, validate_repository_path};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewInventorySnapshot {

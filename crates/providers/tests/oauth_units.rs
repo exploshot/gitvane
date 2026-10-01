@@ -2,19 +2,19 @@ use std::collections::BTreeSet;
 
 use providers::contract::auth::REDACTED;
 use providers::contract::identity::ProviderKind;
-use providers::oauth::code::{parse_callback, Callback, CallbackOutcome, MAX_CODE_BYTES};
+use providers::oauth::code::{Callback, CallbackOutcome, MAX_CODE_BYTES, parse_callback};
 use providers::oauth::config::{
-    availability, client_id_variable, scopes_for, OAuthClientConfig, GITHUB_CLIENT_ID_VARIABLE,
-    GITHUB_DEVICE_CODE_URL, GITHUB_REDIRECT_URI, GITHUB_REGISTERED_CLIENT_ID, GITHUB_SCOPES,
-    GITHUB_TOKEN_URL, GITLAB_AUTHORIZE_URL, GITLAB_CLIENT_ID_VARIABLE, GITLAB_READ_ONLY_SCOPES,
-    GITLAB_REDIRECT_URI, GITLAB_REGISTERED_CLIENT_ID, GITLAB_SCOPES, GITLAB_TOKEN_URL,
-    MAX_CLIENT_ID_BYTES,
+    GITHUB_CLIENT_ID_VARIABLE, GITHUB_DEVICE_CODE_URL, GITHUB_REDIRECT_URI,
+    GITHUB_REGISTERED_CLIENT_ID, GITHUB_SCOPES, GITHUB_TOKEN_URL, GITLAB_AUTHORIZE_URL,
+    GITLAB_CLIENT_ID_VARIABLE, GITLAB_READ_ONLY_SCOPES, GITLAB_REDIRECT_URI,
+    GITLAB_REGISTERED_CLIENT_ID, GITLAB_SCOPES, GITLAB_TOKEN_URL, MAX_CLIENT_ID_BYTES,
+    OAuthClientConfig, availability, client_id_variable, scopes_for,
 };
-use providers::oauth::form::{encode_form, endpoint, MAX_OAUTH_REQUEST_BYTES};
-use providers::oauth::grant::{parse_scopes, provider_error_code, GrantedToken, MAX_SCOPE_COUNT};
-use providers::oauth::pkce::{base64url, random_secret, PkcePair, CHALLENGE_METHOD};
+use providers::oauth::form::{MAX_OAUTH_REQUEST_BYTES, encode_form, endpoint};
+use providers::oauth::grant::{GrantedToken, MAX_SCOPE_COUNT, parse_scopes, provider_error_code};
+use providers::oauth::pkce::{CHALLENGE_METHOD, PkcePair, base64url, random_secret};
 use providers::oauth::secret::{
-    OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthSecret, ENVELOPE_VERSION,
+    ENVELOPE_VERSION, OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthSecret,
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -397,12 +397,14 @@ fn malformed_runtime_client_configuration_never_falls_back_to_a_build_identifier
     {
         use std::os::unix::ffi::OsStringExt;
         let invalid = std::ffi::OsString::from_vec(vec![0xff]);
-        assert!(resolve_client_id(
-            ProviderKind::GitHub,
-            Err(std::env::VarError::NotUnicode(invalid)),
-            Some("build-client")
-        )
-        .is_err());
+        assert!(
+            resolve_client_id(
+                ProviderKind::GitHub,
+                Err(std::env::VarError::NotUnicode(invalid)),
+                Some("build-client")
+            )
+            .is_err()
+        );
     }
 }
 
@@ -534,14 +536,16 @@ async fn non_success_http_status_cannot_grant_tokens_but_preserves_protocol_erro
     for status in cases {
         let transport: Arc<dyn HttpTransport> =
             Arc::new(StatusTransport(status, json!({ "access_token": ACCESS, "scope": "repo" })));
-        assert!(post_form(
-            &transport,
-            reqwest::Url::parse(GITHUB_TOKEN_URL).unwrap(),
-            &[("client_id", "fixture")],
-            "GitHub"
-        )
-        .await
-        .is_err());
+        assert!(
+            post_form(
+                &transport,
+                reqwest::Url::parse(GITHUB_TOKEN_URL).unwrap(),
+                &[("client_id", "fixture")],
+                "GitHub"
+            )
+            .await
+            .is_err()
+        );
     }
     let transport: Arc<dyn HttpTransport> = Arc::new(StatusTransport(
         reqwest::StatusCode::BAD_REQUEST,

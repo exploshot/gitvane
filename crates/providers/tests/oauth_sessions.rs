@@ -9,7 +9,7 @@ use providers::contract::identity::{
 };
 use providers::contract::time::Clock;
 use providers::oauth::config::{
-    api_origin, web_origin, OAuthClientConfig, GITHUB_TOKEN_URL, GITLAB_TOKEN_URL,
+    GITHUB_TOKEN_URL, GITLAB_TOKEN_URL, OAuthClientConfig, api_origin, web_origin,
 };
 use providers::oauth::grant::GrantedToken;
 use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
@@ -17,12 +17,12 @@ use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
 };
 use providers::transport::{
-    origin::InstanceOrigin,
-    refresh::{RefreshLimiter, MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS},
     ApiClient, HttpResponse, HttpTransport, ResponseFuture,
+    origin::InstanceOrigin,
+    refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
 };
-use reqwest::{header::HeaderMap, Request, StatusCode};
-use serde_json::{json, Value};
+use reqwest::{Request, StatusCode, header::HeaderMap};
+use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderOAuthGrant, ProviderOAuthGrantRecord};
 use tokio::sync::Notify;
@@ -399,10 +399,12 @@ fn api_client_rejects_a_session_for_another_account_on_the_same_instance() {
         ApiToken::new(OLD_ACCESS).unwrap(),
     )
     .unwrap();
-    assert!(ApiClient::new(credential, fixture.transport.clone())
-        .unwrap()
-        .with_session(session)
-        .is_err());
+    assert!(
+        ApiClient::new(credential, fixture.transport.clone())
+            .unwrap()
+            .with_session(session)
+            .is_err()
+    );
     assert_eq!(fixture.credentials.saved.lock().unwrap().len(), 1);
     assert!(fixture.requests().is_empty());
 }

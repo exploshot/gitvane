@@ -19,7 +19,7 @@ use shared_types::{
 use crate::{
     checkout::{branch_is_merged, create_branch_at_revision, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
-    git_environment::{select_repository_location_without_selection, GitEnvironmentPolicy},
+    git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
     status::get_repository_status,
@@ -414,7 +414,7 @@ pub fn add_worktree_at_revision_with_placement(
                     start_point,
                     placement,
                     environment,
-                )
+                );
             }
             Err(err) if err.code() == ErrorCode::NotFound => {}
             Err(err) => return Err(git_err(ADD_OPERATION, err)),
@@ -1089,13 +1089,13 @@ pub fn set_worktree_lock(
     let status = worktree.is_locked().map_err(|err| git_err(LOCK_OPERATION, err))?;
     match (request.locked, status) {
         (true, WorktreeLockStatus::Locked(_)) => {
-            return Err(lock_refused(&request.worktree_path, ALREADY_LOCKED))
+            return Err(lock_refused(&request.worktree_path, ALREADY_LOCKED));
         }
         (true, WorktreeLockStatus::Unlocked) => worktree
             .lock(reason.as_deref())
             .map_err(|err| lock_refused(&request.worktree_path, err.message()))?,
         (false, WorktreeLockStatus::Unlocked) => {
-            return Err(lock_refused(&request.worktree_path, NOT_LOCKED))
+            return Err(lock_refused(&request.worktree_path, NOT_LOCKED));
         }
         (false, WorktreeLockStatus::Locked(_)) => {
             worktree.unlock().map_err(|err| lock_refused(&request.worktree_path, err.message()))?

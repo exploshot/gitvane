@@ -2,8 +2,8 @@ use super::*;
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_frame, encode_bootstrap_receipt, BootstrapInstallDisposition,
-    DaemonBootstrapReceipt, BOOTSTRAP_TOKEN_BYTES, DAEMON_BOOTSTRAP_SCHEMA_VERSION,
+    BOOTSTRAP_TOKEN_BYTES, BootstrapInstallDisposition, DAEMON_BOOTSTRAP_SCHEMA_VERSION,
+    DaemonBootstrapReceipt, decode_bootstrap_frame, encode_bootstrap_receipt,
 };
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_consent::RemoteDeploymentTarget;
@@ -74,7 +74,11 @@ impl Fixture {
             other => panic!("unsupported fixture architecture {other}"),
         };
         let probe = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon","binaryVersion":env!("CARGO_PKG_VERSION"),"protocolVersion":REMOTE_PROTOCOL_VERSION,"os":"linux","arch":target.arch()});
-        let image = format!("#!/bin/sh\ncase \"$1\" in\n--probe) printf '%s\\n' '{probe}';;\n--prepare-bootstrap|--serve-owned) FIXTURE_ACTION=\"$1\" FIXTURE_RUNTIME=\"${{2-}}\" FIXTURE_MODE='{mode}' FIXTURE_ROOT={} exec {} --exact '{helper}' --ignored --nocapture 3>&1 >/dev/null;;\n*) exit 99;;\nesac\n", quote(root.path()), quote(&std::env::current_exe().unwrap()));
+        let image = format!(
+            "#!/bin/sh\ncase \"$1\" in\n--probe) printf '%s\\n' '{probe}';;\n--prepare-bootstrap|--serve-owned) FIXTURE_ACTION=\"$1\" FIXTURE_RUNTIME=\"${{2-}}\" FIXTURE_MODE='{mode}' FIXTURE_ROOT={} exec {} --exact '{helper}' --ignored --nocapture 3>&1 >/dev/null;;\n*) exit 99;;\nesac\n",
+            quote(root.path()),
+            quote(&std::env::current_exe().unwrap())
+        );
         let bundle = root.path().join("bundle");
         fs::create_dir(&bundle).unwrap();
         fs::write(bundle.join("gitvane-daemon"), &image).unwrap();

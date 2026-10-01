@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::remote_clone::CloneProgressFrame;
 use shared_types::remote_codec::ProtocolBinding;
@@ -641,17 +641,21 @@ fn empty_struct_variants_round_trip_and_reject_extra_fields() {
         serde_json::from_value::<WorkerControlOperation>(list_profiles_json).unwrap(),
         list_profiles
     );
-    assert!(serde_json::from_value::<WorkerControlOperation>(
-        json!({"kind": "listProfiles", "extra": "field"})
-    )
-    .is_err());
+    assert!(
+        serde_json::from_value::<WorkerControlOperation>(
+            json!({"kind": "listProfiles", "extra": "field"})
+        )
+        .is_err()
+    );
 
     let fenced = WorkerOutcome::Fenced {};
     let fenced_json = json!({"kind": "fenced"});
     assert_eq!(serde_json::to_value(fenced).unwrap(), fenced_json);
     assert_eq!(serde_json::from_value::<WorkerOutcome>(fenced_json).unwrap(), fenced);
-    assert!(serde_json::from_value::<WorkerOutcome>(json!({"kind": "fenced", "extra": "field"}))
-        .is_err());
+    assert!(
+        serde_json::from_value::<WorkerOutcome>(json!({"kind": "fenced", "extra": "field"}))
+            .is_err()
+    );
 
     let finished_fenced = WorkerOutputUpdate::Finished { outcome: fenced };
     let finished_fenced_json = json!({"kind": "finished", "outcome": {"kind": "fenced"}});
@@ -660,19 +664,21 @@ fn empty_struct_variants_round_trip_and_reject_extra_fields() {
         serde_json::from_value::<WorkerOutputUpdate>(finished_fenced_json).unwrap(),
         finished_fenced
     );
-    assert!(serde_json::from_value::<WorkerOutputUpdate>(
-        json!({"kind": "finished", "outcome": {"kind": "fenced", "extra": "field"}})
-    )
-    .is_err());
+    assert!(
+        serde_json::from_value::<WorkerOutputUpdate>(
+            json!({"kind": "finished", "outcome": {"kind": "fenced", "extra": "field"}})
+        )
+        .is_err()
+    );
 
     let launch_failed = WorkerOutcome::LaunchFailed {};
     let launch_failed_json = json!({"kind": "launchFailed"});
     assert_eq!(serde_json::to_value(launch_failed).unwrap(), launch_failed_json);
     assert_eq!(serde_json::from_value::<WorkerOutcome>(launch_failed_json).unwrap(), launch_failed);
-    assert!(serde_json::from_value::<WorkerOutcome>(
-        json!({"kind": "launchFailed", "extra": "field"})
-    )
-    .is_err());
+    assert!(
+        serde_json::from_value::<WorkerOutcome>(json!({"kind": "launchFailed", "extra": "field"}))
+            .is_err()
+    );
 
     let finished_launch_failed = WorkerOutputUpdate::Finished { outcome: launch_failed };
     let finished_launch_failed_json =
@@ -682,8 +688,10 @@ fn empty_struct_variants_round_trip_and_reject_extra_fields() {
         serde_json::from_value::<WorkerOutputUpdate>(finished_launch_failed_json).unwrap(),
         finished_launch_failed
     );
-    assert!(serde_json::from_value::<WorkerOutputUpdate>(
-        json!({"kind": "finished", "outcome": {"kind": "launchFailed", "extra": "field"}})
-    )
-    .is_err());
+    assert!(
+        serde_json::from_value::<WorkerOutputUpdate>(
+            json!({"kind": "finished", "outcome": {"kind": "launchFailed", "extra": "field"}})
+        )
+        .is_err()
+    );
 }

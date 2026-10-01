@@ -12,10 +12,10 @@ use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Request, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::Error;
 
 const SECRET: &str = "fixture-token-never-live";

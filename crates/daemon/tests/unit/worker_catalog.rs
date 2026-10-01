@@ -1,6 +1,6 @@
 use super::*;
 use agents::MAX_WORKER_PROCESS_STOP_WINDOW;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::remote_workers::MAX_WORKER_PROFILES;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

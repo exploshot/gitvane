@@ -2,8 +2,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Url,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::Value;
 use shared_errors::Result;
@@ -15,8 +15,8 @@ use crate::contract::inbox::InboxSignal;
 use crate::transport::{
     bounded::BoundedFifoMap,
     headers::{
-        is_valid_etag, is_valid_last_modified, read_etag, read_last_modified, ValidatorReading,
-        IF_MODIFIED_SINCE_HEADER, IF_NONE_MATCH_HEADER,
+        IF_MODIFIED_SINCE_HEADER, IF_NONE_MATCH_HEADER, ValidatorReading, is_valid_etag,
+        is_valid_last_modified, read_etag, read_last_modified,
     },
     pagination::RateLimit,
 };

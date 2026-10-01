@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::Value;
 use shared_errors::{Error, Result};
 
-use crate::wire::{present, rejected, MAX_TIMESTAMP_BYTES};
+use crate::wire::{MAX_TIMESTAMP_BYTES, present, rejected};
 
 const DATE_LENGTH: usize = 10;
 const MINIMUM_LENGTH: usize = 20;

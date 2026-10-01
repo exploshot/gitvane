@@ -1267,7 +1267,7 @@ fn commit_index_append_projection(
     let metadata = match read.open_table(META) {
         Ok(metadata) => metadata,
         Err(redb::TableError::TableDoesNotExist(_)) => {
-            return Err(failure("commit index has not begun"))
+            return Err(failure("commit index has not begun"));
         }
         Err(error) => return Err(failure(error)),
     };
@@ -1280,7 +1280,7 @@ fn commit_index_append_projection(
     let budgets = match read.open_table(BYTES) {
         Ok(budgets) => budgets,
         Err(redb::TableError::TableDoesNotExist(_)) => {
-            return Err(failure("commit index has not begun"))
+            return Err(failure("commit index has not begun"));
         }
         Err(error) => return Err(failure(error)),
     };

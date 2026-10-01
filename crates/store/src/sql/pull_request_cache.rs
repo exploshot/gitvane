@@ -6,12 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::sql::db_models::{
     DbProviderAccount, DbProviderRepository, DbPullRequest, DbPullRequestSyncState,
 };
-use crate::sql::error::{bounded_value, unwrap_transaction, SqlTransactionError};
+use crate::sql::error::{SqlTransactionError, bounded_value, unwrap_transaction};
 use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};
 use crate::sql::pull_request_sync::{self, PullRequestSyncScope, PullRequestSyncState};
 use crate::sql::records::{
-    fold_login, validate_login, validate_text_field, ProviderAccountRecord,
-    ProviderRepositoryRecord, PullRequestRecord, MAX_TEXT_FIELD_BYTES,
+    MAX_TEXT_FIELD_BYTES, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
+    fold_login, validate_login, validate_text_field,
 };
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::tables::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};

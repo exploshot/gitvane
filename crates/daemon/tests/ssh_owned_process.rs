@@ -106,20 +106,20 @@ fn invoke(binary: &Path, arguments: &[&str], frame: &[u8]) -> Output {
 
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use providers_remote::{
+    AuthSecret, DaemonDeploymentConsent, DeploymentConsentToken, RemoteClient, SshDaemonLauncher,
+    SshLauncherConfig, SshStagingConfig, TransportLimits, VerifiedDaemonArtifact,
     daemon_deployment_consent_request, discover_ssh_host, stage_daemon,
-    verify_daemon_artifact_bundle, AuthSecret, DaemonDeploymentConsent, DeploymentConsentToken,
-    RemoteClient, SshDaemonLauncher, SshLauncherConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact,
+    verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::{DaemonArtifactTarget, MAX_DAEMON_ARTIFACT_BYTES};
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_receipt, decode_bootstrap_request, encode_bootstrap_frame, BootstrapToken,
-    DaemonBootstrapReceipt,
+    BootstrapToken, DaemonBootstrapReceipt, decode_bootstrap_receipt, decode_bootstrap_request,
+    encode_bootstrap_frame,
 };
 use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, ProtocolText, RpcResponse, REMOTE_PROTOCOL_VERSION,
+    ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -722,7 +722,7 @@ fn native_coordinator_forwarder() {
 
 #[tokio::test]
 async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cleanup() {
-    use providers_remote::{connect_owned_remote, SshConnectConfig};
+    use providers_remote::{SshConnectConfig, connect_owned_remote};
     use shared_types::remote_connect::decode_remote_connect_intent;
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap();

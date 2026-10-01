@@ -1,11 +1,11 @@
 use dependency_insights::cargo::{
-    analyze_cargo, CargoAnalysisInput, CargoLockfile, MAX_CARGO_DOCUMENT_BYTES,
-    MAX_CARGO_TOML_DEPTH,
+    CargoAnalysisInput, CargoLockfile, MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH,
+    analyze_cargo,
 };
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
-    ConstraintKind, DependencyInsight, DependencyInsightStatus, PackageSource, ResolutionState,
-    TransmittablePackageName, MAX_DEPENDENCY_NAME_BYTES,
+    ConstraintKind, DependencyInsight, DependencyInsightStatus, MAX_DEPENDENCY_NAME_BYTES,
+    PackageSource, ResolutionState, TransmittablePackageName,
 };
 
 #[test]
@@ -193,9 +193,9 @@ fn git_and_path_dependencies_yield_unsupported_source_uncertainty() {
     }
     assert!(insights.iter().any(|insight| insight.identity.source == PackageSource::Git));
     assert!(insights.iter().any(|insight| insight.identity.source == PackageSource::Path));
-    assert!(insights
-        .iter()
-        .any(|insight| insight.identity.source == PackageSource::PrivateRegistry));
+    assert!(
+        insights.iter().any(|insight| insight.identity.source == PackageSource::PrivateRegistry)
+    );
     for (name, expected) in [
         ("git_dep", "{ git = 'https://example.invalid/repo' }"),
         ("local_dep", "{ path = '../local' }"),
@@ -282,9 +282,22 @@ fn cargo_private_lock_sources_cannot_be_transmitted() {
 
 #[test]
 fn cargo_rejects_invalid_structure_versions_and_duplicate_packages() {
-    for lock in [LOCK.replacen("version = 4", "version = 5", 1), LOCK.replacen("version = 4", "version = 0", 1), format!("{LOCK}\n[[package]]\nname = 'syn'\nversion = '2.0.100'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n"), "version = 4\n".to_owned(), LOCK.replacen("1.0.219", "not-a-version", 1)] {
+    for lock in [
+        LOCK.replacen("version = 4", "version = 5", 1),
+        LOCK.replacen("version = 4", "version = 0", 1),
+        format!(
+            "{LOCK}\n[[package]]\nname = 'syn'\nversion = '2.0.100'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n"
+        ),
+        "version = 4\n".to_owned(),
+        LOCK.replacen("1.0.219", "not-a-version", 1),
+    ] {
         let error = analyze(MANIFEST, Some(&lock)).expect_err("invalid lock");
-        assert!(matches!(error, Error::DependencyInsights { reason: DependencyInsightsRejection::LockfileParseFailed { .. } }));
+        assert!(matches!(
+            error,
+            Error::DependencyInsights {
+                reason: DependencyInsightsRejection::LockfileParseFailed { .. }
+            }
+        ));
     }
 }
 

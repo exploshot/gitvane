@@ -50,10 +50,9 @@ fn local_url_paths_still_enforce_byte_and_control_character_bounds() {
         .unwrap();
         let listing = git_engine::list_submodules(parent.to_str().unwrap(), || Ok(())).unwrap();
         assert_eq!(listing.entries.len(), 1);
-        assert!(listing
-            .issues
-            .iter()
-            .any(|issue| issue.reason == SubmoduleIssueReason::UrlRejected));
+        assert!(
+            listing.issues.iter().any(|issue| issue.reason == SubmoduleIssueReason::UrlRejected)
+        );
         assert!(matches!(
             listing.entries[0].metadata,
             SubmoduleMetadata::Configured { url: None, .. }
@@ -133,7 +132,7 @@ fn external_gitdir_is_refused_before_loading_its_invalid_configuration() {
 #[cfg(unix)]
 #[test]
 fn fifo_child_config_is_refused_before_libgit2_can_block_on_open() {
-    use rustix::fs::{mkfifoat, Mode, CWD};
+    use rustix::fs::{CWD, Mode, mkfifoat};
     let directory = tempfile::tempdir().unwrap();
     let parent = directory.path().join("parent");
     Repository::init(&parent).unwrap();
@@ -154,7 +153,7 @@ fn fifo_child_config_is_refused_before_libgit2_can_block_on_open() {
 #[cfg(unix)]
 #[test]
 fn fifo_ignore_input_is_incomplete_without_hiding_confirmed_tracked_changes() {
-    use rustix::fs::{mkfifoat, Mode, CWD};
+    use rustix::fs::{CWD, Mode, mkfifoat};
     let directory = tempfile::tempdir().unwrap();
     let parent = directory.path().join("parent");
     Repository::init(&parent).unwrap();

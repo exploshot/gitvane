@@ -1,17 +1,17 @@
 use super::routing::{
-    break_remote_lease, launch_worker, list_leases, list_worker_profiles, RemoteRoute,
+    RemoteRoute, break_remote_lease, launch_worker, list_leases, list_worker_profiles,
 };
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
-use super::tests::{service_connector_with, service_window, Handler, ServiceFixture};
+use super::tests::{Handler, ServiceFixture, service_connector_with, service_window};
 use super::workers::{
-    Delivery, OutputOwner, RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerOutcome,
-    RemoteWorkerOutputEvent, RemoteWorkerOutputUpdate, RemoteWorkerProfile, RemoteWorkerStream,
-    RemoteWorkerSubscription, SendOutput, Source, MAX_UNACKNOWLEDGED_WORKER_OUTPUTS,
+    Delivery, MAX_UNACKNOWLEDGED_WORKER_OUTPUTS, OutputOwner, RemoteWorkerLaunch,
+    RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent, RemoteWorkerOutputUpdate,
+    RemoteWorkerProfile, RemoteWorkerStream, RemoteWorkerSubscription, SendOutput, Source,
 };
 use super::*;
 use providers_remote::{
-    worker_frame_channel, InvalidationReceiver, ReadHandler, TerminalReceipt, WorkerFrameReceiver,
-    WorkerFrameSink,
+    InvalidationReceiver, ReadHandler, TerminalReceipt, WorkerFrameReceiver, WorkerFrameSink,
+    worker_frame_channel,
 };
 use shared_errors::{Error, RemoteConnectError, Result as BackendResult};
 use shared_types::endpoint::REMOTE_SCHEME;
@@ -20,9 +20,9 @@ use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_leases::{LeaseControlResult, RemoteLeaseId, RemoteLeaseList};
 use shared_types::remote_protocol::{RemoteSessionId, RequestId, RpcRequest, ServerWelcome};
 use shared_types::remote_workers::{
-    WorkerControlResult, WorkerOutcome, WorkerOutputText, WorkerOutputUpdate, WorkerProfile,
-    WorkerProfileId, WorkerProfileLabel, WorkerProfileList, WorkerStream, WorkerTaskInput,
-    WORKER_OUTPUT_UNREGISTERED_LEASE,
+    WORKER_OUTPUT_UNREGISTERED_LEASE, WorkerControlResult, WorkerOutcome, WorkerOutputText,
+    WorkerOutputUpdate, WorkerProfile, WorkerProfileId, WorkerProfileLabel, WorkerProfileList,
+    WorkerStream, WorkerTaskInput,
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::sync::atomic::AtomicUsize;

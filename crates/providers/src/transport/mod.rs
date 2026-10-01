@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::{
-    header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, LOCATION, USER_AGENT},
     Method, Request, StatusCode, Url,
+    header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION, USER_AGENT},
 };
 use serde_json::Value;
 use shared_errors::{DispatchPhase, Error, Result};
@@ -25,31 +25,31 @@ use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket
 
 use crate::contract::{
     auth::BoundCredential,
-    dto::{WriteOutcome, UNCERTAIN_WRITE},
+    dto::{UNCERTAIN_WRITE, WriteOutcome},
     identity::{AccountScope, ProviderKind, RemoteRepositoryId},
     inbox::checked_inbox_cursor,
     time::{Clock, Sleeper, SystemClock, TokioSleeper},
 };
 use crate::wire::invalid;
 use backoff::{
-    BackoffPolicy, RetryContext, RetryDecision, RetrySchedule, RetryStop, MAX_CALL_DEADLINE,
-    MAX_CALL_DEADLINE_SECONDS,
+    BackoffPolicy, MAX_CALL_DEADLINE, MAX_CALL_DEADLINE_SECONDS, RetryContext, RetryDecision,
+    RetrySchedule, RetryStop,
 };
 use conditional::{
-    quoted_fingerprint, ConditionalOutcome, ProbeFingerprint, RequestKey, ValidatorCache,
-    ValidatorCapture,
+    ConditionalOutcome, ProbeFingerprint, RequestKey, ValidatorCache, ValidatorCapture,
+    quoted_fingerprint,
 };
 use diagnostics::{
-    classify_conditional_response, classify_response, classify_status, classify_transport,
-    is_body_secondary_rate_limit, status_delivery, ConnectionFailure, ErrorSignature,
-    WriteDelivery,
+    ConnectionFailure, ErrorSignature, WriteDelivery, classify_conditional_response,
+    classify_response, classify_status, classify_transport, is_body_secondary_rate_limit,
+    status_delivery,
 };
 use headers::poll_interval as read_poll_interval;
 use jitter::{Jitter, SystemJitter};
-use pagination::{next_page, Page, PageCursor, RateLimit, MAX_PROVIDER_PAGE_NUMBER};
+use pagination::{MAX_PROVIDER_PAGE_NUMBER, Page, PageCursor, RateLimit, next_page};
 use rate_limit::{
-    retry_advice, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict,
-    RetryAdvice,
+    RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict, RetryAdvice,
+    retry_advice,
 };
 
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;

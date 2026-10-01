@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use shared_errors::Error;
-use shared_types::{PrInboxBucket, PrTeamMembershipStatus, MAX_PR_INBOX_PAGES_PER_BUCKET};
+use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket, PrTeamMembershipStatus};
 use store::{
     PullRequestInboxObservation, PullRequestInboxState, PullRequestInboxSweepOutcome,
     PullRequestSyncFailure, RecordId, SqlStore,
@@ -100,21 +100,19 @@ async fn walk_bucket<S: InboxPageSource>(
         let fetched = match source.fetch_page(bucket, cursor).await {
             Ok(fetched) => fetched,
             Err(error) => {
-                return Ok(PullRequestInboxSweepOutcome::Failed(source.classify_failure(&error)))
+                return Ok(PullRequestInboxSweepOutcome::Failed(source.classify_failure(&error)));
             }
         };
         let page = match fetched {
             InboxFetch::Page(page) => page,
             InboxFetch::Unavailable { capability, detail } => {
-                return Ok(PullRequestInboxSweepOutcome::Failed(
-                    PullRequestSyncFailure::provider(
-                        CAPABILITY_UNAVAILABLE_CODE,
-                        None,
-                        &format!(
-                            "{CAPABILITY_UNAVAILABLE_MESSAGE}{CAPABILITY_DETAIL_SEPARATOR}{capability}{CAPABILITY_DETAIL_SEPARATOR}{detail}"
-                        ),
+                return Ok(PullRequestInboxSweepOutcome::Failed(PullRequestSyncFailure::provider(
+                    CAPABILITY_UNAVAILABLE_CODE,
+                    None,
+                    &format!(
+                        "{CAPABILITY_UNAVAILABLE_MESSAGE}{CAPABILITY_DETAIL_SEPARATOR}{capability}{CAPABILITY_DETAIL_SEPARATOR}{detail}"
                     ),
-                ))
+                )));
             }
         };
         let outcome =

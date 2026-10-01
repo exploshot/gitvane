@@ -1,6 +1,6 @@
 use std::{
     collections::BTreeSet,
-    future::{poll_fn, Future},
+    future::{Future, poll_fn},
     path::Path,
     sync::mpsc,
     task::Poll,
@@ -9,7 +9,7 @@ use std::{
 
 use ngg::{
     error::{IpcError, IpcErrorCode},
-    ipc::dispatch::{run_git_operation, run_repository_read, GitOperationKind},
+    ipc::dispatch::{GitOperationKind, run_git_operation, run_repository_read},
 };
 use proc_macro2::TokenTree;
 use shared_types::BranchRef;

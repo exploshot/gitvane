@@ -3,8 +3,8 @@ use crate::common;
 use std::path::{Path, PathBuf};
 
 use common::scratch_repo_path;
-use git2::{Repository, Signature};
 use git_engine::list_branches;
+use git2::{Repository, Signature};
 
 struct TestDirectory {
     path: PathBuf,
@@ -57,8 +57,8 @@ fn annotated_tag_uses_its_tagged_commit() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[test]
-fn non_commit_tag_is_skipped_while_commit_refs_remain_available(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn non_commit_tag_is_skipped_while_commit_refs_remain_available()
+-> Result<(), Box<dyn std::error::Error>> {
     let directory =
         TestDirectory::new("non-commit-tag-is-skipped-while-commit-refs-remain-available")?;
     let repo = Repository::init(directory.path())?;

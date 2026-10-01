@@ -196,9 +196,9 @@ fn tracked_directory_symlink_does_not_follow_external_files() {
     std::fs::write(external.path().join("retained.txt"), b"outside two\n").unwrap();
     Operation::Stage.apply(&fixture, &selection).unwrap();
     assert_eq!(std::fs::read(external.path().join("retained.txt")).unwrap(), b"outside two\n");
-    assert!(std::fs::symlink_metadata(fixture.directory.path().join("target"))
-        .unwrap()
-        .is_symlink());
+    assert!(
+        std::fs::symlink_metadata(fixture.directory.path().join("target")).unwrap().is_symlink()
+    );
 }
 
 #[test]

@@ -37,11 +37,7 @@ pub fn present<'a>(value: &'a Value, field: &str) -> Result<&'a Value> {
 
 pub fn object<'a>(value: &'a Value, field: &str) -> Result<&'a Value> {
     let nested = present(value, field)?;
-    if nested.is_object() {
-        Ok(nested)
-    } else {
-        Err(rejected(field))
-    }
+    if nested.is_object() { Ok(nested) } else { Err(rejected(field)) }
 }
 
 pub fn optional_object<'a>(value: &'a Value, field: &str) -> Result<Option<&'a Value>> {

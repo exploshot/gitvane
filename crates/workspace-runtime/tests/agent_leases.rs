@@ -13,11 +13,7 @@ impl WorktreeAuthority for FixtureAuthority {
         &self.1
     }
     fn validate(&self) -> Result<(), agents::LeaseError> {
-        if self.0.is_dir() {
-            Ok(())
-        } else {
-            Err(agents::LeaseError::AuthorityRefused)
-        }
+        if self.0.is_dir() { Ok(()) } else { Err(agents::LeaseError::AuthorityRefused) }
     }
 }
 

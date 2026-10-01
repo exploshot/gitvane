@@ -3,19 +3,19 @@ use std::collections::BTreeSet;
 use shared_types::provider::ProviderKind;
 use shared_types::{
     DiffSide, InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue,
-    NormalizedPullRequest, PrInboxRow, PrQueryState, RankedInboxRow, ReviewAnalysis,
-    ReviewAnalysisInventory, ReviewAnalysisPageValidator, ReviewAnalysisScope, ReviewBranch,
-    ReviewChangeKind, ReviewDensity, ReviewDerivationRule, ReviewFile, ReviewFileLineCoverage,
-    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewInventoryTruncationReason,
-    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeId, ReviewNodeRanking,
-    ReviewOrderReason, ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules,
-    ReviewPriority, ReviewRelation, ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
-    ReviewScoreComponent, ReviewSection, ReviewSectionTree, ReviewSignal, ReviewSignalValue,
-    ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewNodeExpandedRequest,
     MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_PATH_BYTES,
-    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KINDS,
-    REVIEW_RELATION_KIND_COUNT, REVIEW_ROLES, REVIEW_ROLE_COUNT, REVIEW_SIGNALS,
-    REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID,
+    NormalizedPullRequest, PrInboxRow, PrQueryState, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KIND_COUNT, REVIEW_RELATION_KINDS,
+    REVIEW_ROLE_COUNT, REVIEW_ROLES, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS, RankedInboxRow,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPageValidator, ReviewAnalysisScope,
+    ReviewBranch, ReviewChangeKind, ReviewDensity, ReviewDerivationRule, ReviewFile,
+    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewInventoryTruncationReason, ReviewLineUnavailableReason, ReviewNoTextualChangeReason,
+    ReviewNodeId, ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleOverride,
+    ReviewOrderRuleTable, ReviewOrderRules, ReviewPriority, ReviewRelation, ReviewRelationEvidence,
+    ReviewRelationKind, ReviewRole, ReviewScoreComponent, ReviewSection, ReviewSectionTree,
+    ReviewSignal, ReviewSignalValue, ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree,
+    SetReviewNodeExpandedRequest, UNRELATED_STACK_ID,
 };
 
 const BASE_OID: &str = "1111111111111111111111111111111111111111";

@@ -172,9 +172,11 @@ fn branch_delete_refuses_the_checked_out_branch_like_git() {
     let (exit, reply) = json_in(&gv.path, ["branch", "delete", &current]);
     assert_eq!(exit, 4);
     assert_failure(&reply, "branch_mutation_refused", "refused");
-    assert!(String::from_utf8_lossy(&stock_result.stderr)
-        .to_lowercase()
-        .contains("cannot delete branch"));
+    assert!(
+        String::from_utf8_lossy(&stock_result.stderr)
+            .to_lowercase()
+            .contains("cannot delete branch")
+    );
     assert!(reply["message"].as_str().unwrap().contains("cannot delete"));
     for fixture in [&stock, &gv] {
         assert_eq!(
@@ -306,18 +308,22 @@ fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
     let (dry_exit, dry_reply) =
         json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
     assert_eq!(dry_exit, 0, "{dry_reply}");
-    assert!(git2::Repository::open(&fixture.path)
-        .unwrap()
-        .find_branch("landed-clean", BranchType::Local)
-        .is_ok());
+    assert!(
+        git2::Repository::open(&fixture.path)
+            .unwrap()
+            .find_branch("landed-clean", BranchType::Local)
+            .is_ok()
+    );
 
     let output = gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
     assert_eq!(output.status.code(), Some(0));
     assert!(String::from_utf8(output.stdout).unwrap().contains("Removed branch landed-clean"));
-    assert!(git2::Repository::open(&fixture.path)
-        .unwrap()
-        .find_branch("landed-clean", BranchType::Local)
-        .is_err());
+    assert!(
+        git2::Repository::open(&fixture.path)
+            .unwrap()
+            .find_branch("landed-clean", BranchType::Local)
+            .is_err()
+    );
 }
 
 #[test]
@@ -341,15 +347,19 @@ fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state
     let dry = &dry_reply["result"];
     let planned = dry["planned"].as_array().unwrap();
     assert!(!planned.is_empty());
-    assert!(planned
-        .iter()
-        .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean"));
+    assert!(
+        planned
+            .iter()
+            .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean")
+    );
     assert!(dry["removed"].as_array().unwrap().is_empty());
-    assert!(dry["report"]["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| entry["branchName"] == "landed-clean"));
+    assert!(
+        dry["report"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["branchName"] == "landed-clean")
+    );
 
     let (exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
     assert_eq!(exit, 0, "{reply}");
@@ -360,12 +370,16 @@ fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state
     assert!(!removed.is_empty());
     assert!(!skipped.is_empty());
     assert!(!report.is_empty());
-    assert!(removed
-        .iter()
-        .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean"));
-    assert!(skipped
-        .iter()
-        .any(|skip| skip["branchName"] == "landed-dirty" && skip["reason"] == "dirty"));
+    assert!(
+        removed
+            .iter()
+            .any(|change| change["kind"] == "branch" && change["branchName"] == "landed-clean")
+    );
+    assert!(
+        skipped
+            .iter()
+            .any(|skip| skip["branchName"] == "landed-dirty" && skip["reason"] == "dirty")
+    );
     assert!(result["planned"].as_array().unwrap().is_empty());
     assert!(!report.iter().any(|entry| entry["branchName"] == "landed-clean"));
     assert!(report.iter().any(|entry| entry["branchName"] == "landed-dirty"));
@@ -430,14 +444,15 @@ fn branch_delete_force_matches_git_branch_capital_d_for_an_unmerged_branch() {
     assert_eq!(gv_plain_exit, 4);
     assert_failure(&gv_plain_reply, "branch_mutation_refused", "refused");
     assert!(gv_plain_reply["message"].as_str().unwrap().contains("not merged"));
-    assert!(git2::Repository::open(&stock.path)
-        .unwrap()
-        .find_branch("doomed", BranchType::Local)
-        .is_ok());
-    assert!(git2::Repository::open(&gv.path)
-        .unwrap()
-        .find_branch("doomed", BranchType::Local)
-        .is_ok());
+    assert!(
+        git2::Repository::open(&stock.path)
+            .unwrap()
+            .find_branch("doomed", BranchType::Local)
+            .is_ok()
+    );
+    assert!(
+        git2::Repository::open(&gv.path).unwrap().find_branch("doomed", BranchType::Local).is_ok()
+    );
 
     let stock_forced = Command::new("git")
         .args(["branch", "-D", "doomed"])
@@ -448,14 +463,15 @@ fn branch_delete_force_matches_git_branch_capital_d_for_an_unmerged_branch() {
         json_in(&gv.path, ["branch", "delete", "doomed", "--force"]);
     assert_eq!(gv_forced_exit, stock_forced.status.code().unwrap());
     assert_success(&gv_forced_reply, "branch.delete", "deleteBranch");
-    assert!(git2::Repository::open(&stock.path)
-        .unwrap()
-        .find_branch("doomed", BranchType::Local)
-        .is_err());
-    assert!(git2::Repository::open(&gv.path)
-        .unwrap()
-        .find_branch("doomed", BranchType::Local)
-        .is_err());
+    assert!(
+        git2::Repository::open(&stock.path)
+            .unwrap()
+            .find_branch("doomed", BranchType::Local)
+            .is_err()
+    );
+    assert!(
+        git2::Repository::open(&gv.path).unwrap().find_branch("doomed", BranchType::Local).is_err()
+    );
 }
 
 #[test]

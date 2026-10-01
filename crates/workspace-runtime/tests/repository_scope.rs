@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope, RestoredGrant,
+    GrantSource, RepositoryScope, RestoredGrant, repository_identity_from_directory,
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);

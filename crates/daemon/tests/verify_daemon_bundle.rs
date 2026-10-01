@@ -25,5 +25,7 @@ fn reports_non_utf8_version_argument() {
     let output = run(OsString::from(VALID_TARGET), OsString::from_vec(vec![0xff]));
 
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("version argument is not valid UTF-8"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("version argument is not valid UTF-8")
+    );
 }

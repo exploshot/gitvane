@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
-use git2::{Repository, Signature};
 use git_engine::create_local_check_worktree;
+use git2::{Repository, Signature};
 
 const AUTHOR: &str = "GitVane";
 const EMAIL: &str = "checks@gitvane.invalid";

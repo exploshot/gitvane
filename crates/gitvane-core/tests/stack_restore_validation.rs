@@ -2,8 +2,8 @@ use git_engine::CommitAncestry;
 use gitvane_core::stack_commands::stack_restore_validation_refusal;
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    Stack, StackId, StackProvenance, StackRestorePointRefusal, StackRestorePointStatus,
-    STACK_SCHEMA_VERSION,
+    STACK_SCHEMA_VERSION, Stack, StackId, StackProvenance, StackRestorePointRefusal,
+    StackRestorePointStatus,
 };
 
 const UNRELATED_REASON: &str = "unrelated";

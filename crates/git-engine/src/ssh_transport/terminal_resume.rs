@@ -1,7 +1,7 @@
 use rustix::io::Errno;
 use rustix::process::kill_process_group;
-use rustix::process::{waitid, WaitId, WaitIdOptions};
 use rustix::process::{Pid, Signal};
+use rustix::process::{WaitId, WaitIdOptions, waitid};
 use shared_errors::Error;
 use std::process::Child;
 

@@ -1,8 +1,8 @@
-use git2::{Oid, Repository, Signature, Time};
 use git_engine::{
-    capture_commit_history_snapshot, get_commit_graph_from_snapshot, stream_first_parent_history,
-    CommitHistorySnapshot,
+    CommitHistorySnapshot, capture_commit_history_snapshot, get_commit_graph_from_snapshot,
+    stream_first_parent_history,
 };
+use git2::{Oid, Repository, Signature, Time};
 use shared_errors::Error;
 use shared_types::GraphSeedFilter;
 use std::cell::Cell;

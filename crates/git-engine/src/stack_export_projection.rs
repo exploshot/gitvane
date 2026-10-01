@@ -9,7 +9,7 @@ use shared_types::{
     StackUnprojectedReason,
 };
 
-use crate::stack_graph::{rejected, ValidatedStack};
+use crate::stack_graph::{ValidatedStack, rejected};
 
 pub const STACK_EXPORT_MAX_OBSERVED_ITEMS: usize = 1024;
 

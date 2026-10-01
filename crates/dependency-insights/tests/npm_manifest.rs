@@ -1,6 +1,6 @@
 use dependency_insights::npm::{
-    parse_manifest, NpmLockfile, RegistryContext, RegistryProvenance, MAX_NPM_DOCUMENT_BYTES,
-    MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES,
+    MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, NpmLockfile,
+    RegistryContext, RegistryProvenance, parse_manifest,
 };
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
@@ -68,7 +68,10 @@ fn pnpm_lock_resolves_exact_versions_for_direct_dependencies() {
     assert_eq!(react.resolved.as_ref().expect("version").version, "18.3.1");
     for (version, body) in [
         ("5.4", "dependencies:\n  react: /react/18.3.1_peer@1.0.0\n"),
-        ("6.0", "importers:\n  .:\n    dependencies:\n      react:\n        version: 18.3.1(peer@1.0.0)\n"),
+        (
+            "6.0",
+            "importers:\n  .:\n    dependencies:\n      react:\n        version: 18.3.1(peer@1.0.0)\n",
+        ),
     ] {
         let lock = format!("lockfileVersion: {version}\n{body}");
         let rows = parse(r#"{"dependencies":{"react":"^18"}}"#, Some(&lock));
@@ -294,7 +297,9 @@ fn registry_context_never_assumes_unproven_public_provenance() {
 
 #[test]
 fn pnpm_private_tarball_and_scoped_registry_are_not_transmittable() {
-    let lock = format!("{PNPM}packages:\n  react@18.3.1:\n    resolution:\n      tarball: https://private.example/react.tgz\n");
+    let lock = format!(
+        "{PNPM}packages:\n  react@18.3.1:\n    resolution:\n      tarball: https://private.example/react.tgz\n"
+    );
     let mut registry = public_registry();
     registry.scopes.insert("@scope".to_owned(), RegistryProvenance::Private);
     let rows = parse_manifest(
@@ -369,20 +374,24 @@ fn traversal_duplicate_keys_and_sibling_workspaces_are_rejected() {
         rejected += 1;
     }
     assert!(rejected >= 5);
-    assert!(parse_manifest(
-        "package.json",
-        br#"{"dependencies":{"react":"1.0.0","react":"2.0.0"}}"#,
-        None,
-        &public_registry()
-    )
-    .is_err());
-    assert!(parse_manifest(
-        "frontend-other/package.json",
-        MANIFEST.as_bytes(),
-        Some(NpmLockfile { path: "frontend/pnpm-lock.yaml", bytes: PNPM.as_bytes() }),
-        &public_registry()
-    )
-    .is_err());
+    assert!(
+        parse_manifest(
+            "package.json",
+            br#"{"dependencies":{"react":"1.0.0","react":"2.0.0"}}"#,
+            None,
+            &public_registry()
+        )
+        .is_err()
+    );
+    assert!(
+        parse_manifest(
+            "frontend-other/package.json",
+            MANIFEST.as_bytes(),
+            Some(NpmLockfile { path: "frontend/pnpm-lock.yaml", bytes: PNPM.as_bytes() }),
+            &public_registry()
+        )
+        .is_err()
+    );
 }
 
 #[test]

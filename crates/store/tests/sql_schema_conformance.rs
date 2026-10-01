@@ -6,8 +6,8 @@ use diesel::sql_types::{Integer, Text};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{
-    braced, parenthesized, Attribute, GenericArgument, Ident, Item, ItemMacro, PathArguments,
-    Token, Type,
+    Attribute, GenericArgument, Ident, Item, ItemMacro, PathArguments, Token, Type, braced,
+    parenthesized,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};

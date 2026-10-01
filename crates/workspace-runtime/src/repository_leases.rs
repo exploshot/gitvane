@@ -5,7 +5,7 @@ use agents::{
     RepositoryLeasePermit, RepositoryLeaseStatus,
 };
 use rustix::fs::{
-    flock, fstat, open, openat, renameat, unlinkat, AtFlags, FileType, FlockOperation, Mode, OFlags,
+    AtFlags, FileType, FlockOperation, Mode, OFlags, flock, fstat, open, openat, renameat, unlinkat,
 };
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
@@ -829,11 +829,7 @@ fn optional_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<Option<(F
     let file: File = file.into();
     regular(&file)?;
     let state = lock(&file)?;
-    if state.lock == id(&file)? {
-        Ok(Some((file, state)))
-    } else {
-        Err(malformed())
-    }
+    if state.lock == id(&file)? { Ok(Some((file, state))) } else { Err(malformed()) }
 }
 fn control_state(
     backend: &RepositoryLocalLeaseBackend,
@@ -843,11 +839,7 @@ fn control_state(
     match state.stage {
         Stage::Established(expected) => {
             let control = existing_control(backend)?;
-            if id(&control)? == expected {
-                Ok((control, true, state))
-            } else {
-                Err(malformed())
-            }
+            if id(&control)? == expected { Ok((control, true, state)) } else { Err(malformed()) }
         }
         Stage::NoControl => {
             let file = openat(
@@ -882,11 +874,7 @@ fn control_state(
         }
         Stage::Bound(expected) => {
             let control = existing_control(backend)?;
-            if id(&control)? == expected {
-                Ok((control, false, state))
-            } else {
-                Err(malformed())
-            }
+            if id(&control)? == expected { Ok((control, false, state)) } else { Err(malformed()) }
         }
     }
 }
@@ -1048,11 +1036,7 @@ where
             let bv = serde_json::to_value(&b).map_err(|_| malformed())?["sequence"]
                 .as_u64()
                 .ok_or_else(malformed)?;
-            if av >= bv {
-                Ok(a)
-            } else {
-                Ok(b)
-            }
+            if av >= bv { Ok(a) } else { Ok(b) }
         }
         (Err(_), Err(_)) => Err(malformed()),
     }

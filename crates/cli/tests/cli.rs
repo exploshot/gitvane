@@ -1,6 +1,6 @@
 use crate::common;
 
-use clap::{error::ErrorKind, Parser};
+use clap::{Parser, error::ErrorKind};
 use common::{assert_failure, gv};
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, GlobalArgs};
@@ -195,10 +195,10 @@ fn binary_help_version_and_human_errors_follow_clap_conventions() {
 
 #[test]
 fn remote_revert_mainline_refusal_keeps_git_diagnostic_and_exit() {
-    use gitvane_cli::reply::{Failure, EXIT_GIT_MAINLINE_REQUIRED};
+    use gitvane_cli::reply::{EXIT_GIT_MAINLINE_REQUIRED, Failure};
     use shared_types::remote_protocol::{
-        JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
-        RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, REMOTE_PROTOCOL_VERSION,
+        JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+        RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
     };
     let oid = "a".repeat(40);
     let diagnostic = format!("commit {oid} is a merge but no -m option was given");
@@ -226,9 +226,9 @@ fn remote_revert_mainline_refusal_keeps_git_diagnostic_and_exit() {
 fn remote_git_exit_preserves_status_and_output() {
     use gitvane_cli::reply::Failure;
     use shared_types::remote_protocol::{
-        JsonRpcVersion, ProtocolText, RemoteGitExit, RemoteGrantId, RemoteIncarnationId,
-        RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
-        REMOTE_PROTOCOL_VERSION,
+        JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGitExit, RemoteGrantId,
+        RemoteIncarnationId, RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure,
+        RpcFailureCode,
     };
     let stderr = "error: tag 'missing-tag' not found.\n";
     let response = RpcErrorResponse {
@@ -263,9 +263,9 @@ fn remote_git_exit_preserves_status_and_output() {
 fn remote_git_exit_marks_hook_output_omitted_after_prefix() {
     use gitvane_cli::reply::Failure;
     use shared_types::remote_protocol::{
-        JsonRpcVersion, ProtocolText, RemoteGitExit, RemoteGrantId, RemoteIncarnationId,
-        RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
-        REMOTE_PROTOCOL_VERSION,
+        JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGitExit, RemoteGrantId,
+        RemoteIncarnationId, RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure,
+        RpcFailureCode,
     };
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
@@ -330,9 +330,9 @@ fn remote_git_exit_marks_hook_output_omitted_after_prefix() {
 fn remote_git_exit_marks_stdout_omitted_after_prefix() {
     use gitvane_cli::reply::Failure;
     use shared_types::remote_protocol::{
-        JsonRpcVersion, ProtocolText, RemoteGitExit, RemoteGrantId, RemoteIncarnationId,
-        RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
-        REMOTE_PROTOCOL_VERSION,
+        JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGitExit, RemoteGrantId,
+        RemoteIncarnationId, RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure,
+        RpcFailureCode,
     };
     use std::process::Command;
 

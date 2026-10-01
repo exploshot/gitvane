@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use shared_errors::{Error, RemoteCloneRefusal};
 use shared_types::remote_clone::{
-    consent_declined, unknown_clone_job, CloneCancelOutcome, CloneCompletion, CloneDestination,
-    CloneJobUpdate, CloneStartOutcome, LocalCloneProgressEvent, RemoteCloneRequest,
-    LOCAL_CLONE_PROGRESS_EVENT,
+    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneJobUpdate, CloneStartOutcome,
+    LOCAL_CLONE_PROGRESS_EVENT, LocalCloneProgressEvent, RemoteCloneRequest, consent_declined,
+    unknown_clone_job,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 use tauri::{Emitter, State};
@@ -147,11 +147,7 @@ impl LocalCloneRegistry {
     // accepted=false; preserve the local command's typed-error contract.
     pub fn cancel(&self, job_id: &RemoteCloneJobId) -> shared_errors::Result<CloneCancelOutcome> {
         let outcome = self.jobs.cancel(job_id)?;
-        if outcome.accepted {
-            Ok(outcome)
-        } else {
-            Err(unknown_clone_job())
-        }
+        if outcome.accepted { Ok(outcome) } else { Err(unknown_clone_job()) }
     }
 
     pub fn active_job_count(&self) -> usize {

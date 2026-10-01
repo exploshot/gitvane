@@ -10,9 +10,9 @@ use daemon_binding::{DaemonReadBinding, WorkerHost};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use shared_errors::{Error, Result};
 use shared_types::daemon_probe::{
-    DaemonProbeIdentity, DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, MAX_DAEMON_PROBE_BYTES,
+    DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES,
 };
-use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId, REMOTE_PROTOCOL_VERSION};
+use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId};
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -25,7 +25,7 @@ use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const OWNED_ARGUMENT: &str = "--serve-owned";

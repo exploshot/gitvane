@@ -4,11 +4,11 @@ use std::sync::OnceLock;
 
 use redb::{Database, ReadableTable, TableHandle};
 #[cfg(unix)]
-use rustix::fs::{linkat, mkdirat, openat, renameat, unlinkat, AtFlags, Dir, Mode, OFlags};
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, linkat, mkdirat, openat, renameat, unlinkat};
 use shared_errors::Result;
 
 use crate::cache_compaction::{
-    compact_if_fragmented, report as report_compaction, CacheCompaction,
+    CacheCompaction, compact_if_fragmented, report as report_compaction,
 };
 use crate::error::{store_err, store_failure};
 use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};
@@ -539,7 +539,7 @@ fn write_or_validate_identity(database: &Database, instance: &CacheInstance) -> 
                 CACHE_IDENTITY_OPERATION,
                 CACHE_OPERATION,
                 "cache identity does not match path",
-            ))
+            ));
         }
     }
     drop(table);
@@ -585,7 +585,7 @@ fn read_identity(database: &Database) -> Result<CacheInstance> {
                 CACHE_IDENTITY_OPERATION,
                 CACHE_OPERATION,
                 "cache role is invalid",
-            ))
+            ));
         }
     };
     let identifier = identifier.ok_or_else(|| {

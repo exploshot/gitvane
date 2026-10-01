@@ -1,4 +1,4 @@
-use shared_types::remote_path::{is_valid_ssh_absolute_path, MAX_SSH_ABSOLUTE_PATH_BYTES};
+use shared_types::remote_path::{MAX_SSH_ABSOLUTE_PATH_BYTES, is_valid_ssh_absolute_path};
 
 #[test]
 fn ssh_absolute_paths_share_the_strict_bootstrap_rule() {

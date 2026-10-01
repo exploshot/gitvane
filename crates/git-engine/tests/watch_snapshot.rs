@@ -1,4 +1,4 @@
-use git_engine::{repository_watch_snapshot, RepositoryWatchSnapshotReader};
+use git_engine::{RepositoryWatchSnapshotReader, repository_watch_snapshot};
 use std::fs;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

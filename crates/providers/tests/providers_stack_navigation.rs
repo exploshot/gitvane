@@ -7,8 +7,8 @@ use providers::contract::{
     identity::*,
 };
 use providers::stack_markers::{
-    remove_stack_navigation_block, render_stack_navigation_block, upsert_stack_navigation_block,
     MAX_STACK_NAV_BODY_BYTES, STACK_NAV_BEGIN_MARKER, STACK_NAV_END_MARKER,
+    remove_stack_navigation_block, render_stack_navigation_block, upsert_stack_navigation_block,
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
@@ -16,7 +16,7 @@ use providers::transport::{
 };
 use providers::{github::GithubAdapter, gitlab::GitlabAdapter};
 use reqwest::{Method, Request, StatusCode};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackId, StackNavigationJoin, StackNavigationLink, StackNavigationView};
 

@@ -1,6 +1,6 @@
 use crate::{config, owned_runtime};
 use providers_remote::HostSshAgent;
-use rustix::fs::{statat, AtFlags};
+use rustix::fs::{AtFlags, statat};
 use serde::Deserialize;
 use shared_errors::{DaemonBootstrapError, Error};
 use std::path::PathBuf;
@@ -29,7 +29,7 @@ pub fn prepare() -> owned_runtime::Result<HostSshAgent> {
         Err(DaemonBootstrapError::Io { source, .. })
             if source.kind() == std::io::ErrorKind::NotFound =>
         {
-            return Ok(HostSshAgent::disabled())
+            return Ok(HostSshAgent::disabled());
         }
         Err(error) => return Err(error),
     };

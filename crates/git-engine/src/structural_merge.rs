@@ -4,12 +4,12 @@ use shared_errors::Result;
 
 use crate::structural_identity::{BaseEntityId, ByteSpan, EntityKey, RegionIndex};
 use crate::structural_match::{
-    invalid_tree, match_structural_triplet_within, slot, slot_mut, Budget, Flow, Halt,
-    SideMatching, StructuralMatchOutcome, TripletMatching, MAX_MATCH_COMPARISONS,
+    Budget, Flow, Halt, MAX_MATCH_COMPARISONS, SideMatching, StructuralMatchOutcome,
+    TripletMatching, invalid_tree, match_structural_triplet_within, slot, slot_mut,
 };
 use crate::structural_parse::{
-    BlobSide, ParsedBlob, ParsedNode, ParsedTriplet, StructuralDecline, StructuralDeclineReason,
-    StructuralLanguage, MAX_STRUCTURAL_DEPTH,
+    BlobSide, MAX_STRUCTURAL_DEPTH, ParsedBlob, ParsedNode, ParsedTriplet, StructuralDecline,
+    StructuralDeclineReason, StructuralLanguage,
 };
 
 pub const STRUCTURAL_MERGE_VERSION: u32 = 1;
@@ -640,11 +640,7 @@ fn ordered_order(base: &[usize], ours: &[usize], theirs: &[usize]) -> Option<Vec
 }
 
 fn keyed_order(base: &[ItemKey], ours: &[ItemKey], theirs: &[ItemKey]) -> Vec<ItemKey> {
-    if ours == base && theirs != base {
-        theirs.to_vec()
-    } else {
-        ours.to_vec()
-    }
+    if ours == base && theirs != base { theirs.to_vec() } else { ours.to_vec() }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

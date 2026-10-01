@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use git2::{build::CheckoutBuilder, Oid, Repository, ResetType, Signature, Sort};
+use git2::{Oid, Repository, ResetType, Signature, Sort, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{CommitMoveDirection, ConsequenceBlocker, DestructiveOperation, HistoryEdit};
 use tempfile::TempDir;

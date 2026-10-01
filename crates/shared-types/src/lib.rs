@@ -1,9 +1,9 @@
 pub mod account_registry;
 
 pub use account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountSelection,
-    AccountToolKind, RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
-    ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION,
+    ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference,
+    AccountId, AccountProfile, AccountRegistry, AccountSelection, AccountToolKind,
+    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
 };
 
 pub mod agent_lease;
@@ -45,7 +45,7 @@ pub mod local_review;
 pub mod local_review_threads;
 pub mod review_marks;
 
-pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
+pub use endpoint::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
 pub use local_checks::*;
 pub use local_merge::{
     LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
@@ -82,22 +82,23 @@ pub mod saved_pr_view_ipc;
 pub mod team_membership;
 
 pub use pr_query::{
-    PrQuery, PrQueryState, PR_QUERY_EMPTY_GROUP, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH,
-    PR_QUERY_MAX_LABEL_BYTES, PR_QUERY_MAX_TEXT_BYTES,
+    PR_QUERY_EMPTY_GROUP, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH, PR_QUERY_MAX_LABEL_BYTES,
+    PR_QUERY_MAX_TEXT_BYTES, PrQuery, PrQueryState,
 };
 pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
 pub use pull_request_inbox::{
-    ConditionalValidatorRecord, PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket,
-    PrInboxFilter, PrInboxLastUsedFilter, PrInboxListRequest, PrInboxPage, PrInboxPollOutcome,
-    PrInboxRow, PrInboxSyncSummary, SavedPrInboxFilterDto, SavedPrInboxFilterInput,
-    SavedPrInboxFilterPage, SavedPrInboxFilterRejectionDto, MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES,
-    MAX_CONDITIONAL_REQUEST_KEY_BYTES, MAX_CONDITIONAL_VALIDATORS, MAX_CONDITIONAL_VALIDATOR_BYTES,
+    ConditionalValidatorRecord, MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES,
+    MAX_CONDITIONAL_REQUEST_KEY_BYTES, MAX_CONDITIONAL_VALIDATOR_BYTES, MAX_CONDITIONAL_VALIDATORS,
     MAX_PR_INBOX_PAGES_PER_BUCKET, MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT,
+    PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxLastUsedFilter,
+    PrInboxListRequest, PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxSyncSummary,
+    SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
+    SavedPrInboxFilterRejectionDto,
 };
 pub use pull_request_ipc::{
-    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
-    PrSyncStatus, PrSyncSummary, MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE,
-    PULL_REQUEST_LIST_LIMIT,
+    MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE, NormalizedPullRequest,
+    PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
+    PrSyncStatus, PrSyncSummary,
 };
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
@@ -106,22 +107,22 @@ pub use review_draft_ipc::{
     SubmitReviewDraftRequest,
 };
 pub use saved_pr_view_ipc::{
-    SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,
-    SavedPrViewRejectionDto, SavedPrViewRejectionReason, SavedPrViewResultRow, SavedPrViewResults,
-    SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
+    SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT, SavedPrViewDto, SavedPrViewInput,
+    SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage, SavedPrViewRejectionDto,
+    SavedPrViewRejectionReason, SavedPrViewResultRow, SavedPrViewResults,
 };
 pub use team_membership::{
-    PrTeamMembershipStatus, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
-    ViewerTeamsOutcome, MAX_TEAM_IDENTIFIER_BYTES, MAX_VIEWER_TEAMS,
+    MAX_TEAM_IDENTIFIER_BYTES, MAX_VIEWER_TEAMS, PrTeamMembershipStatus,
+    PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
 };
 pub mod recovery;
 
 pub mod repository_configuration;
 
 pub use repository_configuration::{
-    resolve_configuration, ConfigurationRule, ConfigurationScope, EffectiveConfiguration,
-    McpDecision, McpPolicy, McpPolicyEntry, RepositoryConfiguration, ResolutionContext,
-    SkillReference, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+    ConfigurationRule, ConfigurationScope, EffectiveConfiguration, McpDecision, McpPolicy,
+    McpPolicyEntry, REPOSITORY_CONFIGURATION_SCHEMA_VERSION, RepositoryConfiguration,
+    ResolutionContext, SkillReference, resolve_configuration,
 };
 
 pub use recovery::{
@@ -137,56 +138,55 @@ pub mod review_repository;
 pub use review_repository::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRepositoryProgress};
 
 pub use dependency_insights::{
-    default_enabled_ecosystems, AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding,
-    AdvisoryFreshness, AdvisoryIdentifier, AdvisoryProvenance, AdvisoryRangeKind, AdvisorySeverity,
-    AdvisorySeverityScale, AdvisorySourceKind, AdvisoryVersionRange, ConstraintKind,
-    DeclaredConstraint, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
-    DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
-    DependencyInsightSettings, DependencyInsightStatus, DependencyRepositoryTarget, Ecosystem,
-    EcosystemAdvisoryCount, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState,
-    ResolvedVersion, SourceSpan, SyncAdvisoryCorpusRequest, TransmittablePackageName,
-    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS,
-    DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
-    DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEMS, DEPENDENCY_ECOSYSTEM_COUNT,
-    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_INSIGHT_STATUSES,
-    DEPENDENCY_INSIGHT_STATUS_COUNT, MAX_ADVISORY_AFFECTED_VERSIONS, MAX_ADVISORY_ALIASES,
-    MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES,
-    MAX_ADVISORY_FINDINGS, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
-    MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES,
-    MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_SELECTION_ID_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
-    MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS, OSV_BULK_EXPORT_SOURCE_NAME,
-    PACKAGE_SOURCES, PACKAGE_SOURCE_COUNT,
+    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS, AdvisoryBundleProvenance,
+    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
+    AdvisoryProvenance, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
+    AdvisorySourceKind, AdvisoryVersionRange, ConstraintKind, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
+    DEFAULT_ADVISORY_SYNC_CADENCE_HOURS, DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEM_COUNT,
+    DEPENDENCY_ECOSYSTEMS, DEPENDENCY_INSIGHT_STATUS_COUNT, DEPENDENCY_INSIGHT_STATUSES,
+    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint, DependencyAnalysisScope,
+    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
+    DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
+    DependencyRepositoryTarget, Ecosystem, EcosystemAdvisoryCount, MAX_ADVISORY_AFFECTED_VERSIONS,
+    MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES,
+    MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS, MAX_ADVISORY_LINKS,
+    MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS, MAX_DEPENDENCY_INSIGHTS,
+    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_SELECTION_ID_BYTES,
+    MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS,
+    OSV_BULK_EXPORT_SOURCE_NAME, PACKAGE_SOURCE_COUNT, PACKAGE_SOURCES, PackageSource,
+    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, SourceSpan,
+    SyncAdvisoryCorpusRequest, TransmittablePackageName, default_enabled_ecosystems,
 };
 
 pub use review_analysis::{
-    validate_id, validate_oid, validate_repository_path, validate_text, InboxRanking,
-    InboxRankingSignal, InboxScoreComponent, InboxSignalValue, RankedInboxRow, ReviewAnalysis,
-    ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisPage,
+    INBOX_RANKING_POLICY_VERSION, InboxRanking, InboxRankingSignal, InboxScoreComponent,
+    InboxSignalValue, MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    MAX_REVIEW_ANCHOR_SPAN_LINES, MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_ID_BYTES,
+    MAX_REVIEW_PATH_BYTES, MAX_REVIEW_TITLE_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION, RankedInboxRow,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisPage,
     ReviewAnalysisPageValidator, ReviewAnalysisScope, ReviewBranch, ReviewChangeKind,
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
     ReviewInventoryFile, ReviewInventoryTruncationReason, ReviewLineUnavailableReason,
     ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId, ReviewPriority, ReviewSection,
     ReviewSectionTree, ReviewStack, ReviewStackSummary, ReviewStackTree, ReviewTree,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, INBOX_RANKING_POLICY_VERSION,
-    MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_ANCHOR_SPAN_LINES,
-    MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES,
-    MAX_REVIEW_TITLE_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, validate_id, validate_oid,
+    validate_repository_path, validate_text,
 };
 pub use review_anchor::{
-    AnchorConfidence, AnchorOrphanReason, AnchorPathMapping, AnchorResolution, AnchorSnippet,
-    DiffSide, HeadTransition, ReviewAnchor, ANCHOR_CONTEXT_LINES,
+    ANCHOR_CONTEXT_LINES, AnchorConfidence, AnchorOrphanReason, AnchorPathMapping,
+    AnchorResolution, AnchorSnippet, DiffSide, HeadTransition, ReviewAnchor,
 };
 pub use review_order::{
+    DEFAULT_MAX_STACK_FILES, DEFAULT_MAX_SYMBOL_FANOUT, DEFAULT_MIN_STACK_FILES,
+    DEFAULT_PRIMARY_SCORE_FLOOR, DEFAULT_SECONDARY_SCORE_FLOOR, MAX_REVIEW_DERIVATION_RULES,
+    MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_GLOB_WILDCARDS, MAX_REVIEW_ORDER_RULE_OVERRIDES,
+    MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_REPOSITORY_ID_BYTES, MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE,
+    MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KIND_COUNT,
+    REVIEW_RELATION_KINDS, REVIEW_ROLE_COUNT, REVIEW_ROLES, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS,
     ReviewDerivationRule, ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleOverride,
     ReviewOrderRuleTable, ReviewOrderRules, ReviewRelation, ReviewRelationEvidence,
     ReviewRelationKind, ReviewRelationWeight, ReviewRole, ReviewScoreComponent, ReviewSignal,
-    ReviewSignalValue, ReviewSignalWeight, ReviewStackCohesion, DEFAULT_MAX_STACK_FILES,
-    DEFAULT_MAX_SYMBOL_FANOUT, DEFAULT_MIN_STACK_FILES, DEFAULT_PRIMARY_SCORE_FLOOR,
-    DEFAULT_SECONDARY_SCORE_FLOOR, MAX_REVIEW_DERIVATION_RULES, MAX_REVIEW_GLOB_BYTES,
-    MAX_REVIEW_GLOB_WILDCARDS, MAX_REVIEW_ORDER_RULE_OVERRIDES, MAX_REVIEW_RELATION_WEIGHT,
-    MAX_REVIEW_REPOSITORY_ID_BYTES, MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE, MAX_REVIEW_SYMBOL_BYTES,
-    REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KINDS, REVIEW_RELATION_KIND_COUNT,
-    REVIEW_ROLES, REVIEW_ROLE_COUNT, REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID,
+    ReviewSignalValue, ReviewSignalWeight, ReviewStackCohesion, UNRELATED_STACK_ID,
     UNRELATED_STACK_TITLE,
 };
 
@@ -204,9 +204,9 @@ pub mod stack;
 
 pub use stack::{
     ChangeRequestKey, ConfirmStackSubmissionRequest, ForeignStackTool, ObservedBranchTip,
-    ProviderRepositoryKey, Stack, StackAffectedRef, StackBackupRestore, StackCheckoutRefresh,
-    StackEdge, StackForeignSnapshot, StackId, StackImportBindingHint, StackImportOutcome,
-    StackImportPreview, StackImportRecord, StackImportVerificationIssue,
+    ProviderRepositoryKey, STACK_SCHEMA_VERSION, Stack, StackAffectedRef, StackBackupRestore,
+    StackCheckoutRefresh, StackEdge, StackForeignSnapshot, StackId, StackImportBindingHint,
+    StackImportOutcome, StackImportPreview, StackImportRecord, StackImportVerificationIssue,
     StackImportVerificationReason, StackMembershipChoice, StackMembershipKeep,
     StackMergeBaseCollapse, StackMergeDetection, StackMergeKind, StackMergePatchPairing,
     StackMergeProviderHint, StackMergedParent, StackNativeChainOverride, StackNavigationJoin,
@@ -223,7 +223,6 @@ pub use stack::{
     StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
     StackSubmissionRemoteTip, StackSubmissionUncertainDelivery, StackSyntheticAnchorVerdict,
     StackUnimportableItem, StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason,
-    STACK_SCHEMA_VERSION,
 };
 
 pub mod submodule;
@@ -1291,10 +1290,10 @@ mod issue_source;
 mod issue_tracker;
 pub use issue_source::{ConnectedIssue, IssueSource};
 pub use issue_tracker::{
-    RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerAsset, TrackerAssignee,
-    TrackerColor, TrackerConnection, TrackerField, TrackerIssueListFailure,
-    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProject,
-    TrackerProjectLookupFailure, TrackerUnavailableReason, MAX_REPOSITORY_ISSUE_PREFIXES,
+    MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome,
+    TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection, TrackerField,
+    TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview,
+    TrackerProject, TrackerProjectLookupFailure, TrackerUnavailableReason,
 };
 
 mod repository_provider_link;

@@ -3,8 +3,8 @@ use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
 use crate::sql_support::{
-    open_before_stack_binding_source_repository, open_in, revert_after, scratch,
     STACK_BINDING_SOURCE_REPOSITORY_VERSION, STACK_REPOSITORY_IDENTITY,
+    open_before_stack_binding_source_repository, open_in, revert_after, scratch,
 };
 
 const STACK_ID: &str = "stack-fork-origin-migration";

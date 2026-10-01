@@ -12,13 +12,13 @@ use shared_types::{
     WorktreeViewPatch, WorktreeViewState,
 };
 
+use crate::SqlStore;
 use crate::error::store_err;
-use crate::schema::{worktree_view_state_key, WORKTREE_VIEW_STATE_TABLE};
+use crate::schema::{WORKTREE_VIEW_STATE_TABLE, worktree_view_state_key};
+use crate::sql::DURABLE_RECORD_LIST_LIMIT;
 use crate::sql::durable_records;
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::tables::DURABLE_WORKTREE_VIEW_STATE_TABLE;
-use crate::sql::DURABLE_RECORD_LIST_LIMIT;
-use crate::SqlStore;
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const LAST_PERSISTED_NANOS_BYTES: usize = 8;
@@ -845,7 +845,7 @@ fn recover_oversized_view_state(
             | RecoverableField::WorkingRowKey
             | RecoverableField::SelectedSha
             | RecoverableField::InspectionSelectedPath => {
-                return Err(recovery("selection candidate in regular recovery"))
+                return Err(recovery("selection candidate in regular recovery"));
             }
         };
         remaining -= savings;

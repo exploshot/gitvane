@@ -1,8 +1,8 @@
 use store::{AnchorState, ReviewDraftState, ReviewDraftVerdict};
 
 use crate::sql_support::{
-    draft_comment, open_in, review_draft, scratch, seed_chain, seeded_id, seeded_oid,
-    BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, REVIEW_DRAFT_ID_SEED,
+    BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, REVIEW_DRAFT_ID_SEED, draft_comment, open_in,
+    review_draft, scratch, seed_chain, seeded_id, seeded_oid,
 };
 
 const SINGLE_ROW: usize = 1;

@@ -6,7 +6,7 @@ use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error};
 use crate::sql::limits::{
     LIST_OVERFLOW_PROBE_ROWS, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
 };
-use crate::sql::records::{fold_login, ProviderAccountRecord};
+use crate::sql::records::{ProviderAccountRecord, fold_login};
 use crate::sql::tables::PROVIDER_ACCOUNT_TABLE;
 use crate::sql::types::{ProviderHost, RecordId, StoredProviderKind};
 

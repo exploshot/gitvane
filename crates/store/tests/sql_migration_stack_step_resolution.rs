@@ -4,8 +4,8 @@ use diesel::prelude::*;
 use store::{StackOperationStateRecord, StoredStackResolutionTier, StoredStackStepState};
 
 use crate::sql_support::{
-    open_before_durable, revert_through, scratch, seeded_id, stack_operation, stack_step_resolved,
-    STACK_REPOSITORY_IDENTITY,
+    STACK_REPOSITORY_IDENTITY, open_before_durable, revert_through, scratch, seeded_id,
+    stack_operation, stack_step_resolved,
 };
 
 const RESOLUTION_VERSION: &str = "00000000000020";

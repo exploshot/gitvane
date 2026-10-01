@@ -7,7 +7,7 @@ use shared_types::{
 };
 
 use crate::sql::db_models::DbConditionalRequestValidator;
-use crate::sql::error::{map_backend_error, unwrap_transaction, SqlTransactionError};
+use crate::sql::error::{SqlTransactionError, map_backend_error, unwrap_transaction};
 use crate::sql::schema::conditional_request_validator::dsl as validator_dsl;
 use crate::sql::tables::CONDITIONAL_REQUEST_VALIDATOR_TABLE;
 

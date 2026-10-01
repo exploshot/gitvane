@@ -213,7 +213,7 @@ impl Failure {
                 _ => {
                     return Self::Local(Error::RemoteProtocol {
                         reason: shared_errors::RemoteProtocolRefusal::InvalidEnvelope,
-                    })
+                    });
                 }
             },
             None => remote_code(error.code),

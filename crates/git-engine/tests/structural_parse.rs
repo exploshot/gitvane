@@ -3,9 +3,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use git_engine::structural_parse::{
-    parse_structural_triplet, parse_structural_triplet_with_cancel, BlobSide,
-    StructuralDeclineReason, StructuralLanguage, StructuralParseOutcome, MAX_STRUCTURAL_BLOB_BYTES,
-    MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES,
+    BlobSide, MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES,
+    StructuralDeclineReason, StructuralLanguage, StructuralParseOutcome, parse_structural_triplet,
+    parse_structural_triplet_with_cancel,
 };
 use serde::Deserialize;
 

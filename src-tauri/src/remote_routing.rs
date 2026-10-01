@@ -1,5 +1,5 @@
 use shared_errors::Error;
-use shared_types::endpoint::{parse_repository_endpoint, REMOTE_SCHEME};
+use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::RpcResponse;
 use shared_types::remote_workers::{
@@ -14,8 +14,8 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
 use super::workers::{RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile};
 use super::{
-    outcome_unknown_ipc_error, rpc_failure_ipc_error, transport, LocalJobReservation,
-    RemoteWindowRegistry, TransportReply,
+    LocalJobReservation, RemoteWindowRegistry, TransportReply, outcome_unknown_ipc_error,
+    rpc_failure_ipc_error, transport,
 };
 use crate::error::IpcError;
 

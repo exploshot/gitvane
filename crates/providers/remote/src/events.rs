@@ -8,15 +8,15 @@ use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneJobUpdate, CloneProgressFrame, CloneProgressMethod, CloneProgressOrder,
 };
-use shared_types::remote_events::{RepositoryInvalidation, MAX_INVALIDATION_BYTES};
+use shared_types::remote_events::{MAX_INVALIDATION_BYTES, RepositoryInvalidation};
 use shared_types::remote_protocol::{
-    JsonRpcVersion, RemoteCloneJobId, RemoteIncarnationId, RemoteSessionId, RequestId,
-    REMOTE_PROTOCOL_VERSION,
+    JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteCloneJobId, RemoteIncarnationId,
+    RemoteSessionId, RequestId,
 };
 use shared_types::remote_workers::WorkerOutputFrame;
 use tokio::sync::mpsc;
 
-use crate::connection::{transport, Cancellation};
+use crate::connection::{Cancellation, transport};
 
 pub const CLONE_PROGRESS_QUEUE_EXHAUSTED: &str = "clone progress queue capacity exhausted";
 pub const CLONE_PROGRESS_STREAM_CLOSED: &str = "clone progress stream closed";
@@ -138,8 +138,8 @@ impl ClientInvalidations {
         }
     }
 }
-pub(crate) fn client_invalidation_channel(
-) -> (mpsc::Sender<RepositoryInvalidation>, Cancellation, ClientInvalidations) {
+pub(crate) fn client_invalidation_channel()
+-> (mpsc::Sender<RepositoryInvalidation>, Cancellation, ClientInvalidations) {
     let (sender, receiver) = mpsc::channel(MAX_PENDING_EVENTS);
     let discontinuity = Cancellation::default();
     (sender, discontinuity.clone(), ClientInvalidations { receiver, discontinuity })
@@ -232,8 +232,8 @@ impl ClientCloneProgress {
     }
 }
 
-pub(crate) fn client_clone_progress_channel(
-) -> (mpsc::Sender<CloneProgressFrame>, Cancellation, ClientCloneProgress) {
+pub(crate) fn client_clone_progress_channel()
+-> (mpsc::Sender<CloneProgressFrame>, Cancellation, ClientCloneProgress) {
     let (sender, receiver) = mpsc::channel(MAX_PENDING_CLONE_PROGRESS);
     let disconnected = Cancellation::default();
     (sender, disconnected.clone(), ClientCloneProgress { receiver, disconnected })

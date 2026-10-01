@@ -2,17 +2,17 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use git2::{IndexAddOption, Repository, Signature};
 use git_engine::{
-    exact_tree_to_tree_review_evidence, ReviewDiffFileEvidence, ReviewDiffLineOrigin,
-    ReviewDiffPatchEvidence,
+    ReviewDiffFileEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
+    exact_tree_to_tree_review_evidence,
 };
+use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{analyze_pull_request, analyze_pull_request_with_rules_and_phase_durations};
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
-    provider::ProviderKind, DiffSide, ReviewAnalysisInventory, ReviewAnalysisScope,
-    ReviewChangeKind, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
-    ReviewOrderRuleTable, ReviewPriority,
+    DiffSide, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind,
+    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile, ReviewOrderRuleTable,
+    ReviewPriority, provider::ProviderKind,
 };
 use tempfile::TempDir;
 

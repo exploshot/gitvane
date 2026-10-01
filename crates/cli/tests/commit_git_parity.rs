@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{gv_in, repository, AUTHOR, EMAIL};
+use common::{AUTHOR, EMAIL, gv_in, repository};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

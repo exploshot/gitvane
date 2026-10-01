@@ -3,13 +3,13 @@ mod download;
 mod record;
 
 pub use archive::{
-    inspect_archive, AdvisoryPackages, ArchiveInspection, MAX_ADVISORY_ARCHIVE_ENTRIES,
-    MAX_ADVISORY_COMPRESSION_RATIO, MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES,
+    AdvisoryPackages, ArchiveInspection, MAX_ADVISORY_ARCHIVE_ENTRIES,
+    MAX_ADVISORY_COMPRESSION_RATIO, MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES, inspect_archive,
 };
 pub use download::{
-    download_bundle, AdvisoryDownload, AdvisoryResponse, AdvisoryTransport, BundleBody,
-    BundleFuture, BundleRequest, ReqwestAdvisoryTransport, StagedAdvisoryBundle,
-    ADVISORY_BUNDLE_DEADLINE_SECONDS, OSV_BULK_ORIGIN_ALLOWLIST,
+    ADVISORY_BUNDLE_DEADLINE_SECONDS, AdvisoryDownload, AdvisoryResponse, AdvisoryTransport,
+    BundleBody, BundleFuture, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, ReqwestAdvisoryTransport,
+    StagedAdvisoryBundle, download_bundle,
 };
 pub use record::{MAX_ADVISORY_JSON_DEPTH, MAX_ADVISORY_JSON_NODES};
 

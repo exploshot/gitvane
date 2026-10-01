@@ -1,7 +1,7 @@
 use std::{fs, process::Command};
 
-use git2::{ConfigLevel, Repository};
 use git_engine::GitEnvironmentPolicy;
+use git2::{ConfigLevel, Repository};
 use shared_types::CommitIdentity;
 
 const CHILD_CASE: &str = "GITVANE_COMMIT_IDENTITY_CASE";
@@ -85,8 +85,8 @@ fn identity_fixture_child() {
     let path = repo.workdir().unwrap().to_str().unwrap();
     let result = match case.as_str() {
         "caller" | "scrub" => {
-            std::env::set_var("GIT_AUTHOR_NAME", "Caller Author");
-            std::env::set_var("GIT_AUTHOR_EMAIL", "caller@example.test");
+            unsafe { std::env::set_var("GIT_AUTHOR_NAME", "Caller Author") };
+            unsafe { std::env::set_var("GIT_AUTHOR_EMAIL", "caller@example.test") };
             let policy = if case == "caller" {
                 GitEnvironmentPolicy::HonourCaller
             } else {

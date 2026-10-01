@@ -3,8 +3,8 @@ use crate::common;
 use clap::Parser;
 use common::{gv_in, json_in, repository};
 use gitvane_cli::{
-    commands::{history::HistoryCommand, Command},
     Cli,
+    commands::{Command, history::HistoryCommand},
 };
 use serde_json::Value;
 use std::path::Path;

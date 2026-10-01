@@ -1,12 +1,12 @@
 use diesel::prelude::*;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
-    AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier, AdvisorySeverity, AdvisoryVersionRange,
-    Ecosystem, ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS,
+    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS, AdvisoryFinding,
+    AdvisoryFreshness, AdvisoryIdentifier, AdvisorySeverity, AdvisoryVersionRange, Ecosystem,
     MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES, MIN_ADVISORY_CORPUS_BYTES,
 };
 use store::advisory::{
-    AdvisoryPackage, AdvisoryStore, ADVISORY_DATABASE_FILE_NAME, MILLIS_PER_HOUR,
+    ADVISORY_DATABASE_FILE_NAME, AdvisoryPackage, AdvisoryStore, MILLIS_PER_HOUR,
 };
 use tempfile::TempDir;
 

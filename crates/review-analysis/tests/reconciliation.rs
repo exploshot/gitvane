@@ -3,14 +3,14 @@ use std::path::Path;
 
 use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{
-    analyze_pull_request, reconcile_review_capture, ProviderPatchCoverage,
-    ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
-    ProviderReviewFileStatus, ReviewInventorySource,
+    ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewInventorySource,
+    analyze_pull_request, reconcile_review_capture,
 };
 use shared_errors::Error;
 use shared_types::{
-    provider::ProviderKind, ReviewAnalysisScope, ReviewFileLineCoverage,
-    ReviewLineUnavailableReason, MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_PATH_BYTES,
+    MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_PATH_BYTES, ReviewAnalysisScope,
+    ReviewFileLineCoverage, ReviewLineUnavailableReason, provider::ProviderKind,
 };
 use tempfile::TempDir;
 

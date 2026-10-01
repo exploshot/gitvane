@@ -6,8 +6,8 @@ use shared_errors::{Error, Result, SavedPrViewRejection};
 use crate::sql::db_models::DbSavedPrView;
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::filter::{
-    unsupported_predicate, SavedPrViewDefect, SavedPrViewFailure, SavedPrViewLoad,
-    SavedPrViewRecord,
+    SavedPrViewDefect, SavedPrViewFailure, SavedPrViewLoad, SavedPrViewRecord,
+    unsupported_predicate,
 };
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::tables::SAVED_PR_VIEW_TABLE;

@@ -2,9 +2,9 @@ use providers::contract::time::Clock;
 use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::pr_query::PrQuery;
 use shared_types::saved_pr_view_ipc::{
-    SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,
-    SavedPrViewRejectionDto, SavedPrViewResultRow, SavedPrViewResults, SAVED_PR_VIEW_LIST_LIMIT,
-    SAVED_PR_VIEW_MATCH_LIMIT,
+    SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT, SavedPrViewDto, SavedPrViewInput,
+    SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage, SavedPrViewRejectionDto,
+    SavedPrViewResultRow, SavedPrViewResults,
 };
 
 use crate::inbox_filters::rejection_reason;
@@ -34,11 +34,7 @@ fn preset_ids(account_id: &store::RecordId) -> Result<Vec<store::RecordId>, Erro
 }
 
 fn origin(presets: &[store::RecordId], id: &store::RecordId) -> SavedPrViewOrigin {
-    if presets.contains(id) {
-        SavedPrViewOrigin::Preset
-    } else {
-        SavedPrViewOrigin::Custom
-    }
+    if presets.contains(id) { SavedPrViewOrigin::Preset } else { SavedPrViewOrigin::Custom }
 }
 
 fn saved_view_dto(
@@ -50,7 +46,7 @@ fn saved_view_dto(
         None => {
             return Err(Error::Validation {
                 reason: format!("{STORED_VIEW_UNSCOPED}: {}", record.id.as_str()),
-            })
+            });
         }
     };
     let marker = origin(presets, &record.id);

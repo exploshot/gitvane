@@ -1,7 +1,7 @@
-use crate::remote_connect::{is_absolute_remote_path, ssh_label, HOST_BYTES, USER_BYTES};
+use crate::remote_connect::{HOST_BYTES, USER_BYTES, is_absolute_remote_path, ssh_label};
 use crate::remote_protocol::{
-    JsonRpcVersion, ProtocolText, RemoteCloneJobId, RemoteIncarnationId, RemoteSessionId,
-    RequestId, MAX_IDENTIFIER_BYTES, REMOTE_PROTOCOL_VERSION,
+    JsonRpcVersion, MAX_IDENTIFIER_BYTES, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteCloneJobId,
+    RemoteIncarnationId, RemoteSessionId, RequestId,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
@@ -262,7 +262,7 @@ impl TryFrom<String> for CloneUrl {
                 return Ok(Self { text: value, transport: CloneTransport::Ssh, host });
             }
             None if value.contains(SCHEME_SEPARATOR) => {
-                return Err(refusal(RemoteCloneRefusal::UnsupportedTransport))
+                return Err(refusal(RemoteCloneRefusal::UnsupportedTransport));
             }
             None => return Err(invalid_url()),
         };

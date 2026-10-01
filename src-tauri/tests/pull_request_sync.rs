@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 
 use gitvane_core::provider_adapter::sync_pull_requests_with_source;
 use gitvane_core::pull_request_sync::{
-    classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
-    map_reviewer_state, partial_sync_in_progress, sync_pull_requests, PullRequestPageSource,
     MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE,
-    PROVIDER_RESPONSE_FAILURE_CODE, UNCLASSIFIED_FAILURE_MESSAGE,
+    PROVIDER_RESPONSE_FAILURE_CODE, PullRequestPageSource, UNCLASSIFIED_FAILURE_MESSAGE,
+    classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
+    map_reviewer_state, partial_sync_in_progress, sync_pull_requests,
 };
 use gitvane_core::pull_request_teams::TeamMembershipSource;
 use gitvane_core::pull_requests::list_cached_pull_requests_for_scope;
@@ -42,11 +42,11 @@ use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::PrSyncSummary as PrSyncSummaryDto;
 use shared_types::{ViewerTeams, ViewerTeamsOutcome};
 use store::{
-    open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
-    PullRequestPage, PullRequestReviewerKind as StoreReviewerKind,
+    CredentialReference, MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, ProviderAccountRecord,
+    ProviderRepositoryRecord, PullRequestPage, PullRequestReviewerKind as StoreReviewerKind,
     PullRequestReviewerState as StoreReviewerState, PullRequestState, PullRequestSyncFailure,
     PullRequestSyncScope, PullRequestSyncStatus, RecordId, SqlStore, StoredDeployment,
-    StoredProviderKind, MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES,
+    StoredProviderKind, open_app_sql_store,
 };
 use tempfile::TempDir;
 
@@ -121,11 +121,9 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
             UNCLASSIFIED_FAILURE_MESSAGE,
         )
     );
-    assert!(!failure
-        .provider_cause()
-        .expect("unclassified cause")
-        .message()
-        .contains(sensitive_detail));
+    assert!(
+        !failure.provider_cause().expect("unclassified cause").message().contains(sensitive_detail)
+    );
 
     let settlement = Error::LeaseSettlement {
         operation: "repository_mutation",
@@ -1657,8 +1655,7 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
     let state = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
     assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited));
-    let expected_checkpoint =
-        "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true";
+    let expected_checkpoint = "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true";
     assert_eq!(state.next_cursor.as_deref(), Some(expected_checkpoint));
 
     let resumed_state =

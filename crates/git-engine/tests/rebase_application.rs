@@ -363,10 +363,9 @@ fn checkout_failure_rolls_back_publication_and_retries() {
     assert_eq!(state["phase"], "Replay");
     let name = Path::new(&pause.sequencer_path).file_name().unwrap().to_str().unwrap();
     for suffix in ["original", "result"] {
-        assert!(fixture
-            .repository
-            .find_reference(&format!("refs/ngg/rebase/{name}/{suffix}"))
-            .is_err());
+        assert!(
+            fixture.repository.find_reference(&format!("refs/ngg/rebase/{name}/{suffix}")).is_err()
+        );
     }
     fs::remove_file(lock).unwrap();
     let retry = session_pause(Path::new(&pause.sequencer_path));

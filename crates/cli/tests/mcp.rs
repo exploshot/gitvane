@@ -3,10 +3,10 @@ use crate::common;
 use clap::CommandFactory;
 use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
 use gitvane_cli::{
-    mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT},
     Cli,
+    mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
@@ -243,10 +243,12 @@ fn every_tool_schema_rejects_clap_rejected_missing_inputs() {
             .clone();
         let empty = json!({});
         let unknown = json!({"unknown_schema_field": true});
-        assert!(command
-            .clone()
-            .try_get_matches_from([command.get_name(), "--unknown_schema_field"])
-            .is_err());
+        assert!(
+            command
+                .clone()
+                .try_get_matches_from([command.get_name(), "--unknown_schema_field"])
+                .is_err()
+        );
         assert!(!schema_accepts(&tool["inputSchema"], &unknown), "{name} accepts unknown input");
         if command.clone().try_get_matches_from([command.get_name()]).is_err() {
             assert!(!schema_accepts(&tool["inputSchema"], &empty), "{name} accepts empty input");
@@ -560,12 +562,14 @@ fn optional_empty_ref_array_matches_clap_and_mcp_dispatch() {
     assert!(!tools.is_empty(), "tool inventory unexpectedly empty");
     let log = tools.iter().find(|tool| tool["name"] == "log").unwrap();
     let arguments = json!({"refs": []});
-    assert!(Cli::command()
-        .find_subcommand("log")
-        .unwrap()
-        .clone()
-        .try_get_matches_from(["log"])
-        .is_ok());
+    assert!(
+        Cli::command()
+            .find_subcommand("log")
+            .unwrap()
+            .clone()
+            .try_get_matches_from(["log"])
+            .is_ok()
+    );
     assert!(schema_accepts(&log["inputSchema"], &arguments));
     let actual = server.send(&json!({
         "jsonrpc": "2.0", "id": 101, "method": "tools/call",

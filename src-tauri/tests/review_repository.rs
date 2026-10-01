@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use proc_macro2::{TokenStream, TokenTree};
-use syn::{parse::Parser, punctuated::Punctuated, FnArg, Item, Path, Token, Type};
+use syn::{FnArg, Item, Path, Token, Type, parse::Parser, punctuated::Punctuated};
 
 const EXPECTED_COMMAND_COUNT: usize = 245;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
@@ -125,6 +125,8 @@ fn analysis_and_cached_lookup_require_invocation_scoped_progress() {
         argument,
         FnArg::Typed(argument) if matches!(argument.pat.as_ref(), syn::Pat::Ident(name) if name.ident == "queue")
     )));
-    assert!(include_str!("../src/review_analysis_commands.rs")
-        .contains("enqueue_current_with_progress"));
+    assert!(
+        include_str!("../src/review_analysis_commands.rs")
+            .contains("enqueue_current_with_progress")
+    );
 }

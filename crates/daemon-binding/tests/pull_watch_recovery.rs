@@ -13,7 +13,7 @@ use shared_types::{BranchCreateRequest, PullPolicy, PullRequest, PullStatus};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 

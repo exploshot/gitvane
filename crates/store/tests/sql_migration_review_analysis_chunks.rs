@@ -2,11 +2,11 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Integer, Text};
 use diesel_migrations::MigrationHarness;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::{ReviewAnalysisManifest, ReviewAnalysisPage};
 use store::{
-    backfill_review_analysis_file_index, get_review_analysis_file, get_review_analysis_manifest,
-    get_review_analysis_page, open_migrated, sql_database_path, RecordId, MIGRATIONS,
+    MIGRATIONS, RecordId, backfill_review_analysis_file_index, get_review_analysis_file,
+    get_review_analysis_manifest, get_review_analysis_page, open_migrated, sql_database_path,
 };
 
 use crate::sql_review_analysis::{
@@ -734,8 +734,10 @@ fn assert_invalid_sibling_payloads(manifest: Value, page: Value) {
         serde_json::from_slice::<ReviewAnalysisManifest>(&invalid_manifest)
     {
         if let Ok(decoded_page) = serde_json::from_slice::<ReviewAnalysisPage>(&invalid_page) {
-            assert!(shared_types::ReviewAnalysis::from_pages(decoded_manifest, vec![decoded_page])
-                .is_err());
+            assert!(
+                shared_types::ReviewAnalysis::from_pages(decoded_manifest, vec![decoded_page])
+                    .is_err()
+            );
         }
     }
     diesel::sql_query(

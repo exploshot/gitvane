@@ -1,1 +1,3 @@
-struct Request { id: u64 }
+struct Request {
+    id: u64,
+}

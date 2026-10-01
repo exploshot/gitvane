@@ -5,19 +5,19 @@ use diesel_migrations::MigrationHarness;
 use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::{PrQuery, PrQueryState};
 use store::{
-    parse_persisted_filter, preset_id, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, RecordId, SavedViewFilter,
     CURRENT_ACCOUNT_IDENTITY, DEFAULT_PRESET_COUNT, MAX_LABEL_BYTES, PRESET_ASSIGNED_TO_ME_NAME,
     PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME, PRESET_FAILING_CI_SLOT, PRESET_ID_PREFIX,
     PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_SLOT, PULL_REQUEST_LIST_LIMIT,
-    SAVED_PR_VIEW_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
-    SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
+    ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewerKind, PullRequestReviewerState,
+    PullRequestState, RecordId, SAVED_PR_VIEW_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES,
+    SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SavedViewFilter,
+    parse_persisted_filter, preset_id,
 };
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, pull_request, repository, revert_after,
-    saved_pr_view, scratch, seeded_id, seeded_oid, stack, stack_node, BASE_TIMESTAMP,
-    PROVIDER_ACCOUNT_LOGIN,
+    BASE_TIMESTAMP, PROVIDER_ACCOUNT_LOGIN, open_in, provider_account, provider_repository,
+    pull_request, repository, revert_after, saved_pr_view, scratch, seeded_id, seeded_oid, stack,
+    stack_node,
 };
 
 const FIRST_REPOSITORY_SEED: &str = "d4";
@@ -1428,11 +1428,9 @@ fn current_account_presets_follow_a_renamed_login_after_reconnect() {
         let matches = matching(&mut connection, &view.filter);
         assert!(!matches.is_empty(), "{} did not match renamed login", view.name);
         assert!(matches.iter().any(|record| record.id == current.id));
-        assert!(view
-            .filter
-            .to_validated_json()
-            .expect("filter")
-            .contains(CURRENT_ACCOUNT_IDENTITY));
+        assert!(
+            view.filter.to_validated_json().expect("filter").contains(CURRENT_ACCOUNT_IDENTITY)
+        );
     }
 }
 
@@ -1472,11 +1470,9 @@ fn migration_rewrites_legacy_account_identifiers_to_the_current_account_symbol()
     assert_eq!(loaded.views.len(), 3);
     assert!(loaded.rejected.is_empty());
     for view in loaded.views {
-        assert!(view
-            .filter
-            .to_validated_json()
-            .expect("filter")
-            .contains(CURRENT_ACCOUNT_IDENTITY));
+        assert!(
+            view.filter.to_validated_json().expect("filter").contains(CURRENT_ACCOUNT_IDENTITY)
+        );
     }
 }
 
@@ -2418,9 +2414,9 @@ fn account_scoped_upsert_rejects_a_new_view_for_another_account() {
             reason: SavedPrViewRejection::NotOwnedByAccount { view_id }
         }) if view_id == foreign.id.as_str()
     ));
-    assert!(store::find_saved_pr_view(&mut connection, &foreign.id)
-        .expect("view lookup")
-        .is_none());
+    assert!(
+        store::find_saved_pr_view(&mut connection, &foreign.id).expect("view lookup").is_none()
+    );
 
     let mut unscoped = saved_pr_view(None);
     unscoped.id = seeded_id(UNSCOPED_VIEW_SEED);
@@ -2432,9 +2428,9 @@ fn account_scoped_upsert_rejects_a_new_view_for_another_account() {
             reason: SavedPrViewRejection::NotOwnedByAccount { view_id }
         }) if view_id == unscoped.id.as_str()
     ));
-    assert!(store::find_saved_pr_view(&mut connection, &unscoped.id)
-        .expect("view lookup")
-        .is_none());
+    assert!(
+        store::find_saved_pr_view(&mut connection, &unscoped.id).expect("view lookup").is_none()
+    );
 }
 
 #[test]

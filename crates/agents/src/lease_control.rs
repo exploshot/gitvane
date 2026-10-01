@@ -1,5 +1,5 @@
-use crate::lease_validation::{validate_absolute_path, validate_label};
 use crate::LeaseId;
+use crate::lease_validation::{validate_absolute_path, validate_label};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{LeaseError, LeaseResult};

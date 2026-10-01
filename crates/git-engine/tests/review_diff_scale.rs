@@ -2,11 +2,11 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use git2::{IndexAddOption, Repository, Signature};
 use git_engine::{
-    checked_review_file_diff, exact_tree_to_tree_review_evidence, ReviewDiffFileEvidence,
-    ReviewDiffPatchEvidence,
+    ReviewDiffFileEvidence, ReviewDiffPatchEvidence, checked_review_file_diff,
+    exact_tree_to_tree_review_evidence,
 };
+use git2::{IndexAddOption, Repository, Signature};
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffHunk, DiffLineOrigin};
 use tempfile::TempDir;

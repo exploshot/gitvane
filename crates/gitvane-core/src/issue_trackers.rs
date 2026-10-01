@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use providers::contract::auth::ApiToken;
@@ -12,9 +12,9 @@ use providers::issue_tracker::{
 };
 use shared_errors::Error;
 use shared_types::{
-    BranchRef, RefKind, RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome,
-    TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
-    TrackerIssuePreview, TrackerProjectLookupFailure, MAX_REPOSITORY_ISSUE_PREFIXES,
+    BranchRef, MAX_REPOSITORY_ISSUE_PREFIXES, RefKind, RepositoryTrackerBinding,
+    RepositoryTrackerBindingsOutcome, TrackerConnection, TrackerIssueListFailure,
+    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
 };
 use tokio::sync::Mutex;
 

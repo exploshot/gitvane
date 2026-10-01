@@ -1,6 +1,6 @@
 use serde_json::Value;
 use shared_errors::Result;
-use shared_types::{PrInboxBucket, MAX_PR_INBOX_PAGES_PER_BUCKET};
+use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket};
 
 use crate::contract::{
     capability::CapabilityOutcome,
@@ -8,10 +8,10 @@ use crate::contract::{
     inbox::{
         InboxRepositoryRef, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage,
     },
-    sync::{PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE},
+    sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestSyncState},
 };
 use crate::github::page_query;
-use crate::gitlab::{GitlabAdapter, GITLAB_QUERY_STATE_OPENED};
+use crate::gitlab::{GITLAB_QUERY_STATE_OPENED, GitlabAdapter};
 use crate::gitlab_sync::{
     extract_page_number, parse_gitlab_item_for_project, reject_duplicate_items,
 };

@@ -1,5 +1,5 @@
-use serde::{de::DeserializeOwned, Serialize};
-use serde_json::{json, Value};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use shared_types::{AnchorResolution, ConsequenceBlocker, DestructiveOperation, HistoryEdit};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -23,8 +23,10 @@ fn history_edits_use_camel_case_commit_identity() {
     for value in values {
         round_trip::<HistoryEdit>(value);
     }
-    assert!(serde_json::from_value::<HistoryEdit>(json!({"kind": "drop", "commit_oid": "abc"}))
-        .is_err());
+    assert!(
+        serde_json::from_value::<HistoryEdit>(json!({"kind": "drop", "commit_oid": "abc"}))
+            .is_err()
+    );
 }
 
 #[test]
@@ -39,10 +41,12 @@ fn destructive_operations_use_camel_case_for_all_variant_fields() {
     for value in values {
         round_trip::<DestructiveOperation>(value);
     }
-    assert!(serde_json::from_value::<DestructiveOperation>(
-        json!({"kind": "resetHard", "branch_name": "topic", "target_oid": "abc"})
-    )
-    .is_err());
+    assert!(
+        serde_json::from_value::<DestructiveOperation>(
+            json!({"kind": "resetHard", "branch_name": "topic", "target_oid": "abc"})
+        )
+        .is_err()
+    );
 }
 
 #[test]

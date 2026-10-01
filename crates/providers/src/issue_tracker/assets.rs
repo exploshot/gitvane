@@ -1,12 +1,12 @@
 use super::{
-    config::within_base_path, failure, validate_issue_id, TrackerClient,
-    ValidatedTrackerConnection, REQUEST_LIMIT,
+    REQUEST_LIMIT, TrackerClient, ValidatedTrackerConnection, config::within_base_path, failure,
+    validate_issue_id,
 };
 use crate::wire;
 use image::{ImageEncoder, ImageFormat, ImageReader, Limits};
 use reqwest::{
-    header::{AUTHORIZATION, CONTENT_TYPE},
     StatusCode, Url,
+    header::{AUTHORIZATION, CONTENT_TYPE},
 };
 use serde_json::Value;
 use shared_errors::Result;

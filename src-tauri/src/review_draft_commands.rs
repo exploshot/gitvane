@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use gitvane_core::provider_adapter::ReviewSubmission;
 use gitvane_core::review_drafts::{
+    ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture,
     compute_anchor_context_hash_in_repository, confirm_review_draft_submission_impl,
     delete_draft_comment_impl, discard_review_draft_impl, reopen_unconfirmed_review_draft_impl,
-    save_review_draft_impl, submit_review_draft_impl, ConnectedAccountIdentity,
-    ReviewDraftProvider, ReviewProviderFuture,
+    save_review_draft_impl, submit_review_draft_impl,
 };
 use providers::contract::time::SystemClock;
 use shared_errors::Error;
@@ -17,8 +17,8 @@ use shared_types::review_draft_ipc::{
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
-use crate::provider_commands::{submit_review_to_provider, ProviderService};
+use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
+use crate::provider_commands::{ProviderService, submit_review_to_provider};
 
 impl ReviewDraftProvider for ProviderService {
     fn connected_account_identity<'a>(

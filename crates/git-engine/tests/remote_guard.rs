@@ -8,10 +8,10 @@ use credentials::{
 };
 use git2::{CertificateCheckStatus, CredentialType, ErrorClass, ErrorCode};
 use guard::{
-    allowed_credential_kinds, certificate_pin, classify_remote_error, credential_request,
-    into_cred, is_scp_like_remote_url, matched_endpoint, sanitized_remote_message, scrubbed_detail,
-    url_without_userinfo, validated_fetch_refspec, validated_push_refspec, CredentialAttempts,
-    FirstSeen, MAX_CREDENTIAL_ATTEMPTS,
+    CredentialAttempts, FirstSeen, MAX_CREDENTIAL_ATTEMPTS, allowed_credential_kinds,
+    certificate_pin, classify_remote_error, credential_request, into_cred, is_scp_like_remote_url,
+    matched_endpoint, sanitized_remote_message, scrubbed_detail, url_without_userinfo,
+    validated_fetch_refspec, validated_push_refspec,
 };
 use shared_errors::{Error, TransportCause};
 
@@ -411,9 +411,9 @@ fn a_fetch_refspec_accepts_git_destinations_and_rejects_invalid_syntax() {
     let refused_syntax =
         ["^refs/heads/private/*:refs/remotes/origin/private/*", "^+refs/heads/private/*"];
     assert!(!accepted.is_empty());
-    assert!(accepted
-        .iter()
-        .any(|refspec| refspec.contains(ref_prefixes::REMOTE_BRANCH_REF_PREFIX)));
+    assert!(
+        accepted.iter().any(|refspec| refspec.contains(ref_prefixes::REMOTE_BRANCH_REF_PREFIX))
+    );
     for refspec in &accepted {
         assert_eq!(validated_fetch_refspec(refspec).expect("tracking destination"), *refspec);
     }

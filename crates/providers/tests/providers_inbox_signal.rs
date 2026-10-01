@@ -12,13 +12,13 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::{
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
     conditional::ValidatorCapture, jitter::Jitter, origin::InstanceOrigin,
-    rate_limit::RateLimitLedger, ApiClient, HttpResponse, HttpTransport, ResponseFuture,
-    TransportResult,
+    rate_limit::RateLimitLedger,
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Request, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
 use shared_errors::{Error, Result};
 
@@ -317,7 +317,9 @@ async fn gitlab_without_a_total_reports_changed_on_every_poll() {
     );
     assert_eq!(
         review,
-        format!("/api/v4/merge_requests?state=opened&scope=all&reviewer_id={GITLAB_ACCOUNT}&non_archived=true&per_page=1&order_by=updated_at&sort=desc")
+        format!(
+            "/api/v4/merge_requests?state=opened&scope=all&reviewer_id={GITLAB_ACCOUNT}&non_archived=true&per_page=1&order_by=updated_at&sort=desc"
+        )
     );
     assert_eq!(transport.header(2, IF_NONE_MATCH), None);
     transport.assert_exhausted(4);

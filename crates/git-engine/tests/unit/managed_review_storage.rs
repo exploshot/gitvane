@@ -1,5 +1,5 @@
 use super::{activity_lease, eviction_lease, require_owned_empty_single_link_file};
-use crate::managed_review::{Error, Rejection, DIRECTORY_FLAGS};
+use crate::managed_review::{DIRECTORY_FLAGS, Error, Rejection};
 use rustix::fs::Mode;
 use std::{fs::File, os::fd::OwnedFd};
 

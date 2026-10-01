@@ -97,9 +97,5 @@ fn phase_label(phase: RebaseRecoveryPhase) -> &'static str {
 }
 
 fn bool_label(value: bool) -> &'static str {
-    if value {
-        YES
-    } else {
-        NO
-    }
+    if value { YES } else { NO }
 }

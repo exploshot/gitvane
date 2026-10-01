@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agents::{
-    start_owned_process, LeaseError, LeaseResult, LeaseService, SystemLeaseClock,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, MIN_WORKER_OUTPUT_UPDATES, WORKER_PROCESS_RUNTIME_OPERATION,
+    LeaseError, LeaseResult, LeaseService, MIN_WORKER_OUTPUT_UPDATES, SystemLeaseClock,
+    WORKER_PROCESS_RUNTIME_OPERATION, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_process,
 };
 use shared_errors::{Error, WorkerError};
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate, WorkerTaskInput};
@@ -141,7 +141,7 @@ async fn run_one(
                 name: definition.name,
                 status: LocalCheckStatus::LaunchFailed { reason },
                 output_excerpt: String::new(),
-            })
+            });
         }
     };
     let worktree = git_engine::create_local_check_worktree(repo_path, head_oid)?;
@@ -208,7 +208,7 @@ async fn execute_in_worktree(
                     reason: bounded_reason(&error.to_string()),
                 },
                 output_excerpt: String::new(),
-            })
+            });
         }
     };
     let waited = process.wait().await;
@@ -235,14 +235,14 @@ pub fn classify_wait(
                 None => {
                     return LocalCheckStatus::LaunchFailed {
                         reason: bounded_reason(&error.error.to_string()),
-                    }
+                    };
                 }
             }
         }
         Err(error) => {
             return LocalCheckStatus::LaunchFailed {
                 reason: bounded_reason(&error.error.to_string()),
-            }
+            };
         }
     };
     match outcome {

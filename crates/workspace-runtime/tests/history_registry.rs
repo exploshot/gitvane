@@ -5,9 +5,9 @@ use shared_types::{
 use std::sync::Arc;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::mutations::MutationOperation;
-use workspace_runtime::reads::{execute_read, ReadOperation, ReadServices};
+use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, GitScheduler) {
     let root = tempfile::tempdir().unwrap();

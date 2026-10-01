@@ -136,7 +136,7 @@ fn read_private_token(path: &Path) -> Result<RedactedToken> {
     use std::fs::File;
     use std::os::unix::fs::MetadataExt;
 
-    use rustix::fs::{openat, Mode, OFlags, CWD};
+    use rustix::fs::{CWD, Mode, OFlags, openat};
 
     let handle = openat(
         CWD,

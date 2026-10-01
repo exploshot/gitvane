@@ -2,14 +2,14 @@ use std::collections::HashSet;
 
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::{
-    PrInboxChangedEvent, PrInboxProviderFailure, PrInboxStaleReason, PR_INBOX_CHANGED_EVENT,
+    PR_INBOX_CHANGED_EVENT, PrInboxChangedEvent, PrInboxProviderFailure, PrInboxStaleReason,
 };
 use shared_types::{
-    ConditionalValidatorRecord, NormalizedPullRequest, PrInboxAccountState, PrInboxAccountStatus,
-    PrInboxBucket, PrInboxFilter, PrInboxLastUsedFilter, PrInboxPage, PrInboxPollOutcome,
-    PrInboxRow, PrInboxSyncSummary, PrQuery, PrQueryState, PrTeamMembershipStatus,
-    PrTeamMembershipUnavailableReason, SavedPrInboxFilterDto, SavedPrViewOrigin,
-    MAX_CONDITIONAL_VALIDATOR_BYTES,
+    ConditionalValidatorRecord, MAX_CONDITIONAL_VALIDATOR_BYTES, NormalizedPullRequest,
+    PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxLastUsedFilter,
+    PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxSyncSummary, PrQuery, PrQueryState,
+    PrTeamMembershipStatus, PrTeamMembershipUnavailableReason, SavedPrInboxFilterDto,
+    SavedPrViewOrigin,
 };
 
 const CONNECTION_ID: &str = "connection-1";

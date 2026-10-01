@@ -7,9 +7,9 @@ use shared_types::ForeignStackTool;
 
 use super::source::{bounded_row_count, bounded_text, entry_present, read_bounded};
 use super::{
-    schema_unsupported, tool_busy, ForeignBranch, ForeignFork, ForeignRead, ForeignStack,
-    ForeignStackDetection, FOREIGN_STACK_JSON_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
-    FOREIGN_STACK_MAX_STACKS,
+    FOREIGN_STACK_JSON_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES, FOREIGN_STACK_MAX_STACKS,
+    ForeignBranch, ForeignFork, ForeignRead, ForeignStack, ForeignStackDetection,
+    schema_unsupported, tool_busy,
 };
 
 pub(crate) const TOOL_LABEL: &str = "gh-stack";

@@ -15,13 +15,13 @@ use shared_errors::{
     SshDirectoryError, SshHostSpecsError,
 };
 use shared_types::remote_clone::{
-    CloneCancelOutcome, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
-    REMOTE_CLONE_PROGRESS_EVENT,
+    CloneCancelOutcome, CloneProgressFrame, CloneStartOutcome, REMOTE_CLONE_PROGRESS_EVENT,
+    RemoteCloneRequest,
 };
 use shared_types::remote_connect::{
-    RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing,
-    RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent, SshConfigHosts,
-    REMOTE_REPOSITORY_EVENT,
+    REMOTE_REPOSITORY_EVENT, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
+    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent,
+    SshConfigHosts,
 };
 use shared_types::remote_events::RepositoryInvalidation;
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
@@ -31,7 +31,7 @@ use shared_types::remote_protocol::{
 };
 use shared_types::remote_workers::{WorkerControlOperation, WorkerOutputFrame};
 use shared_types::{
-    parse_repository_endpoint, JobCancelRequest, JobId, JobProgress, PullStatus, RepositoryEndpoint,
+    JobCancelRequest, JobId, JobProgress, PullStatus, RepositoryEndpoint, parse_repository_endpoint,
 };
 use tauri::ipc::Channel;
 use tauri::{Emitter, State};
@@ -1255,7 +1255,7 @@ pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
                 worktree_path: refusal.worktree,
                 owner: refusal.owner,
                 task_id: refusal.task_id,
-            })
+            });
         }
         (RpcFailureCode::OutcomeUnknown, _) => return outcome_unknown_ipc_error(),
         (RpcFailureCode::HostCredentialUnavailable, _) => {

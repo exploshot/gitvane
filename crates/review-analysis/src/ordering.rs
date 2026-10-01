@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, Result};
 use shared_types::{
-    ReviewBranch, ReviewChangeKind, ReviewNodeId, ReviewNodeRanking, ReviewOrderReason,
-    ReviewOrderRuleTable, ReviewPriority, ReviewRelationKind, ReviewRole, ReviewScoreComponent,
-    ReviewSignal, ReviewSignalValue, REVIEW_SIGNALS,
+    REVIEW_SIGNALS, ReviewBranch, ReviewChangeKind, ReviewNodeId, ReviewNodeRanking,
+    ReviewOrderReason, ReviewOrderRuleTable, ReviewPriority, ReviewRelationKind, ReviewRole,
+    ReviewScoreComponent, ReviewSignal, ReviewSignalValue,
 };
 
 use crate::graph::RelationGraph;

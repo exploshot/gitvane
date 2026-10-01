@@ -3,12 +3,12 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    ConstraintKind, PackageSource, SourceSpan, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES,
-    MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+    ConstraintKind, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES,
+    MAX_DEPENDENCY_VERSION_BYTES, PackageSource, SourceSpan,
 };
 use toml::{Spanned, Value};
 
-use super::{input, CargoAnalysisInput, CargoDocumentParser, ParsedCargoManifest};
+use super::{CargoAnalysisInput, CargoDocumentParser, ParsedCargoManifest, input};
 
 const DEPENDENCY_TABLE_COUNT: usize = 3;
 
@@ -158,11 +158,7 @@ pub(super) fn parse(
 }
 
 fn root_manifest_path(root: &str) -> String {
-    if root.is_empty() {
-        "Cargo.toml".to_owned()
-    } else {
-        format!("{root}/Cargo.toml")
-    }
+    if root.is_empty() { "Cargo.toml".to_owned() } else { format!("{root}/Cargo.toml") }
 }
 
 pub(super) fn document(text: &str, path: &str) -> Result<Manifest> {

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
 use ngg::provider_commands::ProviderService;
@@ -103,9 +103,9 @@ async fn reopening_restores_exact_account_credentials_and_keeps_missing_profiles
         *credentials.loaded.lock().unwrap(),
         vec![profile(1).account.connection_id, profile(2).account.connection_id]
     );
-    assert!(!serde_json::to_string(&listing)
-        .unwrap()
-        .contains("fixture-credential-never-in-profile"));
+    assert!(
+        !serde_json::to_string(&listing).unwrap().contains("fixture-credential-never-in-profile")
+    );
     credentials.present.lock().unwrap().insert(profile(2).account.connection_id);
     let retried = service.restore().await.unwrap();
     assert_eq!(retried.accounts.len(), 2);

@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use providers_remote::HostSshAgent;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 
 #[test]

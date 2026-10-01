@@ -1,8 +1,8 @@
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
-use git2::{build::CheckoutBuilder, Oid, Repository, Signature};
+use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
 use rustix::{fs::Mode, process::umask};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
 

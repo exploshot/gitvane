@@ -2,14 +2,14 @@
 use agents::{LeaseService, SystemLeaseClock};
 use shared_errors::Error;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::repository_lease_admin::{inspect_repository_lease, RepositoryLeaseState};
+use workspace_runtime::repository_lease_admin::{RepositoryLeaseState, inspect_repository_lease};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::stack_mutation::execute_guarded_stack_mutation;
 

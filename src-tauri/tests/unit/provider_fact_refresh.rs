@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gitvane_core::provider_adapter::CONFLICT_DETAIL_RETRY_SECONDS;
 use providers::transport::{HttpResponse, ResponseFuture};
-use reqwest::{header::HeaderMap, StatusCode};
+use reqwest::{StatusCode, header::HeaderMap};
 use serde_json::json;
 
 use super::*;

@@ -1,7 +1,7 @@
 use crate::config::{self, PrivateConfig};
 use rustix::fs::{
-    flock, fstat, open, openat, statat, unlinkat, AtFlags, Dir, FileType, FlockOperation, Mode,
-    OFlags, Stat,
+    AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, Stat, flock, fstat, open, openat, statat,
+    unlinkat,
 };
 use shared_errors::DaemonBootstrapError as Error;
 use std::fs::File;

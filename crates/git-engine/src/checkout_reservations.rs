@@ -53,7 +53,7 @@ pub(crate) fn require_available(
 
 #[cfg(unix)]
 fn read_head(common: &Path, name: &str) -> Result<Vec<u8>, Error> {
-    use rustix::fs::{open, openat, Mode, OFlags};
+    use rustix::fs::{Mode, OFlags, open, openat};
     use std::io::Read;
     let directory_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let root =
@@ -95,7 +95,7 @@ fn refusal(detail: impl Into<String>) -> Error {
 
 #[cfg(unix)]
 fn reservation_names(common: &Path) -> Result<Vec<String>, Error> {
-    use rustix::fs::{open, openat, Dir, Mode, OFlags};
+    use rustix::fs::{Dir, Mode, OFlags, open, openat};
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let root = open(common, flags, Mode::empty()).map_err(|error| refusal(error.to_string()))?;
     let entries = match openat(&root, ADMIN_DIRECTORY, flags, Mode::empty()) {

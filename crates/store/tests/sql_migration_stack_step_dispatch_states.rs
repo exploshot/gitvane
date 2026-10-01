@@ -4,14 +4,14 @@ use diesel::sql_types::Text;
 use diesel_migrations::MigrationHarness;
 use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
 use store::{
-    StackOperationStateRecord, StoredStackOperationKind, StoredStackResolutionTier,
-    StoredStackStepAction, StoredStackStepState, MIGRATIONS,
+    MIGRATIONS, StackOperationStateRecord, StoredStackOperationKind, StoredStackResolutionTier,
+    StoredStackStepAction, StoredStackStepState,
 };
 
 use crate::sql_support::{
-    applied_migration_versions, open_before_stack_binding_source_repository, open_in, revert_after,
-    scratch, stack_operation, stack_step, stack_step_resolved,
-    STACK_BINDING_SOURCE_REPOSITORY_VERSION, STACK_REPOSITORY_IDENTITY,
+    STACK_BINDING_SOURCE_REPOSITORY_VERSION, STACK_REPOSITORY_IDENTITY, applied_migration_versions,
+    open_before_stack_binding_source_repository, open_in, revert_after, scratch, stack_operation,
+    stack_step, stack_step_resolved,
 };
 
 const STEP_DISPATCH_VERSION: &str = "00000000000032";

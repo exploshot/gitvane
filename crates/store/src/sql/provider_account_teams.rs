@@ -5,7 +5,7 @@ use shared_errors::{Error, Result};
 use shared_types::ViewerTeams;
 
 use crate::sql::db_models::{DbProviderAccountTeam, DbProviderAccountTeamRefresh};
-use crate::sql::error::{map_backend_error, unwrap_transaction, SqlTransactionError};
+use crate::sql::error::{SqlTransactionError, map_backend_error, unwrap_transaction};
 use crate::sql::schema::provider_account_team::dsl as team_dsl;
 use crate::sql::schema::provider_account_team_refresh::dsl as refresh_dsl;
 use crate::sql::tables::{PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE, PROVIDER_ACCOUNT_TEAM_TABLE};

@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use shared_errors::Result;
 use shared_types::dependency_insights::{
     AdvisoryProvenance, ConstraintKind, DeclaredConstraint, DependencyIdentity, DependencyInsight,
-    DependencyInsightStatus, Ecosystem, PackageSource, ReleaseAvailability, ResolutionState,
-    ResolvedVersion, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_VERSION_BYTES,
+    DependencyInsightStatus, Ecosystem, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_VERSION_BYTES,
+    PackageSource, ReleaseAvailability, ResolutionState, ResolvedVersion,
 };
 
 use document::Document;

@@ -1,8 +1,8 @@
+use crate::GlobalArgs;
 use crate::output::write_output;
-use crate::reply::{to_value, Failure, Output, Reply, EXIT_SUCCESS};
+use crate::reply::{EXIT_SUCCESS, Failure, Output, Reply, to_value};
 use crate::target::Target;
 use crate::views;
-use crate::GlobalArgs;
 use clap::Subcommand;
 use serde::Serialize;
 use serde_json::Value;
@@ -12,15 +12,15 @@ use std::future::Future;
 use std::io::Read;
 use std::process::Command;
 use std::process::{ExitStatus, Stdio};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use workspace_runtime::repository_lease_admin::{
-    break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseState,
-    RepositoryLeaseView,
+    RepositoryLeaseState, RepositoryLeaseView, break_repository_lease, hold_repository_lease,
+    inspect_repository_lease,
 };
 use workspace_runtime::repository_leases::{
-    RepositoryLeaseHandoff, HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV,
+    HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseHandoff,
 };
 
 const LIST_ABOUT: &str = "Show the lease held on this repository, if any";
@@ -200,11 +200,7 @@ async fn take(
     if let Some(failure) = failure {
         output = output.with_partial_failure(failure);
     }
-    if exit_code == EXIT_SUCCESS {
-        Ok(output)
-    } else {
-        Ok(output.with_exit_status(exit_code))
-    }
+    if exit_code == EXIT_SUCCESS { Ok(output) } else { Ok(output.with_exit_status(exit_code)) }
 }
 
 pub(crate) async fn take_in_process<F, Fut>(

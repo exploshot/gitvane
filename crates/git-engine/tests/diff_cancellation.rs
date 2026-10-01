@@ -39,11 +39,7 @@ fn callback_cancellation_returns_original_typed_error_and_uncancelled_output_is_
     let interrupted = Cell::new(0);
     let result = git_engine::get_diff_with_checkpoint(path, &target, &|| {
         interrupted.set(interrupted.get() + 1);
-        if interrupted.get() == 5 {
-            Err(cancelled())
-        } else {
-            Ok(())
-        }
+        if interrupted.get() == 5 { Err(cancelled()) } else { Ok(()) }
     });
     assert_eq!(interrupted.get(), 5);
     assert!(interrupted.get() < calls.get());
@@ -53,11 +49,7 @@ fn callback_cancellation_returns_original_typed_error_and_uncancelled_output_is_
     let selected = Cell::new(0);
     let result = git_engine::get_diff_file_with_checkpoint(path, &target, "file.txt", &|| {
         selected.set(selected.get() + 1);
-        if selected.get() == 6 {
-            Err(cancelled())
-        } else {
-            Ok(())
-        }
+        if selected.get() == 6 { Err(cancelled()) } else { Ok(()) }
     });
     assert_eq!(selected.get(), 6);
     assert!(matches!(result, Err(Error::JobCancelled { sequence: 7, .. })));

@@ -1,6 +1,6 @@
-use crate::daemon_artifact::{decode_daemon_artifact_manifest, DaemonArtifactManifest};
+use crate::daemon_artifact::{DaemonArtifactManifest, decode_daemon_artifact_manifest};
 use crate::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
-use crate::remote_path::{is_valid_ssh_absolute_path, MAX_SSH_ABSOLUTE_PATH_BYTES};
+use crate::remote_path::{MAX_SSH_ABSOLUTE_PATH_BYTES, is_valid_ssh_absolute_path};
 use crate::remote_protocol::ProtocolText;
 use serde::{Deserialize, Serialize};
 use shared_errors::DaemonBootstrapError;

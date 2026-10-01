@@ -5,13 +5,13 @@ use guarded_transport_execution::execute_transport;
 use shared_errors::Error;
 use shared_types::{FetchRequest, JobId, PullPolicy, PullRequest, PullStatus, PushRequest};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::reads::{execute_read, ReadOperation, ReadServices};
+use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::transport::TransportOperation;
 

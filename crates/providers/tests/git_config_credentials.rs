@@ -211,8 +211,8 @@ fn noninteractive_fill_honors_askpass_with_terminal_prompts_disabled() {
         temp.path(),
         "#!/bin/sh\ncase \"$1\" in\n  Username*) printf 'fixture-user\\n' ;;\n  Password*) printf 'askpass-secret\\n' ;;\nesac\n",
     );
-    std::env::set_var("GIT_ASKPASS", script);
-    std::env::set_var("GIT_TERMINAL_PROMPT", "1");
+    unsafe { std::env::set_var("GIT_ASKPASS", script) };
+    unsafe { std::env::set_var("GIT_TERMINAL_PROMPT", "1") };
     let source = GitConfigCredentialSource::with_interaction(
         repository.workdir().unwrap().to_path_buf(),
         false,
@@ -609,7 +609,7 @@ fn ssh_url_without_user_uses_the_ssh_config_user() {
     )
     .unwrap();
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
-    std::env::set_var("PATH", &bin);
+    unsafe { std::env::set_var("PATH", &bin) };
     let source = GitConfigCredentialSource::with_interaction(temp.path().to_path_buf(), false);
     assert!(matches!(
         source.credential(&ssh_request_without_user(true)),
@@ -631,7 +631,7 @@ fn ssh_url_without_user_falls_back_to_the_local_account_without_ssh() {
     assert!(!expected.is_empty());
     let bin = temp.path().join("empty-bin");
     std::fs::create_dir(&bin).unwrap();
-    std::env::set_var("PATH", &bin);
+    unsafe { std::env::set_var("PATH", &bin) };
     let source = GitConfigCredentialSource::with_interaction(temp.path().to_path_buf(), false);
     assert!(matches!(
         source.credential(&ssh_request_without_user(true)),

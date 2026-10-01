@@ -12,10 +12,9 @@ use providers::contract::{
         RepositoryIdentity, RepositoryLocator,
     },
     sync::{
-        checked_labels, PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer,
-        PullRequestReviewerKind, PullRequestReviewerState, PullRequestSyncCursor,
-        PullRequestSyncState, MAX_LABELS_SERIALIZED_BYTES, MAX_SYNC_CURSOR_BYTES, MAX_SYNC_LABELS,
-        MAX_SYNC_REVIEWERS,
+        MAX_LABELS_SERIALIZED_BYTES, MAX_SYNC_CURSOR_BYTES, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
+        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncState, checked_labels,
     },
     time::{Clock, SleepFuture, Sleeper},
 };
@@ -25,15 +24,15 @@ use providers::gitlab::{
     MAX_GITLAB_DIFF_PAGES, MAX_GITLAB_DIFF_READINESS_RETRIES,
 };
 use providers::transport::{
-    jitter::Jitter, origin::InstanceOrigin, pagination::DEFAULT_PAGE_SIZE,
-    rate_limit::RateLimitLedger, ApiClient, HttpResponse, HttpTransport, ResponseFuture,
-    TransportFault, TransportResult, MAX_RESPONSE_BYTES,
+    ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ResponseFuture, TransportFault,
+    TransportResult, jitter::Jitter, origin::InstanceOrigin, pagination::DEFAULT_PAGE_SIZE,
+    rate_limit::RateLimitLedger,
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Method, Request, StatusCode, Url,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
@@ -2379,8 +2378,7 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
         json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", Some("author1"), &[])]);
     let page2_items =
         json!([make_gitlab_mr_node(902, 2, 42, "MR 2", "opened", Some("author2"), &[])]);
-    let next_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
+    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
     let replies = vec![
         gitlab_ok_response(page1_items, Some(next_link), &[]),
         gitlab_ok_response(page2_items, None, &[]),
@@ -2634,8 +2632,7 @@ async fn a_gitlab_link_header_repeating_a_fetched_page_is_rejected() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
-    let repeated_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=1&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
+    let repeated_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=1&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
     let transport =
         ScriptedTransport::new(vec![gitlab_ok_response(items, Some(repeated_link), &[])]);
     let clock = TestClock::new();
@@ -2657,8 +2654,7 @@ async fn a_gitlab_link_header_changing_query_filters_is_rejected() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
-    let modified_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=opened&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
+    let modified_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=opened&order_by=created_at&sort=asc&with_merge_status_recheck=true>; rel=\"next\"";
     let transport =
         ScriptedTransport::new(vec![gitlab_ok_response(items, Some(modified_link), &[])]);
     let clock = TestClock::new();

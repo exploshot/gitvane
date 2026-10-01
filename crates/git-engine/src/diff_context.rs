@@ -383,7 +383,7 @@ fn checked_path(bytes: &[u8]) -> Option<PathBuf> {
 
 #[cfg(unix)]
 fn read_workdir(repo: &Repository, path: &Path) -> Result<Source, Error> {
-    use rustix::fs::{open, openat, Mode, OFlags};
+    use rustix::fs::{Mode, OFlags, open, openat};
     use std::io::Read;
     let root = repo
         .workdir()
@@ -407,7 +407,7 @@ fn read_workdir(repo: &Repository, path: &Path) -> Result<Source, Error> {
             Err(error)
                 if error == rustix::io::Errno::LOOP || error == rustix::io::Errno::NOTDIR =>
             {
-                return Ok(Source::Unavailable(TYPE_REASON))
+                return Ok(Source::Unavailable(TYPE_REASON));
             }
             Err(error) => return Err(io_error(error.into())),
         };

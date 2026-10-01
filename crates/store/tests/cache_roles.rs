@@ -215,12 +215,11 @@ fn cache_roles_are_process_scoped_and_cleanup_retains_live_owner() {
     let files = cache_files(root.path());
     assert_eq!(files.len(), 2, "two live roles must own distinct cache files");
     assert!(files.iter().all(|name| name != store::STORE_FILE_NAME));
-    assert!(store::get_commit_graph(
-        &gui_database,
-        &store::commit_graph_cache_key("cache-child", &[])
-    )
-    .unwrap()
-    .is_none());
+    assert!(
+        store::get_commit_graph(&gui_database, &store::commit_graph_cache_key("cache-child", &[]))
+            .unwrap()
+            .is_none()
+    );
     finish_child(&mut daemon);
 
     let first = store::CacheInstance::cli().unwrap();

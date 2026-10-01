@@ -10,34 +10,34 @@ mod stacks;
 mod titles;
 mod tokens;
 pub use reconciliation::{
-    reconcile_review_capture, ProviderPatchCoverage, ProviderReviewCandidateSource,
-    ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
-    ReconciledReviewCapture, ReviewInventoryDiscrepancy, ReviewInventorySource,
-    ReviewReconciliationProof,
+    ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReconciledReviewCapture,
+    ReviewInventoryDiscrepancy, ReviewInventorySource, ReviewReconciliationProof,
+    reconcile_review_capture,
 };
 
 use git_engine::{
-    build_anchor, exact_tree_to_tree_review_evidence, AnchorRequest, ReviewDiffEofMarkerEvidence,
-    ReviewDiffFileEvidence, RevisionBlobReader, RevisionBlobSource, RevisionText,
+    AnchorRequest, ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, RevisionBlobReader,
+    RevisionBlobSource, RevisionText, build_anchor, exact_tree_to_tree_review_evidence,
 };
 
 use crate::graph::{FileFacts, RelationGraph, SectionFacts};
 use crate::ordering::{
-    kind_order, order_group, priority_for, ranking_for, score_node, OrderedNode,
+    OrderedNode, kind_order, order_group, priority_for, ranking_for, score_node,
 };
 use crate::phase::PhaseTimer;
-use crate::tokens::{language_family, rust_module_scopes, tokenize_hunk, LanguageFamily};
+use crate::tokens::{LanguageFamily, language_family, rust_module_scopes, tokenize_hunk};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::{
-    DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffSide, InboxRanking, InboxRankingSignal,
-    InboxScoreComponent, InboxSignalValue, PrInboxAccountStatus, PrInboxRow, RankedInboxRow,
+    DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffSide, INBOX_RANKING_POLICY_VERSION,
+    InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue,
+    MAX_REVIEW_ANCHOR_SPAN_LINES, PR_INBOX_LIST_LIMIT, PrInboxAccountStatus, PrInboxRow,
+    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, RankedInboxRow,
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnchor,
     ReviewBranch, ReviewChangeKind, ReviewDensity, ReviewFile, ReviewFileLineCoverage,
     ReviewNodeId, ReviewOrderRuleTable, ReviewPriority, ReviewScoreComponent, ReviewSection,
     ReviewSectionTree, ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree,
-    INBOX_RANKING_POLICY_VERSION, MAX_REVIEW_ANCHOR_SPAN_LINES, PR_INBOX_LIST_LIMIT,
-    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, UNRELATED_STACK_ID,
-    UNRELATED_STACK_TITLE,
+    UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;

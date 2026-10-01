@@ -58,6 +58,7 @@ fn recorded_exit_does_not_hide_worker_failure() {
 fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
 }
+use shared_types::JobPhase;
 use shared_types::remote_clone::{
     CloneCredentialMode, CloneDepthMode, CloneDestination, CloneTransport, CloneUrl,
     RemoteCloneRequest,
@@ -65,10 +66,9 @@ use shared_types::remote_clone::{
 use shared_types::remote_protocol::{
     HandshakeNonce, JsonRpcVersion, ProtocolText, RequestId, RpcMethod,
 };
-use shared_types::JobPhase;
 use std::path::PathBuf;
 use std::time::Duration;
-use workspace_runtime::repository_scope::{repository_identity_from_directory, GrantSource};
+use workspace_runtime::repository_scope::{GrantSource, repository_identity_from_directory};
 const DEADLINE: Duration = Duration::from_secs(10);
 const CLONE_FIXTURE_URL: &str = "https://127.0.0.1:1/repo.git";
 
@@ -385,10 +385,15 @@ async fn configured_catalog_keeps_original_admissions_and_new_session_ids() {
     let identity = repository_identity_from_directory(root.path()).unwrap();
     scope.remove(&identity).unwrap();
     enroll(&scope, root.path());
-    assert!(binding
-        .execute(request(&first, a.repositories[0].grant_id.clone(), 1), Cancellation::default())
-        .await
-        .is_err());
+    assert!(
+        binding
+            .execute(
+                request(&first, a.repositories[0].grant_id.clone(), 1),
+                Cancellation::default()
+            )
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -626,12 +631,14 @@ async fn queued_remote_mutation_cannot_inherit_a_reenrolled_original_grant() {
     release.send(()).unwrap();
     held.await.unwrap().unwrap();
     assert!(matches!(mutation.await.unwrap(), Err(Error::RepositoryNotInSession { .. })));
-    assert!(git2::Repository::open(root.path())
-        .unwrap()
-        .index()
-        .unwrap()
-        .get_path(Path::new("change.txt"), 0)
-        .is_none());
+    assert!(
+        git2::Repository::open(root.path())
+            .unwrap()
+            .index()
+            .unwrap()
+            .get_path(Path::new("change.txt"), 0)
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -836,9 +843,11 @@ async fn host_clone_rejects_a_foreign_session_and_incarnation() {
     let host_grant = binding.host_grant(&first.session_id).unwrap();
     let destination = existing_destination(root.path());
     let operation = CloneOperation::Start(clone_request(&destination));
-    assert!(binding
-        .resolve_grant(&host_clone_request(&second, host_grant.clone(), 1, operation.clone()))
-        .is_err());
+    assert!(
+        binding
+            .resolve_grant(&host_clone_request(&second, host_grant.clone(), 1, operation.clone()))
+            .is_err()
+    );
     let mut wrong_incarnation = host_clone_request(&first, host_grant, 2, operation);
     wrong_incarnation.incarnation =
         RemoteIncarnationId::try_from("other-daemon-123456789".to_owned()).unwrap();

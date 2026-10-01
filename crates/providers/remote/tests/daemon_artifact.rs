@@ -9,7 +9,7 @@ use providers_remote::{load_daemon_artifact_catalog, verify_daemon_artifact_bund
 use sha2::{Digest, Sha256};
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::{
-    DaemonArtifactTarget, DAEMON_ARTIFACT_FILENAME, MAX_DAEMON_ARTIFACT_BYTES,
+    DAEMON_ARTIFACT_FILENAME, DaemonArtifactTarget, MAX_DAEMON_ARTIFACT_BYTES,
     MAX_DAEMON_ARTIFACT_MANIFEST_BYTES,
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;

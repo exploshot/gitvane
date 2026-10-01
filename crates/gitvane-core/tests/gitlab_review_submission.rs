@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::provider_adapter::{submit_review, Adapter, ReviewSubmission};
+use gitvane_core::provider_adapter::{Adapter, ReviewSubmission, submit_review};
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::dto::{DiffSide, DraftComment, ReviewVerdict};
 use providers::contract::identity::{
@@ -11,8 +11,8 @@ use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
 };
-use reqwest::{header::HeaderMap, Request, StatusCode};
-use serde_json::{json, Value};
+use reqwest::{Request, StatusCode, header::HeaderMap};
+use serde_json::{Value, json};
 use shared_types::provider::ProviderRepository;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

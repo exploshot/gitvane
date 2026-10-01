@@ -49,7 +49,7 @@ fn ensure_shim_on_path() {
     let shim_directory = shim_directory.to_str().unwrap();
     let current = std::env::var("PATH").unwrap_or_default();
     if !current.split(':').any(|segment| segment == shim_directory) {
-        std::env::set_var("PATH", format!("{shim_directory}:{current}"));
+        unsafe { std::env::set_var("PATH", format!("{shim_directory}:{current}")) };
     }
 }
 

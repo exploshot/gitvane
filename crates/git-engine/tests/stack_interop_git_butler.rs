@@ -4,20 +4,20 @@ use crate::stack_interop_support;
 use std::path::{Path, PathBuf};
 
 use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, ORIGIN, TRACKING_REF};
-use git2::Oid;
 use git_engine::{
     confirm_foreign_stack_import, detect_foreign_stack, preview_foreign_stack_import,
 };
-use rusqlite::{params, Connection, OpenFlags};
+use git2::Oid;
+use rusqlite::{Connection, OpenFlags, params};
 use sha2::{Digest, Sha256};
 use shared_errors::StackRejection;
 use shared_types::{
     ForeignStackTool, StackImportBindingHint, StackUnimportableItem, StackUnimportableReason,
 };
 use stack_interop_support::{
-    assert_files_unchanged, assert_validation, branch_commit, edge_triples, file_states, git_dir,
-    install_capture, main_tip, node_names, ref_snapshot, repo_path, request, stack_rejection,
-    IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS,
+    IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS, assert_files_unchanged, assert_validation,
+    branch_commit, edge_triples, file_states, git_dir, install_capture, main_tip, node_names,
+    ref_snapshot, repo_path, request, stack_rejection,
 };
 
 const TOOL: ForeignStackTool = ForeignStackTool::GitButler;
@@ -86,8 +86,7 @@ const INSERT_STATE: &str = "INSERT INTO vb_state (id, default_target_remote_name
      default_target_branch_name, default_target_sha) VALUES (1, ?1, ?2, ?3)";
 const INSERT_STACK: &str =
     "INSERT INTO vb_stacks (id, sort_order, in_workspace) VALUES (?1, ?2, ?3)";
-const INSERT_HEAD: &str =
-    "INSERT INTO vb_stack_heads (stack_id, position, name, head_sha, pr_number, archived) \
+const INSERT_HEAD: &str = "INSERT INTO vb_stack_heads (stack_id, position, name, head_sha, pr_number, archived) \
      VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 const WAL_PRAGMA: &str = "PRAGMA journal_mode = WAL";
 const PR_NUMBER: i64 = 42;

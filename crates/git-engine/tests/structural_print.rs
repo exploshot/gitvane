@@ -1,11 +1,11 @@
 use std::fs;
 use std::path::Path;
 
-use git_engine::structural_merge::{merge_structural_triplet, StructuralMergeOutcome};
+use git_engine::structural_merge::{StructuralMergeOutcome, merge_structural_triplet};
 use git_engine::structural_parse::{
-    parse_structural_triplet, StructuralLanguage, StructuralParseOutcome,
+    StructuralLanguage, StructuralParseOutcome, parse_structural_triplet,
 };
-use git_engine::structural_print::{print_merge_plan, PrintDeclineReason, PrintOutcome};
+use git_engine::structural_print::{PrintDeclineReason, PrintOutcome, print_merge_plan};
 use serde::Deserialize;
 
 const CORPUS: &str = "tests/fixtures/stack_restack_source";

@@ -74,16 +74,20 @@ async fn dropped_entity_change_survives_reopen_and_review_is_scoped() {
         .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
         .await
         .unwrap();
-    assert!(store
-        .list_dropped_entity_changes(OTHER_REPOSITORY.to_string(), STACK.to_string())
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(store
-        .list_dropped_entity_changes(REPOSITORY.to_string(), OTHER_STACK.to_string())
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        store
+            .list_dropped_entity_changes(OTHER_REPOSITORY.to_string(), STACK.to_string())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .list_dropped_entity_changes(REPOSITORY.to_string(), OTHER_STACK.to_string())
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let rows =
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
     assert_eq!(rows.len(), 1);
@@ -92,33 +96,39 @@ async fn dropped_entity_change_survives_reopen_and_review_is_scoped() {
     assert_eq!(rows[0].content_sha256, format!("{:x}", Sha256::digest(TEXT.as_bytes())));
     assert_eq!(rows[0].reviewed_at_unix_ms, None);
     let id = rows[0].id;
-    assert!(!store
-        .mark_dropped_entity_change_reviewed(
-            OTHER_REPOSITORY.to_string(),
-            STACK.to_string(),
-            id,
-            REVIEWED_AT
-        )
-        .await
-        .unwrap());
-    assert!(!store
-        .mark_dropped_entity_change_reviewed(
-            REPOSITORY.to_string(),
-            OTHER_STACK.to_string(),
-            id,
-            REVIEWED_AT
-        )
-        .await
-        .unwrap());
-    assert!(store
-        .mark_dropped_entity_change_reviewed(
-            REPOSITORY.to_string(),
-            STACK.to_string(),
-            id,
-            REVIEWED_AT
-        )
-        .await
-        .unwrap());
+    assert!(
+        !store
+            .mark_dropped_entity_change_reviewed(
+                OTHER_REPOSITORY.to_string(),
+                STACK.to_string(),
+                id,
+                REVIEWED_AT
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .mark_dropped_entity_change_reviewed(
+                REPOSITORY.to_string(),
+                OTHER_STACK.to_string(),
+                id,
+                REVIEWED_AT
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .mark_dropped_entity_change_reviewed(
+                REPOSITORY.to_string(),
+                STACK.to_string(),
+                id,
+                REVIEWED_AT
+            )
+            .await
+            .unwrap()
+    );
     drop(store);
     let reopened = store::open_app_sql_store(directory.path()).unwrap();
     let rows = reopened
@@ -217,15 +227,17 @@ async fn committed_rows_wait_for_completed_journal_state() {
             .len(),
         0
     );
-    assert!(!store
-        .mark_dropped_entity_change_reviewed(
-            REPOSITORY.to_string(),
-            STACK.to_string(),
-            FIRST_ROW_ID,
-            REVIEWED_AT,
-        )
-        .await
-        .unwrap());
+    assert!(
+        !store
+            .mark_dropped_entity_change_reviewed(
+                REPOSITORY.to_string(),
+                STACK.to_string(),
+                FIRST_ROW_ID,
+                REVIEWED_AT,
+            )
+            .await
+            .unwrap()
+    );
     diesel::sql_query(COMPLETE_OPERATION)
         .bind::<diesel::sql_types::Text, _>(OPERATION)
         .execute(&mut connection)

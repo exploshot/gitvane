@@ -1,12 +1,12 @@
 use std::{path::Path, process::Command};
 
+use git_engine::{
+    GitEnvironmentPolicy, amend_commit, create_commit, revert_commit, run_native_rebase,
+    start_merge,
+};
 #[cfg(unix)]
 use git2::Config;
-use git2::{build::CheckoutBuilder, Oid, Repository, Signature, Time};
-use git_engine::{
-    amend_commit, create_commit, revert_commit, run_native_rebase, start_merge,
-    GitEnvironmentPolicy,
-};
+use git2::{Oid, Repository, Signature, Time, build::CheckoutBuilder};
 use shared_types::{CommitRequest, RevertRequest, Signature as RequestSignature};
 
 const CHILD_CASE: &str = "GITVANE_COMMIT_SUBPROCESS_ENVIRONMENT_CASE";
@@ -233,12 +233,14 @@ fn commit_ignores_daemon_system_identity() {
         committer_date: None,
         no_verify: false,
     };
-    assert!(create_commit(
-        directory.path().to_str().expect("path"),
-        &request,
-        GitEnvironmentPolicy::ScrubInherited
-    )
-    .is_err());
+    assert!(
+        create_commit(
+            directory.path().to_str().expect("path"),
+            &request,
+            GitEnvironmentPolicy::ScrubInherited
+        )
+        .is_err()
+    );
     assert_eq!(repository.head().expect("head").target(), Some(base));
 }
 
@@ -683,7 +685,10 @@ fn revert_uses_repository_identity_and_current_dates() {
 #[test]
 fn native_rebase_uses_repository_committer_and_current_date() {
     if std::env::var_os(CHILD_CASE).is_none() {
-        poisoned_child("commit_subprocess_environment::native_rebase_uses_repository_committer_and_current_date", "rebase");
+        poisoned_child(
+            "commit_subprocess_environment::native_rebase_uses_repository_committer_and_current_date",
+            "rebase",
+        );
         return;
     }
     let (directory, repository) = fixture();

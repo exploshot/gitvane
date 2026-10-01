@@ -4,8 +4,8 @@ use shared_errors::Result;
 use shared_types::{AdvisoryFreshness, AdvisorySourceKind, DEPENDENCY_ECOSYSTEMS};
 
 use super::{
-    database_error, invalid, queries, AdvisoryStore, StateConnection, ADVISORY_DATABASE_FILE_NAME,
-    INVALID_STATE, OPERATION,
+    ADVISORY_DATABASE_FILE_NAME, AdvisoryStore, INVALID_STATE, OPERATION, StateConnection,
+    database_error, invalid, queries,
 };
 use crate::sql::error::transaction;
 use crate::sql::schema::advisory_corpus_pointer as pointer;

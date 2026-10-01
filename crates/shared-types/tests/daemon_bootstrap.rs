@@ -1,10 +1,10 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{DaemonArtifactError, DaemonBootstrapError};
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_frame, decode_bootstrap_receipt, decode_bootstrap_request,
-    encode_bootstrap_frame, encode_bootstrap_receipt, BootstrapInstallDisposition, BootstrapToken,
-    DaemonBootstrapReceipt, MAX_BOOTSTRAP_FRAME_BYTES, MAX_BOOTSTRAP_RECEIPT_BYTES,
-    MAX_BOOTSTRAP_REQUEST_BYTES,
+    BootstrapInstallDisposition, BootstrapToken, DaemonBootstrapReceipt, MAX_BOOTSTRAP_FRAME_BYTES,
+    MAX_BOOTSTRAP_RECEIPT_BYTES, MAX_BOOTSTRAP_REQUEST_BYTES, decode_bootstrap_frame,
+    decode_bootstrap_receipt, decode_bootstrap_request, encode_bootstrap_frame,
+    encode_bootstrap_receipt,
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 
@@ -226,13 +226,13 @@ fn bootstrap_socket_boundary_and_schema_are_explicit() {
     assert!(matches!(request(&value), Err(DaemonBootstrapError::UnsupportedSchema)));
     value = fixture();
     let capacity = EXPECTED_WATCH_CAPACITY;
-    value["repositories"] = json!((0..capacity)
-        .map(|i| json!({"label":"x","path":format!("/repo{i}")}))
-        .collect::<Vec<_>>());
+    value["repositories"] = json!(
+        (0..capacity).map(|i| json!({"label":"x","path":format!("/repo{i}")})).collect::<Vec<_>>()
+    );
     assert_eq!(request(&value).unwrap().repositories().len(), capacity);
-    value["repositories"] = json!((0..=capacity)
-        .map(|i| json!({"label":"x","path":format!("/repo{i}")}))
-        .collect::<Vec<_>>());
+    value["repositories"] = json!(
+        (0..=capacity).map(|i| json!({"label":"x","path":format!("/repo{i}")})).collect::<Vec<_>>()
+    );
     assert!(matches!(request(&value), Err(DaemonBootstrapError::InvalidRepositories)));
 }
 

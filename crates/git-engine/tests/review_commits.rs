@@ -4,11 +4,11 @@ use common::{
     bare_remote::{BareRemoteFixture, MAIN_REF, ORIGIN, TRACKED_FILE},
     test_signature,
 };
-use git2::Oid;
 use git_engine::{
-    fetch_missing_review_commits, missing_review_commits, CredentialRequest, CredentialSource,
-    GitCredential, ReviewCommitFetch,
+    CredentialRequest, CredentialSource, GitCredential, ReviewCommitFetch,
+    fetch_missing_review_commits, missing_review_commits,
 };
+use git2::Oid;
 use shared_errors::{Error, Result};
 
 const FETCH_FIXTURE: &str = "review-commits-fetch";

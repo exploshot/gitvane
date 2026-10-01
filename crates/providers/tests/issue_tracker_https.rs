@@ -7,11 +7,11 @@ use openssl::nid::Nid;
 use openssl::pkey::PKey;
 use openssl::ssl::{SslAcceptor, SslMethod};
 use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
-use openssl::x509::{X509NameBuilder, X509};
+use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
-    TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerTrustRoots, ValidatedTrackerConnection,
-    ISSUE_PAGE_SIZE,
+    ISSUE_PAGE_SIZE, TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerTrustRoots,
+    ValidatedTrackerConnection,
 };
 use providers::youtrack::IssueClient as YoutrackIssueClient;
 use serde_json::json;
@@ -23,8 +23,8 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
 };
 use std::thread;
 use std::time::Duration;
@@ -46,7 +46,7 @@ struct Tls {
 fn tls() -> &'static Tls {
     static TLS: OnceLock<Tls> = OnceLock::new();
     TLS.get_or_init(|| {
-        std::env::set_var("NO_PROXY", "localhost,127.0.0.1");
+        unsafe { std::env::set_var("NO_PROXY", "localhost,127.0.0.1") };
         let (acceptor, certificate_bytes) = certificate();
         let (untrusted_acceptor, _) = certificate();
         Tls { acceptor, untrusted_acceptor, certificate: certificate_bytes }
@@ -790,9 +790,9 @@ async fn asset_urls_allow_only_same_https_origin_and_context() {
         let requests = server.captured();
         assert_eq!(requests.len(), 2);
         assert!(requests[1].starts_with(request));
-        assert!(requests[1]
-            .to_ascii_lowercase()
-            .contains(&format!("authorization: bearer {TOKEN}")));
+        assert!(
+            requests[1].to_ascii_lowercase().contains(&format!("authorization: bearer {TOKEN}"))
+        );
     }
 }
 

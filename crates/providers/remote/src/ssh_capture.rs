@@ -267,7 +267,7 @@ fn macos_acl_writable(_path: &Path) -> Result<bool, TrustRefusal> {
 
 #[cfg(target_os = "macos")]
 fn macos_acl_writable(path: &Path) -> Result<bool, TrustRefusal> {
-    use std::ffi::{c_char, c_int, c_void, CString};
+    use std::ffi::{CString, c_char, c_int, c_void};
     use std::os::unix::ffi::OsStrExt;
 
     const ACL_TYPE_EXTENDED: c_int = 0x0000_0100;

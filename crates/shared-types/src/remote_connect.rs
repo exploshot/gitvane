@@ -1,11 +1,11 @@
 use crate::remote_catalog::RepositoryGrants;
 use crate::remote_events::{InvalidationKind, RepositoryInvalidation};
-use crate::remote_path::{is_valid_ssh_absolute_path, MAX_SSH_ABSOLUTE_PATH_BYTES};
+use crate::remote_path::{MAX_SSH_ABSOLUTE_PATH_BYTES, is_valid_ssh_absolute_path};
 use crate::remote_protocol::{
-    ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId, ServerWelcome,
-    REMOTE_PROTOCOL_VERSION,
+    ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+    RequestId, ServerWelcome,
 };
-use crate::{parse_repository_endpoint, RepositoryEndpoint};
+use crate::{RepositoryEndpoint, parse_repository_endpoint};
 use serde::{Deserialize, Serialize};
 use shared_errors::RemoteConnectError as Error;
 use shared_errors::SshDirectoryError;

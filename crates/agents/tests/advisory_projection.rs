@@ -4,12 +4,12 @@ use agents::{
 };
 use shared_errors::AgentLeaseAdvisoryError;
 use shared_types::agent_lease::{
-    decode_agent_lease_advisory, encode_agent_lease_advisory, AgentLeaseAdvisoryStatus as Status,
+    AgentLeaseAdvisoryStatus as Status, decode_agent_lease_advisory, encode_agent_lease_advisory,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
 const OBSERVED_MS: u64 = 1_788_912_000_123;
@@ -35,11 +35,7 @@ impl WorktreeAuthority for Authority {
         &self.0
     }
     fn validate(&self) -> Result<(), LeaseError> {
-        if self.0.is_dir() {
-            Ok(())
-        } else {
-            Err(LeaseError::AuthorityRefused)
-        }
+        if self.0.is_dir() { Ok(()) } else { Err(LeaseError::AuthorityRefused) }
     }
 }
 fn one(service: &LeaseService) -> LeaseSnapshot {

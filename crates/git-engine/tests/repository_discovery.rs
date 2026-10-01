@@ -32,18 +32,20 @@ fn git_dir_without_work_tree_discovers_the_invocation_directory() {
     let repository = git2::Repository::init(&repository_path).unwrap();
     let invocation = fixture.path().join("invocation");
     std::fs::create_dir(&invocation).unwrap();
-    std::env::set_var("GIT_DIR", repository.path());
-    std::env::remove_var("GIT_WORK_TREE");
+    unsafe { std::env::set_var("GIT_DIR", repository.path()) };
+    unsafe { std::env::remove_var("GIT_WORK_TREE") };
     let discovered = git_engine::discover_repository_root(&invocation, true).unwrap();
     assert_eq!(discovered, invocation.canonicalize().unwrap());
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
 
-        std::env::set_var(
-            "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-            std::ffi::OsString::from_vec(vec![0xff]),
-        );
+        unsafe {
+            std::env::set_var(
+                "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+                std::ffi::OsString::from_vec(vec![0xff]),
+            )
+        };
         assert!(matches!(
             git_engine::discover_repository_root(&invocation, false),
             Err(shared_errors::Error::Validation { reason })

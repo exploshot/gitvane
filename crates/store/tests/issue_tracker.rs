@@ -4,7 +4,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
 use serde_json::json;
 use shared_types::{
-    RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection, MAX_REPOSITORY_ISSUE_PREFIXES,
+    MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection,
 };
 use store::*;
 
@@ -91,7 +91,9 @@ fn bindings_require_connections_keep_repository_identity_and_prefix_rules() {
     let alias = root.path().join("alias");
     std::os::unix::fs::symlink(&repository, &alias).unwrap();
     let sql = sql_store(root.path());
-    assert!(put_repository_tracker_binding(&sql, &binding(&repository, "first", &["NGG"])).is_err());
+    assert!(
+        put_repository_tracker_binding(&sql, &binding(&repository, "first", &["NGG"])).is_err()
+    );
     put_tracker_connection(&sql, &connection("first")).unwrap();
     put_tracker_connection(&sql, &connection("second")).unwrap();
     put_repository_tracker_binding(&sql, &binding(&alias, "first", &["NGG"])).unwrap();
@@ -103,8 +105,10 @@ fn bindings_require_connections_keep_repository_identity_and_prefix_rules() {
     assert_eq!(found.len(), 2);
     assert!(found.iter().all(|value| value.repository_path == repository.to_string_lossy()));
     for prefixes in [vec!["NGG", "NGG"], vec!["_NGG"], vec!["ngg"], vec![]] {
-        assert!(put_repository_tracker_binding(&sql, &binding(&repository, "first", &prefixes))
-            .is_err());
+        assert!(
+            put_repository_tracker_binding(&sql, &binding(&repository, "first", &prefixes))
+                .is_err()
+        );
     }
     std::fs::rename(&repository, root.path().join("old")).unwrap();
     std::fs::create_dir(&repository).unwrap();

@@ -306,8 +306,8 @@ fn worktree_add_bare_start_point_of_explicit_head_detaches_like_stock_git() {
 }
 
 #[test]
-fn worktree_add_bare_start_point_matching_a_unique_remote_tracking_branch_checks_it_out_like_stock_git(
-) {
+fn worktree_add_bare_start_point_matching_a_unique_remote_tracking_branch_checks_it_out_like_stock_git()
+ {
     let fixture = common::repository();
     fixture.repo.remote("origin", "https://example.invalid/repository.git").unwrap();
     let commit = fixture.repo.find_commit(fixture.head).unwrap();
@@ -347,8 +347,8 @@ fn worktree_add_bare_start_point_matching_a_unique_remote_tracking_branch_checks
 }
 
 #[test]
-fn worktree_add_bare_start_point_prefers_a_tag_over_a_same_named_remote_tracking_branch_like_stock_git(
-) {
+fn worktree_add_bare_start_point_prefers_a_tag_over_a_same_named_remote_tracking_branch_like_stock_git()
+ {
     let fixture = common::repository();
     fixture.repo.remote("origin", "https://example.invalid/repository.git").unwrap();
     let tag_target = fixture.repo.find_commit(fixture.head).unwrap();
@@ -417,8 +417,8 @@ fn worktree_add_bare_start_point_ambiguous_across_remotes_honours_checkout_defau
 }
 
 #[test]
-fn worktree_add_bare_start_point_ambiguous_across_remotes_without_default_remote_fails_like_stock_git(
-) {
+fn worktree_add_bare_start_point_ambiguous_across_remotes_without_default_remote_fails_like_stock_git()
+ {
     let fixture = common::repository();
     fixture.repo.remote("origin", "https://example.invalid/origin.git").unwrap();
     fixture.repo.remote("upstream", "https://example.invalid/upstream.git").unwrap();
@@ -764,8 +764,8 @@ fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
 }
 
 #[test]
-fn worktree_lock_unlock_and_remove_with_branch_resolve_relative_paths_against_the_current_directory(
-) {
+fn worktree_lock_unlock_and_remove_with_branch_resolve_relative_paths_against_the_current_directory()
+ {
     let fixture = common::repository();
     let canonical_temp = fixture.temp.path().canonicalize().unwrap();
     let worktree_path = canonical_temp.join("wt-l1-sibling");

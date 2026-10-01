@@ -1,8 +1,8 @@
 use diesel::prelude::*;
 
 use crate::sql_support::{
-    open_before_durable, provider_account, provider_repository, revert_through, scratch,
-    BASE_TIMESTAMP,
+    BASE_TIMESTAMP, open_before_durable, provider_account, provider_repository, revert_through,
+    scratch,
 };
 
 const MIGRATION_VERSION: &str = "00000000000022";

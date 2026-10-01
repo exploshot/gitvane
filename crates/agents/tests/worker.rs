@@ -1,12 +1,13 @@
 use agents::{
-    cancellation_refusal, start_owned_worker, LeaseClock, LeaseError, LeaseService, LeaseStatus,
-    OwnedWorker, WorkerContext, WorkerTiming, WorktreeAuthority, WorktreeHandle,
+    LeaseClock, LeaseError, LeaseService, LeaseStatus, OwnedWorker, WorkerContext, WorkerTiming,
+    WorktreeAuthority, WorktreeHandle, cancellation_refusal, start_owned_worker,
 };
 use shared_errors::{Error, WorkerError, WorkerResult};
 use std::path::{Path, PathBuf};
 use std::sync::{
+    Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
-    mpsc, Arc,
+    mpsc,
 };
 use std::time::Duration;
 
@@ -44,11 +45,7 @@ impl WorktreeAuthority for Authority {
         &self.path
     }
     fn validate(&self) -> Result<(), LeaseError> {
-        if self.valid.load(Ordering::Acquire) {
-            Ok(())
-        } else {
-            Err(LeaseError::AuthorityRefused)
-        }
+        if self.valid.load(Ordering::Acquire) { Ok(()) } else { Err(LeaseError::AuthorityRefused) }
     }
 }
 struct Fixture {

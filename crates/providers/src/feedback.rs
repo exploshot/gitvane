@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use reqwest::{multipart, redirect::Policy, Client, Response};
-use serde_json::{json, Value};
+use reqwest::{Client, Response, multipart, redirect::Policy};
+use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::{FeedbackDraft, FeedbackKind, FeedbackReceipt, FeedbackReporter};
 use tokio::sync::Semaphore;

@@ -6,12 +6,12 @@ pub(crate) use gitvane_core::pr_fact_refresh::{
     FactRefreshEmitter, PrFactRefreshEvent, PrFactRefreshOutcome,
 };
 use gitvane_core::provider_adapter::{
+    Adapter, AdapterCredential, RestoredAdapter, ReviewSubmission, SessionDependencies,
     account_registration, oauth_refresh_limiter, restore_adapter, review_permitted, scope_identity,
-    submit_review, Adapter, AdapterCredential, RestoredAdapter, ReviewSubmission,
-    SessionDependencies,
+    submit_review,
 };
 use gitvane_core::provider_commands::{
-    self as core, profile_scope, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
+    self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::contract::{
@@ -21,14 +21,14 @@ use providers::contract::{
     time::{Clock, SystemClock},
 };
 use providers::oauth::attempt::SignInCompletion;
-use providers::oauth::config::{api_origin, scopes_for, web_origin, OAuthClientConfig};
+use providers::oauth::config::{OAuthClientConfig, api_origin, scopes_for, web_origin};
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
 };
 use providers::transport::{
-    conditional::ValidatorCapture, origin::InstanceOrigin, pagination::PageCursor, ApiClient,
-    HttpTransport, ReqwestTransport, TransportConfig, REPEATED_PROVIDER_PAGE,
+    ApiClient, HttpTransport, REPEATED_PROVIDER_PAGE, ReqwestTransport, TransportConfig,
+    conditional::ValidatorCapture, origin::InstanceOrigin, pagination::PageCursor,
 };
 use shared_errors::Error;
 use shared_types::provider::*;
@@ -573,7 +573,7 @@ impl ProviderService {
                 _ => {
                     return Ok(remote_branch_review_unavailable(
                         RemoteBranchReviewUnavailableReason::DisconnectedAccount,
-                    ))
+                    ));
                 }
             }
         };

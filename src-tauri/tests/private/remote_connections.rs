@@ -1,8 +1,8 @@
 use super::*;
 use providers_remote::{
-    invalidation_channel, AuthSecret, InvalidationReceiver, InvalidationSink, PendingInvalidation,
-    ReadHandler, RemoteServer, SshDaemonLauncher, SshLauncherConfig, SshLauncherExit,
-    SshTunnelConfig, TransportLimits,
+    AuthSecret, InvalidationReceiver, InvalidationSink, PendingInvalidation, ReadHandler,
+    RemoteServer, SshDaemonLauncher, SshLauncherConfig, SshLauncherExit, SshTunnelConfig,
+    TransportLimits, invalidation_channel,
 };
 use shared_errors::Result as BackendResult;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
@@ -286,7 +286,7 @@ where
     .unwrap();
     drop(stream);
     use shared_types::daemon_bootstrap::{
-        decode_bootstrap_request, BootstrapInstallDisposition, DaemonBootstrapReceipt,
+        BootstrapInstallDisposition, DaemonBootstrapReceipt, decode_bootstrap_request,
     };
     let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon","binaryVersion":"fixture",
         "protocolVersion":REMOTE_PROTOCOL_VERSION,"target":"x86_64-unknown-linux-musl","byteLength":1,"sha256":"a".repeat(64)});
@@ -335,9 +335,8 @@ async fn duplicate_identity(
     right.set_nonblocking(true).unwrap();
     let serving = tokio::task::spawn_blocking(move || {
         use tokio_tungstenite::tungstenite::{
-            accept_hdr,
+            Message, accept_hdr,
             handshake::server::{Callback, ErrorResponse, Request, Response},
-            Message,
         };
         struct FixtureAuthorization;
         impl Callback for FixtureAuthorization {
@@ -346,11 +345,10 @@ async fn duplicate_identity(
                 request: &Request,
                 response: Response,
             ) -> std::result::Result<Response, ErrorResponse> {
-                assert!(request
-                    .headers()
-                    .get("authorization")
-                    .is_some_and(|value| value.as_bytes()
-                        == format!("Bearer {}", "09".repeat(32)).as_bytes()));
+                assert!(
+                    request.headers().get("authorization").is_some_and(|value| value.as_bytes()
+                        == format!("Bearer {}", "09".repeat(32)).as_bytes())
+                );
                 Ok(response)
             }
         }

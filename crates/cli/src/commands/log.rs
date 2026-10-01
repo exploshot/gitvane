@@ -1,8 +1,8 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{result_mismatch, Failure, Output};
+use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{

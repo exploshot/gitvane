@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 use crate::common;
 
-use common::{gv_in, json_in, AUTHOR, EMAIL};
+use common::{AUTHOR, EMAIL, gv_in, json_in};
 use std::fs;
 use std::path::Path;
 use std::process::Command;

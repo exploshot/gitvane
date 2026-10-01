@@ -4,7 +4,7 @@ use shared_errors::Error;
 use shared_types::{BranchHygieneVerdict, MergeCleanup};
 
 use crate::command_failure::bounded_failure_detail;
-use crate::git_environment::{configured_hooks_path, GitEnvironmentPolicy};
+use crate::git_environment::{GitEnvironmentPolicy, configured_hooks_path};
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
@@ -776,7 +776,7 @@ pub fn cleanup_branch(
             Ok(_) => false,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
             Err(error) => {
-                return Err(Error::Git { operation: OPERATION, detail: error.to_string() })
+                return Err(Error::Git { operation: OPERATION, detail: error.to_string() });
             }
         };
         if worktree.branch_name.as_deref() == Some(candidate.branch_name.as_str()) {

@@ -2,10 +2,9 @@ use diesel_migrations::MigrationHarness;
 use rusqlite::params;
 use shared_types::{WorkspaceSession, WorkspaceTab};
 use store::{
-    get_workspace_session, list_provider_profiles, load_authorized_repositories,
-    open_app_sql_store, open_migrated, sql_database_path, DurableGrantee,
-    DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, MIGRATIONS,
-    WORKSPACE_SESSION_CURRENT_SLOT,
+    DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, DurableGrantee, MIGRATIONS,
+    WORKSPACE_SESSION_CURRENT_SLOT, get_workspace_session, list_provider_profiles,
+    load_authorized_repositories, open_app_sql_store, open_migrated, sql_database_path,
 };
 
 use crate::sql_support::revert_after;

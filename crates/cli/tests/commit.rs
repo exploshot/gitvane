@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{gv_in, json_in, repository, AUTHOR, EMAIL};
+use common::{AUTHOR, EMAIL, gv_in, json_in, repository};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;

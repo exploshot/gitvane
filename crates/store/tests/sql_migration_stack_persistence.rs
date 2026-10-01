@@ -6,9 +6,9 @@ use diesel_migrations::MigrationHarness;
 use store::{StackProviderBindingDetails, StoredProviderKind, StoredProviderRequestState};
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_before_durable, open_in, revert_after,
-    revert_through, scratch, seed_historical_stack, seeded_oid, stack, stack_edge,
-    stack_import_record, stack_node, stack_operation, user_table_names, STACK_REPOSITORY_IDENTITY,
+    STACK_REPOSITORY_IDENTITY, added_names, apply_next_migration, catalog, open_before_durable,
+    open_in, revert_after, revert_through, scratch, seed_historical_stack, seeded_oid, stack,
+    stack_edge, stack_import_record, stack_node, stack_operation, user_table_names,
 };
 
 const STACK_VERSION: &str = "00000000000019";
@@ -181,8 +181,8 @@ fn the_stack_edge_table_rejects_a_self_referential_edge_and_a_second_primary_par
 }
 
 #[test]
-fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_reverting_drops_tables(
-) {
+fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_reverting_drops_tables()
+ {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let mut feature = stack_node("feature", "02");

@@ -1,6 +1,6 @@
 use providers::issue_tracker::{
-    PreviewCache, PreviewClock, PreviewFetch, PreviewFetcher, ValidatedTrackerConnection,
-    PREVIEW_CACHE_CAPACITY, PREVIEW_CONNECTION_CAPACITY, PREVIEW_PENDING_CAPACITY,
+    PREVIEW_CACHE_CAPACITY, PREVIEW_CONNECTION_CAPACITY, PREVIEW_PENDING_CAPACITY, PreviewCache,
+    PreviewClock, PreviewFetch, PreviewFetcher, ValidatedTrackerConnection,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -8,8 +8,8 @@ use shared_types::{
     TrackerUnavailableReason,
 };
 use std::sync::{
-    atomic::{AtomicU64, AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::Duration;
 use tokio::sync::Semaphore;

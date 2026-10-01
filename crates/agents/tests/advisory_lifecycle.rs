@@ -1,18 +1,18 @@
 #![cfg(unix)]
 
 use agents::{
-    start_owned_worker, LeaseError, LeaseResult, LeaseService, SystemLeaseClock, WorkerTiming,
-    WorktreeAuthority,
+    LeaseError, LeaseResult, LeaseService, SystemLeaseClock, WorkerTiming, WorktreeAuthority,
+    start_owned_worker,
 };
 use shared_errors::{Error, WorkerError};
 use shared_types::agent_lease::{
-    decode_agent_lease_advisory, encode_agent_lease_advisory, AgentLeaseAdvisory,
-    AgentLeaseAdvisoryStatus,
+    AgentLeaseAdvisory, AgentLeaseAdvisoryStatus, decode_agent_lease_advisory,
+    encode_agent_lease_advisory,
 };
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 const ADVISORY_FILE: &str = "gitvane-lease.json";

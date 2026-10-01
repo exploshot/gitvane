@@ -3,7 +3,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use shared_errors::RemoteConnectError as Error;
 use shared_types::remote_connect::SSH_CONFIG_PORT;
 use shared_types::remote_consent::RemoteDeploymentTarget;
@@ -14,7 +14,7 @@ use crate::ssh_spawn::spawn_with_retry;
 #[path = "ssh_destination_capture.rs"]
 mod capture;
 
-use capture::{read_available, CaptureState, OUTPUT_LIMIT};
+use capture::{CaptureState, OUTPUT_LIMIT, read_available};
 
 type Result<T> = std::result::Result<T, Error>;
 const CONFIG_LIMIT: Duration = Duration::from_secs(10);

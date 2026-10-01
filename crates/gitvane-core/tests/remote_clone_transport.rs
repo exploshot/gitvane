@@ -1,7 +1,7 @@
 use std::cell::Cell;
-use std::future::{ready, Ready};
+use std::future::{Ready, ready};
 
-use gitvane_core::remote_connections::{start_remote_clone_impl, RemoteCloneFailure};
+use gitvane_core::remote_connections::{RemoteCloneFailure, start_remote_clone_impl};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneCredentialMode, CloneDepthMode, CloneDestination, CloneTransport, CloneUrl,

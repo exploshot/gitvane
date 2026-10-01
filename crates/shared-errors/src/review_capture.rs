@@ -1,8 +1,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ReviewCaptureRejection {
-    #[error(
-        "the connection now authenticates a different provider account than the cached review"
-    )]
+    #[error("the connection now authenticates a different provider account than the cached review")]
     ConnectionAccountChanged,
     #[error("captured provider kind is not the connection's provider kind")]
     ProviderKindMismatch,
@@ -22,9 +20,7 @@ pub enum ReviewCaptureRejection {
     AfterFenceRepositoryMismatch,
     #[error("the change request moved between the opening and closing fence of the capture")]
     FenceChangedDuringCapture,
-    #[error(
-        "the change request head has moved since the pull request cache was last synchronised"
-    )]
+    #[error("the change request head has moved since the pull request cache was last synchronised")]
     HeadMoved,
     #[error("the provider offers no merge base for the change request")]
     CandidateBaseUnavailable,

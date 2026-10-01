@@ -3,7 +3,7 @@ use std::fmt;
 use shared_errors::{Error, Result};
 
 use crate::contract::{
-    auth::{credential_error, ApiToken, MAX_TOKEN_BYTES, REDACTED},
+    auth::{ApiToken, MAX_TOKEN_BYTES, REDACTED, credential_error},
     credential_owner::CredentialOwner,
     identity::AccountScope,
 };

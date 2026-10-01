@@ -1,14 +1,14 @@
 use std::fs;
 
-use git2::{IndexAddOption, Repository, Signature};
 use git_engine::{
-    fetch_missing_review_commits, missing_review_commits, CredentialRequest, CredentialSource,
-    GitCredential, ReviewCommitFetch,
+    CredentialRequest, CredentialSource, GitCredential, ReviewCommitFetch,
+    fetch_missing_review_commits, missing_review_commits,
 };
+use git2::{IndexAddOption, Repository, Signature};
 use shared_errors::{Error, ReviewCaptureRejection};
 use workspace_runtime::review_inventory::{
-    select_review_inventory, ReviewInventoryFence, ReviewInventorySelection,
-    ReviewInventorySnapshot,
+    ReviewInventoryFence, ReviewInventorySelection, ReviewInventorySnapshot,
+    select_review_inventory,
 };
 
 const INVENTORY_FILE_COUNT: usize = 3_145;

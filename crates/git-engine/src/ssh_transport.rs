@@ -12,18 +12,18 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use git2::{AutotagOption, ObjectType, Oid, Repository};
-use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
-use rustix::process::{kill_process_group, Pid, Signal};
+use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::{Error, PushRejection, TransportCause};
 
 use super::{
-    classify_remote_url, is_fast_forward, PushTarget, RemoteEndpoint, TransportCheckpointPhase,
+    PushTarget, RemoteEndpoint, TransportCheckpointPhase, classify_remote_url, is_fast_forward,
 };
 use crate::credentials::{
-    up_to, AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity,
-    RemoteIntent, RemoteScheme, SshTransport, PORT_SEPARATOR, SCHEME_SEPARATOR, SSH_SCHEME,
-    USERINFO_SEPARATOR,
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, PORT_SEPARATOR, RemoteIdentity,
+    RemoteIntent, RemoteScheme, SCHEME_SEPARATOR, SSH_SCHEME, SshTransport, USERINFO_SEPARATOR,
+    up_to,
 };
 use crate::network_timeouts::{NetworkTimeouts, SERVER_TIMEOUT_ENV};
 use shared_types::{
@@ -34,8 +34,8 @@ use shared_types::{
 mod terminal_resume;
 
 use terminal_resume::{
-    child_stopped, handoff_process_group, resume_late_terminal_stops, resume_terminal_access_stop,
-    ChildResume, SSH_TRANSPORT_FAILED,
+    ChildResume, SSH_TRANSPORT_FAILED, child_stopped, handoff_process_group,
+    resume_late_terminal_stops, resume_terminal_access_stop,
 };
 
 const GIT: &str = "git";
@@ -610,7 +610,9 @@ impl HookGate {
         }
         let hook = directory.path().join(PRE_PUSH_HOOK);
         let hook_poll_seconds = POLL_INTERVAL.as_secs_f64();
-        let script = format!("#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" >{SSH_EMPTY_CONFIG} 2>&1 || {{ : > \"${HOOK_FAILED_ENV}\"; exit 1; }}; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n");
+        let script = format!(
+            "#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" >{SSH_EMPTY_CONFIG} 2>&1 || {{ : > \"${HOOK_FAILED_ENV}\"; exit 1; }}; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n"
+        );
         std::fs::write(&hook, script).map_err(|_| hook_gate_failed())?;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
             .map_err(|_| hook_gate_failed())?;

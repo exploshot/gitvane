@@ -4,17 +4,16 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
 use git_engine::{
-    create_local_pull_request, create_local_review_thread, merge_local_pull_request,
-    merge_local_pull_request_with_rendezvous, open_local_pull_request,
-    set_local_review_thread_resolution, unresolved_local_review_thread_count,
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, CreateLocalReviewThreadRequest,
-    LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestId,
-    LocalReviewAuthor, LocalReviewThreadMutationOutcome, MergeLocalPullRequestOutcome,
-    MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
-    SetLocalReviewThreadResolutionRequest, LOCAL_PULL_REQUEST_REF_PREFIX,
+    LOCAL_PULL_REQUEST_REF_PREFIX, LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal,
+    LocalMergeStrategy, LocalPullRequestId, LocalReviewAuthor, LocalReviewThreadMutationOutcome,
+    MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
+    SetLocalReviewThreadResolutionRequest, create_local_pull_request, create_local_review_thread,
+    merge_local_pull_request, merge_local_pull_request_with_rendezvous, open_local_pull_request,
+    set_local_review_thread_resolution, unresolved_local_review_thread_count,
 };
+use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
 use shared_types::DiffSide;
 use tempfile::TempDir;
 
@@ -416,7 +415,7 @@ fn desktop_merge_uses_target_worktree_identity_and_hooks() {
 
     let fixture = Fixture::linear();
     let (_, marker) = configured_target_worktree(&fixture);
-    std::env::set_var(HOOK_MARKER_ENV, &marker);
+    unsafe { std::env::set_var(HOOK_MARKER_ENV, &marker) };
     let oid = merged_oid(
         merge_local_pull_request(
             fixture.path(),
@@ -435,7 +434,7 @@ fn desktop_merge_uses_target_worktree_identity_and_hooks() {
 
     let stock = Fixture::linear();
     let (stock_target, stock_marker) = configured_target_worktree(&stock);
-    std::env::set_var(HOOK_MARKER_ENV, &stock_marker);
+    unsafe { std::env::set_var(HOOK_MARKER_ENV, &stock_marker) };
     let output = Command::new("git")
         .arg("-C")
         .arg(&stock_target)

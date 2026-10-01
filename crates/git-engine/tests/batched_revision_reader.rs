@@ -1,8 +1,8 @@
 use crate::common;
 
 use common::commit_all;
-use git2::Repository;
 use git_engine::RevisionBlobSource;
+use git2::Repository;
 
 const FILE_COUNT: usize = 200;
 const MIN_FIXTURE_FILES: usize = 200;

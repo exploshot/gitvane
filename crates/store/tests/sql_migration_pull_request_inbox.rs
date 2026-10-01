@@ -4,9 +4,9 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through,
-    scratch, seed_chain_before_review_publication, seeded_id, seeded_oid, user_table_names,
-    PROVIDER_ACCOUNT_ID_SEED, PULL_REQUEST_ID_SEED,
+    PROVIDER_ACCOUNT_ID_SEED, PULL_REQUEST_ID_SEED, added_names, apply_next_migration, catalog,
+    open_before_durable, revert_after, revert_through, scratch,
+    seed_chain_before_review_publication, seeded_id, seeded_oid, user_table_names,
 };
 
 const INBOX_VERSION: &str = "00000000000017";
@@ -88,9 +88,11 @@ fn upgrading_past_the_inbox_migration_adds_its_tables_to_a_populated_database() 
         INBOX_TABLES.iter().map(|name| name.to_string()).collect();
     expected_added.sort();
     assert_eq!(added_names(&after_tables, &before_tables), expected_added);
-    assert!(catalog_names(&mut connection, INDEX_OBJECT_TYPE)
-        .iter()
-        .any(|name| name == INBOX_ENTRY_INDEX));
+    assert!(
+        catalog_names(&mut connection, INDEX_OBJECT_TYPE)
+            .iter()
+            .any(|name| name == INBOX_ENTRY_INDEX)
+    );
     assert_eq!(pull_request_ids(&mut connection), before);
     crate::sql_support::apply_remaining_historical_migrations(&mut connection);
     connection.run_pending_migrations(store::MIGRATIONS).expect("current migrations");

@@ -4,8 +4,8 @@ use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
 use crate::sql_support::{
-    created_table_names, open_before_stack_binding_source_repository, scratch, user_table_names,
-    STACK_STEP_STRUCTURAL_RESOLUTION_VERSION,
+    STACK_STEP_STRUCTURAL_RESOLUTION_VERSION, created_table_names,
+    open_before_stack_binding_source_repository, scratch, user_table_names,
 };
 
 const DEPENDENCY_INSIGHTS_VERSION: &str = "00000000000029";

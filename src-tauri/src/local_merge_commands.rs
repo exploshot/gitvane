@@ -8,7 +8,7 @@ use tauri::Window;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    run_custom_repository_identity_mutation, run_repository_identity_operation, GitOperationKind,
+    GitOperationKind, run_custom_repository_identity_mutation, run_repository_identity_operation,
 };
 use crate::local_command_support::{repository_path_str, store, unix_timestamp_secs};
 use gitvane_core::stack_journal::block_on;
@@ -76,12 +76,12 @@ fn publish_merged_projection(
     let value = match git_engine::open_local_pull_request(repo, &engine_id)? {
         git_engine::OpenLocalPullRequestOutcome::Found(value) => value,
         git_engine::OpenLocalPullRequestOutcome::Missing => {
-            return Err(Error::Validation { reason: MERGED_PULL_REQUEST_MISSING.to_owned() })
+            return Err(Error::Validation { reason: MERGED_PULL_REQUEST_MISSING.to_owned() });
         }
         git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
             return Err(Error::Validation {
                 reason: format!("{MERGED_PULL_REQUEST_UNREADABLE}: {reason:?}"),
-            })
+            });
         }
     };
     let record = LocalPullRequestRecord {
@@ -144,7 +144,7 @@ pub async fn merge_local_pull_request(
                     (checks, unresolved_threads)
                 }
                 MergeGateInputs::Refused(reason) => {
-                    return Ok(MergeLocalPullRequestOutcome::Refused { reason })
+                    return Ok(MergeLocalPullRequestOutcome::Refused { reason });
                 }
             };
             workspace_runtime::mutations::merge_local_pull_request_mutation(

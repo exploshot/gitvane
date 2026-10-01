@@ -2,11 +2,11 @@ use crate::common;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, json_in};
-use gitvane_cli::reply::{Failure, Output, Reply, EXIT_CONFLICT, EXIT_CREDENTIAL, EXIT_REFUSED};
-use gitvane_cli::{commands::Command, Cli};
+use gitvane_cli::reply::{EXIT_CONFLICT, EXIT_CREDENTIAL, EXIT_REFUSED, Failure, Output, Reply};
+use gitvane_cli::{Cli, commands::Command};
 use shared_types::remote_protocol::{
-    JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
-    RpcErrorResponse, RpcFailure, RpcFailureCode, REMOTE_PROTOCOL_VERSION,
+    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+    RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -45,13 +45,13 @@ impl CredentialEnvironment {
         std::fs::create_dir(&home).unwrap();
         let global = directory.join("global.gitconfig");
         std::fs::write(&global, "").unwrap();
-        std::env::set_var("GIT_CONFIG_GLOBAL", global);
-        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
-        std::env::set_var("GIT_TERMINAL_PROMPT", "0");
-        std::env::set_var("HOME", home);
-        std::env::remove_var("GIT_CONFIG_SYSTEM");
-        std::env::remove_var("GIT_ASKPASS");
-        std::env::remove_var("SSH_ASKPASS");
+        unsafe { std::env::set_var("GIT_CONFIG_GLOBAL", global) };
+        unsafe { std::env::set_var("GIT_CONFIG_NOSYSTEM", "1") };
+        unsafe { std::env::set_var("GIT_TERMINAL_PROMPT", "0") };
+        unsafe { std::env::set_var("HOME", home) };
+        unsafe { std::env::remove_var("GIT_CONFIG_SYSTEM") };
+        unsafe { std::env::remove_var("GIT_ASKPASS") };
+        unsafe { std::env::remove_var("SSH_ASKPASS") };
         Self { _lock: lock, previous }
     }
 }
@@ -61,8 +61,8 @@ impl Drop for CredentialEnvironment {
     fn drop(&mut self) {
         for (key, value) in &self.previous {
             match value {
-                Some(value) => std::env::set_var(*key, value),
-                None => std::env::remove_var(*key),
+                Some(value) => unsafe { std::env::set_var(*key, value) },
+                None => unsafe { std::env::remove_var(*key) },
             }
         }
     }
@@ -1254,10 +1254,9 @@ fn push_delete_matches_git_without_local_tracking_ref() {
     let seed = json_in(&fixture.path, ["push", "origin", &refspec]);
     assert_eq!(seed.0, 0, "{}", seed.1);
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
-    assert!(fixture
-        .repo
-        .find_reference(&format!("refs/remotes/origin/{STALE_REMOTE_BRANCH}"))
-        .is_err());
+    assert!(
+        fixture.repo.find_reference(&format!("refs/remotes/origin/{STALE_REMOTE_BRANCH}")).is_err()
+    );
 
     let stock = ProcessCommand::new("git")
         .arg("-C")
@@ -1329,22 +1328,24 @@ fn transport_token_flags_parse_and_conflict() {
     let parsed =
         Cli::try_parse_from(["gv", "push", "origin", "main", "--token-env", "GV_TOKEN"]).unwrap();
     assert!(matches!(parsed.command, Command::Push { token, .. } if token.token_env.is_some()));
-    assert!(Cli::try_parse_from([
-        "gv",
-        "fetch",
-        "origin",
-        "--token-env",
-        "GV_TOKEN",
-        "--token-file",
-        "/tmp/token"
-    ])
-    .is_err());
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "fetch",
+            "origin",
+            "--token-env",
+            "GV_TOKEN",
+            "--token-file",
+            "/tmp/token"
+        ])
+        .is_err()
+    );
 }
 
 #[cfg(unix)]
 #[test]
 fn insecure_token_file_refusal_redacts_json_and_stderr() {
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     const SECRET: &str = "credential-canary-never-print-505";
     let fixture = common::repository();

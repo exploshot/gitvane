@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    ObservedBranchTip, Stack, StackEdge, StackNode, StackNodeOutcome, StackReconciliation,
-    STACK_SCHEMA_VERSION,
+    ObservedBranchTip, STACK_SCHEMA_VERSION, Stack, StackEdge, StackNode, StackNodeOutcome,
+    StackReconciliation,
 };
 
 use crate::validation::{local_branch_name_is_valid, validated_oid};

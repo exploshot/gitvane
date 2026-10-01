@@ -3,8 +3,8 @@ use crate::common;
 use std::path::{Path, PathBuf};
 
 use common::{commit_all, scratch_repo_path, write_file};
+use git_engine::{MAX_PATCH_BYTES, apply_patch};
 use git2::{DiffFormat, Repository};
-use git_engine::{apply_patch, MAX_PATCH_BYTES};
 use shared_errors::Error;
 use shared_types::PatchApplyRequest;
 

@@ -3,16 +3,19 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewAnchor,
-    ReviewBranch, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
+    DiffSide, MAX_REVIEW_ANALYSIS_CHUNK_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    REVIEW_ORDER_RULE_TABLE_VERSION, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope,
+    ReviewAnchor, ReviewBranch, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewInventoryCompleteness, ReviewInventoryFile, ReviewLineUnavailableReason, ReviewNodeId,
     ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleTable, ReviewPriority, ReviewRelation,
     ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewSection, ReviewSectionTree,
     ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_CHUNK_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
-    REVIEW_ORDER_RULE_TABLE_VERSION,
+    SetReviewNodeExpandedRequest,
 };
 use store::{
+    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
+    PullRequestInboxObservation, PullRequestObservation, PullRequestPage, PullRequestRecord,
+    PullRequestState, PullRequestSyncScope, ReviewComparisonCapture, ReviewPublicationSelector,
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
     begin_pull_request_refresh, begin_review_analysis_publication,
     complete_review_analysis_publication, current_review_analysis_scope,
@@ -22,9 +25,6 @@ use store::{
     publish_review_analysis_stack, replace_configured_review_teammates,
     replace_current_review_comparison, review_density, save_review_analysis, set_review_density,
     set_review_node_expanded, snapshot_review_publication, upsert_pull_request,
-    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
-    PullRequestInboxObservation, PullRequestObservation, PullRequestPage, PullRequestRecord,
-    PullRequestState, PullRequestSyncScope, ReviewComparisonCapture, ReviewPublicationSelector,
 };
 
 fn get_review_analysis(
@@ -48,8 +48,8 @@ fn get_review_analysis(
 }
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, pull_request, scratch, seed_chain, seeded_oid,
-    BASE_TIMESTAMP,
+    BASE_TIMESTAMP, open_in, provider_account, provider_repository, pull_request, scratch,
+    seed_chain, seeded_oid,
 };
 
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -297,17 +297,21 @@ fn large_contract_round_trips_through_stack_pages_and_store() {
         ))
         .execute(&mut connection)
         .expect("corrupt a different page");
-    assert!(store::get_review_analysis_page(&mut connection, &scope(), 0)
-        .expect("one chunk remains readable")
-        .is_some());
+    assert!(
+        store::get_review_analysis_page(&mut connection, &scope(), 0)
+            .expect("one chunk remains readable")
+            .is_some()
+    );
     assert!(store::get_review_analysis_page(&mut connection, &scope(), 1).is_err());
     diesel::delete(review_analysis_chunk::table.filter(review_analysis_chunk::ordinal.eq(1)))
         .execute(&mut connection)
         .expect("remove an indexed page");
     assert!(store::get_review_analysis_page(&mut connection, &scope(), 1).is_err());
-    assert!(store::get_review_analysis_page(&mut connection, &scope(), LARGE_STACK_COUNT as u32)
-        .expect("out-of-range page lookup succeeds")
-        .is_none());
+    assert!(
+        store::get_review_analysis_page(&mut connection, &scope(), LARGE_STACK_COUNT as u32)
+            .expect("out-of-range page lookup succeeds")
+            .is_none()
+    );
 }
 
 #[test]
@@ -329,9 +333,11 @@ fn stack_publication_exposes_each_committed_chunk_before_completion() {
     .expect("begin publication");
     assert_eq!(manifest.pending_stack_ids.len(), 2);
     assert!(!manifest.complete);
-    assert!(store::get_review_analysis_page(&mut connection, &scope(), 0)
-        .expect("unpublished first page")
-        .is_none());
+    assert!(
+        store::get_review_analysis_page(&mut connection, &scope(), 0)
+            .expect("unpublished first page")
+            .is_none()
+    );
     let pages = analysis
         .pages(&manifest.generation)
         .collect::<Result<Vec<_>, _>>()
@@ -346,9 +352,11 @@ fn stack_publication_exposes_each_committed_chunk_before_completion() {
             .expect("first stack exists"),
         pages[0]
     );
-    assert!(store::get_review_analysis_page(&mut connection, &scope(), 1)
-        .expect("second stack pending")
-        .is_none());
+    assert!(
+        store::get_review_analysis_page(&mut connection, &scope(), 1)
+            .expect("second stack pending")
+            .is_none()
+    );
     let mut torn = pages[1].clone();
     torn.files.pop();
     assert!(publish_review_analysis_stack(&mut connection, &scope(), &torn).is_err());
@@ -358,9 +366,11 @@ fn stack_publication_exposes_each_committed_chunk_before_completion() {
             .expect("manifest remains"),
         first,
     );
-    assert!(store::get_review_analysis_page(&mut connection, &scope(), 1)
-        .expect("refused stack remains pending")
-        .is_none());
+    assert!(
+        store::get_review_analysis_page(&mut connection, &scope(), 1)
+            .expect("refused stack remains pending")
+            .is_none()
+    );
     let second = publish_review_analysis_stack(&mut connection, &scope(), &pages[1])
         .expect("second stack committed");
     assert!(second.pending_stack_ids.is_empty());
@@ -505,12 +515,16 @@ fn partition_manifest_and_first_chunk_exist_before_other_stack_details() {
         .expect("first stack persisted");
     assert_eq!(first.pending_stack_ids.len(), 1);
     assert_eq!(first.pending_stack_ids[0], analysis.stacks[1].id);
-    assert!(store::get_review_analysis_page(&mut connection, &scope(), 0)
-        .expect("first stack lookup")
-        .is_some());
-    assert!(store::get_review_analysis_page(&mut connection, &scope(), 1)
-        .expect("pending stack lookup")
-        .is_none());
+    assert!(
+        store::get_review_analysis_page(&mut connection, &scope(), 0)
+            .expect("first stack lookup")
+            .is_some()
+    );
+    assert!(
+        store::get_review_analysis_page(&mut connection, &scope(), 1)
+            .expect("pending stack lookup")
+            .is_none()
+    );
 }
 
 #[derive(diesel::QueryableByName)]
@@ -551,13 +565,15 @@ fn out_of_range_page_lookup_uses_ordinal_index() {
     .get_result(&mut connection)
     .expect("absent page query plan");
     assert!(plan.detail.contains("review_analysis_file_index_ordinal"), "{}", plan.detail);
-    assert!(store::get_review_analysis_page(
-        &mut connection,
-        &scope(),
-        u32::try_from(absent_ordinal).expect("absent ordinal fits"),
-    )
-    .expect("absent page lookup")
-    .is_none());
+    assert!(
+        store::get_review_analysis_page(
+            &mut connection,
+            &scope(),
+            u32::try_from(absent_ordinal).expect("absent ordinal fits"),
+        )
+        .expect("absent page lookup")
+        .is_none()
+    );
 }
 
 #[test]
@@ -675,16 +691,20 @@ async fn decoded_file_page_is_reused_and_new_generation_replaces_it() {
     .expect("first analysis saved");
     let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
     let file_id = analysis().files[0].id.clone();
-    assert!(store
-        .get_review_analysis_file(scope(), file_id.clone())
-        .await
-        .expect("first lookup")
-        .is_some());
-    assert!(store
-        .get_review_analysis_file(scope(), file_id.clone())
-        .await
-        .expect("second lookup")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), file_id.clone())
+            .await
+            .expect("first lookup")
+            .is_some()
+    );
+    assert!(
+        store
+            .get_review_analysis_file(scope(), file_id.clone())
+            .await
+            .expect("second lookup")
+            .is_some()
+    );
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 1);
     let first_generation = store
         .get_review_analysis_manifest(scope())
@@ -707,11 +727,13 @@ async fn decoded_file_page_is_reused_and_new_generation_replaces_it() {
         .expect("manifest exists")
         .generation;
     assert_ne!(first_generation, second_generation);
-    assert!(store
-        .get_review_analysis_file(scope(), file_id)
-        .await
-        .expect("new generation lookup")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), file_id)
+            .await
+            .expect("new generation lookup")
+            .is_some()
+    );
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 2);
 }
 
@@ -753,11 +775,9 @@ async fn failed_file_page_decode_does_not_poison_cache() {
         ))
         .execute(&mut connection)
         .expect("page repaired");
-    assert!(store
-        .get_review_analysis_file(scope(), file_id)
-        .await
-        .expect("repaired page")
-        .is_some());
+    assert!(
+        store.get_review_analysis_file(scope(), file_id).await.expect("repaired page").is_some()
+    );
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 2);
 }
 
@@ -801,33 +821,41 @@ async fn near_maximum_decoded_page_is_reused_and_byte_budget_evicts() {
         pad_review_page(&mut connection, ordinal, CACHE_TEST_PAGE_BYTES);
     }
     let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
-    assert!(store
-        .get_review_analysis_file(scope(), first_file_id.clone())
-        .await
-        .expect("first file lookup")
-        .is_some());
-    assert!(store
-        .get_review_analysis_file(scope(), first_file_id.clone())
-        .await
-        .expect("repeated file lookup")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), first_file_id.clone())
+            .await
+            .expect("first file lookup")
+            .is_some()
+    );
+    assert!(
+        store
+            .get_review_analysis_file(scope(), first_file_id.clone())
+            .await
+            .expect("repeated file lookup")
+            .is_some()
+    );
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 1);
     assert!(store.review_analysis_page_cache_bytes().expect("cache bytes") > 0);
-    assert!(store
-        .get_review_analysis_file(scope(), second_file_id)
-        .await
-        .expect("second file lookup")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), second_file_id)
+            .await
+            .expect("second file lookup")
+            .is_some()
+    );
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 2);
     assert!(
         store.review_analysis_page_cache_bytes().expect("cache bytes")
             <= store.review_analysis_page_cache_budget_bytes()
     );
-    assert!(store
-        .get_review_analysis_file(scope(), first_file_id)
-        .await
-        .expect("evicted file lookup")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), first_file_id)
+            .await
+            .expect("evicted file lookup")
+            .is_some()
+    );
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 3);
     assert!(
         store.review_analysis_page_cache_bytes().expect("cache bytes")
@@ -857,35 +885,45 @@ async fn decoded_page_cache_evicts_least_recently_used_page() {
     }
     let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
     for file_id in &file_ids[..2] {
-        assert!(store
-            .get_review_analysis_file(scope(), file_id.clone())
-            .await
-            .expect("initial file lookup")
-            .is_some());
+        assert!(
+            store
+                .get_review_analysis_file(scope(), file_id.clone())
+                .await
+                .expect("initial file lookup")
+                .is_some()
+        );
     }
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 2);
-    assert!(store
-        .get_review_analysis_file(scope(), file_ids[0].clone())
-        .await
-        .expect("refresh first page")
-        .is_some());
-    assert!(store
-        .get_review_analysis_file(scope(), file_ids[2].clone())
-        .await
-        .expect("third page lookup")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), file_ids[0].clone())
+            .await
+            .expect("refresh first page")
+            .is_some()
+    );
+    assert!(
+        store
+            .get_review_analysis_file(scope(), file_ids[2].clone())
+            .await
+            .expect("third page lookup")
+            .is_some()
+    );
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 3);
-    assert!(store
-        .get_review_analysis_file(scope(), file_ids[0].clone())
-        .await
-        .expect("recent page lookup")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), file_ids[0].clone())
+            .await
+            .expect("recent page lookup")
+            .is_some()
+    );
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 3);
-    assert!(store
-        .get_review_analysis_file(scope(), file_ids[1].clone())
-        .await
-        .expect("evicted page lookup")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), file_ids[1].clone())
+            .await
+            .expect("evicted page lookup")
+            .is_some()
+    );
     assert_eq!(store.review_analysis_page_decode_count().expect("decode count"), 4);
     assert!(
         store.review_analysis_page_cache_bytes().expect("cache bytes")
@@ -915,19 +953,23 @@ async fn many_small_cached_pages_preserve_hits_eviction_and_generation() {
         );
     }
     let store = store::open_app_sql_store(directory.path()).expect("worker store opened");
-    assert!(store
-        .get_review_analysis_file(scope(), first_id.clone())
-        .await
-        .expect("first page loaded")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), first_id.clone())
+            .await
+            .expect("first page loaded")
+            .is_some()
+    );
     let one_page_bytes = store.review_analysis_page_cache_bytes().expect("first page bytes");
     assert!(one_page_bytes > 0);
     for stack in analysis.stacks.iter().skip(1) {
-        assert!(store
-            .get_review_analysis_file(scope(), stack.file_ids[0].clone())
-            .await
-            .expect("page loaded")
-            .is_some());
+        assert!(
+            store
+                .get_review_analysis_file(scope(), stack.file_ids[0].clone())
+                .await
+                .expect("page loaded")
+                .is_some()
+        );
     }
     assert_eq!(
         store.review_analysis_page_decode_count().expect("decode count"),
@@ -937,20 +979,24 @@ async fn many_small_cached_pages_preserve_hits_eviction_and_generation() {
         store.review_analysis_page_cache_bytes().expect("cache bytes")
             <= store.review_analysis_page_cache_budget_bytes()
     );
-    assert!(store
-        .get_review_analysis_file(scope(), last_id.clone())
-        .await
-        .expect("recent page hit")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), last_id.clone())
+            .await
+            .expect("recent page hit")
+            .is_some()
+    );
     assert_eq!(
         store.review_analysis_page_decode_count().expect("decode count"),
         MANY_CACHE_STACK_COUNT
     );
-    assert!(store
-        .get_review_analysis_file(scope(), first_id.clone())
-        .await
-        .expect("evicted page loaded")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), first_id.clone())
+            .await
+            .expect("evicted page loaded")
+            .is_some()
+    );
     assert_eq!(
         store.review_analysis_page_decode_count().expect("decode count"),
         MANY_CACHE_STACK_COUNT + 1
@@ -963,11 +1009,13 @@ async fn many_small_cached_pages_preserve_hits_eviction_and_generation() {
         BASE_TIMESTAMP + 1,
     )
     .expect("next generation saved");
-    assert!(store
-        .get_review_analysis_file(scope(), first_id)
-        .await
-        .expect("new generation page loaded")
-        .is_some());
+    assert!(
+        store
+            .get_review_analysis_file(scope(), first_id)
+            .await
+            .expect("new generation page loaded")
+            .is_some()
+    );
     assert_eq!(
         store.review_analysis_page_decode_count().expect("decode count"),
         MANY_CACHE_STACK_COUNT + 2
@@ -1028,9 +1076,11 @@ fn replacing_analysis_generation_replaces_file_index_rows() {
             .expect("new file read"),
         Some(analysis().files[0].clone())
     );
-    assert!(get_review_analysis_file(&mut connection, &scope(), "file-0000")
-        .expect("retired file lookup")
-        .is_none());
+    assert!(
+        get_review_analysis_file(&mut connection, &scope(), "file-0000")
+            .expect("retired file lookup")
+            .is_none()
+    );
 }
 
 #[test]
@@ -1386,18 +1436,22 @@ fn publication_refuses_snapshots_after_pull_request_close() {
     closed.fetched_at = BASE_TIMESTAMP + 1;
     upsert_pull_request(&mut connection, &closed).expect("pull request closed");
     assert!(snapshot_review_publication(&mut connection, &publication_selector()).is_err());
-    assert!(publish_review_analysis(
-        &mut connection,
-        &before_close,
-        &analysis(),
-        &inventory(),
-        &capture("main"),
-        BASE_TIMESTAMP + 2,
-    )
-    .is_err());
-    assert!(get_review_analysis(&mut connection, &scope())
-        .expect("closed pull request lookup")
-        .is_none());
+    assert!(
+        publish_review_analysis(
+            &mut connection,
+            &before_close,
+            &analysis(),
+            &inventory(),
+            &capture("main"),
+            BASE_TIMESTAMP + 2,
+        )
+        .is_err()
+    );
+    assert!(
+        get_review_analysis(&mut connection, &scope())
+            .expect("closed pull request lookup")
+            .is_none()
+    );
 }
 
 #[test]
@@ -1412,23 +1466,19 @@ fn pull_request_number_lookup_is_exact_absent_and_rejects_ambiguity() {
             .expect("exact natural key lookup")
             .expect("exact natural key result");
     assert_eq!(found.id, crate::sql_support::seeded_id("e5"));
-    assert!(find_pull_request_by_provider_repository_and_number(
-        &mut connection,
-        &repository_id,
-        23,
-    )
-    .expect("absent natural key lookup")
-    .is_none());
+    assert!(
+        find_pull_request_by_provider_repository_and_number(&mut connection, &repository_id, 23,)
+            .expect("absent natural key lookup")
+            .is_none()
+    );
     let mut duplicate = pull_request(&head);
     duplicate.id = crate::sql_support::seeded_id("07");
     duplicate.remote_pull_request_id = "pr-23".to_string();
     upsert_pull_request(&mut connection, &duplicate).expect("duplicate number fixture");
-    assert!(find_pull_request_by_provider_repository_and_number(
-        &mut connection,
-        &repository_id,
-        22,
-    )
-    .is_err());
+    assert!(
+        find_pull_request_by_provider_repository_and_number(&mut connection, &repository_id, 22,)
+            .is_err()
+    );
 }
 
 #[test]
@@ -1443,9 +1493,11 @@ fn reopened_store_reads_untouched_review_preferences() {
             .expect("fresh density lookup"),
         None
     );
-    assert!(load_review_node_expansions(&mut connection, &scope(), 0)
-        .expect("fresh expansion lookup")
-        .is_none());
+    assert!(
+        load_review_node_expansions(&mut connection, &scope(), 0)
+            .expect("fresh expansion lookup")
+            .is_none()
+    );
     drop(connection);
     let mut reopened = store::open_migrated(&path).expect("fresh store reopened");
     assert_eq!(
@@ -1453,9 +1505,11 @@ fn reopened_store_reads_untouched_review_preferences() {
             .expect("reopened density lookup"),
         None
     );
-    assert!(load_review_node_expansions(&mut reopened, &scope(), 0)
-        .expect("reopened expansion lookup")
-        .is_none());
+    assert!(
+        load_review_node_expansions(&mut reopened, &scope(), 0)
+            .expect("reopened expansion lookup")
+            .is_none()
+    );
 }
 
 #[test]
@@ -1488,15 +1542,17 @@ fn publication_aba_and_reinsert_lifetime_refuse_old_baselines() {
         BASE_TIMESTAMP + 2,
     )
     .expect("restored comparison publishes");
-    assert!(publish_review_analysis(
-        &mut connection,
-        &original,
-        &analysis(),
-        &inventory(),
-        &capture("main"),
-        BASE_TIMESTAMP + 3,
-    )
-    .is_err());
+    assert!(
+        publish_review_analysis(
+            &mut connection,
+            &original,
+            &analysis(),
+            &inventory(),
+            &capture("main"),
+            BASE_TIMESTAMP + 3,
+        )
+        .is_err()
+    );
     let before_reinsert = snapshot_review_publication(&mut connection, &publication_selector())
         .expect("pre-reinsert baseline");
     let record = pull_request(&head);
@@ -1504,15 +1560,17 @@ fn publication_aba_and_reinsert_lifetime_refuse_old_baselines() {
         .execute(&mut connection)
         .expect("pull request deleted");
     upsert_pull_request(&mut connection, &record).expect("pull request reinserted");
-    assert!(publish_review_analysis(
-        &mut connection,
-        &before_reinsert,
-        &analysis(),
-        &inventory(),
-        &capture("main"),
-        BASE_TIMESTAMP + 4,
-    )
-    .is_err());
+    assert!(
+        publish_review_analysis(
+            &mut connection,
+            &before_reinsert,
+            &analysis(),
+            &inventory(),
+            &capture("main"),
+            BASE_TIMESTAMP + 4,
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -1548,15 +1606,17 @@ fn publication_rejects_stale_target_ref_tip_and_effective_base() {
             BASE_TIMESTAMP + 1,
         )
         .expect("winner capture publishes");
-        assert!(publish_review_analysis(
-            &mut connection,
-            &stale,
-            &analysis(),
-            &inventory(),
-            &capture("main"),
-            BASE_TIMESTAMP + 2,
-        )
-        .is_err());
+        assert!(
+            publish_review_analysis(
+                &mut connection,
+                &stale,
+                &analysis(),
+                &inventory(),
+                &capture("main"),
+                BASE_TIMESTAMP + 2,
+            )
+            .is_err()
+        );
     }
 }
 
@@ -1593,15 +1653,17 @@ fn publication_comparison_reinsert_and_head_move_refuse_old_baselines() {
         BASE_TIMESTAMP + 1,
     )
     .expect("comparison recreated");
-    assert!(publish_review_analysis(
-        &mut connection,
-        &old_projection,
-        &analysis(),
-        &inventory(),
-        &capture("main"),
-        BASE_TIMESTAMP + 2,
-    )
-    .is_err());
+    assert!(
+        publish_review_analysis(
+            &mut connection,
+            &old_projection,
+            &analysis(),
+            &inventory(),
+            &capture("main"),
+            BASE_TIMESTAMP + 2,
+        )
+        .is_err()
+    );
     let old_head = snapshot_review_publication(&mut connection, &publication_selector())
         .expect("pre-head-move baseline");
     advance_pull_request_head(
@@ -1611,15 +1673,17 @@ fn publication_comparison_reinsert_and_head_move_refuse_old_baselines() {
         BASE_TIMESTAMP + 3,
     )
     .expect("head moved");
-    assert!(publish_review_analysis(
-        &mut connection,
-        &old_head,
-        &analysis(),
-        &inventory(),
-        &capture("main"),
-        BASE_TIMESTAMP + 4,
-    )
-    .is_err());
+    assert!(
+        publish_review_analysis(
+            &mut connection,
+            &old_head,
+            &analysis(),
+            &inventory(),
+            &capture("main"),
+            BASE_TIMESTAMP + 4,
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -1838,13 +1902,15 @@ fn publication_absence_recreate_aba_refuses_old_baseline() {
         error,
         shared_errors::Error::Validation { reason } if reason == STALE_CAPTURE_REASON
     ));
-    assert!(store::sql_schema::pull_request_review_comparison::table
-        .find(&review_scope.pull_request_id)
-        .select(PersistedReviewComparison::as_select())
-        .first(&mut connection)
-        .optional()
-        .expect("comparison after absence ABA refusal")
-        .is_none());
+    assert!(
+        store::sql_schema::pull_request_review_comparison::table
+            .find(&review_scope.pull_request_id)
+            .select(PersistedReviewComparison::as_select())
+            .first(&mut connection)
+            .optional()
+            .expect("comparison after absence ABA refusal")
+            .is_none()
+    );
     assert_eq!(
         store::sql_schema::pull_request_review_publication_state::table
             .find(&review_scope.pull_request_id)
@@ -1862,9 +1928,11 @@ fn current_review_analysis_scope_requires_an_open_current_owned_projection() {
     let head = seeded_oid("b2");
     seed_chain(&mut connection, &head);
     let selector = publication_selector();
-    assert!(current_review_analysis_scope(&mut connection, &selector)
-        .expect("absent projection scope lookup")
-        .is_none());
+    assert!(
+        current_review_analysis_scope(&mut connection, &selector)
+            .expect("absent projection scope lookup")
+            .is_none()
+    );
     replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
         .expect("current projection saved");
     assert_eq!(
@@ -1879,16 +1947,20 @@ fn current_review_analysis_scope_requires_an_open_current_owned_projection() {
         BASE_TIMESTAMP,
     )
     .expect("head advanced");
-    assert!(current_review_analysis_scope(&mut connection, &selector)
-        .expect("stale projection scope lookup")
-        .is_none());
+    assert!(
+        current_review_analysis_scope(&mut connection, &selector)
+            .expect("stale projection scope lookup")
+            .is_none()
+    );
     let mut closed = pull_request(&seeded_oid("c3"));
     closed.state = PullRequestState::Closed;
     closed.fetched_at = BASE_TIMESTAMP + 1;
     upsert_pull_request(&mut connection, &closed).expect("pull request closed");
-    assert!(current_review_analysis_scope(&mut connection, &selector)
-        .expect("closed projection scope lookup")
-        .is_none());
+    assert!(
+        current_review_analysis_scope(&mut connection, &selector)
+            .expect("closed projection scope lookup")
+            .is_none()
+    );
     let mut moved_account = provider_account();
     moved_account.id = crate::sql_support::seeded_id("f6");
     moved_account.remote_account_id = "4712".to_string();
@@ -1951,15 +2023,17 @@ fn publication_post_replacement_failure_leaves_rows_and_overrides_unchanged() {
              BEGIN SELECT RAISE(ABORT, 'forced publication failure'); END",
         )
         .expect("failure trigger installed");
-    assert!(publish_review_analysis(
-        &mut connection,
-        &before_failure,
-        &analysis(),
-        &inventory(),
-        &capture("release"),
-        BASE_TIMESTAMP + 1,
-    )
-    .is_err());
+    assert!(
+        publish_review_analysis(
+            &mut connection,
+            &before_failure,
+            &analysis(),
+            &inventory(),
+            &capture("release"),
+            BASE_TIMESTAMP + 1,
+        )
+        .is_err()
+    );
     assert_eq!(
         store::sql_schema::pull_request_review_comparison::table
             .select(PersistedReviewComparison::as_select())
@@ -2010,15 +2084,17 @@ fn publication_ownership_move_refuses_the_pre_acquisition_baseline() {
     .set(store::sql_schema::provider_repository::provider_account_id.eq(&moved_account.id))
     .execute(&mut connection)
     .expect("repository ownership moved");
-    assert!(publish_review_analysis(
-        &mut connection,
-        &baseline,
-        &analysis(),
-        &inventory(),
-        &capture("main"),
-        BASE_TIMESTAMP + 1,
-    )
-    .is_err());
+    assert!(
+        publish_review_analysis(
+            &mut connection,
+            &baseline,
+            &analysis(),
+            &inventory(),
+            &capture("main"),
+            BASE_TIMESTAMP + 1,
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -2685,11 +2761,13 @@ fn section_toggle_validates_by_index_with_an_unreadable_page() {
         file_id: "file-section".to_string(),
         section_id: "section-unknown".to_string(),
     };
-    assert!(set_review_node_expanded(
-        &mut connection,
-        &SetReviewNodeExpandedRequest { scope: scope(), node_id: unknown, expanded: true },
-    )
-    .is_err());
+    assert!(
+        set_review_node_expanded(
+            &mut connection,
+            &SetReviewNodeExpandedRequest { scope: scope(), node_id: unknown, expanded: true },
+        )
+        .is_err()
+    );
     assert_eq!(store::take_review_analysis_page_decode_count(), 0);
     assert_eq!(
         load_review_node_expansions(&mut connection, &scope(), 0)
@@ -3260,12 +3338,16 @@ fn rule_table_lookup_separates_a_stale_digest_from_a_cache_miss() {
     replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
         .expect("comparison projection saved");
     let effective_table = ReviewOrderRuleTable::default();
-    assert!(get_review_analysis_manifest(&mut connection, &scope())
-        .expect("empty manifest lookup")
-        .is_none());
-    assert!(get_review_analysis_order_rule_digest(&mut connection, &scope())
-        .expect("empty digest lookup")
-        .is_none());
+    assert!(
+        get_review_analysis_manifest(&mut connection, &scope())
+            .expect("empty manifest lookup")
+            .is_none()
+    );
+    assert!(
+        get_review_analysis_order_rule_digest(&mut connection, &scope())
+            .expect("empty digest lookup")
+            .is_none()
+    );
 
     assert!(
         !analysis().files.is_empty(),

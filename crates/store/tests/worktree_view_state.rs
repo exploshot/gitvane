@@ -459,10 +459,9 @@ fn massive_historical_payload_is_removed_before_a_later_save() {
         serde_json::to_value(reloaded.state.unwrap()).unwrap(),
         serde_json::to_value(replacement).unwrap()
     );
-    assert!(store::get_worktree_view_state(&sql_store(root.path()), &peer)
-        .unwrap()
-        .state
-        .is_some());
+    assert!(
+        store::get_worktree_view_state(&sql_store(root.path()), &peer).unwrap().state.is_some()
+    );
 }
 
 #[test]

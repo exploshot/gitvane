@@ -101,16 +101,18 @@ async fn recorded_resolution_rejects_malformed_tree_ids_on_write() {
     let directory = tempfile::TempDir::new().unwrap();
     let store = store::open_app_sql_store(directory.path()).unwrap();
     for invalid in [SHORT_OID, NON_HEX_OID] {
-        assert!(store
-            .record_stack_resolution(
-                REPOSITORY_A.to_string(),
-                ANCESTOR.to_string(),
-                OURS.to_string(),
-                THEIRS.to_string(),
-                invalid.to_string(),
-            )
-            .await
-            .is_err());
+        assert!(
+            store
+                .record_stack_resolution(
+                    REPOSITORY_A.to_string(),
+                    ANCESTOR.to_string(),
+                    OURS.to_string(),
+                    THEIRS.to_string(),
+                    invalid.to_string(),
+                )
+                .await
+                .is_err()
+        );
     }
     assert_eq!(
         store

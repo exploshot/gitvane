@@ -14,14 +14,14 @@ use common::{
     },
     commit_all, install_pre_push_hook, test_signature, write_file,
 };
-use git2::Oid;
 use git_engine::{
+    CredentialRequest, CredentialSource, DeleteRemoteBranchRequest, FetchRequest, GitCredential,
+    PushRefspecRequest, PushRequest, RemoteTrackingSnapshotOutcome, TransportCheckpointPhase,
     capture_remote_tracking_snapshot, delete_remote_branch, delete_remote_branch_with_checkpoint,
     fetch_remote, fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, push_branch,
-    push_branch_with_checkpoint, push_refspec_with_checkpoint, CredentialRequest, CredentialSource,
-    DeleteRemoteBranchRequest, FetchRequest, GitCredential, PushRefspecRequest, PushRequest,
-    RemoteTrackingSnapshotOutcome, TransportCheckpointPhase,
+    push_branch_with_checkpoint, push_refspec_with_checkpoint,
 };
+use git2::Oid;
 use shared_errors::{Error, Result};
 
 const DELETE_FIXTURE: &str = "remotes-delete";
@@ -162,7 +162,7 @@ fn caller_only_remote_pushes_like_stock_git() {
     let fixture = BareRemoteFixture::new("caller-only-push");
     let target_path = fixture.root().join("caller-push.git");
     let target = git2::Repository::init_bare(&target_path).unwrap();
-    std::env::set_var("GIT_CONFIG_VALUE_0", &target_path);
+    unsafe { std::env::set_var("GIT_CONFIG_VALUE_0", &target_path) };
     let stock_output = Command::new("git")
         .arg("-C")
         .arg(repo_path(&fixture))
@@ -195,7 +195,7 @@ fn caller_only_remote_deletion_matches_stock_git() {
         .clone(fixture.remote.path().to_str().unwrap(), &stock_path)
         .unwrap();
     let oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
-    std::env::set_var("GIT_CONFIG_VALUE_0", &stock_path);
+    unsafe { std::env::set_var("GIT_CONFIG_VALUE_0", &stock_path) };
     let stock_output = Command::new("git")
         .arg("-C")
         .arg(repo_path(&fixture))
@@ -235,9 +235,9 @@ fn caller_fetch_mapping_does_not_redirect_remote_deletion() {
         .clone(fixture.remote.path().to_str().unwrap(), &stock_path)
         .unwrap();
     let oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
-    std::env::set_var("GIT_CONFIG_COUNT", "2");
-    std::env::set_var("GIT_CONFIG_KEY_1", PUSH_URL_CONFIG_KEY);
-    std::env::set_var("GIT_CONFIG_VALUE_1", &stock_path);
+    unsafe { std::env::set_var("GIT_CONFIG_COUNT", "2") };
+    unsafe { std::env::set_var("GIT_CONFIG_KEY_1", PUSH_URL_CONFIG_KEY) };
+    unsafe { std::env::set_var("GIT_CONFIG_VALUE_1", &stock_path) };
     let stock_output = Command::new("git")
         .arg("-C")
         .arg(repo_path(&fixture))
@@ -344,7 +344,7 @@ fn caller_only_remote_fetches_like_stock_git() {
         return;
     }
     let fixture = BareRemoteFixture::new("caller-only-remote");
-    std::env::set_var("GIT_CONFIG_VALUE_0", fixture.remote.path());
+    unsafe { std::env::set_var("GIT_CONFIG_VALUE_0", fixture.remote.path()) };
     let stock_path = fixture.root().join("stock-caller-only");
     let stock =
         git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();

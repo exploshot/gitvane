@@ -1,9 +1,10 @@
 use redb::{Database, ReadableTableMetadata, TableHandle};
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 
+use crate::SqlStore;
 use crate::error::store_err;
 use crate::schema::{
     APP_SETTINGS_CURRENT_KEY, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION_KEY,
@@ -11,7 +12,6 @@ use crate::schema::{
 };
 use crate::sql::durable_records;
 use crate::sql::tables::{DURABLE_APP_SETTINGS_TABLE, DURABLE_WORKSPACE_SESSION_TABLE};
-use crate::SqlStore;
 
 pub const DURABLE_RECORD_ENCODING_VERSION: u8 = 1;
 pub const DURABLE_RECORD_BUDGET_BYTES: usize = 256 * 1024;

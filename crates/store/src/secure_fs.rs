@@ -230,7 +230,7 @@ fn open_private(path: &Path) -> Result<()> {
 
 #[cfg(unix)]
 fn open_private_new_at(directory: &File, name: &std::ffi::OsStr, _path: &Path) -> Result<File> {
-    use rustix::fs::{openat, OFlags};
+    use rustix::fs::{OFlags, openat};
 
     let file = File::from(
         openat(
@@ -257,7 +257,7 @@ fn open_private_new_at(directory: &File, name: &std::ffi::OsStr, _path: &Path) -
 fn open_publication_directory(parent: &File) -> Result<File> {
     use std::os::unix::fs::MetadataExt;
 
-    use rustix::fs::{mkdirat, openat, Mode, OFlags};
+    use rustix::fs::{Mode, OFlags, mkdirat, openat};
 
     let created = match mkdirat(parent, PUBLICATION_DIRECTORY_NAME, Mode::RWXU) {
         Ok(()) => true,
@@ -300,7 +300,7 @@ fn open_publication_directory(parent: &File) -> Result<File> {
 
 #[cfg(unix)]
 fn publish_private_file(file: &PrivateNewFile) -> Result<()> {
-    use rustix::fs::{renameat_with, RenameFlags};
+    use rustix::fs::{RenameFlags, renameat_with};
 
     renameat_with(
         &file.staging_directory,
@@ -319,7 +319,7 @@ fn publish_private_staging_file(
 ) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
 
-    use rustix::fs::{renameat_with, RenameFlags};
+    use rustix::fs::{RenameFlags, renameat_with};
 
     let source = file
         .parent
@@ -450,7 +450,7 @@ fn validate_entry_identity(
 ) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
 
-    use rustix::fs::{openat, Mode, OFlags};
+    use rustix::fs::{Mode, OFlags, openat};
 
     let observed = File::from(
         openat(directory, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())

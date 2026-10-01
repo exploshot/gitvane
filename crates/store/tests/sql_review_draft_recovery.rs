@@ -1,8 +1,8 @@
 use store::{CommitOid, ReviewDraftState};
 
 use crate::sql_support::{
-    provider_account, provider_repository, pull_request, repository, review_draft, seeded_oid,
-    worktree, BASE_TIMESTAMP,
+    BASE_TIMESTAMP, provider_account, provider_repository, pull_request, repository, review_draft,
+    seeded_oid, worktree,
 };
 
 const APP_DATA_CHILD: &str = "gitvane";

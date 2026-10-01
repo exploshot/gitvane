@@ -9,8 +9,8 @@ use common::{
     },
     write_file,
 };
+use git_engine::{GitEnvironmentPolicy, amend_commit, create_commit};
 use git2::{Oid, Repository};
-use git_engine::{amend_commit, create_commit, GitEnvironmentPolicy};
 use shared_errors::Error;
 use shared_types::{CommitRequest, Signature};
 

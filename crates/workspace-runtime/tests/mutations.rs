@@ -11,7 +11,7 @@ use std::time::Duration;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -76,9 +76,11 @@ fn merge_cleanup_ignores_an_unrelated_missing_worktree() {
     std::fs::remove_dir_all(&stale.worktree.path).unwrap();
     let registered = git_engine::list_worktrees(path_text).unwrap();
     assert!(registered.len() >= 2);
-    assert!(registered
-        .iter()
-        .any(|worktree| worktree.branch_name.as_deref() == Some("stale") && worktree.prunable));
+    assert!(
+        registered
+            .iter()
+            .any(|worktree| worktree.branch_name.as_deref() == Some("stale") && worktree.prunable)
+    );
     let candidate = git_engine::validate_merge_cleanup_branch(path_text, "finished").unwrap();
     git_engine::start_merge(
         path_text,
@@ -134,11 +136,9 @@ fn merge_cleanup_prunes_a_missing_target_worktree() {
     assert!(result.branch_deleted);
     assert_eq!(result.worktree_removed.as_deref(), Some(linked.worktree.path.as_str()));
     assert!(repo.find_branch("finished", git2::BranchType::Local).is_err());
-    assert!(repo
-        .worktrees()
-        .unwrap()
-        .iter()
-        .all(|name| name.unwrap() != Some("finished-worktree")));
+    assert!(
+        repo.worktrees().unwrap().iter().all(|name| name.unwrap() != Some("finished-worktree"))
+    );
 }
 
 #[tokio::test]
@@ -876,10 +876,12 @@ async fn all_ten_mutations_preserve_real_git_effects() {
     run!(MutationOperation::DeleteBranch {
         request: BranchDeleteRequest { branch_name: "renamed".into(), force: false }
     });
-    assert!(git2::Repository::open(&path)
-        .unwrap()
-        .find_branch("renamed", git2::BranchType::Local)
-        .is_err());
+    assert!(
+        git2::Repository::open(&path)
+            .unwrap()
+            .find_branch("renamed", git2::BranchType::Local)
+            .is_err()
+    );
     assert_eq!(seen.len(), 10);
     let denied = execute_mutation(
         Arc::new(RepositoryScope::default()),
@@ -895,10 +897,12 @@ async fn all_ten_mutations_preserve_real_git_effects() {
     )
     .await;
     assert!(matches!(denied, Err(Error::RepositoryNotInSession { .. })));
-    assert!(git2::Repository::open(&path)
-        .unwrap()
-        .find_branch("denied", git2::BranchType::Local)
-        .is_err());
+    assert!(
+        git2::Repository::open(&path)
+            .unwrap()
+            .find_branch("denied", git2::BranchType::Local)
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -956,10 +960,12 @@ async fn queued_same_directory_regrant_cannot_authorize_stale_mutation() {
     tokio::time::timeout(DEADLINE, held).await.unwrap().unwrap().unwrap();
     let error = tokio::time::timeout(DEADLINE, queued).await.unwrap().unwrap().unwrap_err();
     assert!(matches!(error, Error::RepositoryNotInSession { .. }));
-    assert!(git2::Repository::open(&path)
-        .unwrap()
-        .find_branch("stale", git2::BranchType::Local)
-        .is_err());
+    assert!(
+        git2::Repository::open(&path)
+            .unwrap()
+            .find_branch("stale", git2::BranchType::Local)
+            .is_err()
+    );
 }
 
 #[test]

@@ -3,8 +3,8 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use common::{scratch_repo_path, test_signature};
-use git2::{build::CheckoutBuilder, Oid, Repository};
-use git_engine::{classify_local_branches, BranchHygieneLimits};
+use git_engine::{BranchHygieneLimits, classify_local_branches};
+use git2::{Oid, Repository, build::CheckoutBuilder};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
 use shared_types::{
     BranchContentEquivalence, BranchContentVerdict, BranchHygieneEntry, BranchHygieneReport,
@@ -996,9 +996,11 @@ fn a_worktree_whose_status_cannot_be_read_reports_unavailable_without_losing_the
 
     let records = git_engine::list_worktrees(scratch.path()).unwrap();
     assert_eq!(records.len(), EXPECTED_TOTAL_WORKTREE_RECORDS);
-    assert!(records
-        .iter()
-        .any(|record| !record.prunable && record.branch_name.as_deref() == Some(LINKED_BRANCH)));
+    assert!(
+        records
+            .iter()
+            .any(|record| !record.prunable && record.branch_name.as_deref() == Some(LINKED_BRANCH))
+    );
 
     let report = classify(&scratch);
     assert_eq!(report.entries.len(), 1);
@@ -1047,10 +1049,13 @@ fn a_prunable_worktree_does_not_mask_the_live_worktree_for_the_same_branch() {
     assert_eq!(branch.worktree_paths.len(), EXPECTED_WORKTREE_RECORDS_FOR_BRANCH);
     assert_eq!(branch.worktree_dirty, Some(true));
     assert!(branch.worktrees.iter().any(|binding| binding.prunable));
-    assert!(branch
-        .worktrees
-        .iter()
-        .any(|binding| binding.is_main && binding.cleanliness == BranchWorktreeCleanliness::Dirty));
+    assert!(
+        branch
+            .worktrees
+            .iter()
+            .any(|binding| binding.is_main
+                && binding.cleanliness == BranchWorktreeCleanliness::Dirty)
+    );
     let binding = branch.worktree.as_ref().unwrap();
     assert!(!binding.prunable);
     assert!(binding.is_current);

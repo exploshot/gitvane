@@ -1,10 +1,10 @@
-use super::read_jobs::{JobKind, ReadJobs, TransportSettlement, READ_JOB_CAPACITY};
+use super::read_jobs::{JobKind, READ_JOB_CAPACITY, ReadJobs, TransportSettlement};
 use super::routing::{
-    cancel_job, list_leases, poll_job, read, read_job, repository_transport, reserve_local,
-    RemoteRoute,
+    RemoteRoute, cancel_job, list_leases, poll_job, read, read_job, repository_transport,
+    reserve_local,
 };
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
-use super::tests::{service_connector_with, service_window, Handler, ServiceFixture};
+use super::tests::{Handler, ServiceFixture, service_connector_with, service_window};
 use super::*;
 use crate::ipc::dispatch::{
     run_repository_mutation, run_repository_read, run_repository_transport,
@@ -16,8 +16,8 @@ use shared_types::remote_catalog::RepositoryGrants;
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseList};
 use shared_types::remote_protocol::{
-    JsonRpcVersion, RemoteIncarnationId, RemoteSessionId, RequestId, RpcFailure, RpcRequest,
-    RpcTypedFailure, ServerWelcome, REMOTE_PROTOCOL_VERSION,
+    JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteIncarnationId, RemoteSessionId, RequestId,
+    RpcFailure, RpcRequest, RpcTypedFailure, ServerWelcome,
 };
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,

@@ -1,15 +1,15 @@
 use crate::remote_consent::DaemonDeploymentConsent;
 use crate::{
-    discover_ssh_host, prepare_and_launch, resolve_ssh_deployment_target, stage_daemon,
     Cancellation, OwnedRemoteDaemon, RemoteClient, SshStagingConfig, SshTunnel, SshTunnelConfig,
-    TransportLimits, VerifiedDaemonArtifact,
+    TransportLimits, VerifiedDaemonArtifact, discover_ssh_host, prepare_and_launch,
+    resolve_ssh_deployment_target, stage_daemon,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
-use shared_types::remote_consent::{RemoteDeploymentTarget, MAX_REMOTE_CONSENT_ARTIFACTS};
+use shared_types::remote_consent::{MAX_REMOTE_CONSENT_ARTIFACTS, RemoteDeploymentTarget};
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, ProtocolText, RpcOperation, REMOTE_PROTOCOL_VERSION,
+    ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcOperation,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -203,7 +203,7 @@ where
     let client: RemoteClient<P, R> = match result {
         Ok(Ok(client)) => client,
         Ok(Err(primary)) => {
-            return Err(cleanup_without_client(tunnel, daemon, primary.into()).await)
+            return Err(cleanup_without_client(tunnel, daemon, primary.into()).await);
         }
         Err(_) => {
             return Err(cleanup_without_client(
@@ -211,7 +211,7 @@ where
                 daemon,
                 Error::Timeout { phase: Phase::Authentication },
             )
-            .await)
+            .await);
         }
     };
     let catalog = ProtocolText::try_from(daemon.expected_version().to_owned())
@@ -234,7 +234,7 @@ where
     let catalog = match catalog {
         Ok(catalog) => catalog,
         Err(primary) => {
-            return cleanup(parts, Err(primary)).await.and_then(|()| Err(Error::InvalidCatalog))
+            return cleanup(parts, Err(primary)).await.and_then(|()| Err(Error::InvalidCatalog));
         }
     };
     if stop.requested() {
@@ -271,11 +271,7 @@ fn hello(client_version: ProtocolText) -> Result<ClientHello> {
     })
 }
 fn cancelled(stop: &Cancellation) -> Result<()> {
-    if stop.requested() {
-        Err(Error::Cancelled)
-    } else {
-        Ok(())
-    }
+    if stop.requested() { Err(Error::Cancelled) } else { Ok(()) }
 }
 async fn stop_daemon(daemon: OwnedRemoteDaemon, primary: Error) -> Error {
     match daemon.shutdown().await {

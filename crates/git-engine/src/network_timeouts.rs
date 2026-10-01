@@ -53,8 +53,10 @@ pub unsafe fn configure_network_timeouts() -> Result<()> {
     let connect = environment(CONNECT_TIMEOUT_ENV)?;
     let server = environment(SERVER_TIMEOUT_ENV)?;
     let timeouts = NetworkTimeouts::from_overrides(connect.as_deref(), server.as_deref())?;
-    git2::opts::set_server_connect_timeout_in_milliseconds(timeouts.connect_milliseconds)
-        .map_err(|_| Error::Validation { reason: TIMEOUT_CONFIGURATION_FAILED.to_owned() })?;
-    git2::opts::set_server_timeout_in_milliseconds(timeouts.server_milliseconds)
+    unsafe {
+        git2::opts::set_server_connect_timeout_in_milliseconds(timeouts.connect_milliseconds)
+    }
+    .map_err(|_| Error::Validation { reason: TIMEOUT_CONFIGURATION_FAILED.to_owned() })?;
+    unsafe { git2::opts::set_server_timeout_in_milliseconds(timeouts.server_milliseconds) }
         .map_err(|_| Error::Validation { reason: TIMEOUT_CONFIGURATION_FAILED.to_owned() })
 }

@@ -1,7 +1,7 @@
-use std::future::{poll_fn, Future};
+use std::future::{Future, poll_fn};
 use std::pin::pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::Poll;
 
 use providers_remote::{ClientCloneProgress, ClientInvalidations, ClientWorkerOutput};
@@ -16,7 +16,7 @@ use shared_types::remote_workers::{
 };
 use specta::Type;
 
-use super::{refused, transport, REGISTRY_CLOSED};
+use super::{REGISTRY_CLOSED, refused, transport};
 
 pub const MAX_UNACKNOWLEDGED_WORKER_OUTPUTS: u64 = 64;
 const STREAMS: usize = 3;

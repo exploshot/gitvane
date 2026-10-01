@@ -1,5 +1,5 @@
 use shared_errors::SshConfigError as Error;
-use shared_types::remote_connect::{SshConfigHost, SshConfigHosts, MAX_SSH_CONFIG_HOSTS};
+use shared_types::remote_connect::{MAX_SSH_CONFIG_HOSTS, SshConfigHost, SshConfigHosts};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,7 +72,7 @@ fn read_capped(path: &Path) -> Result<ReadOutcome> {
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ReadOutcome::Absent)
+            return Ok(ReadOutcome::Absent);
         }
         Err(source) => return Err(Error::Unreadable { source }),
     };
@@ -82,7 +82,7 @@ fn read_capped(path: &Path) -> Result<ReadOutcome> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ReadOutcome::Absent)
+            return Ok(ReadOutcome::Absent);
         }
         Err(source) => return Err(Error::Unreadable { source }),
     };
@@ -256,11 +256,7 @@ fn resolve_include_path(context: &ParseContext<'_>, token: &str) -> Result<PathB
     } else {
         PathBuf::from(token)
     };
-    if expanded.is_absolute() {
-        Ok(expanded)
-    } else {
-        Ok(context.ssh_dir.join(expanded))
-    }
+    if expanded.is_absolute() { Ok(expanded) } else { Ok(context.ssh_dir.join(expanded)) }
 }
 
 // NGG-272: Include globs (Host-style *?[]) are not expanded, only literal paths.

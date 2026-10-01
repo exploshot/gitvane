@@ -12,8 +12,8 @@ use openssl::{
     rsa::Rsa,
     ssl::{SslAcceptor, SslMethod},
     x509::{
+        X509, X509NameBuilder,
         extension::{BasicConstraints, SubjectAlternativeName},
-        X509NameBuilder, X509,
     },
 };
 use shared_errors::{Error, Result};
@@ -22,8 +22,8 @@ use std::{
     net::{TcpListener, TcpStream},
     process::Command,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},

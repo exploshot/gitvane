@@ -1,11 +1,11 @@
 use std::io::{self, Write};
 
 use crate::remote_protocol::{
-    CancelNotification, ClientHello, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
-    RequestId, RpcRequest, RpcResponse, ServerWelcome, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
-    MIN_FRAME_BYTES, REMOTE_PROTOCOL_VERSION,
+    CancelNotification, ClientHello, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_FRAME_BYTES,
+    REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
+    RpcRequest, RpcResponse, ServerWelcome,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 
 #[derive(Debug, Clone)]

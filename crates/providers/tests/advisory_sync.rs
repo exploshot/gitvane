@@ -1,18 +1,18 @@
 use std::collections::VecDeque;
 use std::io::{Cursor, Read, Write};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
 
 use providers::advisory::{
-    download_bundle, inspect_archive, AdvisoryDownload, AdvisoryResponse, AdvisoryTransport,
-    BundleBody, BundleFuture, BundleRequest, MAX_ADVISORY_JSON_DEPTH, OSV_BULK_ORIGIN_ALLOWLIST,
+    AdvisoryDownload, AdvisoryResponse, AdvisoryTransport, BundleBody, BundleFuture, BundleRequest,
+    MAX_ADVISORY_JSON_DEPTH, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle, inspect_archive,
 };
 use providers::transport::conditional::ValidatorCache;
 use reqwest::{
-    header::{HeaderMap, HeaderValue, ETAG, IF_NONE_MATCH},
     StatusCode, Url,
+    header::{ETAG, HeaderMap, HeaderValue, IF_NONE_MATCH},
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{DependencyInsightsRejection, Error, Result};

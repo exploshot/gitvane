@@ -149,14 +149,10 @@ fn fetch_invalidates_usage_even_when_interrupted() {
     let fixture = Fixture::new();
     let control = ManagedReviewControl::new();
     control.cancel();
-    assert!(fetch(
-        &fixture.repo,
-        &fixture.request,
-        &NoCredentials,
-        &[fixture.request.head],
-        &control
-    )
-    .is_err());
+    assert!(
+        fetch(&fixture.repo, &fixture.request, &NoCredentials, &[fixture.request.head], &control)
+            .is_err()
+    );
     assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
 }
 
@@ -182,15 +178,17 @@ fn pack_install_invalidates_destination_usage_even_when_interrupted() {
     let source = Fixture::new();
     let control = ManagedReviewControl::new();
     control.cancel();
-    assert!(install_verified_pack(
-        &source.repo,
-        &fixture.repo,
-        &source.directory,
-        &fixture.directory,
-        &source.request,
-        &control
-    )
-    .is_err());
+    assert!(
+        install_verified_pack(
+            &source.repo,
+            &fixture.repo,
+            &source.directory,
+            &fixture.directory,
+            &source.request,
+            &control
+        )
+        .is_err()
+    );
     assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
 }
 

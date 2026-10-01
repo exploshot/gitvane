@@ -1,13 +1,13 @@
 #![cfg(unix)]
 use ngg::remote_consent::DeploymentConsentService;
 use providers_remote::{
-    verify_daemon_artifact_bundle, DaemonDeploymentConsent, VerifiedDaemonArtifact,
+    DaemonDeploymentConsent, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_consent::{
-    RemoteDeploymentConsentRequest, RemoteDeploymentTarget, REMOTE_CONSENT_STAGING_PATH,
+    REMOTE_CONSENT_STAGING_PATH, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use std::fs;

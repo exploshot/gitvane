@@ -1,8 +1,8 @@
 use agents::{LeaseClock, LeaseError, LeaseService, LeaseStatus, WorktreeAuthority};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::Duration;
 
@@ -193,7 +193,9 @@ fn poisoned_state_refuses_authority_but_drop_releases_retained_pin() {
     let worker = service.acquire(&owner, &handle, "task", ttl()).unwrap();
     assert_eq!(Arc::strong_count(&authority), baseline + 1);
     authority.panic.store(true, Ordering::SeqCst);
-    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.checkpoint())).is_err());
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.checkpoint())).is_err()
+    );
     assert!(matches!(service.snapshot(), Err(LeaseError::StateUnavailable)));
     drop(worker);
     assert_eq!(Arc::strong_count(&authority), baseline);

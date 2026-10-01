@@ -9,7 +9,7 @@ use crate::{
     transport::{
         diagnostics::{ConnectionFailure, WriteDelivery},
         jitter::Jitter,
-        rate_limit::{RetryAdvice, MAX_RETRY_AFTER_SECONDS},
+        rate_limit::{MAX_RETRY_AFTER_SECONDS, RetryAdvice},
     },
 };
 

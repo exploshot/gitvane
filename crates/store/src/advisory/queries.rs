@@ -10,7 +10,7 @@ use shared_types::{
 };
 
 use super::records::{self, AdvisoryPackage, MAX_METADATA_BYTES, MAX_PACKAGE_RANGES};
-use super::{database_error, invalid, ADVISORY_MIGRATIONS, INVALID_STATE};
+use super::{ADVISORY_MIGRATIONS, INVALID_STATE, database_error, invalid};
 
 const COUNT_ECOSYSTEM_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ?";
 const REVALIDATED_ECOSYSTEM_ROWS: usize = 1;

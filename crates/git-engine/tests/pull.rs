@@ -45,7 +45,7 @@ fn caller_pull_upstream_and_refspec_match_stock_git() {
         return;
     }
     let fixture = BareRemoteFixture::new("caller-pull-upstream");
-    std::env::set_var("GIT_CONFIG_VALUE_2", fixture.remote.path());
+    unsafe { std::env::set_var("GIT_CONFIG_VALUE_2", fixture.remote.path()) };
     let stock_path = fixture.root().join("stock-pull-upstream");
     let stock =
         git2::Repository::clone(fixture.remote.path().to_str().unwrap(), &stock_path).unwrap();

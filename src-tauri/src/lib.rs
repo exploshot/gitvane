@@ -85,7 +85,7 @@ impl StableSpectaBuilder {
 
     pub fn invoke_handler(
         &self,
-    ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static + use<> {
         self.inner.invoke_handler()
     }
 }

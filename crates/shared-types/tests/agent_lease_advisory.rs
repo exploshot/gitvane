@@ -1,9 +1,9 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::AgentLeaseAdvisoryError as Error;
 use shared_types::agent_lease::{
-    decode_agent_lease_advisory as decode, encode_agent_lease_advisory as encode,
     AgentLeaseAdvisory, AgentLeaseAdvisoryStatus as Status, MAX_AGENT_LEASE_ADVISORY_BYTES,
-    MAX_AGENT_LEASE_LABEL_BYTES, MAX_AGENT_LEASE_PATH_BYTES,
+    MAX_AGENT_LEASE_LABEL_BYTES, MAX_AGENT_LEASE_PATH_BYTES, decode_agent_lease_advisory as decode,
+    encode_agent_lease_advisory as encode,
 };
 fn fixture() -> Value {
     json!({"schema_version":1,"worktree_path":"/srv/repository/worktrees/topic","owner":"AgentQ","task_id":"run-284","lease_id":"0123456789abcdef0123456789abcdef","expires_at":"1788912000123","status":"active"})

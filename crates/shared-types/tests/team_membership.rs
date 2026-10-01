@@ -1,5 +1,5 @@
 // see NGG-359
-use shared_types::{ViewerTeam, ViewerTeams, MAX_TEAM_IDENTIFIER_BYTES, MAX_VIEWER_TEAMS};
+use shared_types::{MAX_TEAM_IDENTIFIER_BYTES, MAX_VIEWER_TEAMS, ViewerTeam, ViewerTeams};
 
 const ORGANIZATION: &str = "Exploshot";
 const TEAM: &str = "Core-Reviewers";

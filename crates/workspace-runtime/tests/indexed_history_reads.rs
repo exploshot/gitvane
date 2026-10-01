@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
 
@@ -12,10 +12,10 @@ use shared_types::HistoryIndexStatus;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{
-    execute_admitted_read, execute_read, ReadAuthority, ReadOperation, ReadServices,
+    ReadAuthority, ReadOperation, ReadServices, execute_admitted_read, execute_read,
 };
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
+    GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
 
 const COMMITS: usize = 12;

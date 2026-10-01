@@ -1,19 +1,19 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc as std_mpsc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 use shared_types::team_membership::PrTeamMembershipStatus;
 use shared_types::{
-    provider::ProviderKind, ReviewAnalysisManifest, ReviewAnalysisScope, ReviewRepositoryPhase,
-    ReviewRepositoryProgress,
+    ReviewAnalysisManifest, ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress,
+    provider::ProviderKind,
 };
-use tokio::sync::{mpsc, Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, mpsc};
 use workspace_runtime::review_precompute::{
-    complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
-    precompute_manifest_current, ReviewPrecomputeQueue, ReviewPrecomputeStatus,
-    REVIEW_PRECOMPUTE_CAPACITY, REVIEW_PRECOMPUTE_TOTAL_CAPACITY,
+    REVIEW_PRECOMPUTE_CAPACITY, REVIEW_PRECOMPUTE_TOTAL_CAPACITY, ReviewPrecomputeQueue,
+    ReviewPrecomputeStatus, complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
+    precompute_manifest_current,
 };
 
 const TEST_DEADLINE: Duration = Duration::from_secs(2);
@@ -549,14 +549,12 @@ async fn capacity_overflow_waits_for_admitted_work_and_drains_without_failure() 
             .expect("enqueue work and backlog");
     }
     for number in 0..count {
-        assert!(queue
-            .progress(&format!("review-{number}"), "head")
-            .expect("queued progress")
-            .is_some());
-        assert!(queue
-            .failure(&format!("review-{number}"), "head")
-            .expect("failure lookup")
-            .is_none());
+        assert!(
+            queue.progress(&format!("review-{number}"), "head").expect("queued progress").is_some()
+        );
+        assert!(
+            queue.failure(&format!("review-{number}"), "head").expect("failure lookup").is_none()
+        );
     }
     for number in 0..count {
         assert_eq!(
@@ -567,10 +565,12 @@ async fn capacity_overflow_waits_for_admitted_work_and_drains_without_failure() 
     }
     queue.shutdown_and_drain().await.expect("drain");
     for number in 0..count {
-        assert!(queue
-            .failure(&format!("review-{number}"), "head")
-            .expect("settled failure lookup")
-            .is_none());
+        assert!(
+            queue
+                .failure(&format!("review-{number}"), "head")
+                .expect("settled failure lookup")
+                .is_none()
+        );
     }
 }
 

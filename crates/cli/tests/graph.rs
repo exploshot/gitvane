@@ -1,7 +1,7 @@
 use crate::common;
 
 use clap::Parser;
-use common::{assert_failure, gv_in, json_in, AUTHOR, EMAIL};
+use common::{AUTHOR, EMAIL, assert_failure, gv_in, json_in};
 use gitvane_cli::{Cli, Command};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, Signature};
 

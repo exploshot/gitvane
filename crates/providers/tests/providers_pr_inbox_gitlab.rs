@@ -13,18 +13,18 @@ use providers::contract::{
     sync::{PullRequestSyncCursor, PullRequestSyncState},
     time::{Clock, SleepFuture, Sleeper},
 };
-use providers::gitlab::{parse_change_request, GitlabAdapter};
+use providers::gitlab::{GitlabAdapter, parse_change_request};
 use providers::transport::{
-    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger, ApiClient, HttpResponse,
-    HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, jitter::Jitter,
+    origin::InstanceOrigin, rate_limit::RateLimitLedger,
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Request, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::{PrInboxBucket, MAX_PR_INBOX_PAGES_PER_BUCKET};
+use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket};
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

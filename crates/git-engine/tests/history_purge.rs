@@ -856,11 +856,10 @@ fn detached_linked_head_moves_with_the_transaction_and_undo_restores_it() {
     };
     let report =
         purge_history(&path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
-    assert!(report
-        .refs_updated
-        .iter()
-        .any(|change| change.ref_name.starts_with("worktrees/")
-            && change.ref_name.ends_with("/HEAD")));
+    assert!(
+        report.refs_updated.iter().any(|change| change.ref_name.starts_with("worktrees/")
+            && change.ref_name.ends_with("/HEAD"))
+    );
     assert_ne!(git(&linked, &["rev-parse", "HEAD"]), old);
     assert_eq!(git(&linked, &["ls-files"]), "safe");
     assert!(linked.join(".env").exists());
@@ -1092,9 +1091,11 @@ fn finalize_expires_an_excluded_remote_refs_old_reflog_entry() {
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     let new_commit = git(path, &["rev-parse", "HEAD"]);
     git(path, &["update-ref", "refs/remotes/origin/main", &new_commit, &old_commit]);
-    assert!(git(path, &["reflog", "show", "--format=%H", "refs/remotes/origin/main"])
-        .lines()
-        .any(|entry| entry == old_commit));
+    assert!(
+        git(path, &["reflog", "show", "--format=%H", "refs/remotes/origin/main"])
+            .lines()
+            .any(|entry| entry == old_commit)
+    );
     finalize_history_purge(
         path,
         &report.purge_id,

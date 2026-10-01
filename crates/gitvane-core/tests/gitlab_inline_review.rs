@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use gitvane_core::provider_adapter::{submit_review, Adapter, ReviewSubmission};
+use gitvane_core::provider_adapter::{Adapter, ReviewSubmission, submit_review};
 use openssl::asn1::Asn1Time;
 use openssl::bn::BigNum;
 use openssl::ec::{EcGroup, EcKey};
@@ -15,7 +15,7 @@ use openssl::nid::Nid;
 use openssl::pkey::PKey;
 use openssl::ssl::{SslAcceptor, SslMethod};
 use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
-use openssl::x509::{X509NameBuilder, X509};
+use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::dto::{DiffSide, DraftComment, ReviewVerdict};
 use providers::contract::identity::{
@@ -23,7 +23,7 @@ use providers::contract::identity::{
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{ApiClient, ReqwestTransport, TransportConfig};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
 

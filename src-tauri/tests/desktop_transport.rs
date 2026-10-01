@@ -1,22 +1,21 @@
 use crate::common;
 use ngg::error::IpcError;
 use ngg::ipc::dispatch::{
-    grant_repository_to_scope, repository_identity_from_directory, repository_scope,
-    run_repository_transport, GrantSource,
+    GrantSource, grant_repository_to_scope, repository_identity_from_directory, repository_scope,
+    run_repository_transport,
 };
 use shared_errors::Error;
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus, PushRequest};
 use std::path::Path;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
 use workspace_runtime::transport::TransportOperation;
 
 const TTL: Duration = Duration::from_secs(60);
-const ISOLATED_TEST: &str =
-    "desktop_transport::desktop_transports_require_owner_and_real_worker_permit_drain_before_effects";
+const ISOLATED_TEST: &str = "desktop_transport::desktop_transports_require_owner_and_real_worker_permit_drain_before_effects";
 #[derive(Default)]
 struct Credentials(AtomicUsize);
 impl git_engine::CredentialSource for Credentials {

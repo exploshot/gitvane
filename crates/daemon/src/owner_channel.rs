@@ -1,5 +1,5 @@
-use crate::owned_runtime::{io, Result};
-use rustix::fs::{fcntl_getfl, fcntl_setfl, fstat, FileType, OFlags};
+use crate::owned_runtime::{Result, io};
+use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl, fstat};
 use std::os::fd::OwnedFd;
 use tokio::io::unix::AsyncFd;
 
@@ -31,7 +31,7 @@ impl OwnerChannel {
                     return Err(io(
                         "owner_unexpected_input",
                         std::io::ErrorKind::InvalidData.into(),
-                    ))
+                    ));
                 }
                 Ok(Err(error)) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Ok(Err(error)) => return Err(io("owner_read", error)),
@@ -49,7 +49,7 @@ pub struct Stop {
 }
 impl Stop {
     pub fn open(input: Option<OwnedFd>) -> Result<Self> {
-        use tokio::signal::unix::{signal, SignalKind};
+        use tokio::signal::unix::{SignalKind, signal};
         let terminate = signal(SignalKind::terminate()).map_err(|error| io("signal", error))?;
         let interrupt = signal(SignalKind::interrupt()).map_err(|error| io("signal", error))?;
         let hangup = signal(SignalKind::hangup()).map_err(|error| io("signal", error))?;

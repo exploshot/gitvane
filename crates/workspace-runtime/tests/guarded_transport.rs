@@ -8,8 +8,8 @@ use shared_types::{
 };
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
@@ -18,11 +18,11 @@ use workspace_runtime::mutations::{
     MutationAdmission, MutationGuard, MutationPublicationOperation,
 };
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
+    GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::transport::{
-    execute_admitted_guarded_transport, execute_guarded_transport, TransportAuthority,
-    TransportOperation,
+    TransportAuthority, TransportOperation, execute_admitted_guarded_transport,
+    execute_guarded_transport,
 };
 
 const WAIT: Duration = Duration::from_secs(10);

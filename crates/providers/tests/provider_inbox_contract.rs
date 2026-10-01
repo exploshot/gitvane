@@ -1,10 +1,10 @@
 use providers::contract::{
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     inbox::{
-        InboxRepositoryRef, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage,
-        MAX_INBOX_CURSOR_BYTES,
+        InboxRepositoryRef, MAX_INBOX_CURSOR_BYTES, PullRequestInboxCursor, PullRequestInboxItem,
+        PullRequestInboxPage,
     },
-    sync::{FullDatabaseId, PullRequestSyncItem, PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE},
+    sync::{FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, PullRequestSyncItem, PullRequestSyncState},
     time::Timestamp,
 };
 use providers::transport::origin::InstanceOrigin;
@@ -102,9 +102,9 @@ fn a_cursor_is_bound_to_its_scope_and_bucket() {
             .unwrap();
     assert_eq!(cursor.bucket(), PrInboxBucket::ReviewRequested);
     assert!(cursor.verify(&owner, PrInboxBucket::ReviewRequested).is_ok());
-    assert!(cursor
-        .verify(&other, PrInboxBucket::ReviewRequested)
-        .is_err_and(|e| is_validation(&e)));
+    assert!(
+        cursor.verify(&other, PrInboxBucket::ReviewRequested).is_err_and(|e| is_validation(&e))
+    );
     assert!(cursor.verify(&owner, PrInboxBucket::Authored).is_err_and(|e| is_validation(&e)));
 }
 

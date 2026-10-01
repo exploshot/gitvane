@@ -1,8 +1,8 @@
 use rusqlite::params;
 use store::{
+    AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES, DurableGrantee,
     load_authorized_repositories, open_app_sql_store, record_authorized_repository,
-    remove_authorized_repository, sql_database_path, DurableGrantee,
-    AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
+    remove_authorized_repository, sql_database_path,
 };
 
 #[test]

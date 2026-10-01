@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use shared_errors::{
-    BranchIntegrationRejection, DispatchPhase, Error, ErrorClass, PullRequestStartRejection,
-    TransportCause, ERROR_CODES,
+    BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
+    PullRequestStartRejection, TransportCause,
 };
 
 const EXPECTED_ERROR_CODE_COUNT: usize = 153;

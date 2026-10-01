@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -409,8 +409,10 @@ fn sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds() {
         return;
     }
     let (_root, scope, path) = setup();
-    let mut child =
-        child("repository_leases::sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds", &path);
+    let mut child = child(
+        "repository_leases::sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds",
+        &path,
+    );
     wait_ready(&mut child);
     let contender = lease_backend(scope, &path);
     assert!(matches!(

@@ -7,7 +7,7 @@ use shared_types::endpoint::{
     REASON_PERCENT_ESCAPE_INVALID, REASON_PERCENT_ESCAPE_NOT_UTF8, REASON_PORT_INVALID,
     REASON_SCHEME_UNSUPPORTED, REPOSITORY_ENDPOINT_PARSE_REFUSAL_REASONS,
 };
-use shared_types::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
+use shared_types::{RepositoryEndpoint, parse_repository_endpoint, repository_endpoint_uri};
 
 const MINIMUM_ROUND_TRIP_CASES: usize = 18;
 

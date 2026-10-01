@@ -5,39 +5,39 @@ use std::time::Duration;
 
 use providers::contract::{
     auth::{
-        cloud_oauth_grant, supported_authentication_methods, ApiToken, AuthScheme,
-        AuthenticationMethod, BoundCredential,
+        ApiToken, AuthScheme, AuthenticationMethod, BoundCredential, cloud_oauth_grant,
+        supported_authentication_methods,
     },
     capability::{Capability, CapabilityOutcome, ServerVersion},
     dto::*,
     identity::*,
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
-use providers::oauth::config::{availability, OAuthClientConfig};
-use providers::transport::backoff::{RetryStop, MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS};
+use providers::oauth::config::{OAuthClientConfig, availability};
+use providers::transport::backoff::{MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS, RetryStop};
 use providers::transport::diagnostics::{
+    ConnectionFailure, ErrorSignature, MAX_DIAGNOSTIC_CHAIN_BYTES, WriteDelivery,
     build_diagnostic_chain, classify_status, classify_transport, status_delivery,
-    ConnectionFailure, ErrorSignature, WriteDelivery, MAX_DIAGNOSTIC_CHAIN_BYTES,
 };
 use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::pagination::{next_page, PageCursor, RateLimit, DEFAULT_PAGE_SIZE};
+use providers::transport::pagination::{DEFAULT_PAGE_SIZE, PageCursor, RateLimit, next_page};
 use providers::transport::rate_limit::{
-    RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, MIN_RATE_LIMIT_COOLOFF_SECONDS,
+    MIN_RATE_LIMIT_COOLOFF_SECONDS, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus,
 };
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ReqwestTransport, ResponseFuture, TransportConfig,
-    TransportFault, TransportResult, MAX_RESPONSE_BYTES,
+    ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ReqwestTransport, ResponseFuture,
+    TransportConfig, TransportFault, TransportResult,
 };
 use providers::{
     github::{self, GithubAdapter, MAX_GITHUB_ISSUE_SCAN_PAGES},
     gitlab::{self, GitlabAdapter},
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Method, Request, StatusCode, Url,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::provider::ProviderOAuthGrant;
 
@@ -587,7 +587,11 @@ fn encoded_nested_namespaces_preserve_api_prefix_and_reject_traversal() {
 #[test]
 fn pagination_rejects_cross_origin_duplicate_and_malformed_next_links() {
     let origin = InstanceOrigin::parse("https://gitlab.test/api/v4").unwrap();
-    let cases=["<https://evil.test/api/v4/projects?page=2>; rel=\"next\"","not-a-link; rel=\"next\"","<https://gitlab.test/api/v4/projects?page=2>; rel=\"next\", <https://gitlab.test/api/v4/projects?page=3>; rel=\"next\""];
+    let cases = [
+        "<https://evil.test/api/v4/projects?page=2>; rel=\"next\"",
+        "not-a-link; rel=\"next\"",
+        "<https://gitlab.test/api/v4/projects?page=2>; rel=\"next\", <https://gitlab.test/api/v4/projects?page=3>; rel=\"next\"",
+    ];
     assert!(cases.len() > 1);
     for value in cases {
         let mut headers = HeaderMap::new();
@@ -864,10 +868,9 @@ async fn github_files_follow_canonical_repository_id_links_without_relaxing_scop
             for index in [1, 3] {
                 assert!(requests[index].url().path().ends_with("/repositories/42/pulls/7/files"));
             }
-            assert!(requests[3]
-                .url()
-                .query_pairs()
-                .any(|(key, value)| key == "page" && value == "2"));
+            assert!(
+                requests[3].url().query_pairs().any(|(key, value)| key == "page" && value == "2")
+            );
         }
     }
     assert_eq!(checked, 4);
@@ -1238,14 +1241,16 @@ async fn next_page_cannot_change_endpoints_or_exfiltrate_credentials() {
     let client =
         client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
     assert!(client.page(&["projects"], &[], PageCursor::First).await.is_err());
-    assert!(client
-        .page(
-            &["projects"],
-            &[],
-            PageCursor::Next(Url::parse("https://gitlab.com/api/v4/user").unwrap())
-        )
-        .await
-        .is_err());
+    assert!(
+        client
+            .page(
+                &["projects"],
+                &[],
+                PageCursor::Next(Url::parse("https://gitlab.com/api/v4/user").unwrap())
+            )
+            .await
+            .is_err()
+    );
     transport.assert_exhausted(1);
 }
 
@@ -1383,18 +1388,22 @@ async fn gitlab_pipeline_history_rejects_invalid_sha_and_head_before_transport()
         {"id":5,"sha":"invalid","status":"success"}
     ]))]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    assert!(adapter
-        .merge_request_pipelines(&identity(&scope), 7, HEAD, PageCursor::First)
-        .await
-        .is_err());
+    assert!(
+        adapter
+            .merge_request_pipelines(&identity(&scope), 7, HEAD, PageCursor::First)
+            .await
+            .is_err()
+    );
     transport.assert_exhausted(1);
 
     let transport = ScriptedTransport::new(Vec::new());
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    assert!(adapter
-        .merge_request_pipelines(&identity(&scope), 7, "invalid", PageCursor::First)
-        .await
-        .is_err());
+    assert!(
+        adapter
+            .merge_request_pipelines(&identity(&scope), 7, "invalid", PageCursor::First)
+            .await
+            .is_err()
+    );
     assert_eq!(transport.requests.lock().unwrap().len(), 0);
 }
 
@@ -1410,10 +1419,12 @@ fn diff_metadata_does_not_invent_binary_flags_or_missing_line_counts() {
     assert_eq!(gitlab.additions, Some(1));
     assert_eq!(gitlab.deletions, Some(1));
     assert_eq!(gitlab.binary, None);
-    assert!(github::parse_changed_file(
-        &json!({"filename":"../../etc/passwd","status":"added","additions":0,"deletions":0})
-    )
-    .is_err());
+    assert!(
+        github::parse_changed_file(
+            &json!({"filename":"../../etc/passwd","status":"added","additions":0,"deletions":0})
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1427,21 +1438,24 @@ async fn bounded_response_and_invalid_tls_or_proxy_configuration_fail_explicitly
         client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
     assert!(client.get(&["user"]).await.is_err());
     transport.assert_exhausted(1);
-    assert!(ReqwestTransport::new(TransportConfig {
-        timeout: Duration::ZERO,
-        ..Default::default()
-    })
-    .is_err());
-    assert!(ReqwestTransport::new(TransportConfig {
-        trusted_root_pem: vec![b"invalid CA".to_vec()],
-        ..Default::default()
-    })
-    .is_err());
-    assert!(ReqwestTransport::new(TransportConfig {
-        proxy: Some("http://user:password@proxy.test".into()),
-        ..Default::default()
-    })
-    .is_err());
+    assert!(
+        ReqwestTransport::new(TransportConfig { timeout: Duration::ZERO, ..Default::default() })
+            .is_err()
+    );
+    assert!(
+        ReqwestTransport::new(TransportConfig {
+            trusted_root_pem: vec![b"invalid CA".to_vec()],
+            ..Default::default()
+        })
+        .is_err()
+    );
+    assert!(
+        ReqwestTransport::new(TransportConfig {
+            proxy: Some("http://user:password@proxy.test".into()),
+            ..Default::default()
+        })
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1565,8 +1579,10 @@ async fn gitlab_inline_discussion_keeps_the_diff_version_and_renamed_paths() {
 fn foreign_repository_response_ids_and_unsafe_check_urls_are_rejected() {
     let instance = instance(ProviderKind::GitHub, Deployment::Cloud);
     let pull = github_pull(&instance);
-    assert!(github::parse_change_request(&pull, &instance, &RemoteRepositoryId::from_number(999))
-        .is_err());
+    assert!(
+        github::parse_change_request(&pull, &instance, &RemoteRepositoryId::from_number(999))
+            .is_err()
+    );
     let check = json!({"id":1,"name":"tests","head_sha":HEAD,"status":"completed","conclusion":"success","html_url":"javascript:alert(1)"});
     assert!(github::parse_check(&check, HEAD).is_err());
     assert!(!ServerVersion::SelfHosted { release: "garbage3.21".into() }.at_least(&[3, 21]));

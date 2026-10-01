@@ -1,6 +1,6 @@
 use review_analysis::{
-    rank_pull_request_inbox, InboxCiUrgency, InboxRankingContext, InboxRankingInput,
-    InboxRankingWeights,
+    InboxCiUrgency, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
+    rank_pull_request_inbox,
 };
 use shared_types::provider::ProviderKind;
 use shared_types::{InboxSignalValue, NormalizedPullRequest, PrInboxRow, PrQueryState};
@@ -107,11 +107,13 @@ fn ranking_breakdown_has_all_signals_and_checked_arithmetic() {
         .iter()
         .find(|ranked| ranked.row.pull_request.remote_pull_request_id == "1")
         .expect("unknown-signal row exists");
-    assert!(unavailable
-        .score_breakdown
-        .iter()
-        .filter(|component| matches!(component.value, InboxSignalValue::Unavailable))
-        .all(|component| component.contribution == 0));
+    assert!(
+        unavailable
+            .score_breakdown
+            .iter()
+            .filter(|component| matches!(component.value, InboxSignalValue::Unavailable))
+            .all(|component| component.contribution == 0)
+    );
 }
 
 #[test]

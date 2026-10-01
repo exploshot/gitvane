@@ -889,8 +889,8 @@ fn schema_eight_fixture_creates_missing_configuration_and_registry_before_coordi
 }
 
 #[test]
-fn schema_nine_fixture_preserves_configuration_and_creates_missing_registry_before_coordinator_import(
-) {
+fn schema_nine_fixture_preserves_configuration_and_creates_missing_registry_before_coordinator_import()
+ {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), false);
     let write = database.begin_write().unwrap();

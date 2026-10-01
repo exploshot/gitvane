@@ -1,1 +1,4 @@
-struct Request { id: u64, note: String }
+struct Request {
+    id: u64,
+    note: String,
+}

@@ -1,15 +1,15 @@
 use std::fs;
 use std::path::Path;
 
-use git_engine::structural_match::{match_structural_triplet, StructuralMatchOutcome};
+use git_engine::structural_match::{StructuralMatchOutcome, match_structural_triplet};
 use git_engine::structural_merge::{
-    merge_structural_triplet, merge_structural_triplet_within, ChildRole, ConflictReason,
-    MergePlan, MergedNode, Provenance, StructuralMergeOutcome, MAX_MERGE_STEPS,
-    STRUCTURAL_MERGE_VERSION,
+    ChildRole, ConflictReason, MAX_MERGE_STEPS, MergePlan, MergedNode, Provenance,
+    STRUCTURAL_MERGE_VERSION, StructuralMergeOutcome, merge_structural_triplet,
+    merge_structural_triplet_within,
 };
 use git_engine::structural_parse::{
-    parse_structural_triplet, BlobSide, ParsedTriplet, StructuralDeclineReason,
-    StructuralParseOutcome,
+    BlobSide, ParsedTriplet, StructuralDeclineReason, StructuralParseOutcome,
+    parse_structural_triplet,
 };
 use serde::Deserialize;
 

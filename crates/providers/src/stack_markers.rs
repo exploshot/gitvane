@@ -112,7 +112,9 @@ pub fn remove_stack_navigation_block(existing_body: &str, branch_name: &str) -> 
 }
 
 fn wrap_block(content: &str) -> String {
-    format!("{STACK_NAV_BEGIN_MARKER}{BLOCK_SEPARATOR}{content}{NAV_LINE_SEPARATOR}{STACK_NAV_END_MARKER}")
+    format!(
+        "{STACK_NAV_BEGIN_MARKER}{BLOCK_SEPARATOR}{content}{NAV_LINE_SEPARATOR}{STACK_NAV_END_MARKER}"
+    )
 }
 
 fn insert_block(body: &str, block: &str) -> String {

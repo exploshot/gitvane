@@ -133,9 +133,11 @@ fn upgrading_past_the_reviewer_migration_adds_the_table_to_a_populated_database(
     );
     assert_eq!(after_tables.len(), before_tables.len() + 1);
     assert_eq!(added_names(&after_tables, &before_tables), vec![REVIEWER_TABLE.to_string()]);
-    assert!(catalog_names(&mut connection, INDEX_OBJECT_TYPE)
-        .iter()
-        .any(|name| name == REVIEWER_LOGIN_INDEX));
+    assert!(
+        catalog_names(&mut connection, INDEX_OBJECT_TYPE)
+            .iter()
+            .any(|name| name == REVIEWER_LOGIN_INDEX)
+    );
     assert_eq!(pull_request_numbers(&mut connection), before);
     crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 

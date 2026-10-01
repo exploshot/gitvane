@@ -8,11 +8,11 @@ use std::{
     io::{Read, Write},
     net::IpAddr,
     os::fd::OwnedFd,
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -22,8 +22,8 @@ use git2::{
     ProxyOptions, RemoteRedirect, Repository, RepositoryInitOptions,
 };
 use rustix::fs::{
-    flock, fstat, mkdirat, open, openat, statat, unlinkat, AtFlags, Dir, FileType, FlockOperation,
-    Mode, OFlags,
+    AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, flock, fstat, mkdirat, open, openat,
+    statat, unlinkat,
 };
 use rustix::io::Errno;
 use shared_errors::{
@@ -31,7 +31,7 @@ use shared_errors::{
 };
 
 use crate::{
-    ref_prefixes::LOCAL_BRANCH_REF_PREFIX, remotes::RemoteSession, CredentialSource, RemoteIntent,
+    CredentialSource, RemoteIntent, ref_prefixes::LOCAL_BRANCH_REF_PREFIX, remotes::RemoteSession,
 };
 
 pub const MAX_HOST_BYTES: usize = 253;

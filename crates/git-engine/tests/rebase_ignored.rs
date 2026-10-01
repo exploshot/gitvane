@@ -107,19 +107,23 @@ fn ignored_files_survive_rebase_and_do_not_block_drop_preview() {
     let ignored = fixture.directory.path().join(IGNORED_PATH);
     fs::create_dir_all(ignored.parent().unwrap()).unwrap();
     fs::write(&ignored, LOCAL_CONTENT).unwrap();
-    assert!(fixture
-        .repository
-        .status_file(Path::new(IGNORED_PATH))
-        .unwrap()
-        .contains(git2::Status::IGNORED));
+    assert!(
+        fixture
+            .repository
+            .status_file(Path::new(IGNORED_PATH))
+            .unwrap()
+            .contains(git2::Status::IGNORED)
+    );
     let preview =
         git_engine::preview_drop_commit(fixture.path(), &fixture.topic.to_string()).unwrap();
     let population = preview.discarded_commits.len();
     assert!(population > 0);
-    assert!(!preview
-        .blockers
-        .iter()
-        .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree)));
+    assert!(
+        !preview
+            .blockers
+            .iter()
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+    );
 
     fixture.rebase().unwrap();
 
@@ -146,11 +150,13 @@ fn ignored_file_that_would_be_overwritten_is_replaced() {
     let fixture = Fixture::new(Some(COLLISION_PATH), EXCLUDE_COLLISION_CONTENT);
     let path = fixture.directory.path().join(COLLISION_PATH);
     fs::write(&path, LOCAL_CONTENT).unwrap();
-    assert!(fixture
-        .repository
-        .status_file(Path::new(COLLISION_PATH))
-        .unwrap()
-        .contains(git2::Status::IGNORED));
+    assert!(
+        fixture
+            .repository
+            .status_file(Path::new(COLLISION_PATH))
+            .unwrap()
+            .contains(git2::Status::IGNORED)
+    );
     fixture.rebase().unwrap();
 
     assert_eq!(fs::read_to_string(path).unwrap(), UPSTREAM_CONTENT);
@@ -165,11 +171,13 @@ fn untracked_file_that_would_be_overwritten_is_named_and_preserved() {
     let fixture = Fixture::new(Some(COLLISION_PATH), EXCLUDE_CONTENT);
     let path = fixture.directory.path().join(COLLISION_PATH);
     fs::write(&path, LOCAL_CONTENT).unwrap();
-    assert!(fixture
-        .repository
-        .status_file(Path::new(COLLISION_PATH))
-        .unwrap()
-        .contains(git2::Status::WT_NEW));
+    assert!(
+        fixture
+            .repository
+            .status_file(Path::new(COLLISION_PATH))
+            .unwrap()
+            .contains(git2::Status::WT_NEW)
+    );
     let previous_head = fixture.repository.head().unwrap().target();
     let previous_index = fs::read(fixture.repository.path().join("index")).unwrap();
 

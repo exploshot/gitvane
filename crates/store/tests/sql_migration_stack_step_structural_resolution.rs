@@ -3,16 +3,16 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{
-    StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+    MIGRATIONS, StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
     StoredStackResolutionDetail, StoredStackResolutionProvenance, StoredStackResolutionTier,
-    StoredStackStepState, MIGRATIONS,
+    StoredStackStepState,
 };
 
 use crate::sql_support::{
-    applied_migration_versions, open_in, open_with_stack_step_structural_resolution, revert_after,
-    scratch, seed_historical_stack, seed_historical_stack_without_edges, stack_operation,
-    stack_step, stack_step_resolved, STACK_BINDING_SOURCE_REPOSITORY_VERSION,
-    STACK_REPOSITORY_IDENTITY,
+    STACK_BINDING_SOURCE_REPOSITORY_VERSION, STACK_REPOSITORY_IDENTITY, applied_migration_versions,
+    open_in, open_with_stack_step_structural_resolution, revert_after, scratch,
+    seed_historical_stack, seed_historical_stack_without_edges, stack_operation, stack_step,
+    stack_step_resolved,
 };
 
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";

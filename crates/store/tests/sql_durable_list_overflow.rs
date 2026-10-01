@@ -1,7 +1,7 @@
 use shared_errors::Error;
 use store::{
-    LocalDirectoryPath, RecordId, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
-    RECORD_ID_LENGTH, REPOSITORY_LIST_LIMIT, WORKTREE_LIST_LIMIT,
+    LocalDirectoryPath, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
+    RECORD_ID_LENGTH, REPOSITORY_LIST_LIMIT, RecordId, WORKTREE_LIST_LIMIT,
 };
 
 use crate::sql_support::{open_in, provider_account, repository, scratch, worktree};

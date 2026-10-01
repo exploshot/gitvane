@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use git2::{Oid, Repository, Signature};
 use git_engine::{
-    capture_commit_graph_refs, capture_commit_history_snapshot, get_commit_graph_from_snapshot,
-    stream_commit_history, stream_first_parent_history, with_repository_binding,
-    CommitGraphRefSnapshot, GraphPageLimits, GraphPageSession,
+    CommitGraphRefSnapshot, GraphPageLimits, GraphPageSession, capture_commit_graph_refs,
+    capture_commit_history_snapshot, get_commit_graph_from_snapshot, stream_commit_history,
+    stream_first_parent_history, with_repository_binding,
 };
+use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::CommitNode;
 use tempfile::TempDir;

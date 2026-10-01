@@ -4,8 +4,8 @@ use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
 use crate::sql_support::{
-    open_before_stack_binding_source_repository, scratch, seed_chain, seeded_id, seeded_oid,
-    STACK_STEP_STRUCTURAL_RESOLUTION_VERSION,
+    STACK_STEP_STRUCTURAL_RESOLUTION_VERSION, open_before_stack_binding_source_repository, scratch,
+    seed_chain, seeded_id, seeded_oid,
 };
 
 #[derive(diesel::QueryableByName)]

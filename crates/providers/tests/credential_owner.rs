@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     credential_owner::{
-        CredentialOwner, CredentialOwnerKind, API_KEYCHAIN_SERVICE, CREDENTIAL_OWNER_DOMAIN_TAG,
-        CREDENTIAL_OWNER_HASH_HEX_LEN, CREDENTIAL_OWNER_PREFIX_LEN, CREDENTIAL_OWNER_REFERENCE_LEN,
-        CREDENTIAL_OWNER_REFERENCE_PREFIX, OAUTH_KEYCHAIN_SERVICE,
+        API_KEYCHAIN_SERVICE, CREDENTIAL_OWNER_DOMAIN_TAG, CREDENTIAL_OWNER_HASH_HEX_LEN,
+        CREDENTIAL_OWNER_PREFIX_LEN, CREDENTIAL_OWNER_REFERENCE_LEN,
+        CREDENTIAL_OWNER_REFERENCE_PREFIX, CredentialOwner, CredentialOwnerKind,
+        OAUTH_KEYCHAIN_SERVICE,
     },
     identity::{
         AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,

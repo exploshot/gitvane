@@ -1,12 +1,12 @@
-use crate::commands::transport::TokenArgs;
-use crate::reply::{result_mismatch, Failure};
 use crate::GlobalArgs;
+use crate::commands::transport::TokenArgs;
+use crate::reply::{Failure, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_errors::Error;
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, ProtocolText, RemoteGrantId, RpcResponse, REMOTE_PROTOCOL_VERSION,
+    ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
 };
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,15 +17,15 @@ use workspace_runtime::{
     graph_cache::GraphCacheService,
     jobs::{GitScheduler, JobContext, MutationInterruption},
     lease_gate::LeaseMutationAdmission,
-    mutations::{execute_guarded_mutation, MutationAdmission, MutationOperation, MutationResult},
-    reads::{execute_read, ReadOperation, ReadResult, ReadServices},
+    mutations::{MutationAdmission, MutationOperation, MutationResult, execute_guarded_mutation},
+    reads::{ReadOperation, ReadResult, ReadServices, execute_read},
     repository_leases::RepositoryLeaseHandoff,
     repository_operation::{RepositoryOperation, RepositoryResult},
     repository_scope::{
-        repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
+        GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
     },
     stack_mutation::execute_guarded_stack_mutation,
-    transport::{execute_guarded_transport, TransportOperation, TransportResult},
+    transport::{TransportOperation, TransportResult, execute_guarded_transport},
 };
 
 const LEASE_CAPACITY: usize = 1;
@@ -579,7 +579,7 @@ impl Remote {
             (Some(grant), None) => grant,
             (None, _) => return Err(Error::Validation { reason: GRANT_MISSING.to_owned() }.into()),
             (Some(_), Some(_)) => {
-                return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into())
+                return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into());
             }
         };
         Ok(Self { client, grant })

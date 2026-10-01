@@ -1,9 +1,9 @@
 use std::process::Command;
 
-use git2::Repository;
 use git_engine::{
-    author_signature_at, create_commit, current_author_signature, GitEnvironmentPolicy,
+    GitEnvironmentPolicy, author_signature_at, create_commit, current_author_signature,
 };
+use git2::Repository;
 use shared_types::CommitRequest;
 
 const CHILD_CASE: &str = "GITVANE_AUTHOR_TIME_CASE";

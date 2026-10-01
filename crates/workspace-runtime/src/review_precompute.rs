@@ -13,7 +13,7 @@ use shared_types::{
 use store::{
     PullRequestState, PullRequestSyncScope, RecordId, ReviewPublicationSelector, SqlStore,
 };
-use tokio::sync::{watch, Mutex as AsyncMutex, Notify};
+use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
 
 pub const REVIEW_PRECOMPUTE_CAPACITY: usize = 128;
 pub const REVIEW_PRECOMPUTE_TOTAL_CAPACITY: usize = 256;

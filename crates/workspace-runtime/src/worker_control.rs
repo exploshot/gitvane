@@ -1,9 +1,9 @@
 use crate::repository_scope::RepositoryAdmission;
-use rustix::fs::{flock, open, openat, FlockOperation, Mode, OFlags};
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use rustix::io::Errno;
 use shared_errors::{Error, Result};
 use shared_types::agent_lease::{
-    decode_agent_lease_advisory, AgentLeaseAdvisoryStatus, MAX_AGENT_LEASE_ADVISORY_BYTES,
+    AgentLeaseAdvisoryStatus, MAX_AGENT_LEASE_ADVISORY_BYTES, decode_agent_lease_advisory,
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::fs::File;

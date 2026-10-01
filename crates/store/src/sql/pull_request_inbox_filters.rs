@@ -5,14 +5,14 @@ use shared_types::PrInboxFilter;
 
 use crate::sql::db_models::{DbPrInboxLastUsedFilter, DbSavedPrInboxFilter};
 use crate::sql::error::{
-    bounded_value, map_backend_error, unwrap_transaction, SqlTransactionError,
+    SqlTransactionError, bounded_value, map_backend_error, unwrap_transaction,
 };
 use crate::sql::filter::{
-    parse_persisted_filter, unsupported_predicate, validate_supported, SavedPrViewDefect,
-    SavedPrViewFailure,
+    SavedPrViewDefect, SavedPrViewFailure, parse_persisted_filter, unsupported_predicate,
+    validate_supported,
 };
 use crate::sql::limits::SAVED_PR_INBOX_FILTER_LIST_LIMIT;
-use crate::sql::records::{validate_text_field, MAX_TEXT_FIELD_BYTES};
+use crate::sql::records::{MAX_TEXT_FIELD_BYTES, validate_text_field};
 use crate::sql::schema::pr_inbox_last_used_filter::dsl as last_used_dsl;
 use crate::sql::schema::saved_pr_inbox_filter::dsl as saved_dsl;
 use crate::sql::tables::{PR_INBOX_LAST_USED_FILTER_TABLE, SAVED_PR_INBOX_FILTER_TABLE};

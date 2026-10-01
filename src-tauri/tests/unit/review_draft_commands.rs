@@ -6,16 +6,16 @@ use std::time::Duration;
 
 use reqwest::header::HeaderMap;
 use reqwest::{Method, Request, StatusCode};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::*;
 
 use crate::error::IpcErrorCode;
 use gitvane_core::review_drafts::{
-    apply_review_draft_anchors, confirm_review_draft_submission_impl, delete_draft_comment_impl,
-    discard_review_draft_impl, plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
-    save_review_draft_impl, submit_review_draft_impl, submit_review_draft_within,
-    AnchorReconciliationPlan,
+    AnchorReconciliationPlan, apply_review_draft_anchors, confirm_review_draft_submission_impl,
+    delete_draft_comment_impl, discard_review_draft_impl, plan_review_draft_anchors,
+    reopen_unconfirmed_review_draft_impl, save_review_draft_impl, submit_review_draft_impl,
+    submit_review_draft_within,
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
@@ -518,9 +518,11 @@ async fn discarding_a_draft_is_refused_once_it_is_submitting() {
         .unwrap();
     let stored = sql.find_review_draft(record_id.clone()).await.unwrap().unwrap();
     assert_eq!(stored.state, store::ReviewDraftState::Discarded);
-    assert!(discard_review_draft_impl(&sql, returned.id.clone(), &TestClock::new(BASE_TIMESTAMP))
-        .await
-        .is_err());
+    assert!(
+        discard_review_draft_impl(&sql, returned.id.clone(), &TestClock::new(BASE_TIMESTAMP))
+            .await
+            .is_err()
+    );
 
     let in_flight =
         draft_dto(&fresh_id(), &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new());
@@ -534,9 +536,11 @@ async fn discarding_a_draft_is_refused_once_it_is_submitting() {
     )
     .await
     .unwrap();
-    assert!(discard_review_draft_impl(&sql, in_flight.id.clone(), &TestClock::new(BASE_TIMESTAMP))
-        .await
-        .is_err());
+    assert!(
+        discard_review_draft_impl(&sql, in_flight.id.clone(), &TestClock::new(BASE_TIMESTAMP))
+            .await
+            .is_err()
+    );
     let still = sql.find_review_draft(in_flight_id).await.unwrap().unwrap();
     assert_eq!(still.state, store::ReviewDraftState::Submitting);
 }
@@ -815,8 +819,8 @@ async fn resubmitting_an_already_submitted_draft_is_refused_without_a_second_pro
 }
 
 #[tokio::test]
-async fn submitting_against_a_mismatched_target_makes_no_provider_call_and_a_matching_retry_still_succeeds(
-) {
+async fn submitting_against_a_mismatched_target_makes_no_provider_call_and_a_matching_retry_still_succeeds()
+ {
     let (_directory, sql, ids) = seeded_store().await;
     let draft_id = fresh_id();
     let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Approved, Vec::new());
@@ -1056,9 +1060,11 @@ async fn partially_submitted_gitlab_review_stays_unconfirmed_and_blocks_retry() 
         repository: provider_repository(scope.id()),
         number: 7,
     };
-    assert!(submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), retry)
-        .await
-        .is_err());
+    assert!(
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), retry)
+            .await
+            .is_err()
+    );
     assert_eq!(transport.requests.lock().unwrap().len(), 6);
 }
 

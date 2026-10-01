@@ -3,11 +3,11 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use common::{commit_all, test_signature, write_file};
-use git2::{Index, IndexEntry, IndexTime, Oid, Repository};
 use git_engine::{
-    RevisionBlobSource, RevisionTreeListingTruncation, MAX_MANIFEST_BLOB_BYTES,
-    MAX_MANIFEST_MATCHES, MAX_MANIFEST_TREE_DEPTH, MAX_MANIFEST_TREE_ENTRIES_WALKED,
+    MAX_MANIFEST_BLOB_BYTES, MAX_MANIFEST_MATCHES, MAX_MANIFEST_TREE_DEPTH,
+    MAX_MANIFEST_TREE_ENTRIES_WALKED, RevisionBlobSource, RevisionTreeListingTruncation,
 };
+use git2::{Index, IndexEntry, IndexTime, Oid, Repository};
 use shared_errors::Error;
 
 const PACKAGE_JSON: &str = "package.json";

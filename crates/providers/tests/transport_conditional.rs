@@ -10,23 +10,23 @@ use providers::contract::{
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
 use providers::transport::{
-    conditional::{ConditionalOutcome, ValidatorCapture, MAX_CACHED_VALIDATORS},
-    diagnostics::{classify_response, classify_status, ConnectionFailure},
+    ApiClient, GitHubGraphQlRequest, GitHubInboxRequest, HttpResponse, HttpTransport,
+    ResponseFuture, TransportResult,
+    conditional::{ConditionalOutcome, MAX_CACHED_VALIDATORS, ValidatorCapture},
+    diagnostics::{ConnectionFailure, classify_response, classify_status},
     headers::{
-        clamp_poll_interval, is_valid_etag, poll_interval, MAX_POLL_INTERVAL_SECONDS,
-        MIN_POLL_INTERVAL_SECONDS,
+        MAX_POLL_INTERVAL_SECONDS, MIN_POLL_INTERVAL_SECONDS, clamp_poll_interval, is_valid_etag,
+        poll_interval,
     },
     jitter::Jitter,
     origin::InstanceOrigin,
-    rate_limit::{RateLimitLedger, RateLimitStatus, MIN_RATE_LIMIT_COOLOFF_SECONDS},
-    ApiClient, GitHubGraphQlRequest, GitHubInboxRequest, HttpResponse, HttpTransport,
-    ResponseFuture, TransportResult,
+    rate_limit::{MIN_RATE_LIMIT_COOLOFF_SECONDS, RateLimitLedger, RateLimitStatus},
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Request, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
 

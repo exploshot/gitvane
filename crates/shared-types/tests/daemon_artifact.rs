@@ -1,8 +1,8 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::{
-    decode_daemon_artifact_manifest, DaemonArtifactTarget, DAEMON_ARTIFACT_FILENAME,
-    DAEMON_ARTIFACT_SCHEMA_VERSION, MAX_DAEMON_ARTIFACT_BYTES, MAX_DAEMON_ARTIFACT_MANIFEST_BYTES,
+    DAEMON_ARTIFACT_FILENAME, DAEMON_ARTIFACT_SCHEMA_VERSION, DaemonArtifactTarget,
+    MAX_DAEMON_ARTIFACT_BYTES, MAX_DAEMON_ARTIFACT_MANIFEST_BYTES, decode_daemon_artifact_manifest,
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 
@@ -154,11 +154,10 @@ fn artifact_manifest_requires_expected_version_exact_schema_product_and_protocol
     let maximum_version = "a".repeat(128);
     value = fixture();
     value["binaryVersion"] = json!(maximum_version);
-    assert!(decode_daemon_artifact_manifest(
-        &serde_json::to_vec(&value).unwrap(),
-        &maximum_version
-    )
-    .is_ok());
+    assert!(
+        decode_daemon_artifact_manifest(&serde_json::to_vec(&value).unwrap(), &maximum_version)
+            .is_ok()
+    );
 }
 
 #[test]

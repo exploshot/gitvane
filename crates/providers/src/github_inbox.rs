@@ -10,11 +10,11 @@ use crate::contract::{
     inbox::{
         InboxRepositoryRef, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage,
     },
-    sync::{PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE},
+    sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestSyncState},
 };
 use crate::github::GithubAdapter;
 use crate::github_sync::{parse_item, required, required_nullable};
-use crate::transport::{is_cloud_github_api, GitHubGraphQlRequest, GitHubInboxRequest};
+use crate::transport::{GitHubGraphQlRequest, GitHubInboxRequest, is_cloud_github_api};
 use crate::wire;
 
 const PULL_REQUEST_TYPENAME: &str = "PullRequest";

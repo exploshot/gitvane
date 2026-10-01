@@ -5,20 +5,20 @@ use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{Bool, Text};
 use shared_errors::{Error, Result};
-use shared_types::{PrInboxBucket, PrInboxFilter, MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT};
+use shared_types::{MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter};
 
 use crate::sql::db_models::{
-    failure_columns, failure_from_columns, DbNewPullRequestInboxEntry, DbPullRequest,
-    DbPullRequestInboxState,
+    DbNewPullRequestInboxEntry, DbPullRequest, DbPullRequestInboxState, failure_columns,
+    failure_from_columns,
 };
 use crate::sql::error::{
-    bounded_value, map_backend_error, unwrap_transaction, SqlTransactionError,
+    SqlTransactionError, bounded_value, map_backend_error, unwrap_transaction,
 };
 use crate::sql::limits::{MAX_PR_INBOX_ACCOUNTS, MAX_PULL_REQUEST_PAGE_SIZE};
 use crate::sql::pull_request_cache::register_account_repository;
 use crate::sql::pull_request_sync::PullRequestObservation;
-use crate::sql::records::{validate_text_field, PullRequestRecord, MAX_TEXT_FIELD_BYTES};
-use crate::sql::repositories::pr_query::{translate, FilterPredicate};
+use crate::sql::records::{MAX_TEXT_FIELD_BYTES, PullRequestRecord, validate_text_field};
+use crate::sql::repositories::pr_query::{FilterPredicate, translate};
 use crate::sql::repositories::pull_request::PullRequestRepository;
 use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
 use crate::sql::repositories::review_analysis;

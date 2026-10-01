@@ -1,19 +1,18 @@
 use gitvane_core::repository_provider_links::{
-    link_review_tab_repository_impl, repository_link_discovery,
-    resolve_review_tab_repository_impl as resolve_review_tab_repository_core,
-    RepositoryLinkDiscovery, ReviewFuture, ReviewTabRepositoryAdmission,
     REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK, REVIEW_TAB_NO_MATCHING_REMOTE,
-    REVIEW_TAB_SELECTED_REMOTE_MISMATCH,
+    REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery, ReviewFuture,
+    ReviewTabRepositoryAdmission, link_review_tab_repository_impl, repository_link_discovery,
+    resolve_review_tab_repository_impl as resolve_review_tab_repository_core,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 use store::{
-    open_app_sql_store, CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
-    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
+    CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
+    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
     RepositoryProviderLinkOutcome, RepositoryRecord, ReviewDraftRecord, ReviewDraftState,
     ReviewDraftVerdict, SqlStore, StoredDeployment, StoredProviderKind, WorktreePresence,
-    WorktreeRecord,
+    WorktreeRecord, open_app_sql_store,
 };
 use tempfile::TempDir;
 
@@ -439,11 +438,13 @@ async fn mixed_case_cached_path_matches_lowercase_remote_for_auto_and_manual_lin
     .await
     .expect("mixed-case provider repository auto-linked");
     assert_eq!(resolved, local_id);
-    assert!(store
-        .find_repository_provider_link_by_provider_repository(provider_id)
-        .await
-        .expect("provider link lookup")
-        .is_some());
+    assert!(
+        store
+            .find_repository_provider_link_by_provider_repository(provider_id)
+            .await
+            .expect("provider link lookup")
+            .is_some()
+    );
 
     let (root, store, identity, provider_id) = fixture_with_path(MIXED_CASE_FULL_PATH).await;
     let local_id = known_clone(&store, &root, "manual", FULL_PATH, true).await;
@@ -531,11 +532,13 @@ async fn leaves_an_unmatched_known_clone_unlinked() {
     .await
     .expect_err("no matching remote");
     assert!(error.to_string().contains(REVIEW_TAB_NO_MATCHING_REMOTE));
-    assert!(store
-        .find_repository_provider_link_by_provider_repository(provider_id)
-        .await
-        .expect("link lookup")
-        .is_none());
+    assert!(
+        store
+            .find_repository_provider_link_by_provider_repository(provider_id)
+            .await
+            .expect("link lookup")
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -544,12 +547,14 @@ async fn revoked_gui_grant_is_not_scanned_or_linked() {
     let local_id = known_clone(&store, &root, "revoked", FULL_PATH, true).await;
     let repository =
         store.find_repository(local_id).await.expect("repository lookup").expect("repository");
-    assert!(store::remove_authorized_repository(
-        &store,
-        store::DurableGrantee::Gui,
-        repository.canonical_git_dir.as_str(),
-    )
-    .expect("grant revoked"));
+    assert!(
+        store::remove_authorized_repository(
+            &store,
+            store::DurableGrantee::Gui,
+            repository.canonical_git_dir.as_str(),
+        )
+        .expect("grant revoked")
+    );
     assert_eq!(store.list_repositories().await.expect("known repositories").len(), 1);
     assert_eq!(
         store::load_authorized_repositories(&store, store::DurableGrantee::Gui)
@@ -569,11 +574,13 @@ async fn revoked_gui_grant_is_not_scanned_or_linked() {
     .await
     .expect_err("revoked clone refused");
     assert!(error.to_string().contains(REVIEW_TAB_NO_LOCAL_LINK));
-    assert!(store
-        .find_repository_provider_link_by_provider_repository(provider_id)
-        .await
-        .expect("link lookup")
-        .is_none());
+    assert!(
+        store
+            .find_repository_provider_link_by_provider_repository(provider_id)
+            .await
+            .expect("link lookup")
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -595,11 +602,13 @@ async fn durable_grant_without_a_live_session_grant_is_not_scanned() {
         .await
         .expect_err("clone outside the live session refused");
     assert!(error.to_string().contains(REVIEW_TAB_NO_LOCAL_LINK));
-    assert!(store
-        .find_repository_provider_link_by_provider_repository(provider_id)
-        .await
-        .expect("link lookup")
-        .is_none());
+    assert!(
+        store
+            .find_repository_provider_link_by_provider_repository(provider_id)
+            .await
+            .expect("link lookup")
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -616,16 +625,20 @@ async fn manual_selection_of_a_different_repository_writes_no_link() {
             .await
             .expect_err("mismatched selection refused");
     assert!(error.to_string().contains(REVIEW_TAB_SELECTED_REMOTE_MISMATCH));
-    assert!(store
-        .find_repository_provider_link_by_provider_repository(provider_id)
-        .await
-        .expect("provider link lookup")
-        .is_none());
-    assert!(store
-        .find_repository_provider_link_by_local_repository(local_id)
-        .await
-        .expect("local link lookup")
-        .is_none());
+    assert!(
+        store
+            .find_repository_provider_link_by_provider_repository(provider_id)
+            .await
+            .expect("provider link lookup")
+            .is_none()
+    );
+    assert!(
+        store
+            .find_repository_provider_link_by_local_repository(local_id)
+            .await
+            .expect("local link lookup")
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -645,11 +658,13 @@ async fn leaves_multiple_matching_clones_for_manual_selection() {
     .await
     .expect_err("ambiguous matching remotes");
     assert!(error.to_string().contains(REVIEW_TAB_AMBIGUOUS_LOCAL_LINK));
-    assert!(store
-        .find_repository_provider_link_by_provider_repository(provider_id)
-        .await
-        .expect("link lookup")
-        .is_none());
+    assert!(
+        store
+            .find_repository_provider_link_by_provider_repository(provider_id)
+            .await
+            .expect("link lookup")
+            .is_none()
+    );
 
     let selected = root.path().join("first");
     let git_dir = git_engine::repository_identity(selected.to_str().expect("selected path"))
@@ -832,11 +847,7 @@ async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft()
 
     let (resolved, _, _) =
         resolve_review_tab_repository_impl(&store, &identity, "connection", REMOTE_ID, |git_dir| {
-            if git_dir == old_git_dir.as_path() {
-                Ok(None)
-            } else {
-                granted_worktree(git_dir)
-            }
+            if git_dir == old_git_dir.as_path() { Ok(None) } else { granted_worktree(git_dir) }
         })
         .await
         .expect("live replacement linked");
@@ -1008,11 +1019,13 @@ async fn manual_selection_replaces_a_live_existing_provider_link() {
         .expect("relinked provider");
     assert_eq!(link.id, original_link.id);
     assert_eq!(link.local_repository_id, second_id);
-    assert!(store
-        .find_repository_provider_link_by_local_repository(first_id)
-        .await
-        .expect("old local link lookup")
-        .is_none());
+    assert!(
+        store
+            .find_repository_provider_link_by_local_repository(first_id)
+            .await
+            .expect("old local link lookup")
+            .is_none()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1135,11 +1148,13 @@ async fn stale_link_without_replacement_returns_precondition_and_allows_manual_l
     .await
     .expect_err("no live clone remains");
     assert!(error.to_string().contains(REVIEW_TAB_NO_LOCAL_LINK));
-    assert!(store
-        .find_repository_provider_link_by_provider_repository(provider_id.clone())
-        .await
-        .expect("stale link lookup")
-        .is_none());
+    assert!(
+        store
+            .find_repository_provider_link_by_provider_repository(provider_id.clone())
+            .await
+            .expect("stale link lookup")
+            .is_none()
+    );
 
     let replacement_id = known_clone(&store, &root, "selected", FULL_PATH, true).await;
     select_clone(&store, &identity, &root, "selected").await;

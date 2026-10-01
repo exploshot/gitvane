@@ -1,7 +1,7 @@
 use crate::common;
 
-use common::{assert_failure, assert_success, json_in, AUTHOR, EMAIL, TRACKED};
-use git2::{build::CheckoutBuilder, Repository, RepositoryState};
+use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, json_in};
+use git2::{Repository, RepositoryState, build::CheckoutBuilder};
 #[cfg(unix)]
 use std::io::Write;
 use std::path::Path;

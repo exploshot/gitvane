@@ -1,5 +1,5 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 use shared_types::LocalPullRequestRevisionOid;
@@ -205,14 +205,14 @@ fn create_projection_failure_preserves_the_ref_and_open_rebuilds_it() {
             authoritative_revision_oid: record.revision_oid.clone(),
         }
     );
-    assert!(block_on(
-        store.get_local_pull_request_projection(
+    assert!(
+        block_on(store.get_local_pull_request_projection(
             record.repository_identity.clone(),
             record.id.clone()
-        )
-    )
-    .unwrap()
-    .is_none());
+        ))
+        .unwrap()
+        .is_none()
+    );
     let opened = open_local_pull_request_impl(
         path,
         OpenLocalPullRequestRequest {
@@ -225,11 +225,13 @@ fn create_projection_failure_preserves_the_ref_and_open_rebuilds_it() {
     assert!(
         matches!(opened, LocalPullRequestOpenOutcome::Found { record: ref reopened } if reopened == &record)
     );
-    assert!(block_on(
-        store.get_local_pull_request_projection(record.repository_identity.clone(), record.id)
-    )
-    .unwrap()
-    .is_some());
+    assert!(
+        block_on(
+            store.get_local_pull_request_projection(record.repository_identity.clone(), record.id)
+        )
+        .unwrap()
+        .is_some()
+    );
 }
 
 #[test]
@@ -288,16 +290,18 @@ fn list_removes_only_the_orphaned_projection_row() {
     assert!(
         matches!(listed, LocalPullRequestListOutcome::Listed { ref records } if records == &vec![record.clone()])
     );
-    assert!(block_on(
-        store.get_local_pull_request_projection(orphan.repository_identity, orphan.id)
-    )
-    .unwrap()
-    .is_none());
-    assert!(block_on(
-        store.get_local_pull_request_projection(record.repository_identity.clone(), record.id)
-    )
-    .unwrap()
-    .is_some());
+    assert!(
+        block_on(store.get_local_pull_request_projection(orphan.repository_identity, orphan.id))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        block_on(
+            store.get_local_pull_request_projection(record.repository_identity.clone(), record.id)
+        )
+        .unwrap()
+        .is_some()
+    );
 }
 
 #[test]
@@ -343,9 +347,11 @@ fn corrupt_authoritative_manifest_refuses_the_whole_list() {
             reason: LocalPullRequestReadRefusal::Corrupt { .. },
         }
     ));
-    assert!(block_on(store.list_local_pull_request_projections(LocalRepositoryIdentity::new(
-        repository.path().to_str().unwrap(),
-    )))
-    .unwrap()
-    .is_empty());
+    assert!(
+        block_on(store.list_local_pull_request_projections(LocalRepositoryIdentity::new(
+            repository.path().to_str().unwrap(),
+        )))
+        .unwrap()
+        .is_empty()
+    );
 }

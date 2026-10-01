@@ -1,28 +1,28 @@
 use agents::{
-    start_owned_process, LeaseError, LeaseService, OwnedProcess, WorkerOutputReceiver,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    LeaseError, LeaseService, OwnedProcess, WorkerOutputReceiver, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, start_owned_process,
 };
 use shared_errors::WorkerError;
+use shared_types::AgentWorktreeLease;
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
 use shared_types::remote_protocol::{RequestId, RpcMethod, RpcOperation};
 use shared_types::remote_workers::{
-    WorkerControlOperation, WorkerControlResult, WorkerOutputFrame, WorkerOutputUpdate,
-    WorkerProfile, WorkerProfileId, WorkerProfileList, WorkerTaskId, WorkerTaskInput,
-    MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION,
+    MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION, WorkerControlOperation, WorkerControlResult,
+    WorkerOutputFrame, WorkerOutputUpdate, WorkerProfile, WorkerProfileId, WorkerProfileList,
+    WorkerTaskId, WorkerTaskInput,
 };
-use shared_types::AgentWorktreeLease;
 use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
-    hold_repository_lease, inspect_repository_lease, retire_broken_repository_lease,
-    RepositoryLeaseHold, RepositoryLeaseState,
+    RepositoryLeaseHold, RepositoryLeaseState, hold_repository_lease, inspect_repository_lease,
+    retire_broken_repository_lease,
 };
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{
-    execute_admitted_guarded_transport, TransportAuthority, TransportOperation,
+    TransportAuthority, TransportOperation, execute_admitted_guarded_transport,
 };
 use workspace_runtime::worker_control::{
     listed_worker, request_worker_stop, worker_stop_requested,
@@ -40,29 +40,29 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use providers_remote::{
-    clone_progress_channel, invalidation_channel, worker_frame_channel, Cancellation,
-    CloneProgressReceiver, CloneProgressSink, InvalidationReceiver, InvalidationSink, ReadHandler,
-    TerminalReceipt, WorkerFrameReceiver, WorkerFrameSink,
+    Cancellation, CloneProgressReceiver, CloneProgressSink, InvalidationReceiver, InvalidationSink,
+    ReadHandler, TerminalReceipt, WorkerFrameReceiver, WorkerFrameSink, clone_progress_channel,
+    invalidation_channel, worker_frame_channel,
 };
 use serde::Serialize;
 use shared_errors::{Error, Result};
 use shared_types::remote_catalog::{
-    CatalogMethod, GrantedRepository, RepositoryGrants, MAX_GRANTED_REPOSITORIES,
+    CatalogMethod, GrantedRepository, MAX_GRANTED_REPOSITORIES, RepositoryGrants,
 };
 use shared_types::remote_protocol::{JsonRpcVersion, ProtocolText};
 use shared_types::remote_protocol::{
-    RemoteCloneJobId, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RpcRequest,
-    ServerWelcome, REMOTE_PROTOCOL_VERSION,
+    REMOTE_PROTOCOL_VERSION, RemoteCloneJobId, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+    RpcRequest, ServerWelcome,
 };
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId};
-use tokio::sync::oneshot;
 use tokio::sync::Notify;
+use tokio::sync::oneshot;
 use workspace_runtime::clone_operation::{
     CloneJobRegistry, CloneOperation, CloneProgressPublisher, CloneResult,
 };
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
-use workspace_runtime::reads::{execute_admitted_read, ReadAuthority, ReadServices};
+use workspace_runtime::reads::{ReadAuthority, ReadServices, execute_admitted_read};
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const MAX_SESSIONS: usize = MAX_SUBSCRIPTIONS;
@@ -1568,11 +1568,7 @@ async fn cancellable<T>(
     }
 }
 fn ensure_active(session: &Session) -> Result<()> {
-    if session.active.load(Ordering::Acquire) {
-        Ok(())
-    } else {
-        Err(refusal(SESSION_REFUSED))
-    }
+    if session.active.load(Ordering::Acquire) { Ok(()) } else { Err(refusal(SESSION_REFUSED)) }
 }
 fn random_id() -> Result<String> {
     let mut bytes = [0u8; RANDOM_BYTES];

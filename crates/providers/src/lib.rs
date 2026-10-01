@@ -35,7 +35,7 @@ use git_engine::{
 use shared_errors::{Error, Result};
 
 pub use provider_link::{
-    parse_remote_repository_identity, RemoteRepositoryIdentity, MALFORMED_REMOTE_PATH,
+    MALFORMED_REMOTE_PATH, RemoteRepositoryIdentity, parse_remote_repository_identity,
 };
 
 const KEYCHAIN_SERVICE_PREFIX: &str = "com.gitvane.git.credentials.v1";

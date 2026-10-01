@@ -1,18 +1,18 @@
 use std::collections::BTreeMap;
 
 use git_engine::{
-    diff_against_observed, project_for_providers, validate_stack, ChangeRequestKey, CommitAncestry,
-    NativeStackFallbackReason, ObservedChangeRequest, ObservedNativeStack,
-    ObservedNativeStackMember, ObservedNativeStackRepository, ObservedNativeStackSupport,
-    ObservedProviderState, ProviderRepositoryKey, StackProviderSyncPlan, StackProviderSyncStep,
-    STACK_EXPORT_MAX_OBSERVED_ITEMS,
+    ChangeRequestKey, CommitAncestry, NativeStackFallbackReason, ObservedChangeRequest,
+    ObservedNativeStack, ObservedNativeStackMember, ObservedNativeStackRepository,
+    ObservedNativeStackSupport, ObservedProviderState, ProviderRepositoryKey,
+    STACK_EXPORT_MAX_OBSERVED_ITEMS, StackProviderSyncPlan, StackProviderSyncStep,
+    diff_against_observed, project_for_providers, validate_stack,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    Stack, StackEdge, StackId, StackNativeChainOverride, StackNode, StackOverrideRejectionReason,
-    StackProjectedChain, StackProvenance, StackProviderBinding, StackProviderProjection,
-    StackUnprojectedReason, STACK_SCHEMA_VERSION,
+    STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNativeChainOverride, StackNode,
+    StackOverrideRejectionReason, StackProjectedChain, StackProvenance, StackProviderBinding,
+    StackProviderProjection, StackUnprojectedReason,
 };
 
 const STACK_ID: &str = "stack-export-projection";
@@ -624,10 +624,12 @@ fn known_fork_origin_projects_cross_repository_base_without_native_stack() {
 
     assert_eq!(candidate.nodes.len(), 2);
     assert_eq!(projection.change_request_bases.len(), 2);
-    assert!(projection
-        .change_request_bases
-        .iter()
-        .any(|base| { base.branch_name == BRANCH_F && base.target_branch == BRANCH_A }));
+    assert!(
+        projection
+            .change_request_bases
+            .iter()
+            .any(|base| { base.branch_name == BRANCH_F && base.target_branch == BRANCH_A })
+    );
     assert!(projection.unprojected_edges.is_empty());
     assert!(projection.native_chains.is_empty());
     assert_eq!(projection.base_chains, vec![chain(&[BRANCH_A, BRANCH_F])]);

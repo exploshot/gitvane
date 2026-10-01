@@ -3,15 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use shared_errors::Result;
 use shared_types::dependency_insights::{
-    PackageSource, ResolvedVersion, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_PATH_BYTES,
-    MAX_DEPENDENCY_VERSION_BYTES,
+    MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+    PackageSource, ResolvedVersion,
 };
 use toml::Spanned;
 
 use super::{
-    input,
+    CargoLockfile, input,
     manifest::{self, Declaration},
-    CargoLockfile,
 };
 
 const MIN_CARGO_LOCK_VERSION: i64 = 1;

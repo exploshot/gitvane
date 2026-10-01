@@ -10,20 +10,20 @@ use std::{
     net::{TcpListener, TcpStream},
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
     time::Duration,
 };
 
 use common::{bare_remote::BareRemoteFixture, test_signature};
-use git2::{Oid, Repository};
 use git_engine::{
-    decide_submission_lease, lease_push_submission_layer, observe_remote_branch_tips,
-    CredentialRequest, CredentialSource, GitCredential, PushDecision, SubmissionLeasePushOutcome,
-    STACK_MAX_NODES,
+    CredentialRequest, CredentialSource, GitCredential, PushDecision, STACK_MAX_NODES,
+    SubmissionLeasePushOutcome, decide_submission_lease, lease_push_submission_layer,
+    observe_remote_branch_tips,
 };
+use git2::{Oid, Repository};
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use openssl::{
     asn1::Asn1Time,
@@ -33,8 +33,8 @@ use openssl::{
     rsa::Rsa,
     ssl::{SslAcceptor, SslMethod, SslStream},
     x509::{
+        X509, X509NameBuilder,
         extension::{BasicConstraints, SubjectAlternativeName},
-        X509NameBuilder, X509,
     },
 };
 use shared_errors::{DispatchPhase, Error, Result, StackRejection};
@@ -983,13 +983,10 @@ fn lease_decision_refuses_changed_and_absent_advertisements() {
 fn observation_refuses_duplicate_names_and_returns_empty_without_a_connection() {
     let fixture = BareRemoteFixture::new(OBSERVE_INVALID_FIXTURE);
     let names = [BRANCH_A.to_string(), BRANCH_A.to_string()];
-    assert!(observe_remote_branch_tips(
-        repo_path(&fixture),
-        ORIGIN,
-        &names,
-        &RefusingCredentialSource
-    )
-    .is_err());
+    assert!(
+        observe_remote_branch_tips(repo_path(&fixture), ORIGIN, &names, &RefusingCredentialSource)
+            .is_err()
+    );
     assert_eq!(
         observe_remote_branch_tips(repo_path(&fixture), ORIGIN, &[], &RefusingCredentialSource)
             .unwrap(),

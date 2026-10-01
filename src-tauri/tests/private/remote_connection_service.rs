@@ -93,10 +93,16 @@ async fn spontaneous_published_daemon_exit_reconnects_with_fresh_route() {
     let new_endpoint =
         reconnected["event"]["catalog"]["repositories"][0]["endpoint"].as_str().unwrap();
     assert_ne!(new_endpoint, old_endpoint);
-    assert!(service
-        .request(&registered, &old_endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
-        .await
-        .is_err());
+    assert!(
+        service
+            .request(
+                &registered,
+                &old_endpoint,
+                RepositoryOperation::Read(ReadOperation::Branches {})
+            )
+            .await
+            .is_err()
+    );
     read(&service, &registered, new_endpoint).await;
     service.shutdown().await.unwrap();
     for fixture in fixtures {
@@ -150,21 +156,27 @@ async fn retained_window_authority_publishes_real_catalog_and_rejects_reused_lab
     let catalog = service.connect(&second, intent()).await.unwrap();
     assert_eq!(catalog.repositories().len(), 1);
     let endpoint = catalog.repositories()[0].endpoint();
-    assert!(service
-        .request(&first, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
-        .await
-        .is_err());
-    assert!(service
-        .request(&second, old_endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
-        .await
-        .is_err());
+    assert!(
+        service
+            .request(&first, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .request(&second, old_endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+            .await
+            .is_err()
+    );
     service.close_window(&first).await.unwrap();
     read(&service, &second, endpoint).await;
     service.shutdown().await.unwrap();
-    assert!(service
-        .request(&second, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
-        .await
-        .is_err());
+    assert!(
+        service
+            .request(&second, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+            .await
+            .is_err()
+    );
     for fixture in fixtures {
         fixture.joined().await;
     }
@@ -200,13 +212,15 @@ async fn cancelled_pending_attempt_stays_owned_until_window_close_joins_real_res
         async move { service.close_window(&window).await }
     });
     tokio::time::timeout(WAIT, window.0.stop.cancelled()).await.unwrap();
-    assert!(tokio::time::timeout(STILL_PENDING, async {
-        while !closing.is_finished() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .is_err());
+    assert!(
+        tokio::time::timeout(STILL_PENDING, async {
+            while !closing.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .is_err()
+    );
     release.notify_one();
     assert!(tokio::time::timeout(WAIT, closing).await.unwrap().unwrap().is_err());
     assert!(registry.state.lock().unwrap().sessions.is_empty());
@@ -254,13 +268,15 @@ async fn cancelled_close_observer_preserves_real_cleanup_failure_for_app_shutdow
         });
         tokio::time::timeout(WAIT, observed).await.unwrap().unwrap();
         tokio::time::timeout(WAIT, window.0.stop.cancelled()).await.unwrap();
-        assert!(tokio::time::timeout(STILL_PENDING, async {
-            while !closing.is_finished() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(STILL_PENDING, async {
+                while !closing.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .is_err()
+        );
         closing.abort();
         assert!(closing.await.err().unwrap().is_cancelled());
         cancellations += 1;
@@ -344,9 +360,11 @@ async fn close_registered_window_keeps_the_label_on_failure_and_removes_it_on_su
     let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
     registry.insert("main".to_owned(), registered).unwrap();
     assert!(registry.get("main").is_ok());
-    assert!(crate::remote_connections::close_registered_window(&foreign, &registry, "main")
-        .await
-        .is_err());
+    assert!(
+        crate::remote_connections::close_registered_window(&foreign, &registry, "main")
+            .await
+            .is_err()
+    );
     assert!(registry.get("main").is_ok());
     crate::remote_connections::close_registered_window(&service, &registry, "main").await.unwrap();
     assert!(registry.get("main").is_err());

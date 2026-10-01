@@ -2,8 +2,8 @@ use crate::ssh_staging::Input;
 use crate::{AuthSecret, Cancellation, SshDaemonLauncher, SshLauncherExit, StagedDaemon};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_receipt, encode_bootstrap_frame, BootstrapToken, DaemonBootstrapReceipt,
-    DaemonBootstrapRequest, BOOTSTRAP_TOKEN_BYTES,
+    BOOTSTRAP_TOKEN_BYTES, BootstrapToken, DaemonBootstrapReceipt, DaemonBootstrapRequest,
+    decode_bootstrap_receipt, encode_bootstrap_frame,
 };
 use shared_types::remote_connect::RemoteConnectIntent;
 use std::time::Duration;

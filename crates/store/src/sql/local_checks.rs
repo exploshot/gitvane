@@ -2,7 +2,7 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::{
     LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict, LocalCommitOid, LocalPullRequestId,
-    LocalRepositoryIdentity, MAX_LOCAL_CHECK_ARGUMENTS, MAX_LOCAL_CHECK_ARGUMENT_BYTES,
+    LocalRepositoryIdentity, MAX_LOCAL_CHECK_ARGUMENT_BYTES, MAX_LOCAL_CHECK_ARGUMENTS,
     MAX_LOCAL_CHECK_DEFINITIONS, MAX_LOCAL_CHECK_FAILURE_REASON_BYTES, MAX_LOCAL_CHECK_NAME_BYTES,
     MAX_LOCAL_CHECK_OUTPUT_BYTES, MAX_LOCAL_CHECK_PROGRAM_BYTES, MAX_LOCAL_CHECK_TIMEOUT_SECS,
 };

@@ -4,20 +4,20 @@ use crate::stack_interop_support;
 use std::path::PathBuf;
 
 use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH};
-use git2::Oid;
 use git_engine::FOREIGN_STACK_JSON_MAX_BYTES;
 use git_engine::{
     confirm_foreign_stack_import, detect_foreign_stack, preview_foreign_stack_import,
 };
-use rusqlite::{params, Connection};
+use git2::Oid;
+use rusqlite::{Connection, params};
 use shared_errors::StackRejection;
 use shared_types::{
     ForeignStackTool, StackImportBindingHint, StackUnimportableItem, StackUnimportableReason,
 };
 use stack_interop_support::{
-    assert_files_unchanged, assert_validation, branch_commit, edge_triples, file_states, git_dir,
-    install_graphite_ref_capture, main_tip, node_names, ref_snapshot, repo_path, request,
-    stack_rejection, IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS,
+    IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS, assert_files_unchanged, assert_validation,
+    branch_commit, edge_triples, file_states, git_dir, install_graphite_ref_capture, main_tip,
+    node_names, ref_snapshot, repo_path, request, stack_rejection,
 };
 
 const TOOL: ForeignStackTool = ForeignStackTool::Graphite;

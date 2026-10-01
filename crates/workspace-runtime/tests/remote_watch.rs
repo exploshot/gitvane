@@ -4,7 +4,7 @@ use std::time::Duration;
 use shared_types::remote_protocol::{RemoteGrantId, RemoteIncarnationId, RemoteSessionId};
 use workspace_runtime::remote_watch::{RemoteInvalidation, RemoteWatchOwner, RemoteWatchQueue};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

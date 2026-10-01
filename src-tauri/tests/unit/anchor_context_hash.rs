@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use super::*;
 use crate::error::IpcErrorCode;
 use crate::ipc::dispatch::{
-    grant_repository_to_scope, repository_identity_from_directory, GrantSource,
+    GrantSource, grant_repository_to_scope, repository_identity_from_directory,
 };
 
 const UNIT_SEPARATOR_SYMBOL: char = '\u{241F}';

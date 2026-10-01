@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use git2::{ObjectType, Oid};
 use git_engine::structural_helper::{
-    cleanup_helper, resolve_structurally_with_program_for_tests, StructuralAttemptDecline,
-    StructuralBlobs, StructuralResolution,
+    StructuralAttemptDecline, StructuralBlobs, StructuralResolution, cleanup_helper,
+    resolve_structurally_with_program_for_tests,
 };
+use git2::{ObjectType, Oid};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 

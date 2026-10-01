@@ -1,9 +1,9 @@
 use crate::daemon_artifact::{
-    valid_sha256_hex, valid_version, MAX_VERSION_BYTES, SHA256_HEX_BYTES,
+    MAX_VERSION_BYTES, SHA256_HEX_BYTES, valid_sha256_hex, valid_version,
 };
-use crate::remote_connect::{has_forgeable_character, BIDIRECTIONAL_CONTROLS};
+use crate::remote_connect::{BIDIRECTIONAL_CONTROLS, has_forgeable_character};
 use crate::remote_consent::RemoteConsentArtifact;
-use crate::remote_leases::{is_valid_text, RemoteLeaseId, LEASE_ID_LENGTH, MAX_LABEL_BYTES};
+use crate::remote_leases::{LEASE_ID_LENGTH, MAX_LABEL_BYTES, RemoteLeaseId, is_valid_text};
 use crate::remote_protocol::{
     HandshakeNonce, ProtocolText, RemoteCloneJobId, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId,

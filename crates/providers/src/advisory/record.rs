@@ -291,7 +291,7 @@ pub(super) fn normalize_record(
     let database_licence = record.database_specific.and_then(|value| value.license);
     let licence = match (record.license, database_licence) {
         (Some(first), Some(second)) if first != second => {
-            return Err(invalid(name, "conflicting licence attribution"))
+            return Err(invalid(name, "conflicting licence attribution"));
         }
         (Some(value), _) | (None, Some(value)) => value,
         (None, None) => return Err(invalid(name, MISSING_LICENCE)),

@@ -9,8 +9,8 @@ use shared_types::{
 };
 
 use crate::stack_convert::{
-    stack_operation_state_to_stored, stack_operation_step_to_stored, stack_operation_to_stored,
-    stack_step_state_to_stored, STEP_ORDINAL_OUT_OF_RANGE,
+    STEP_ORDINAL_OUT_OF_RANGE, stack_operation_state_to_stored, stack_operation_step_to_stored,
+    stack_operation_to_stored, stack_step_state_to_stored,
 };
 
 const NO_TOKIO_RUNTIME: &str = "stack operation journal requires an active tokio runtime";

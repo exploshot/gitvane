@@ -8,9 +8,9 @@ use store::{
 };
 
 use crate::sql_support::{
-    open_in, scratch, seeded_oid, stack, stack_edge, stack_import_record,
-    stack_native_chain_override, stack_node, stack_operation_id, BASE_TIMESTAMP,
-    STACK_OTHER_REPOSITORY_IDENTITY, STACK_REPOSITORY_IDENTITY,
+    BASE_TIMESTAMP, STACK_OTHER_REPOSITORY_IDENTITY, STACK_REPOSITORY_IDENTITY, open_in, scratch,
+    seeded_oid, stack, stack_edge, stack_import_record, stack_native_chain_override, stack_node,
+    stack_operation_id,
 };
 
 const STACK_ID: &str = "stack-dag";
@@ -198,9 +198,11 @@ fn importing_an_invalid_import_row_rolls_back_the_stack_write() {
     invalid_import.digest = String::new();
 
     assert!(store::import_stack(&mut connection, &record, &invalid_import).is_err());
-    assert!(store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-        .expect("read after rolled-back import")
-        .is_none());
+    assert!(
+        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("read after rolled-back import")
+            .is_none()
+    );
 }
 
 #[test]
@@ -235,14 +237,20 @@ fn a_stack_scoped_to_one_repository_is_invisible_and_undeletable_from_another() 
         stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("base", "01")], Vec::new());
     store::write_stack(&mut connection, &record).expect("stack written");
 
-    assert!(store::load_stack(&mut connection, STACK_ID, STACK_OTHER_REPOSITORY_IDENTITY)
-        .expect("scoped read")
-        .is_none());
-    assert!(!store::delete_stack(&mut connection, STACK_ID, STACK_OTHER_REPOSITORY_IDENTITY)
-        .expect("scoped delete attempt"));
-    assert!(store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-        .expect("owner read")
-        .is_some());
+    assert!(
+        store::load_stack(&mut connection, STACK_ID, STACK_OTHER_REPOSITORY_IDENTITY)
+            .expect("scoped read")
+            .is_none()
+    );
+    assert!(
+        !store::delete_stack(&mut connection, STACK_ID, STACK_OTHER_REPOSITORY_IDENTITY)
+            .expect("scoped delete attempt")
+    );
+    assert!(
+        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("owner read")
+            .is_some()
+    );
 
     let listed_for_other =
         store::list_stacks_for_repository(&mut connection, STACK_OTHER_REPOSITORY_IDENTITY)
@@ -253,11 +261,15 @@ fn a_stack_scoped_to_one_repository_is_invisible_and_undeletable_from_another() 
             .expect("owner repository listing");
     assert_eq!(listed_for_owner.len(), 1);
 
-    assert!(store::delete_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-        .expect("owner delete"));
-    assert!(store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-        .expect("post delete read")
-        .is_none());
+    assert!(
+        store::delete_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("owner delete")
+    );
+    assert!(
+        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("post delete read")
+            .is_none()
+    );
 }
 
 #[test]
@@ -281,9 +293,11 @@ fn an_edge_referencing_an_unknown_child_branch_or_a_duplicate_branch_name_is_rej
     );
     assert!(store::write_stack(&mut connection, &duplicate_branch).is_err());
 
-    assert!(store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-        .expect("read after rejected writes")
-        .is_none());
+    assert!(
+        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("read after rejected writes")
+            .is_none()
+    );
 }
 
 #[test]
@@ -373,7 +387,9 @@ fn write_import_and_delete_are_blocked_while_an_operation_is_incomplete() {
             if stack_id.as_str() == STACK_ID
     ));
 
-    assert!(store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-        .expect("stack survives blocked writes")
-        .is_some());
+    assert!(
+        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("stack survives blocked writes")
+            .is_some()
+    );
 }

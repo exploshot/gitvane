@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use clap::Subcommand;
-use gitvane_core::cli_provider::{resolve_linked_account, LinkedAccount};
+use gitvane_core::cli_provider::{LinkedAccount, resolve_linked_account};
 use workspace_runtime::jobs::MutationInterruption;
 
 use crate::commands::transport::TokenArgs;

@@ -302,9 +302,9 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
     let stock_trace = std::fs::read(stock.repo.path().join("hooks/trace")).unwrap();
     assert!(!stock_trace.is_empty());
     assert_eq!(std::fs::read(gv.repo.path().join("hooks/trace")).unwrap(), stock_trace);
-    assert!(std::fs::read_to_string(gv.path.join("signed-input"))
-        .unwrap()
-        .contains(SIGNED_MESSAGE));
+    assert!(
+        std::fs::read_to_string(gv.path.join("signed-input")).unwrap().contains(SIGNED_MESSAGE)
+    );
 
     for fixture in [&stock, &gv] {
         fixture.repo.config().unwrap().set_bool("tag.gpgSign", true).unwrap();
@@ -325,13 +325,15 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
         gv_config_tag.peel_to_tag().unwrap().message().unwrap(),
         stock_config_tag.peel_to_tag().unwrap().message().unwrap()
     );
-    assert!(gv_config_tag
-        .peel_to_tag()
-        .unwrap()
-        .message()
-        .unwrap()
-        .unwrap()
-        .contains("BEGIN PGP SIGNATURE"));
+    assert!(
+        gv_config_tag
+            .peel_to_tag()
+            .unwrap()
+            .message()
+            .unwrap()
+            .unwrap()
+            .contains("BEGIN PGP SIGNATURE")
+    );
 
     for fixture in [&stock, &gv] {
         fixture.repo.config().unwrap().set_str("core.editor", CONFIG_EDITOR).unwrap();

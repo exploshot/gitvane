@@ -1,8 +1,8 @@
 use shared_errors::AccountRegistryRejection as Rejection;
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountSelection,
-    AccountToolKind, RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
-    ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, MAX_FALLBACKS,
+    ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference,
+    AccountId, AccountProfile, AccountRegistry, AccountSelection, AccountToolKind, MAX_FALLBACKS,
+    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
 };
 
 const ID_A: &str = "0f7a1c2d-3b4e-4f5a-8b9c-0d1e2f3a4b5c";

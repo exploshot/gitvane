@@ -1,8 +1,8 @@
-use gitvane_cli::reply::{Failure, Reply, EXIT_BUSY, EXIT_INVALID_INPUT};
+use gitvane_cli::reply::{EXIT_BUSY, EXIT_INVALID_INPUT, Failure, Reply};
 use shared_errors::Error;
 use shared_types::remote_protocol::{
-    JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
-    RpcErrorResponse, RpcFailure, RpcFailureCode, RpcTypedFailure, REMOTE_PROTOCOL_VERSION,
+    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+    RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcTypedFailure,
 };
 
 fn remote_validation() -> Failure {

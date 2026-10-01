@@ -21,7 +21,7 @@ use shared_types::history_purge::{
 };
 
 use crate::{
-    git_environment::{select_repository_location_with_optional_worktree, GitEnvironmentPolicy},
+    git_environment::{GitEnvironmentPolicy, select_repository_location_with_optional_worktree},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
     validation::CANONICAL_OID_HEX_LEN,
@@ -439,11 +439,7 @@ fn compiled_regexes(request: &PurgeRequest) -> Result<Vec<Regex>, Error> {
         .replace_text
         .iter()
         .filter_map(|pattern| {
-            if let SecretPattern::Regex { pattern } = pattern {
-                Some(pattern)
-            } else {
-                None
-            }
+            if let SecretPattern::Regex { pattern } = pattern { Some(pattern) } else { None }
         })
         .map(|pattern| {
             let text = std::str::from_utf8(pattern).map_err(|error| refused(error.to_string()))?;
@@ -919,11 +915,7 @@ fn observed_ref_target(repo: &Repository, name: &str) -> Result<Oid, Error> {
             .ok_or_else(moved);
     }
     repo.refname_to_id(name).map_err(|error| {
-        if error.code() == git2::ErrorCode::NotFound {
-            moved()
-        } else {
-            git_err(OPERATION, error)
-        }
+        if error.code() == git2::ErrorCode::NotFound { moved() } else { git_err(OPERATION, error) }
     })
 }
 

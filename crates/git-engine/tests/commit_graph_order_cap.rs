@@ -1,8 +1,8 @@
 use crate::common;
 
 use common::{commit_all, scratch_repo_path, write_file};
-use git2::{Oid, Repository};
 use git_engine::get_commit_graph;
+use git2::{Oid, Repository};
 
 const FILE: &str = "history.txt";
 const MAX_COMMIT_GRAPH_NODES: usize = 5_000;

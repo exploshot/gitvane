@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Result};
 use shared_types::provider::ProviderIssue;
 
@@ -13,8 +13,8 @@ use crate::github::{
     map_write, page_query, positive_number, validate_outgoing_description,
 };
 use crate::transport::{
-    pagination::{Page, PageCursor},
     ApiClient,
+    pagination::{Page, PageCursor},
 };
 use crate::wire;
 

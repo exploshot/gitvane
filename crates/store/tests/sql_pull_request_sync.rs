@@ -8,21 +8,21 @@ use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use store::{
-    open_migrated, sql_database_path, AnchorState, CommitOid, DraftCommentRecord,
+    AnchorState, CommitOid, DraftCommentRecord, MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS,
+    MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES,
     PullRequestObservation, PullRequestPage, PullRequestReviewDecision, PullRequestState,
     PullRequestSyncFailure, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
-    ReviewDraftRecord, ReviewDraftState, StoredProviderKind, MAX_LABEL_BYTES,
-    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES,
-    MAX_TEXT_FIELD_BYTES, SQL_TABLE_NAMES,
+    ReviewDraftRecord, ReviewDraftState, SQL_TABLE_NAMES, StoredProviderKind, open_migrated,
+    sql_database_path,
 };
 
 use crate::sql_support::{
-    created_table_names, draft_comment, insert_provider_account_before_login,
-    insert_provider_repository_before_full_path, open_before_durable, open_in, provider_account,
-    provider_repository, pull_request, repository, revert_after, revert_through, review_draft,
-    scratch, seed_chain, seeded_id, seeded_oid, user_table_names, worktree, BASE_TIMESTAMP,
-    DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
-    PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
+    BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED, created_table_names, draft_comment,
+    insert_provider_account_before_login, insert_provider_repository_before_full_path,
+    open_before_durable, open_in, provider_account, provider_repository, pull_request, repository,
+    revert_after, revert_through, review_draft, scratch, seed_chain, seeded_id, seeded_oid,
+    user_table_names, worktree,
 };
 
 const FIRST_HEAD_SEED: &str = "aa";
@@ -3139,8 +3139,13 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         "UPDATE pull_request SET review_decision = 'invalid' WHERE remote_pull_request_id = 'pr-corrupt'",
         "UPDATE pull_request SET provider_updated_at = -1 WHERE remote_pull_request_id = 'pr-corrupt'",
     ] {
-        assert!(matches!(diesel::sql_query(invalid_update).execute(&mut connection),
-            Err(diesel::result::Error::DatabaseError(diesel::result::DatabaseErrorKind::CheckViolation, _))));
+        assert!(matches!(
+            diesel::sql_query(invalid_update).execute(&mut connection),
+            Err(diesel::result::Error::DatabaseError(
+                diesel::result::DatabaseErrorKind::CheckViolation,
+                _
+            ))
+        ));
     }
 }
 

@@ -11,10 +11,10 @@ use tauri::Window;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    run_custom_repository_mutation, run_repository_identity_operation, GitOperationKind,
+    GitOperationKind, run_custom_repository_mutation, run_repository_identity_operation,
 };
 use crate::local_command_support::{
-    repository_identity, repository_path_str, store, unix_timestamp_secs, CLOCK_UNREPRESENTABLE,
+    CLOCK_UNREPRESENTABLE, repository_identity, repository_path_str, store, unix_timestamp_secs,
 };
 use gitvane_core::stack_journal::block_on;
 

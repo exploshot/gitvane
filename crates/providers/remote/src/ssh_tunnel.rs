@@ -5,7 +5,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use shared_errors::SshTunnelError;
-use shared_types::remote_connect::{ssh_label, valid_ssh_host, HOST_BYTES, USER_BYTES};
+use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label, valid_ssh_host};
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;

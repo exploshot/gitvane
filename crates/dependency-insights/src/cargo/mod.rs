@@ -2,7 +2,7 @@ mod input;
 mod lockfile;
 mod manifest;
 
-use std::collections::{btree_map::Entry, BTreeMap};
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use shared_errors::Result;
 use shared_types::dependency_insights::{

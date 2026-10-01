@@ -16,10 +16,10 @@ use crate::submodules::limits::{
     MAX_LINK_TARGET_BYTES, OWNER_EXECUTE_BIT, REGULAR_FILE_MODE, SYMLINK_MODE,
 };
 use crate::submodules::metadata::{
-    read_head, read_index, tree_size, Head, IndexRead, MAX_TOTAL_TREE_BYTES,
+    Head, IndexRead, MAX_TOTAL_TREE_BYTES, read_head, read_index, tree_size,
 };
 use crate::submodules::safe_read::{
-    read_bounded, BoundedRead, Located, OpenMode, Resolver, PATH_SEPARATOR,
+    BoundedRead, Located, OpenMode, PATH_SEPARATOR, Resolver, read_bounded,
 };
 
 const GIT_DIRECTORY: &str = ".git";
@@ -121,10 +121,10 @@ pub(super) fn scan_child_dirty(
     let (index, modified_seconds) = match read_index(child, checkpoint)? {
         IndexRead::Available { index, modified_seconds } => (index, modified_seconds),
         IndexRead::TooLarge => {
-            return Ok(SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::IndexTooLarge })
+            return Ok(SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::IndexTooLarge });
         }
         IndexRead::Unavailable => {
-            return Ok(SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::ScanFailed })
+            return Ok(SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::ScanFailed });
         }
     };
     if index.len() > MAX_CHILD_INDEX_ENTRIES {

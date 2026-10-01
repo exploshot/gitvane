@@ -1,4 +1,4 @@
-use crate::reply::{result_mismatch, Failure};
+use crate::reply::{Failure, result_mismatch};
 use crate::target::Target;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 

@@ -1,10 +1,10 @@
 use crate::commands::lease::{self, LeaseCommand};
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
-use crate::{commands, Cli, Command, GlobalArgs, Target};
+use crate::{Cli, Command, GlobalArgs, Target, commands};
 use clap::{Arg, ArgAction, CommandFactory, Parser};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use shared_errors::Error;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -212,16 +212,14 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             schema[keyword] = json!(choices);
         }
     } else if !groups.is_empty() {
-        schema["allOf"] = json!(groups
-            .into_iter()
-            .map(|(choices, multiple)| {
-                if multiple {
-                    json!({"anyOf": choices})
-                } else {
-                    json!({"oneOf": choices})
-                }
-            })
-            .collect::<Vec<_>>());
+        schema["allOf"] = json!(
+            groups
+                .into_iter()
+                .map(|(choices, multiple)| {
+                    if multiple { json!({"anyOf": choices}) } else { json!({"oneOf": choices}) }
+                })
+                .collect::<Vec<_>>()
+        );
     }
     let mut conflicts = BTreeMap::new();
     for arg in command.get_arguments() {

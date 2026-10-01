@@ -6,18 +6,18 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_errors::Error;
 use store::{
-    list_provider_accounts, list_provider_repositories, list_pull_request_cache_targets,
-    open_app_sql_store, read_pull_request_cache, rebind_pull_request_cache_account,
-    register_pull_request_cache, CredentialReference, ProviderAccountRecord,
-    ProviderRepositoryRecord, PullRequestCacheRegistration, PullRequestState, PullRequestSyncScope,
-    RecordId, ReviewDraftState, StoredDeployment, StoredProviderKind,
-    PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
+    CredentialReference, PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
+    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestCacheRegistration,
+    PullRequestState, PullRequestSyncScope, RecordId, ReviewDraftState, StoredDeployment,
+    StoredProviderKind, list_provider_accounts, list_provider_repositories,
+    list_pull_request_cache_targets, open_app_sql_store, read_pull_request_cache,
+    rebind_pull_request_cache_account, register_pull_request_cache,
 };
 
 use crate::sql_support::{
+    BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
     draft_comment, open_in, provider_account, provider_repository, pull_request, review_draft,
-    scratch, seed_chain, seeded_id, seeded_oid, BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED,
-    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    scratch, seed_chain, seeded_id, seeded_oid,
 };
 
 const ACCOUNT_LOGIN: &str = "octocat";

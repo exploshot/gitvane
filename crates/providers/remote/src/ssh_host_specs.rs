@@ -4,16 +4,16 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use shared_errors::SshHostSpecsError as Error;
-use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label};
 use shared_types::remote_host_specs::{
-    RemoteHostSpecs, RemoteHostSpecsRequest, BYTES_PER_KIBIBYTE,
+    BYTES_PER_KIBIBYTE, RemoteHostSpecs, RemoteHostSpecsRequest,
 };
 use tokio::process::{Child, Command};
 
 use crate::ssh_capture::{
-    self, CaptureFailure, CapturedOutput, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS,
+    self, CONNECT_TIMEOUT_SECONDS, CaptureFailure, CapturedOutput, ReapOutcome, SessionFailure,
 };
-use crate::ssh_invocation::{add_port, quote, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_port, quote};
 use crate::ssh_spawn::spawn_with_retry_async;
 
 type Result<T> = std::result::Result<T, Error>;

@@ -1,4 +1,4 @@
-use rustix::fs::{open, openat, Mode, OFlags};
+use rustix::fs::{Mode, OFlags, open, openat};
 use serde::Deserialize;
 use shared_errors::{Error, Result};
 use std::fs::File;

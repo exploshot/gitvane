@@ -2,8 +2,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::{
-    operation_state_to_columns, DbNewStackOperationRestoreEdge, DbNewStackOperationStep,
-    DbStackEdge, DbStackOperation, DbStackOperationRestoreEdge, DbStackOperationStep,
+    DbNewStackOperationRestoreEdge, DbNewStackOperationStep, DbStackEdge, DbStackOperation,
+    DbStackOperationRestoreEdge, DbStackOperationStep, operation_state_to_columns,
 };
 use crate::sql::error::map_backend_error;
 use crate::sql::limits::{
@@ -11,8 +11,8 @@ use crate::sql::limits::{
     STACK_OPERATION_RETENTION_LIMIT,
 };
 use crate::sql::stack_records::{
-    validate_step_timestamp, validate_steps_from, StackEdgeRecord, StackOperationRecord,
-    StackOperationStateRecord, StackOperationStepRecord,
+    StackEdgeRecord, StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+    validate_step_timestamp, validate_steps_from,
 };
 use crate::sql::tables::{
     STACK_EDGE_TABLE, STACK_OPERATION_RESTORE_EDGE_TABLE, STACK_OPERATION_STEP_TABLE,

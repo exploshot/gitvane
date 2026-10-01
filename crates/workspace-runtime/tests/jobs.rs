@@ -1,7 +1,7 @@
-use std::future::{poll_fn, Future};
+use std::future::{Future, poll_fn};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -10,8 +10,8 @@ use shared_types::{
     JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase,
 };
 use workspace_runtime::jobs::{
-    GitOperationKind, GitScheduler, MutationInterruption, SchedulerLimits,
-    RUNNING_MUTATION_NOT_INTERRUPTIBLE,
+    GitOperationKind, GitScheduler, MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE,
+    SchedulerLimits,
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);

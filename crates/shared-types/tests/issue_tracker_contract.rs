@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::{
     ConnectedIssue, IssueSource, RepositoryTrackerBinding, TrackerAsset, TrackerColor,
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
@@ -107,8 +107,10 @@ fn colors_accept_only_rgb_bytes_and_assets_do_not_carry_provider_urls() {
     for value in invalid_colors {
         assert!(serde_json::from_value::<TrackerColor>(value).is_err());
     }
-    assert!(serde_json::from_value::<TrackerAsset>(json!({
-        "assetId": "asset-1", "url": "https://untrusted.example/avatar.svg"
-    }))
-    .is_err());
+    assert!(
+        serde_json::from_value::<TrackerAsset>(json!({
+            "assetId": "asset-1", "url": "https://untrusted.example/avatar.svg"
+        }))
+        .is_err()
+    );
 }

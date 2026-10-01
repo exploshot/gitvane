@@ -5,8 +5,8 @@ use diesel_migrations::MigrationHarness;
 use shared_types::{ViewerTeam, ViewerTeams};
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_before_durable, provider_account,
-    revert_after, revert_through, scratch, seeded_id, user_table_names, PROVIDER_ACCOUNT_ID_SEED,
+    PROVIDER_ACCOUNT_ID_SEED, added_names, apply_next_migration, catalog, open_before_durable,
+    provider_account, revert_after, revert_through, scratch, seeded_id, user_table_names,
 };
 
 const TEAM_VERSION: &str = "00000000000018";
@@ -141,9 +141,11 @@ fn deleting_an_account_cascades_to_its_teams_and_reverting_drops_the_table() {
     .execute(&mut connection)
     .expect("account deleted");
     assert_eq!(removed, 1);
-    assert!(store::find_provider_account_team_refresh(&mut connection, &account_id)
-        .expect("refresh read after cascade")
-        .is_none());
+    assert!(
+        store::find_provider_account_team_refresh(&mut connection, &account_id)
+            .expect("refresh read after cascade")
+            .is_none()
+    );
     assert_eq!(
         store::sql_schema::provider_account_team::table
             .count()

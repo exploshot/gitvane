@@ -8,10 +8,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use git_engine::{StackRepository, STACK_ANCESTRY_MAX_COMMITS};
-use ngg::error::refusal::{IpcRefusal, IpcStackRefusal};
+use git_engine::{STACK_ANCESTRY_MAX_COMMITS, StackRepository};
 use ngg::error::IpcErrorCode;
-use rusqlite::{params, Connection};
+use ngg::error::refusal::{IpcRefusal, IpcStackRefusal};
+use rusqlite::{Connection, params};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     ForeignStackTool, JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId,
@@ -1476,10 +1476,12 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignSchemaUnsupported })
         ));
-        assert!(ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
         unsupported.push(tool);
 
@@ -1504,10 +1506,12 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignToolBusy })
         ));
-        assert!(ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
         busy.push(tool);
     }
@@ -1528,9 +1532,11 @@ async fn reconcile_stack_reports_in_sync_tips_and_rejects_a_repository_identity_
         ngg::stack_commands::reconcile_stack_impl(repo_path.clone(), stack.clone()).await.unwrap();
     assert_eq!(stack.nodes.len(), 2);
     assert_eq!(reconciliations.len(), stack.nodes.len());
-    assert!(reconciliations
-        .iter()
-        .all(|reconciliation| matches!(reconciliation.outcome, StackNodeOutcome::InSync)));
+    assert!(
+        reconciliations
+            .iter()
+            .all(|reconciliation| matches!(reconciliation.outcome, StackNodeOutcome::InSync))
+    );
 
     let mut mismatched = stack;
     mismatched.repository_identity = TEST_IDENTITY.to_string();
@@ -1543,8 +1549,8 @@ async fn reconcile_stack_reports_in_sync_tips_and_rejects_a_repository_identity_
 }
 
 #[tokio::test]
-async fn get_stack_provider_projection_projects_the_stack_and_rejects_a_repository_identity_mismatch(
-) {
+async fn get_stack_provider_projection_projects_the_stack_and_rejects_a_repository_identity_mismatch()
+ {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     let mut stack = build_linear_two_node_stack(path);
@@ -2164,11 +2170,13 @@ async fn apply_refuses_overlapping_stack_membership_without_persisting_the_other
         error.refusal,
         Some(IpcRefusal::Stack { reason: IpcStackRefusal::BranchInTwoStacks })
     );
-    assert!(store
-        .load_stack(other.id.as_str().to_string(), other.repository_identity)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        store
+            .load_stack(other.id.as_str().to_string(), other.repository_identity)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let before = store
         .load_stack(stack.id.as_str().to_string(), stack.repository_identity.clone())
         .await

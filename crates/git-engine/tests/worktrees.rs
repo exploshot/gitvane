@@ -402,17 +402,21 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
         .collect::<Result<Vec<_>, _>>()
         .expect("checkout parent entries must be readable");
     assert!(!checkout_entries.is_empty());
-    assert!(!checkout_entries
-        .iter()
-        .any(|entry| { entry.file_name().to_string_lossy().starts_with(CHECKOUT_STAGING_PREFIX) }));
+    assert!(
+        !checkout_entries.iter().any(|entry| {
+            entry.file_name().to_string_lossy().starts_with(CHECKOUT_STAGING_PREFIX)
+        })
+    );
     let admin_entries = std::fs::read_dir(fixture.repo.commondir())
         .expect("common git directory must be readable")
         .collect::<Result<Vec<_>, _>>()
         .expect("common git directory entries must be readable");
     assert!(!admin_entries.is_empty());
-    assert!(!admin_entries
-        .iter()
-        .any(|entry| { entry.file_name().to_string_lossy().starts_with(ADMIN_STAGING_PREFIX) }));
+    assert!(
+        !admin_entries
+            .iter()
+            .any(|entry| { entry.file_name().to_string_lossy().starts_with(ADMIN_STAGING_PREFIX) })
+    );
 }
 
 #[test]
@@ -469,10 +473,9 @@ fn remove_worktree_refuses_symlinked_registered_root_without_changes() {
     assert!(
         matches!(error, Error::WorktreeRemoveSymlink { worktree_path } if worktree_path == added.worktree.path)
     );
-    assert!(std::fs::symlink_metadata(checkout)
-        .expect("symlink must remain")
-        .file_type()
-        .is_symlink());
+    assert!(
+        std::fs::symlink_metadata(checkout).expect("symlink must remain").file_type().is_symlink()
+    );
     assert!(actual.join(README_FILE).exists());
     fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must remain");
     let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");

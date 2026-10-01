@@ -1,11 +1,11 @@
 use crate::config;
 use crate::owned_runtime::{self, Result};
 use agents::{
-    WorkerProcessLimits, WorkerProcessProfile, MAX_WORKER_OUTPUT_UPDATES,
-    MAX_WORKER_PROCESS_RUNTIME,
+    MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME, WorkerProcessLimits,
+    WorkerProcessProfile,
 };
 use daemon_binding::WorkerHost;
-use rustix::fs::{statat, AtFlags};
+use rustix::fs::{AtFlags, statat};
 use serde::Deserialize;
 use shared_errors::DaemonBootstrapError as Error;
 use shared_types::remote_workers::{

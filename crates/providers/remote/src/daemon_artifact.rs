@@ -4,12 +4,12 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use rustix::fs::{open, openat, Mode, OFlags};
+use rustix::fs::{Mode, OFlags, open, openat};
 use sha2::{Digest, Sha256};
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::{
-    decode_daemon_artifact_manifest, DaemonArtifactManifest, DaemonArtifactTarget,
-    DAEMON_ARTIFACT_FILENAME, MAX_DAEMON_ARTIFACT_MANIFEST_BYTES,
+    DAEMON_ARTIFACT_FILENAME, DaemonArtifactManifest, DaemonArtifactTarget,
+    MAX_DAEMON_ARTIFACT_MANIFEST_BYTES, decode_daemon_artifact_manifest,
 };
 
 const MANIFEST_FILENAME: &str = "manifest.json";

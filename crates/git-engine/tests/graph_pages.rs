@@ -2,11 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::time::Duration;
 
-use git2::{ObjectType, Oid, Repository};
 use git_engine::{
-    pin_requires_reserved_lane, render_stock_log, GraphPageLimits, GraphPageSession,
-    GraphPageStore, LogFilter, LogPageSelection, PinLaneWindow, StockLogOptions,
+    GraphPageLimits, GraphPageSession, GraphPageStore, LogFilter, LogPageSelection, PinLaneWindow,
+    StockLogOptions, pin_requires_reserved_lane, render_stock_log,
 };
+use git2::{ObjectType, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
@@ -473,9 +473,9 @@ fn desktop_graph_deep_pin_count_worker() {
         std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
     )
     .unwrap();
-    std::env::set_var("GV_GRAPH_REAL_GIT", git);
-    std::env::set_var("GV_GRAPH_COUNT_FILE", &counts);
-    std::env::set_var("PATH", search_path);
+    unsafe { std::env::set_var("GV_GRAPH_REAL_GIT", git) };
+    unsafe { std::env::set_var("GV_GRAPH_COUNT_FILE", &counts) };
+    unsafe { std::env::set_var("PATH", search_path) };
     let mut store = GraphPageStore::new(test_limits()).unwrap();
     let page = store
         .desktop_graph_page(
@@ -1248,19 +1248,21 @@ fn desktop_graph_cursor_budget_includes_retained_references() {
             first_cursor = cursor.clone();
         }
     }
-    assert!(store
-        .desktop_graph_page(
-            fixture.path(),
-            &GraphPageRequest {
-                seed_filter: None,
-                pinned_sha: None,
-                cursor: first_cursor,
-                limit: 1,
-            },
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            || Ok(()),
-        )
-        .is_err());
+    assert!(
+        store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: None,
+                    cursor: first_cursor,
+                    limit: 1,
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                || Ok(()),
+            )
+            .is_err()
+    );
 }
 
 #[test]
@@ -1413,8 +1415,10 @@ fn log_order_does_not_seed_an_unused_frontier() {
     let source = include_str!("../src/graph_pages.rs");
     let capture = source.split("fn capture_filtered_pinned<F>(").nth(1).unwrap();
     let capture = capture.split("pub fn snapshot(&self)").next().unwrap();
-    assert!(capture
-        .contains("let mut frontier = if log_exclusions {\n            None\n        } else {"));
+    assert!(
+        capture
+            .contains("let mut frontier = if log_exclusions {\n            None\n        } else {")
+    );
     assert_eq!(capture.matches("CommitFrontier::seeded(").count(), 1);
 }
 
@@ -1663,18 +1667,20 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
-    assert!(store
-        .page(
-            fixture.path(),
-            &GraphPageRequest {
-                pinned_sha: None,
-                seed_filter: None,
-                cursor: Some(cursor),
-                limit: 0
-            },
-            git_engine::GitEnvironmentPolicy::ScrubInherited
-        )
-        .is_err());
+    assert!(
+        store
+            .page(
+                fixture.path(),
+                &GraphPageRequest {
+                    pinned_sha: None,
+                    seed_filter: None,
+                    cursor: Some(cursor),
+                    limit: 0
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited
+            )
+            .is_err()
+    );
     store.insert(fixture.session(limits), 1).unwrap();
     assert!(matches!(
         store.page(fixture.path(), &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
@@ -3197,9 +3203,11 @@ fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
         cursor: Some(cursor.clone()),
         limit: 1,
     };
-    assert!(store
-        .page(fixture.path(), &wrong, git_engine::GitEnvironmentPolicy::ScrubInherited)
-        .is_err());
+    assert!(
+        store
+            .page(fixture.path(), &wrong, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .is_err()
+    );
     let next = store
         .page(
             fixture.path(),
@@ -3336,13 +3344,15 @@ fn missing_parent_is_an_error_unless_the_commit_is_a_recorded_shallow_boundary()
     assert_eq!(fixture.repo.references().unwrap().count(), 1);
     assert!(!fixture.repo.is_shallow());
     assert!(git_engine::get_commit_graph(fixture.path()).is_err());
-    assert!(GraphPageSession::capture(
-        fixture.path(),
-        test_limits(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        || Ok(())
-    )
-    .is_err());
+    assert!(
+        GraphPageSession::capture(
+            fixture.path(),
+            test_limits(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(())
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -3912,16 +3922,18 @@ fn hidden_ref_parent_selection_stops_at_a_one_row_page_boundary() {
     let no_time = GraphPageLimits { max_parent_walk_time: Some(Duration::ZERO), ..test_limits() };
     let timed_store = GraphPageStore::new_portable(no_time.clone()).unwrap();
     assert!(case_page(&timed_store, &fixture, &case, true, None, 1).is_err());
-    assert!(git_engine::render_graph_page_with_details(
-        fixture.path(),
-        None,
-        &page,
-        false,
-        &case.hidden,
-        &case.filter,
-        no_time.parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
-    )
-    .is_err());
+    assert!(
+        git_engine::render_graph_page_with_details(
+            fixture.path(),
+            None,
+            &page,
+            false,
+            &case.hidden,
+            &case.filter,
+            no_time.parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -4297,9 +4309,9 @@ fn counted_filtered_graph_page_worker() {
         std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
     )
     .unwrap();
-    std::env::set_var("GV_REAL_GIT", git);
-    std::env::set_var("GV_GRAPH_COUNT_FILE", &counts);
-    std::env::set_var("PATH", search_path);
+    unsafe { std::env::set_var("GV_REAL_GIT", git) };
+    unsafe { std::env::set_var("GV_GRAPH_COUNT_FILE", &counts) };
+    unsafe { std::env::set_var("PATH", search_path) };
     let author_worker = std::env::var("GV_GRAPH_AUTHOR_WORKER").as_deref() == Ok("1");
     let filter = if hidden_worker && !author_worker {
         LogFilter::default()
@@ -4409,9 +4421,9 @@ fn counted_dated_page_worker() {
         std::iter::once(directory.path().to_path_buf()).chain(std::env::split_paths(&path)),
     )
     .unwrap();
-    std::env::set_var("GV_REAL_GIT", git);
-    std::env::set_var("GV_COUNT_FILE", &counts);
-    std::env::set_var("PATH", search_path);
+    unsafe { std::env::set_var("GV_REAL_GIT", git) };
+    unsafe { std::env::set_var("GV_COUNT_FILE", &counts) };
+    unsafe { std::env::set_var("PATH", search_path) };
     let measured = case_page(&store, &fixture, &case, false, Some(cursor), MEASURED_PAGE).unwrap();
     assert_eq!(measured.nodes.len(), MEASURED_PAGE as usize);
     let reads = std::fs::read_to_string(&counts)
@@ -4553,11 +4565,13 @@ fn skewed_frontier_keeps_an_older_emitted_ancestor() {
     assert_eq!(page_shas(&first), expected[..FIRST_PAGE as usize]);
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor_state(cursor)["walk"].get("dated").is_some());
-    assert!(cursor_state(cursor)["walk"]["dated"]["seen"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| entry[0] == ancestor.to_string()));
+    assert!(
+        cursor_state(cursor)["walk"]["dated"]["seen"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry[0] == ancestor.to_string())
+    );
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,

@@ -258,10 +258,9 @@ fn binary_and_oversized_sources_report_explicit_unavailable_context() {
         let files = git_engine::get_diff(fixture.path(), &DiffTarget::WorkdirToIndex).unwrap();
         assert_eq!(files.len(), 1);
         assert!(files[0].context.is_none());
-        assert!(files[0]
-            .context_unavailable_reason
-            .as_ref()
-            .is_some_and(|reason| !reason.is_empty()));
+        assert!(
+            files[0].context_unavailable_reason.as_ref().is_some_and(|reason| !reason.is_empty())
+        );
     }
 }
 

@@ -1,6 +1,6 @@
 use std::sync::{Mutex, MutexGuard};
 
-use reqwest::{header::HeaderMap, StatusCode};
+use reqwest::{StatusCode, header::HeaderMap};
 use shared_errors::{Error, Result};
 
 use crate::{
@@ -9,9 +9,9 @@ use crate::{
         bounded::BoundedFifoMap,
         diagnostics::is_secondary_rate_limit,
         headers::{
-            decimal, read_first_numeric_header, retry_after_date_seconds, HeaderReading,
-            MAX_HEADER_DIGITS as MAX_RATE_LIMIT_HEADER_DIGITS, RATE_LIMIT_LIMIT_HEADERS,
-            RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER,
+            HeaderReading, MAX_HEADER_DIGITS as MAX_RATE_LIMIT_HEADER_DIGITS,
+            RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
+            RETRY_AFTER_HEADER, decimal, read_first_numeric_header, retry_after_date_seconds,
         },
     },
 };

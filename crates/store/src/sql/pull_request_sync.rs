@@ -4,12 +4,12 @@ use std::collections::{HashMap, HashSet};
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{failure_columns, DbPullRequest, DbPullRequestSyncState};
+use crate::sql::db_models::{DbPullRequest, DbPullRequestSyncState, failure_columns};
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::MAX_PULL_REQUEST_PAGE_SIZE;
 use crate::sql::records::{
-    validate_reviewers, validate_rich_pr_fields, validate_text_field, PullRequestRecord,
-    PullRequestReviewer, MAX_TEXT_FIELD_BYTES,
+    MAX_TEXT_FIELD_BYTES, PullRequestRecord, PullRequestReviewer, validate_reviewers,
+    validate_rich_pr_fields, validate_text_field,
 };
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
 use crate::sql::repositories::pull_request_reviewer::{

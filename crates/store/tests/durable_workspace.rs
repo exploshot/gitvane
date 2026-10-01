@@ -4,9 +4,9 @@ use shared_types::{
     WorkspaceReview, WorkspaceSession, WorkspaceTab,
 };
 use store::{
+    APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, WORKSPACE_SESSION_CURRENT_SLOT,
     get_app_settings, get_workspace_session, open_app_sql_store, put_app_settings,
-    put_workspace_session, sql_database_path, APP_SETTINGS_CURRENT_KEY,
-    DURABLE_RECORD_ENCODING_VERSION, WORKSPACE_SESSION_CURRENT_SLOT,
+    put_workspace_session, sql_database_path,
 };
 
 fn session() -> WorkspaceSession {

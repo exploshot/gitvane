@@ -7,7 +7,7 @@ use shared_types::{
     ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
 };
 
-use crate::tokens::{path_directory, path_stem, HunkTokens};
+use crate::tokens::{HunkTokens, path_directory, path_stem};
 
 const RUST_MODULE_SEPARATOR: &str = "::";
 const RUST_CRATE_ROOT: &str = "crate";

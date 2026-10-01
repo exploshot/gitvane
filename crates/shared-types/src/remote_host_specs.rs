@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::SshHostSpecsError as Error;
 use specta::Type;
 
-use crate::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use crate::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label};
 
 pub const REMOTE_HOST_SPECS_SCHEMA_VERSION: u16 = 1;
 pub const BYTES_PER_KIBIBYTE: u64 = 1024;

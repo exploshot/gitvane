@@ -1,14 +1,14 @@
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
 use shared_errors::{Error, Result as EngineResult};
 use shared_types::{PullPolicy, PullRequest};
-use workspace_runtime::repository_watch::{RepositoryWatchService, MAX_SUBSCRIPTIONS};
+use workspace_runtime::repository_watch::{MAX_SUBSCRIPTIONS, RepositoryWatchService};
 
 const WATCH_EVENT_DEADLINE: Duration = Duration::from_secs(10);
 const TOPOLOGY_RESYNC_MESSAGE: &str = "Native watch topology changed; resynchronization required";

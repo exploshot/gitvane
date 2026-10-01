@@ -15,13 +15,13 @@ use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::{ReviewRepositoryProgress, WorkspaceReview};
 use tauri::{AppHandle, Emitter, State};
 use workspace_runtime::review_precompute::{
-    complete_pr_sync_with_precompute, reconcile_review_precomputes, ReviewPrecomputeQueue,
+    ReviewPrecomputeQueue, complete_pr_sync_with_precompute, reconcile_review_precomputes,
 };
 
 use crate::error::IpcError;
 use crate::provider_commands::{
-    app_fact_refresh_emitter, Connection, PrFactRefreshEvent, PrFactRefreshOutcome,
-    ProviderService, PR_FACT_REFRESH_EVENT,
+    Connection, PR_FACT_REFRESH_EVENT, PrFactRefreshEvent, PrFactRefreshOutcome, ProviderService,
+    app_fact_refresh_emitter,
 };
 
 pub async fn reconcile_cached_review_precomputes(

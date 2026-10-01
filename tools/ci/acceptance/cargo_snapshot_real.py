@@ -52,9 +52,9 @@ class RealCargoSnapshotTests(unittest.TestCase):
         (vendor / 'src' / 'lib.rs').write_text('pub fn noop() {}\n')
         os.utime(vendor / 'src' / 'lib.rs', (OLD_TIME, OLD_TIME))
         (dto / 'Cargo.toml').write_text(
-            '[package]\nname = "fixture-dto"\nversion = "0.1.0"\nedition = "2021"\n')
+            '[package]\nname = "fixture-dto"\nversion = "0.1.0"\nedition = "2024"\n')
         (app / 'Cargo.toml').write_text(
-            '[package]\nname = "fixture-app"\nversion = "0.1.0"\nedition = "2021"\n'
+            '[package]\nname = "fixture-app"\nversion = "0.1.0"\nedition = "2024"\n'
             '[dependencies]\nfixture-dto = { path = "../dto" }\n'
             'fixture-vendor = { path = "../../vendor/fixture-vendor" }\n')
         self.build_script = dto / 'build.rs'

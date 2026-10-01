@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, json_in};
 use gitvane_cli::{
-    commands::{review::ReviewCommand, Command},
     Cli,
+    commands::{Command, review::ReviewCommand},
 };
 
 #[test]
@@ -73,16 +73,18 @@ fn provider_command_tree_parses_all_requested_paths() {
     ));
     assert!(Cli::try_parse_from(["gv", "pr", "list", "--connection-id", "github"]).is_err());
     assert!(Cli::try_parse_from(["gv", "review", "draft", "--payload", "{}"]).is_ok());
-    assert!(Cli::try_parse_from([
-        "gv",
-        "review",
-        "submit",
-        "--payload",
-        "{}",
-        "--token-env",
-        "GV_TOKEN"
-    ])
-    .is_ok());
+    assert!(
+        Cli::try_parse_from([
+            "gv",
+            "review",
+            "submit",
+            "--payload",
+            "{}",
+            "--token-env",
+            "GV_TOKEN"
+        ])
+        .is_ok()
+    );
 }
 
 #[test]

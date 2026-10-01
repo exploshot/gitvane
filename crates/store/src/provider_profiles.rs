@@ -4,11 +4,11 @@ use shared_types::provider::{
 };
 use url::Url;
 
+use crate::SqlStore;
 use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::error::write_transaction;
 use crate::sql::tables::DURABLE_PROVIDER_PROFILES_TABLE;
-use crate::SqlStore;
 
 pub const PROVIDER_PROFILE_ENCODING_VERSION: u8 = 2;
 pub const PROVIDER_PROFILE_LEGACY_ENCODING_VERSION: u8 = 1;

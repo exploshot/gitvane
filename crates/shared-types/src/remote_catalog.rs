@@ -1,6 +1,6 @@
 use crate::remote_protocol::{
-    JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
-    REMOTE_PROTOCOL_VERSION,
+    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+    RemoteSessionId,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};

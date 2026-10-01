@@ -24,11 +24,7 @@ const REVIEW_IDENTITY_NUMBER_MISMATCH: &str =
     "provider pull request identity has a different number";
 
 fn merged_fact<T>(fetched: bool, incoming: Option<T>, stored: Option<T>) -> Option<T> {
-    if fetched || incoming.is_some() {
-        incoming
-    } else {
-        stored
-    }
+    if fetched || incoming.is_some() { incoming } else { stored }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

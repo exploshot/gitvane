@@ -7,10 +7,10 @@ use git_engine::RepositoryWatchSnapshotReader;
 use providers_remote::{Cancellation, PendingInvalidation};
 use shared_errors::{Error, Result};
 use shared_types::remote_events::{
-    InvalidationKind, InvalidationMethod, RepositoryInvalidation, MAX_CHANGED_REFS,
-    MAX_REF_PAYLOAD_BYTES,
+    InvalidationKind, InvalidationMethod, MAX_CHANGED_REFS, MAX_REF_PAYLOAD_BYTES,
+    RepositoryInvalidation,
 };
-use shared_types::remote_protocol::{JsonRpcVersion, RequestId, REMOTE_PROTOCOL_VERSION};
+use shared_types::remote_protocol::{JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RequestId};
 use tokio::sync::oneshot;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::remote_watch::{

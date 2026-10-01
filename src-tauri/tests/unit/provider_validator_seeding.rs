@@ -10,8 +10,8 @@ use providers::oauth::attempt::{
 use providers::oauth::secret::OAuthCredentialEnvelope;
 use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{HttpResponse, ResponseFuture, TransportFault};
-use reqwest::{header::HeaderMap, StatusCode};
-use serde_json::{json, Value};
+use reqwest::{StatusCode, header::HeaderMap};
+use serde_json::{Value, json};
 use shared_types::provider::{ProviderScopeProfile, ProviderSignInState};
 use shared_types::pull_request_inbox::ConditionalValidatorRecord;
 

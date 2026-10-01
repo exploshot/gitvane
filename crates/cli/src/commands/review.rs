@@ -256,7 +256,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                     values.into_iter().map(LocalReviewRecord::from).collect::<Vec<_>>()
                 }
                 git_engine::ListLocalPullRequestsOutcome::Refused(reason) => {
-                    return Err(read_refusal(reason).into())
+                    return Err(read_refusal(reason).into());
                 }
             };
             let text = records
@@ -326,7 +326,9 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                             git_engine::GitEnvironmentPolicy::HonourCaller,
                         )?,
                         _ => {
-                            return Err(Error::Validation { reason: FILE_LINE_REQUIRED.to_owned() })
+                            return Err(Error::Validation {
+                                reason: FILE_LINE_REQUIRED.to_owned(),
+                            });
                         }
                     };
                     match result {

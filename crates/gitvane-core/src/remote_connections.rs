@@ -2,8 +2,8 @@ use std::future::Future;
 use std::path::PathBuf;
 
 use providers_remote::{
-    SshDirectoryConfig, SshHostSpecsConfig, REMOTE_DIRECTORY_LISTING_LIMIT,
-    REMOTE_HOST_SPECS_PROBE_LIMIT,
+    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, SshDirectoryConfig,
+    SshHostSpecsConfig,
 };
 use shared_errors::{Error, SshConfigError, SshDirectoryError, SshHostSpecsError};
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};

@@ -3,8 +3,8 @@
 use store::{StackOperationStateRecord, StackRecord, StackRestackCompletion, StoredStackStepState};
 
 use crate::sql_support::{
-    open_in, scratch, seeded_oid, stack, stack_edge, stack_node, stack_operation, stack_step,
-    BASE_TIMESTAMP, STACK_REPOSITORY_IDENTITY,
+    BASE_TIMESTAMP, STACK_REPOSITORY_IDENTITY, open_in, scratch, seeded_oid, stack, stack_edge,
+    stack_node, stack_operation, stack_step,
 };
 
 const STACK_ID: &str = "stack-restack-completion";

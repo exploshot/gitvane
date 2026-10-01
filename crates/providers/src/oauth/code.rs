@@ -8,8 +8,8 @@ use super::config::{
     GITLAB_TOKEN_URL, OAUTH_CALLBACK_HOST, OAUTH_CALLBACK_SCHEME,
 };
 use super::form::{endpoint, post_form};
-use super::grant::{provider_error_code, GrantedToken};
-use super::pkce::{PkcePair, CHALLENGE_METHOD};
+use super::grant::{GrantedToken, provider_error_code};
+use super::pkce::{CHALLENGE_METHOD, PkcePair};
 use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;
 use crate::transport::HttpTransport;

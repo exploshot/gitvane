@@ -5,7 +5,7 @@ use shared_errors::Error;
 pub(crate) fn store_err<E: Display>(
     operation: &'static str,
     table: &str,
-) -> impl FnOnce(E) -> Error {
+) -> impl FnOnce(E) -> Error + use<E> {
     let table = table.to_owned();
     move |error| Error::Store { operation, table, detail: error.to_string() }
 }

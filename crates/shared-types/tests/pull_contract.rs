@@ -1,11 +1,13 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::{PullOutcome, PullPolicy, PullRequest, PullStatus};
 
 #[test]
 fn pull_contract_requires_explicit_policy_and_preserves_every_outcome_field() {
     assert!(serde_json::from_value::<PullRequest>(json!({})).is_err());
     assert!(serde_json::from_value::<PullRequest>(json!({"policy":"reset"})).is_err());
-    assert!(serde_json::from_value::<PullRequest>(json!({"policy":"rebase","force":true})).is_err());
+    assert!(
+        serde_json::from_value::<PullRequest>(json!({"policy":"rebase","force":true})).is_err()
+    );
     let policies = [PullPolicy::FastForwardOnly, PullPolicy::Merge, PullPolicy::Rebase];
     let serialized: Vec<Value> = policies
         .iter()

@@ -1,7 +1,7 @@
 use shared_errors::Error;
 use shared_types::{
-    PrQuery, PrQueryState, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH, PR_QUERY_MAX_LABEL_BYTES,
-    PR_QUERY_MAX_TEXT_BYTES,
+    PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH, PR_QUERY_MAX_LABEL_BYTES, PR_QUERY_MAX_TEXT_BYTES,
+    PrQuery, PrQueryState,
 };
 
 fn author(name: &str) -> PrQuery {

@@ -4,8 +4,8 @@ use std::path::Path;
 
 use shared_errors::Error;
 use store::{
-    open_app_sql_store, sidecar_path, sql_database_path, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE,
-    SHM_SIDECAR_SUFFIX, WAL_SIDECAR_SUFFIX,
+    PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, SHM_SIDECAR_SUFFIX, WAL_SIDECAR_SUFFIX,
+    open_app_sql_store, sidecar_path, sql_database_path,
 };
 
 use crate::sql_support::{repository, scratch};
@@ -62,7 +62,7 @@ async fn owned_existing_app_data_directories_become_private_before_sql_opens() {
 #[tokio::test]
 async fn an_app_data_directory_owned_by_another_user_is_refused() {
     use rustix::fs::fchown;
-    use rustix::process::{geteuid, Uid};
+    use rustix::process::{Uid, geteuid};
 
     assert!(geteuid().is_root(), "requires a root test runner");
     let scratch_directory = scratch();

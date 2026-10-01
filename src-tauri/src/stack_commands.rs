@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gitvane_core::stack_commands::{StackExecutionScope, STACK_SERVICES};
+use gitvane_core::stack_commands::{STACK_SERVICES, StackExecutionScope};
 use gitvane_core::stack_import_binding::{
-    import_provider_observations, validate_import_preview_hints, ImportProviderFuture,
-    ImportProviderObservations, StackImportProviderAccount, StackImportProviderRepository,
-    StackImportProviderSource,
+    ImportProviderFuture, ImportProviderObservations, StackImportProviderAccount,
+    StackImportProviderRepository, StackImportProviderSource, import_provider_observations,
+    validate_import_preview_hints,
 };
 use providers::contract::dto::ChangeRequest;
 use providers::contract::identity::{RepositoryIdentity, RepositoryLocator};
@@ -27,9 +27,9 @@ use crate::ipc::dispatch::RepositoryCredentials;
 use crate::ipc::dispatch::{self, GitOperationKind};
 use crate::local_command_support::store_with_reason;
 use crate::provider_commands::ProviderService;
+use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::routing::RemoteRoute;
 use crate::remote_connections::service::RemoteConnectionService;
-use crate::remote_connections::RemoteWindowRegistry;
 
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
 const REVIEW_CLOCK_FAILURE: &str = "review time could not be represented";
@@ -86,7 +86,7 @@ fn stack_store(window: &tauri::Window) -> Result<Arc<store::SqlStore>, IpcError>
 }
 
 pub use gitvane_core::stack_commands::{
-    StackRestackCancellationSource, NODE_BOUNDARY_CANCELLATION,
+    NODE_BOUNDARY_CANCELLATION, StackRestackCancellationSource,
 };
 
 pub(crate) fn path_to_utf8_owned(path: &Path) -> shared_errors::Result<String> {

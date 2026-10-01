@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential},
@@ -21,12 +21,13 @@ use providers::oauth::session::{OAuthMetadataSink, OAuthSession, OAuthSessionPar
 use providers::review_capture::ReviewCaptureOutcome;
 use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
 use providers::transport::{
+    ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
     conditional::{InboxSignalPoll, ValidatorCapture},
     pagination::{Page, PageCursor},
-    refresh::{RefreshLimiter, MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS},
-    ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
+    refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
 };
 use shared_errors::Error;
+use shared_types::ViewerTeamsOutcome;
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckPage, ProviderCommentPage,
     ProviderFilePage, ProviderIssue, ProviderKind, ProviderProfile, ProviderRepository,
@@ -34,11 +35,10 @@ use shared_types::provider::{
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
-use shared_types::ViewerTeamsOutcome;
 
 use crate::provider_commands::{profile_scope, repository_identity};
 use crate::pull_request_sync::{self, PullRequestPageSource};
-use crate::pull_request_teams::{refresh_viewer_teams, TeamMembershipSource};
+use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
 

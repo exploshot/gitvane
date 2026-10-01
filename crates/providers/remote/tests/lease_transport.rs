@@ -1,18 +1,18 @@
 #![cfg(unix)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use providers_remote::{
     AuthSecret, Cancellation, ReadHandler, RemoteClient, RemoteServer, TransportLimits,
 };
 use shared_errors::{Error, Result};
+use shared_types::AgentWorktreeLease;
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
 use shared_types::remote_protocol::*;
-use shared_types::AgentWorktreeLease;
 use tokio::net::UnixStream;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;

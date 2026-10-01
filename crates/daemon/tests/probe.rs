@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use shared_types::daemon_probe::{
-    DaemonProbeIdentity, DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, MAX_DAEMON_PROBE_BYTES,
+    DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES,
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use std::io::Read;

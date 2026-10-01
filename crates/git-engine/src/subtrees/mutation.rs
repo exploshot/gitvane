@@ -12,7 +12,7 @@ use git2::{
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry};
 
-use crate::conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH};
+use crate::conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::submodules::gitmodules::sanitized_url;
@@ -465,7 +465,7 @@ fn fetch_anonymous<'repo>(
                 (Ok(oid), Ok(())) => oid,
                 (Err(error), Ok(())) => return Err(error),
                 (Ok(_), Err(error)) => {
-                    return Err(Error::Git { operation, detail: error.to_string() })
+                    return Err(Error::Git { operation, detail: error.to_string() });
                 }
                 (Err(error), Err(cleanup)) => {
                     return Err(Error::SubtreeRollbackFailed {
@@ -473,7 +473,7 @@ fn fetch_anonymous<'repo>(
                         prefix: prefix.to_string(),
                         original: Box::new(error),
                         rollback_detail: cleanup.to_string(),
-                    })
+                    });
                 }
             }
         }
@@ -481,7 +481,7 @@ fn fetch_anonymous<'repo>(
             return Err(Error::Git {
                 operation,
                 detail: NO_ANONYMOUS_CREDENTIALS_REASON.to_string(),
-            })
+            });
         }
         SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => {
             perform_fetch(operation, prefix, repo, url, git_ref, false)?

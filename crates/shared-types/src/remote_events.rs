@@ -5,8 +5,8 @@ use crate::remote_clone::CloneProgressFrame;
 use crate::remote_workers::WorkerOutputFrame;
 
 use crate::remote_protocol::{
-    JsonRpcVersion, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId, RpcResponse,
-    REMOTE_PROTOCOL_VERSION,
+    JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+    RequestId, RpcResponse,
 };
 
 pub const MAX_CHANGED_REFS: usize = 128;
@@ -117,14 +117,14 @@ impl InvalidationOrder {
             None if self.0.len() >= MAX_TRACKED_GRANTS => {
                 return Err(Error::Validation {
                     reason: "invalidation grant capacity exhausted".to_owned(),
-                })
+                });
             }
             None if event.sequence.value() != 1
                 && event.kind != InvalidationKind::ResyncRequired =>
             {
                 return Err(Error::Validation {
                     reason: "invalidation stream starts after a missing event".to_owned(),
-                })
+                });
             }
             None => {}
         }

@@ -170,7 +170,7 @@ fn version_at_least(parts: &[u32], minimum: &[u32]) -> bool {
         match (actual.next(), required.next()) {
             (_, None) => return true,
             (None, Some(component)) => {
-                return *component == 0 && required.all(|remaining| *remaining == 0)
+                return *component == 0 && required.all(|remaining| *remaining == 0);
             }
             (Some(left), Some(right)) if left > right => return true,
             (Some(left), Some(right)) if left < right => return false,

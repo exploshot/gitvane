@@ -5,7 +5,7 @@ use shared_types::PrInboxBucket;
 
 use crate::contract::{
     identity::{AccountScope, RemoteRepositoryId, RepositoryLocator},
-    sync::{PullRequestSyncItem, MAX_PULL_REQUESTS_PER_PAGE},
+    sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestSyncItem},
 };
 use crate::transport::pagination::RateLimit;
 use crate::wire::invalid;

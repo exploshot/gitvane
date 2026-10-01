@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{gv_in, repository, AUTHOR, EMAIL, TRACKED};
+use common::{AUTHOR, EMAIL, TRACKED, gv_in, repository};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};

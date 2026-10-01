@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use common::{repository, AUTHOR, EMAIL};
+use common::{AUTHOR, EMAIL, repository};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

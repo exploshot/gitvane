@@ -2,8 +2,8 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use git_engine::{GitEnvironmentPolicy, amend_commit, create_commit};
 use git2::Repository;
-use git_engine::{amend_commit, create_commit, GitEnvironmentPolicy};
 use shared_types::{CommitRequest, Signature};
 
 const CHILD_CASE: &str = "GITVANE_PROCESS_DATE_CASE";

@@ -7,8 +7,8 @@ pub mod feedback;
 pub mod history_purge;
 
 use dispatch::{
-    run_git_operation, run_repository_mutation, run_repository_operation, run_repository_read,
-    run_repository_transport, GitOperationKind, GrantSource,
+    GitOperationKind, GrantSource, run_git_operation, run_repository_mutation,
+    run_repository_operation, run_repository_read, run_repository_transport,
 };
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
@@ -32,10 +32,10 @@ use tauri_plugin_dialog::DialogExt;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 use crate::error::IpcError;
+use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
 use crate::remote_connections::service::RemoteConnectionService;
 use crate::remote_connections::workers::{RemoteWorkerLaunch, RemoteWorkerProfile};
-use crate::remote_connections::RemoteWindowRegistry;
 use crate::repository_watch::{
     RepositoryWatchRequest, RepositoryWatchService, RepositoryWatchSubscription,
 };

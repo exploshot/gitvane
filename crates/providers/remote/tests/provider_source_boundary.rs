@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::Visit;
-use syn::{punctuated::Punctuated, Expr, Lit, Meta, Token};
+use syn::{Expr, Lit, Meta, Token, punctuated::Punctuated};
 
 const SOURCE_ROOTS: [&str; 2] = ["src", "../src"];
 const MINIMUM_SOURCE_FILES: usize = 82;

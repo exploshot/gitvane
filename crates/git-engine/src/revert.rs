@@ -8,9 +8,9 @@ use shared_types::{
 
 use crate::{
     commit_graph::commit_node,
-    conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH},
+    conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths},
     diff::tree_diff,
-    git_environment::{select_repository_location, GitEnvironmentPolicy},
+    git_environment::{GitEnvironmentPolicy, select_repository_location},
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},

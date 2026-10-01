@@ -6,24 +6,24 @@ use providers::contract::{
     time::SystemClock,
 };
 use shared_errors::{Error, Result};
+use shared_types::ForwardRepositoryLinkResolution;
 use shared_types::provider::{ProviderProfile, ProviderRepository, ProviderReviewReceipt};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
 use shared_types::review_draft_ipc::{
     ReviewDraftDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
-use shared_types::ForwardRepositoryLinkResolution;
 use store::{
-    LocalDirectoryPath, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestSyncScope,
-    RecordId, SqlStore, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
+    LocalDirectoryPath, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, ProviderAccountRecord,
+    ProviderRepositoryRecord, PullRequestSyncScope, RecordId, SqlStore,
 };
 
 use crate::provider_adapter::{self, Adapter, AdapterCredential, ReviewSubmission};
 use crate::provider_commands::{profile_scope, repository_dto};
 use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_impl};
-use crate::repository_provider_links::{resolve_forward_link, RepositoryLinkDiscovery};
+use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::review_drafts::{
-    save_review_draft_impl, submit_review_draft_impl, ConnectedAccountIdentity,
-    ReviewDraftProvider, ReviewProviderFuture,
+    ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture, save_review_draft_impl,
+    submit_review_draft_impl,
 };
 
 const ACCOUNT_NOT_LINKED: &str = "no provider account is linked to this repository";
@@ -67,19 +67,19 @@ pub async fn resolve_linked_account(
         ForwardRepositoryLinkResolution::NoRemote
         | ForwardRepositoryLinkResolution::UnrecognizedRemotes
         | ForwardRepositoryLinkResolution::UnconnectedHost => {
-            return Err(missing(PROVIDER_ACCOUNT_TABLE, ACCOUNT_NOT_LINKED))
+            return Err(missing(PROVIDER_ACCOUNT_TABLE, ACCOUNT_NOT_LINKED));
         }
         ForwardRepositoryLinkResolution::Unverified { .. } => {
-            return Err(missing(PROVIDER_REPOSITORY_TABLE, LINK_UNVERIFIED))
+            return Err(missing(PROVIDER_REPOSITORY_TABLE, LINK_UNVERIFIED));
         }
         ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
             resolve_existing_link(sql, &canonical_git_dir, candidates).await?
         }
         ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { .. } => {
-            return Err(invalid(LINKED_ELSEWHERE))
+            return Err(invalid(LINKED_ELSEWHERE));
         }
         ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { .. } => {
-            return Err(invalid(PROVIDER_REPOSITORY_LINKED_ELSEWHERE))
+            return Err(invalid(PROVIDER_REPOSITORY_LINKED_ELSEWHERE));
         }
     };
     let account = sql

@@ -10,7 +10,7 @@ pub const VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS: i64 = 900;
 
 pub trait TeamMembershipSource: Send + Sync {
     fn viewer_teams(&self)
-        -> Pin<Box<dyn Future<Output = Result<ViewerTeamsOutcome>> + Send + '_>>;
+    -> Pin<Box<dyn Future<Output = Result<ViewerTeamsOutcome>> + Send + '_>>;
 }
 
 fn is_current(refresh: &ProviderAccountTeamRefresh, now: i64) -> bool {

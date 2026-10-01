@@ -5,16 +5,16 @@ use std::time::Duration;
 
 use shared_errors::SshProbeError;
 use shared_types::daemon_probe::{DaemonProbeIdentity, MAX_DAEMON_PROBE_BYTES};
-use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label};
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::ssh_invocation::{add_port, HARDENED_SSH_ARGUMENTS};
-use crate::ssh_spawn::spawn_with_retry_async;
 use crate::Cancellation;
+use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_port};
+use crate::ssh_spawn::spawn_with_retry_async;
 
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5);

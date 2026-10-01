@@ -3,8 +3,8 @@ use daemon_binding::{RepositoryOperation, RepositoryResult};
 use providers_remote::{AuthSecret, ClientWorkerOutput, RemoteClient, TransportLimits};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, ProtocolText, RemoteGrantId, RpcFailure, RpcFailureCode,
-    RpcResponse, MAX_RESPONSE_BYTES, REMOTE_PROTOCOL_VERSION,
+    ClientHello, HandshakeNonce, MAX_RESPONSE_BYTES, ProtocolText, REMOTE_PROTOCOL_VERSION,
+    RemoteGrantId, RpcFailure, RpcFailureCode, RpcResponse,
 };
 use shared_types::remote_workers::{
     WorkerControlOperation, WorkerControlResult, WorkerOutcome, WorkerOutputFrame,
@@ -229,9 +229,9 @@ impl Fixture {
         let identifier =
             cache_name.strip_prefix("cache-daemon-").unwrap().strip_suffix(".redb").unwrap();
         assert_eq!(identifier.len(), 32);
-        assert!(identifier
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')));
+        assert!(
+            identifier.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        );
         let cache_path = self.runtime.join(cache_name);
         let metadata = fs::symlink_metadata(&cache_path).unwrap();
         assert!(metadata.file_type().is_file());

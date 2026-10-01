@@ -11,8 +11,8 @@ use crate::sql::types::{
     StoredProviderKind, WorktreePresence,
 };
 
-use shared_types::pull_request_change_size::ChangeSizeStatus;
 use shared_types::LocalPullRequestRecord;
+use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 pub const MAX_TEXT_FIELD_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
 pub const MAX_BODY_BYTES: usize = 65_536;
@@ -460,11 +460,7 @@ impl ReviewDraftRecord {
 
 impl DraftCommentRecord {
     pub fn derived_anchor_state(&self, draft_head: &CommitOid) -> AnchorState {
-        if &self.anchor_head_oid == draft_head {
-            AnchorState::Fresh
-        } else {
-            AnchorState::Stale
-        }
+        if &self.anchor_head_oid == draft_head { AnchorState::Fresh } else { AnchorState::Stale }
     }
 
     pub fn validated(&self) -> Result<()> {

@@ -1,5 +1,5 @@
 use shared_types::remote_host_specs::{
-    RemoteHostSpecs, RemoteHostSpecsRequest, REMOTE_HOST_SPECS_SCHEMA_VERSION,
+    REMOTE_HOST_SPECS_SCHEMA_VERSION, RemoteHostSpecs, RemoteHostSpecsRequest,
 };
 
 const HOST: &str = "fixture.example.test";

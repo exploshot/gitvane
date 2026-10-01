@@ -1,19 +1,19 @@
 use crate::common;
 
 use common::bare_remote::BareRemoteFixture;
-use git2::Oid;
 use git_engine::{
-    diff_against_observed, plan_stack_submission, plan_stack_subtree_submission,
-    project_for_providers, validate_stack, verify_submission_preview_is_current, ChangeRequestKey,
-    CommitAncestry, ObservedProviderState, ProviderRepositoryKey, StackProviderSyncPlan,
-    StackProviderSyncStep, ValidatedStack,
+    ChangeRequestKey, CommitAncestry, ObservedProviderState, ProviderRepositoryKey,
+    StackProviderSyncPlan, StackProviderSyncStep, ValidatedStack, diff_against_observed,
+    plan_stack_submission, plan_stack_subtree_submission, project_for_providers, validate_stack,
+    verify_submission_preview_is_current,
 };
+use git2::Oid;
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    Stack, StackEdge, StackId, StackNode, StackProjectedBase, StackProjectedChain, StackProvenance,
-    StackProviderBinding, StackProviderProjection, StackSubmissionAction,
-    StackSubmissionObservedTip, StackSubmissionRemoteTip, STACK_SCHEMA_VERSION,
+    STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProjectedBase,
+    StackProjectedChain, StackProvenance, StackProviderBinding, StackProviderProjection,
+    StackSubmissionAction, StackSubmissionObservedTip, StackSubmissionRemoteTip,
 };
 
 const STACK_ID: &str = "submission-plan";
@@ -409,15 +409,17 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
         plan_stack_submission(&validated, &projection(), &sync(Vec::new()), REMOTE, &all_absent())
             .unwrap();
     assert_eq!(preview.planned_actions.len(), stack.nodes.len());
-    assert!(verify_submission_preview_is_current(
-        repo_path,
-        &validated,
-        &projection(),
-        &sync(Vec::new()),
-        &preview,
-        REMOTE
-    )
-    .is_ok());
+    assert!(
+        verify_submission_preview_is_current(
+            repo_path,
+            &validated,
+            &projection(),
+            &sync(Vec::new()),
+            &preview,
+            REMOTE
+        )
+        .is_ok()
+    );
     fixture.local.remote(OTHER_REMOTE, fixture.remote.path().to_str().unwrap()).unwrap();
     let mut wrong_remote = preview.clone();
     wrong_remote.remote_name = OTHER_REMOTE.to_string();
@@ -523,15 +525,17 @@ fn preview_is_stale_when_a_local_layer_tip_moved() {
     let preview =
         plan_stack_submission(&validated, &projection(), &sync(Vec::new()), REMOTE, &all_absent())
             .unwrap();
-    assert!(verify_submission_preview_is_current(
-        repo_path,
-        &validated,
-        &projection(),
-        &sync(Vec::new()),
-        &preview,
-        REMOTE
-    )
-    .is_ok());
+    assert!(
+        verify_submission_preview_is_current(
+            repo_path,
+            &validated,
+            &projection(),
+            &sync(Vec::new()),
+            &preview,
+            REMOTE
+        )
+        .is_ok()
+    );
     let tree = fixture.local.find_commit(root).unwrap().tree().unwrap();
     let signature = common::test_signature();
     let moved = fixture

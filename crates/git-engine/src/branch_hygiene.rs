@@ -12,7 +12,7 @@ use shared_types::{
 };
 
 use crate::git_environment::GitEnvironmentPolicy;
-use crate::merge_cleanup::{cleanup_worktree_blocker, CleanupWorktreeBlocker};
+use crate::merge_cleanup::{CleanupWorktreeBlocker, cleanup_worktree_blocker};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::stack_merge_detection::{
@@ -175,7 +175,7 @@ pub fn classify_local_branch(
             return Err(Error::GitRefNotFound {
                 operation: OPERATION,
                 git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}"),
-            })
+            });
         }
         Err(err) => return Err(git_err(OPERATION, err)),
     };
@@ -676,10 +676,10 @@ fn classify_content(
                     base_tip_oid: base_oid,
                     matched: Vec::new(),
                 },
-            })
+            });
         }
         UpstreamContentContainment::Contained { branch_paths } => {
-            return superseded_or_landed(detector, branch, &fork_oid, &base_oid, branch_paths)
+            return superseded_or_landed(detector, branch, &fork_oid, &base_oid, branch_paths);
         }
         UpstreamContentContainment::Divergent { unmerged_paths } => {
             (Some(unmerged_paths), Vec::new())
@@ -720,7 +720,7 @@ fn superseded_or_landed(
             return Ok(scan_limited(BranchScanLimitEvidence {
                 walked_from_oid: base_oid.to_string(),
                 max_commits,
-            }))
+            }));
         }
     };
     let detection = match branch_detection(detector, branch, &tip_oid, &history)? {
@@ -737,7 +737,7 @@ fn superseded_or_landed(
         };
     let matched = match detection {
         StackMergeDetection::Merged { merge_kind, matched } => {
-            return Ok(landed(equivalence_of(merge_kind), matched))
+            return Ok(landed(equivalence_of(merge_kind), matched));
         }
         StackMergeDetection::PartiallyMerged { matched, .. } => matched,
         StackMergeDetection::NotMerged => Vec::new(),
@@ -869,7 +869,7 @@ fn upstream_binding(
     let upstream_name = match repository.branch_upstream_name(&branch.full_ref) {
         Ok(name) => name,
         Err(err) if err.code() == ErrorCode::NotFound => {
-            return configured_upstream(repository, &branch.branch_name)
+            return configured_upstream(repository, &branch.branch_name);
         }
         Err(err) => return Err(git_err(OPERATION, err)),
     };

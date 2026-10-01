@@ -1,7 +1,7 @@
 mod index_paths;
 
 pub(crate) use index_paths::{
-    conflicted_index_paths, first_conflict_side_entry, ConflictPathsError, NON_UTF8_CONFLICT_PATH,
+    ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths, first_conflict_side_entry,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, IndexConflict, IndexEntry, Repository};
 use rustix::fs::{
-    mkdirat, open, openat, renameat, statat, symlinkat, unlinkat, AtFlags, FileType, Mode, OFlags,
-    RawMode,
+    AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, renameat, statat, symlinkat,
+    unlinkat,
 };
 use rustix::io::dup;
 use shared_errors::Error;

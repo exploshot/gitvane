@@ -1,5 +1,5 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -8,10 +8,10 @@ use shared_types::remote_protocol::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_F
 use subtle::ConstantTimeEq;
 use tokio::net::UnixStream;
 use tokio::sync::Notify;
-use tokio::time::{timeout, Instant};
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::Message;
+use tokio::time::{Instant, timeout};
 use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 pub(crate) const ENDPOINT: &str = "/gitvane";
 pub(crate) const CLIENT_URL: &str = "ws://localhost/gitvane";

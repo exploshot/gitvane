@@ -1,10 +1,10 @@
 use std::path::Path;
 
-use git2::{BranchType, Diff, ErrorCode, Oid, Repository, Signature};
 use git_engine::{
     add_detached_worktree, checkout_branch, checkout_commit, create_patch_from_commit,
     list_worktrees,
 };
+use git2::{BranchType, Diff, ErrorCode, Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::CheckoutRequest;
 use tempfile::TempDir;

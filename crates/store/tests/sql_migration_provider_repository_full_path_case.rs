@@ -1,11 +1,11 @@
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
-use store::{ProviderRepositoryRecord, RecordId, MIGRATIONS};
+use store::{MIGRATIONS, ProviderRepositoryRecord, RecordId};
 
 use crate::sql_support::{
-    applied_migration_versions, open_in, provider_account, provider_repository, revert_after,
-    revert_through, scratch, seeded_id, STACK_BINDING_SOURCE_REPOSITORY_VERSION,
+    STACK_BINDING_SOURCE_REPOSITORY_VERSION, applied_migration_versions, open_in, provider_account,
+    provider_repository, revert_after, revert_through, scratch, seeded_id,
 };
 
 const CASE_VERSION: &str = "00000000000033";

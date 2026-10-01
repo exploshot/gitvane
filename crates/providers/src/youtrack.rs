@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use reqwest::{
-    header::AUTHORIZATION, redirect::Policy, Certificate, Client, Response, StatusCode, Url,
+    Certificate, Client, Response, StatusCode, Url, header::AUTHORIZATION, redirect::Policy,
 };
 use serde_json::Value;
 use shared_errors::{Error, Result};

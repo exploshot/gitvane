@@ -1,11 +1,11 @@
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
+use shared_types::PrTeamMembershipStatus;
 use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
     PrSyncStatus, PrSyncSummary,
 };
-use shared_types::PrTeamMembershipStatus;
 use store::PULL_REQUEST_SYNC_STATE_TABLE;
 
 const _: () =

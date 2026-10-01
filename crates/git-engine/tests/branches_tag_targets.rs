@@ -1,8 +1,8 @@
 use crate::common;
 
 use common::{commit_all, scratch_repo_path, test_signature, write_file};
-use git2::{ObjectType, Oid, Repository};
 use git_engine::list_branches;
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 
 const FILE: &str = "tagged.txt";
@@ -62,10 +62,10 @@ fn tag_pointing_at_a_blob_is_skipped_without_failing_the_listing() {
 
     assert_eq!(tags.len(), EXPECTED_TAG_POPULATION);
     assert_eq!(tags, vec![COMMIT_TAG]);
-    assert!(refs
-        .iter()
-        .any(|reference| reference.name == COMMIT_TAG
-            && reference.target_sha == head.id().to_string()));
+    assert!(
+        refs.iter().any(|reference| reference.name == COMMIT_TAG
+            && reference.target_sha == head.id().to_string())
+    );
 }
 
 #[test]

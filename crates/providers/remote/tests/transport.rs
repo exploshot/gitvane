@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use shared_types::remote_protocol::*;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
 use tokio::time::timeout;
-use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
@@ -728,8 +728,8 @@ async fn byte_admission_timeout_returns_an_unsent_error() -> TestResult {
 }
 
 #[tokio::test]
-async fn request_that_fits_only_with_a_narrow_id_is_rejected_unsent_without_leaking_admission(
-) -> TestResult {
+async fn request_that_fits_only_with_a_narrow_id_is_rejected_unsent_without_leaking_admission()
+-> TestResult {
     let state = Arc::new(State::default());
     let mut bounded = limits();
     bounded.buffered_bytes = reservation(&bounded);

@@ -6,23 +6,23 @@ mod oid;
 mod paths;
 
 pub use credential::{
-    CredentialReference, CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
-    CREDENTIAL_REFERENCE_SCHEME,
+    CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
+    CREDENTIAL_REFERENCE_SCHEME, CredentialReference,
 };
-pub use host::{ProviderHost, MAX_PROVIDER_HOST_BYTES};
-pub use ids::{RecordId, RECORD_ID_BYTES, RECORD_ID_LENGTH};
+pub use host::{MAX_PROVIDER_HOST_BYTES, ProviderHost};
+pub use ids::{RECORD_ID_BYTES, RECORD_ID_LENGTH, RecordId};
 pub use labels::{
-    AnchorState, DiffSide, PullRequestInboxBucket, PullRequestInboxStatus,
+    AnchorState, DiffSide, MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES,
+    MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES, PullRequestInboxBucket, PullRequestInboxStatus,
     PullRequestProviderFailure, PullRequestReviewDecision, PullRequestReviewerKind,
     PullRequestReviewerState, PullRequestState, PullRequestSyncFailure, PullRequestSyncStatus,
     ReviewDraftState, ReviewDraftVerdict, StoredDeployment, StoredForeignStackTool,
     StoredProviderKind, StoredProviderRequestState, StoredStackOperationKind,
     StoredStackOperationStateTag, StoredStackProvenanceTag, StoredStackResolutionProvenance,
     StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
-    MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
 };
 pub use oid::{CommitOid, LONG_OID_LENGTH, SHORT_OID_LENGTH};
-pub use paths::{LocalDirectoryPath, RepoRelativePath, MAX_PATH_BYTES};
+pub use paths::{LocalDirectoryPath, MAX_PATH_BYTES, RepoRelativePath};
 
 macro_rules! sql_text_column {
     ($name:ident) => {

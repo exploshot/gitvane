@@ -247,7 +247,10 @@ fn measure_rename_detection_cost() {
                     }
                     Detection::Disabled => assert!(index.has_conflicts()),
                 }
-                println!("NGG406 width={width} history={HISTORY_COMMITS} sample={sample} mode={mode:?} merge_ns={elapsed} conflicts={}", index.has_conflicts());
+                println!(
+                    "NGG406 width={width} history={HISTORY_COMMITS} sample={sample} mode={mode:?} merge_ns={elapsed} conflicts={}",
+                    index.has_conflicts()
+                );
             }
         }
     }

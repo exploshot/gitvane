@@ -190,11 +190,7 @@ impl ReviewSignal {
         if weight.abs() > MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE {
             return false;
         }
-        if self.is_penalty() {
-            weight <= 0
-        } else {
-            weight >= 0
-        }
+        if self.is_penalty() { weight <= 0 } else { weight >= 0 }
     }
 
     pub fn name(self) -> &'static str {

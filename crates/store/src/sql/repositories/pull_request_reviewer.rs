@@ -5,7 +5,7 @@ use shared_errors::Result;
 use crate::sql::db_models::{DbNewPullRequestReviewer, DbPullRequestReviewer};
 use crate::sql::error::map_backend_error;
 use crate::sql::limits::PULL_REQUEST_REVIEWER_LIST_LIMIT;
-use crate::sql::records::{validate_reviewers, PullRequestReviewer};
+use crate::sql::records::{PullRequestReviewer, validate_reviewers};
 use crate::sql::tables::PULL_REQUEST_REVIEWER_TABLE;
 use crate::sql::types::RecordId;
 

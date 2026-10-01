@@ -9,7 +9,7 @@ use common::{
     },
     commit_all, write_file,
 };
-use git2::{build::CheckoutBuilder, ErrorCode, Status};
+use git2::{ErrorCode, Status, build::CheckoutBuilder};
 
 const PUSH_FIXTURE: &str = "bare-remote-push";
 const FETCH_FIXTURE: &str = "bare-remote-fetch";

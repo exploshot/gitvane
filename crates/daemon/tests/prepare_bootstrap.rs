@@ -134,13 +134,13 @@ mod supported {
     use sha2::{Digest, Sha256};
     use shared_types::daemon_artifact::{DaemonArtifactTarget, MAX_DAEMON_ARTIFACT_BYTES};
     use shared_types::daemon_bootstrap::{
-        decode_bootstrap_receipt, decode_bootstrap_request, encode_bootstrap_frame,
         BootstrapInstallDisposition, BootstrapToken, DaemonBootstrapReceipt,
-        DaemonBootstrapRequest,
+        DaemonBootstrapRequest, decode_bootstrap_receipt, decode_bootstrap_request,
+        encode_bootstrap_frame,
     };
     use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
     use std::fs::{self, File};
-    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::PathBuf;
 
     const EXECUTABLE_MODE: u32 = 0o700;
@@ -320,7 +320,7 @@ mod supported {
 
     #[test]
     fn blocked_receipt_signals_and_deadline_rollback_real_preparation() {
-        use rustix::process::{kill_process, Pid, Signal};
+        use rustix::process::{Pid, Signal, kill_process};
         use std::os::fd::OwnedFd;
         use std::os::unix::net::UnixStream;
         let mut outcomes = Vec::new();

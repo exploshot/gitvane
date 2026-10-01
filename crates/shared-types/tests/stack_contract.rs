@@ -1,7 +1,7 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::{
-    ForeignStackTool, Stack, StackImportPreview, StackImportRecord, StackProvenance,
-    STACK_SCHEMA_VERSION,
+    ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackImportPreview, StackImportRecord,
+    StackProvenance,
 };
 
 const IMPORTED_AT_UNIX_MS: i64 = 1_700_000_000_000;

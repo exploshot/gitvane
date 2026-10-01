@@ -1,6 +1,6 @@
 use crate::commands::revision::resolve_revision;
 use crate::parse_text;
-use crate::reply::{result_mismatch, Failure, Output};
+use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;

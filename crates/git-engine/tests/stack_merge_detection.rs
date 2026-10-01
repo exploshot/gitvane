@@ -1,10 +1,10 @@
 use crate::common;
 
 use common::{scratch_repo_path, test_signature};
-use git2::{Commit, Oid, Repository, Signature, Tree};
 use git_engine::{
-    reparent_onto_merged_upstream, StackMergeDetector, STACK_MERGE_DETECTION_MAX_COMMITS,
+    STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector, reparent_onto_merged_upstream,
 };
+use git2::{Commit, Oid, Repository, Signature, Tree};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackEdge, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,

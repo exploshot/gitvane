@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
 
-use ngg::dependency_insights_commands::implementation::{require_online, RequestGenerations};
+use ngg::dependency_insights_commands::implementation::{RequestGenerations, require_online};
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
-    grant_repository_to_scope, remove_repository_grant, repository_identity_from_directory,
-    GrantSource,
+    GrantSource, grant_repository_to_scope, remove_repository_grant,
+    repository_identity_from_directory,
 };
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{DependencyAnalysisScope, DependencyInsightSettings};
@@ -377,10 +377,12 @@ fn reports_preserve_mixed_bundle_evidence_and_empty_reports_have_no_provenance()
         fresh.provenance[0].provenance.bundle_revision_sha256,
         fresh.provenance[1].provenance.bundle_revision_sha256
     );
-    assert!(fresh
-        .provenance
-        .iter()
-        .all(|bundle| bundle.provenance.freshness == AdvisoryFreshness::Fresh));
+    assert!(
+        fresh
+            .provenance
+            .iter()
+            .all(|bundle| bundle.provenance.freshness == AdvisoryFreshness::Fresh)
+    );
     let empty = report(scope, Vec::new()).expect("empty repository");
     assert!(empty.insights.is_empty());
     assert!(empty.provenance.is_empty());
@@ -388,7 +390,7 @@ fn reports_preserve_mixed_bundle_evidence_and_empty_reports_have_no_provenance()
 
 #[tokio::test]
 async fn configured_private_names_never_reach_release_transport_and_report_stays_unsupported() {
-    use providers::release::{lookup_release, ReleaseFuture, ReleaseRequest, ReleaseTransport};
+    use providers::release::{ReleaseFuture, ReleaseRequest, ReleaseTransport, lookup_release};
     use shared_types::{DependencyInsightStatus, Ecosystem, PackageSource, ReleaseAvailability};
     use std::sync::Mutex;
 

@@ -4,7 +4,7 @@ use providers_remote::shutdown_driver;
 use shared_errors::{Error, Result};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 

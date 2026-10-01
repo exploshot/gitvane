@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use git_engine::{
-    capture_commit_graph_refs, get_commit_graph_from_snapshot,
-    get_initial_commit_graph_from_snapshot_with_cache, INITIAL_COMMIT_GRAPH_NODES,
+    INITIAL_COMMIT_GRAPH_NODES, capture_commit_graph_refs, get_commit_graph_from_snapshot,
+    get_initial_commit_graph_from_snapshot_with_cache,
 };
 
 #[test]

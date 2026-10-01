@@ -62,8 +62,8 @@ fn worktree_add_paths_succeed_without_hook_or_git_hook_subcommand() {
         .into_iter()
         .chain(env::split_paths(&search_path))
         .collect::<Vec<_>>();
-    env::set_var("PATH", env::join_paths(paths).expect("shim PATH is valid"));
-    env::set_var("REAL_GIT", real_git);
+    unsafe { env::set_var("PATH", env::join_paths(paths).expect("shim PATH is valid")) };
+    unsafe { env::set_var("REAL_GIT", real_git) };
 
     let cases = ["existing", "from-start", "revision"];
     assert_eq!(cases.len(), EXPECTED_ADD_PATH_COUNT);

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use common::{commit_all, write_file};
 use git2::Repository;
-use rustix::fs::{mkfifoat, Mode, CWD};
+use rustix::fs::{CWD, Mode, mkfifoat};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 

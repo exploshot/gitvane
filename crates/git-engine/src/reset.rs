@@ -11,7 +11,7 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
-    git_environment::{select_repository_location, GitEnvironmentPolicy},
+    git_environment::{GitEnvironmentPolicy, select_repository_location},
     repository::{git_err, open_repository},
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,

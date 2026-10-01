@@ -5,17 +5,17 @@ use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use reqwest::{
-    header::{HeaderMap, CONTENT_ENCODING},
     StatusCode, Url,
+    header::{CONTENT_ENCODING, HeaderMap},
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{DependencyInsightsRejection, Result};
 use shared_types::dependency_insights::{
-    AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind, Ecosystem,
-    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, MAX_ADVISORY_BUNDLE_BYTES,
+    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind,
+    Ecosystem, MAX_ADVISORY_BUNDLE_BYTES,
 };
 
-use super::{inspect_archive, invalid, rejected, ArchiveInspection};
+use super::{ArchiveInspection, inspect_archive, invalid, rejected};
 use crate::transport::{
     conditional::{RequestKey, ValidatorCache, ValidatorCapture},
     origin::InstanceOrigin,

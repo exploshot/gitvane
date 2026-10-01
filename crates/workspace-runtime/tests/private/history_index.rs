@@ -377,16 +377,20 @@ async fn pending_pin_membership_stops_on_index_failure_or_pin_change() {
         failure: Arc::new(Mutex::new(Some(invalid("index failed")))),
         maintenance_only: false,
     };
-    assert!(pin_membership(&job, &admission)
-        .expect_err("failure stops polling")
-        .to_string()
-        .contains("index failed"));
+    assert!(
+        pin_membership(&job, &admission)
+            .expect_err("failure stops polling")
+            .to_string()
+            .contains("index failed")
+    );
     *job.failure.lock().expect("failure lock") = None;
     job.pin_cancel.store(true, Ordering::Release);
-    assert!(pin_membership(&job, &admission)
-        .expect_err("pin change stops polling")
-        .to_string()
-        .contains(INDEX_STOPPED));
+    assert!(
+        pin_membership(&job, &admission)
+            .expect_err("pin change stops polling")
+            .to_string()
+            .contains(INDEX_STOPPED)
+    );
 }
 
 #[tokio::test]
@@ -434,12 +438,14 @@ async fn replacing_an_entry_records_stale_pin_failure_without_failing_the_new_st
     assert_eq!(retired.len(), 1);
     assert!(retired[0].1.to_string().contains("stale pin failed"));
     drop(retired);
-    assert!(service
-        .0
-        .shutdown()
-        .expect_err("retired failure is surfaced")
-        .to_string()
-        .contains("stale pin failed"));
+    assert!(
+        service
+            .0
+            .shutdown()
+            .expect_err("retired failure is surfaced")
+            .to_string()
+            .contains("stale pin failed")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -918,10 +924,12 @@ async fn retired_worker_blocks_stop_until_joined(shutdown: bool) {
         assert!(shutdown_advanced, "shutdown could not advance during retired join");
         assert!(stop_waited, "stop returned before retired worker joined");
         if shutdown {
-            assert!(start_outcome
-                .expect_err("shutdown stops replacement start")
-                .to_string()
-                .contains(INDEX_STOPPED));
+            assert!(
+                start_outcome
+                    .expect_err("shutdown stops replacement start")
+                    .to_string()
+                    .contains(INDEX_STOPPED)
+            );
         } else {
             start_outcome.expect("replacement start");
         }
@@ -1206,15 +1214,17 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     assert!(pending_service.progress(&repo, "old-snapshot").is_err());
     assert!(pending_service.range(&repo, "old-snapshot", 0, 1).is_err());
     assert!(pending_service.range(&repo, &token, 0, 1).is_err());
-    assert!(!pending_service
-        .entries
-        .lock()
-        .expect("entries")
-        .values()
-        .find(|entry| entry.store_key == key)
-        .expect("pending entry")
-        .cancel
-        .load(Ordering::Acquire));
+    assert!(
+        !pending_service
+            .entries
+            .lock()
+            .expect("entries")
+            .values()
+            .find(|entry| entry.store_key == key)
+            .expect("pending entry")
+            .cancel
+            .load(Ordering::Acquire)
+    );
     drop(write);
     starter.join().expect("starter");
     settled(&pending_service).await;
@@ -1235,18 +1245,22 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     assert_eq!(completed.indexed_count, population);
     assert!(pending_service.progress(&repo, changed_snapshot.identity()).is_err());
     let other_repo = tempfile::tempdir().expect("other repository");
-    assert!(pending_service
-        .progress(other_repo.path().to_str().expect("other repo text"), &token)
-        .is_err());
+    assert!(
+        pending_service
+            .progress(other_repo.path().to_str().expect("other repo text"), &token)
+            .is_err()
+    );
     store::begin_commit_index(&pending_db, &key, "replacement").expect("replace metadata");
     let mismatch = pending_service.progress(&repo, &token).expect_err("mismatched metadata");
     assert!(mismatch.to_string().contains("metadata missing"));
     pending_service.shutdown();
-    assert!(pending_service
-        .progress(&repo, &token)
-        .expect_err("stopped polling")
-        .to_string()
-        .contains(INDEX_STOPPED));
+    assert!(
+        pending_service
+            .progress(&repo, &token)
+            .expect_err("stopped polling")
+            .to_string()
+            .contains(INDEX_STOPPED)
+    );
 }
 
 #[tokio::test]
@@ -1290,11 +1304,13 @@ async fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadat
             pin_guard: Arc::clone(&pin_guard),
         },
     );
-    assert!(service
-        .progress(&repo, token)
-        .expect_err("missing metadata")
-        .to_string()
-        .contains("metadata missing"));
+    assert!(
+        service
+            .progress(&repo, token)
+            .expect_err("missing metadata")
+            .to_string()
+            .contains("metadata missing")
+    );
     store::begin_commit_index(&db, key, token).expect("begin metadata");
     let progress = service.progress(&repo, token).expect("cached status");
     assert_eq!(progress.snapshot, token);
@@ -1345,11 +1361,13 @@ async fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadat
     releaser.join().expect("releaser");
     assert!(failure.to_string().contains("retired pin worker failed"));
     cancel.store(true, Ordering::Release);
-    assert!(service
-        .progress(&repo, token)
-        .expect_err("cancelled snapshot")
-        .to_string()
-        .contains(INDEX_STOPPED));
+    assert!(
+        service
+            .progress(&repo, token)
+            .expect_err("cancelled snapshot")
+            .to_string()
+            .contains(INDEX_STOPPED)
+    );
     service.shutdown();
 }
 
@@ -1547,7 +1565,7 @@ impl FixtureService {
 mod dispatch {
     use super::*;
     pub use crate::jobs::GitOperationKind;
-    pub use crate::repository_scope::{repository_identity_from_directory, GrantSource};
+    pub use crate::repository_scope::{GrantSource, repository_identity_from_directory};
     pub fn scope() -> Arc<RepositoryScope> {
         static SCOPE: std::sync::OnceLock<Arc<RepositoryScope>> = std::sync::OnceLock::new();
         SCOPE.get_or_init(|| Arc::new(RepositoryScope::default())).clone()

@@ -1,9 +1,9 @@
-use clap::{error::ErrorKind, Parser};
-use gitvane_cli::reply::{Failure, Reply, EXIT_INVALID_INPUT};
+use clap::{Parser, error::ErrorKind};
+use gitvane_cli::reply::{EXIT_INVALID_INPUT, Failure, Reply};
 use gitvane_cli::{
-    commands,
-    output::{write_error, write_output, CLOSED_OUTPUT_EXIT_CODE},
-    views, Cli,
+    Cli, commands,
+    output::{CLOSED_OUTPUT_EXIT_CODE, write_error, write_output},
+    views,
 };
 use shared_errors::Error;
 use std::{io::IsTerminal, process::ExitCode};

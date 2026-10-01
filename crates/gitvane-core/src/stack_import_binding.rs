@@ -10,7 +10,7 @@ use shared_types::{
     StackImportVerificationIssue, StackImportVerificationReason, StackProviderBinding,
 };
 
-use crate::stack_commands::{StackImportPlan, STACK_IMPORT_MAX_PULL_REQUESTS};
+use crate::stack_commands::{STACK_IMPORT_MAX_PULL_REQUESTS, StackImportPlan};
 
 #[derive(Clone)]
 pub struct StackImportProviderObservation {
@@ -101,13 +101,10 @@ pub async fn import_provider_observations(
     if preview.binding_hints.is_empty() {
         return Ok(result);
     }
-    let selected = remotes.iter().find(|remote| remote.name == IMPORT_REMOTE_NAME).or_else(|| {
-        if remotes.len() == 1 {
-            remotes.first()
-        } else {
-            None
-        }
-    });
+    let selected = remotes
+        .iter()
+        .find(|remote| remote.name == IMPORT_REMOTE_NAME)
+        .or_else(|| if remotes.len() == 1 { remotes.first() } else { None });
     let Some(remote) = selected else {
         result.issues =
             issues_for_hints(&preview.binding_hints, StackImportVerificationReason::NoRemote);

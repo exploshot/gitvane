@@ -3,16 +3,16 @@ use crate::stack_acceptance_fixtures;
 use crate::stack_interop_support;
 
 use std::collections::BTreeSet;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF};
-use git2::WorktreeAddOptions;
 use git_engine::{
-    apply_restack, confirm_foreign_stack_import, decide_submission_lease, detect_foreign_stack,
-    evaluate_join_merge_gate, plan_stack_submission, preview_foreign_stack_import, preview_restack,
-    reconcile_stack, validate_stack, PushDecision, StackOperationJournal, StackProviderSyncPlan,
-    StackResolutionKey, StackRestackContext, STACK_RESTACK_MAX_REPLAY_COMMITS,
+    PushDecision, STACK_RESTACK_MAX_REPLAY_COMMITS, StackOperationJournal, StackProviderSyncPlan,
+    StackResolutionKey, StackRestackContext, apply_restack, confirm_foreign_stack_import,
+    decide_submission_lease, detect_foreign_stack, evaluate_join_merge_gate, plan_stack_submission,
+    preview_foreign_stack_import, preview_restack, reconcile_stack, validate_stack,
 };
+use git2::WorktreeAddOptions;
 use rusqlite::Connection;
 use shared_errors::{Error, StackRejection};
 use shared_types::{
@@ -21,8 +21,8 @@ use shared_types::{
     StackSubmissionObservedTip, StackSubmissionRemoteTip,
 };
 use stack_acceptance_fixtures::{
-    install_gh_capture, install_gitbutler_capture, install_graphite_capture, GraphFixture, Shape,
-    A, B, C, D, NOW_UNIX_MS,
+    A, B, C, D, GraphFixture, NOW_UNIX_MS, Shape, install_gh_capture, install_gitbutler_capture,
+    install_graphite_capture,
 };
 use stack_interop_support::{
     assert_files_unchanged, file_states, git_dir, main_tip, ref_snapshot, repo_path, request,

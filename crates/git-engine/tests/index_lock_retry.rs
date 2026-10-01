@@ -137,13 +137,15 @@ fn retry_reloads_index_and_retains_another_writers_entry() {
 fn non_lock_refusal_and_cancelled_wait_never_retry_or_publish() {
     let (root, repo) = fixture();
     let mut wait = Wait::default();
-    assert!(git_engine::stage_file_with_retry(
-        root.path().to_str().unwrap(),
-        "../outside",
-        &mut wait,
-        || Ok(())
-    )
-    .is_err());
+    assert!(
+        git_engine::stage_file_with_retry(
+            root.path().to_str().unwrap(),
+            "../outside",
+            &mut wait,
+            || Ok(())
+        )
+        .is_err()
+    );
     assert!(wait.waits.is_empty());
     let before = std::fs::read(repo.path().join("index")).unwrap();
     std::fs::write(repo.path().join("index.lock"), "owner").unwrap();

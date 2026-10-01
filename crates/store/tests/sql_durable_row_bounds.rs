@@ -2,13 +2,13 @@ use diesel::deserialize::QueryableByName;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use store::{
-    list_durable_record_keys_for_test, list_recoverable_stack_operations, RecordId,
-    StackOperationStateRecord, DURABLE_RECORD_LIST_LIMIT, RECORD_ID_LENGTH,
-    STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
+    DURABLE_RECORD_LIST_LIMIT, RECORD_ID_LENGTH, RecordId, STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
+    StackOperationStateRecord, list_durable_record_keys_for_test,
+    list_recoverable_stack_operations,
 };
 
 use crate::sql_support::{
-    open_in, scratch, stack, stack_edge, stack_node, stack_operation, STACK_REPOSITORY_IDENTITY,
+    STACK_REPOSITORY_IDENTITY, open_in, scratch, stack, stack_edge, stack_node, stack_operation,
 };
 
 const DURABLE_TABLE: &str = "durable_tracker_bindings";

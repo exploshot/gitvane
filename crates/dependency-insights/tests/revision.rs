@@ -299,11 +299,23 @@ fn cargo_unrelated_sources_and_credentials_do_not_redirect_crates_io() {
 #[test]
 fn cargo_source_replacement_chains_cycles_missing_targets_and_registry_indices_are_safe() {
     let configurations = [
-        ("[source.crates-io]\nreplace-with='mirror'\n[source.mirror]\nregistry='sparse+https://index.crates.io/'\n", false),
-        ("[source.crates-io]\nreplace-with='mirror'\n[registries.mirror]\nindex='https://github.com/rust-lang/crates.io-index'\n", false),
-        ("[source.crates-io]\nreplace-with='mirror'\n[source.mirror]\nreplace-with='vendor'\n[source.vendor]\ndirectory='../outside'\n", true),
+        (
+            "[source.crates-io]\nreplace-with='mirror'\n[source.mirror]\nregistry='sparse+https://index.crates.io/'\n",
+            false,
+        ),
+        (
+            "[source.crates-io]\nreplace-with='mirror'\n[registries.mirror]\nindex='https://github.com/rust-lang/crates.io-index'\n",
+            false,
+        ),
+        (
+            "[source.crates-io]\nreplace-with='mirror'\n[source.mirror]\nreplace-with='vendor'\n[source.vendor]\ndirectory='../outside'\n",
+            true,
+        ),
         ("[source.crates-io]\nreplace-with='missing'\n", true),
-        ("[source.crates-io]\nreplace-with='mirror'\n[source.mirror]\nreplace-with='crates-io'\n", true),
+        (
+            "[source.crates-io]\nreplace-with='mirror'\n[source.mirror]\nreplace-with='crates-io'\n",
+            true,
+        ),
         ("[registries.crates-io]\nindex='https://private.example/'\n", true),
     ];
     let mut parsed = 0;

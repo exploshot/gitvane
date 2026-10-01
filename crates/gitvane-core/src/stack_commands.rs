@@ -14,8 +14,8 @@ use shared_types::{
     StackRestorePointStatus, StackStepAction, StackStepState,
 };
 
-use crate::stack_import_binding::{bind_import_hints, ImportProviderObservations};
-use crate::stack_journal::{block_on, SqlStackOperationJournal};
+use crate::stack_import_binding::{ImportProviderObservations, bind_import_hints};
+use crate::stack_journal::{SqlStackOperationJournal, block_on};
 
 pub type StackImportPlan = git_engine::StackImportPlan;
 pub(crate) const STACK_IMPORT_MAX_PULL_REQUESTS: usize =
@@ -1347,7 +1347,7 @@ pub fn reparent_stack_onto_merged_upstream_impl(
                     stack_id,
                     child_branch: edge.child_branch.clone(),
                 },
-            })
+            });
         }
     };
     let detector = git_engine::StackMergeDetector::open(

@@ -3,18 +3,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ngg::dependency_insights_commands::implementation::{
-    get_advisory_corpus_status_impl, initialize, AdvisoryCorpusSync,
+    AdvisoryCorpusSync, get_advisory_corpus_status_impl, initialize,
 };
 use providers::advisory::{
-    download_bundle, AdvisoryDownload, AdvisoryResponse, AdvisoryTransport, BundleBody,
-    BundleFuture, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST,
+    AdvisoryDownload, AdvisoryResponse, AdvisoryTransport, BundleBody, BundleFuture, BundleRequest,
+    OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
 };
 use providers::transport::conditional::ValidatorCache;
-use reqwest::header::{HeaderMap, HeaderValue, ETAG, IF_NONE_MATCH};
+use reqwest::header::{ETAG, HeaderMap, HeaderValue, IF_NONE_MATCH};
 use reqwest::{StatusCode, Url};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
-    AdvisoryFreshness, Ecosystem, SyncAdvisoryCorpusRequest, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
+    AdvisoryFreshness, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, Ecosystem, SyncAdvisoryCorpusRequest,
 };
 use store::advisory::AdvisoryStore;
 use tempfile::TempDir;

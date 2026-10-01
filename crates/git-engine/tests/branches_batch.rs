@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::{scratch_repo_path, test_signature};
-use git2::{Commit, Repository};
 use git_engine::list_branches;
+use git2::{Commit, Repository};
 use syn::visit::Visit;
 use syn::{ExprMethodCall, ExprPath, Item};
 const EXPECTED_TRACKED_BRANCHES: usize = 7;

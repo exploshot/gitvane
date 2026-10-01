@@ -7,13 +7,13 @@ use shared_errors::Error;
 use shared_types::{ForeignStackTool, StackUnimportableItem, StackUnimportableReason};
 
 use super::source::{
-    bounded_row_count, bounded_text, database_sidecar_busy, entry_present, open_database_copy,
-    read_bounded, sqlite_err, table_present, table_shape, TableColumn,
+    TableColumn, bounded_row_count, bounded_text, database_sidecar_busy, entry_present,
+    open_database_copy, read_bounded, sqlite_err, table_present, table_shape,
 };
 use super::{
-    schema_unsupported, tool_busy, ForeignBranch, ForeignFork, ForeignRead, ForeignStack,
-    ForeignStackDetection, FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
-    FOREIGN_STACK_MAX_STACKS,
+    FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES, FOREIGN_STACK_MAX_STACKS,
+    ForeignBranch, ForeignFork, ForeignRead, ForeignStack, ForeignStackDetection,
+    schema_unsupported, tool_busy,
 };
 use crate::ref_prefixes::REMOTE_BRANCH_REF_PREFIX;
 use crate::repository::git_err;

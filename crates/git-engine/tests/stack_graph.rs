@@ -1,18 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use git_engine::{
-    plan_stack_submission, reconcile_stack, stack_navigation_view, validate_stack,
-    validate_stack_membership, BlockedJoin, ChangeRequestKey, CommitAncestry, JoinGateQuery,
-    JoinMergeGate, ProviderRepositoryKey, StackProviderSyncPlan, StackProviderSyncStep,
-    ValidatedStack, STACK_MAX_EDGES, STACK_MAX_NODES,
+    BlockedJoin, ChangeRequestKey, CommitAncestry, JoinGateQuery, JoinMergeGate,
+    ProviderRepositoryKey, STACK_MAX_EDGES, STACK_MAX_NODES, StackProviderSyncPlan,
+    StackProviderSyncStep, ValidatedStack, plan_stack_submission, reconcile_stack,
+    stack_navigation_view, validate_stack, validate_stack_membership,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    ObservedBranchTip, Stack, StackEdge, StackId, StackMergeKind, StackMergedParent,
-    StackNativeChainOverride, StackNavigationLink, StackNode, StackNodeOutcome, StackProvenance,
-    StackProviderBinding, StackProviderProjection, StackSubmissionObservedTip,
-    StackSubmissionRemoteTip, STACK_SCHEMA_VERSION,
+    ObservedBranchTip, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackMergeKind,
+    StackMergedParent, StackNativeChainOverride, StackNavigationLink, StackNode, StackNodeOutcome,
+    StackProvenance, StackProviderBinding, StackProviderProjection, StackSubmissionObservedTip,
+    StackSubmissionRemoteTip,
 };
 use specta::{DataType, Generics, Type, TypeMap};
 

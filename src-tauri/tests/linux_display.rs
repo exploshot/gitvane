@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use ngg::linux_display::{corrected_xft_dpi, GTK_DPI_UNITS};
+use ngg::linux_display::{GTK_DPI_UNITS, corrected_xft_dpi};
 
 #[test]
 fn unknown_and_zero_dpi_receive_positive_logical_resolution() {

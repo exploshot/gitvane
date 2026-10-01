@@ -1,17 +1,18 @@
 // see NGG-329
 
 use diesel::prelude::*;
-use shared_types::{PrInboxFilter, PrQuery, PR_INBOX_LIST_LIMIT};
+use shared_types::{PR_INBOX_LIST_LIMIT, PrInboxFilter, PrQuery};
 use store::{
-    CredentialReference, ProviderAccountRecord, PullRequestInboxBucket, PullRequestInboxListing,
-    PullRequestInboxObservation, PullRequestInboxStatus, PullRequestInboxSweep,
-    PullRequestInboxSweepOutcome, PullRequestObservation, PullRequestState, PullRequestSyncFailure,
-    PullRequestSyncScope, RecordId, StoredProviderKind, FIRST_INBOX_SWEEP_GENERATION,
+    CredentialReference, FIRST_INBOX_SWEEP_GENERATION, ProviderAccountRecord,
+    PullRequestInboxBucket, PullRequestInboxListing, PullRequestInboxObservation,
+    PullRequestInboxStatus, PullRequestInboxSweep, PullRequestInboxSweepOutcome,
+    PullRequestObservation, PullRequestState, PullRequestSyncFailure, PullRequestSyncScope,
+    RecordId, StoredProviderKind,
 };
 
 use crate::sql_support::{
-    open_in, provider_account, scratch, seeded_id, seeded_oid, BASE_TIMESTAMP,
-    PROVIDER_ACCOUNT_ID_SEED,
+    BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, open_in, provider_account, scratch, seeded_id,
+    seeded_oid,
 };
 
 const SECOND_ACCOUNT_ID_SEED: &str = "c4";
@@ -579,15 +580,19 @@ fn a_superseded_or_finished_sweep_is_fenced_and_closed_pull_requests_are_exclude
     let page = vec![observe(&open), observe(&closed)];
     assert_eq!(page.len(), 2);
 
-    assert!(store::apply_pull_request_inbox_page(&mut connection, &stale, &page, BASE_TIMESTAMP)
-        .is_err());
-    assert!(store::finish_pull_request_inbox_sweep(
-        &mut connection,
-        &stale,
-        PullRequestInboxSweepOutcome::Complete,
-        BASE_TIMESTAMP
-    )
-    .is_err());
+    assert!(
+        store::apply_pull_request_inbox_page(&mut connection, &stale, &page, BASE_TIMESTAMP)
+            .is_err()
+    );
+    assert!(
+        store::finish_pull_request_inbox_sweep(
+            &mut connection,
+            &stale,
+            PullRequestInboxSweepOutcome::Complete,
+            BASE_TIMESTAMP
+        )
+        .is_err()
+    );
 
     let applied =
         store::apply_pull_request_inbox_page(&mut connection, &current, &page, BASE_TIMESTAMP)
@@ -602,8 +607,10 @@ fn a_superseded_or_finished_sweep_is_fenced_and_closed_pull_requests_are_exclude
         BASE_TIMESTAMP + STEP,
     )
     .expect("current sweep finished");
-    assert!(store::apply_pull_request_inbox_page(&mut connection, &current, &page, BASE_TIMESTAMP)
-        .is_err());
+    assert!(
+        store::apply_pull_request_inbox_page(&mut connection, &current, &page, BASE_TIMESTAMP)
+            .is_err()
+    );
 
     let listed = list(
         &mut connection,
@@ -801,22 +808,26 @@ fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
         list(&mut connection, &[], PullRequestInboxBucket::Authored, &no_filter(), LIST_LIMIT);
     assert!(empty.rows.is_empty());
     assert!(empty.states.is_empty());
-    assert!(store::list_pull_request_inbox(
-        &mut connection,
-        &both,
-        PullRequestInboxBucket::Authored,
-        &no_filter(),
-        0
-    )
-    .is_err());
-    assert!(store::list_pull_request_inbox(
-        &mut connection,
-        &both,
-        PullRequestInboxBucket::Authored,
-        &no_filter(),
-        PR_INBOX_LIST_LIMIT + 1
-    )
-    .is_err());
+    assert!(
+        store::list_pull_request_inbox(
+            &mut connection,
+            &both,
+            PullRequestInboxBucket::Authored,
+            &no_filter(),
+            0
+        )
+        .is_err()
+    );
+    assert!(
+        store::list_pull_request_inbox(
+            &mut connection,
+            &both,
+            PullRequestInboxBucket::Authored,
+            &no_filter(),
+            PR_INBOX_LIST_LIMIT + 1
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -863,8 +874,8 @@ fn duplicate_requests_across_accounts_count_once_before_and_after_filtering() {
 }
 
 #[test]
-fn requests_with_matching_repository_ids_paths_and_numbers_remain_distinct_across_provider_instances(
-) {
+fn requests_with_matching_repository_ids_paths_and_numbers_remain_distinct_across_provider_instances()
+ {
     let directory = scratch();
     let mut connection = open_with_accounts(directory.path());
     let gitlab = ProviderAccountRecord {
@@ -1008,8 +1019,10 @@ fn a_page_with_a_duplicate_natural_key_is_rejected_before_any_write() {
     let page = vec![observe(&open_item("pr-1", 1, 100)), observe(&open_item("pr-1", 1, 200))];
     assert_eq!(page.len(), 2);
 
-    assert!(store::apply_pull_request_inbox_page(&mut connection, &begun, &page, BASE_TIMESTAMP)
-        .is_err());
+    assert!(
+        store::apply_pull_request_inbox_page(&mut connection, &begun, &page, BASE_TIMESTAMP)
+            .is_err()
+    );
     store::finish_pull_request_inbox_sweep(
         &mut connection,
         &begun,

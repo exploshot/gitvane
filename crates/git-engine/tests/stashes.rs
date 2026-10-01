@@ -194,11 +194,10 @@ fn status_snapshot_only_requires_read_access_to_selected_paths() {
             .unwrap();
     assert_eq!(snapshot.identities.len(), 1);
     assert_eq!(snapshot.identities[0].path, README_FILE);
-    assert!(git_engine::get_status_snapshot(
-        &fixture.path_argument(),
-        &[UNTRACKED_FILE.to_owned()]
-    )
-    .is_err());
+    assert!(
+        git_engine::get_status_snapshot(&fixture.path_argument(), &[UNTRACKED_FILE.to_owned()])
+            .is_err()
+    );
 
     std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
@@ -701,11 +700,13 @@ fn assert_stash_preview(with_tracked_changes: bool) {
     if with_tracked_changes {
         assert_eq!(tracked[0].new_path.as_deref(), Some(README_FILE));
         assert!(!tracked[0].hunks.is_empty());
-        assert!(tracked[0]
-            .hunks
-            .iter()
-            .flat_map(|hunk| &hunk.lines)
-            .any(|line| line.content == STASH_BODY));
+        assert!(
+            tracked[0]
+                .hunks
+                .iter()
+                .flat_map(|hunk| &hunk.lines)
+                .any(|line| line.content == STASH_BODY)
+        );
     }
     let untracked = git_engine::get_diff(
         &path,
@@ -716,9 +717,11 @@ fn assert_stash_preview(with_tracked_changes: bool) {
     assert_eq!(untracked[0].new_path.as_deref(), Some(UNTRACKED_FILE));
     assert_eq!(untracked[0].status, shared_types::DiffFileStatus::Added);
     assert!(!untracked[0].hunks.is_empty());
-    assert!(untracked[0]
-        .hunks
-        .iter()
-        .flat_map(|hunk| &hunk.lines)
-        .any(|line| line.content == UNTRACKED_BODY));
+    assert!(
+        untracked[0]
+            .hunks
+            .iter()
+            .flat_map(|hunk| &hunk.lines)
+            .any(|line| line.content == UNTRACKED_BODY)
+    );
 }

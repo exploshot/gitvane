@@ -2,18 +2,18 @@
 
 use std::cell::Cell;
 
-use diesel::connection::{set_default_instrumentation, Instrumentation, InstrumentationEvent};
+use diesel::connection::{Instrumentation, InstrumentationEvent, set_default_instrumentation};
 use shared_errors::Error;
 use shared_types::{PrQuery, PrQueryState};
 use store::{
-    CommitOid, PullRequestObservation, PullRequestPage, PullRequestRecord, PullRequestReviewer,
-    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncScope,
-    RecordId, MAX_PULL_REQUEST_REVIEWERS,
+    CommitOid, MAX_PULL_REQUEST_REVIEWERS, PullRequestObservation, PullRequestPage,
+    PullRequestRecord, PullRequestReviewer, PullRequestReviewerKind, PullRequestReviewerState,
+    PullRequestState, PullRequestSyncScope, RecordId,
 };
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, scratch, seeded_id, seeded_oid, BASE_TIMESTAMP,
-    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_ACCOUNT_LOGIN, PROVIDER_REPOSITORY_ID_SEED,
+    BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_ACCOUNT_LOGIN, PROVIDER_REPOSITORY_ID_SEED,
+    open_in, provider_account, provider_repository, scratch, seeded_id, seeded_oid,
 };
 
 const ACCOUNT_LOGIN: &str = PROVIDER_ACCOUNT_LOGIN;

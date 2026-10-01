@@ -3,13 +3,13 @@ use std::fmt::Debug;
 use std::path::Path;
 
 use git_engine::structural_identity::{
-    index_triplet, BaseEntityId, BlobOid, ByteSpan, EntityKey, LineRangeReason, LineSpan,
-    RegionAnchor, RegionIdentity, RegionIndex, RepositoryPath, ScopeSegment, TripletRegions,
-    MAX_REGION_PATH_BYTES, REGION_IDENTITY_VERSION,
+    BaseEntityId, BlobOid, ByteSpan, EntityKey, LineRangeReason, LineSpan, MAX_REGION_PATH_BYTES,
+    REGION_IDENTITY_VERSION, RegionAnchor, RegionIdentity, RegionIndex, RepositoryPath,
+    ScopeSegment, TripletRegions, index_triplet,
 };
 use git_engine::structural_parse::{
-    parse_structural_triplet, BlobSide, ParsedBlob, ParsedTriplet, StructuralLanguage,
-    StructuralParseOutcome, MAX_STRUCTURAL_BLOB_BYTES,
+    BlobSide, MAX_STRUCTURAL_BLOB_BYTES, ParsedBlob, ParsedTriplet, StructuralLanguage,
+    StructuralParseOutcome, parse_structural_triplet,
 };
 use shared_errors::{Error, Result, StructuralIdentityRejection};
 

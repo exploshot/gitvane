@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process;
 
-use git2::{build::CheckoutBuilder, Oid, Repository, Signature};
+use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;

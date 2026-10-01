@@ -3,9 +3,9 @@ use std::io::Write;
 use git2::{Index, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 
-use super::limits::MAX_CHILD_INDEX_BYTES;
-use super::safe_read::{read_bounded, BoundedRead, Located, OpenMode, Resolver};
 use super::SUBMODULE_HEAD_TREE_OPERATION;
+use super::limits::MAX_CHILD_INDEX_BYTES;
+use super::safe_read::{BoundedRead, Located, OpenMode, Resolver, read_bounded};
 use crate::repository::git_err;
 
 const INDEX_FILE: &str = "index";

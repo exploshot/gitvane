@@ -3,11 +3,11 @@ use crate::common;
 use std::path::Path;
 
 use common::{scratch_repo_path, test_signature};
-use git2::{Oid, Repository};
 use git_engine::{
-    remove_branch_and_worktree, undo_branch_removal, BRANCH_REMOVAL_BACKUP_REF_PREFIX,
-    BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
+    BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
+    remove_branch_and_worktree, undo_branch_removal,
 };
+use git2::{Oid, Repository};
 use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
     BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,

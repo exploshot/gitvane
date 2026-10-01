@@ -7,7 +7,7 @@ use super::config::{
     GITHUB_DEVICE_CODE_URL, GITHUB_DEVICE_GRANT, GITHUB_TOKEN_URL, GITHUB_VERIFICATION_URL,
 };
 use super::form::{endpoint, post_form};
-use super::grant::{provider_error_code, GrantedToken};
+use super::grant::{GrantedToken, provider_error_code};
 use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;
 use crate::transport::HttpTransport;

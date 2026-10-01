@@ -3,10 +3,10 @@
 use diesel::prelude::*;
 
 use crate::sql_support::{
-    apply_next_migration, insert_provider_account_before_login,
-    insert_provider_repository_before_full_path, open_before_durable, provider_account,
-    provider_repository, repository, revert_through, scratch, seeded_id, worktree, BASE_TIMESTAMP,
-    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED, apply_next_migration,
+    insert_provider_account_before_login, insert_provider_repository_before_full_path,
+    open_before_durable, provider_account, provider_repository, repository, revert_through,
+    scratch, seeded_id, worktree,
 };
 
 const SECOND_REPOSITORY_SEED: &str = "ee";
@@ -23,10 +23,8 @@ const MIGRATION_2_UP: &str =
 const PRAGMA_TABLE_INFO_QUERY: &str = "PRAGMA table_info(pull_request_sync_state)";
 const SQLITE_MASTER_QUERY: &str =
     "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pull_request_sync_state'";
-const SELECT_SYNC_STATE_ORDERED: &str =
-    "SELECT provider_repository_id, generation, revision, status, next_cursor, last_attempt_at, last_page_at, last_complete_at, failure FROM pull_request_sync_state ORDER BY provider_repository_id";
-const INSERT_SYNC_STATE: &str =
-    "INSERT INTO pull_request_sync_state (provider_repository_id, generation, revision, status, next_cursor, last_attempt_at, last_page_at, last_complete_at, failure) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+const SELECT_SYNC_STATE_ORDERED: &str = "SELECT provider_repository_id, generation, revision, status, next_cursor, last_attempt_at, last_page_at, last_complete_at, failure FROM pull_request_sync_state ORDER BY provider_repository_id";
+const INSERT_SYNC_STATE: &str = "INSERT INTO pull_request_sync_state (provider_repository_id, generation, revision, status, next_cursor, last_attempt_at, last_page_at, last_complete_at, failure) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
 const STATUS_PARTIAL: &str = "partial";
 const STATUS_COMPLETE: &str = "complete";
@@ -50,10 +48,8 @@ const EXPECTED_MIGRATION_2_CHECK_LAST_PAGE: &str =
     "CHECK (last_page_at IS NULL OR last_page_at >= 0)";
 const EXPECTED_MIGRATION_2_CHECK_LAST_COMPLETE: &str =
     "CHECK (last_complete_at IS NULL OR last_complete_at >= 0)";
-const EXPECTED_MIGRATION_2_CHECK_FAILURE: &str =
-    "CHECK (failure IS NULL OR failure IN ('offline', 'authentication', 'rate_limited', 'provider', 'invalid_page', 'interrupted'))";
-const EXPECTED_UPGRADED_CHECK_FAILURE: &str =
-    "CHECK (failure IS NULL OR failure IN ('offline', 'authentication', 'rate_limited', 'provider', 'invalid_page', 'page_cap'))";
+const EXPECTED_MIGRATION_2_CHECK_FAILURE: &str = "CHECK (failure IS NULL OR failure IN ('offline', 'authentication', 'rate_limited', 'provider', 'invalid_page', 'interrupted'))";
+const EXPECTED_UPGRADED_CHECK_FAILURE: &str = "CHECK (failure IS NULL OR failure IN ('offline', 'authentication', 'rate_limited', 'provider', 'invalid_page', 'page_cap'))";
 const STATUS_INVALID: &str = "invalid_status";
 const FAILURE_INTERRUPTED: &str = "interrupted";
 

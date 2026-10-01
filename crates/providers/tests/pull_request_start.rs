@@ -22,7 +22,10 @@ fn github_start_url_uses_synced_default_branch_and_encoded_source() {
         "feature/a b/ü",
     )
     .expect("cloud GitHub compare URL");
-    assert_eq!(url, "https://github.com/owner/repository/compare/release%2Fnext...feature%2Fa%20b%2F%C3%BC?expand=1");
+    assert_eq!(
+        url,
+        "https://github.com/owner/repository/compare/release%2Fnext...feature%2Fa%20b%2F%C3%BC?expand=1"
+    );
 }
 
 #[test]
@@ -36,7 +39,10 @@ fn gitlab_start_url_uses_synced_default_branch_and_encoded_query() {
         "feature/a b/ü",
     )
     .expect("cloud GitLab merge request URL");
-    assert_eq!(url, "https://gitlab.com/group/subgroup/project/-/merge_requests/new?merge_request%5Bsource_branch%5D=feature%2Fa+b%2F%C3%BC&merge_request%5Btarget_branch%5D=release%2Fnext");
+    assert_eq!(
+        url,
+        "https://gitlab.com/group/subgroup/project/-/merge_requests/new?merge_request%5Bsource_branch%5D=feature%2Fa+b%2F%C3%BC&merge_request%5Btarget_branch%5D=release%2Fnext"
+    );
 }
 
 #[test]

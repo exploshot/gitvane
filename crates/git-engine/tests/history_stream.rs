@@ -1,7 +1,7 @@
-use git2::{Oid, Repository, Signature, Time};
 use git_engine::{
     capture_commit_history_snapshot, get_commit_graph_from_snapshot, stream_commit_history,
 };
+use git2::{Oid, Repository, Signature, Time};
 use shared_errors::Error;
 use shared_types::GraphSeedFilter;
 use std::cell::Cell;
@@ -64,9 +64,9 @@ fn merge_chunks_are_contiguous_and_match_existing_global_topological_order() {
             assert!(index < positions[parent.as_str()]);
         }
     }
-    assert!(actual
-        .iter()
-        .any(|node| node.parents.len() == 2 && node.body.as_deref() == Some("body")));
+    assert!(
+        actual.iter().any(|node| node.parents.len() == 2 && node.body.as_deref() == Some("body"))
+    );
 }
 
 #[test]

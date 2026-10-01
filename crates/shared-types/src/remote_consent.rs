@@ -1,7 +1,7 @@
 use crate::daemon_artifact::{
-    valid_sha256_hex, valid_version, DaemonArtifactManifest, DaemonArtifactTarget,
+    DaemonArtifactManifest, DaemonArtifactTarget, valid_sha256_hex, valid_version,
 };
-use crate::remote_connect::{ssh_label, valid_ssh_host, USER_BYTES};
+use crate::remote_connect::{USER_BYTES, ssh_label, valid_ssh_host};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError as Error;

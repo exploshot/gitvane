@@ -11,20 +11,20 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::review_capture::{
-    ReviewCaptureOutcome, ReviewCaptureRefusal, ReviewComparisonBaseSource,
-    ReviewInventoryCompleteness, ReviewInventoryTruncation, ReviewPatchCoverage,
-    GITHUB_REVIEW_FILES_PAGE_CEILING, MAX_REVIEW_CAPTURE_INVENTORY_BYTES,
+    GITHUB_REVIEW_FILES_PAGE_CEILING, MAX_REVIEW_CAPTURE_INVENTORY_BYTES, ReviewCaptureOutcome,
+    ReviewCaptureRefusal, ReviewComparisonBaseSource, ReviewInventoryCompleteness,
+    ReviewInventoryTruncation, ReviewPatchCoverage,
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::DEFAULT_PAGE_SIZE;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, MAX_RESPONSE_BYTES,
+    ApiClient, HttpResponse, HttpTransport, MAX_RESPONSE_BYTES, ResponseFuture, TransportResult,
 };
 use reqwest::{
-    header::{HeaderMap, HeaderValue},
     Request, StatusCode,
+    header::{HeaderMap, HeaderValue},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -366,9 +366,11 @@ async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_invent
     let mut files: Vec<_> = (0..file_count).map(|index| github_file(index, false)).collect();
     for file in &mut files {
         file["patch"] = Value::String("x".repeat(patch_size));
-        assert!(file["patch"]
-            .as_str()
-            .is_some_and(|patch| { patch.len() < MAX_REVIEW_CAPTURE_INVENTORY_BYTES }));
+        assert!(
+            file["patch"]
+                .as_str()
+                .is_some_and(|patch| { patch.len() < MAX_REVIEW_CAPTURE_INVENTORY_BYTES })
+        );
     }
     let mut replies = vec![
         response(github_repository()),
@@ -628,8 +630,8 @@ async fn gitlab_rejects_target_tip_movement_after_the_selected_version_is_collec
 }
 
 #[tokio::test]
-async fn gitlab_captures_a_stable_version_when_its_historical_start_differs_from_current_target_tip(
-) {
+async fn gitlab_captures_a_stable_version_when_its_historical_start_differs_from_current_target_tip()
+ {
     let scope = gitlab_scope();
     let current_target = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     let transport = ScriptedTransport::new(vec![
@@ -673,8 +675,8 @@ async fn gitlab_rejects_a_current_version_switch_with_the_same_request_tuple() {
 }
 
 #[tokio::test]
-async fn gitlab_refuses_provider_declared_truncation_without_inferring_completion_from_a_terminal_page(
-) {
+async fn gitlab_refuses_provider_declared_truncation_without_inferring_completion_from_a_terminal_page()
+ {
     let scope = gitlab_scope();
     let transport = ScriptedTransport::new(vec![
         response(gitlab_merge("1000+", HEAD, HEAD)),

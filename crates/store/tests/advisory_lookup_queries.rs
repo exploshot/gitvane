@@ -1,9 +1,9 @@
 use std::cell::Cell;
 
-use diesel::connection::{set_default_instrumentation, Instrumentation, InstrumentationEvent};
+use diesel::connection::{Instrumentation, InstrumentationEvent, set_default_instrumentation};
 use shared_types::{
-    AdvisoryFinding, AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisoryVersionRange,
-    Ecosystem, ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, MAX_ADVISORY_FINDINGS,
+    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, AdvisoryFinding, AdvisoryIdentifier, AdvisoryRangeKind,
+    AdvisorySeverity, AdvisoryVersionRange, Ecosystem, MAX_ADVISORY_FINDINGS,
 };
 use store::advisory::{AdvisoryPackage, AdvisoryStore, StateConnection};
 use tempfile::TempDir;

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use diesel::migration::MigrationSource;
 use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
-use store::{open_migrated, sql_database_path, MIGRATIONS, SQL_TABLE_NAMES};
+use store::{MIGRATIONS, SQL_TABLE_NAMES, open_migrated, sql_database_path};
 
 use crate::sql_support::{applied_migration_versions, catalog, open_in, scratch, user_table_names};
 

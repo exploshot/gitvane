@@ -75,9 +75,10 @@ fn snapshot_reads_commit_headers_but_graph_still_validates_payloads() {
     std::fs::write(repo.path().join("refs/heads/invalid"), format!("{invalid}\n")).unwrap();
     let path = directory.path().to_str().unwrap();
     let snapshot = git_engine::capture_commit_graph_refs(path).unwrap();
-    assert!(snapshot
-        .tips()
-        .iter()
-        .any(|tip| tip.name() == "refs/heads/invalid" && tip.target_oid() == invalid.to_string()));
+    assert!(
+        snapshot.tips().iter().any(
+            |tip| tip.name() == "refs/heads/invalid" && tip.target_oid() == invalid.to_string()
+        )
+    );
     assert!(git_engine::get_commit_graph(path).is_err());
 }

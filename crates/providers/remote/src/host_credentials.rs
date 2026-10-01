@@ -1,5 +1,5 @@
 use git_engine::{CredentialRequest, CredentialSource, GitCredential, RemoteScheme};
-use rustix::fs::{open, openat, statat, AtFlags, Dev, FileType, Mode, OFlags};
+use rustix::fs::{AtFlags, Dev, FileType, Mode, OFlags, open, openat, statat};
 use shared_errors::{Error, Result};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;

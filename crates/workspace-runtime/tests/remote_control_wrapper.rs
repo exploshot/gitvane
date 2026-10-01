@@ -1,15 +1,15 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::remote_leases::{
-    LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList, MAX_REMOTE_LEASES,
+    LeaseControlOperation, LeaseControlResult, MAX_REMOTE_LEASES, RemoteLeaseId, RemoteLeaseList,
 };
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId,
-    RemoteSessionId, RequestId, RpcMethod, RpcOperation, RpcRequest, RpcResponse, RpcSuccess,
-    ServerWelcome, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, REMOTE_PROTOCOL_VERSION,
+    ClientHello, HandshakeNonce, JsonRpcVersion, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
+    ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+    RequestId, RpcMethod, RpcOperation, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
 use shared_types::remote_workers::{
-    WorkerControlOperation, WorkerControlResult, WorkerProfile, WorkerProfileId,
-    WorkerProfileLabel, WorkerProfileList, WorkerTaskId, WorkerTaskInput, MAX_WORKER_PROFILES,
+    MAX_WORKER_PROFILES, WorkerControlOperation, WorkerControlResult, WorkerProfile,
+    WorkerProfileId, WorkerProfileLabel, WorkerProfileList, WorkerTaskId, WorkerTaskInput,
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease, HistoryIndexStatus};
 use std::collections::BTreeSet;
@@ -343,9 +343,11 @@ fn malformed_inner_fields_are_refused_through_the_wrapper() {
             listed_profiles.clone(),
             result,
             "profiles",
-            json!((0..=MAX_WORKER_PROFILES)
-                .map(|n| with(profile_row.clone(), "", "profileId", json!(format!("p{n}"))))
-                .collect::<Vec<_>>()),
+            json!(
+                (0..=MAX_WORKER_PROFILES)
+                    .map(|n| with(profile_row.clone(), "", "profileId", json!(format!("p{n}"))))
+                    .collect::<Vec<_>>()
+            ),
         ),
         with(
             listed_profiles.clone(),

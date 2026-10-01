@@ -214,11 +214,7 @@ fn sanitized_failure_code(raw: &str) -> String {
         .take(MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES)
         .map(char::from)
         .collect();
-    if code.is_empty() {
-        UNKNOWN_PROVIDER_FAILURE_CODE.to_owned()
-    } else {
-        code
-    }
+    if code.is_empty() { UNKNOWN_PROVIDER_FAILURE_CODE.to_owned() } else { code }
 }
 
 fn sanitized_failure_message(raw: &str) -> String {
@@ -242,11 +238,7 @@ fn sanitized_failure_message(raw: &str) -> String {
         }
         message.push(character);
     }
-    if message.is_empty() {
-        UNKNOWN_PROVIDER_FAILURE_MESSAGE.to_owned()
-    } else {
-        message
-    }
+    if message.is_empty() { UNKNOWN_PROVIDER_FAILURE_MESSAGE.to_owned() } else { message }
 }
 
 labelled_enum!(PullRequestInboxBucket {

@@ -1,7 +1,7 @@
 use super::{render_table, sanitize};
 use crate::reply::Failure;
 use crate::target::PathDisplay;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use shared_types::MergeConflict;
 
 const LIST_TITLE: &str = "Merge conflicts";

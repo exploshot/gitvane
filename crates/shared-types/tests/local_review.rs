@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::local_review::*;
 use shared_types::{DiffContext, DiffFile, DiffFileStatus, DiffTarget};
 
@@ -194,7 +194,9 @@ fn tagged_variants_reject_unknown_tags_and_payload_fields() {
                 assert!(serde_json::from_value::<LocalPullRequestAdvanceRefusal>(extra).is_err());
             }
             _ => {
-                assert!(serde_json::from_value::<LocalPullRequestReadRefusal>(unknown_tag).is_err());
+                assert!(
+                    serde_json::from_value::<LocalPullRequestReadRefusal>(unknown_tag).is_err()
+                );
                 assert!(serde_json::from_value::<LocalPullRequestReadRefusal>(extra).is_err());
             }
         }

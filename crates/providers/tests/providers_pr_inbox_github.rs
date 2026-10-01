@@ -7,19 +7,19 @@ use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     capability::CapabilityOutcome,
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
-    inbox::{PullRequestInboxCursor, PullRequestInboxPage, MAX_INBOX_CURSOR_BYTES},
+    inbox::{MAX_INBOX_CURSOR_BYTES, PullRequestInboxCursor, PullRequestInboxPage},
     time::{Clock, SleepFuture, Sleeper},
 };
 use providers::github::GithubAdapter;
 use providers::transport::{
-    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger, ApiClient, HttpResponse,
-    HttpTransport, ResponseFuture, TransportResult,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, jitter::Jitter,
+    origin::InstanceOrigin, rate_limit::RateLimitLedger,
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue},
     Request, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::PrInboxBucket;
 

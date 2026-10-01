@@ -4,10 +4,10 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    Ecosystem, ReleaseAvailability, ReleaseState, MAX_DEPENDENCY_VERSION_BYTES,
+    Ecosystem, MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState,
 };
 
-use super::{rejected, ReleaseRequest};
+use super::{ReleaseRequest, rejected};
 
 pub const MAX_RELEASE_JSON_DEPTH: usize = 32;
 pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
@@ -215,7 +215,7 @@ fn check_value(ecosystem: Ecosystem, value: &serde_json::Value, nodes: &mut usiz
             }
         }
         serde_json::Value::String(value) if value.len() > MAX_RELEASE_STRING_BYTES => {
-            return Err(invalid(ecosystem, "JSON string exceeds bound"))
+            return Err(invalid(ecosystem, "JSON string exceeds bound"));
         }
         _ => {}
     }

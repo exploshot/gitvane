@@ -1,5 +1,5 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{result_mismatch, Failure, Output};
+use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use git_engine::MAX_STATS_PATHS;
@@ -7,7 +7,7 @@ use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffFileStats, DiffFileSummary, DiffTarget};
 use std::collections::HashSet;
-use workspace_runtime::hunk_id::{list_hunks, HunkEntry};
+use workspace_runtime::hunk_id::{HunkEntry, list_hunks};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "diff";

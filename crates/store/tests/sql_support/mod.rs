@@ -2,22 +2,22 @@
 
 use std::path::Path;
 
+use diesel::SqliteConnection;
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::Text;
-use diesel::SqliteConnection;
 use shared_types::stack::STACK_SCHEMA_VERSION;
 use shared_types::{PrQuery, PrQueryState};
 use store::{
-    open_migrated, sql_database_path, CommitOid, CredentialReference, DiffSide, DraftCommentRecord,
-    LocalDirectoryPath, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftState, ReviewDraftVerdict, SavedPrViewRecord, StackEdgeRecord, StackImportRecord,
-    StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
+    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath,
+    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord, PullRequestState,
+    RECORD_ID_LENGTH, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
+    ReviewDraftState, ReviewDraftVerdict, SHORT_OID_LENGTH, SavedPrViewRecord, StackEdgeRecord,
+    StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
     StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord, StackRecord,
     StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredStackOperationKind,
     StoredStackResolutionTier, StoredStackStepAction, StoredStackStepState, WorktreePresence,
-    WorktreeRecord, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
+    WorktreeRecord, open_migrated, sql_database_path,
 };
 use tempfile::TempDir;
 
@@ -384,8 +384,7 @@ pub fn seed_chain_before_review_publication(connection: &mut SqliteConnection, h
     connection.batch_execute(&statements).expect("historical seed chain written");
 }
 
-pub const PROVIDER_REPOSITORY_INSERT_BEFORE_FULL_PATH: &str =
-    "INSERT INTO provider_repository (id, provider_account_id, remote_repository_id, display_name) \
+pub const PROVIDER_REPOSITORY_INSERT_BEFORE_FULL_PATH: &str = "INSERT INTO provider_repository (id, provider_account_id, remote_repository_id, display_name) \
      VALUES ($1, $2, $3, $4)";
 
 // see NGG-339: seeds provider_account against the pre-migration-15 column list

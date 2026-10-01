@@ -8,8 +8,8 @@ use store::{
 };
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, scratch, seeded_id, seeded_oid, BASE_TIMESTAMP,
-    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_ACCOUNT_LOGIN, PROVIDER_REPOSITORY_ID_SEED,
+    BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_ACCOUNT_LOGIN, PROVIDER_REPOSITORY_ID_SEED,
+    open_in, provider_account, provider_repository, scratch, seeded_id, seeded_oid,
 };
 
 const OTHER_LOGIN: &str = "hubot";

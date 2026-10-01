@@ -3,7 +3,7 @@ use shared_types::{
     BranchLandedEvidence, BranchWorktreeBinding, BranchWorktreeCleanliness,
 };
 use workspace_runtime::branch_hygiene::{
-    classify, cleanup_plan, BranchCleanupDecision, BranchCleanupSkipReason,
+    BranchCleanupDecision, BranchCleanupSkipReason, classify, cleanup_plan,
 };
 
 fn entry(
@@ -147,9 +147,9 @@ fn cleanup_plan_keeps_patch_and_tree_equivalent_landed_branches() {
     assert!(report.entries.len() >= 2);
     let plan = cleanup_plan(&report);
     assert_eq!(plan.len(), 3);
-    assert!(plan[..2]
-        .iter()
-        .all(|decision| matches!(decision, BranchCleanupDecision::Remove { .. })));
+    assert!(
+        plan[..2].iter().all(|decision| matches!(decision, BranchCleanupDecision::Remove { .. }))
+    );
     assert!(matches!(
         &plan[2],
         BranchCleanupDecision::Skip { branch_name, reason: BranchCleanupSkipReason::Base }

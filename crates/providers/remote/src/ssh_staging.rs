@@ -1,18 +1,18 @@
 use crate::remote_consent::DeploymentConsentToken;
 use crate::ssh_capture;
-use crate::ssh_invocation::{add_pinned_host, add_port, quote, HARDENED_SSH_ARGUMENTS};
+use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port, quote};
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_request, DaemonBootstrapFrame, DaemonBootstrapRequest,
-    DAEMON_BOOTSTRAP_SCHEMA_VERSION,
+    DAEMON_BOOTSTRAP_SCHEMA_VERSION, DaemonBootstrapFrame, DaemonBootstrapRequest,
+    decode_bootstrap_request,
 };
 use shared_types::daemon_probe::DaemonProbeIdentity;
-use shared_types::remote_connect::valid_ssh_host;
 use shared_types::remote_connect::RemoteConnectIntent;
+use shared_types::remote_connect::valid_ssh_host;
 use shared_types::remote_consent::{
-    RemoteDeploymentTarget, LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT,
+    LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT, RemoteDeploymentTarget,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -494,7 +494,7 @@ async fn join_reader(mut task: JoinHandle<std::io::Result<()>>, phase: Phase) ->
             match task.await {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
-                    return Err(combine(Error::Timeout { phase }, io(phase, "read_output", error)))
+                    return Err(combine(Error::Timeout { phase }, io(phase, "read_output", error)));
                 }
                 Err(error) if error.is_cancelled() => {}
                 Err(_) => return Err(combine(Error::Timeout { phase }, Error::SupervisorStopped)),

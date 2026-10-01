@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use providers::contract::time::{
-    seconds_as_i64, seconds_as_u32, Clock, Timestamp, MAX_EPOCH_SECONDS, MIN_EPOCH_SECONDS,
+    Clock, MAX_EPOCH_SECONDS, MIN_EPOCH_SECONDS, Timestamp, seconds_as_i64, seconds_as_u32,
 };
 use shared_errors::Result;
 

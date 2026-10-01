@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::provider_adapter::{
-    sync_pull_requests_for_adapter, sync_pull_requests_with_source, Adapter,
+    Adapter, sync_pull_requests_for_adapter, sync_pull_requests_with_source,
 };
 use gitvane_core::provider_commands::repository_identity;
 use gitvane_core::pull_request_sync::PullRequestPageSource;
@@ -47,9 +47,10 @@ use shared_types::{
     ViewerTeamsOutcome,
 };
 use store::{
-    open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderAccountTeamRefresh,
+    CredentialReference, ProviderAccountRecord, ProviderAccountTeamRefresh,
     ProviderRepositoryRecord, PullRequestPage, PullRequestState, PullRequestSyncFailure,
     PullRequestSyncScope, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
+    open_app_sql_store,
 };
 use tempfile::TempDir;
 

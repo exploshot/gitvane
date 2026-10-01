@@ -6,15 +6,15 @@ use std::time::Duration;
 use providers::contract::identity::ProviderKind;
 use providers::contract::time::{Clock, SleepFuture, Sleeper};
 use providers::oauth::attempt::{
-    BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,
-    ATTEMPT_ID_CHARACTERS, MAX_ACTIVE_ATTEMPTS, MAX_ATTEMPT_LIFETIME_SECONDS,
+    ATTEMPT_ID_CHARACTERS, BrowserOpener, ConnectFuture, MAX_ACTIVE_ATTEMPTS,
+    MAX_ATTEMPT_LIFETIME_SECONDS, SignInCompletion, SignInRegistry, SignInSink,
 };
 use providers::oauth::config::{GITHUB_CLIENT_ID_VARIABLE, GITLAB_CLIENT_ID_VARIABLE};
 use providers::oauth::pkce::base64url;
 use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, TransportFault};
-use reqwest::{header::HeaderMap, Request, StatusCode, Url};
-use serde_json::{json, Value};
+use reqwest::{Request, StatusCode, Url, header::HeaderMap};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
@@ -40,8 +40,8 @@ static CONFIGURE: Once = Once::new();
 
 fn configure() {
     CONFIGURE.call_once(|| {
-        std::env::set_var(GITHUB_CLIENT_ID_VARIABLE, GITHUB_CLIENT_ID);
-        std::env::set_var(GITLAB_CLIENT_ID_VARIABLE, GITLAB_CLIENT_ID);
+        unsafe { std::env::set_var(GITHUB_CLIENT_ID_VARIABLE, GITHUB_CLIENT_ID) };
+        unsafe { std::env::set_var(GITLAB_CLIENT_ID_VARIABLE, GITLAB_CLIENT_ID) };
     });
 }
 
@@ -176,7 +176,7 @@ impl HttpTransport for ScriptedTransport {
                     return Err(TransportFault::with_error(
                         ConnectionFailure::Protocol,
                         Error::Ipc { detail: "unscripted provider request".to_owned() },
-                    ))
+                    ));
                 }
             };
             Ok(HttpResponse {
@@ -806,13 +806,15 @@ async fn a_callback_arriving_after_cancellation_connects_nothing() {
     let state = authorize_parameter(&harness.opener.urls()[0], "state");
     let cancelled = harness.registry.cancel(&started.attempt_id).await.unwrap();
     assert_eq!(cancelled.state, ProviderSignInState::Cancelled);
-    assert!(harness
-        .registry
-        .deliver_callback(&format!(
-            "dev.gitvane.app://oauth/gitlab?state={state}&code={AUTHORIZATION_CODE}"
-        ))
-        .await
-        .is_err());
+    assert!(
+        harness
+            .registry
+            .deliver_callback(&format!(
+                "dev.gitvane.app://oauth/gitlab?state={state}&code={AUTHORIZATION_CODE}"
+            ))
+            .await
+            .is_err()
+    );
     wait_until_settled(&harness.registry, &started.attempt_id).await;
     let after = harness.registry.status(&started.attempt_id).await.unwrap();
     assert_eq!(after.state, ProviderSignInState::Cancelled);
@@ -876,11 +878,13 @@ async fn a_gitlab_callback_never_matches_a_github_attempt() {
     let github =
         harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
     settle(&harness.registry, &github.attempt_id, |status| status.user_code.is_some()).await;
-    assert!(harness
-        .registry
-        .deliver_callback("dev.gitvane.app://oauth/gitlab?state=abc&code=xyz")
-        .await
-        .is_err());
+    assert!(
+        harness
+            .registry
+            .deliver_callback("dev.gitvane.app://oauth/gitlab?state=abc&code=xyz")
+            .await
+            .is_err()
+    );
     let status = harness.registry.status(&github.attempt_id).await.unwrap();
     assert_eq!(status.state, ProviderSignInState::Waiting);
     harness.registry.cancel(&github.attempt_id).await.unwrap();
@@ -921,13 +925,15 @@ async fn a_gitlab_browser_failure_stops_the_attempt_before_any_callback() {
         Some(ProviderSignInErrorCode::BrowserLaunchFailed)
     );
     let state = authorize_parameter(&harness.opener.urls()[0], "state");
-    assert!(harness
-        .registry
-        .deliver_callback(&format!(
-            "dev.gitvane.app://oauth/gitlab?state={state}&code={AUTHORIZATION_CODE}"
-        ))
-        .await
-        .is_err());
+    assert!(
+        harness
+            .registry
+            .deliver_callback(&format!(
+                "dev.gitvane.app://oauth/gitlab?state={state}&code={AUTHORIZATION_CODE}"
+            ))
+            .await
+            .is_err()
+    );
     assert!(harness.sink.completions().is_empty());
 }
 
@@ -955,11 +961,9 @@ async fn concurrent_attempts_are_capped_and_isolated() {
     unique.sort();
     unique.dedup();
     assert_eq!(unique.len(), MAX_ACTIVE_ATTEMPTS);
-    assert!(harness
-        .registry
-        .begin(ProviderKind::GitLab, ProviderScopeProfile::Full)
-        .await
-        .is_err());
+    assert!(
+        harness.registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.is_err()
+    );
 
     harness.registry.cancel(&ids[0]).await.unwrap();
     let readmitted =

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use daemon_binding::{
-    watch_binding::DaemonWatchHub, DaemonReadBinding, RepositoryOperation, RepositoryResult,
+    DaemonReadBinding, RepositoryOperation, RepositoryResult, watch_binding::DaemonWatchHub,
 };
 use providers_remote::{AuthSecret, RemoteClient, RemoteServer, TransportLimits};
 use shared_types::remote_protocol::*;
@@ -11,7 +11,7 @@ use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::remote_watch::RemoteWatchOwner;
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

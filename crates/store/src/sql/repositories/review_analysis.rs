@@ -7,11 +7,11 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisPage,
-    ReviewAnalysisPageValidator, ReviewAnalysisScope, ReviewDensity, ReviewFile, ReviewNodeId,
-    ReviewStackSummary, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
     MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
-    REVIEW_ANALYSIS_SCHEMA_VERSION,
+    REVIEW_ANALYSIS_SCHEMA_VERSION, ReviewAnalysis, ReviewAnalysisInventory,
+    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisPageValidator, ReviewAnalysisScope,
+    ReviewDensity, ReviewFile, ReviewNodeId, ReviewStackSummary, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest,
 };
 
 use crate::sql::error::{bounded_value, map_backend_error, sql_err, transaction};

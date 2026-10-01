@@ -1,15 +1,15 @@
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use shared_errors::Error;
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::reads::{execute_admitted_read, ReadAuthority, ReadOperation, ReadServices};
+use workspace_runtime::reads::{ReadAuthority, ReadOperation, ReadServices, execute_admitted_read};
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 async fn replaced_git_file_is_refused(checkout: &Path) {
@@ -41,10 +41,10 @@ async fn replaced_git_file_is_refused(checkout: &Path) {
         move || {
             if !changed.swap(true, Ordering::SeqCst) {
                 std::fs::write(&git_file, format!("gitdir: {}\n", target.display())).unwrap();
-                assert!(git_engine::get_repository_status(
-                    git_file.parent().unwrap().to_str().unwrap()
-                )
-                .is_ok());
+                assert!(
+                    git_engine::get_repository_status(git_file.parent().unwrap().to_str().unwrap())
+                        .is_ok()
+                );
             }
             Ok(())
         },
@@ -163,10 +163,10 @@ async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused
             if !changed.swap(true, Ordering::SeqCst) {
                 std::fs::write(&git_file, format!("gitdir: {}\n", second_gitdir.display()))
                     .unwrap();
-                assert!(git_engine::get_repository_status(
-                    git_file.parent().unwrap().to_str().unwrap()
-                )
-                .is_ok());
+                assert!(
+                    git_engine::get_repository_status(git_file.parent().unwrap().to_str().unwrap())
+                        .is_ok()
+                );
             }
             Ok(())
         },
@@ -229,17 +229,19 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
     .await;
     assert!(matches!(refused, Err(Error::RepositoryNotInSession { .. })));
     let fresh = Arc::new(scope.admit(root.path()).unwrap());
-    assert!(execute_admitted_read(
-        ReadAuthority::new(scope, fresh, HistoryOwner::in_process()),
-        &scheduler,
-        ReadServices::default(),
-        ReadOperation::Status {},
-        None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        || Ok(())
-    )
-    .await
-    .is_ok());
+    assert!(
+        execute_admitted_read(
+            ReadAuthority::new(scope, fresh, HistoryOwner::in_process()),
+            &scheduler,
+            ReadServices::default(),
+            ReadOperation::Status {},
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(())
+        )
+        .await
+        .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -299,8 +301,8 @@ async fn admission_from_another_runtime_cannot_authorize_a_read() {
 async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication() {
     use shared_types::GraphPageRequest;
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
         Mutex,
+        atomic::{AtomicUsize, Ordering},
     };
 
     let root = tempfile::tempdir().unwrap();

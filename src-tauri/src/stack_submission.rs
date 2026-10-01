@@ -27,7 +27,7 @@ use crate::local_command_support::repository_path_str;
 use crate::provider_commands::{Connection, ProviderService};
 use crate::remote_connections::routing::RemoteRoute;
 use gitvane_core::stack_convert::{stack_with_import_to_dto, stored_stack_operation_to_dto};
-use gitvane_core::stack_journal::{block_on, SqlStackOperationJournal};
+use gitvane_core::stack_journal::{SqlStackOperationJournal, block_on};
 
 const PREVIEW_COMMAND: &str = "preview_stack_submission";
 const CONFIRM_COMMAND: &str = "confirm_stack_submission";

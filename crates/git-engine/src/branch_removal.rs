@@ -6,7 +6,7 @@ use shared_types::{
 };
 
 use crate::{
-    branch_hygiene::{classify_local_branch, BranchHygieneLimits},
+    branch_hygiene::{BranchHygieneLimits, classify_local_branch},
     checkout::delete_branch,
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},

@@ -4,7 +4,7 @@ use crate::common::script_fixture;
 
 use std::path::Path;
 
-use script_fixture::{body_path, write_executable, BODY_SHIM};
+use script_fixture::{BODY_SHIM, body_path, write_executable};
 
 #[test]
 fn executable_uses_prebuilt_inode_while_body_is_open_for_writing() {

@@ -34,9 +34,11 @@ fn merge_abort_uses_admitted_git_directory_after_checkout_git_file_changes() {
     let checkout = checkout.canonicalize().unwrap();
     let metadata = metadata.canonicalize().unwrap();
     assert!(git(git_path, &checkout, &["config", "user.name", "Fixture"]).status.success());
-    assert!(git(git_path, &checkout, &["config", "user.email", "fixture@example.test"])
-        .status
-        .success());
+    assert!(
+        git(git_path, &checkout, &["config", "user.email", "fixture@example.test"])
+            .status
+            .success()
+    );
     let file = checkout.join("content.txt");
     std::fs::write(&file, "base\n").unwrap();
     assert!(git(git_path, &checkout, &["add", "content.txt"]).status.success());

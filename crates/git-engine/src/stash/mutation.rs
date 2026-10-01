@@ -16,7 +16,7 @@ use shared_types::{
 };
 
 use crate::{
-    conflicts::{conflicted_index_paths, ConflictPathsError},
+    conflicts::{ConflictPathsError, conflicted_index_paths},
     repository::{git_err, open_repository},
 };
 

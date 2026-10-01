@@ -8,8 +8,8 @@ use gitvane_core::pr_fact_refresh::{
     TARGET_LISTING_RETRY_SECONDS,
 };
 use gitvane_core::provider_adapter::{
-    sync_pull_requests_for_adapter, sync_pull_requests_for_adapter_full, Adapter,
-    CONFLICT_DETAIL_RETRY_SECONDS,
+    Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter,
+    sync_pull_requests_for_adapter_full,
 };
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{
@@ -20,14 +20,14 @@ use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
 };
-use reqwest::{header::HeaderMap, Request, StatusCode};
-use serde_json::{json, Value};
+use reqwest::{Request, StatusCode, header::HeaderMap};
+use serde_json::{Value, json};
 use shared_errors::Error;
+use shared_types::PrQuery;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind as SharedProviderKind, ProviderRepository,
 };
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
-use shared_types::PrQuery;
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const TEST_TIMESTAMP: i64 = 1_700_000_000;

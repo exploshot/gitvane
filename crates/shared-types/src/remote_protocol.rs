@@ -2,7 +2,7 @@ use crate::remote_connect::has_forgeable_character;
 use crate::validated_string::validated_string;
 use serde::{Deserialize, Serialize};
 use shared_errors::{
-    canonical_error_code, error_class_for_code, Error, ErrorClass, RemoteProtocolRefusal, Result,
+    Error, ErrorClass, RemoteProtocolRefusal, Result, canonical_error_code, error_class_for_code,
 };
 
 pub const REMOTE_PROTOCOL_VERSION: u16 = 12;

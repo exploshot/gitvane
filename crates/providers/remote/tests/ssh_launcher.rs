@@ -2,7 +2,7 @@
 use providers_remote::{SshDaemonLauncher, SshLauncherConfig};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_request, BootstrapInstallDisposition, DaemonBootstrapReceipt,
+    BootstrapInstallDisposition, DaemonBootstrapReceipt, decode_bootstrap_request,
 };
 use std::fs;
 use std::io::{Read, Write};
@@ -141,9 +141,9 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
     let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
     let pid = fixture.ready().await;
     assert!(launcher.is_running());
-    assert!(tokio::time::timeout(Duration::from_millis(400), launcher.wait_for_exit())
-        .await
-        .is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(400), launcher.wait_for_exit()).await.is_err()
+    );
     assert!(launcher.is_running());
     let args = fixture.arguments();
     let expected = [

@@ -1,13 +1,13 @@
 use agents::{
-    LeaseId, PublicationPermit, RepositoryLeaseAcquire, RepositoryLeaseBackend,
-    RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
-    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseStatus, CONTROL_RECORD_VERSION,
+    CONTROL_RECORD_VERSION, LeaseId, PublicationPermit, RepositoryLeaseAcquire,
+    RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseFence,
+    RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseStatus,
 };
 use shared_errors::LeaseError;
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 struct TestBackend {

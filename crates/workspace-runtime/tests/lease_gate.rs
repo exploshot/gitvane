@@ -12,11 +12,11 @@ use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
-    execute_guarded_mutation, guarded_mutation_path, MutationAdmission, MutationOperation,
+    MutationAdmission, MutationOperation, execute_guarded_mutation, guarded_mutation_path,
 };
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const INCUMBENT_LEASE_ID: &str = "0123456789abcdef0123456789abcdef";

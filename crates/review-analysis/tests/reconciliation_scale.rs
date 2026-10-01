@@ -2,16 +2,16 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use git2::{IndexAddOption, Repository, Signature};
 use git_engine::{
-    exact_tree_to_tree_review_evidence, ReviewDiffFileEvidence, ReviewDiffLineOrigin,
-    ReviewDiffPatchEvidence,
+    ReviewDiffFileEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
+    exact_tree_to_tree_review_evidence,
 };
+use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{
-    reconcile_review_capture, ProviderPatchCoverage, ProviderReviewCandidateSource,
-    ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
+    ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, reconcile_review_capture,
 };
-use shared_types::{provider::ProviderKind, ReviewAnalysisScope, ReviewFileLineCoverage};
+use shared_types::{ReviewAnalysisScope, ReviewFileLineCoverage, provider::ProviderKind};
 use tempfile::TempDir;
 
 const BULK_PATH: &str = "src/bulk.rs";
@@ -315,11 +315,13 @@ fn a_single_provider_page_over_six_hundred_files_degrades_the_unlisted_files() {
     assert_eq!(reconciled.proof.divergent_file_count, 0);
     assert_eq!(reconciled.proof.provider_only_file_count, 0);
     assert_eq!(reconciled.proof.complete_patch_file_count, evidence.len());
-    assert!(reconciled
-        .inventory
-        .files
-        .iter()
-        .all(|file| file.line_coverage == ReviewFileLineCoverage::Complete));
+    assert!(
+        reconciled
+            .inventory
+            .files
+            .iter()
+            .all(|file| file.line_coverage == ReviewFileLineCoverage::Complete)
+    );
 }
 
 #[test]

@@ -9,7 +9,7 @@ use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 
 use crate::provider_adapter::{
-    sync_pull_requests_for_adapter_full, Adapter, CONFLICT_DETAIL_RETRY_SECONDS,
+    Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter_full,
 };
 
 const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";

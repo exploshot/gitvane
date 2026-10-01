@@ -68,9 +68,9 @@ pub unsafe fn initialize_git_network() -> shared_errors::Result<()> {
 }
 
 pub use git_engine::{
-    checked_review_file_diff, fetch_missing_review_commits, list_remotes, missing_review_commits,
     CredentialSource, ManagedReviewControl, ManagedReviewLease, ManagedReviewRequest,
-    ManagedReviewRoot, RemoteEntry, ReviewCommitFetch,
+    ManagedReviewRoot, RemoteEntry, ReviewCommitFetch, checked_review_file_diff,
+    fetch_missing_review_commits, list_remotes, missing_review_commits,
 };
 
 pub(crate) fn run_review_sandbox<T>(

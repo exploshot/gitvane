@@ -113,11 +113,7 @@ impl InstanceOrigin {
     }
 
     pub fn accept(&self, url: &Url) -> Result<Url> {
-        if self.contains(url) {
-            Ok(url.clone())
-        } else {
-            Err(refused(CROSS_ORIGIN))
-        }
+        if self.contains(url) { Ok(url.clone()) } else { Err(refused(CROSS_ORIGIN)) }
     }
 
     pub fn contains(&self, url: &Url) -> bool {

@@ -3,13 +3,12 @@
 // Live SSH cases are ignored; timing regressions run without a host.
 
 use providers_remote::{
-    connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle, RemoteClient,
-    RemoteConnectionParts, SshConnectConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact,
+    RemoteClient, RemoteConnectionParts, SshConnectConfig, SshStagingConfig, TransportLimits,
+    VerifiedDaemonArtifact, connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle,
 };
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
-use shared_types::remote_connect::{decode_remote_connect_intent, RemoteConnectIntent};
+use shared_types::remote_connect::{RemoteConnectIntent, decode_remote_connect_intent};
 use shared_types::remote_events::{InvalidationKind, RepositoryInvalidation};
 use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
 use shared_types::{BranchRef, CommitNode, RepositoryStatus, Signature};
@@ -143,7 +142,7 @@ fn load_identity_once(key: &Path) {
     // Safety: runs at most once per process (OnceLock), before any child ssh
     // process spawned by this suite or the crate under test reads the var.
     unsafe {
-        std::env::set_var("SSH_AUTH_SOCK", &sock);
+        unsafe { std::env::set_var("SSH_AUTH_SOCK", &sock) };
     }
     let added = std::process::Command::new("ssh-add")
         .arg(key)
@@ -575,7 +574,9 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
     );
 
     let config = connect_config(&env, &ssh_binary, &artifacts);
-    let owned = match connect_owned_remote::<RepositoryOperation, RepositoryResult>(config, intent).await {
+    let owned = match connect_owned_remote::<RepositoryOperation, RepositoryResult>(config, intent)
+        .await
+    {
         Ok(owned) => owned,
         Err(error) => panic!(
             "live_remote: connect_owned_remote failed on the production path \
@@ -914,8 +915,8 @@ async fn each_connect_reprovisions_from_scratch_so_a_deleted_daemon_binary_canno
 
 #[tokio::test]
 #[ignore]
-async fn external_git_commit_over_ssh_surfaces_a_repository_invalidation_and_prints_delivery_latency(
-) {
+async fn external_git_commit_over_ssh_surfaces_a_repository_invalidation_and_prints_delivery_latency()
+ {
     let env = live_env();
     ensure_identity_loaded(&env.ssh_key);
     let ssh_binary = discover_ssh_binary();
@@ -1088,14 +1089,16 @@ fn terminal_resync_is_rejected_even_with_the_matching_commit_and_branch() {
         ),
         Ok(true)
     );
-    assert!(matches_commit_event(
-        &InvalidationKind::ResyncRequired,
-        Some("new"),
-        &refs,
-        "old",
-        "refs/heads/main"
-    )
-    .is_err());
+    assert!(
+        matches_commit_event(
+            &InvalidationKind::ResyncRequired,
+            Some("new"),
+            &refs,
+            "old",
+            "refs/heads/main"
+        )
+        .is_err()
+    );
     assert_eq!(
         matches_commit_event(
             &InvalidationKind::Changed,

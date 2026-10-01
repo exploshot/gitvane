@@ -2,12 +2,12 @@ use crate::advisory::AdvisoryPublication;
 use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorkerLease, WorktreeHandle};
 use shared_errors::{WorkerError, WorkerResult};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use std::thread;
 use std::time::{Duration, Instant};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{Mutex, oneshot};
 
 const MAX_TTL: Duration = Duration::from_secs(3600);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);

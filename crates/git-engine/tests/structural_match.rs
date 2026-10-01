@@ -1,17 +1,17 @@
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use git_engine::structural_match::{
-    match_structural_triplet, match_structural_triplet_within, AddedEntity, EntityMatch,
-    EntityMatchState, EntityOutcome, MatchDeclineReason, MatchEvidence, Placement, SideMatching,
-    StructuralMatchOutcome, TripletMatching, MAX_MATCH_COMPARISONS, MAX_SIMILARITY_CANDIDATES,
-    MIN_SIMILARITY_PERMILLE, STRUCTURAL_MATCH_VERSION,
+    AddedEntity, EntityMatch, EntityMatchState, EntityOutcome, MAX_MATCH_COMPARISONS,
+    MAX_SIMILARITY_CANDIDATES, MIN_SIMILARITY_PERMILLE, MatchDeclineReason, MatchEvidence,
+    Placement, STRUCTURAL_MATCH_VERSION, SideMatching, StructuralMatchOutcome, TripletMatching,
+    match_structural_triplet, match_structural_triplet_within,
 };
 use git_engine::structural_parse::{
-    parse_structural_triplet, BlobSide, ParsedTriplet, StructuralDeclineReason,
-    StructuralParseOutcome,
+    BlobSide, ParsedTriplet, StructuralDeclineReason, StructuralParseOutcome,
+    parse_structural_triplet,
 };
 
 const RUST_PATH: &str = "src/widget.rs";

@@ -1,13 +1,13 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use providers::release::{
-    lookup_release, RegistryReleaseTransport, ReleaseBody, ReleaseHttp, ReleaseHttpFuture,
-    ReleaseHttpRequest, ReleaseResponse,
+    RegistryReleaseTransport, ReleaseBody, ReleaseHttp, ReleaseHttpFuture, ReleaseHttpRequest,
+    ReleaseResponse, lookup_release,
 };
-use reqwest::header::HeaderMap;
 use reqwest::StatusCode;
+use reqwest::header::HeaderMap;
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{DependencyIdentity, DependencyInsightSettings};
 

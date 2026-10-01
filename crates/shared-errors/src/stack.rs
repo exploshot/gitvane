@@ -76,9 +76,7 @@ pub enum StackRejection {
     AncestryWalkBoundExceeded { descendant_oid: String, max_commits: usize },
     #[error("repository holds more than {max} local branches to scan for stacks")]
     TooManyLocalBranches { max: usize },
-    #[error(
-        "branch '{branch_name}' has more than one secondary parent, which cannot be restacked"
-    )]
+    #[error("branch '{branch_name}' has more than one secondary parent, which cannot be restacked")]
     JoinRestackUnsupported { branch_name: String },
     #[error(
         "branch '{branch_name}' replays merge commit '{commit_oid}', which merged \
@@ -252,7 +250,9 @@ pub enum StackRejection {
          refreshable from the stack panel"
     )]
     StackCheckoutRefreshMainWorktree { branch_name: String, worktree_path: String },
-    #[error("refreshing '{branch_name}' at '{worktree_path}' would overwrite untracked '{untracked_path}'")]
+    #[error(
+        "refreshing '{branch_name}' at '{worktree_path}' would overwrite untracked '{untracked_path}'"
+    )]
     StackCheckoutRefreshUntrackedCollision {
         branch_name: String,
         worktree_path: String,
@@ -272,6 +272,8 @@ pub enum StackRejection {
     StackSubmissionProviderAccountUnavailable { account_id: String },
     #[error("change request {change_request_number} has no stack provider binding")]
     StackSubmissionUnboundChangeRequest { change_request_number: u64 },
-    #[error("outside ancestor '{branch_name}' has no current published branch or open change request to use as a base")]
+    #[error(
+        "outside ancestor '{branch_name}' has no current published branch or open change request to use as a base"
+    )]
     StackSubmissionBaseUnavailable { branch_name: String },
 }

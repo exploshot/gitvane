@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
+use git_engine::{STACK_ANCESTRY_MAX_COMMITS, StackRepository, ValidatedStack};
 use git2::{Oid, Repository};
-use git_engine::{StackRepository, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS};
 use rusqlite::Connection;
-use shared_types::{Stack, StackEdge, StackId, StackNode, StackProvenance, STACK_SCHEMA_VERSION};
+use shared_types::{STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance};
 
 use crate::common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF};
 use crate::stack_interop_support::{

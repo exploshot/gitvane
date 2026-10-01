@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{assert_success, gv_in, json_in, AUTHOR, EMAIL, TRACKED};
+use common::{AUTHOR, EMAIL, TRACKED, assert_success, gv_in, json_in};
 use std::path::Path;
 
 #[test]

@@ -3,7 +3,7 @@ use shared_errors::Result;
 use shared_types::dependency_insights::PackageSource;
 
 use super::{
-    document::Document, exact_version, source_from_specifier, NpmLockfile, RegistryContext,
+    NpmLockfile, RegistryContext, document::Document, exact_version, source_from_specifier,
 };
 
 const PACKAGE_LOCK: &str = "package-lock.json";

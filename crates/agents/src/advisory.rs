@@ -1,13 +1,13 @@
 use crate::{LeaseId, LeaseService, LeaseSnapshot, LeaseStatus};
 use rustix::fs::{
-    flock, linkat, open, openat, renameat, unlinkat, AtFlags, FlockOperation, Mode, OFlags,
+    AtFlags, FlockOperation, Mode, OFlags, flock, linkat, open, openat, renameat, unlinkat,
 };
 use rustix::io::Errno;
 use shared_errors::AgentLeaseAdvisoryError;
-use shared_errors::{Error, WorkerError, WorkerResult, AGENT_LEASE_ADVISORY_OPERATION};
+use shared_errors::{AGENT_LEASE_ADVISORY_OPERATION, Error, WorkerError, WorkerResult};
 use shared_types::agent_lease::{
-    decode_agent_lease_advisory, encode_agent_lease_advisory, AgentLeaseAdvisory,
-    AgentLeaseAdvisoryStatus, MAX_AGENT_LEASE_ADVISORY_BYTES,
+    AgentLeaseAdvisory, AgentLeaseAdvisoryStatus, MAX_AGENT_LEASE_ADVISORY_BYTES,
+    decode_agent_lease_advisory, encode_agent_lease_advisory,
 };
 use std::fs::File;
 use std::io::{Read, Write};

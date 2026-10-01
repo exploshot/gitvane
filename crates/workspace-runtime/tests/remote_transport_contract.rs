@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 use shared_types::{FetchRequest, PushRequest};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -106,10 +106,12 @@ fn fetch_text_and_collection_bounds_reject_both_inbound_and_outbound_excess() {
             serde_json::from_value::<RepositoryOperation>(request("fetch", data.clone())).is_err()
         );
         let dto: FetchRequest = serde_json::from_value(data).unwrap();
-        assert!(serde_json::to_value(RepositoryOperation::from(TransportOperation::Fetch {
-            request: dto
-        }))
-        .is_err());
+        assert!(
+            serde_json::to_value(RepositoryOperation::from(TransportOperation::Fetch {
+                request: dto
+            }))
+            .is_err()
+        );
         checked += 1;
     }
     assert!(checked > 0);
@@ -135,11 +137,10 @@ fn push_name_bounds_and_pull_policy_are_enforced_without_caller_paths() {
     }
     assert!(checked > 0);
     assert_eq!(checked, 3);
-    assert!(serde_json::from_value::<RepositoryOperation>(request(
-        "pull",
-        json!({"policy":"shell"})
-    ))
-    .is_err());
+    assert!(
+        serde_json::from_value::<RepositoryOperation>(request("pull", json!({"policy":"shell"})))
+            .is_err()
+    );
     let mut result = json!({"kind":"transport","result":{"operation":"fetch","data":{"remoteName":"origin","updates":[]}}});
     result["result"]["authority"] = json!("/caller/path");
     assert!(serde_json::from_value::<RepositoryResult>(result).is_err());
@@ -149,9 +150,9 @@ fn push_name_bounds_and_pull_policy_are_enforced_without_caller_paths() {
 fn transport_crosses_version_seven_framing_with_bound_grant_and_response() {
     use shared_types::remote_codec::ProtocolBinding;
     use shared_types::remote_protocol::{
-        ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, RemoteGrantId,
-        RemoteIncarnationId, RemoteSessionId, RequestId, RpcRequest, RpcResponse, RpcSuccess,
-        ServerWelcome, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, REMOTE_PROTOCOL_VERSION,
+        ClientHello, HandshakeNonce, JsonRpcVersion, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
+        ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+        RequestId, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
     };
     assert_eq!(REMOTE_PROTOCOL_VERSION, 12);
     let nonce = HandshakeNonce::try_from("transport-client-nonce".to_owned()).unwrap();
@@ -209,12 +210,14 @@ fn transport_crosses_version_seven_framing_with_bound_grant_and_response() {
         assert!(decoded.result.matches(&request.params));
         let mut foreign = serde_json::from_slice::<Value>(&encoded).unwrap();
         foreign["grantId"] = json!("foreign-transport-grant");
-        assert!(codec
-            .decode_response::<RepositoryResult, _>(
-                &serde_json::to_vec(&foreign).unwrap(),
-                &request
-            )
-            .is_err());
+        assert!(
+            codec
+                .decode_response::<RepositoryResult, _>(
+                    &serde_json::to_vec(&foreign).unwrap(),
+                    &request
+                )
+                .is_err()
+        );
         checked += 1;
     }
     assert!(checked > 0);

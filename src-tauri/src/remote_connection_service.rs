@@ -1,10 +1,10 @@
 use super::{
-    lock, merge, refused, ConnectResult, OwnedConnection, RemoteConnections, RemotePublication,
-    RemoteWindow,
+    ConnectResult, OwnedConnection, RemoteConnections, RemotePublication, RemoteWindow, lock,
+    merge, refused,
 };
 use providers_remote::{
-    connect_owned_remote, Cancellation, DaemonDeploymentConsent, SshConnectConfig, TransportLimits,
-    VerifiedDaemonArtifact,
+    Cancellation, DaemonDeploymentConsent, SshConnectConfig, TransportLimits,
+    VerifiedDaemonArtifact, connect_owned_remote,
 };
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{
@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::TransportOperation;

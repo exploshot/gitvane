@@ -10,12 +10,12 @@ use std::sync::Arc;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::repository_lease_admin::{
-    break_repository_lease, hold_repository_lease, inspect_repository_lease,
-    retire_broken_repository_lease, RepositoryLeaseState,
+    RepositoryLeaseState, break_repository_lease, hold_repository_lease, inspect_repository_lease,
+    retire_broken_repository_lease,
 };
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
+    GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
 };
 
 const HOLD_OWNER: &str = "gv";

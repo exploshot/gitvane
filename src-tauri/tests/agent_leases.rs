@@ -4,8 +4,8 @@ use ngg::desktop_workers::DesktopWorkers;
 use ngg::error::IpcError;
 use ngg::ipc::break_local_agent_worktree_lease as break_agent_worktree_lease;
 use ngg::ipc::dispatch::{
-    grant_repository_to_scope, repository_identity_from_directory, run_repository_operation,
-    GitOperationKind, GrantSource,
+    GitOperationKind, GrantSource, grant_repository_to_scope, repository_identity_from_directory,
+    run_repository_operation,
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::path::{Path, PathBuf};
@@ -43,11 +43,7 @@ impl WorktreeAuthority for FixtureAuthority {
         &self.common
     }
     fn validate(&self) -> Result<(), LeaseError> {
-        if self.canonical.is_dir() {
-            Ok(())
-        } else {
-            Err(LeaseError::AuthorityRefused)
-        }
+        if self.canonical.is_dir() { Ok(()) } else { Err(LeaseError::AuthorityRefused) }
     }
 }
 

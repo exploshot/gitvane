@@ -1,13 +1,13 @@
 #![cfg(unix)]
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
-use gitvane_cli::{commands, reply::Reply, Cli};
+use gitvane_cli::{Cli, commands, reply::Reply};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, ProtocolText, RpcResponse, REMOTE_PROTOCOL_VERSION,
+    ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
 use std::io::{BufRead, BufReader, Read};
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -436,12 +436,14 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     assert!(
         matches!(response, RpcResponse::Success(success) if matches!(success.result, RepositoryResult::Mutation(workspace_runtime::mutations::MutationResult::StageFile(()))))
     );
-    assert!(git2::Repository::open(root.path().join("repository"))
-        .unwrap()
-        .index()
-        .unwrap()
-        .get_path(std::path::Path::new("remote-change.txt"), 0)
-        .is_some());
+    assert!(
+        git2::Repository::open(root.path().join("repository"))
+            .unwrap()
+            .index()
+            .unwrap()
+            .get_path(std::path::Path::new("remote-change.txt"), 0)
+            .is_some()
+    );
     let mut events = client.take_invalidations().unwrap();
     let initial = tokio::time::timeout(DEADLINE, events.next()).await.unwrap().unwrap();
     assert_eq!(initial.grant_id, catalog.repositories[0].grant_id);
@@ -504,7 +506,9 @@ fn unsafe_token_modes_and_symlinks_are_refused_without_listening() {
             .unwrap();
         assert!(!output.status.success());
         assert!(!root.path().join("gitvane.sock").exists());
-        assert!(!String::from_utf8_lossy(&output.stderr)
-            .contains(&String::from_utf8_lossy(&TOKEN).to_string()));
+        assert!(
+            !String::from_utf8_lossy(&output.stderr)
+                .contains(&String::from_utf8_lossy(&TOKEN).to_string())
+        );
     }
 }

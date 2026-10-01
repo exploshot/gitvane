@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use reqwest::{
-    header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT},
     Method, Request, StatusCode, Url,
+    header::{ACCEPT, CONTENT_TYPE, HeaderValue, USER_AGENT},
 };
 use serde_json::Value;
 use shared_errors::{Error, Result};

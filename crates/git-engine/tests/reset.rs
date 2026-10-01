@@ -9,8 +9,8 @@ use common::{
     bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
     commit_all, write_file,
 };
-use git2::{Oid, Repository};
 use git_engine::{reset_branch, reset_hard_consequence};
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{ConsequenceBlocker, ResetMode, ResetRequest};
 
@@ -312,8 +312,10 @@ fn reset_hard_consequence_reports_no_blockers_for_a_dirty_worktree() {
 
     assert!(!consequence.discarded_paths.is_empty());
     assert!(consequence.discarded_paths.contains(&TRACKED_FILE.to_string()));
-    assert!(!consequence
-        .blockers
-        .iter()
-        .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree)));
+    assert!(
+        !consequence
+            .blockers
+            .iter()
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+    );
 }

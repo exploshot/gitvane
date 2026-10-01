@@ -5,12 +5,12 @@ use std::sync::Arc;
 use crate::common;
 use gitvane_core::provider_adapter::account_git_host;
 use gitvane_core::repository_provider_links::{
-    partition_remote_identities, resolve_forward_link, resolve_reverse_link,
-    RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery,
+    RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery, partition_remote_identities,
+    resolve_forward_link, resolve_reverse_link,
 };
 use ngg::error::IpcErrorCode;
 use ngg::ipc::dispatch::{
-    grant_repository_to_scope, repository_identity_from_directory, GrantSource,
+    GrantSource, grant_repository_to_scope, repository_identity_from_directory,
 };
 use ngg::repository_provider_link_commands::resolve_local_repository_id_impl;
 use ngg::review_draft_commands::compute_anchor_context_hash;
@@ -23,9 +23,9 @@ use shared_types::{
     ReverseRepositoryLinkResolution,
 };
 use store::{
-    open_app_sql_store, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
-    ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
-    StoredProviderKind,
+    CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
+    ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
+    StoredProviderKind, open_app_sql_store,
 };
 use tempfile::TempDir;
 
@@ -1412,10 +1412,12 @@ async fn resolve_review_tab_repository_fails_when_repository_not_local() {
     .await
     .expect_err("resolution should fail");
 
-    assert!(error
-        .message
-        .contains(gitvane_core::repository_provider_links::REVIEW_TAB_RESOLUTION_OPERATION));
-    assert!(error
-        .message
-        .contains(gitvane_core::repository_provider_links::REVIEW_TAB_NO_LOCAL_LINK));
+    assert!(
+        error
+            .message
+            .contains(gitvane_core::repository_provider_links::REVIEW_TAB_RESOLUTION_OPERATION)
+    );
+    assert!(
+        error.message.contains(gitvane_core::repository_provider_links::REVIEW_TAB_NO_LOCAL_LINK)
+    );
 }

@@ -23,11 +23,9 @@ const REVIEWER_LOGINS_FOR_PULL_REQUEST: &str =
 const FIRST_ACCOUNT_LOGIN: &str = "SELECT login FROM provider_account LIMIT 1";
 const SET_ACCOUNT_LOGIN: &str = "UPDATE provider_account SET login = ?";
 
-const REVIEWER_INSERT: &str =
-    "INSERT INTO pull_request_reviewer (pull_request_id, reviewer_kind, reviewer_login, review_state) \
+const REVIEWER_INSERT: &str = "INSERT INTO pull_request_reviewer (pull_request_id, reviewer_kind, reviewer_login, review_state) \
      VALUES (?, ?, ?, ?)";
-const PULL_REQUEST_INSERT: &str =
-    "INSERT INTO pull_request (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, fetched_at, base_oid, author, labels_json, review_decision, provider_updated_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, NULL, NULL, NULL, NULL, NULL)";
+const PULL_REQUEST_INSERT: &str = "INSERT INTO pull_request (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, fetched_at, base_oid, author, labels_json, review_decision, provider_updated_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, NULL, NULL, NULL, NULL, NULL)";
 
 #[derive(QueryableByName, Debug, PartialEq, Eq)]
 struct RawReviewer {

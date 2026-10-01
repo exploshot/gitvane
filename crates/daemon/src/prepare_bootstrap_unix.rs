@@ -3,25 +3,25 @@ use std::io::{Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use rustix::event::{poll, PollFd, PollFlags, Timespec};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{
-    fcntl_getfl, fcntl_setfl, flock, mkdirat, open, openat, renameat_with, statat, unlinkat,
-    AtFlags, FlockOperation, Mode, OFlags, RenameFlags,
+    AtFlags, FlockOperation, Mode, OFlags, RenameFlags, fcntl_getfl, fcntl_setfl, flock, mkdirat,
+    open, openat, renameat_with, statat, unlinkat,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::DaemonBootstrapError as Error;
 use shared_types::daemon_artifact::{
-    DaemonArtifactManifest, DaemonArtifactTarget, DAEMON_ARTIFACT_FILENAME,
+    DAEMON_ARTIFACT_FILENAME, DaemonArtifactManifest, DaemonArtifactTarget,
 };
 use shared_types::daemon_bootstrap::{
-    decode_bootstrap_frame, encode_bootstrap_receipt, BootstrapInstallDisposition, BootstrapToken,
-    DaemonBootstrapReceipt, DaemonBootstrapRequest, MAX_BOOTSTRAP_FRAME_BYTES,
+    BootstrapInstallDisposition, BootstrapToken, DaemonBootstrapReceipt, DaemonBootstrapRequest,
+    MAX_BOOTSTRAP_FRAME_BYTES, decode_bootstrap_frame, encode_bootstrap_receipt,
 };
-use tokio::signal::unix::{signal, SignalKind};
+use tokio::signal::unix::{SignalKind, signal};
 
 const PRIVATE_DIRECTORY: u32 = 0o700;
 const PRIVATE_FILE: u32 = 0o600;

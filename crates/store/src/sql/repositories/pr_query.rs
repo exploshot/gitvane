@@ -1,17 +1,17 @@
-use diesel::dsl::{not, InnerJoinQuerySource};
+use diesel::dsl::{InnerJoinQuerySource, not};
 use diesel::expression::BoxableExpression;
 use diesel::prelude::*;
 use diesel::sql_types::Bool;
 use diesel::sqlite::Sqlite;
 use shared_errors::{Error, Result};
-use shared_types::{PrQuery, PR_QUERY_EMPTY_GROUP};
+use shared_types::{PR_QUERY_EMPTY_GROUP, PrQuery};
 
 use crate::sql::db_models::DbPullRequest;
 use crate::sql::error::map_backend_error;
 use crate::sql::filter::stored_pull_request_state;
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::presets::CURRENT_ACCOUNT_IDENTITY;
-use crate::sql::records::{fold_login, PullRequestRecord};
+use crate::sql::records::{PullRequestRecord, fold_login};
 use crate::sql::schema::provider_account::dsl as provider_account_dsl;
 use crate::sql::schema::provider_account_team::dsl as provider_account_team_dsl;
 use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
@@ -297,11 +297,7 @@ fn two_valued_nullable(
     missing: FilterPredicate,
     positive: bool,
 ) -> FilterPredicate {
-    if positive {
-        Box::new(not(missing).and(matched))
-    } else {
-        Box::new(missing.or(not(matched)))
-    }
+    if positive { Box::new(not(missing).and(matched)) } else { Box::new(missing.or(not(matched))) }
 }
 
 fn three_valued_nullable(
@@ -313,11 +309,7 @@ fn three_valued_nullable(
 }
 
 fn polarity(predicate: FilterPredicate, positive: bool) -> FilterPredicate {
-    if positive {
-        predicate
-    } else {
-        Box::new(not(predicate))
-    }
+    if positive { predicate } else { Box::new(not(predicate)) }
 }
 
 fn combine(children: &[PrQuery], kind: GroupKind, positive: bool) -> Result<FilterPredicate> {

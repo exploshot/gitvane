@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneCompletion, CloneDestination, CloneFailure, CloneJobUpdate,
-    CloneStartOutcome, RemoteCloneRequest, MAX_ACTIVE_CLONE_JOBS_PER_SESSION,
+    CloneStartOutcome, MAX_ACTIVE_CLONE_JOBS_PER_SESSION, RemoteCloneRequest,
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcMethod, RpcOperation};
 

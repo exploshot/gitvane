@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    daemon_deployment_consent_request, deliver_owned, discover_ssh_host, prepare_and_launch,
-    stage_daemon, verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
-    SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
+    DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, StagedDaemon,
+    VerifiedDaemonArtifact, daemon_deployment_consent_request, deliver_owned, discover_ssh_host,
+    prepare_and_launch, stage_daemon, verify_daemon_artifact_bundle,
 };
 use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use std::fs;

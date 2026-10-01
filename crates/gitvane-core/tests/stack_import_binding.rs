@@ -1,8 +1,8 @@
 use git_engine::StackImportPlan;
 use gitvane_core::stack_import_binding::{
-    bind_import_hints, import_provider_observations, validate_import_preview_hints,
     ImportProviderFuture, StackImportProviderAccount, StackImportProviderObservation,
-    StackImportProviderRepository, StackImportProviderSource,
+    StackImportProviderRepository, StackImportProviderSource, bind_import_hints,
+    import_provider_observations, validate_import_preview_hints,
 };
 use providers::contract::dto::{
     BranchAnchor, ChangeRequest, ChangeRequestState, RepositoryPermissions, RepositorySummary,
@@ -16,9 +16,9 @@ use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    ForeignStackTool, RemoteEntry, Stack, StackEdge, StackForeignSnapshot, StackId,
-    StackImportBindingHint, StackImportPreview, StackImportRecord, StackImportVerificationReason,
-    StackNode, StackProvenance, STACK_SCHEMA_VERSION,
+    ForeignStackTool, RemoteEntry, STACK_SCHEMA_VERSION, Stack, StackEdge, StackForeignSnapshot,
+    StackId, StackImportBindingHint, StackImportPreview, StackImportRecord,
+    StackImportVerificationReason, StackNode, StackProvenance,
 };
 use std::sync::Mutex;
 

@@ -2,8 +2,8 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agents::{
@@ -29,10 +29,10 @@ use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_lease_admin::{
-    break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseState,
+    RepositoryLeaseState, break_repository_lease, hold_repository_lease, inspect_repository_lease,
 };
 use workspace_runtime::repository_scope::{
-    repository_identity_from_directory, GrantSource, RepositoryScope,
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -78,11 +78,7 @@ impl LeaseClock for ExpireBeforeAdmissionClock {
         if std::thread::current().name() == Some(SUPERVISOR_NAME) {
             self.expired.store(true, Ordering::Release);
         }
-        if self.expired.load(Ordering::Acquire) {
-            TTL
-        } else {
-            Duration::ZERO
-        }
+        if self.expired.load(Ordering::Acquire) { TTL } else { Duration::ZERO }
     }
 }
 
@@ -164,7 +160,8 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
     ))?;
     let release = shell(&format!(
         "echo ready; while [ ! -e '{}/{}' ]; do sleep 0.01; done; echo fast; exit {RELEASE_EXIT_CODE}",
-        markers.display(), RELEASE_MARKER
+        markers.display(),
+        RELEASE_MARKER
     ))?;
     let stream = shell("echo ready; while :; do echo frame; sleep 0.01; done")?;
     let gated_stream = shell(&format!(

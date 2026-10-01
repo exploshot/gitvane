@@ -197,11 +197,7 @@ fn directory(path: &str) -> &str {
 }
 
 fn join(root: &str, name: &str) -> String {
-    if root.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{root}/{name}")
-    }
+    if root.is_empty() { name.to_owned() } else { format!("{root}/{name}") }
 }
 
 fn ancestors(path: &str) -> Vec<&str> {

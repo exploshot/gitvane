@@ -3,7 +3,7 @@ use shared_errors::{Error, Result};
 use shared_types::{PrQuery, PrQueryState};
 
 use crate::sql::error::sql_err;
-use crate::sql::records::{validate_text_field, MAX_TEXT_FIELD_BYTES};
+use crate::sql::records::{MAX_TEXT_FIELD_BYTES, validate_text_field};
 use crate::sql::tables::SQL_RECORD_SUBJECT;
 use crate::sql::types::{CommitOid, PullRequestState, RecordId};
 

@@ -1,6 +1,6 @@
 use ngg::error::IpcErrorCode;
 use ngg::issue_tracker_commands::{
-    persist_connected_tracker, TrackerConnectOutcome, TrackerCredentialState,
+    TrackerConnectOutcome, TrackerCredentialState, persist_connected_tracker,
 };
 use shared_errors::Error;
 use shared_types::TrackerConnection;

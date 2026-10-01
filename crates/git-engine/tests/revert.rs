@@ -9,11 +9,11 @@ use common::{
     bare_remote::{BareRemoteFixture, DIRTY_CONTENT, MAIN_REF, TRACKED_FILE},
     commit_all, test_signature, write_file,
 };
-use git2::{build::CheckoutBuilder, Oid, Repository};
 use git_engine::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,
     revert_commit_consequence,
 };
+use git2::{Oid, Repository, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{ConsequenceBlocker, RevertRequest};
 
@@ -504,10 +504,12 @@ fn revert_commit_consequence_reports_the_dirty_worktree_that_refuses_the_revert(
             .unwrap();
 
     assert_eq!(consequence.blockers.len(), SINGLE_ENTRY);
-    assert!(consequence
-        .blockers
-        .iter()
-        .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree)));
+    assert!(
+        consequence
+            .blockers
+            .iter()
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+    );
     let result = revert_commit(
         &repo_path(&fixture),
         &request(alpha, FIRST_MAINLINE),

@@ -17,39 +17,38 @@ use common::{
     bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
     test_signature,
 };
-use git2::{Oid, Repository, RepositoryState, ResetType, WorktreeAddOptions};
 use git_engine::structural_helper::{
-    resolve_structurally, resolve_structurally_with_program_for_tests, StructuralAttemptDecline,
-    StructuralBlobs, StructuralResolution,
+    StructuralAttemptDecline, StructuralBlobs, StructuralResolution, resolve_structurally,
+    resolve_structurally_with_program_for_tests,
 };
 use git_engine::{
-    abort_restack, apply_restack, apply_restack_with_drops, continue_restack,
-    continue_restack_with_drops, delete_restore_points, evaluate_join_merge_gate,
-    has_abort_residue, inspect_stack_restore_point, list_restore_point_operations,
-    list_stack_restore_point_refs, list_worktrees, preview_restack,
-    refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
-    skip_restack_node, skip_restack_node_with_drops, validate_stack, StackMergeDetector,
-    StackOperationJournal, StackOperationsInFlight, StackRepository, StackResolutionKey,
-    StackRestackCancellation, StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
-    STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
+    STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
     STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_CANCELLED_REF_PREFIX,
     STACK_RESTACK_CARRY_REF_PREFIX, STACK_RESTACK_MAX_REPLAY_COMMITS,
     STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_PROVISIONAL_REF_PREFIX,
     STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
     STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
-    STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_SECONDARY_REF_PREFIX, StackMergeDetector, StackOperationJournal,
+    StackOperationsInFlight, StackRepository, StackResolutionKey, StackRestackCancellation,
+    StackRestackContext, ValidatedStack, abort_restack, apply_restack, apply_restack_with_drops,
+    continue_restack, continue_restack_with_drops, delete_restore_points, evaluate_join_merge_gate,
+    has_abort_residue, inspect_stack_restore_point, list_restore_point_operations,
+    list_stack_restore_point_refs, list_worktrees, preview_restack,
+    refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
+    skip_restack_node, skip_restack_node_with_drops, validate_stack,
 };
+use git2::{Oid, Repository, RepositoryState, ResetType, WorktreeAddOptions};
 use serde::Deserialize;
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId, StackMergeBaseCollapse,
-    StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint, StackNode,
-    StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackOperationStep, StackPauseReason, StackPreview,
-    StackPreviewEdge, StackProvenance, StackResolutionTier, StackRestorePointRefusal,
-    StackRestorePointStatus, StackStepAction, StackStepState, StackSyntheticAnchorVerdict,
-    STACK_SCHEMA_VERSION,
+    STACK_SCHEMA_VERSION, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
+    StackMergeBaseCollapse, StackMergeDetection, StackMergeKind, StackMergePatchPairing,
+    StackMergeProviderHint, StackNode, StackNodePreview, StackNodePreviewVerdict, StackOperation,
+    StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
+    StackPauseReason, StackPreview, StackPreviewEdge, StackProvenance, StackResolutionTier,
+    StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
+    StackSyntheticAnchorVerdict,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -3234,13 +3233,15 @@ fn abort_journals_before_cleanup_and_a_retry_clears_refs_it_could_not_lock() {
     let branch_names: Vec<String> =
         scenario.validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
     assert!(!branch_names.is_empty());
-    assert!(has_abort_residue(
-        scenario.repo_path(),
-        &scenario.pause_root(),
-        &recorded.id,
-        &branch_names,
-    )
-    .unwrap());
+    assert!(
+        has_abort_residue(
+            scenario.repo_path(),
+            &scenario.pause_root(),
+            &recorded.id,
+            &branch_names,
+        )
+        .unwrap()
+    );
     let journaled = journal.transitions.len();
     std::fs::remove_file(&lock_path).unwrap();
 
@@ -3250,31 +3251,37 @@ fn abort_journals_before_cleanup_and_a_retry_clears_refs_it_could_not_lock() {
     assert_eq!(journal.transitions.len(), journaled);
     scenario.assert_refs_at_originals();
     assert_no_restack_residue(&scenario, &[]);
-    assert!(!has_abort_residue(
-        scenario.repo_path(),
-        &scenario.pause_root(),
-        &recorded.id,
-        &branch_names,
-    )
-    .unwrap());
+    assert!(
+        !has_abort_residue(
+            scenario.repo_path(),
+            &scenario.pause_root(),
+            &recorded.id,
+            &branch_names,
+        )
+        .unwrap()
+    );
     let pauses = paused(&operation);
     assert!(!pauses.is_empty());
     std::fs::create_dir_all(&pauses[0].worktree_path).unwrap();
-    assert!(has_abort_residue(
-        scenario.repo_path(),
-        &scenario.pause_root(),
-        &recorded.id,
-        &branch_names,
-    )
-    .unwrap());
+    assert!(
+        has_abort_residue(
+            scenario.repo_path(),
+            &scenario.pause_root(),
+            &recorded.id,
+            &branch_names,
+        )
+        .unwrap()
+    );
     run_abort(&scenario, &recorded, &mut journal).unwrap();
-    assert!(!has_abort_residue(
-        scenario.repo_path(),
-        &scenario.pause_root(),
-        &recorded.id,
-        &branch_names,
-    )
-    .unwrap());
+    assert!(
+        !has_abort_residue(
+            scenario.repo_path(),
+            &scenario.pause_root(),
+            &recorded.id,
+            &branch_names,
+        )
+        .unwrap()
+    );
 }
 
 // see NGG-500: a crash before the abort journal write leaves the operation
@@ -5382,8 +5389,8 @@ fn a_join_that_excluded_its_secondary_pauses_instead_of_rebuilding_it_two_way() 
 }
 
 #[test]
-fn a_join_from_a_non_stack_branch_that_excluded_its_content_pauses_instead_of_rebuilding_it_two_way(
-) {
+fn a_join_from_a_non_stack_branch_that_excluded_its_content_pauses_instead_of_rebuilding_it_two_way()
+ {
     let scenario = external_join_scenario("restack-external-join-ours-diverged", ours_join_commit);
     let repo = scenario.repo();
     let excluded = own_file(BRANCH_SIDE);
@@ -8117,11 +8124,9 @@ fn structural_source_corpus_verdict_and_linear_replay() {
                     assert_eq!(tier, Some(StackResolutionTier::Structural), "{split}/{name}");
                     resolved += 1;
                 }
-                (
-                    true,
-                    StructuralResolution::Declined(StructuralAttemptDecline::Parse),
-                    None,
-                ) if STRUCTURAL_OUT_OF_SCOPE_FALSE_POSITIVES.contains(&name) => {
+                (true, StructuralResolution::Declined(StructuralAttemptDecline::Parse), None)
+                    if STRUCTURAL_OUT_OF_SCOPE_FALSE_POSITIVES.contains(&name) =>
+                {
                     assert_eq!(
                         preview_verdict,
                         StackNodePreviewVerdict::NeedsResolution,
@@ -8343,13 +8348,15 @@ fn partially_committed_ref_move_replaces_drops_after_changed_resolution() {
     assert_eq!(retried.operation.unwrap().state, StackOperationState::Completed);
     assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
     assert_ne!(tip(scenario.repo(), BRANCH_B), carried);
-    assert!(scenario
-        .repo()
-        .graph_descendant_of(
-            tip(scenario.repo(), BRANCH_B),
-            tip(scenario.repo(), SOURCE_CORPUS_BRANCH)
-        )
-        .unwrap());
+    assert!(
+        scenario
+            .repo()
+            .graph_descendant_of(
+                tip(scenario.repo(), BRANCH_B),
+                tip(scenario.repo(), SOURCE_CORPUS_BRANCH)
+            )
+            .unwrap()
+    );
     assert!(journal.dropped.is_empty());
     assert!(journal.listed_drops().is_empty());
 }
@@ -8370,13 +8377,15 @@ fn partially_committed_ref_move_keeps_each_moved_ref_drop_once_on_retry() {
     assert_eq!(retried.operation.unwrap().state, StackOperationState::Completed);
     assert_ne!(tip(scenario.repo(), SOURCE_CORPUS_BRANCH), original);
     assert_ne!(tip(scenario.repo(), BRANCH_B), carried);
-    assert!(scenario
-        .repo()
-        .graph_descendant_of(
-            tip(scenario.repo(), BRANCH_B),
-            tip(scenario.repo(), SOURCE_CORPUS_BRANCH)
-        )
-        .unwrap());
+    assert!(
+        scenario
+            .repo()
+            .graph_descendant_of(
+                tip(scenario.repo(), BRANCH_B),
+                tip(scenario.repo(), SOURCE_CORPUS_BRANCH)
+            )
+            .unwrap()
+    );
     assert_eq!(journal.dropped.len(), 1);
     assert_eq!(journal.listed_drops().len(), 1);
     assert_eq!(
@@ -8516,10 +8525,12 @@ fn continued_pause_records_an_incomplete_inspection_when_file_budget_is_exceeded
         &mut journal,
     );
     assert_eq!(result.operation.unwrap().state, StackOperationState::Completed);
-    assert!(result
-        .dropped_entities
-        .iter()
-        .any(|record| { record.entity.entity_kind == "inspection_not_completed" }));
+    assert!(
+        result
+            .dropped_entities
+            .iter()
+            .any(|record| { record.entity.entity_kind == "inspection_not_completed" })
+    );
     assert_eq!(journal.listed_drops().len(), result.dropped_entities.len());
 }
 
@@ -9083,11 +9094,13 @@ fn subtree_restack_preserves_the_parent_and_sibling_and_replays_descendants() {
     .unwrap();
     assert_eq!(preview.root_branch.as_deref(), Some(BRANCH_B));
     assert_eq!(preview.affected_refs.len(), 2);
-    assert!(preview
-        .affected_refs
-        .iter()
-        .all(|entry| entry.ref_name == format!("{REF_PREFIX}{BRANCH_B}")
-            || entry.ref_name == format!("{REF_PREFIX}{BRANCH_D}")));
+    assert!(
+        preview
+            .affected_refs
+            .iter()
+            .all(|entry| entry.ref_name == format!("{REF_PREFIX}{BRANCH_B}")
+                || entry.ref_name == format!("{REF_PREFIX}{BRANCH_D}"))
+    );
     let mut journal = RecordingJournal::default();
     let operation = apply_restack(
         context(scenario.repo_path(), &scenario.pause_root()),
@@ -9129,13 +9142,15 @@ fn subtree_restack_preserves_the_parent_and_sibling_and_replays_descendants() {
 #[test]
 fn subtree_restack_rejects_an_unknown_root() {
     let scenario = forked_scenario("unknown-subtree");
-    assert!(git_engine::preview_subtree_restack(
-        scenario.repo_path(),
-        &scenario.validated,
-        STACK_RESTACK_MAX_REPLAY_COMMITS,
-        Some("missing")
-    )
-    .is_err());
+    assert!(
+        git_engine::preview_subtree_restack(
+            scenario.repo_path(),
+            &scenario.validated,
+            STACK_RESTACK_MAX_REPLAY_COMMITS,
+            Some("missing")
+        )
+        .is_err()
+    );
     scenario.assert_refs_at_originals();
 }
 

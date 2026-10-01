@@ -5,7 +5,7 @@ use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
 use crate::commit::signature_fields_are_valid;
-use crate::git_environment::{select_repository_location, GitEnvironmentPolicy};
+use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 

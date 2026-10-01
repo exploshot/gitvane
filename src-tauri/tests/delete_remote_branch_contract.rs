@@ -1,8 +1,8 @@
 use crate::common;
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
-    grant_repository_to_scope, repository_identity_from_directory, run_repository_transport,
-    GrantSource,
+    GrantSource, grant_repository_to_scope, repository_identity_from_directory,
+    run_repository_transport,
 };
 use shared_errors::Error;
 use shared_types::DeleteRemoteBranchRequest;

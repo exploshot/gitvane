@@ -1,8 +1,8 @@
 use crate::common;
 use ngg::error::IpcError;
 use ngg::ipc::dispatch::{
-    grant_repository_to_scope, repository_identity_from_directory, run_repository_mutation,
-    GrantSource,
+    GrantSource, grant_repository_to_scope, repository_identity_from_directory,
+    run_repository_mutation,
 };
 use workspace_runtime::mutations::MutationOperation;
 

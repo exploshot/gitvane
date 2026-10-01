@@ -1,16 +1,15 @@
 #![cfg(unix)]
 use providers_remote::{
-    connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle,
     DaemonDeploymentConsent, SshConnectConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact,
+    VerifiedDaemonArtifact, connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
-use shared_types::remote_connect::{decode_remote_connect_intent, RemoteConnectIntent};
+use shared_types::remote_connect::{RemoteConnectIntent, decode_remote_connect_intent};
 use shared_types::remote_consent::{
-    RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
-    REMOTE_CONSENT_EXECUTABLE_NAME, REMOTE_CONSENT_STAGING_PATH,
+    REMOTE_CONSENT_EXECUTABLE_NAME, REMOTE_CONSENT_STAGING_PATH, RemoteDeploymentConsentGrant,
+    RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 };
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION};
 use std::fs;

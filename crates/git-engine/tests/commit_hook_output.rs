@@ -4,8 +4,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
+use git_engine::{GitEnvironmentPolicy, create_commit};
 use git2::Repository;
-use git_engine::{create_commit, GitEnvironmentPolicy};
 use shared_types::{CommitRequest, Signature};
 
 const TRACKED_FILE: &str = "tracked.txt";

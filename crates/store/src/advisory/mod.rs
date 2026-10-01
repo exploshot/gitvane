@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
-use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
+use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
-    AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind, Ecosystem,
-    ADVISORY_FRESHNESS_HORIZON_HOURS, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
-    MAX_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_CORPUS_BYTES,
+    ADVISORY_FRESHNESS_HORIZON_HOURS, AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind,
+    DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, Ecosystem, MAX_ADVISORY_CORPUS_BYTES,
+    MIN_ADVISORY_CORPUS_BYTES,
 };
 
 use crate::secure_fs::create_private_file;

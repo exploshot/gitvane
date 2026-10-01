@@ -17,7 +17,7 @@ const CONSTRAINT_VIOLATION: &str = "row violates a database constraint";
 pub(crate) fn sql_err<E: Display>(
     operation: &'static str,
     subject: &'static str,
-) -> impl FnOnce(E) -> Error {
+) -> impl FnOnce(E) -> Error + use<E> {
     move |error| Error::Store {
         operation,
         table: subject.to_string(),

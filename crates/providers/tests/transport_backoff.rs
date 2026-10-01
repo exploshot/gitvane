@@ -3,15 +3,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use providers::contract::time::{SleepFuture, Sleeper};
+use providers::transport::TransportFault;
 use providers::transport::backoff::{
-    idempotent_method, safe_to_repeat, BackoffPolicy, BackoffState, RetryContext, RetryDecision,
-    RetrySchedule, RetryStop, BASE_BACKOFF, MAX_CALL_DEADLINE, MAX_EXPONENTIAL_BACKOFF,
-    MAX_RETRY_ATTEMPTS, MAX_SINGLE_WAIT, MAX_TOTAL_BACKOFF,
+    BASE_BACKOFF, BackoffPolicy, BackoffState, MAX_CALL_DEADLINE, MAX_EXPONENTIAL_BACKOFF,
+    MAX_RETRY_ATTEMPTS, MAX_SINGLE_WAIT, MAX_TOTAL_BACKOFF, RetryContext, RetryDecision,
+    RetrySchedule, RetryStop, idempotent_method, safe_to_repeat,
 };
 use providers::transport::diagnostics::{ConnectionFailure, WriteDelivery};
 use providers::transport::jitter::Jitter;
-use providers::transport::rate_limit::{RetryAdvice, MAX_RETRY_AFTER_SECONDS};
-use providers::transport::TransportFault;
+use providers::transport::rate_limit::{MAX_RETRY_AFTER_SECONDS, RetryAdvice};
 use reqwest::Method;
 use shared_errors::Result;
 

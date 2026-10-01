@@ -4,7 +4,7 @@ use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{LocalDirectoryPath, RepositoryRecord, SqlStore};
 
-use crate::sql_support::{repository, scratch, seeded_id, BASE_TIMESTAMP};
+use crate::sql_support::{BASE_TIMESTAMP, repository, scratch, seeded_id};
 
 const APP_DATA_CHILD: &str = "gitvane";
 const BACKUP_CHILD: &str = "backups";

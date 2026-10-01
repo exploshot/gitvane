@@ -1,5 +1,5 @@
-use git2::{build::CheckoutBuilder, Index, Repository, RepositoryState};
-use git_engine::{get_merge_conflicts, start_merge, MergeStatus};
+use git_engine::{MergeStatus, get_merge_conflicts, start_merge};
+use git2::{Index, Repository, RepositoryState, build::CheckoutBuilder};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 

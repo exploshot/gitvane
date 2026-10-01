@@ -1,7 +1,7 @@
+use crate::AgentWorktreeLease;
 use crate::remote_connect::has_forgeable_character;
 use crate::remote_protocol::{RpcMethod, RpcOperation};
 use crate::validated_string::validated_string;
-use crate::AgentWorktreeLease;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use std::collections::BTreeSet;

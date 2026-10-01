@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::cell::Cell;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::AtomicU64;
@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_file,
 };
-use crate::sql::backup::{backup_to, RestoreCandidate};
+use crate::sql::backup::{RestoreCandidate, backup_to};
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
 use crate::sql::dropped_entity_change;

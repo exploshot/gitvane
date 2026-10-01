@@ -2,14 +2,14 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_errors::Error;
 use store::{
-    AnchorState, RecordId, RepositoryProviderLinkOutcome, ReviewDraftState,
-    MAX_DRAFT_COMMENTS_PER_DRAFT,
+    AnchorState, MAX_DRAFT_COMMENTS_PER_DRAFT, RecordId, RepositoryProviderLinkOutcome,
+    ReviewDraftState,
 };
 
 use crate::sql_support::{
+    BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
     draft_comment, open_in, provider_account, provider_repository, pull_request, repository,
-    review_draft, saved_pr_view, scratch, seed_chain, seeded_id, seeded_oid, BASE_TIMESTAMP,
-    DRAFT_COMMENT_ID_SEED, PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
+    review_draft, saved_pr_view, scratch, seed_chain, seeded_id, seeded_oid,
 };
 
 const FIRST_HEAD_SEED: &str = "aa";

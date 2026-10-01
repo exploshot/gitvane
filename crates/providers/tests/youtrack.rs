@@ -5,12 +5,12 @@ use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
 use openssl::pkey::PKey;
 use openssl::ssl::{SslAcceptor, SslMethod};
-use openssl::x509::{X509NameBuilder, X509};
+use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::{ApiToken, REDACTED};
 use providers::youtrack::{
-    parse_issue_preview, IssueClient, YOUTRACK_MAX_QUERY_BYTES, YOUTRACK_MAX_SEARCH_RESULTS,
+    IssueClient, YOUTRACK_MAX_QUERY_BYTES, YOUTRACK_MAX_SEARCH_RESULTS, parse_issue_preview,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_errors::Error;
 use std::io::{Read, Write};
 use std::net::TcpListener;

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use providers_remote::{
-    daemon_deployment_consent_request, discover_ssh_host_for_consent,
-    resolve_ssh_deployment_target, DaemonDeploymentConsent, VerifiedDaemonArtifact,
+    DaemonDeploymentConsent, VerifiedDaemonArtifact, daemon_deployment_consent_request,
+    discover_ssh_host_for_consent, resolve_ssh_deployment_target,
 };
 use shared_errors::RemoteConnectError;
 use shared_types::remote_consent::{

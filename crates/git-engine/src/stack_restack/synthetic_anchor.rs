@@ -7,7 +7,7 @@ use shared_types::{
     StackSyntheticAnchorVerdict,
 };
 
-use super::replay::{line_commits, missing_line, RestackLine, FIRST_PARENT, SINGLE_PARENT};
+use super::replay::{FIRST_PARENT, RestackLine, SINGLE_PARENT, line_commits, missing_line};
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
 use crate::stack_merge_detection::StackMergeDetector;
@@ -121,7 +121,7 @@ impl<'p> Anchors<'p> {
                     branch_name: branch_name.to_string(),
                     descendant_oid,
                     max_commits,
-                }))
+                }));
             }
             Err(error) => return Err(error),
         };

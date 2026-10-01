@@ -6,11 +6,11 @@ use std::{
 };
 
 use common::{commit_all, scratch_repo_path, write_file};
-use git2::{Oid, Repository};
 use git_engine::{
     preview_destructive_operation, preview_drop_commit, preview_worktree_removal_with_branch,
     reset_hard_consequence, revert_commit_consequence,
 };
+use git2::{Oid, Repository};
 use serde_json::Value;
 use shared_types::{DestructiveOperation, OperationConsequence, WorktreeRemoveWithBranchRequest};
 use specta::{DataType, Generics, Type, TypeMap};

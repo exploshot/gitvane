@@ -170,12 +170,14 @@ async fn newer_sequence_suppresses_old_read_and_mutations_finish_during_shutdown
         mutation.clone(),
     );
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
-    assert!(scheduler
-        .cancel(&JobCancelRequest {
-            job: mutation.clone(),
-            reason: JobCancellationReason::RequestedByUser
-        })
-        .is_err());
+    assert!(
+        scheduler
+            .cancel(&JobCancelRequest {
+                job: mutation.clone(),
+                reason: JobCancellationReason::RequestedByUser
+            })
+            .is_err()
+    );
     scheduler.shutdown().unwrap();
     let error = scheduler.run(GitOperationKind::Read, None, None, |_| Ok(())).await.unwrap_err();
     assert!(matches!(error.code, IpcErrorCode::Ipc));
@@ -311,7 +313,7 @@ async fn abandoning_a_queued_future_records_cancellation_and_releases_admission(
 
 #[tokio::test]
 async fn shutdown_drain_waits_for_running_mutations_without_blocking_the_runtime() {
-    use std::future::{poll_fn, Future};
+    use std::future::{Future, poll_fn};
     use std::task::Poll;
     let scheduler = GitScheduler::default();
     let mutation = job("drained-mutation", 1);

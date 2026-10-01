@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use providers_remote::{
-    clone_progress_channel, invalidation_channel, AuthSecret, Cancellation, CloneProgressReceiver,
+    AuthSecret, CLONE_PROGRESS_QUEUE_EXHAUSTED, Cancellation, CloneProgressReceiver,
     CloneProgressSink, InvalidationReceiver, PendingInvalidation, ReadHandler, RemoteClient,
-    RemoteServer, TransportLimits, CLONE_PROGRESS_QUEUE_EXHAUSTED,
+    RemoteServer, TransportLimits, clone_progress_channel, invalidation_channel,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
@@ -22,13 +22,13 @@ use shared_types::remote_events::{
     InvalidationKind, InvalidationMethod, RepositoryInvalidation, ServerMessage,
 };
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, RemoteCloneJobId, RemoteGrantId,
-    RemoteIncarnationId, RemoteSessionId, RequestId, RpcMethod, RpcOperation, RpcRequest,
-    RpcResponse, ServerWelcome, REMOTE_PROTOCOL_VERSION,
+    ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION,
+    RemoteCloneJobId, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId, RpcMethod,
+    RpcOperation, RpcRequest, RpcResponse, ServerWelcome,
 };
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::timeout;
-use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 type Fixture<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -355,8 +355,8 @@ async fn published_updates_reach_the_peer_as_ordered_progress_messages() -> Test
 }
 
 #[tokio::test]
-async fn sink_accepts_max_size_destination_and_refuses_terminal_capacity_and_queue_overflow(
-) -> TestResult {
+async fn sink_accepts_max_size_destination_and_refuses_terminal_capacity_and_queue_overflow()
+-> TestResult {
     let mut observed: Vec<Refusal> = Vec::new();
 
     let (max_size, _max_size_receiver) = clone_progress_channel(session()?, incarnation()?);
@@ -694,9 +694,11 @@ async fn progress_invalidations_and_responses_share_one_connection() -> TestResu
             .collect::<Vec<Option<CloneStage>>>(),
         stages.iter().copied().map(Some).collect::<Vec<Option<CloneStage>>>()
     );
-    assert!(observed_progress
-        .iter()
-        .all(|frame| frame.job_id == job(JOB).expect("fixture job identifier")));
+    assert!(
+        observed_progress
+            .iter()
+            .all(|frame| frame.job_id == job(JOB).expect("fixture job identifier"))
+    );
     assert_eq!(
         observed_events.iter().map(|event| event.sequence.value()).collect::<Vec<u64>>(),
         event_sequences

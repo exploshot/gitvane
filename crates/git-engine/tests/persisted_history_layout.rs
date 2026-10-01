@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use git_engine::{layout_commits, IncrementalGraphLayout};
+use git_engine::{IncrementalGraphLayout, layout_commits};
 use shared_types::{CommitNode, Signature};
 
 const INDEX_CHUNK: usize = 8;

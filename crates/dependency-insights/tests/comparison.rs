@@ -1,5 +1,5 @@
-use dependency_insights::cargo::{analyze_cargo, CargoAnalysisInput, CargoLockfile};
-use dependency_insights::compare::{compare_dependencies, OrderedFindingKeys};
+use dependency_insights::cargo::{CargoAnalysisInput, CargoLockfile, analyze_cargo};
+use dependency_insights::compare::{OrderedFindingKeys, compare_dependencies};
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
@@ -47,7 +47,7 @@ fn finding_key_lookup_bounds_duplicate_comparisons() {
     assert!(KEY_COMPARISONS.load(AtomicOrdering::Relaxed) < COMPARISON_LIMIT);
 }
 use dependency_insights::matcher::{match_insight, match_pair};
-use dependency_insights::npm::{parse_manifest, NpmLockfile, RegistryContext, RegistryProvenance};
+use dependency_insights::npm::{NpmLockfile, RegistryContext, RegistryProvenance, parse_manifest};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::*;
 use store::advisory::{AdvisoryPackage, AdvisoryStore};
@@ -71,7 +71,9 @@ fn provenance() -> AdvisoryProvenance {
 
 fn dependency(name: &str, version: &str) -> DependencyInsight {
     let manifest = format!("[dependencies]\n{name} = \"={version}\"\n");
-    let lock = format!("version = 3\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n");
+    let lock = format!(
+        "version = 3\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+    );
     let mut rows = analyze_cargo(CargoAnalysisInput {
         manifest_path: "Cargo.toml",
         manifest_text: &manifest,

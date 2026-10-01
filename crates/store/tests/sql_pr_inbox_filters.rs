@@ -3,13 +3,13 @@
 use diesel::prelude::*;
 use shared_errors::Error;
 use shared_types::{
-    ConditionalValidatorRecord, PrInboxFilter, PrQuery, PrQueryState, MAX_CONDITIONAL_VALIDATORS,
+    ConditionalValidatorRecord, MAX_CONDITIONAL_VALIDATORS, PrInboxFilter, PrQuery, PrQueryState,
 };
 use store::{
     PrInboxLastUsedFilterRecord, PullRequestInboxBucket, RecordId, SavedPrInboxFilterRecord,
 };
 
-use crate::sql_support::{open_in, scratch, seeded_id, BASE_TIMESTAMP};
+use crate::sql_support::{BASE_TIMESTAMP, open_in, scratch, seeded_id};
 
 const FIRST_FILTER_SEED: &str = "21";
 const SECOND_FILTER_SEED: &str = "22";
@@ -223,9 +223,11 @@ fn the_last_used_inbox_filter_is_absent_then_replaced_and_survives_its_saved_fil
 fn a_conditional_validator_keeps_only_the_latest_value_per_scope_and_key() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    assert!(store::load_conditional_validators(&mut connection, ACCOUNT_SCOPE)
-        .expect("empty load")
-        .is_empty());
+    assert!(
+        store::load_conditional_validators(&mut connection, ACCOUNT_SCOPE)
+            .expect("empty load")
+            .is_empty()
+    );
 
     let first = validator(ACCOUNT_SCOPE, REQUEST_KEY, FIRST_ETAG, BASE_TIMESTAMP);
     let other = ConditionalValidatorRecord::new(
@@ -297,9 +299,11 @@ fn conditional_validators_are_deleted_by_key_and_by_scope() {
             .expect("scope deleted"),
         1
     );
-    assert!(store::load_conditional_validators(&mut connection, ACCOUNT_SCOPE)
-        .expect("scope emptied")
-        .is_empty());
+    assert!(
+        store::load_conditional_validators(&mut connection, ACCOUNT_SCOPE)
+            .expect("scope emptied")
+            .is_empty()
+    );
     let untouched =
         store::load_conditional_validators(&mut connection, OTHER_ACCOUNT_SCOPE).expect("foreign");
     assert_eq!(untouched.len(), 1);
@@ -330,9 +334,9 @@ fn conditional_validators_beyond_capacity_evict_the_oldest_of_their_own_scope() 
     let loaded =
         store::load_conditional_validators(&mut connection, ACCOUNT_SCOPE).expect("loaded");
     assert_eq!(loaded.len(), MAX_CONDITIONAL_VALIDATORS);
-    assert!(loaded
-        .iter()
-        .all(|record| record.request_key() != format!("{PAGED_REQUEST_KEY_PREFIX}0")));
+    assert!(
+        loaded.iter().all(|record| record.request_key() != format!("{PAGED_REQUEST_KEY_PREFIX}0"))
+    );
     assert_eq!(loaded[0].request_key(), format!("{PAGED_REQUEST_KEY_PREFIX}{}", total - 1));
     let survivors =
         store::load_conditional_validators(&mut connection, OTHER_ACCOUNT_SCOPE).expect("foreign");

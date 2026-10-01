@@ -1,5 +1,5 @@
 use diesel::prelude::*;
-use store::{ProviderRepositoryRecord, RecordId, PROVIDER_REPOSITORY_LIST_LIMIT};
+use store::{PROVIDER_REPOSITORY_LIST_LIMIT, ProviderRepositoryRecord, RecordId};
 
 use crate::sql_support::{open_in, provider_account, provider_repository, scratch, seeded_id};
 

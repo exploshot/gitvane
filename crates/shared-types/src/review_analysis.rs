@@ -6,14 +6,14 @@ use shared_errors::{Error, Result};
 use specta::Type;
 
 use crate::review_order::{
-    ReviewNodeRanking, ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRole,
-    ReviewSignalValue, ReviewStackCohesion, MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATION_WEIGHT,
-    MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT,
-    UNRELATED_STACK_ID,
+    MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_SYMBOL_BYTES,
+    REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS, ReviewNodeRanking,
+    ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRole, ReviewSignalValue,
+    ReviewStackCohesion, UNRELATED_STACK_ID,
 };
 use crate::{
-    provider::ProviderKind, DiffSide, PrInboxAccountStatus, PrInboxRow, ReviewAnchor,
-    PR_INBOX_LIST_LIMIT,
+    DiffSide, PR_INBOX_LIST_LIMIT, PrInboxAccountStatus, PrInboxRow, ReviewAnchor,
+    provider::ProviderKind,
 };
 
 pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v4";

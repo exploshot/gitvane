@@ -7,30 +7,30 @@ mod client;
 mod connection;
 mod server;
 
-pub use client::{shutdown_driver, RemoteClient};
+pub use client::{RemoteClient, shutdown_driver};
 pub use connection::{AuthSecret, Cancellation, TransportLimits};
 pub use server::{ReadHandler, RemoteServer};
 
 mod events;
 pub use events::{
-    clone_progress_channel, invalidation_channel, worker_frame_channel, ClientCloneProgress,
+    CLONE_PROGRESS_QUEUE_EXHAUSTED, CLONE_PROGRESS_STREAM_CLOSED, ClientCloneProgress,
     ClientInvalidations, ClientWorkerOutput, CloneProgressReceiver, CloneProgressSink,
-    InvalidationReceiver, InvalidationSink, PendingInvalidation, TerminalReceipt,
-    WorkerFrameReceiver, WorkerFrameSink, CLONE_PROGRESS_QUEUE_EXHAUSTED,
-    CLONE_PROGRESS_STREAM_CLOSED, MAX_PENDING_WORKER_FRAMES, WORKER_OUTPUT_QUEUE_EXHAUSTED,
-    WORKER_OUTPUT_STREAM_CLOSED,
+    InvalidationReceiver, InvalidationSink, MAX_PENDING_WORKER_FRAMES, PendingInvalidation,
+    TerminalReceipt, WORKER_OUTPUT_QUEUE_EXHAUSTED, WORKER_OUTPUT_STREAM_CLOSED,
+    WorkerFrameReceiver, WorkerFrameSink, clone_progress_channel, invalidation_channel,
+    worker_frame_channel,
 };
 
 mod ssh_tunnel;
 pub use ssh_tunnel::{SshTunnel, SshTunnelConfig, SshTunnelExit};
 
 mod ssh_probe;
-pub use ssh_probe::{probe_daemon, DaemonProbeState, SshProbeConfig, SshProbeResult};
+pub use ssh_probe::{DaemonProbeState, SshProbeConfig, SshProbeResult, probe_daemon};
 
 mod daemon_artifact;
 pub use daemon_artifact::{
-    load_daemon_artifact_catalog, verify_daemon_artifact_bundle, VerifiedDaemonArtifact,
-    DAEMON_ARTIFACT_TARGETS,
+    DAEMON_ARTIFACT_TARGETS, VerifiedDaemonArtifact, load_daemon_artifact_catalog,
+    verify_daemon_artifact_bundle,
 };
 
 mod ssh_launcher;
@@ -38,22 +38,21 @@ pub use ssh_launcher::{SshDaemonLauncher, SshLauncherConfig, SshLauncherExit, Ss
 
 mod ssh_staging;
 pub use ssh_staging::{
-    append_error, decode_host_capabilities, decode_stage, deliver_staged, discover_ssh_host,
-    discover_ssh_host_for_consent, stage_daemon, SshHostCapabilities, SshStagingConfig,
-    StagedDaemon,
+    SshHostCapabilities, SshStagingConfig, StagedDaemon, append_error, decode_host_capabilities,
+    decode_stage, deliver_staged, discover_ssh_host, discover_ssh_host_for_consent, stage_daemon,
 };
 
 mod ssh_bootstrap;
-pub use ssh_bootstrap::{deliver_owned, prepare_and_launch, OwnedRemoteDaemon};
+pub use ssh_bootstrap::{OwnedRemoteDaemon, deliver_owned, prepare_and_launch};
 
 mod remote_consent;
 pub use remote_consent::{
-    daemon_deployment_consent_request, DaemonDeploymentConsent, DeploymentConsentToken,
+    DaemonDeploymentConsent, DeploymentConsentToken, daemon_deployment_consent_request,
 };
 
 mod ssh_connect;
 pub use ssh_connect::{
-    connect_owned_remote, OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig,
+    OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig, connect_owned_remote,
 };
 
 mod ssh_capture;
@@ -65,18 +64,18 @@ pub use ssh_destination::resolve_ssh_deployment_target;
 
 mod ssh_config;
 pub use ssh_config::{
-    list_ssh_config_hosts, list_ssh_config_hosts_at, MAX_FILE_BYTES as MAX_SSH_CONFIG_FILE_BYTES,
-    MAX_INCLUDE_DEPTH as MAX_SSH_CONFIG_INCLUDE_DEPTH,
+    MAX_FILE_BYTES as MAX_SSH_CONFIG_FILE_BYTES, MAX_INCLUDE_DEPTH as MAX_SSH_CONFIG_INCLUDE_DEPTH,
     MAX_INCLUDE_FILES as MAX_SSH_CONFIG_INCLUDE_FILES, MAX_LINE_BYTES as MAX_SSH_CONFIG_LINE_BYTES,
+    list_ssh_config_hosts, list_ssh_config_hosts_at,
 };
 
 mod ssh_directory;
 pub use ssh_directory::{
-    list_remote_directory, user_known_hosts, user_known_hosts_at, SshDirectoryConfig,
-    LISTING_LIMIT as REMOTE_DIRECTORY_LISTING_LIMIT,
+    LISTING_LIMIT as REMOTE_DIRECTORY_LISTING_LIMIT, SshDirectoryConfig, list_remote_directory,
+    user_known_hosts, user_known_hosts_at,
 };
 
 mod ssh_host_specs;
 pub use ssh_host_specs::{
-    probe_host_specs, SshHostSpecsConfig, PROBE_LIMIT as REMOTE_HOST_SPECS_PROBE_LIMIT,
+    PROBE_LIMIT as REMOTE_HOST_SPECS_PROBE_LIMIT, SshHostSpecsConfig, probe_host_specs,
 };

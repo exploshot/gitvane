@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex, Weak,
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
 

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use providers::oauth::secret::{OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthSecret};
 
@@ -238,11 +238,13 @@ async fn failed_oauth_cleanup_keeps_the_old_profile_discoverable_until_retry() {
     assert!(matches!(result, Err(Error::Store { operation: "replace_oauth_credential", .. })));
     assert_eq!(writes.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.credentials.entries.lock().unwrap().len(), 1);
-    assert!(store::get_provider_profile(&fixture.database, &fixture.id)
-        .unwrap()
-        .unwrap()
-        .oauth
-        .is_some());
+    assert!(
+        store::get_provider_profile(&fixture.database, &fixture.id)
+            .unwrap()
+            .unwrap()
+            .oauth
+            .is_some()
+    );
     fixture.credentials.fail_delete.store(false, Ordering::SeqCst);
     persist_pat_profile_with_credential(
         &fixture.database,
@@ -256,11 +258,13 @@ async fn failed_oauth_cleanup_keeps_the_old_profile_discoverable_until_retry() {
     .unwrap();
     assert_eq!(writes.load(Ordering::SeqCst), 2);
     assert!(fixture.credentials.entries.lock().unwrap().is_empty());
-    assert!(store::get_provider_profile(&fixture.database, &fixture.id)
-        .unwrap()
-        .unwrap()
-        .oauth
-        .is_none());
+    assert!(
+        store::get_provider_profile(&fixture.database, &fixture.id)
+            .unwrap()
+            .unwrap()
+            .oauth
+            .is_none()
+    );
 }
 
 #[tokio::test]

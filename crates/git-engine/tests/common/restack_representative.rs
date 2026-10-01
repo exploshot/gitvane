@@ -291,7 +291,9 @@ fn primitive(case: &Case, history: History, sample: usize) -> Vec<String> {
                 assert_eq!(index.write_tree_to(repo).unwrap(), case.expected);
             }
         }
-        println!("NGG406_REP_PRIMITIVE history={history:?} sample={sample} mode={mode:?} merge_ns={elapsed} conflicts={conflict}");
+        println!(
+            "NGG406_REP_PRIMITIVE history={history:?} sample={sample} mode={mode:?} merge_ns={elapsed} conflicts={conflict}"
+        );
         measured.push(format!("{mode:?}"));
     }
     measured
@@ -384,7 +386,9 @@ fn measure_project_histories() {
                     assert_eq!(tip(scenario.repo(), PR4_BRANCH), scenario.original(PR4_BRANCH));
                 }
             }
-            println!("NGG406_REP_RUN history={history:?} sample={sample} preview_ns={preview_ns} apply_ns={apply_ns}");
+            println!(
+                "NGG406_REP_RUN history={history:?} sample={sample} preview_ns={preview_ns} apply_ns={apply_ns}"
+            );
             for mode in primitive(&case, history, sample) {
                 assert!(primitive_rows.insert((format!("{history:?}"), sample, mode)));
             }

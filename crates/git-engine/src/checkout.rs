@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use git2::{
-    build::CheckoutBuilder, Branch, BranchType, CheckoutNotificationType, ErrorClass, ErrorCode,
-    Repository,
+    Branch, BranchType, CheckoutNotificationType, ErrorClass, ErrorCode, Repository,
+    build::CheckoutBuilder,
 };
 use shared_errors::Error;
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest};
@@ -232,7 +232,7 @@ pub(crate) fn branch_is_merged(
     let head = match repo.head() {
         Ok(head) => head,
         Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
-            return Ok(false)
+            return Ok(false);
         }
         Err(err) => return Err(git_err(operation, err)),
     };

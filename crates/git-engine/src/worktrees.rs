@@ -80,6 +80,7 @@ const INVALID_WORKTREE_NAME: &str = "worktree name is invalid";
 const INVALID_WORKTREE_COMMON_DIRECTORY: &str = "worktree common directory is invalid";
 const INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION: &str =
     "worktree common directory resolves outside the git directory";
+const INVALID_WORKTREE_GITLINK: &str = "worktree .git file does not point to its registration";
 const WORKTREE_PATH_HAS_NO_PARENT: &str = "worktree path has no parent";
 const WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR: &str = "worktree path has no existing ancestor";
 const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a directory";
@@ -964,14 +965,38 @@ pub fn remove_worktree(
         require_linked_worktree(&repo, &target_path, REMOVE_OPERATION, MAIN_WORKTREE_NOT_REMOVABLE)
             .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
     let checkout = worktree.path();
-    if std::fs::symlink_metadata(checkout)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?
-        .file_type()
-        .is_symlink()
-    {
-        return Err(Error::WorktreeRemoveSymlink {
-            worktree_path: path_as_string(checkout, REMOVE_OPERATION)?,
-        });
+    let checkout_exists = match std::fs::symlink_metadata(checkout) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::WorktreeRemoveSymlink {
+                worktree_path: path_as_string(checkout, REMOVE_OPERATION)?,
+            });
+        }
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+    };
+    let name = worktree
+        .name()
+        .map_err(|err| git_err(REMOVE_OPERATION, err))?
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    if checkout_exists {
+        let gitlink = checkout.join(GITLINK_FILE);
+        let metadata = match std::fs::symlink_metadata(&gitlink) {
+            Ok(metadata) => metadata,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
+            }
+            Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+        };
+        if !metadata.is_file() || !worktree_links_match(&admin, checkout)? {
+            return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
+        }
     }
     let state = worktree_state(&repo, &worktree)?;
 
@@ -986,7 +1011,7 @@ pub fn remove_worktree(
     if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
         return Err(Error::WorktreeRemoveDirty { worktree_path: worktree_path.to_string() });
     }
-    if force < FORCE_OVERRIDE_DIRTY {
+    if checkout_exists && force < FORCE_OVERRIDE_DIRTY {
         let linked = open_repository(&state.worktree.path)?;
         let count = worktree_ignored_path_count(&linked)?;
         if count > 0 {
@@ -1000,23 +1025,29 @@ pub fn remove_worktree(
     let parent = checkout
         .parent()
         .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
-    let name = worktree
-        .name()
-        .map_err(|err| git_err(REMOVE_OPERATION, err))?
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
-    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
-    let staging = tempfile::Builder::new()
-        .prefix(REMOVAL_STAGING_PREFIX)
-        .tempdir_in(parent)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    let staged = staging.path().to_path_buf();
-    staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     let admin_staging = tempfile::Builder::new()
         .prefix(REMOVAL_ADMIN_STAGING_PREFIX)
         .tempdir_in(repo.commondir())
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     let staged_admin = admin_staging.path().to_path_buf();
     admin_staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    if !checkout_exists {
+        std::fs::rename(&admin, &staged_admin)
+            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+        std::fs::remove_dir_all(&staged_admin).map_err(|error| {
+            Error::WorktreeStagedDeletionFailed {
+                staging_path: staged_admin.clone(),
+                detail: format!("{}: {error}", staged_admin.display()),
+            }
+        })?;
+        return Ok(state);
+    }
+    let staging = tempfile::Builder::new()
+        .prefix(REMOVAL_STAGING_PREFIX)
+        .tempdir_in(parent)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    let staged = staging.path().to_path_buf();
+    staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     std::fs::rename(checkout, &staged)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
 

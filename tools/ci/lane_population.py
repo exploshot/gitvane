@@ -19,7 +19,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'git-engine': ('git_engine_integration', 1857),
+    'git-engine': ('git_engine_integration', 1860),
     'gitvane-core': ('issue_tracker_origin', 15),
     'store': ('store_integration', 612),
     'ngg': ('ngg_integration', 392),
@@ -57,7 +57,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-cli': '0d76de8fc95c5072d74ec8b4447e950016eabac73510c55c37dcd3efbfad54b2',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1856),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 1859),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 611),
 }
 REQUIRED_TEST_NAMES = {

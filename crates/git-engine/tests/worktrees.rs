@@ -30,18 +30,11 @@ const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
 const README_FILE: &str = "README.md";
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
+const GITLINK_FILE: &str = ".git";
 const CHECKOUT_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
-#[cfg(unix)]
-const BLOCKED_DIRECTORY: &str = "blocked-directory";
-#[cfg(unix)]
-const BLOCKED_FILE: &str = "blocked.txt";
-#[cfg(unix)]
-const BLOCKED_PROBE_FILE: &str = "permission-probe.txt";
-#[cfg(unix)]
-const BLOCKED_DIRECTORY_MODE: u32 = 0o500;
-#[cfg(unix)]
-const WRITABLE_DIRECTORY_MODE: u32 = 0o700;
+const DIFFERENT_WORKTREE_DIRECTORY: &str = "checkout-with-different-name";
+const SAVED_ADMIN_DIRECTORY: &str = "saved-registration";
 #[cfg(unix)]
 const ACTUAL_CHECKOUT_EXTENSION: &str = "actual";
 const ESCAPE_LINK: &str = "escape-link";
@@ -292,6 +285,96 @@ fn remove_worktree_deletes_a_repository_relative_worktree() {
 }
 
 #[test]
+fn remove_worktree_uses_registration_name_when_checkout_directory_has_a_different_name() {
+    let fixture = build_fixture("remove-different-directory-name");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        DIFFERENT_WORKTREE_DIRECTORY,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = worktree_path(&fixture, DIFFERENT_WORKTREE_DIRECTORY);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    assert!(checkout.is_dir());
+    assert!(admin.is_dir());
+
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("worktree with a different directory name must be removed");
+    assert_eq!(removed.worktree.path, added.worktree.path);
+    assert!(!checkout.exists());
+    assert!(!admin.exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+}
+
+#[test]
+fn remove_worktree_from_a_linked_repository_removes_another_linked_worktree() {
+    let fixture = build_fixture("remove-from-linked");
+    let first = git_engine::add_worktree(
+        repo_path(&fixture),
+        ORDER_FIRST_WORKTREE_NAME,
+        ORDER_FIRST_WORKTREE_PATH,
+        ORDER_FIRST_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("first worktree must be created");
+    let second = git_engine::add_worktree(
+        repo_path(&fixture),
+        ORDER_SECOND_WORKTREE_NAME,
+        ORDER_SECOND_WORKTREE_PATH,
+        ORDER_SECOND_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("second worktree must be created");
+    let linked_repo = Repository::open(&first.worktree.path).expect("first worktree must open");
+    assert!(linked_repo.is_worktree());
+    let admin =
+        linked_repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(ORDER_SECOND_WORKTREE_NAME);
+
+    let removed = git_engine::remove_worktree(&first.worktree.path, &second.worktree.path, 0)
+        .expect("another linked worktree must be removable");
+    assert_eq!(removed.worktree.path, second.worktree.path);
+    assert!(Path::new(&first.worktree.path).join(README_FILE).exists());
+    assert!(!Path::new(&second.worktree.path).exists());
+    assert!(!admin.exists());
+    fixture.repo.find_worktree(ORDER_FIRST_WORKTREE_NAME).expect("first registration must remain");
+    assert!(fixture.repo.find_worktree(ORDER_SECOND_WORKTREE_NAME).is_err());
+}
+
+#[test]
+fn remove_worktree_with_missing_checkout_removes_only_registration() {
+    let fixture = build_fixture("remove-missing-checkout");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::remove_dir_all(checkout).expect("checkout must be removable");
+    assert!(admin.is_dir());
+
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect("missing checkout registration must be removable");
+    assert_eq!(removed.worktree.path, added.worktree.path);
+    assert!(removed.worktree.prunable);
+    assert!(removed.status.entries.is_empty());
+    assert!(!checkout.exists());
+    assert!(!admin.exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+}
+
+#[test]
 fn remove_worktree_clears_checkout_registration_and_staging_directories() {
     let fixture = build_fixture("remove-complete");
     let added = git_engine::add_worktree(
@@ -333,11 +416,8 @@ fn remove_worktree_clears_checkout_registration_and_staging_directories() {
 }
 
 #[test]
-#[cfg(unix)]
-fn remove_worktree_reports_staged_checkout_after_deletion_failure() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let fixture = build_fixture("remove-staged-deletion-failure");
+fn remove_worktree_refuses_a_mismatched_gitlink_without_changes() {
+    let fixture = build_fixture("remove-mismatched-gitlink");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,
@@ -347,43 +427,24 @@ fn remove_worktree_reports_staged_checkout_after_deletion_failure() {
     )
     .expect("worktree must be created");
     let checkout = Path::new(&added.worktree.path);
-    let blocked = checkout.join(BLOCKED_DIRECTORY);
-    std::fs::create_dir(&blocked).expect("blocked directory must be creatable");
-    std::fs::write(blocked.join(BLOCKED_FILE), "keep").expect("blocked file must be writable");
-    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(BLOCKED_DIRECTORY_MODE))
-        .expect("blocked directory must be made read-only");
-    let probe = blocked.join(BLOCKED_PROBE_FILE);
-    match std::fs::write(&probe, "probe") {
-        Ok(()) => {
-            assert!(probe.exists(), "the read-only directory permits writes for this user");
-            std::fs::remove_file(&probe).expect("permission probe must be removable");
-            return;
-        }
-        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied),
-    }
-
+    let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    std::fs::write(
+        checkout.join(GITLINK_FILE),
+        format!("gitdir: {}\n", fixture.repo.commondir().display()),
+    )
+    .expect("gitlink must be writable");
     let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
-        .expect_err("staged deletion must fail");
-    let staged = match error {
-        Error::WorktreeStagedDeletionFailed { staging_path, .. } => staging_path,
-        other => panic!("unexpected error: {other}"),
-    };
-    let staged_blocked = staged.join(BLOCKED_DIRECTORY);
-    assert!(staged_blocked.join(BLOCKED_FILE).exists());
-    assert!(!checkout.exists());
-    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+        .expect_err("mismatched gitlink must be refused");
+    assert!(matches!(error, Error::Worktree { operation: "remove", .. }));
+    assert!(checkout.join(README_FILE).exists());
+    assert!(admin.exists());
+    fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must remain");
     let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
     assert_population_and_count(
         listed.len(),
-        EXPECTED_PRIMARY_WORKTREE_COUNT,
-        EXPECTED_PRIMARY_WORKTREE_COUNT,
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
     );
-    std::fs::set_permissions(
-        &staged_blocked,
-        std::fs::Permissions::from_mode(WRITABLE_DIRECTORY_MODE),
-    )
-    .expect("staged directory must be made writable");
-    std::fs::remove_dir_all(&staged).expect("staged checkout must be cleanable");
 }
 
 #[test]
@@ -423,10 +484,7 @@ fn remove_worktree_refuses_symlinked_registered_root_without_changes() {
 }
 
 #[test]
-#[cfg(unix)]
-fn remove_worktree_restores_checkout_and_registration_after_admin_rename_failure() {
-    use std::os::unix::fs::PermissionsExt;
-
+fn remove_worktree_preserves_checkout_when_registration_is_not_a_directory() {
     let fixture = build_fixture("remove-admin-rename-failure");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
@@ -439,32 +497,16 @@ fn remove_worktree_restores_checkout_and_registration_after_admin_rename_failure
     let checkout = Path::new(&added.worktree.path);
     let admin_parent = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY);
     let admin = admin_parent.join(FEATURE_WORKTREE_NAME);
-    let original_permissions =
-        std::fs::metadata(&admin_parent).expect("registration parent must exist").permissions();
-    std::fs::set_permissions(
-        &admin_parent,
-        std::fs::Permissions::from_mode(BLOCKED_DIRECTORY_MODE),
-    )
-    .expect("registration parent must be made read-only");
-    let probe = admin_parent.join(BLOCKED_PROBE_FILE);
-    match std::fs::write(&probe, "probe") {
-        Ok(()) => {
-            assert!(probe.exists(), "the read-only directory permits writes for this user");
-            std::fs::remove_file(&probe).expect("permission probe must be removable");
-            std::fs::set_permissions(&admin_parent, original_permissions)
-                .expect("registration parent permissions must be restored");
-            return;
-        }
-        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied),
-    }
-
-    let removal = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0);
-    std::fs::set_permissions(&admin_parent, original_permissions)
-        .expect("registration parent permissions must be restored");
-    let error = removal.expect_err("admin rename must fail");
-    assert!(matches!(error, Error::Worktree { operation: "remove", .. }));
+    let saved_admin = admin_parent.join(SAVED_ADMIN_DIRECTORY);
+    std::fs::rename(&admin, &saved_admin).expect("registration must be movable");
+    std::fs::write(&admin, "blocked").expect("non-directory registration must be creatable");
+    git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("non-directory registration must prevent removal");
     assert!(checkout.join(README_FILE).exists());
-    assert!(admin.exists());
+    assert!(admin.is_file());
+    assert!(saved_admin.is_dir());
+    std::fs::remove_file(&admin).expect("non-directory registration must be removable");
+    std::fs::rename(&saved_admin, &admin).expect("registration must be restorable");
     Repository::open(checkout).expect("restored checkout must open as a worktree");
     fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must remain");
     let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");

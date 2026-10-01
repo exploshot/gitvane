@@ -114,6 +114,27 @@ impl PullRequestRepository {
             .first(conn)
             .optional()
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
+        Self::write_metadata(conn, record, advance_cache_revision, previous)
+            .map(|(change, _)| change)
+    }
+
+    pub(crate) fn upsert_page_metadata(
+        conn: &mut SqliteConnection,
+        record: &PullRequestRecord,
+        previous: Option<DbPullRequest>,
+    ) -> Result<(PullRequestMetadataChange, Option<CommitOid>)> {
+        record.validated()?;
+        Self::write_metadata(conn, record, false, previous)
+    }
+
+    fn write_metadata(
+        conn: &mut SqliteConnection,
+        record: &PullRequestRecord,
+        advance_cache_revision: bool,
+        previous: Option<DbPullRequest>,
+    ) -> Result<(PullRequestMetadataChange, Option<CommitOid>)> {
+        use crate::sql::schema::pull_request::dsl as pull_request_dsl;
+
         let presence = record.facts.presence;
         let assignees_json = merged_fact(
             presence.assignees,
@@ -307,7 +328,7 @@ impl PullRequestRepository {
                 }
             }
         }
-        Ok(PullRequestMetadataChange {
+        let change = PullRequestMetadataChange {
             inserted: previous.is_none(),
             closed_changed: previous
                 .as_ref()
@@ -320,7 +341,8 @@ impl PullRequestRepository {
                 (stored.provider_repository_id != record.provider_repository_id)
                     .then(|| stored.provider_repository_id.clone())
             }),
-        })
+        };
+        Ok((change, conflict_attempt_head_oid))
     }
 
     pub(crate) fn recompute_stack_membership(

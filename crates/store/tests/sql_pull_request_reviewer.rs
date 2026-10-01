@@ -27,6 +27,7 @@ const MATCHING_POPULATION: usize = 2;
 const PATH_SHAPED_LOGIN: &str = "../etc/passwd";
 const PRESET_SEEDED_POPULATION: usize = 2;
 const MIXED_CASE_ACCOUNT_LOGIN: &str = "OctoCat";
+const MIXED_PAGE_ITEMS: usize = 4;
 
 fn seed_provider(connection: &mut diesel::SqliteConnection) {
     store::upsert_provider_account(connection, &provider_account()).expect("account written");
@@ -325,6 +326,83 @@ fn a_page_without_a_reviewer_field_keeps_the_cached_set_and_an_empty_set_clears_
         "an explicitly empty reviewer set must clear every row, found {emptied:?}"
     );
     assert!(matching_numbers(&mut connection, ACCOUNT_LOGIN).is_empty());
+}
+
+#[test]
+fn multi_item_page_replaces_only_present_reviewer_sets() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let head = seeded_oid(HEAD_SEED);
+
+    ingest(
+        &mut connection,
+        1,
+        vec![
+            observation(
+                REQUESTED_NUMBER,
+                &head,
+                None,
+                Some(vec![reviewer(
+                    ACCOUNT_LOGIN,
+                    PullRequestReviewerKind::User,
+                    PullRequestReviewerState::Requested,
+                )]),
+            ),
+            observation(
+                AUTHOR_ONLY_NUMBER,
+                &head,
+                None,
+                Some(vec![reviewer(
+                    OTHER_LOGIN,
+                    PullRequestReviewerKind::User,
+                    PullRequestReviewerState::Requested,
+                )]),
+            ),
+        ],
+    );
+    let first_id = record_for(&mut connection, REQUESTED_NUMBER).id;
+    let second_id = record_for(&mut connection, AUTHOR_ONLY_NUMBER).id;
+
+    let page_items = vec![
+        observation(
+            REQUESTED_NUMBER,
+            &head,
+            None,
+            Some(vec![reviewer(
+                OTHER_LOGIN,
+                PullRequestReviewerKind::User,
+                PullRequestReviewerState::Approved,
+            )]),
+        ),
+        observation(AUTHOR_ONLY_NUMBER, &head, None, None),
+        observation(
+            TEAM_ONLY_NUMBER,
+            &head,
+            None,
+            Some(vec![reviewer(
+                ACCOUNT_LOGIN,
+                PullRequestReviewerKind::Team,
+                PullRequestReviewerState::Requested,
+            )]),
+        ),
+        observation(APPROVED_NUMBER, &head, None, Some(Vec::new())),
+    ];
+    assert_eq!(page_items.len(), MIXED_PAGE_ITEMS);
+    let outcome = ingest(&mut connection, 2, page_items);
+
+    assert_eq!(outcome.inserted, 2);
+    assert_eq!(outcome.updated, 2);
+    assert_eq!(outcome.reviewer_replacement.removed, 1);
+    assert_eq!(outcome.reviewer_replacement.inserted, 2);
+    assert_eq!(record_for(&mut connection, REQUESTED_NUMBER).id, first_id);
+    assert_eq!(record_for(&mut connection, AUTHOR_ONLY_NUMBER).id, second_id);
+    assert_eq!(reviewers_of(&mut connection, &first_id), vec![OTHER_LOGIN.to_string()]);
+    assert_eq!(reviewers_of(&mut connection, &second_id), vec![OTHER_LOGIN.to_string()]);
+    let third_id = record_for(&mut connection, TEAM_ONLY_NUMBER).id;
+    assert_eq!(reviewers_of(&mut connection, &third_id), vec![ACCOUNT_LOGIN.to_string()]);
+    let fourth_id = record_for(&mut connection, APPROVED_NUMBER).id;
+    assert!(reviewers_of(&mut connection, &fourth_id).is_empty());
 }
 
 #[test]

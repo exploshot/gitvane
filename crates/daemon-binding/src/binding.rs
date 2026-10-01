@@ -79,6 +79,7 @@ const DUPLICATE_JOB: &str = "remote request is already executing";
 const CANCELLED: &str = "remote request was cancelled";
 const INDEX_JOIN_FAILED: &str = "remote history index did not stop";
 const WATCH_FAILED: &str = "remote watcher failed";
+const WATCH_RESTARTED: &str = "watcher repeatedly requested a restart";
 const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
 const WATCH_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 const WATCH_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(2);
@@ -303,6 +304,7 @@ struct Lifecycle {
     watches_drained: Notify,
     watch_failed: AtomicBool,
     watch_retries_exhausted: AtomicBool,
+    watch_failure_reason: Mutex<Option<String>>,
     workers: AtomicUsize,
     workers_drained: Notify,
     worker_failed: AtomicBool,
@@ -319,6 +321,7 @@ where
     Fut: Future<Output = Result<WatchOutcome>>,
 {
     let mut attempts = 0;
+    let mut last_error = None;
     loop {
         if repository.checkpoint().is_err() {
             return Ok(());
@@ -332,14 +335,19 @@ where
         }
         match outcome {
             Ok(WatchOutcome::Revoked) => return Ok(()),
-            Ok(WatchOutcome::Restart) | Err(_) => {}
+            Ok(WatchOutcome::Restart) => {}
+            Err(error) => last_error = Some(error),
         }
         if repository.checkpoint().is_err() {
             return Ok(());
         }
         attempts += 1;
         if attempts >= WATCH_RETRY_MAX_ATTEMPTS {
-            return Err(Error::RemoteWatchRetriesExhausted { attempts });
+            let reason = match last_error {
+                Some(error) => error.to_string(),
+                None => WATCH_RESTARTED.to_owned(),
+            };
+            return Err(Error::RemoteWatchRetriesExhausted { attempts, reason });
         }
         let multiplier = 1 << (attempts - 1);
         let delay =
@@ -497,8 +505,9 @@ impl DaemonReadBinding {
                     }
                 })
                 .await;
-                if matches!(&result, Err(Error::RemoteWatchRetriesExhausted { .. })) {
+                if let Err(Error::RemoteWatchRetriesExhausted { reason, .. }) = &result {
                     lifecycle.watch_retries_exhausted.store(true, Ordering::Release);
+                    *cleanup_lock(&lifecycle.watch_failure_reason) = Some(reason.clone());
                 }
                 if result.is_err() {
                     lifecycle.watch_failed.store(true, Ordering::Release);
@@ -566,8 +575,14 @@ impl DaemonReadBinding {
             if self.lifecycle.jobs.load(Ordering::Acquire) == 0 {
                 if self.lifecycle.watch_failed.load(Ordering::Acquire) {
                     if self.lifecycle.watch_retries_exhausted.load(Ordering::Acquire) {
+                        let reason =
+                            match cleanup_lock(&self.lifecycle.watch_failure_reason).as_ref() {
+                                Some(reason) => reason.clone(),
+                                None => WATCH_FAILED.to_owned(),
+                            };
                         return Err(Error::RemoteWatchRetriesExhausted {
                             attempts: WATCH_RETRY_MAX_ATTEMPTS,
+                            reason,
                         });
                     }
                     return Err(refusal(WATCH_FAILED));

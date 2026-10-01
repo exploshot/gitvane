@@ -25,6 +25,52 @@ const OTHER_LOGIN: &str = "hubot";
 const CACHE_REVISION_QUERY: &str =
     "SELECT revision FROM pull_request_cache_revision WHERE provider_repository_id = ?1";
 
+#[test]
+fn pull_request_listing_reports_overflow_to_review_precompute() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    connection.batch_execute("DELETE FROM pull_request;").expect("clear seeded pull request");
+    let repository_id = seeded_id(PROVIDER_REPOSITORY_ID_SEED);
+    let expected_rows = PULL_REQUEST_LIST_LIMIT + 1;
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    connection
+        .transaction::<(), diesel::result::Error, _>(|conn| {
+            for number in 1..=expected_rows {
+                diesel::insert_into(pr_dsl::pull_request)
+                    .values((
+                        pr_dsl::id.eq(RecordId::generate().expect("record id")),
+                        pr_dsl::provider_repository_id.eq(&repository_id),
+                        pr_dsl::remote_pull_request_id.eq(format!("pr-{number}")),
+                        pr_dsl::number.eq(i32::try_from(number).expect("fixture number")),
+                        pr_dsl::title.eq("title"),
+                        pr_dsl::state.eq(PullRequestState::Open),
+                        pr_dsl::head_oid.eq(head.clone()),
+                        pr_dsl::fetched_at.eq(BASE_TIMESTAMP),
+                    ))
+                    .execute(conn)?;
+            }
+            Ok(())
+        })
+        .expect("seed pull requests");
+
+    let population: i64 = pr_dsl::pull_request
+        .filter(pr_dsl::provider_repository_id.eq(&repository_id))
+        .count()
+        .get_result(&mut connection)
+        .expect("pull request population");
+    assert_eq!(population, expected_rows);
+    assert!(population > PULL_REQUEST_LIST_LIMIT);
+
+    let result = store::list_pull_requests(&mut connection, &repository_id);
+    assert!(matches!(
+        result,
+        Err(Error::Store { operation: "pull_request_list", detail, .. })
+            if detail.contains("list exceeds")
+    ));
+}
+
 #[derive(diesel::QueryableByName)]
 struct CacheRevisionRow {
     #[diesel(sql_type = diesel::sql_types::BigInt)]

@@ -2,8 +2,9 @@
 
 use diesel::prelude::*;
 use store::{
-    RecordId, STACK_OPERATION_RETENTION_LIMIT, StackOperationRecord, StackOperationStateRecord,
-    StoredStackOperationKind, StoredStackResolutionTier, StoredStackStepState,
+    RecordId, STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_OPERATION_RETENTION_LIMIT,
+    StackOperationRecord, StackOperationStateRecord, StoredStackOperationKind,
+    StoredStackResolutionTier, StoredStackStepState,
 };
 
 use crate::sql_support::{
@@ -36,6 +37,39 @@ fn operation_with_id(id: RecordId, state: StackOperationStateRecord) -> StackOpe
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     }
+}
+
+#[test]
+fn incomplete_operation_listing_reports_overflow_before_recovery_can_miss_a_row() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+    let expected_rows = STACK_INCOMPLETE_OPERATION_LIST_LIMIT + 1;
+    for offset in 0..expected_rows {
+        let id = RecordId::generate().expect("operation id");
+        let mut operation = operation_with_id(id, StackOperationStateRecord::Running);
+        operation.created_at_unix_ms += offset;
+        operation.updated_at_unix_ms += offset;
+        store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+    }
+
+    use store::sql_schema::stack_operation::dsl as operation_dsl;
+    let population: i64 = operation_dsl::stack_operation
+        .filter(operation_dsl::repository_identity.eq(STACK_REPOSITORY_IDENTITY))
+        .filter(operation_dsl::state.eq("running"))
+        .count()
+        .get_result(&mut connection)
+        .expect("operation population");
+    assert_eq!(population, expected_rows);
+    assert!(population > STACK_INCOMPLETE_OPERATION_LIST_LIMIT);
+
+    let result =
+        store::list_incomplete_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY);
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Store { operation: "stack_operation_list_incomplete", detail, .. })
+            if detail.contains("list exceeds")
+    ));
 }
 
 #[test]

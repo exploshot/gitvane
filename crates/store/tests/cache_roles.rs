@@ -315,6 +315,26 @@ fn cleanup_quarantines_foreign_cache_candidate_without_blocking_startup() {
     assert_eq!(std::fs::read(foreign).unwrap(), b"foreign cache bytes");
 }
 
+#[cfg(unix)]
+#[test]
+fn cleanup_propagates_inactive_cache_open_permission_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let cli = store::CacheInstance::cli().unwrap();
+    let (database, _) = store::open_cache_store(root.path(), &cli).unwrap();
+    drop(database);
+    let files = cache_files(root.path());
+    assert_eq!(files.len(), 1);
+    let candidate = root.path().join(&files[0]);
+    std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(std::fs::OpenOptions::new().read(true).write(true).open(&candidate).is_err());
+
+    let daemon = store::CacheInstance::daemon().unwrap();
+    let result = store::open_cache_store(root.path(), &daemon);
+    assert!(matches!(result, Err(shared_errors::Error::Store { operation: "open_cache", .. })));
+}
+
 #[test]
 fn cleanup_does_not_initialize_an_instance_file_before_its_owner() {
     let root = tempfile::tempdir().unwrap();

@@ -5,10 +5,10 @@ use crate::sql::db_models::{
     DbNewStackOperationRestoreEdge, DbNewStackOperationStep, DbStackEdge, DbStackOperation,
     DbStackOperationRestoreEdge, DbStackOperationStep, operation_state_to_columns,
 };
-use crate::sql::error::map_backend_error;
+use crate::sql::error::{list_limit_exceeded, map_backend_error};
 use crate::sql::limits::{
-    STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_OPERATION_FOR_STACK_LIST_LIMIT,
-    STACK_OPERATION_RETENTION_LIMIT,
+    LIST_OVERFLOW_PROBE_ROWS, STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
+    STACK_OPERATION_FOR_STACK_LIST_LIMIT, STACK_OPERATION_RETENTION_LIMIT,
 };
 use crate::sql::stack_records::{
     StackEdgeRecord, StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
@@ -160,11 +160,18 @@ impl StackOperationRepository {
             .filter(operation_dsl::state.eq_any(INCOMPLETE_STATES))
             .select(DbStackOperation::as_select())
             .order(operation_dsl::created_at.asc())
-            .limit(STACK_INCOMPLETE_OPERATION_LIST_LIMIT)
+            .limit(STACK_INCOMPLETE_OPERATION_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| {
                 map_backend_error(LIST_INCOMPLETE_OPERATION, STACK_OPERATION_TABLE, error)
             })?;
+        if rows.len() > STACK_INCOMPLETE_OPERATION_LIST_LIMIT as usize {
+            return Err(list_limit_exceeded(
+                LIST_INCOMPLETE_OPERATION,
+                STACK_OPERATION_TABLE,
+                STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
+            ));
+        }
         let mut records = Vec::with_capacity(rows.len());
         for row in rows {
             let steps = Self::steps_for_operation(conn, &row.id)?;
@@ -190,11 +197,18 @@ impl StackOperationRepository {
             .filter(operation_dsl::state.eq_any(RECOVERABLE_STATES))
             .select(DbStackOperation::as_select())
             .order(operation_dsl::created_at.asc())
-            .limit(STACK_INCOMPLETE_OPERATION_LIST_LIMIT)
+            .limit(STACK_INCOMPLETE_OPERATION_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
             .load(conn)
             .map_err(|error| {
                 map_backend_error(LIST_RECOVERABLE_OPERATION, STACK_OPERATION_TABLE, error)
             })?;
+        if rows.len() > STACK_INCOMPLETE_OPERATION_LIST_LIMIT as usize {
+            return Err(list_limit_exceeded(
+                LIST_RECOVERABLE_OPERATION,
+                STACK_OPERATION_TABLE,
+                STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
+            ));
+        }
         let mut records = Vec::with_capacity(rows.len());
         for row in rows {
             let steps = Self::steps_for_operation(conn, &row.id)?;

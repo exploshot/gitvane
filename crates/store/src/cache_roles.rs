@@ -4,12 +4,16 @@ use std::sync::OnceLock;
 
 use redb::{Database, ReadableTable, TableHandle};
 #[cfg(unix)]
-use rustix::fs::{AtFlags, Dir, Mode, OFlags, linkat, mkdirat, openat, renameat, unlinkat};
+use rustix::fs::{
+    AtFlags, Dir, FileType, Mode, OFlags, linkat, mkdirat, openat, renameat, statat, unlinkat,
+};
 use shared_errors::Result;
 
 use crate::cache_compaction::{
     CacheCompaction, compact_if_fragmented, report as report_compaction,
 };
+#[cfg(unix)]
+use crate::db::CacheFileStatus;
 use crate::error::{store_err, store_failure};
 use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};
 use crate::secure_fs::open_private_directory;
@@ -298,28 +302,28 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
         if !candidate.role.clears_inactive() || candidate == *instance {
             continue;
         }
-        let file = match open_existing_cache_file(directory, &name) {
-            Ok(file) => file,
-            Err(_) => {
-                retained_invalid += 1;
-                residues.push(CacheCleanupResidue::Invalid { location: name });
-                continue;
-            }
-        };
+        if !is_regular_cache_candidate(directory, &name)? {
+            retained_invalid += 1;
+            residues.push(CacheCleanupResidue::Invalid { location: name });
+            continue;
+        }
+        let file = open_existing_cache_file(directory, &name)?;
         if file_length(&file)? == 0 {
             retained_invalid += 1;
             residues.push(CacheCleanupResidue::Invalid { location: name });
             continue;
         }
         let identity = file_identity_from_file(&file)?;
-        let database = match crate::db::try_open_file(file) {
-            Ok(Some(database)) if validate_identity(&database, &candidate).is_ok() => database,
-            Ok(Some(_)) | Err(_) => {
+        let database = match crate::db::try_open_file(file)? {
+            CacheFileStatus::Open(database) if validate_identity(&database, &candidate).is_ok() => {
+                database
+            }
+            CacheFileStatus::Open(_) | CacheFileStatus::Invalid => {
                 retained_invalid += 1;
                 residues.push(CacheCleanupResidue::Invalid { location: name });
                 continue;
             }
-            Ok(None) => {
+            CacheFileStatus::Active => {
                 retained_active += 1;
                 residues.push(CacheCleanupResidue::Active { location: name });
                 continue;
@@ -348,14 +352,7 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
             }
             Err(error) => return Err(store_err("claim_inactive", CACHE_PATH_SUBJECT)(error)),
         }
-        let claimed = match open_existing_cache_file(&quarantine, &name) {
-            Ok(file) => file,
-            Err(_) => {
-                retained_invalid += 1;
-                residues.push(CacheCleanupResidue::Invalid { location: quarantine_name });
-                continue;
-            }
-        };
+        let claimed = open_existing_cache_file(&quarantine, &name)?;
         if file_identity_from_file(&claimed)? != identity {
             retained_invalid += 1;
             residues.push(CacheCleanupResidue::Invalid { location: quarantine_name });
@@ -382,6 +379,13 @@ enum QuarantineCleanup {
     Removed,
     Active,
     Invalid,
+}
+
+#[cfg(unix)]
+fn is_regular_cache_candidate(directory: &File, name: &str) -> Result<bool> {
+    let metadata = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(store_err("inspect_cache", CACHE_PATH_SUBJECT))?;
+    Ok(FileType::from_raw_mode(metadata.st_mode) == FileType::RegularFile)
 }
 
 #[cfg(unix)]
@@ -414,12 +418,12 @@ fn cleanup_quarantine(directory: &File, quarantine_name: &str) -> Result<Quarant
     let Some(candidate) = parse_cache_file(name) else {
         return Ok(QuarantineCleanup::Invalid);
     };
-    let file = match open_existing_cache_file(&quarantine, name) {
-        Ok(file) => file,
-        Err(_) => return Ok(QuarantineCleanup::Invalid),
-    };
-    match crate::db::try_open_file(file) {
-        Ok(Some(database)) if validate_identity(&database, &candidate).is_ok() => {
+    if !is_regular_cache_candidate(&quarantine, name)? {
+        return Ok(QuarantineCleanup::Invalid);
+    }
+    let file = open_existing_cache_file(&quarantine, name)?;
+    match crate::db::try_open_file(file)? {
+        CacheFileStatus::Open(database) if validate_identity(&database, &candidate).is_ok() => {
             unlinkat(&quarantine, name, AtFlags::empty())
                 .map_err(store_err("remove_inactive", CACHE_PATH_SUBJECT))?;
             drop(database);
@@ -427,8 +431,8 @@ fn cleanup_quarantine(directory: &File, quarantine_name: &str) -> Result<Quarant
                 .map_err(store_err("remove_quarantine", CACHE_PATH_SUBJECT))?;
             Ok(QuarantineCleanup::Removed)
         }
-        Ok(None) => Ok(QuarantineCleanup::Active),
-        Ok(Some(_)) | Err(_) => Ok(QuarantineCleanup::Invalid),
+        CacheFileStatus::Active => Ok(QuarantineCleanup::Active),
+        CacheFileStatus::Open(_) | CacheFileStatus::Invalid => Ok(QuarantineCleanup::Invalid),
     }
 }
 

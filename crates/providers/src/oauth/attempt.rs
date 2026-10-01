@@ -186,6 +186,7 @@ struct Attempt {
     cancelled: AtomicBool,
     publication_started: AtomicBool,
     publication_gate: Arc<Mutex<()>>,
+    poll_gate: Mutex<()>,
     cancel: Notify,
     settled: AtomicBool,
     settled_notify: Notify,
@@ -202,6 +203,7 @@ impl Attempt {
             cancelled: AtomicBool::new(false),
             publication_started: AtomicBool::new(false),
             publication_gate: Arc::new(Mutex::new(())),
+            poll_gate: Mutex::new(()),
             cancel: Notify::new(),
             settled: AtomicBool::new(false),
             settled_notify: Notify::new(),
@@ -364,6 +366,7 @@ impl SignInRegistry {
             return attempt.snapshot(self.clock.as_ref()).await;
         }
         attempt.cancel();
+        let _poll = attempt.poll_gate.lock().await;
         attempt.pending.lock().await.take();
         attempt
             .finish(
@@ -523,9 +526,19 @@ impl SignInRegistry {
                     .await;
                 return Ok(());
             }
-            match poll_device_token(&self.transport, config.client_id(), &authorization.device_code)
-                .await?
-            {
+            let _poll = attempt.poll_gate.lock().await;
+            if attempt.is_cancelled() {
+                return Ok(());
+            }
+            let response = tokio::select! {
+                biased;
+                () = attempt.cancel.notified() => return Ok(()),
+                response = poll_device_token(&self.transport, config.client_id(), &authorization.device_code) => response,
+            };
+            if attempt.is_cancelled() {
+                return Ok(());
+            }
+            match response? {
                 DevicePoll::Pending => {}
                 DevicePoll::SlowDown => {
                     interval = next_interval(interval);
@@ -551,6 +564,7 @@ impl SignInRegistry {
                     return Ok(());
                 }
                 DevicePoll::Granted(token) => {
+                    drop(_poll);
                     return self.complete(attempt, config, scope_profile, *token, &scopes).await;
                 }
             }

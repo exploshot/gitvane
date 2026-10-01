@@ -1023,7 +1023,7 @@ async fn a_recreated_window_label_refuses_the_old_subscriptions_acknowledgement(
 }
 
 #[tokio::test]
-async fn failed_channel_send_clears_the_subscriber_and_retires_the_session() {
+async fn failed_channel_send_does_not_consume_credit_and_retires_the_session() {
     let harness = Harness::unsubscribed().await;
     let route = harness.route(MAIN);
     let endpoint = harness.endpoint.as_str();
@@ -1042,10 +1042,13 @@ async fn failed_channel_send_clears_the_subscriber_and_retires_the_session() {
     let missing = harness.owner.output_ready().unwrap_err();
     assert_eq!(IpcError::from(missing), transport_error(SUBSCRIBER_MISSING));
 
-    let replaced = harness.owner.subscribe_output(capture(&harness.outputs)).unwrap_err();
-    assert_eq!(IpcError::from(replaced), transport_error(SUBSCRIPTION_UNACKNOWLEDGED));
-    harness.service.acknowledge_worker_output(&harness.main, subscription.id, 1).unwrap();
-    harness.subscribe();
+    let unsent =
+        harness.service.acknowledge_worker_output(&harness.main, subscription.id, 1).unwrap_err();
+    assert_eq!(IpcError::from(unsent), transport_error(ACKNOWLEDGEMENT_OUT_OF_RANGE));
+    let replaced =
+        harness.service.subscribe_worker_output(&harness.main, capture(&harness.outputs)).unwrap();
+    assert_ne!(replaced.id, subscription.id, "subscription ids must never be reused");
+    harness.owner.output_ready().unwrap();
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
     assert_eq!(harness.script.launches(), 1, "expected vs actual host launches");
     let (result, peers) = harness.cleanup().await;

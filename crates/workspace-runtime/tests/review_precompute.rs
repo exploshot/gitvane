@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, Notify, Semaphore};
 use workspace_runtime::review_precompute::{
     complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
     precompute_manifest_current, ReviewPrecomputeQueue, ReviewPrecomputeStatus,
-    REVIEW_PRECOMPUTE_CAPACITY,
+    REVIEW_PRECOMPUTE_CAPACITY, REVIEW_PRECOMPUTE_TOTAL_CAPACITY,
 };
 
 const TEST_DEADLINE: Duration = Duration::from_secs(2);
@@ -602,6 +602,30 @@ async fn cancelling_an_admitted_job_promotes_the_oldest_backlog_job() {
     );
     assert!(queue.failure("overflow", "head").expect("overflow failure lookup").is_none());
     queue.cancel_account("account").expect("cancel remaining work");
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
+async fn total_capacity_rejects_distinct_jobs_beyond_backlog_and_running_limit() {
+    let queue = ReviewPrecomputeQueue::default();
+    for number in 0..REVIEW_PRECOMPUTE_TOTAL_CAPACITY {
+        queue
+            .enqueue(
+                "account".into(),
+                format!("review-{number}"),
+                "head".into(),
+                std::future::pending(),
+            )
+            .expect("enqueue within total capacity");
+    }
+    let error = queue
+        .enqueue("account".into(), "overflow".into(), "head".into(), std::future::pending())
+        .expect_err("reject beyond total capacity");
+    let shared_errors::Error::ReviewPrecomputeCapacityBusy { capacity } = error else {
+        panic!("unexpected capacity error");
+    };
+    assert_eq!(capacity, REVIEW_PRECOMPUTE_TOTAL_CAPACITY as u32);
+    assert!(queue.progress("overflow", "head").expect("rejected job has no progress").is_none());
     queue.shutdown_and_drain().await.expect("drain");
 }
 

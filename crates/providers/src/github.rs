@@ -7,7 +7,7 @@ use shared_types::{
 };
 
 use crate::contract::{
-    capability::{Capability, CapabilityOutcome, CapabilitySet},
+    capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
     dto::*,
     identity::*,
     time::Timestamp,
@@ -20,6 +20,10 @@ use crate::transport::{
 use crate::wire;
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
+pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
+const GHES_REST_SUFFIX: &str = "/api/v3";
+const INVALID_GHES_ORIGINS: &str =
+    "GitHub Enterprise API origin must match the web origin with /api/v3";
 pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
 pub const MAX_OBSERVED_NATIVE_STACK_PAGES: usize = 100;
 pub const MAX_GITHUB_ISSUE_SCAN_PAGES: usize = 10;
@@ -60,6 +64,13 @@ impl GithubAdapter {
     pub fn new(client: ApiClient) -> Result<Self> {
         if client.scope().instance().kind() != ProviderKind::GitHub {
             return Err(wire::rejected("provider kind"));
+        }
+        let instance = client.scope().instance();
+        if instance.deployment() == Deployment::SelfHosted
+            && instance.origin().canonical()
+                != format!("{}{GHES_REST_SUFFIX}", instance.web_origin().canonical())
+        {
+            return Err(wire::rejected(INVALID_GHES_ORIGINS));
         }
         Ok(Self { client })
     }
@@ -106,6 +117,28 @@ impl GithubAdapter {
         CapabilitySet::from_supported(&supported)
     }
 
+    pub fn capabilities_for_version(&self, version: &ServerVersion) -> Result<CapabilitySet> {
+        match (self.scope().instance().deployment(), version) {
+            (Deployment::Cloud, ServerVersion::Cloud) => Ok(self.capabilities()),
+            (Deployment::SelfHosted, ServerVersion::SelfHosted { .. })
+                if version.at_least(&MINIMUM_GHES_VERSION)
+                    && !version.at_least(&NEXT_UNVERIFIED_GHES_VERSION) =>
+            {
+                Ok(self.capabilities())
+            }
+            _ => Err(Error::Provider {
+                provider: self.scope().instance().kind().label().to_owned(),
+                detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),
+            }),
+        }
+    }
+
+    pub async fn verified_capabilities(&self) -> Result<(ServerVersion, CapabilitySet)> {
+        let version = self.verify_connection().await?;
+        let capabilities = self.capabilities_for_version(&version)?;
+        Ok((version, capabilities))
+    }
+
     pub async fn verify_connection(&self) -> Result<crate::contract::capability::ServerVersion> {
         self.verify_account().await?;
         if self.scope().instance().deployment() == Deployment::Cloud {
@@ -113,13 +146,8 @@ impl GithubAdapter {
         }
         let value = self.client.get(&["meta"]).await?;
         let release = wire::text(&value, "installed_version")?;
-        let version = crate::contract::capability::ServerVersion::SelfHosted { release };
-        if !version.at_least(&MINIMUM_GHES_VERSION) {
-            return Err(Error::Provider {
-                provider: self.scope().instance().kind().label().to_owned(),
-                detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),
-            });
-        }
+        let version = ServerVersion::SelfHosted { release };
+        self.capabilities_for_version(&version)?;
         Ok(version)
     }
 
@@ -191,7 +219,7 @@ impl GithubAdapter {
         if resolved.remote_id != *repository.remote_id() {
             return Err(wire::rejected("repository identity changed"));
         }
-        Ok(vec!["repositories".into(), repository.remote_id().as_str().into()])
+        self.resolved_repository_path(repository, &resolved)
     }
 
     async fn repository_path_once(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
@@ -206,7 +234,20 @@ impl GithubAdapter {
         if resolved.remote_id != *repository.remote_id() {
             return Err(wire::rejected("repository identity changed"));
         }
-        Ok(vec!["repositories".into(), repository.remote_id().as_str().into()])
+        self.resolved_repository_path(repository, &resolved)
+    }
+
+    fn resolved_repository_path(
+        &self,
+        repository: &RepositoryIdentity,
+        resolved: &RepositorySummary,
+    ) -> Result<Vec<String>> {
+        if self.scope().instance().deployment() == Deployment::Cloud {
+            return Ok(vec!["repositories".into(), repository.remote_id().as_str().into()]);
+        }
+        let locator = RepositoryLocator::parse(&resolved.full_path)?;
+        let (owner, name) = locator.require_flat()?;
+        Ok(vec!["repos".into(), owner.into(), name.into()])
     }
 
     pub async fn list_change_requests(
@@ -455,7 +496,9 @@ impl GithubAdapter {
             Ok(json!({"path":path, "body":comment.body, "line":comment.line,
                 "side":match comment.side { DiffSide::Original => "LEFT", DiffSide::Modified => "RIGHT" }}))
         }).collect::<Result<Vec<_>>>()?;
-        let outcome = self.client.post(&["repositories", repository.remote_id().as_str(), "pulls", &positive_number(number)?, "reviews"],
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?, "reviews".into()]);
+        let outcome = self.client.post(&borrow_path(&path),
             json!({"body":draft.body,"event":event,"commit_id":expected_head,"comments":comments})).await?;
         map_write(outcome, parse_review)
     }
@@ -541,6 +584,9 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         cursor: PageCursor,
     ) -> Result<CapabilityOutcome<Page<ProviderStack>>> {
+        if !self.capabilities().supports(Capability::NativeStacks) {
+            return Ok(CapabilityOutcome::unavailable(Capability::NativeStacks));
+        }
         let mut path = self.stack_repository_path(repository).await?;
         path.push("stacks".into());
         let outcome = self
@@ -595,6 +641,9 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         stack_number: u64,
     ) -> Result<CapabilityOutcome<ProviderStack>> {
+        if !self.capabilities().supports(Capability::NativeStacks) {
+            return Ok(CapabilityOutcome::unavailable(Capability::NativeStacks));
+        }
         let mut path = self.stack_repository_path(repository).await?;
         path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
         let outcome =
@@ -615,6 +664,7 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         pull_requests_bottom_to_top: &[u64],
     ) -> Result<WriteOutcome<ProviderStack>> {
+        pre_send(self.capabilities().require(Capability::NativeStacks))?;
         if pull_requests_bottom_to_top.is_empty()
             || pull_requests_bottom_to_top.len() > MAX_NATIVE_STACK_PULL_REQUESTS
         {
@@ -659,6 +709,7 @@ impl GithubAdapter {
         stack_number: u64,
         pull_request_number: u64,
     ) -> Result<WriteOutcome<ProviderStack>> {
+        pre_send(self.capabilities().require(Capability::NativeStacks))?;
         pre_send(positive(pull_request_number, "pull request number"))?;
         pre_send(self.reject_cross_fork(repository, pull_request_number).await)?;
         let mut path = pre_send(self.stack_repository_path(repository).await)?;
@@ -701,6 +752,7 @@ impl GithubAdapter {
         stack_number: u64,
         pull_request_number: u64,
     ) -> Result<WriteOutcome<ProviderStack>> {
+        pre_send(self.capabilities().require(Capability::NativeStacks))?;
         pre_send(positive(pull_request_number, "pull request number"))?;
         let mut path = pre_send(self.stack_repository_path(repository).await)?;
         path.extend([

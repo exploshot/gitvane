@@ -46,7 +46,7 @@ export function usePullRequestFactRefresh(): Promise<void> {
         void dashboard.reload()
       }
     }).then(stop => {
-      if (!alive) { stop(); return }
+      if (!alive) { stop(); listenerReady(); return }
       unlisten = stop
       listenerReady()
     }).catch(() => {

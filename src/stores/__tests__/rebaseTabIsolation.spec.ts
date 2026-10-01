@@ -8,7 +8,7 @@ import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(), executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(),
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -35,6 +35,7 @@ beforeEach(() => {
   commands.getRepositoryStatus.mockResolvedValue({
     status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] },
   })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: rootCommit.sha })
 })
 
 function openTwoTabs() {

@@ -12,7 +12,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -39,6 +39,7 @@ beforeEach(() => {
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [{ ...main, isHead: false }, { ...topic, isHead: true }] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { ...status, head: 'topic', headSha: childCommit.sha } })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: rootCommit.sha })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [worktree] })
   commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree, isCurrent: true, status: { ...status, head: 'topic', headSha: childCommit.sha } } })
   commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({ status: 'ok', data: paths.map(path => ({ path, state: { worktree, isCurrent: true, status: { ...status, head: 'topic', headSha: childCommit.sha } }, error: null })) }))

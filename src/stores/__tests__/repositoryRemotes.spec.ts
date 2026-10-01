@@ -9,7 +9,7 @@ import type { CommitNode, RemoteEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   listRemotes: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(),
-  getRepositoryStatus: vi.fn(), getCommitIndexStatus: vi.fn(),
+  getRepositoryStatus: vi.fn(), getCommitIndexStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -18,6 +18,7 @@ const otherRepoPath = '/other-repo'
 const graph: CommitNode[] = []
 const origin: RemoteEntry = { name: 'origin', sanitizedUrl: 'https://github.com/exploshot/next-git-gui.git' }
 const otherOrigin: RemoteEntry = { name: 'origin', sanitizedUrl: 'https://github.com/exploshot/next-git-gui-other.git' }
+const CHANGE_TOKEN = 'a'.repeat(40)
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -27,6 +28,7 @@ beforeEach(() => {
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: null, headSha: null, detached: false, entries: [] } })
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
 })
 
 describe('repository remote entries', () => {

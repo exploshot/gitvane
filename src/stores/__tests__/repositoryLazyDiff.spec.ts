@@ -10,7 +10,7 @@ import type { DiffFile, DiffFileSummary, IpcError, Result } from '@/types/genera
 
 const commands = vi.hoisted(() => ({
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageHunk: vi.fn(),
-  getRepositoryStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(),
+  getRepositoryStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryChangeToken: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -37,6 +37,7 @@ beforeEach(() => {
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: childCommit.sha })
 })
 
 describe('NGG-135 selected-file diff loading', () => {

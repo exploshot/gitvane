@@ -21,8 +21,10 @@ const ACCOUNT_ID: &str = "1046";
 const CREDENTIAL_REFERENCE: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const CREDENTIAL_READ_FAILURE: &str = "OS credential store could not read the API credential";
+const TEAM_SOURCE_FAILURE: &str = "team source failed";
 const NOW: i64 = 0;
-const UNREPRESENTABLE_REFRESH_TIMESTAMP: i64 = i64::MIN;
+const FUTURE_REFRESH_TIMESTAMP: i64 = NOW + 1;
+const OVERFLOW_NOW: i64 = i64::MIN;
 
 struct FailingCredentialStore;
 
@@ -47,6 +49,16 @@ impl TeamMembershipSource for AvailableTeams {
         &self,
     ) -> Pin<Box<dyn Future<Output = Result<ViewerTeamsOutcome>> + Send + '_>> {
         Box::pin(async { Ok(ViewerTeamsOutcome::Available(ViewerTeams::none())) })
+    }
+}
+
+struct FailingTeams;
+
+impl TeamMembershipSource for FailingTeams {
+    fn viewer_teams(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<ViewerTeamsOutcome>> + Send + '_>> {
+        Box::pin(async { Err(Error::Validation { reason: TEAM_SOURCE_FAILURE.to_owned() }) })
     }
 }
 
@@ -97,19 +109,37 @@ fn headless_token_preserves_credential_store_read_failures() {
 }
 
 #[tokio::test]
-async fn unrepresentable_team_refresh_age_is_stale() {
+async fn future_team_refresh_age_is_stale() {
     let (_root, sql, account) = store_with_account().await;
     sql.replace_provider_account_teams(
         account.clone(),
         ViewerTeams::none(),
-        UNREPRESENTABLE_REFRESH_TIMESTAMP,
+        FUTURE_REFRESH_TIMESTAMP,
     )
     .await
-    .expect("old refresh stored");
+    .expect("future refresh stored");
 
     let result = refresh_viewer_teams(&sql, &account, &AvailableTeams, NOW)
         .await
         .expect("stale refresh fetched");
 
     assert_eq!(result, PrTeamMembershipStatus::Refreshed { teams: 0 });
+}
+
+#[tokio::test]
+async fn unrepresentable_team_refresh_age_is_stale() {
+    let (_root, sql, account) = store_with_account().await;
+    sql.replace_provider_account_teams(
+        account.clone(),
+        ViewerTeams::none(),
+        FUTURE_REFRESH_TIMESTAMP,
+    )
+    .await
+    .expect("refresh stored");
+
+    let result = refresh_viewer_teams(&sql, &account, &FailingTeams, OVERFLOW_NOW)
+        .await
+        .expect("stale refresh fetched");
+
+    assert!(matches!(result, PrTeamMembershipStatus::RefreshFailed { .. }));
 }

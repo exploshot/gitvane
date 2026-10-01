@@ -8,6 +8,8 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const WAIT: Duration = Duration::from_secs(20);
 const STILL_PENDING: Duration = Duration::from_millis(50);
+const INITIAL_CONNECT_ATTEMPT: usize = 0;
+const FIRST_RECONNECT_ATTEMPT: usize = INITIAL_CONNECT_ATTEMPT + 1;
 async fn launcher_pid(root: &std::path::Path) -> String {
     tokio::time::timeout(WAIT, async {
         loop {
@@ -142,11 +144,22 @@ async fn failed_reconnects_discharge_retired_error_after_disconnected_event() {
     let initial_connector = connector.clone();
     let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let connector_attempts = Arc::clone(&attempts);
+    let retry_entered = Arc::new(Notify::new());
+    let retry_release = Arc::new(Notify::new());
+    let connector_retry_entered = Arc::clone(&retry_entered);
+    let connector_retry_release = Arc::clone(&retry_release);
     let reconnect_connector: Connector = Arc::new(move |owner, intent| {
-        if connector_attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+        let attempt = connector_attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt == INITIAL_CONNECT_ATTEMPT {
             initial_connector(owner, intent)
         } else {
-            Box::pin(async {
+            let retry_entered = Arc::clone(&connector_retry_entered);
+            let retry_release = Arc::clone(&connector_retry_release);
+            Box::pin(async move {
+                if attempt == FIRST_RECONNECT_ATTEMPT {
+                    retry_entered.notify_one();
+                    retry_release.notified().await;
+                }
                 Err(RemoteConnectError::Io {
                     phase: shared_errors::RemoteConnectPhase::Launch,
                     operation: "fixture_reconnect",
@@ -169,11 +182,23 @@ async fn failed_reconnects_discharge_retired_error_after_disconnected_event() {
     let killed = std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap();
     assert!(killed.success());
     wait_for_event(&events, "reconnecting").await;
+    tokio::time::timeout(WAIT, retry_entered.notified()).await.unwrap();
     assert_eq!(lock(&registry.unreported).unwrap().len(), 1);
+    retry_release.notify_one();
     let disconnected = wait_for_event(&events, "disconnected").await;
     assert_eq!(disconnected["event"]["type"], "disconnected");
     assert_eq!(attempts.load(Ordering::SeqCst), RECONNECT_ATTEMPTS + 1);
-    assert!(lock(&registry.unreported).unwrap().is_empty());
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if lock(&registry.unreported).unwrap().is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(lock(&registry.unreported).unwrap().len(), 0);
     assert_eq!(catalog.repositories().len(), 1);
     service.shutdown().await.unwrap();
     for fixture in fixtures {

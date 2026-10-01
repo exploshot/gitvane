@@ -243,7 +243,7 @@ async fn closing_one_session_keeps_other_session_authority_and_global_enrollment
     binding.session_opened(&second).unwrap();
     let first_grant = binding.grant_repository(&first.session_id, root.path()).await.unwrap();
     let second_grant = binding.grant_repository(&second.session_id, root.path()).await.unwrap();
-    binding.session_closed(&first.session_id).unwrap();
+    binding.close_session(&first.session_id).unwrap();
     assert!(binding.resolve_grant(&request(&first, first_grant, 1)).is_err());
     assert!(matches!(
         binding.execute(request(&second, second_grant, 1), Cancellation::default()).await.unwrap(),
@@ -302,7 +302,7 @@ async fn session_close_cancels_queued_read_and_keeps_worker_permits_until_comple
     })
     .await
     .unwrap();
-    binding.session_closed(&session.session_id).unwrap();
+    binding.close_session(&session.session_id).unwrap();
     assert!(matches!(
         tokio::time::timeout(DEADLINE, worker).await.unwrap().unwrap(),
         Err(Error::JobCancelled { .. })
@@ -320,7 +320,7 @@ async fn explicit_host_grant_refuses_unenrolled_paths_and_closed_sessions() {
     let other = tempfile::tempdir().unwrap();
     git2::Repository::init(other.path()).unwrap();
     assert!(binding.grant_repository(&session.session_id, other.path()).await.is_err());
-    binding.session_closed(&session.session_id).unwrap();
+    binding.close_session(&session.session_id).unwrap();
     assert!(binding.grant_repository(&session.session_id, other.path()).await.is_err());
 }
 
@@ -367,7 +367,7 @@ async fn closed_session_cancels_host_grant_while_initial_admission_is_queued() {
     })
     .await
     .unwrap();
-    binding.session_closed(&welcome.session_id).unwrap();
+    binding.close_session(&welcome.session_id).unwrap();
     assert!(matches!(
         tokio::time::timeout(DEADLINE, admission).await.unwrap().unwrap(),
         Err(Error::JobCancelled { .. })
@@ -396,7 +396,7 @@ async fn captured_watcher_authority_signals_revocation_without_rebinding_old_gra
     let fresh = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
     let captured =
         binding.capture_grant(&welcome.session_id, &welcome.incarnation, &fresh).unwrap();
-    binding.session_closed(&welcome.session_id).unwrap();
+    binding.close_session(&welcome.session_id).unwrap();
     tokio::time::timeout(DEADLINE, captured.revoked()).await.unwrap();
     assert!(captured.checkpoint().is_err());
 }
@@ -414,7 +414,7 @@ async fn notification_receiver_is_taken_once_and_rejects_a_foreign_incarnation()
     assert!(binding.take_invalidations(&wrong).is_err());
     assert!(binding.take_invalidations(&session).unwrap().is_some());
     assert!(binding.take_invalidations(&session).unwrap().is_none());
-    binding.session_closed(&session.session_id).unwrap();
+    binding.close_session(&session.session_id).unwrap();
     assert!(bound.invalidations().is_err());
     assert!(binding.take_invalidations(&session).is_err());
 }
@@ -509,7 +509,7 @@ async fn closing_sessions_during_watch_initialization_drains_every_native_owner(
     for number in 0..4 {
         let session = welcome(&format!("session-race-12345678-{number}"));
         binding.session_opened(&session).unwrap();
-        binding.session_closed(&session.session_id).unwrap();
+        binding.close_session(&session.session_id).unwrap();
     }
     tokio::time::timeout(DEADLINE, binding.shutdown_and_drain()).await.unwrap().unwrap();
     assert_eq!(binding.lifecycle.watches.load(Ordering::Acquire), 0);
@@ -940,7 +940,7 @@ async fn clone_progress_receiver_is_taken_once_and_rejects_a_foreign_incarnation
     assert!(binding.take_clone_progress(&wrong).is_err());
     assert!(binding.take_clone_progress(&session).unwrap().is_some());
     assert!(binding.take_clone_progress(&session).unwrap().is_none());
-    binding.session_closed(&session.session_id).unwrap();
+    binding.close_session(&session.session_id).unwrap();
     assert!(binding.take_clone_progress(&session).is_err());
 }
 

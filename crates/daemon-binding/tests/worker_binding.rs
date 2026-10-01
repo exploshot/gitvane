@@ -537,7 +537,7 @@ async fn independent_connection_lists_and_breaks_another_connections_worker() ->
         RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases })
             if leases.leases().is_empty()
     ));
-    other.session_closed(&welcome.session_id).unwrap();
+    other.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, other.shutdown_and_drain()).await??;
     daemon.disconnect_and_drain().await
 }
@@ -593,7 +593,7 @@ async fn independent_connection_controls_workers_on_distinct_worktrees() -> Test
         }
     }
     assert_eq!(terminals, BTreeSet::from([first_id, second_id]));
-    other.session_closed(&welcome.session_id).unwrap();
+    other.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, other.shutdown_and_drain()).await??;
     daemon.disconnect_and_drain().await
 }
@@ -643,7 +643,7 @@ async fn independent_break_keeps_mutations_blocked_until_worker_exit() -> TestRe
     assert_eq!(outcome(&daemon.until_terminal(&lease).await?)?, WorkerOutcome::Fenced {});
     let guard = gate.acquire(admission)?;
     guard.release()?;
-    other.session_closed(&welcome.session_id).unwrap();
+    other.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, other.shutdown_and_drain()).await??;
     daemon.disconnect_and_drain().await
 }
@@ -734,7 +734,7 @@ async fn shared_break_fences_worker_despite_continuous_output() -> TestResult {
     ));
     let frames = timeout(Duration::from_secs(2), daemon.until_terminal(&lease)).await??;
     assert_eq!(outcome(&frames)?, WorkerOutcome::Fenced {});
-    other.session_closed(&welcome.session_id).unwrap();
+    other.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, other.shutdown_and_drain()).await??;
     daemon.disconnect_and_drain().await
 }
@@ -774,8 +774,8 @@ async fn shared_break_fences_worker_while_output_queue_is_full() -> TestResult {
     ));
     timeout(FENCE_WAIT, lease_drained(&leases)).await??;
     drop(frames);
-    first.session_closed(&first_welcome.session_id).unwrap();
-    other.session_closed(&other_welcome.session_id).unwrap();
+    first.close_session(&first_welcome.session_id).unwrap();
+    other.close_session(&other_welcome.session_id).unwrap();
     timeout(WAIT, first.shutdown_and_drain()).await??;
     timeout(WAIT, other.shutdown_and_drain()).await??;
     Ok(())
@@ -1127,7 +1127,7 @@ async fn pre_cancelled_launch_and_break_have_no_effect() -> TestResult {
     let refused = binding.execute(list, cancelled()).await;
     assert!(is_cancelled(&refused), "a cancelled list must not run: {refused:?}");
     assert_eq!(binding.active_workers(&welcome.session_id)?, 1);
-    binding.session_closed(&welcome.session_id).unwrap();
+    binding.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, binding.shutdown_and_drain()).await??;
     assert!(leases.snapshot()?.is_empty());
     Ok(())
@@ -1180,7 +1180,7 @@ async fn capacity_stays_held_until_the_terminal_is_written() -> TestResult {
         "the written terminal must free one slot"
     );
     assert_eq!(binding.active_workers(&welcome.session_id)?, full);
-    binding.session_closed(&welcome.session_id).unwrap();
+    binding.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, binding.shutdown_and_drain()).await??;
     assert!(leases.snapshot()?.is_empty());
     Ok(())
@@ -1206,7 +1206,7 @@ async fn undelivered_acknowledgement_cancels_and_drains_without_output() -> Test
     assert_eq!(snapshot[0].lease_id.to_hex(), lease.as_str());
     assert_eq!(binding.active_workers(&welcome.session_id)?, 1);
     binding.response_delivered(&welcome.session_id, RequestId::new(1)?, false)?;
-    binding.session_closed(&welcome.session_id).unwrap();
+    binding.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, binding.shutdown_and_drain()).await??;
     assert!(leases.snapshot()?.is_empty());
     assert!(matches!(
@@ -1243,7 +1243,7 @@ async fn lease_fenced_before_admission_sends_launch_failed_and_drains_cleanly() 
         WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} }
     ));
     assert_eq!(binding.active_workers(&welcome.session_id)?, 0);
-    binding.session_closed(&welcome.session_id).unwrap();
+    binding.close_session(&welcome.session_id).unwrap();
     timeout(WAIT, binding.shutdown_and_drain()).await??;
     Ok(())
 }
@@ -1270,8 +1270,8 @@ async fn launch_under_another_sessions_grant_is_refused_before_spawn() -> TestRe
     assert!(binding.execute(accepted, Cancellation::default()).await.is_ok());
     assert_eq!(binding.active_workers(&first.session_id)?, 1);
     assert_eq!(leases.snapshot()?.len(), 1);
-    binding.session_closed(&first.session_id).unwrap();
-    binding.session_closed(&second.session_id).unwrap();
+    binding.close_session(&first.session_id).unwrap();
+    binding.close_session(&second.session_id).unwrap();
     timeout(WAIT, binding.shutdown_and_drain()).await??;
     assert!(leases.snapshot()?.is_empty());
     Ok(())

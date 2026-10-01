@@ -550,7 +550,7 @@ impl DaemonReadBinding {
             .collect();
         let mut index_stopped = Ok(());
         for (id, _) in &sessions {
-            if let Err(error) = self.session_closed(id) {
+            if let Err(error) = self.close_session(id) {
                 if index_stopped.is_ok() {
                     index_stopped = Err(error);
                 }
@@ -1229,6 +1229,61 @@ fn worker_error(error: WorkerError) -> Error {
     }
 }
 
+impl DaemonReadBinding {
+    pub fn close_session(&self, id: &RemoteSessionId) -> Result<()> {
+        let mut sessions = cleanup_lock(&self.sessions)?;
+        if let Some(session) = sessions.remove(id) {
+            session.active.store(false, Ordering::Release);
+            session.closed.request();
+            session.invalidations.close();
+            let owned = session_owner_scope(id, &session.incarnation);
+            let mut cleanup_error = None;
+            match cleanup_lock(&session.grants) {
+                Ok(mut grants) => {
+                    for grant in grants.values() {
+                        grant.active.store(false, Ordering::Release);
+                        grant.revoked.request();
+                    }
+                    grants.clear();
+                }
+                Err(error) => cleanup_error = Some(error),
+            }
+            if let Err(error) = cancel_workers(&session, None) {
+                if cleanup_error.is_none() {
+                    cleanup_error = Some(error);
+                }
+            }
+            match cleanup_lock(&session.worker_output_receiver) {
+                Ok(mut receiver) => *receiver = None,
+                Err(error) => {
+                    if cleanup_error.is_none() {
+                        cleanup_error = Some(error);
+                    }
+                }
+            }
+            match cleanup_lock(&session.jobs) {
+                Ok(jobs) => {
+                    for cancellation in jobs.values() {
+                        cancellation.request();
+                    }
+                }
+                Err(error) => {
+                    if cleanup_error.is_none() {
+                        cleanup_error = Some(error);
+                    }
+                }
+            }
+            session.clone_jobs.cancel_all();
+            self.fence_history_owners(&owned);
+            if let Some(error) = cleanup_error {
+                self.lifecycle.cleanup_failed.store(true, Ordering::Release);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl ReadHandler for DaemonReadBinding {
     type Operation = RepositoryOperation;
     type Output = RepositoryResult;
@@ -1296,57 +1351,10 @@ impl ReadHandler for DaemonReadBinding {
         Ok(())
     }
 
-    fn session_closed(&self, id: &RemoteSessionId) -> Result<()> {
-        let mut sessions = cleanup_lock(&self.sessions)?;
-        if let Some(session) = sessions.remove(id) {
-            session.active.store(false, Ordering::Release);
-            session.closed.request();
-            session.invalidations.close();
-            let owned = session_owner_scope(id, &session.incarnation);
-            let mut cleanup_error = None;
-            match cleanup_lock(&session.grants) {
-                Ok(mut grants) => {
-                    for grant in grants.values() {
-                        grant.active.store(false, Ordering::Release);
-                        grant.revoked.request();
-                    }
-                    grants.clear();
-                }
-                Err(error) => cleanup_error = Some(error),
-            }
-            if let Err(error) = cancel_workers(&session, None) {
-                if cleanup_error.is_none() {
-                    cleanup_error = Some(error);
-                }
-            }
-            match cleanup_lock(&session.worker_output_receiver) {
-                Ok(mut receiver) => *receiver = None,
-                Err(error) => {
-                    if cleanup_error.is_none() {
-                        cleanup_error = Some(error);
-                    }
-                }
-            }
-            match cleanup_lock(&session.jobs) {
-                Ok(jobs) => {
-                    for cancellation in jobs.values() {
-                        cancellation.request();
-                    }
-                }
-                Err(error) => {
-                    if cleanup_error.is_none() {
-                        cleanup_error = Some(error);
-                    }
-                }
-            }
-            session.clone_jobs.cancel_all();
-            self.fence_history_owners(&owned);
-            if let Some(error) = cleanup_error {
-                self.lifecycle.cleanup_failed.store(true, Ordering::Release);
-                return Err(error);
-            }
+    fn session_closed(&self, id: &RemoteSessionId) {
+        if self.close_session(id).is_err() {
+            self.lifecycle.cleanup_failed.store(true, Ordering::Release);
         }
-        Ok(())
     }
 
     fn repository_grants(&self, welcome: &ServerWelcome) -> Result<Option<RepositoryGrants>> {

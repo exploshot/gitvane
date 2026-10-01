@@ -20,7 +20,6 @@ use crate::{
     checkout::{branch_is_merged, create_branch_at_revision, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{select_repository_location_without_selection, GitEnvironmentPolicy},
-    merge_cleanup::copy_checkout_for_recovery,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
     status::{get_repository_status, worktree_ignored_path_count},
@@ -61,11 +60,6 @@ const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
 const REMOVE_OPERATION: &str = "remove";
 const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
-const STAGED_CHECKOUT: &str = "staged-checkout";
-const RECOVERY_CHECKOUT: &str = "recovery-checkout";
-const RECOVERY_ADMIN: &str = "recovery-admin";
-const PARTIAL_ADMIN: &str = "partial-admin";
-const CHECKOUT_NOT_REMOVED: &str = "worktree checkout remains after deletion";
 const REMOVAL_BLOCKED: &str = "worktree removal with branch deletion is blocked";
 const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
@@ -962,21 +956,22 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_with_deletion(repo_path, worktree_path, force, std::fs::remove_dir_all)
-}
-
-pub fn remove_worktree_with_deletion(
-    repo_path: &str,
-    worktree_path: &str,
-    force: u8,
-    delete: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
         .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
     let worktree =
         require_linked_worktree(&repo, &target_path, REMOVE_OPERATION, MAIN_WORKTREE_NOT_REMOVABLE)
             .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
+    let checkout = worktree.path();
+    if std::fs::symlink_metadata(checkout)
+        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?
+        .file_type()
+        .is_symlink()
+    {
+        return Err(Error::WorktreeRemoveSymlink {
+            worktree_path: path_as_string(checkout, REMOVE_OPERATION)?,
+        });
+    }
     let state = worktree_state(&repo, &worktree)?;
 
     if state.is_current {
@@ -1001,14 +996,6 @@ pub fn remove_worktree_with_deletion(
         }
     }
 
-    let name = worktree
-        .name()
-        .map_err(|err| git_err(REMOVE_OPERATION, err))?
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
-    validate_worktree_name(name)
-        .map_err(|_| invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_NAME))?;
-    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
-    let checkout = Path::new(&state.worktree.path);
     let parent = checkout
         .parent()
         .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
@@ -1016,85 +1003,32 @@ pub fn remove_worktree_with_deletion(
         .prefix(REMOVAL_STAGING_PREFIX)
         .tempdir_in(parent)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    let staged = staging.path().join(STAGED_CHECKOUT);
-    let backup = staging.path().join(RECOVERY_CHECKOUT);
-    let admin_backup = staging.path().join(RECOVERY_ADMIN);
-    copy_checkout_for_recovery(&admin, &admin_backup)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    let staged = staging.path().to_path_buf();
+    staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     std::fs::rename(checkout, &staged)
         .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    if let Err(error) = copy_checkout_for_recovery(&staged, &backup) {
-        let original = worktree_err(REMOVE_OPERATION, &error.to_string());
-        let restoration = std::fs::rename(&staged, checkout)
-            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()));
-        return Err(removal_failed(original, restoration.err().into_iter().collect(), staging));
-    }
-
-    let deletion = delete(&staged)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))
-        .and_then(|()| match std::fs::symlink_metadata(&staged) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Ok(_) => Err(worktree_err(REMOVE_OPERATION, CHECKOUT_NOT_REMOVED)),
-            Err(error) => Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
-        });
-    if let Err(error) = deletion {
-        let restoration = std::fs::rename(&backup, checkout)
-            .map_err(|restore_error| worktree_err(REMOVE_OPERATION, &restore_error.to_string()));
-        return Err(removal_failed(error, restoration.err().into_iter().collect(), staging));
-    }
 
     let mut options = WorktreePruneOptions::new();
     options.valid(true).working_tree(false).locked(force >= FORCE_OVERRIDE_LOCKED);
     if let Err(error) = worktree.prune(Some(&mut options)) {
         let original = git_err(PRUNE_OPERATION, error);
-        let admin_restoration = restore_worktree_admin(&admin, &admin_backup, staging.path());
-        let checkout_restoration = std::fs::rename(&backup, checkout)
-            .map_err(|restore_error| worktree_err(REMOVE_OPERATION, &restore_error.to_string()));
-        let mut failures = Vec::new();
-        if let Err(error) = admin_restoration {
-            failures.push(error);
-        }
-        if let Err(error) = checkout_restoration {
-            failures.push(error);
-        }
-        return Err(removal_failed(original, failures, staging));
-    }
-    staging.close().map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-    Ok(state)
-}
-
-fn removal_failed(original: Error, failures: Vec<Error>, staging: tempfile::TempDir) -> Error {
-    if failures.is_empty() {
-        let recovery = staging.path().to_path_buf();
-        return match staging.close() {
-            Ok(()) => original,
-            Err(error) => Error::WorktreeRollbackFailed {
+        return match std::fs::rename(&staged, checkout) {
+            Ok(()) => Err(original),
+            Err(rollback_error) => Err(Error::WorktreeRollbackFailed {
                 original: Box::new(original),
                 rollback_detail: format!(
-                    "staging cleanup failed: {error}; recovery at {}",
-                    recovery.display()
+                    "could not restore {} from {}: {rollback_error}",
+                    checkout.display(),
+                    staged.display()
                 ),
-            },
+            }),
         };
     }
-    let detail =
-        failures.iter().map(ToString::to_string).collect::<Vec<_>>().join(BLOCKER_SEPARATOR);
-    let recovery = staging.keep();
-    Error::WorktreeRollbackFailed {
-        original: Box::new(original),
-        rollback_detail: format!("{detail}; recovery at {}", recovery.display()),
-    }
-}
-
-fn restore_worktree_admin(admin: &Path, backup: &Path, staging: &Path) -> Result<(), Error> {
-    match std::fs::symlink_metadata(admin) {
-        Ok(_) => std::fs::rename(admin, staging.join(PARTIAL_ADMIN))
-            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
-    }
-    copy_checkout_for_recovery(backup, admin)
-        .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))
+    std::fs::remove_dir_all(&staged).map_err(|error| Error::WorktreeStagedDeletionFailed {
+        staging_path: staged,
+        detail: error.to_string(),
+    })?;
+    Ok(state)
 }
 
 pub fn set_worktree_lock(

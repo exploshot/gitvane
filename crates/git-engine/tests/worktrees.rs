@@ -29,7 +29,17 @@ const PRUNABLE_WORKTREE_NAME: &str = "prunable-worktree";
 const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
 const README_FILE: &str = "README.md";
-const INJECTED_DELETION_FAILURE: &str = "injected deletion failure";
+const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
+#[cfg(unix)]
+const BLOCKED_DIRECTORY: &str = "blocked-directory";
+#[cfg(unix)]
+const BLOCKED_FILE: &str = "blocked.txt";
+#[cfg(unix)]
+const BLOCKED_DIRECTORY_MODE: u32 = 0o500;
+#[cfg(unix)]
+const WRITABLE_DIRECTORY_MODE: u32 = 0o700;
+#[cfg(unix)]
+const ACTUAL_CHECKOUT_EXTENSION: &str = "actual";
 const ESCAPE_LINK: &str = "escape-link";
 const ESCAPE_TARGET: &str = "escape-target";
 const DANGLING_LINK: &str = "dangling-link";
@@ -267,6 +277,7 @@ fn remove_worktree_deletes_a_repository_relative_worktree() {
         .expect("worktree must be removed");
     assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     assert!(!worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
 
     let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
     assert_population_and_count(
@@ -277,8 +288,11 @@ fn remove_worktree_deletes_a_repository_relative_worktree() {
 }
 
 #[test]
-fn remove_worktree_restores_checkout_and_registration_after_partial_deletion_failure() {
-    let fixture = build_fixture("remove-partial-failure");
+#[cfg(unix)]
+fn remove_worktree_reports_staged_checkout_after_deletion_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = build_fixture("remove-staged-deletion-failure");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,
@@ -288,38 +302,107 @@ fn remove_worktree_restores_checkout_and_registration_after_partial_deletion_fai
     )
     .expect("worktree must be created");
     let checkout = Path::new(&added.worktree.path);
-    let original = std::fs::read(checkout.join(README_FILE)).expect("checkout must be readable");
+    let blocked = checkout.join(BLOCKED_DIRECTORY);
+    std::fs::create_dir(&blocked).expect("blocked directory must be creatable");
+    std::fs::write(blocked.join(BLOCKED_FILE), "keep").expect("blocked file must be writable");
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(BLOCKED_DIRECTORY_MODE))
+        .expect("blocked directory must be made read-only");
 
-    let error = git_engine::remove_worktree_with_deletion(
-        repo_path(&fixture),
-        &added.worktree.path,
-        0,
-        |staged| {
-            std::fs::remove_file(staged.join(README_FILE))?;
-            Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                INJECTED_DELETION_FAILURE,
-            ))
-        },
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
+        .expect_err("staged deletion must fail");
+    let staged = match error {
+        Error::WorktreeStagedDeletionFailed { staging_path, .. } => staging_path,
+        other => panic!("unexpected error: {other}"),
+    };
+    let staged_blocked = staged.join(BLOCKED_DIRECTORY);
+    assert!(staged_blocked.join(BLOCKED_FILE).exists());
+    assert!(!checkout.exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+    std::fs::set_permissions(
+        &staged_blocked,
+        std::fs::Permissions::from_mode(WRITABLE_DIRECTORY_MODE),
     )
-    .expect_err("partial deletion must fail");
+    .expect("staged directory must be made writable");
+    std::fs::remove_dir_all(&staged).expect("staged checkout must be cleanable");
+}
+
+#[test]
+#[cfg(unix)]
+fn remove_worktree_refuses_symlinked_registered_root_without_changes() {
+    let fixture = build_fixture("remove-symlinked-root");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let actual = checkout.with_extension(ACTUAL_CHECKOUT_EXTENSION);
+    std::fs::rename(checkout, &actual).expect("checkout must be movable");
+    create_directory_symlink(&actual, checkout);
+
+    let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
+        .expect_err("symlinked root must be refused");
     assert!(
-        matches!(error, Error::Worktree { operation: "remove", .. }),
-        "unexpected error: {error}"
+        matches!(error, Error::WorktreeRemoveSymlink { worktree_path } if worktree_path == added.worktree.path)
     );
-    assert_eq!(
-        std::fs::read(checkout.join(README_FILE)).expect("checkout must be restored"),
-        original
-    );
-    Repository::open(checkout).expect("restored checkout must open as a worktree");
-    fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must be preserved");
+    assert!(std::fs::symlink_metadata(checkout)
+        .expect("symlink must remain")
+        .file_type()
+        .is_symlink());
+    assert!(actual.join(README_FILE).exists());
+    fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must remain");
     let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
     assert_population_and_count(
         listed.len(),
         EXPECTED_WORKTREE_COUNT_AFTER_ADD,
         EXPECTED_WORKTREE_COUNT_AFTER_ADD,
     );
-    assert!(listed.iter().any(|worktree| worktree.path == added.worktree.path));
+}
+
+#[test]
+#[cfg(unix)]
+fn remove_worktree_restores_checkout_and_registration_after_prune_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = build_fixture("remove-prune-failure");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let admin = fixture.repo.path().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
+    let original_permissions =
+        std::fs::metadata(&admin).expect("registration must exist").permissions();
+    std::fs::set_permissions(&admin, std::fs::Permissions::from_mode(BLOCKED_DIRECTORY_MODE))
+        .expect("registration must be made read-only");
+
+    let removal = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0);
+    std::fs::set_permissions(&admin, original_permissions)
+        .expect("registration permissions must be restored");
+    let error = removal.expect_err("prune must fail");
+    assert!(matches!(error, Error::Git { operation: "prune", .. }));
+    assert!(checkout.join(README_FILE).exists());
+    Repository::open(checkout).expect("restored checkout must open as a worktree");
+    fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).expect("registration must remain");
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+    );
 }
 
 #[test]

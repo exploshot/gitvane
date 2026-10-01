@@ -1731,7 +1731,17 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.remoteEntriesError = null
       tab.state.status = null
 
-      void Promise.resolve().then(() => commands.getCommitIndexStatus(repoPath, null, false)).catch(() => undefined)
+      const recordIndexFailure = (error: IpcError): void => {
+        const live = this.resolveTab(scope)
+        if (live !== null && generation === live.handles.loadGeneration && live.state.repoPath === repoPath) {
+          live.state.graphLoadError = error
+        }
+      }
+      void Promise.resolve().then(() => commands.getCommitIndexStatus(repoPath, null, false)).then(result => {
+        if (result.status === 'error') recordIndexFailure(result.error)
+      }).catch((reason: unknown) => {
+        recordIndexFailure(toIpcError(reason, SHELL_COPY.ipcFailed))
+      })
 
       const changeToken = await fetchRepositoryChangeTokenSeed(repoPath)
 

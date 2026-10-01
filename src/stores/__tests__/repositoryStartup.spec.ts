@@ -1,6 +1,6 @@
 import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
@@ -14,6 +14,10 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 afterEach(() => clearGraphPins())
 
+beforeEach(() => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })
+})
+
 it('keeps a session admission refusal as the repository load error', async () => {
   setActivePinia(createPinia())
   const refused = { code: 'repository_not_in_session' as const, message: 'Repository is not open in this session.' }
@@ -25,6 +29,37 @@ it('keeps a session admission refusal as the repository load error', async () =>
   await store.loadRepository('/ungranted')
   expect(store.loadState).toBe('error')
   expect(store.error).toEqual(refused)
+})
+
+it('records a commit index status error in the graph load error', async () => {
+  setActivePinia(createPinia())
+  const indexError = { code: 'git' as const, message: 'Index unavailable' }
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: indexError })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+
+  await store.loadRepository('/repo')
+  await flushPromises()
+
+  expect(store.graphLoadError).toEqual(indexError)
+})
+
+it('records a rejected commit index status read in the graph load error', async () => {
+  setActivePinia(createPinia())
+  commands.getCommitIndexStatus.mockRejectedValueOnce(new Error('Index IPC failed'))
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+
+  await store.loadRepository('/repo')
+  await flushPromises()
+
+  expect(store.graphLoadError).toEqual({ code: 'ipc', message: 'Index IPC failed' })
 })
 
 it('publishes usable history while status is pending and keeps status errors separate', async () => {

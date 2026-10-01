@@ -19,6 +19,7 @@ const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const LOG_ABBREV: i32 = 12;
+const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -344,7 +345,7 @@ fn hello() -> ClientHello {
     }
 }
 #[tokio::test]
-async fn actual_daemon_authenticates_catalog_reads_and_drains_on_termination() {
+async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     let root = setup();
     let mut daemon = spawn(root.path());
     let stdout = daemon.0.stdout.take().unwrap();
@@ -366,6 +367,14 @@ async fn actual_daemon_authenticates_catalog_reads_and_drains_on_termination() {
     )
     .await;
     assert!(denied.is_err());
+    let stderr = daemon.0.stderr.take().unwrap();
+    let diagnostic = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stderr).read_line(&mut line).unwrap();
+        line
+    });
+    let diagnostic = tokio::time::timeout(DEADLINE, diagnostic).await.unwrap().unwrap();
+    assert!(diagnostic.contains(CONNECTION_FAILURE), "{diagnostic}");
     let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
         UnixStream::connect(&socket).await.unwrap(),
         &AuthSecret::from_bytes(TOKEN),

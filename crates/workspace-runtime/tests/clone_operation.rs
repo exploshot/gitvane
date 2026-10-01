@@ -27,6 +27,7 @@ const JOB_C: &str = "ngg291-job-ccccc";
 const FLAKY_PUBLISH_FAILURES: u32 = 2;
 const FLAKY_PUBLISH_REFUSAL: &str = "flaky publisher: simulated terminal publish refusal";
 const DUPLICATE_JOB_ID_REFUSAL: &str = "remote clone job id is already active";
+const DESTINATION_CONFLICT_REFUSAL: &str = "remote clone destination is already active";
 const ID_REUSE_RACE_ATTEMPTS: usize = 128;
 const LONG_ERROR_MARKER: &str = "clone failure marker";
 
@@ -236,6 +237,54 @@ fn duplicate_active_job_id_preserves_the_first_job() {
     assert!(cancelled_receiver.recv_timeout(WAIT_DEADLINE).unwrap());
     registry.cancel_all_and_join();
     assert_eq!(registry.active_job_count(), 0);
+}
+
+fn assert_overlap_refused(first_destination: &Path, second_destination: &Path) {
+    let registry = Arc::new(CloneJobRegistry::new());
+    let publisher: Arc<dyn CloneProgressPublisher> = Arc::new(RecordingPublisher::default());
+    let (started_sender, started_receiver) = mpsc::channel();
+    let (release_sender, release_receiver) = mpsc::channel();
+    registry
+        .start_with_run(
+            job_id(JOB_A),
+            request(first_destination),
+            publisher.clone(),
+            move |_, _| {
+                started_sender.send(()).unwrap();
+                release_receiver.recv_timeout(WAIT_DEADLINE).unwrap();
+                Ok(CloneCompletion::Cancelled)
+            },
+        )
+        .unwrap();
+    started_receiver.recv_timeout(WAIT_DEADLINE).unwrap();
+    let second =
+        registry.start_with_run(job_id(JOB_B), request(second_destination), publisher, |_, _| {
+            Ok(CloneCompletion::Cancelled)
+        });
+    assert!(
+        matches!(&second, Err(Error::RemoteTransport { reason }) if *reason == DESTINATION_CONFLICT_REFUSAL),
+        "overlapping destination was accepted: {second:?}"
+    );
+    assert_eq!(registry.active_job_count(), 1);
+    release_sender.send(()).unwrap();
+    registry.cancel_all_and_join();
+    assert_eq!(registry.active_job_count(), 0);
+}
+
+#[test]
+fn overlapping_active_clone_destinations_are_refused_after_normalization() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("parent");
+    let child = parent.join("child");
+    let lexical_child = root.path().join("parent").join(".").join("child");
+    let alias = root.path().join("alias");
+    symlink(root.path(), &alias).unwrap();
+    let aliased_child = alias.join("parent").join("child");
+
+    assert_overlap_refused(&parent, &child);
+    assert_overlap_refused(&child, &parent);
+    assert_overlap_refused(&parent, &lexical_child);
+    assert_overlap_refused(&parent, &aliased_child);
 }
 
 #[test]

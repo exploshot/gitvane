@@ -37,6 +37,14 @@
   },
   "bundle": {
     "active": true,
+    "license": "Apache-2.0",
+    "licenseFile": "../LICENSE",
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../NOTICE": "NOTICE",
+      "../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt",
+      "../vendor/libgit2-sys/libgit2/COPYING": "LIBGIT2_COPYING"
+    },
     "externalBin": ["binaries/gitvane-structural-helper"],
     "targets": "all",
     "icon": [

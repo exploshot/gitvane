@@ -24,6 +24,10 @@ class MacosAppBundleTests(unittest.TestCase):
         self.icons = self.root / 'icons'
         self.icons.mkdir()
         (self.icons / 'icon.icns').write_bytes(b'icns fixture')
+        self.resources = self.root / 'resources'
+        self.resources.mkdir()
+        for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'LIBGIT2_COPYING'):
+            (self.resources / name).write_text(f'{name} fixture')
         self.config = self.root / 'tauri.conf.json'
         self.write_config({
             'productName': 'Fixture', 'version': '1.2.3', 'identifier': 'dev.example.fixture',
@@ -38,7 +42,8 @@ class MacosAppBundleTests(unittest.TestCase):
     def assemble(self, output='out'):
         return MODULE.main(['--config', str(self.config), '--executable', str(self.executable),
                             '--sidecar', str(self.sidecar),
-                            '--icons', str(self.icons), '--minimum-system-version', '11.0',
+                            '--icons', str(self.icons), '--resources', str(self.resources),
+                            '--minimum-system-version', '11.0',
                             '--output', str(self.root / output)])
 
     def test_assembles_bundle_layout_and_information_property_list(self):
@@ -53,6 +58,8 @@ class MacosAppBundleTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in (contents / 'MacOS').iterdir()),
                          ['gitvane-structural-helper', 'ngg'])
         self.assertEqual((contents / 'Resources/icon.icns').read_bytes(), b'icns fixture')
+        for name in ('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'LIBGIT2_COPYING'):
+            self.assertEqual((contents / 'Resources' / name).read_text(), f'{name} fixture')
         self.assertEqual((contents / 'PkgInfo').read_text(), 'APPL????')
         plist = plistlib.loads((contents / 'Info.plist').read_bytes())
         expected = {

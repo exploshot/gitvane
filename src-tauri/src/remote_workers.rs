@@ -101,12 +101,13 @@ impl OutputOwner {
             self.send = None;
             return Err(refused(SUBSCRIBER_STALLED));
         }
-        self.sent = self.sent.checked_add(1).ok_or_else(|| refused(SUBSCRIPTIONS_EXHAUSTED))?;
-        let sent = send(event);
-        if sent.is_err() {
+        let sent = self.sent.checked_add(1).ok_or_else(|| refused(SUBSCRIPTIONS_EXHAUSTED))?;
+        if let Err(error) = send(event) {
             self.send = None;
+            return Err(error);
         }
-        sent
+        self.sent = sent;
+        Ok(())
     }
 
     pub(super) fn close(&mut self) {

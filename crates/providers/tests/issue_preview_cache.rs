@@ -240,7 +240,7 @@ async fn typed_errors_and_panics_complete_waiters_without_poisoning_pending_keys
     Arc::get_mut(&mut crashing).unwrap().panic = true;
     assert!(matches!(
         cache.lookup(crashing, "NGG-1", generation.clone()).await.unwrap_err().as_ref(),
-        Error::Ipc { .. }
+        Error::Ipc { detail } if detail == "issue preview worker panicked"
     ));
     let fresh = Fetcher::new("one", false);
     assert_eq!(cache.lookup(fresh, "NGG-1", generation).await.unwrap(), found("one", "NGG-1"));

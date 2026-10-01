@@ -16,10 +16,11 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn() }))
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const HEAD = 'a'.repeat(40)
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
@@ -49,6 +50,21 @@ beforeEach(() => {
   commands.resolveMergeBase.mockImplementation((_path, baseOid) => Promise.resolve({ status: 'ok', data: baseOid }))
 })
 describe('independent provider review tabs', () => {
+  it('routes review workspace operations through store actions', async () => {
+    const reviews = useReviewTabsStore()
+    commands.openRepository.mockResolvedValue({ status: 'ok', data: null })
+    commands.linkReviewTabRepository.mockResolvedValue({ status: 'ok', data: {} })
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: {} })
+
+    await reviews.pickRepositoryForReview()
+    await reviews.linkReviewRepository('/repo', account.connectionId, repository.remoteId)
+    await reviews.getLinkedRepositoryDiff('/repo', 'base', 'head', 'file.ts')
+
+    expect(commands.openRepository).toHaveBeenCalledOnce()
+    expect(commands.linkReviewTabRepository).toHaveBeenCalledWith('/repo', account.connectionId, repository.remoteId)
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: 'base', newSha: 'head' }, 'file.ts')
+  })
+
   it('retries the durable PR ID when provider review detail finishes loading', async () => {
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path', grantRecoveryCount: 0 } })
     commands.resolveReviewPullRequestId
@@ -64,6 +80,31 @@ describe('independent provider review tabs', () => {
     expect(drafts.records[id]?.pullRequestId).toBe('synced-pr-id')
     expect(drafts.isDurable(id)).toBe(true)
     expect(commands.resolveReviewPullRequestId).toHaveBeenCalledTimes(2)
+  })
+
+  it('delegates repository selection and linking from the review header to store actions', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'No local repository' } })
+    const id = open()
+    await useReviewTabsStore().load(id)
+    const reviews = useReviewTabsStore()
+    const pickRepository = vi.spyOn(reviews, 'pickRepositoryForReview').mockResolvedValue({
+      status: 'ok', data: { kind: 'local', path: '/selected' },
+    } as Awaited<ReturnType<typeof reviews.pickRepositoryForReview>>)
+    const linkRepository = vi.spyOn(reviews, 'linkReviewRepository').mockResolvedValue({
+      status: 'error', error: { code: 'not_found', message: 'No matching repository' },
+    } as Awaited<ReturnType<typeof reviews.linkReviewRepository>>)
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+
+    const linkButton = wrapper.findAll('button').find(button => button.text() === REVIEW_ANALYSIS_COPY.linkLocalRepository)
+    if (!linkButton) throw new Error('Review repository link button missing')
+    await linkButton.trigger('click')
+    await flushPromises()
+
+    expect(pickRepository).toHaveBeenCalledOnce()
+    expect(linkRepository).toHaveBeenCalledWith('/selected', account.connectionId, repository.remoteId)
+    wrapper.unmount()
   })
 
   it('deduplicates by account/repository/number and closes into the correct repository or review surface', () => {

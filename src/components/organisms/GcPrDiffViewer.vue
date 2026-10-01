@@ -38,7 +38,7 @@ import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
-import { commands } from '@/types/generated/bindings'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
 import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
@@ -52,6 +52,7 @@ const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?
 const emit = defineEmits<{ selectedPath: [value: string | null]; clearStackScope: [] }>()
 
 const preferences = useReviewDiffPreferencesStore()
+const reviews = useReviewTabsStore()
 const { mode } = storeToRefs(preferences)
 
 const lineComposer = ref<{ focus: () => void } | null>(null)
@@ -139,11 +140,7 @@ watch(
     }
     localDiffLoading.value = true
     try {
-      const result = await commands.getDiffFile(
-        repoPath,
-        { kind: 'treeToTree', oldSha: mergeBaseOid, newSha: headOid },
-        file.path,
-      )
+      const result = await reviews.getLinkedRepositoryDiff(repoPath, mergeBaseOid, headOid, file.path)
       if (generation === localDiffGeneration && result.status === 'ok') {
         localDiff.value = { path: file.path, hunks: result.data.hunks }
       } else if (generation === localDiffGeneration) localDiffFailedPath.value = file.path

@@ -24,7 +24,6 @@ import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
-import { commands } from '@/types/generated/bindings'
 import { REVIEW_REPOSITORY_LINK_COPY, REVIEW_REPOSITORY_NOT_FOUND } from '@/constants/reviewRepository'
 import type { DiffFile, ReviewAnchor, ReviewFile, ReviewNodeId, ReviewPriority, ReviewStack, WorkspaceReview } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
@@ -202,14 +201,14 @@ async function linkRepository(): Promise<void> {
   if (current === null || shell.repositoryPickerOpen) return
   shell.repositoryPickerOpen = true
   try {
-    const selected = await commands.openRepository()
+    const selected = await reviews.pickRepositoryForReview()
     if (selected.status === 'error') { toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.pickerFailed }); return }
     if (selected.data === null) return
     if (selected.data.kind !== 'local' || selected.data.path.length === 0) {
       toasts.show({ key: REVIEW_REPOSITORY_LINK_COPY.toastKey, kind: 'error', message: REVIEW_REPOSITORY_LINK_COPY.invalidSelection })
       return
     }
-    const linked = await commands.linkReviewTabRepository(
+    const linked = await reviews.linkReviewRepository(
       selected.data.path, current.review.connectionId, current.review.remoteId
     )
     if (linked.status === 'error') {

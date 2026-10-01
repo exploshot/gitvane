@@ -236,7 +236,7 @@ async fn serve_claimed(
     )
 }
 
-// Remote push progress is NGG-241 step 5; sessions poll CommitIndexProgress.
+// see NGG-241
 fn discard_index_progress(_: IndexProgress) -> Result<()> {
     Ok(())
 }

@@ -318,7 +318,12 @@ impl RemoteConnectionService {
                 Err(_) => break,
             }
         }
-        (scope.owner.emit)(event)
+        let session_id = event.session_id().as_str().to_owned();
+        let incarnation = event.incarnation().as_str().to_owned();
+        match (scope.owner.emit)(event) {
+            Ok(()) => self.0.registry.discharge_retired(&session_id, &incarnation),
+            Err(error) => Err(error),
+        }
     }
 
     async fn reap_windows(&self) -> ConnectResult<()> {

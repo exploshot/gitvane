@@ -93,3 +93,14 @@ fn cfg_attr_allows_valid_non_meta_nested_arguments() {
         "#[cfg_attr(target_arch = \"x86_64\", repr(align(16)))] struct Aligned;"
     ));
 }
+
+#[test]
+fn daemon_progress_placeholder_comment_is_ticket_only() {
+    let source = include_str!("../src/main.rs");
+    assert!(source.contains("// see NGG-241"));
+    assert!(
+        !source.contains(
+            "// Remote push progress is NGG-241 step 5; sessions poll CommitIndexProgress."
+        )
+    );
+}

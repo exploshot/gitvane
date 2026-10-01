@@ -1,8 +1,8 @@
 #[path = "../src/issue_retry_after.rs"]
-mod issue_retry_after;
+mod retry_after_source;
 
-use issue_retry_after::{cooldown, FALLBACK_RETRY_SECONDS, MAX_RETRY_SECONDS};
 use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
+use retry_after_source::{cooldown, FALLBACK_RETRY_SECONDS, MAX_RETRY_SECONDS};
 
 const OVERFLOWING_RETRY_AFTER: &str = "18446744073709551616";
 const U64_BOUNDARY_RETRY_AFTER: &str = "18446744073709551615";

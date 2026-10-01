@@ -21,6 +21,7 @@ use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
+const REAP_GRACE_EXCEEDED: Duration = Duration::from_secs(1);
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
 const CONNECTION_CLOSED: &str = "remote connection closed";
 const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
@@ -372,6 +373,43 @@ async fn stuck_cancelled_read_is_aborted_and_releases_server_capacity() -> TestR
         timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await??;
     assert_eq!(value(replacement)?, 2);
     assert_eq!(state.started.load(Ordering::SeqCst), 2);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_mutation_retains_server_capacity_past_read_reap_grace() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut constrained = limits();
+    constrained.pending = 1;
+    let (client, task) = connect(server(Arc::clone(&state), constrained)?).await?;
+    let client = Arc::new(client);
+    let mutation_client = Arc::clone(&client);
+    let mutation = tokio::spawn(async move {
+        mutation_client.request(grant()?, Operation::HeldMutation { value: 1 }).await
+    });
+    count(&state.started, 1).await?;
+    mutation.abort();
+    let Err(join) = mutation.await else { panic!("aborted request must fail") };
+    assert!(join.is_cancelled(), "{join:?}");
+    count(&state.cancelled, 1).await?;
+    tokio::time::sleep(REAP_GRACE_EXCEEDED).await;
+    let refused =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await??;
+    let RpcResponse::Failure(refused) = refused else {
+        panic!("admitted mutation must retain server capacity");
+    };
+    assert_eq!(refused.error.code, RpcFailureCode::ExecutionFailed);
+    let typed = refused.error.typed.ok_or("capacity refusal must be typed")?;
+    assert_eq!(typed.code()?, "remote_request_capacity_busy");
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    let replacement =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await??;
+    assert_eq!(value(replacement)?, 2);
     client.close().await?;
     timeout(WAIT, task).await???;
     Ok(())

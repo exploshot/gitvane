@@ -145,51 +145,57 @@ struct Completion {
 }
 
 #[derive(Default)]
-struct ActiveReads(BTreeMap<RequestId, ActiveRead>);
+struct ActiveRequests(BTreeMap<RequestId, ActiveRequest>);
 
-impl Drop for ActiveReads {
+impl Drop for ActiveRequests {
     fn drop(&mut self) {
-        for read in self.0.values() {
-            read.cancellation.request();
-            read.task.abort();
+        for request in self.0.values() {
+            request.cancellation.request();
+            if request.is_read {
+                request.task.abort();
+            }
         }
     }
 }
 
-struct ActiveRead {
+struct ActiveRequest {
     cancellation: Cancellation,
     deadline: Instant,
     cancelled_at: Option<Instant>,
+    is_read: bool,
     task: JoinHandle<Result<()>>,
 }
 
-impl ActiveReads {
-    fn request_cancellation(read: &mut ActiveRead, now: Instant) {
-        read.cancellation.request();
-        if read.cancelled_at.is_none() {
-            read.cancelled_at = Some(now);
+impl ActiveRequests {
+    fn request_cancellation(request: &mut ActiveRequest, now: Instant) {
+        request.cancellation.request();
+        if request.cancelled_at.is_none() {
+            request.cancelled_at = Some(now);
         }
     }
 
     async fn cancel_and_reap(&mut self) -> Result<()> {
         let now = Instant::now();
-        for read in self.0.values_mut() {
-            Self::request_cancellation(read, now);
+        for request in self.0.values_mut() {
+            Self::request_cancellation(request, now);
         }
-        while let Some((_, mut read)) = self.0.pop_first() {
-            let cancelled_at = match read.cancelled_at {
+        while let Some((_, mut request)) = self.0.pop_first() {
+            if !request.is_read {
+                continue;
+            }
+            let cancelled_at = match request.cancelled_at {
                 Some(cancelled_at) => cancelled_at,
                 None => return Err(transport("read cancellation state is missing")),
             };
             let elapsed = now.duration_since(cancelled_at);
             let remaining = READ_CANCELLATION_GRACE.saturating_sub(elapsed);
-            match timeout(remaining, &mut read.task).await {
+            match timeout(remaining, &mut request.task).await {
                 Ok(Ok(result)) => result?,
                 Ok(Err(error)) if error.is_cancelled() => {}
                 Ok(Err(_)) => return Err(transport("read handler task failed")),
                 Err(_) => {
-                    read.task.abort();
-                    match read.task.await {
+                    request.task.abort();
+                    match request.task.await {
                         Err(error) if error.is_cancelled() => {}
                         Err(_) => return Err(transport("read handler task failed")),
                         Ok(result) => result?,
@@ -313,7 +319,7 @@ impl<H: ReadHandler> RemoteServer<H> {
         let mut event_order = InvalidationOrder::default();
         let mut replay = RequestReplayGuard::new(binding.clone());
         let (completed, mut completions) = mpsc::channel::<Completion>(self.limits.pending);
-        let mut active = ActiveReads::default();
+        let mut active = ActiveRequests::default();
         let mut heartbeat = Heartbeat::new();
         let mut tick = tokio::time::interval(TICK);
         let result = async {
@@ -370,8 +376,8 @@ impl<H: ReadHandler> RemoteServer<H> {
                                 match message {
                                     ClientMessage::Cancel(cancel) => {
                                         binding.validate_cancel(&cancel)?;
-                                        if let Some(read) = active.0.get_mut(&cancel.request_id) {
-                                            ActiveReads::request_cancellation(read, Instant::now());
+                                        if let Some(request) = active.0.get_mut(&cancel.request_id) {
+                                            ActiveRequests::request_cancellation(request, Instant::now());
                                         }
 
                                     }
@@ -403,6 +409,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         let cancellation = Cancellation::default();
                                         let active_cancellation = cancellation.clone();
                                         let request_id = request.id;
+                                        let is_read = request.method == RpcMethod::RepositoryRead;
                                         let handler = Arc::clone(&self.handler);
                                         let codec = binding.clone();
                                         let response_bytes = self.limits.response_bytes;
@@ -432,10 +439,11 @@ impl<H: ReadHandler> RemoteServer<H> {
                                             let response = codec.encode_response(&response, &request);
                                             completed.send(Completion { id, response, _slot: slot, _bytes: bytes }).await.map_err(|_| transport("session closed before read completion"))
                                         });
-                                        active.0.insert(request_id, ActiveRead {
+                                        active.0.insert(request_id, ActiveRequest {
                                             cancellation: active_cancellation,
                                             deadline: Instant::now() + self.limits.request_timeout,
                                             cancelled_at: None,
+                                            is_read,
                                             task,
                                         });
                                     }
@@ -449,8 +457,8 @@ impl<H: ReadHandler> RemoteServer<H> {
                     }
                     completion = completions.recv() => {
                         let completion = completion.ok_or_else(|| transport("completion channel closed"))?;
-                        if let Some(read) = active.0.remove(&completion.id) {
-                            read.task.await.map_err(|_| transport("read handler task failed"))??;
+                        if let Some(request) = active.0.remove(&completion.id) {
+                            request.task.await.map_err(|_| transport("read handler task failed"))??;
                         }
                         let delivered = async { send(&mut socket, connection::message(completion.response?)?).await }.await;
                         self.handler.response_delivered(&welcome.session_id, completion.id, delivered.is_ok())?;
@@ -458,20 +466,20 @@ impl<H: ReadHandler> RemoteServer<H> {
                     }
                     _ = tick.tick() => {
                         let now = Instant::now();
-                        for read in active.0.values_mut() {
-                            if now >= read.deadline {
-                                ActiveReads::request_cancellation(read, now);
+                        for request in active.0.values_mut() {
+                            if now >= request.deadline {
+                                ActiveRequests::request_cancellation(request, now);
                             }
                         }
                         let expired = active.0.iter()
-                            .filter_map(|(id, read)| read.cancelled_at
+                            .filter_map(|(id, request)| request.is_read.then_some(request).and_then(|request| request.cancelled_at)
                                 .filter(|cancelled_at| now.duration_since(*cancelled_at) >= READ_CANCELLATION_GRACE)
                                 .map(|_| *id))
                             .collect::<Vec<_>>();
                         for id in expired {
-                            if let Some(read) = active.0.remove(&id) {
-                                read.task.abort();
-                                match read.task.await {
+                            if let Some(request) = active.0.remove(&id) {
+                                request.task.abort();
+                                match request.task.await {
                                     Err(error) if error.is_cancelled() => {}
                                     Err(_) => return Err(transport("read handler task failed")),
                                     Ok(result) => result?,

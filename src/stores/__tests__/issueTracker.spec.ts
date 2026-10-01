@@ -17,6 +17,14 @@ beforeEach(() => {
   ipc.disconnectIssueTracker.mockResolvedValue(success(null))
 })
 describe('issue tracker configuration', () => {
+  it('lists tracker connections through the generated IPC command', async () => {
+    const store = useIssueTrackerStore()
+
+    await expect(store.listConnections()).resolves.toEqual(success([connection]))
+
+    expect(ipc.listIssueTrackerConnections).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps verified issue chips and reports an oversized binding response', async () => {
     ipc.getIssueTrackerBindings.mockResolvedValue(bindingResult([{ repositoryPath: '/repo', connectionId: 'work', prefixes: [
       'NGG', ...Array.from({ length: 16 }, (_, index) => `A${index}`),

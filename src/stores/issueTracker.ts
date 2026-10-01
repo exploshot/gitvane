@@ -46,6 +46,9 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     } catch (reason: unknown) { if (token === request) error.value = errorMessage(reason, copy.unavailable) }
     finally { if (token === request) loading.value = false }
   }
+  async function listConnections() {
+    return commands.listIssueTrackerConnections()
+  }
   function setRepository(path: string | null): void {
     const changed = repoPath.value !== path
     repoPath.value = path
@@ -119,5 +122,5 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     }, true)
   }
   return { repoPath, connections, bindings, lookupFailures, recovery, loading, pending, error, bindingFailure, notice, revision,
-    setRepository, load, connect, disconnect, savePrefixes, removePrefixes }
+    setRepository, load, listConnections, connect, disconnect, savePrefixes, removePrefixes }
 })

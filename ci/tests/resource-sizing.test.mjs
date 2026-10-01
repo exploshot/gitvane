@@ -30,7 +30,7 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
 
 test('sizing counts the one shared generated bindings job across frontend lanes', () => {
   const capacity = { cpu_count: 32, memory_bytes: 128 * GIB }
-  const excluded = new Set(['gitCredentialAttributes', 'tauriWdio'])
+  const excluded = new Set(['gitCredentialAttributes', 'tauriWdio', 'licenseAudit'])
   const lanes = VERIFY_LANE_NAMES.filter(name => !excluded.has(name))
   assert.equal(lanes.length, VERIFY_LANE_NAMES.length - excluded.size)
   assert.deepEqual(sizeGate(capacity, -1, -1, lanes, CARGO_LANE_NAMES),

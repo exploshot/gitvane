@@ -46,10 +46,10 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 319)
 EXPECTED_NAME_DIGESTS = {
-    'git-engine': '26b8b24a2d6f1c105b8086ef6cfdc9c3e0cf45f91b1b3d86d72a229a3005f357',
+    'git-engine': '40c1fa70770cdbf5f869c8d08b0ae78bd78bb8e2bdfcd4210120c4e68dd2edc7',
     'gitvane-core': '296ea22dd6cb6a62b691e4f7c921a2ebad779e7e2087673efab1eae23c0ce445',
     'store': '1333440c235b9f49a0592dd7a1f5bf83403371709d49e918dadff4d6b0e4db11',
-    'ngg': 'a8c437b3eb43ab60563026246958a33e3c763454bc0022862d42ec2d7b7eee85',
+    'ngg': '9a3ea6bd797fd1b35c315d00f8716c73a772228b249ea9b7f58e4b28725a2885',
     'providers': '696b808c281298e15a3939669c25d2eb2a33491d01984da63a44946b8183e001',
     'shared-types': '8801a7c7f04ae6cf502dfc3697e0067d9b02e385671adf2d31652b5843416094',
     'workspace-runtime': '34aec8f3921139cf1306851e6e559ad8b49e9d7bb6cd59ed2da0462a3cff42ea',

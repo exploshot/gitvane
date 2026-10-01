@@ -19,6 +19,9 @@ pub struct InboxPage<C> {
     pub next: Option<C>,
 }
 
+pub type InboxFetchFuture<'a, C> =
+    Pin<Box<dyn Future<Output = Result<InboxFetch<C>, Error>> + Send + 'a>>;
+
 pub enum InboxFetch<C> {
     Page(InboxPage<C>),
     Unavailable { capability: String, detail: String },
@@ -33,7 +36,7 @@ pub trait InboxPageSource: Send + Sync {
         &self,
         bucket: PrInboxBucket,
         cursor: Self::Cursor,
-    ) -> Pin<Box<dyn Future<Output = Result<InboxFetch<Self::Cursor>, Error>> + Send + '_>>;
+    ) -> InboxFetchFuture<'_, Self::Cursor>;
 
     fn verify_next(&self, next: &Self::Cursor, bucket: PrInboxBucket) -> Result<(), Error>;
 

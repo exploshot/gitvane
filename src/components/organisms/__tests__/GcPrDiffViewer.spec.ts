@@ -13,7 +13,7 @@ import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
-import type { ProviderChangedFile, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
+import type { DiffFile, ProviderChangedFile, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   saveReviewDraft: vi.fn(),
@@ -335,7 +335,7 @@ describe('GcPrDiffViewer', () => {
   })
 
   it('loads a missing provider patch from the linked repository diff', async () => {
-    const localFile = {
+    const localFile: DiffFile = {
       context: null,
       contextUnavailableReason: null,
       oldPath: 'src/local.ts',

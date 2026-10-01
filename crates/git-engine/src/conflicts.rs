@@ -40,6 +40,8 @@ const EXECUTABLE_MODE: u32 = 0o100755;
 const REGULAR_PERMISSIONS: RawMode = 0o644;
 const EXECUTABLE_PERMISSIONS: RawMode = 0o755;
 const CORE_SYMLINKS_KEY: &str = "core.symlinks";
+const MAX_CONFLICT_WORKDIR_BYTES: u64 = 8 * 1024 * 1024;
+const CONFLICT_WORKDIR_TOO_LARGE: &str = "conflict worktree file exceeds the size limit";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
     let repo = open_repository(repo_path)?;
@@ -269,11 +271,21 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
 }
 
 fn workdir_conflict_hunks(repo: &Repository, path: &str) -> Result<Vec<ConflictHunk>, Error> {
-    let Some(mut file) = conflict_workdir_file(repo, path)? else {
+    let Some(file) = conflict_workdir_file(repo, path)? else {
         return Ok(Vec::new());
     };
+    if file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?.len()
+        > MAX_CONFLICT_WORKDIR_BYTES
+    {
+        return Err(conflict_error(path, CONFLICT_WORKDIR_TOO_LARGE));
+    }
     let mut content = Vec::new();
-    file.read_to_end(&mut content).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
+    file.take(MAX_CONFLICT_WORKDIR_BYTES + 1)
+        .read_to_end(&mut content)
+        .map_err(|err| conflict_io_err(path, "read_conflict", err))?;
+    if content.len() as u64 > MAX_CONFLICT_WORKDIR_BYTES {
+        return Err(conflict_error(path, CONFLICT_WORKDIR_TOO_LARGE));
+    }
     parse_conflict_hunks(&content, path)
 }
 

@@ -4,6 +4,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Barrier};
 
 use common::scratch_repo_path;
 use git2::Repository;
@@ -23,6 +24,8 @@ const NON_UTF8_LINE_BREAK_PATHS: [&[u8]; 2] =
     [b"untracked-\xff\nvictim", b"untracked-\xff\rvictim"];
 const LINE_BREAK_COMPANION: &str = "victim";
 const EXPECTED_LINE_BREAK_STATUS_ENTRIES: usize = 3;
+const CONCURRENT_IGNORE_REQUESTS: usize = 24;
+const CONCURRENT_IGNORE_ROUNDS: usize = 2;
 
 struct Case {
     target: &'static str,
@@ -325,5 +328,38 @@ fn ignore_file_rejects_listed_line_break_paths_without_changing_rules() {
         let repo = Repository::open(&scratch.path).unwrap();
         assert!(!repo.is_path_ignored(relative).unwrap());
         assert!(!repo.is_path_ignored(Path::new(LINE_BREAK_COMPANION)).unwrap());
+    }
+}
+
+#[test]
+fn concurrent_ignore_requests_preserve_every_pattern() {
+    let scratch = scratch("ignore-concurrent");
+    let expected = CONCURRENT_IGNORE_REQUESTS * CONCURRENT_IGNORE_ROUNDS;
+    let mut requested = Vec::with_capacity(expected);
+    for round in 0..CONCURRENT_IGNORE_ROUNDS {
+        let barrier = Arc::new(Barrier::new(CONCURRENT_IGNORE_REQUESTS));
+        let mut workers = Vec::with_capacity(CONCURRENT_IGNORE_REQUESTS);
+        for index in 0..CONCURRENT_IGNORE_REQUESTS {
+            let path = format!("concurrent-{round}-{index}.txt");
+            std::fs::write(scratch.path.join(&path), b"content").expect("create target");
+            requested.push(format!("/{path}"));
+            let root = scratch.path.clone();
+            let start = Arc::clone(&barrier);
+            workers.push(std::thread::spawn(move || {
+                start.wait();
+                git_engine::ignore_file(root.to_str().expect("repository path"), &path)
+            }));
+        }
+        for worker in workers {
+            worker.join().expect("ignore worker").expect("ignore request");
+        }
+    }
+
+    let lines = gitignore_lines(&scratch);
+    assert!(requested.len() >= CONCURRENT_IGNORE_REQUESTS);
+    assert!(lines.len() >= CONCURRENT_IGNORE_REQUESTS);
+    assert_eq!(lines.len(), expected);
+    for pattern in requested {
+        assert_eq!(lines.iter().filter(|line| *line == &pattern).count(), 1);
     }
 }

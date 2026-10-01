@@ -904,6 +904,9 @@ async fn foreign_session_grant_is_refused_before_the_child_marker() {
     let (mut daemon, client, mut output) = workers.start().await;
     let mut survivor = workers.fixture.connect(&mut daemon, FOREIGN_NONCE).await;
     let mut survivor_output = survivor.take_worker_output().unwrap();
+    let mut survivor_invalidations = survivor.take_invalidations().unwrap();
+    let invalidation_drain =
+        tokio::spawn(async move { while survivor_invalidations.next().await.is_ok() {} });
     let own = grant(&client, AGENT_LABEL);
     let borrowed = grant(&survivor, AGENT_LABEL);
     assert_ne!(own, borrowed);
@@ -928,6 +931,7 @@ async fn foreign_session_grant_is_refused_before_the_child_marker() {
     drop(daemon.0.stdin.take().unwrap());
     let exited = finish(daemon).await;
     assert!(exited.status.success(), "{}", String::from_utf8_lossy(&exited.stderr));
+    invalidation_drain.abort();
     drop(survivor);
 }
 

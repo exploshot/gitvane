@@ -12,6 +12,7 @@ use std::future::Future;
 use std::io::Read;
 use std::process::Command;
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
@@ -289,37 +290,83 @@ fn run_child(
             path: None,
             detail: "child stderr pipe is missing".to_owned(),
         })?;
+        set_nonblocking(&stdout)?;
+        set_nonblocking(&stderr)?;
         let stdout_output = Arc::new(Mutex::new(ChildOutput::default()));
         let stderr_output = Arc::new(Mutex::new(ChildOutput::default()));
+        let stop_readers = Arc::new(AtomicBool::new(false));
         let (completion, completed) = mpsc::channel();
         let stdout_capture = Arc::clone(&stdout_output);
+        let stdout_stop = Arc::clone(&stop_readers);
         let stdout_completion = completion.clone();
-        std::thread::spawn(move || {
-            let result = read_child_output(stdout, stdout_capture);
+        let stdout_reader = std::thread::spawn(move || {
+            let result = read_child_output(stdout, stdout_capture, stdout_stop);
             let _ = stdout_completion.send((ChildStream::Stdout, result));
         });
         let stderr_capture = Arc::clone(&stderr_output);
-        std::thread::spawn(move || {
-            let result = read_child_output(stderr, stderr_capture);
+        let stderr_stop = Arc::clone(&stop_readers);
+        let stderr_reader = std::thread::spawn(move || {
+            let result = read_child_output(stderr, stderr_capture, stderr_stop);
             let _ = completion.send((ChildStream::Stderr, result));
         });
         let status = process.wait().map_err(child_io_error)?;
         let deadline = Instant::now() + CHILD_DRAIN_TIMEOUT;
         let mut stdout_complete = false;
         let mut stderr_complete = false;
-        for _ in 0..2 {
+        let mut drain_timed_out = false;
+        let mut completed_readers = 0;
+        let mut reader_error = None;
+        while completed_readers < 2 {
             let remaining = deadline.saturating_duration_since(Instant::now());
             match completed.recv_timeout(remaining) {
                 Ok((stream, result)) => {
-                    result.map_err(child_io_error)?;
+                    let complete = match result {
+                        Ok(complete) => complete,
+                        Err(error) => {
+                            stop_readers.store(true, Ordering::Release);
+                            reader_error = Some(child_io_error(error));
+                            false
+                        }
+                    };
+                    completed_readers += 1;
                     match stream {
-                        ChildStream::Stdout => stdout_complete = true,
-                        ChildStream::Stderr => stderr_complete = true,
+                        ChildStream::Stdout => stdout_complete = complete,
+                        ChildStream::Stderr => stderr_complete = complete,
                     }
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    drain_timed_out = true;
+                    break;
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(child_thread_error()),
             }
+        }
+        if drain_timed_out {
+            stop_readers.store(true, Ordering::Release);
+        }
+        while completed_readers < 2 {
+            match completed.recv() {
+                Ok((stream, result)) => {
+                    let complete = match result {
+                        Ok(complete) => complete,
+                        Err(error) => {
+                            reader_error = Some(child_io_error(error));
+                            false
+                        }
+                    };
+                    completed_readers += 1;
+                    match stream {
+                        ChildStream::Stdout => stdout_complete = complete,
+                        ChildStream::Stderr => stderr_complete = complete,
+                    }
+                }
+                Err(_) => return Err(child_thread_error()),
+            }
+        }
+        stdout_reader.join().map_err(|_| child_thread_error())?;
+        stderr_reader.join().map_err(|_| child_thread_error())?;
+        if let Some(error) = reader_error {
+            return Err(error);
         }
         let stdout = stdout_output.lock().map_err(|_| child_thread_error())?.clone();
         let stderr = stderr_output.lock().map_err(|_| child_thread_error())?.clone();
@@ -346,12 +393,44 @@ fn run_child(
     }
 }
 
-fn read_child_output(mut pipe: impl Read, output: Arc<Mutex<ChildOutput>>) -> std::io::Result<()> {
+const CHILD_OUTPUT_POLL_INTERVAL: Duration = Duration::from_millis(1);
+
+#[cfg(unix)]
+fn set_nonblocking(pipe: &impl std::os::fd::AsRawFd) -> Result<(), Error> {
+    let descriptor = pipe.as_raw_fd();
+    let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
+    if flags < 0 {
+        return Err(child_io_error(std::io::Error::last_os_error()));
+    }
+    if unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(child_io_error(std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+fn read_child_output(
+    mut pipe: impl Read,
+    output: Arc<Mutex<ChildOutput>>,
+    stop: Arc<AtomicBool>,
+) -> std::io::Result<bool> {
     let mut chunk = [0; CHILD_OUTPUT_READ_BYTES];
     loop {
-        let count = pipe.read(&mut chunk)?;
+        if stop.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let count = match pipe.read(&mut chunk) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if stop.load(Ordering::Acquire) {
+                    return Ok(false);
+                }
+                std::thread::sleep(CHILD_OUTPUT_POLL_INTERVAL);
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         if count == 0 {
-            return Ok(());
+            return Ok(true);
         }
         let mut capture = output.lock().map_err(|_| std::io::Error::other(CHILD_FAILED))?;
         let available = MAX_CHILD_OUTPUT_BYTES.saturating_sub(capture.bytes.len());

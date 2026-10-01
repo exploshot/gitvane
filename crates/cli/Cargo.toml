@@ -20,6 +20,7 @@ getrandom = { workspace = true }
 git-engine = { workspace = true }
 git2 = { workspace = true, optional = true, features = ["vendored-openssl"] }
 gitvane-core = { workspace = true }
+libc = { workspace = true }
 clap = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }
@@ -34,7 +35,6 @@ workspace-runtime = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true }
-libc = { workspace = true }
 tempfile = { workspace = true }
 workspace-runtime = { workspace = true, features = ["lease-test-support"] }
 

@@ -5,7 +5,7 @@ use gitvane_core::repository_provider_links::{
     resolve_review_tab_repository_impl as resolve_review_tab_repository_core,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
@@ -26,8 +26,38 @@ const CREDENTIAL: &str =
     "keychain:owner-v1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const FAILED_DISCOVERY_OPERATION: &str = "test_review_tab_discovery";
+const FAILED_DISCOVERY_DETAIL: &str = "candidate remotes unavailable";
 
 struct TestReviewTabAdmission<F>(F);
+
+struct FailingDiscoveryAdmission {
+    failed_git_dir: String,
+}
+
+impl ReviewTabRepositoryAdmission for FailingDiscoveryAdmission {
+    fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
+        granted_worktree(git_dir)
+    }
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        let failed_git_dir = self.failed_git_dir.clone();
+        Box::pin(async move {
+            if git_dir == failed_git_dir {
+                return Err(shared_errors::Error::Repo {
+                    operation: FAILED_DISCOVERY_OPERATION,
+                    path: Some(PathBuf::from(git_dir)),
+                    detail: FAILED_DISCOVERY_DETAIL.to_string(),
+                });
+            }
+            repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir))
+        })
+    }
+}
 
 impl<F> ReviewTabRepositoryAdmission for TestReviewTabAdmission<F>
 where
@@ -686,6 +716,44 @@ async fn leaves_multiple_matching_clones_for_manual_selection() {
     .await
     .expect("manually selected clone resolved");
     assert_eq!(resolved, first_id);
+}
+
+#[tokio::test]
+async fn undiscoverable_candidate_prevents_unique_auto_link() {
+    let (root, store, identity, provider_id) = fixture().await;
+    known_clone(&store, &root, "first", FULL_PATH, true).await;
+    known_clone(&store, &root, "second", FULL_PATH, true).await;
+    let grants =
+        store::load_authorized_repositories(&store, store::DurableGrantee::Gui).expect("grants");
+    assert_eq!(grants.grants.len(), 2);
+    let failed_git_dir = git_engine::repository_identity(
+        root.path().join("second").to_str().expect("second clone path"),
+    )
+    .expect("second clone identity")
+    .to_str()
+    .expect("second git dir")
+    .to_string();
+
+    let error = resolve_review_tab_repository_core(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        FailingDiscoveryAdmission { failed_git_dir },
+    )
+    .await
+    .expect_err("indeterminate candidate must prevent auto-link");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Repo { operation: FAILED_DISCOVERY_OPERATION, .. }
+    ));
+    assert!(
+        store
+            .find_repository_provider_link_by_provider_repository(provider_id)
+            .await
+            .expect("provider link lookup")
+            .is_none()
+    );
 }
 
 #[tokio::test]

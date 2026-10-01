@@ -34,6 +34,7 @@ const VERIFICATION_URL: &str = "https://github.com/login/device";
 const LOGIN: &str = "octocat";
 const SETTLE_TICK: Duration = Duration::from_millis(2);
 const MAX_SETTLE_TICKS: usize = 500;
+const BACKGROUND_SETTLE_TIMEOUT: Duration = Duration::from_secs(1);
 
 static CONFIGURE: Once = Once::new();
 
@@ -373,6 +374,13 @@ where
     panic!("sign-in attempt did not reach the expected state");
 }
 
+async fn wait_until_settled(registry: &SignInRegistry, attempt: &str) {
+    tokio::time::timeout(BACKGROUND_SETTLE_TIMEOUT, registry.wait_until_settled(attempt))
+        .await
+        .expect("background attempt did not settle")
+        .expect("attempt completion signal");
+}
+
 fn terminal(status: &ProviderSignInStatus) -> bool {
     matches!(
         status.state,
@@ -629,7 +637,7 @@ async fn cancelling_a_device_attempt_is_final() {
     .await;
     let cancelled = harness.registry.cancel(&started.attempt_id).await.unwrap();
     assert_eq!(cancelled.state, ProviderSignInState::Cancelled);
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    wait_until_settled(&harness.registry, &started.attempt_id).await;
     let after = harness.registry.status(&started.attempt_id).await.unwrap();
     assert_eq!(after.state, ProviderSignInState::Cancelled);
     assert!(harness.sink.completions().is_empty());
@@ -804,7 +812,7 @@ async fn a_callback_arriving_after_cancellation_connects_nothing() {
         ))
         .await
         .is_err());
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    wait_until_settled(&harness.registry, &started.attempt_id).await;
     let after = harness.registry.status(&started.attempt_id).await.unwrap();
     assert_eq!(after.state, ProviderSignInState::Cancelled);
     assert!(harness.sink.completions().is_empty());
@@ -997,7 +1005,7 @@ async fn cancellation_during_identity_preparation_prevents_every_publication() {
     let cancelled = harness.registry.cancel(&started.attempt_id).await.unwrap();
     assert_eq!(cancelled.state, ProviderSignInState::Cancelled);
     gate.notify_one();
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    wait_until_settled(&harness.registry, &started.attempt_id).await;
     assert_eq!(harness.transport.requests().len(), 2);
     assert!(harness.sink.completions().is_empty());
     assert_eq!(

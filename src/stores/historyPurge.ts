@@ -13,7 +13,8 @@ function isPurgeReport(value: unknown): value is PurgeReport {
   if (!isRecord(value)) return false
   const counts = [value.commitsScanned, value.commitsRewritten, value.commitsDropped,
     value.blobsRemoved, value.blobsRedacted, value.signaturesDropped]
-  return typeof value.purgeId === 'string' && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0)
+  return typeof value.purgeId === 'string' && typeof value.planFingerprint === 'string'
+    && counts.every(count => Number.isSafeInteger(count) && Number(count) >= 0)
     && Array.isArray(value.refsUpdated) && value.refsUpdated.every(change => isRecord(change)
       && typeof change.refName === 'string' && typeof change.oldOid === 'string'
       && typeof change.newOid === 'string' && typeof change.backupRef === 'string')
@@ -124,7 +125,8 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     return {
       paths: lines(pathsText.value).map(pathMatcher), refs, replaceText,
       pruneEmpty: keepEmpty.value ? 'keep' : 'drop', dryRun,
-      addToGitignore: !dryRun && addToGitignore.value,
+      addToGitignore: addToGitignore.value,
+      expectedPlanFingerprint: null,
     }
   }
 
@@ -162,7 +164,8 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
 
   async function purge(): Promise<boolean> {
     const path = repoPath.value
-    if (path === null || !canConfirm.value || busy.value) return false
+    const fingerprint = previewReport.value?.planFingerprint
+    if (path === null || !canConfirm.value || busy.value || typeof fingerprint !== 'string') return false
     busy.value = true
     error.value = null
     progress.value = null
@@ -185,7 +188,9 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       }).finally(() => { pollPending = false })
     }, HISTORY_PURGE_POLL_INTERVAL_MS)
     try {
-      const result = await commands.purgeHistory(path, request(false), job)
+      const result = await commands.purgeHistory(path, {
+        ...request(false), expectedPlanFingerprint: fingerprint,
+      }, job)
       if (result.status === 'error') { error.value = result.error; return false }
       if (!isPurgeReport(result.data)) { error.value = { code: 'validation', message: HISTORY_PURGE_COPY.invalid }; return false }
       error.value = null

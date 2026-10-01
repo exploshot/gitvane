@@ -36,6 +36,8 @@ pub struct PurgeRequest {
     pub prune_empty: PruneEmpty,
     pub dry_run: bool,
     pub add_to_gitignore: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_plan_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -60,6 +62,7 @@ pub struct RemoteRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PurgeReport {
     pub purge_id: String,
+    pub plan_fingerprint: Option<String>,
     pub commits_scanned: usize,
     pub commits_rewritten: usize,
     pub commits_dropped: usize,

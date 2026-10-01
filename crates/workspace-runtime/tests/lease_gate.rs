@@ -112,6 +112,7 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let error = execute_guarded_mutation(
         scope,

@@ -17,6 +17,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const REPO = '/work/example'
 const REPORT = {
   purgeId: 'purge-one', commitsScanned: 4, commitsRewritten: 2, commitsDropped: 1,
+  planFingerprint: 'wizard-plan-fingerprint',
   blobsRemoved: 1, blobsRedacted: 0, signaturesDropped: 1,
   refsUpdated: [{ refName: 'refs/heads/main', oldOid: 'a'.repeat(40), newOid: 'b'.repeat(40), backupRef: 'refs/gitvane/purge/purge-one/refs/heads/main' }],
   remotesContaining: [{ remote: 'origin', branch: 'main', refName: 'refs/remotes/origin/main', oldRemoteOid: 'a'.repeat(40) }],

@@ -111,6 +111,8 @@ pub enum Error {
     HistoryPurgeRefused { reason: String },
     #[error("history purge ref moved: {ref_name}")]
     HistoryPurgeRefMoved { ref_name: String },
+    #[error("history purge plan changed since preview")]
+    HistoryPurgePlanChanged,
     #[error("history purge remote ref is malformed: {ref_name}")]
     HistoryPurgeMalformedRemoteRef { ref_name: String },
     #[error("branch integration refused: {reason}")]

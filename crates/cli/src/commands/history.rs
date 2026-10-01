@@ -20,6 +20,7 @@ const CONFIRM_WORD: &str = "yes";
 const CONFIRM_REQUIRED: &str = "non-interactive history purge requires --yes";
 const CONFIRM_REFUSED: &str = "history purge was not confirmed";
 const CONFIRM_TOO_LONG: &str = "history confirmation exceeds the input limit";
+const PREVIEW_FINGERPRINT_MISSING: &str = "preview omitted its plan fingerprint";
 pub const CONFIRMATION_MAX_BYTES: usize = 1024;
 const REPLACE_REGEX_PREFIX: &[u8] = b"regex:";
 const REPLACE_TEXT_MAX_BYTES: u64 = 1_048_576;
@@ -71,7 +72,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
             dry_run,
             yes,
         } => {
-            let request = PurgeRequest {
+            let mut request = PurgeRequest {
                 paths: paths.iter().map(|path| matcher(path)).collect::<Result<_, _>>()?,
                 refs: if refs.is_empty() { RefScope::All } else { RefScope::Explicit { refs } },
                 replace_text: match replace_text {
@@ -81,6 +82,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
                 prune_empty: if keep_empty { PruneEmpty::Keep } else { PruneEmpty::Drop },
                 dry_run,
                 add_to_gitignore,
+                expected_plan_fingerprint: None,
             };
             if !dry_run && !yes {
                 require_terminal()?;
@@ -92,6 +94,10 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
                     return Err(result_mismatch(PURGE_COMMAND));
                 };
                 confirm(&views::history_report(&report, true))?;
+                request.expected_plan_fingerprint =
+                    Some(report.plan_fingerprint.ok_or_else(|| Error::HistoryPurgeRefused {
+                        reason: PREVIEW_FINGERPRINT_MISSING.to_owned(),
+                    })?);
             }
             let result = target.mutate(MutationOperation::PurgeHistory { request }).await?;
             let MutationResult::PurgeHistory(report) = &result else {

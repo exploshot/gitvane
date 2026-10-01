@@ -10,6 +10,8 @@ mod credentials;
 mod feedback;
 #[path = "../git_config_credentials.rs"]
 mod git_config_credentials;
+#[path = "../gitlab_self_managed.rs"]
+mod gitlab_self_managed;
 #[path = "../issue_preview_cache.rs"]
 mod issue_preview_cache;
 #[path = "../issue_retry_after.rs"]

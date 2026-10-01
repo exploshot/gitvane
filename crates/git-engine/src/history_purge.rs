@@ -14,6 +14,7 @@ use git2::{
     StatusOptions,
 };
 use regex::bytes::Regex;
+use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::history_purge::{
     PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest, RefChange, RefScope,
@@ -32,6 +33,7 @@ const BACKUP_PREFIX: &str = "refs/gitvane/purge";
 const MANIFEST_DIR: &str = "gitvane/purges";
 const GIT: &str = "git";
 const GITIGNORE_SYMLINK: &str = "gitignore is a symlink";
+const PREVIEW_WITH_EXPECTATION: &str = "a preview cannot require a prior plan";
 const REDACTION: &[u8] = b"***REMOVED***";
 const RANDOM_BYTES: usize = 16;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -130,6 +132,9 @@ fn purge_history_inner(
     if selected.is_empty() {
         return Err(refused("no selected refs"));
     }
+    if request.expected_plan_fingerprint.is_some() && request.dry_run {
+        return Err(refused(PREVIEW_WITH_EXPECTATION));
+    }
     let mut rewrite = Rewrite {
         repo: &repo,
         request,
@@ -165,24 +170,46 @@ fn purge_history_inner(
     }
     let id = random_id()?;
     let mut refs_updated = Vec::new();
-    for (name, old) in selected {
+    for (name, old) in &selected {
         let new = if name.starts_with("refs/notes/") {
-            rewrite.notes_target(old)?
+            rewrite.notes_target(*old)?
         } else {
-            rewrite.target(old)?
+            rewrite.target(*old)?
         };
-        if new != old {
+        if new != *old {
             refs_updated.push(RefChange {
                 backup_ref: format!("{BACKUP_PREFIX}/{id}/{name}"),
-                ref_name: name,
+                ref_name: name.clone(),
                 old_oid: old.to_string(),
                 new_oid: new.to_string(),
             });
         }
     }
     let remote_refs = remote_refs_containing(&repo, request, &rewrite.regexes)?;
+    let plan_fingerprint = plan_fingerprint(
+        request,
+        &selected,
+        &refs_updated,
+        &remote_refs,
+        (
+            scanned,
+            rewrite.rewritten,
+            rewrite.dropped,
+            rewrite.removed.len(),
+            rewrite.redacted.len(),
+            rewrite.unsigned,
+        ),
+    )?;
+    if request
+        .expected_plan_fingerprint
+        .as_deref()
+        .is_some_and(|expected| expected != plan_fingerprint)
+    {
+        return Err(Error::HistoryPurgePlanChanged);
+    }
     let report = PurgeReport {
         purge_id: id.clone(),
+        plan_fingerprint: Some(plan_fingerprint),
         commits_scanned: scanned,
         commits_rewritten: rewrite.rewritten,
         commits_dropped: rewrite.dropped,
@@ -205,6 +232,7 @@ fn purge_history_inner(
         i64::try_from(timestamp).map_err(|error| refused(error.to_string()))?;
     let mut recorded_request = request.clone();
     recorded_request.replace_text.clear();
+    recorded_request.expected_plan_fingerprint = None;
     let manifest = PurgeManifest {
         purge_id: id,
         refs: refs_updated.clone(),
@@ -220,6 +248,20 @@ fn purge_history_inner(
     if let Err(error) = begin_publication() {
         remove_manifest(&repo, &manifest.purge_id)?;
         return Err(error);
+    }
+    if request.expected_plan_fingerprint.is_some() {
+        let current = selected_refs(&repo, &request.refs);
+        match current {
+            Ok(current) if current == selected => {}
+            Ok(_) => {
+                remove_manifest(&repo, &manifest.purge_id)?;
+                return Err(Error::HistoryPurgePlanChanged);
+            }
+            Err(error) => {
+                remove_manifest(&repo, &manifest.purge_id)?;
+                return Err(error);
+            }
+        }
     }
     if let Err(error) = apply_ref_changes(&repo, &refs_updated, false, environment) {
         remove_manifest(&repo, &manifest.purge_id)?;
@@ -240,6 +282,31 @@ fn purge_history_inner(
         })?;
     }
     Ok(report)
+}
+
+fn plan_fingerprint(
+    request: &PurgeRequest,
+    selected: &[(String, Oid)],
+    changes: &[RefChange],
+    remote_refs: &[RemoteRef],
+    counts: (usize, usize, usize, usize, usize, usize),
+) -> Result<String, Error> {
+    let selected = selected.iter().map(|(name, oid)| (name, oid.to_string())).collect::<Vec<_>>();
+    let changes = changes
+        .iter()
+        .map(|change| (&change.ref_name, &change.old_oid, &change.new_oid))
+        .collect::<Vec<_>>();
+    let plan = serde_json::to_vec(&(
+        &request.paths,
+        request.prune_empty,
+        request.add_to_gitignore,
+        selected,
+        changes,
+        remote_refs,
+        counts,
+    ))
+    .map_err(|error| refused(error.to_string()))?;
+    Ok(format!("{:x}", Sha256::digest(plan)))
 }
 
 fn commit_target(repo: &Repository, mut oid: Oid) -> Result<Option<Oid>, Error> {
@@ -282,6 +349,7 @@ pub fn undo_history_purge(
     })?;
     let report = PurgeReport {
         purge_id: manifest.purge_id.clone(),
+        plan_fingerprint: None,
         commits_scanned: EMPTY,
         commits_rewritten: EMPTY,
         commits_dropped: EMPTY,
@@ -1745,6 +1813,7 @@ fn remote_refs_containing(
             });
         }
     }
+    result.sort_by(|left, right| left.ref_name.cmp(&right.ref_name));
     Ok(result)
 }
 

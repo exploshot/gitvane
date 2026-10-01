@@ -4,7 +4,7 @@ use git2::{ObjectType, Repository};
 
 use git_engine::history_purge::{
     finalize_history_purge, purge_history, purge_history_with_checkpoint,
-    purge_history_with_visit_observer, undo_history_purge,
+    purge_history_with_publication, purge_history_with_visit_observer, undo_history_purge,
 };
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern};
@@ -17,6 +17,122 @@ fn git(path: &Path, args: &[&str]) -> String {
 
 const DEEP_LINEAR_HISTORY: usize = 8_192;
 const DEEP_PURGE_STACK_BYTES: &str = "262144";
+
+#[test]
+fn purge_refuses_a_ref_added_after_the_confirmed_preview() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("readme"), b"safe").unwrap();
+    git(path, &["add", "readme"]);
+    git(path, &["commit", "-qm", "safe"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", ".env"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let original_head = git(path, &["rev-parse", "HEAD"]);
+    let mut request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: true,
+        add_to_gitignore: false,
+        expected_plan_fingerprint: None,
+    };
+    let preview =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
+    git(path, &["branch", "new-branch"]);
+    request.dry_run = false;
+    request.expected_plan_fingerprint = preview.plan_fingerprint;
+
+    let result = purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited);
+
+    assert!(matches!(result, Err(Error::HistoryPurgePlanChanged)));
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), original_head);
+    assert_eq!(git(path, &["rev-parse", "new-branch"]), original_head);
+}
+
+#[test]
+fn purge_accepts_the_unchanged_preview_plan() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("readme"), b"safe").unwrap();
+    git(path, &["add", "readme"]);
+    git(path, &["commit", "-qm", "safe"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", ".env"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let mut request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: true,
+        add_to_gitignore: false,
+        expected_plan_fingerprint: None,
+    };
+    let preview =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
+    request.dry_run = false;
+    request.expected_plan_fingerprint = preview.plan_fingerprint.clone();
+
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
+
+    assert_eq!(report.plan_fingerprint, preview.plan_fingerprint);
+    assert_eq!(git(path, &["ls-tree", "-r", "--name-only", "HEAD"]), "readme");
+}
+
+#[test]
+fn purge_refuses_a_ref_moved_at_publication_after_the_confirmed_preview() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "user.name", "Fixture"]);
+    git(path, &["config", "user.email", "fixture@example.test"]);
+    fs::write(path.join("readme"), b"safe").unwrap();
+    git(path, &["add", "readme"]);
+    git(path, &["commit", "-qm", "safe"]);
+    let previous_head = git(path, &["rev-parse", "HEAD"]);
+    fs::write(path.join(".env"), b"secret").unwrap();
+    git(path, &["add", ".env"]);
+    git(path, &["commit", "-qm", "secret"]);
+    let original_head = git(path, &["rev-parse", "HEAD"]);
+    let branch = git(path, &["symbolic-ref", "HEAD"]);
+    let mut request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: true,
+        add_to_gitignore: false,
+        expected_plan_fingerprint: None,
+    };
+    let preview =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
+    request.dry_run = false;
+    request.expected_plan_fingerprint = preview.plan_fingerprint;
+
+    let result = purge_history_with_publication(
+        path,
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|_, _| Ok(()),
+        &|| {
+            git(path, &["update-ref", &branch, &previous_head]);
+            Ok(())
+        },
+    );
+
+    assert!(matches!(result, Err(Error::HistoryPurgePlanChanged)));
+    assert_ne!(previous_head, original_head);
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), previous_head);
+}
 
 #[test]
 fn atomic_publication_contract_is_registered() {
@@ -69,6 +185,7 @@ fn deep_linear_history_worker() {
         prune_empty: PruneEmpty::Keep,
         dry_run: true,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(directory.path(), &request, git_engine::GitEnvironmentPolicy::ScrubInherited)
@@ -98,6 +215,7 @@ fn root_secret_is_removed_and_undo_restores_the_original_ref() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -131,6 +249,7 @@ fn dry_run_and_cancel_leave_refs_unchanged_and_literal_redaction_removes_secret(
         prune_empty: PruneEmpty::Drop,
         dry_run: true,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let preview =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -178,6 +297,7 @@ fn saved_manifest_omits_literal_and_regex_secret_patterns() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
 
     let report =
@@ -211,6 +331,7 @@ fn untouched_branch_keeps_oid_and_undo_refuses_a_moved_ref() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -248,6 +369,7 @@ fn regex_and_glob_remove_matching_content_across_directories() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -280,6 +402,7 @@ fn non_utf8_path_is_removed_without_lossy_conversion() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -315,6 +438,7 @@ fn rewritten_trees_match_stock_filter_branch_for_linear_history() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -359,6 +483,7 @@ fn dirty_worktree_is_refused_and_finalize_prunes_the_old_blob() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     fs::write(path.join("safe"), b"dirty").unwrap();
     assert!(matches!(
@@ -405,6 +530,7 @@ fn shallow_clone_is_refused() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     assert!(matches!(
         purge_history(&shallow, &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
@@ -438,6 +564,7 @@ fn linked_worktree_operation_is_refused_then_its_index_follows_rewritten_head() 
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     assert!(matches!(
         purge_history(&path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited),
@@ -491,6 +618,7 @@ fn annotated_and_lightweight_tags_follow_the_rewritten_commit() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -530,6 +658,7 @@ fn notes_follow_rewritten_commit_ids() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -571,6 +700,7 @@ fn side_branch_secret_is_dropped_without_flattening_the_merge() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -603,6 +733,7 @@ fn glob_removes_original_and_renamed_secret_paths() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -630,6 +761,7 @@ fn stash_untracked_parent_is_rewritten() {
         prune_empty: PruneEmpty::Keep,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -671,6 +803,7 @@ fn hundred_thousand_commits_visit_shared_tree_and_blob_once() {
         prune_empty: PruneEmpty::Drop,
         dry_run: true,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let trees = Cell::new(0);
     let blobs = Cell::new(0);
@@ -719,6 +852,7 @@ fn signed_commit_header_is_removed_and_counted() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -745,6 +879,7 @@ fn remote_ref_report_includes_literal_redaction_only_history() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -785,6 +920,7 @@ fn remote_ref_report_excludes_symbolic_remote_head_from_push_targets() {
         prune_empty: PruneEmpty::Drop,
         dry_run: true,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -823,6 +959,7 @@ fn remote_ref_report_rejects_malformed_remote_name() {
         prune_empty: PruneEmpty::Drop,
         dry_run: true,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let error = purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited)
         .unwrap_err();
@@ -853,6 +990,7 @@ fn detached_linked_head_moves_with_the_transaction_and_undo_restores_it() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(&path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -891,6 +1029,7 @@ fn bracket_pathspec_matches_classes_and_negated_classes() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -927,6 +1066,7 @@ fn explicit_ref_does_not_rewrite_an_unrelated_detached_worktree() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(&path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -958,6 +1098,7 @@ fn finalize_preserves_earlier_unaffected_stash_entries() {
         prune_empty: PruneEmpty::Keep,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -1007,6 +1148,7 @@ fn finalize_removes_every_repeated_rewritten_stash_entry() {
         prune_empty: PruneEmpty::Keep,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -1046,6 +1188,7 @@ fn finalize_refuses_when_an_excluded_remote_ref_keeps_the_purged_blob() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -1086,6 +1229,7 @@ fn finalize_expires_an_excluded_remote_refs_old_reflog_entry() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -1130,6 +1274,7 @@ fn finalize_refuses_a_tag_that_points_to_a_purged_blob() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: false,
+        expected_plan_fingerprint: None,
     };
     let report =
         purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -1164,6 +1309,7 @@ fn appended_ignore_rule_preserves_a_trailing_space_in_the_filename() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: true,
+        expected_plan_fingerprint: None,
     };
     purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"/secret\\ \n");
@@ -1194,6 +1340,7 @@ fn appended_ignore_rule_preserves_two_trailing_spaces_in_the_filename() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: true,
+        expected_plan_fingerprint: None,
     };
     purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"/secret\\ \\ \n");
@@ -1224,6 +1371,7 @@ fn appended_ignore_rule_starts_on_a_new_line() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: true,
+        expected_plan_fingerprint: None,
     };
     purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"other\n/.env\n");
@@ -1256,6 +1404,7 @@ fn purge_gitignore_append_keeps_writes_to_existing_inode() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: true,
+        expected_plan_fingerprint: None,
     };
 
     purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
@@ -1287,6 +1436,7 @@ fn purge_refuses_gitignore_symlink_before_changing_refs() {
         prune_empty: PruneEmpty::Drop,
         dry_run: false,
         add_to_gitignore: true,
+        expected_plan_fingerprint: None,
     };
 
     let result = purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited);

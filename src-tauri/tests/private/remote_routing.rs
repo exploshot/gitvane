@@ -1455,6 +1455,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("history_edit_refused", IpcErrorCode::HistoryEditRefused),
         ("history_purge_refused", IpcErrorCode::HistoryPurgeRefused),
         ("history_purge_ref_moved", IpcErrorCode::HistoryPurgeRefMoved),
+        ("history_purge_plan_changed", IpcErrorCode::HistoryPurgePlanChanged),
         ("history_purge_malformed_remote_ref", IpcErrorCode::HistoryPurgeMalformedRemoteRef),
         ("review_partially_submitted", IpcErrorCode::ReviewPartiallySubmitted),
         ("branch_removal_backup_ref_malformed", IpcErrorCode::BranchRemovalBackupRefMalformed),

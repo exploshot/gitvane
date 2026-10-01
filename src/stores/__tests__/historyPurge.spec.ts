@@ -16,6 +16,7 @@ const REPO = '/work/example'
 const OTHER_REPO = '/work/other'
 const PREVIEW = {
   purgeId: 'preview', commitsScanned: 5, commitsRewritten: 2, commitsDropped: 1,
+  planFingerprint: 'preview-plan-fingerprint',
   blobsRemoved: 1, blobsRedacted: 0, refsUpdated: [], signaturesDropped: 0,
   remotesContaining: [],
 }
@@ -58,6 +59,8 @@ describe('history purge wizard state', () => {
     expect(request.refs).toEqual({ kind: 'explicit', refs: ['refs/heads/main'] })
     expect(request.replaceText).toEqual([{ kind: 'literal', bytes: Array.from(new TextEncoder().encode(' key with spaces ')) }])
     expect(request.addToGitignore).toBe(false)
+    store.addToGitignore = true
+    expect(store.request(true).addToGitignore).toBe(true)
   })
 
   it('previews without mutating and requires the repository name before purge', async () => {
@@ -74,7 +77,9 @@ describe('history purge wizard state', () => {
     store.confirmationName = 'example'
     expect(store.canConfirm).toBe(true)
     await store.purge()
-    expect(commands.purgeHistory).toHaveBeenCalledWith(REPO, expect.objectContaining({ dryRun: false }), expect.objectContaining({ queryKey: expect.any(String), sequence: 1 }))
+    expect(commands.purgeHistory).toHaveBeenCalledWith(REPO, expect.objectContaining({
+      dryRun: false, expectedPlanFingerprint: PREVIEW.planFingerprint,
+    }), expect.objectContaining({ queryKey: expect.any(String), sequence: 1 }))
     expect(store.step).toBe('result')
   })
 

@@ -73,6 +73,8 @@ describe('GcPullRequestDashboard', () => {
     api.listCachedPullRequests.mockResolvedValue(page())
     const { wrapper, store } = mountDashboard()
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    await wrapper.vm.$nextTick()
+    expect(store.filter).toBe('open')
     expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'open', 0, 50)
 
     const pills = wrapper.findAll('.pr-pill')
@@ -82,8 +84,8 @@ describe('GcPullRequestDashboard', () => {
     expect(closedPill).toBeDefined()
     await closedPill?.trigger('click')
 
-    await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50))
     expect(store.filter).toBe('closed')
+    expect(api.listCachedPullRequests).toHaveBeenCalledWith(repository, 'closed', 0, 50)
   })
 
   it('clears the pill highlight while a saved view drives the list', async () => {

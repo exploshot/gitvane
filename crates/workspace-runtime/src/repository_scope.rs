@@ -564,15 +564,7 @@ impl RepositoryScope {
             let source = entry.canonical.to_str().ok_or_else(|| {
                 shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
             })?;
-            let source_common = match git_engine::repository_identity(source) {
-                Ok(source_common) => source_common,
-                Err(
-                    shared_errors::Error::Repo { .. } | shared_errors::Error::Validation { .. },
-                ) => {
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
+            let source_common = git_engine::repository_identity(source)?;
             if source_common != common {
                 continue;
             }

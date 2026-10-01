@@ -117,7 +117,7 @@ impl GitlabAdapter {
         let value = self.client.get(&["version"]).await?;
         let release = wire::text(&value, "version")?;
         let version = crate::contract::capability::ServerVersion::SelfHosted { release };
-        if !version.at_least(&MINIMUM_GITLAB_VERSION) {
+        if !version.at_least(&MINIMUM_GITLAB_VERSION)? {
             return Err(Error::Provider {
                 provider: self.scope().instance().kind().label().to_owned(),
                 detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),

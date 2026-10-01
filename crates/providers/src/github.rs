@@ -120,11 +120,17 @@ impl GithubAdapter {
     pub fn capabilities_for_version(&self, version: &ServerVersion) -> Result<CapabilitySet> {
         match (self.scope().instance().deployment(), version) {
             (Deployment::Cloud, ServerVersion::Cloud) => Ok(self.capabilities()),
-            (Deployment::SelfHosted, ServerVersion::SelfHosted { .. })
-                if version.at_least(&MINIMUM_GHES_VERSION)
-                    && !version.at_least(&NEXT_UNVERIFIED_GHES_VERSION) =>
-            {
-                Ok(self.capabilities())
+            (Deployment::SelfHosted, ServerVersion::SelfHosted { .. }) => {
+                if version.at_least(&MINIMUM_GHES_VERSION)?
+                    && !version.at_least(&NEXT_UNVERIFIED_GHES_VERSION)?
+                {
+                    Ok(self.capabilities())
+                } else {
+                    Err(Error::Provider {
+                        provider: self.scope().instance().kind().label().to_owned(),
+                        detail: ConnectionFailure::UnsupportedVersion.detail().to_owned(),
+                    })
+                }
             }
             _ => Err(Error::Provider {
                 provider: self.scope().instance().kind().label().to_owned(),

@@ -231,7 +231,7 @@ async fn private_origin_connects_and_maps_nested_project_and_merge_request() {
     let scope = server.scope("1");
     let adapter = server.adapter(scope.clone());
     let compatibility = adapter.verify_compatibility().await.unwrap();
-    assert!(compatibility.version.at_least(&MINIMUM_GITLAB_VERSION));
+    assert!(compatibility.version.at_least(&MINIMUM_GITLAB_VERSION).unwrap());
     assert!(compatibility.supported.supports(Capability::ReviewThreads));
     assert_eq!(compatibility.unavailable.len(), 4);
     assert!(compatibility.unavailable.contains(&Capability::CheckRuns));

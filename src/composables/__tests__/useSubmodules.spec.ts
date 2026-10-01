@@ -110,6 +110,26 @@ describe('submodule listing', () => {
     expect(submodules.entries.value).toEqual([replaced])
   })
 
+  it('reports a failed cancellation and tracks the still-running listing job', async () => {
+    const { submodules } = setup()
+    const pending = listingPromise()
+    listSubmodules.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ status: 'ok', data: listing() })
+    cancelJob.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'Cancellation was refused' } })
+    const first = submodules.load()
+    await submodules.load()
+    await flushPromises()
+    expect(submodules.listState.value).toBe('error')
+    expect(submodules.listError.value).toEqual({ code: 'git', message: 'Cancellation was refused' })
+    expect(submodules.uncancelledJobs.value).toHaveLength(1)
+    expect(submodules.uncancelledJobs.value).toContainEqual({
+      queryKey: expect.stringContaining(SUBMODULE_LIST_JOB_PREFIX),
+      sequence: 1,
+    })
+    pending.resolve({ status: 'ok', data: listing() })
+    await first
+    expect(submodules.uncancelledJobs.value).toHaveLength(0)
+  })
+
   it('reports a failed listing without leaving the pane loading', async () => {
     const { submodules } = setup()
     listSubmodules.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Repository is unavailable' } })

@@ -231,6 +231,7 @@ export function useSubmodules() {
   const subtreeError = ref<IpcError | null>(null)
   const pendingActionPaths = shallowRef<ReadonlySet<string>>(new Set())
   const actionError = ref<IpcError | null>(null)
+  const uncancelledJobs = shallowRef<JobId[]>([])
 
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
@@ -255,12 +256,27 @@ export function useSubmodules() {
   const issuesFor = (path: string | null) => issues.value.filter(issue => issue.path === path)
   const isActionPending = (path: string) => pendingActionPaths.value.has(path)
 
-  async function releaseJob(job: JobId | null): Promise<void> {
+  function trackJob(job: JobId): void {
+    if (uncancelledJobs.value.some(candidate => candidate.queryKey === job.queryKey && candidate.sequence === job.sequence)) return
+    uncancelledJobs.value = [...uncancelledJobs.value, job]
+  }
+
+  function finishJob(job: JobId): void {
+    uncancelledJobs.value = uncancelledJobs.value.filter(candidate =>
+      candidate.queryKey !== job.queryKey || candidate.sequence !== job.sequence)
+  }
+
+  async function releaseJob(job: JobId | null, report: (error: IpcError) => void): Promise<void> {
     if (job === null) return
     try {
-      await cancelSubmoduleJob(job)
-    } catch {
-      return
+      const result = await cancelSubmoduleJob(job)
+      if (result.status === 'error' && result.error.code !== 'job_not_found') {
+        trackJob(job)
+        report(result.error)
+      }
+    } catch (reason: unknown) {
+      trackJob(job)
+      report(submoduleError(reason))
     }
   }
 
@@ -280,7 +296,7 @@ export function useSubmodules() {
     inspection.value = null
     inspectError.value = null
     inspectState.value = 'idle'
-    void releaseJob(job)
+    void releaseJob(job, error => { inspectError.value = error; inspectState.value = 'error' })
   }
 
   function resetSubtrees(): void {
@@ -290,7 +306,7 @@ export function useSubmodules() {
     subtrees.value = []
     subtreeError.value = null
     subtreeState.value = 'idle'
-    void releaseJob(job)
+    void releaseJob(job, error => { subtreeError.value = error; subtreeState.value = 'error' })
   }
 
   function resetActions(): void {
@@ -308,7 +324,7 @@ export function useSubmodules() {
     listError.value = null
     listState.value = 'idle'
     listRefreshing.value = false
-    void releaseJob(job)
+    void releaseJob(job, error => { listError.value = error; listState.value = 'error' })
     resetSubtrees()
     resetActions()
     clearInspection()
@@ -320,7 +336,7 @@ export function useSubmodules() {
     const request = ++listGeneration
     const superseded = listJob
     listJob = null
-    void releaseJob(superseded)
+    void releaseJob(superseded, error => { listError.value = error; listState.value = 'error' })
     if (path === null) {
       entries.value = []
       issues.value = []
@@ -361,6 +377,7 @@ export function useSubmodules() {
       listError.value = submoduleError(reason)
       listState.value = 'error'
     } finally {
+      finishJob(job)
       if (request === listGeneration) {
         listJob = null
         listRefreshing.value = false
@@ -374,7 +391,7 @@ export function useSubmodules() {
     const request = ++inspectGeneration
     const superseded = inspectJob
     inspectJob = null
-    void releaseJob(superseded)
+    void releaseJob(superseded, error => { inspectError.value = error; inspectState.value = 'error' })
     selectedPath.value = path
     if (!preserve || inspection.value?.entry.path !== path) inspection.value = null
     inspectError.value = null
@@ -406,6 +423,7 @@ export function useSubmodules() {
       inspectError.value = submoduleError(reason)
       inspectState.value = 'error'
     } finally {
+      finishJob(job)
       if (request === inspectGeneration) inspectJob = null
     }
   }
@@ -416,7 +434,7 @@ export function useSubmodules() {
     const request = ++subtreeGeneration
     const superseded = subtreeJob
     subtreeJob = null
-    void releaseJob(superseded)
+    void releaseJob(superseded, error => { subtreeError.value = error; subtreeState.value = 'error' })
     if (path === null) {
       subtrees.value = []
       subtreeError.value = null
@@ -450,6 +468,7 @@ export function useSubmodules() {
       subtreeError.value = submoduleError(reason)
       subtreeState.value = 'error'
     } finally {
+      finishJob(job)
       if (request === subtreeGeneration) subtreeJob = null
     }
   }
@@ -547,7 +566,7 @@ export function useSubmodules() {
     selectedPath, selectedEntry, inspection, inspectState, inspectError, checkout, openable,
     select, clearInspection, issuesFor,
     subtrees, subtreeState, subtreeError,
-    isActionPending, actionError,
+    isActionPending, actionError, uncancelledJobs,
     initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
     addSubtree, pullSubtree,
   }

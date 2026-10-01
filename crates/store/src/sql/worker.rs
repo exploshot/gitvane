@@ -1723,6 +1723,17 @@ impl SqlStore {
         self.call(move |connection| stack::import_stack(connection, &stack_record, &import)).await
     }
 
+    pub async fn replace_stack_if_unchanged(
+        &self,
+        expected: StackWithImport,
+        replacement: StackRecord,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack::replace_stack_if_unchanged(connection, &expected, &replacement)
+        })
+        .await
+    }
+
     pub async fn apply_stack_import(&self, application: StackImportApplication) -> Result<()> {
         self.call(move |connection| stack::apply_stack_import(connection, &application)).await
     }

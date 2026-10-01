@@ -70,6 +70,7 @@ const SUBMISSION_ROLLBACK_FAILED: &str =
     "provider submission failed and the rollback to drafting also failed";
 const SUBMISSION_TIMED_OUT: &str =
     "the provider did not answer the submission in time; check the change request before reopening";
+const TOO_MANY_DRAFT_COMMENTS: &str = "review draft comment count exceeds the store ceiling";
 const SUBMIT_REVIEW_PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn anchor_revision_oid(request: &AnchorContextHashRequest) -> String {
@@ -190,6 +191,16 @@ pub async fn save_review_draft_impl(
     store: &store::SqlStore,
     draft: SaveReviewDraftRequest,
 ) -> Result<ReviewDraftDto, Error> {
+    let comment_count = i64::try_from(draft.comments.len())
+        .map_err(|_| Error::Validation { reason: TOO_MANY_DRAFT_COMMENTS.to_string() })?;
+    if comment_count > store::MAX_DRAFT_COMMENTS_PER_DRAFT {
+        return Err(Error::Validation {
+            reason: format!(
+                "{TOO_MANY_DRAFT_COMMENTS}: {comment_count} exceeds {}",
+                store::MAX_DRAFT_COMMENTS_PER_DRAFT
+            ),
+        });
+    }
     let record = store::ReviewDraftRecord {
         id: store::RecordId::parse(&draft.id)?,
         pull_request_id: store::RecordId::parse(&draft.pull_request_id)?,

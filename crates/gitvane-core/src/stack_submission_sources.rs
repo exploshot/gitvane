@@ -91,6 +91,7 @@ pub async fn persist_observed_sources(
     if decode(stored.clone())? != *stack {
         return Err(stale(stack));
     }
+    let expected = stored.clone();
     for (saved, observed) in stored.stack.nodes.iter_mut().zip(&enriched.nodes) {
         if let (Some(saved_binding), Some(observed_binding)) =
             (&mut saved.provider_binding, &observed.provider_binding)
@@ -99,9 +100,6 @@ pub async fn persist_observed_sources(
         }
     }
     stored.stack.updated_at_unix_ms = updated_at_unix_ms;
-    match stored.import {
-        Some(import) => store.import_stack(stored.stack, import).await?,
-        None => store.write_stack(stored.stack).await?,
-    }
+    store.replace_stack_if_unchanged(expected, stored.stack).await?;
     Ok(())
 }

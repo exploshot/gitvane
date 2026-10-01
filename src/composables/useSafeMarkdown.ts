@@ -5,9 +5,12 @@ const SAFE_LINK_PROTOCOLS = ['http://', 'https://']
 const INLINE_SPAN_MAX = 2000
 const LINK_LABEL_MAX = 300
 const LINK_URL_MAX = 2000
-const RENDER_CACHE_LIMIT = 500
+const MAX_SOURCE_BYTES = 64 * 1024
+const RENDER_CACHE_BYTE_BUDGET = 2 * 1024 * 1024
 
-const renderCache = new Map<string, string>()
+const encoder = new TextEncoder()
+const renderCache = new Map<string, { rendered: string; bytes: number }>()
+let renderCacheBytes = 0
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char)
@@ -30,17 +33,26 @@ function renderInline(escaped: string): string {
 
 function memoizedRender(source: string, render: (value: string) => string): string {
   const cached = renderCache.get(source)
-  if (cached !== undefined) return cached
+  if (cached !== undefined) return cached.rendered
   const result = render(source)
-  if (renderCache.size >= RENDER_CACHE_LIMIT) {
+  const entryBytes = encoder.encode(source).length + encoder.encode(result).length
+  if (entryBytes > RENDER_CACHE_BYTE_BUDGET) return result
+  while (renderCacheBytes + entryBytes > RENDER_CACHE_BYTE_BUDGET) {
     const oldest = renderCache.keys().next().value
-    if (oldest !== undefined) renderCache.delete(oldest)
+    if (oldest === undefined) break
+    const evicted = renderCache.get(oldest)
+    if (evicted === undefined) break
+    renderCache.delete(oldest)
+    renderCacheBytes -= evicted.bytes
   }
-  renderCache.set(source, result)
+  renderCache.set(source, { rendered: result, bytes: entryBytes })
+  renderCacheBytes += entryBytes
   return result
 }
 
 export function renderSafeMarkdown(source: string): string {
+  if (source.length > MAX_SOURCE_BYTES) return ''
+  if (encoder.encode(source).length > MAX_SOURCE_BYTES) return ''
   return memoizedRender(source, (value) => {
     const blocks = value.split(/\n{2,}/).filter((block) => block.trim().length > 0)
     if (blocks.length === 0) return ''

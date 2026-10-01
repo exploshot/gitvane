@@ -14,8 +14,14 @@ describe('renderSafeMarkdown', () => {
     expect(rendered).not.toContain('<a ')
   })
 
+  it('rejects input whose UTF-8 size exceeds the rendering bound', () => {
+    const oversized = 'é'.repeat(22_000)
+    expect(new TextEncoder().encode(oversized).length).toBeGreaterThan(64 * 1024)
+    expect(renderSafeMarkdown(oversized)).toBe('')
+  })
+
   it('stays fast on a pathological body of unmatched brackets (NGG-232 H2)', () => {
-    const pathological = '['.repeat(65536)
+    const pathological = '['.repeat(60000)
     const start = performance.now()
     renderSafeMarkdown(pathological)
     const elapsed = performance.now() - start

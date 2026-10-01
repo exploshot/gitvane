@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, CommitRange, GraphLayoutEdge, GraphLayoutRow};
 use std::collections::HashSet;
+use std::io::{self, Write};
 
 use crate::schema::{
     COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_LAYOUT as LAYOUT, COMMIT_INDEX_META as META,
@@ -37,6 +38,36 @@ const PIN_ROW_KEY_BYTES: usize = PIN_KEY_BYTES + 8;
 const PIN_EVICTION_BATCH: usize = 256;
 const POSITION_RANGE_END: &str = "\u{10ffff}";
 const POSITION_COVERAGE_SENTINEL: u64 = 1;
+
+struct ByteLimitWriter {
+    bytes: usize,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl Write for ByteLimitWriter {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if buffer.len() > self.limit.saturating_sub(self.bytes) {
+            self.exceeded = true;
+            return Err(io::Error::from(io::ErrorKind::WriteZero));
+        }
+        self.bytes += buffer.len();
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn node_json_exceeds_limit(node: &CommitNode) -> Result<bool, Error> {
+    let mut writer = ByteLimitWriter { bytes: 0, limit: MAX_NODE_JSON_BYTES, exceeded: false };
+    match serde_json::to_writer(&mut writer, node) {
+        Ok(()) => Ok(false),
+        Err(_) if writer.exceeded => Ok(true),
+        Err(error) => Err(failure(error)),
+    }
+}
 
 pub fn commit_index_identity(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -236,7 +267,7 @@ pub fn append_indexed_commits(
         if layout.sha != node.sha || layout.row as u64 != start + offset as u64 {
             return Err(failure("commit layout row differs from indexed node"));
         }
-        if serde_json::to_vec(node).map_err(failure)?.len() > MAX_NODE_JSON_BYTES {
+        if node_json_exceeds_limit(node)? {
             return Err(failure("commit node exceeds JSON byte budget"));
         }
         let bytes = encode(node, MAX_NODE_BYTES)?;

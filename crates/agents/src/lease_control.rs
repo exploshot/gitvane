@@ -242,6 +242,7 @@ impl RepositoryLeaseAcquire {
     ) -> LeaseResult<Self> {
         validate_path(&common_repository_path)?;
         validate_path(&worktree_path)?;
+        holder.validate()?;
         Ok(Self { common_repository_path, worktree_path, holder })
     }
 

@@ -1824,7 +1824,8 @@ fn foreign_repository_response_ids_and_unsafe_check_urls_are_rejected() {
 #[test]
 fn server_version_prereleases_sort_below_the_matching_stable_minimum() {
     let version = ServerVersion::SelfHosted { release: "18.0.0-rc1".into() };
-    assert!(!version.at_least(&[18, 0, 0]).unwrap());
+    assert!(!version.at_least(&[18, 0]).unwrap());
+    assert!(ServerVersion::SelfHosted { release: "18.0.0-ee".into() }.at_least(&[18, 0]).unwrap());
     assert!(
         ServerVersion::SelfHosted { release: "18.0.1-rc1".into() }.at_least(&[18, 0, 0]).unwrap()
     );

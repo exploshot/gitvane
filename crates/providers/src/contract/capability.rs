@@ -129,6 +129,7 @@ pub enum ServerVersion {
 pub const MAX_VERSION_BYTES: usize = 64;
 const VERSION_PROVIDER: &str = "server version";
 const INVALID_VERSION_DETAIL: &str = "the server reported a malformed version";
+const GITLAB_EDITION_SUFFIXES: [&str; 2] = ["ee", "ce"];
 
 impl ServerVersion {
     pub fn release(&self) -> Option<&str> {
@@ -177,15 +178,19 @@ fn version_at_least(version: &semver::Version, minimum: &[u32]) -> bool {
     let mut required = minimum.iter();
     loop {
         match (actual.next(), required.next()) {
-            (_, None) => return version.pre.is_empty(),
+            (_, None) => return is_stable_or_gitlab_edition(version),
             (None, Some(component)) => {
                 return *component == 0
                     && required.all(|remaining| *remaining == 0)
-                    && version.pre.is_empty();
+                    && is_stable_or_gitlab_edition(version);
             }
-            (Some(left), Some(right)) if left > right => return true,
-            (Some(left), Some(right)) if left < right => return false,
+            (Some(left), Some(right)) if *left > u64::from(*right) => return true,
+            (Some(left), Some(right)) if *left < u64::from(*right) => return false,
             (Some(_), Some(_)) => continue,
         }
     }
+}
+
+fn is_stable_or_gitlab_edition(version: &semver::Version) -> bool {
+    version.pre.is_empty() || GITLAB_EDITION_SUFFIXES.contains(&version.pre.as_str())
 }

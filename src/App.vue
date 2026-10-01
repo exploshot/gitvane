@@ -25,6 +25,7 @@ import { usePullRequestFactRefresh } from '@/composables/usePullRequestFactRefre
 import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
 import { flushWorktreeViewPatchesOnClose } from '@/composables/useWorktreeViewPersistence'
 import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
@@ -40,6 +41,7 @@ usePullRequestInboxAutoRefresh()
 const factRefreshReady = usePullRequestFactRefresh()
 const shell = useShellStore()
 const settings = useSettingsStore()
+const recentRepositories = useRecentRepositories()
 const { activeView, shortcutsModalOpen } = storeToRefs(shell)
 const views = {
   home: GcDashboardView,
@@ -82,6 +84,7 @@ onMounted(async () => {
   mounted = true
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('contextmenu', onContextMenu)
+  await recentRepositories.load()
   await factRefreshReady
   void bootstrapProviderAccounts()
   if (await settings.load()) await restoreSession()

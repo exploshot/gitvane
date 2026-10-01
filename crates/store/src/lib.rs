@@ -268,6 +268,10 @@ pub use sql::{
     upsert_worktree, validate_body_field, validate_local_check_definition, validate_supported,
     validate_text_field,
 };
+pub use sql::{
+    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,
+    replace_recent_repositories,
+};
 #[cfg(feature = "test-fixtures")]
 pub use sql::{
     backfill_review_analysis_file_index, backfill_review_analysis_sections,

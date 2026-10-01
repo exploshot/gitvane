@@ -2,7 +2,15 @@ import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { currentRecentRepositoriesKey } from '@/constants/shell'
+const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
+  loadRecentRepositories: vi.fn(),
+  replaceRecentRepositories: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/types/generated/bindings')>()
+  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories } }
+})
 
 const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
@@ -28,6 +36,8 @@ beforeEach(() => {
   fetchRepositoryStatus.mockReset()
   fetchRepositoryChangeTokenSeed.mockReset().mockResolvedValue(null)
   vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn() })
+  loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
+  replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
 })
 
 afterEach(() => {
@@ -64,8 +74,12 @@ describe('useShellStore', () => {
     expect(localStorage.setItem).not.toHaveBeenCalled()
     await loading
     expect(repository.loadState).toBe('ready')
-    expect(localStorage.setItem).toHaveBeenCalledTimes(1)
-    expect(localStorage.setItem).toHaveBeenCalledWith(currentRecentRepositoriesKey(), JSON.stringify([{ path, openedAt }]))
+    const recent = (await import('@/composables/useRecentRepositories')).useRecentRepositories()
+    await recent.flush()
+    expect(replaceRecentRepositories).toHaveBeenCalledWith({
+      profile: 'development', entries: [{ path, openedAt }],
+    })
+    expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 
   it('does not record failed loads', async () => {
@@ -77,6 +91,7 @@ describe('useShellStore', () => {
     expect(repository.loadState).toBe('ready')
     expect(repository.graphLoadError).toEqual({ code: 'repo', message: 'Not a repository' })
     expect(fetchCommitGraph).toHaveBeenCalledTimes(1)
+    expect(replaceRecentRepositories).not.toHaveBeenCalled()
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 })

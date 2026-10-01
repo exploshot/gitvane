@@ -16,6 +16,7 @@ pub mod pull_request_cache;
 pub mod pull_request_inbox;
 pub mod pull_request_inbox_filters;
 pub mod pull_request_sync;
+mod recent_repositories;
 mod records;
 mod repositories;
 pub mod review_marks;
@@ -108,6 +109,10 @@ pub use pull_request_inbox_filters::{
 pub use pull_request_sync::{
     PullRequestObservation, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope,
     PullRequestSyncState,
+};
+pub use recent_repositories::{
+    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, load_recent_repositories,
+    replace_recent_repositories,
 };
 pub use records::{
     DraftCommentRecord, LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES,

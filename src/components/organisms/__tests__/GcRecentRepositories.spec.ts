@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,8 +10,22 @@ import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSIT
 import { useRepositoryStore } from '@/stores/repository'
 import { useToastStore } from '@/stores/toasts'
 
+const { loadRecentRepositories, replaceRecentRepositories } = vi.hoisted(() => ({
+  loadRecentRepositories: vi.fn(),
+  replaceRecentRepositories: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/types/generated/bindings')>()
+  return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories } }
+})
+
 enableAutoUnmount(afterEach)
-beforeEach(() => { localStorage.removeItem(currentRecentRepositoriesKey()!) })
+beforeEach(() => {
+  localStorage.removeItem(currentRecentRepositoriesKey()!)
+  loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
+  replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
+})
 afterEach(() => vi.restoreAllMocks())
 
 function mountRecent() {
@@ -64,6 +78,8 @@ describe('GcRecentRepositories', () => {
 
     const remove = wrapper.get('button[aria-label="Remove from recents: beta"]')
     await remove.trigger('click')
+    await recent.flush()
+    await flushPromises()
 
     expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/alpha'])
     expect(toasts.items).toHaveLength(1)
@@ -78,9 +94,12 @@ describe('GcRecentRepositories', () => {
     const { wrapper, recent, toasts } = mountRecent()
     recent.recordRepository('/work/beta', 2)
     await wrapper.vm.$nextTick()
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage blocked') })
+    await recent.flush()
+    replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
 
     await wrapper.get('button[aria-label="Remove from recents: beta"]').trigger('click')
+    await recent.flush()
+    await flushPromises()
 
     expect(recent.repositories.map(entry => entry.path)).toEqual(['/work/beta'])
     expect(recent.storageUnavailable).toBe(true)
@@ -93,12 +112,15 @@ describe('GcRecentRepositories', () => {
     const { wrapper, recent, toasts } = mountRecent()
     recent.recordRepository('/work/beta', 2)
     await wrapper.vm.$nextTick()
+    await recent.flush()
     await wrapper.get('button[aria-label="Remove from recents: beta"]').trigger('click')
+    await flushPromises()
     const undo = toasts.items[0]
     if (undo === undefined) throw new Error('Removing a seeded repository must show a toast')
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage blocked') })
+    replaceRecentRepositories.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage blocked' } })
 
     await toasts.act(undo.id)
+    await flushPromises()
 
     expect(recent.repositories).toHaveLength(0)
     expect(recent.storageUnavailable).toBe(true)

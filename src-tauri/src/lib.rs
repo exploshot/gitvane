@@ -19,6 +19,7 @@ pub mod oauth_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
+pub mod recent_repository_commands;
 pub mod remote_connections;
 pub mod remote_consent;
 pub mod repository_provider_link_commands;
@@ -111,6 +112,8 @@ pub fn specta_typescript_config() -> specta_typescript::Typescript {
 pub fn specta_builder() -> StableSpectaBuilder {
     let inner = tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            recent_repository_commands::load_recent_repositories,
+            recent_repository_commands::replace_recent_repositories,
             issue_tracker_commands::list_issue_tracker_connections,
             issue_tracker_commands::connect_issue_tracker,
             issue_tracker_commands::disconnect_issue_tracker,

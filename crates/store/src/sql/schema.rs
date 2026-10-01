@@ -1,6 +1,20 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    recent_repository (profile, path) {
+        profile -> Text,
+        path -> Text,
+        opened_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    recent_repository_import (profile) {
+        profile -> Text,
+    }
+}
+
+diesel::table! {
     dropped_entity_change (id) {
         id -> BigInt,
         repository_identity -> Text,

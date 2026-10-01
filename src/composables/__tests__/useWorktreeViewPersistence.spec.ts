@@ -5,7 +5,7 @@ import { flushWorktreeViewPatchesOnClose, isWorktreeViewState, normalizeWorktree
 import { clearGraphSeedFilters } from '@/composables/graphSeedFilter'
 import { clearGraphPins } from '@/composables/graphPin'
 import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_KEYS } from '@/constants/explorer'
-import { VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 
 const { getWorktreeViewState, patchWorktreeViewState } = vi.hoisted(() => ({ getWorktreeViewState: vi.fn(), patchWorktreeViewState: vi.fn() }))
@@ -175,6 +175,37 @@ describe('worktree view patches', () => {
     key.value = 'remote'; path.value = 'remote://session/grant'; state.value = fixture(path.value)
     await settle()
     expect(restore).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'remote query' }), expect.any(Function))
+    expect(patchWorktreeViewState).not.toHaveBeenCalled()
+  })
+
+  it('bounds remote view memory and evicts the least recently used repository', async () => {
+    const { state, key, path, restore } = setup(); await settle()
+    const remotePaths = Array.from({ length: VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES + 1 }, (_, index) => `remote://session/${index}`)
+    expect(remotePaths.length).toBeGreaterThanOrEqual(VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES + 1)
+    const activateRemote = async (remotePath: string, index: number) => {
+      key.value = `remote-${index}`
+      path.value = remotePath
+      state.value = fixture(remotePath)
+      await settle()
+    }
+    for (const [index, remotePath] of remotePaths.slice(0, 2).entries()) {
+      await activateRemote(remotePath, index)
+      state.value.search = `saved-${index}`
+      await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    }
+    await activateRemote(remotePaths[0]!, 0)
+    for (const [index, remotePath] of remotePaths.slice(2).entries()) {
+      const remoteIndex = index + 2
+      await activateRemote(remotePath, remoteIndex)
+      state.value.search = `saved-${remoteIndex}`
+      await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    }
+    await activateRemote(remotePaths[0]!, 0)
+    await activateRemote(remotePaths[1]!, 1)
+    const restoredSearches = restore.mock.calls.map(([saved]) => saved.search)
+    expect(restoredSearches.length).toBeGreaterThanOrEqual(2)
+    expect(restoredSearches).toContain('saved-0')
+    expect(restoredSearches).not.toContain('saved-1')
     expect(patchWorktreeViewState).not.toHaveBeenCalled()
   })
 })

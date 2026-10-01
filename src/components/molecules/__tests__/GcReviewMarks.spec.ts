@@ -25,8 +25,8 @@ const PATH = 'src/file-a.ts'
 const review: WorkspaceReview = { connectionId: 'connection', remoteId: 'remote', fullPath: 'owner/repo', number: 14 }
 const node: ReviewNodeId = { kind: 'section', fileId: FILE_ID, sectionId: SECTION_ID }
 const EMPTY: ReviewMarkSet = { current: [], olderHead: [] }
-const OLDER_MARKS: ReviewMarkSet = { current: [], olderHead: [{ headOid: OLDER, nodeId: node }] }
-const CURRENT_MARKS: ReviewMarkSet = { current: [{ headOid: HEAD, nodeId: node }], olderHead: [] }
+const OLDER_MARKS: ReviewMarkSet = { current: [], olderHead: [{ headOid: OLDER, nodeId: node, contentAnchor: null }] }
+const CURRENT_MARKS: ReviewMarkSet = { current: [{ headOid: HEAD, nodeId: node, contentAnchor: 'd'.repeat(64) }], olderHead: [] }
 const FIXTURE_NODE_FLOOR = 1
 
 function fixture(): ReviewAnalysis {
@@ -58,6 +58,28 @@ beforeEach(() => {
 })
 
 describe('review marks', () => {
+  it('carries unchanged sections, flags changed content, and identifies unseen sections after a head move', async () => {
+    const analysis = fixture()
+    const section = analysis.files[0]!.sectionTree!.sections[0]!
+    const newNode: ReviewNodeId = { kind: 'section', fileId: FILE_ID, sectionId: 'section-new' }
+    const previousNode: ReviewNodeId = { kind: 'section', fileId: 'previous-file-position', sectionId: SECTION_ID }
+    analysis.files[0]!.sectionTree!.sections.push({ ...section, id: newNode.kind === 'section' ? newNode.sectionId : section.id })
+    const marks = useReviewMarksStore()
+    ipc.listReviewMarks.mockResolvedValue({ status: 'ok', data: {
+      current: [], olderHead: [{ headOid: OLDER, nodeId: previousNode, contentAnchor: section.contentAnchor }],
+    } })
+    await marks.activate(review, analysis.scope, analysis)
+    expect(marks.marks.olderHead.length).toBeGreaterThanOrEqual(FIXTURE_NODE_FLOOR)
+    expect(marks.status(node)).toBe('reviewed')
+    expect(marks.currentSection(previousNode)).toEqual(node)
+    expect(marks.status(newNode)).toBe('new')
+    marks.marks.olderHead[0]!.contentAnchor = 'e'.repeat(64)
+    expect(marks.status(node)).toBe('changed')
+    const card = mount(GcReviewCanvasCard, { props: { fileId: FILE_ID, section, path: PATH } })
+    expect(card.get('[data-review-mark]').attributes('data-review-mark')).toBe('changed')
+    card.unmount()
+  })
+
   it('toggles a canvas node through typed IPC and updates stack progress', async () => {
     const analysis = fixture()
     expect(analysis.files.length).toBeGreaterThanOrEqual(FIXTURE_NODE_FLOOR)

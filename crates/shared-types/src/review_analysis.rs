@@ -16,7 +16,7 @@ use crate::{
     provider::ProviderKind,
 };
 
-pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v4";
+pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v5";
 pub const INBOX_RANKING_POLICY_VERSION: u32 = 1;
 pub const MAX_REVIEW_ANALYSIS_JSON_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_REVIEW_ANALYSIS_CHUNK_BYTES: usize = MAX_REVIEW_ANALYSIS_JSON_BYTES;
@@ -257,6 +257,7 @@ pub struct ReviewSectionTree {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewSection {
     pub id: String,
+    pub content_anchor: String,
     pub title: String,
     pub review_priority: ReviewPriority,
     pub change_kind: ReviewChangeKind,
@@ -1250,6 +1251,11 @@ impl ReviewAnalysis {
                 let mut last_new_line_end = None;
                 for section in &section_tree.sections {
                     validate_id(&section.id, "section id")?;
+                    if section.content_anchor.len() != DIGEST_HEX_LEN
+                        || !section.content_anchor.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    {
+                        return Err(invalid("review section content anchor is invalid"));
+                    }
                     validate_text(&section.title, MAX_REVIEW_TITLE_BYTES, "section title")?;
                     validate_text(
                         &section.explanation,

@@ -325,7 +325,7 @@ pub(crate) async fn validate_review_mark_scope(
     node_id: Option<&ReviewNodeId>,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
-) -> Result<(), IpcError> {
+) -> Result<Option<String>, IpcError> {
     let target = resolve_review_target(review, store, provider).await?;
     let current_scope = store
         .current_review_analysis_scope(selector(&target))
@@ -344,18 +344,20 @@ pub(crate) async fn validate_review_mark_scope(
                 .map_err(IpcError::from)?
                 .is_some()
             {
-                return Ok(());
+                return Ok(None);
             }
         }
         Some(ReviewNodeId::Section { file_id, section_id }) => {
-            if store
+            if let Some(section) = store
                 .get_review_analysis_file(scope.clone(), file_id.clone())
                 .await
                 .map_err(IpcError::from)?
                 .and_then(|file| file.section_tree)
-                .is_some_and(|tree| tree.sections.iter().any(|section| &section.id == section_id))
+                .and_then(|tree| {
+                    tree.sections.into_iter().find(|section| &section.id == section_id)
+                })
             {
-                return Ok(());
+                return Ok(Some(section.content_anchor));
             }
         }
         None => {
@@ -363,7 +365,7 @@ pub(crate) async fn validate_review_mark_scope(
                 .get_review_analysis_manifest(scope.clone())
                 .await
                 .map_err(IpcError::from)?
-                .map(|_| ())
+                .map(|_| None)
                 .ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED));
         }
     }

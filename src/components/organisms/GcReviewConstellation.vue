@@ -665,14 +665,16 @@ const foldedSectionIds = computed(() => {
 const olderSections = computed(() => {
   const nodes = new Map<string, ReviewNodeId>()
   for (const mark of marks.marks.olderHead) {
-    if (mark.nodeId.kind !== 'section' || marks.status(mark.nodeId) !== 'olderHead') continue
-    const id = `section:${mark.nodeId.fileId}:${mark.nodeId.sectionId}`
-    if (fullConstellation.value.cards.has(id)) nodes.set(id, mark.nodeId)
+    const node = marks.currentSection(mark.nodeId)
+    if (node?.kind !== 'section' || !['olderHead', 'changed'].includes(marks.status(node))) continue
+    const id = `section:${node.fileId}:${node.sectionId}`
+    if (fullConstellation.value.cards.has(id)) nodes.set(id, node)
   }
   return [...nodes.values()]
 })
+const changedSections = computed(() => olderSections.value.filter(node => marks.status(node) === 'changed'))
 function showOlderSection(): void {
-  const node = olderSections.value[0]
+  const node = changedSections.value[0] ?? olderSections.value[0]
   if (node !== undefined) selectNode(node)
 }
 const groupLabels = computed(() => {
@@ -1066,8 +1068,8 @@ defineExpose({
             </div>
           </div>
           <div v-if="olderSections.length > 0" class="review-rereview-banner" role="status">
-            <span>{{ designCopy.olderHead(olderSections.length) }}</span>
-            <button type="button" @click="showOlderSection">{{ designCopy.showOlderSection }}</button>
+            <span>{{ changedSections.length > 0 ? designCopy.changedHead(changedSections.length) : designCopy.olderHead(olderSections.length) }}</span>
+            <button type="button" @click="showOlderSection">{{ changedSections.length > 0 ? designCopy.showChangedSection : designCopy.showOlderSection }}</button>
           </div>
       <GcReviewCanvasMinimap
         v-if="minimapVisible"

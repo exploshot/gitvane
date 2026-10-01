@@ -807,11 +807,11 @@ describe('GcReviewWorkspaceView', () => {
     const node = { kind: 'section' as const, fileId: 'runtime', sectionId: 'handler' }
     const readNode = { kind: 'section' as const, fileId: 'guide', sectionId: 'guide-body' }
     marks.marks = {
-      current: [{ headOid: HEAD, nodeId: readNode }],
+      current: [{ headOid: HEAD, nodeId: readNode, contentAnchor: null }],
       olderHead: [
-        { headOid: 'c'.repeat(40), nodeId: node },
-        { headOid: 'd'.repeat(40), nodeId: node },
-        { headOid: 'c'.repeat(40), nodeId: readNode },
+        { headOid: 'c'.repeat(40), nodeId: node, contentAnchor: null },
+        { headOid: 'd'.repeat(40), nodeId: node, contentAnchor: null },
+        { headOid: 'c'.repeat(40), nodeId: readNode, contentAnchor: null },
       ],
     }
     await flushPromises()
@@ -824,9 +824,28 @@ describe('GcReviewWorkspaceView', () => {
     await banner.get('button').trigger('click')
     await flushPromises()
     expect(wrapper.getComponent(GcReviewDetailPane).props('reviewNodeId')).toEqual(node)
-    marks.marks.current.push({ headOid: HEAD, nodeId: node })
+    marks.marks.current.push({ headOid: HEAD, nodeId: node, contentAnchor: null })
     await flushPromises()
     expect(wrapper.find('.review-rereview-banner').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('opens the changed section from the re-review banner', async () => {
+    const wrapper = await mountConstellationWorkspace()
+    const marks = useReviewMarksStore()
+    const node = { kind: 'section' as const, fileId: 'runtime', sectionId: 'handler' }
+    marks.marks = {
+      current: [],
+      olderHead: [{ headOid: 'c'.repeat(40), nodeId: node, contentAnchor: 'e'.repeat(64) }],
+    }
+    await flushPromises()
+    expect(marks.marks.olderHead.length).toBeGreaterThanOrEqual(1)
+    expect(marks.status(node)).toBe('changed')
+    const banner = wrapper.get('.review-rereview-banner')
+    expect(banner.text()).toContain('1 section has changed since your review')
+    await banner.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(GcReviewDetailPane).props('reviewNodeId')).toEqual(node)
     wrapper.unmount()
   })
 

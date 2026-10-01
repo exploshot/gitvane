@@ -833,9 +833,12 @@ fn every_declared_column_survives_the_applied_migrations() {
             review_mark::node_kind,
             review_mark::file_id,
             review_mark::section_id,
+            review_mark::content_anchor,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, String, String)>(&mut connection)
+        .load::<(String, String, String, String, String, String, String, Option<String>)>(
+            &mut connection,
+        )
         .expect("review mark projection");
     assert!(review_marks.is_empty());
     covered += 1;

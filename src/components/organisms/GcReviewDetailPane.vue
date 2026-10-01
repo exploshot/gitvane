@@ -256,12 +256,12 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
           size="row"
           variant="ghost"
           :disabled="dependencyContent || reviewNodeId === null || marks.pending || marks.scope === null"
-          :title="reviewMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : reviewMarkLabel"
+          :title="reviewMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : reviewMarkStatus === 'changed' ? REVIEW_DETAIL_PANE_COPY.changedSinceReview : reviewMarkLabel"
           :aria-label="reviewMarkLabel"
           :data-review-mark="reviewMarkStatus"
           @click="reviewNodeId && marks.toggle(reviewNodeId)"
         >
-          {{ reviewMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : reviewMarkLabel }}
+          {{ reviewMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : reviewMarkStatus === 'changed' ? REVIEW_DETAIL_PANE_COPY.changedSinceReview : reviewMarkLabel }}
         </GcButton>
         <button
           type="button"

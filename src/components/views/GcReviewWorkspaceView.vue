@@ -84,8 +84,8 @@ watch(() => [activeAnalysisOwnerKey.value, analysis.active.phase, analysis.activ
   })
 const localReview = computed(() => localTab.value === null ? null : localPullRequests.reviews[localTab.value.id] ?? null)
 watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyInsights.clearSelection() })
-watch(() => [analysis.active.analysis?.scope, providerTab.value?.review] as const, ([scope, review]) => {
-  if (scope !== undefined && review !== undefined) void marks.activate(review, scope)
+watch(() => [analysis.active.analysis, analysis.active.analysis?.files.length, providerTab.value?.review] as const, ([currentAnalysis, , review]) => {
+  if (currentAnalysis !== null && review !== undefined) void marks.activate(review, currentAnalysis.scope, currentAnalysis)
 }, { immediate: true })
 const detailReviewNodeId = ref<ReviewNodeId | null>(null)
 watch(() => analysis.active.analysis?.scope, () => { detailReviewNodeId.value = null })

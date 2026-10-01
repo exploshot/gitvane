@@ -23,6 +23,9 @@ const FILE_ID: &str = "file-a";
 const SECOND_FILE_ID: &str = "file-b";
 const THIRD_FILE_ID: &str = "file-c";
 const FIXTURE_MARK_FLOOR: usize = 1;
+const FIRST_ANCHOR: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const SECOND_ANCHOR: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SECTION_ID: &str = "section-stable";
 
 fn scope(head: &str) -> ReviewAnalysisScope {
     ReviewAnalysisScope {
@@ -39,6 +42,38 @@ fn file(id: &str) -> ReviewNodeId {
     ReviewNodeId::File { file_id: id.to_owned() }
 }
 
+fn section(file_id: &str) -> ReviewNodeId {
+    ReviewNodeId::Section { file_id: file_id.to_owned(), section_id: SECTION_ID.to_owned() }
+}
+
+#[test]
+fn section_mark_keeps_reviewed_head_identity_and_content_across_head_move() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("11"));
+    let first = scope(FIRST_HEAD);
+    set_review_mark(&mut connection, &first, &section(FILE_ID), Some(FIRST_ANCHOR))
+        .expect("mark section");
+    store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("22")))
+        .expect("head advanced");
+    let second = scope(SECOND_HEAD);
+    let prior = list_review_marks(&mut connection, &second).expect("older section mark");
+    assert!(prior.older_head.len() >= FIXTURE_MARK_FLOOR);
+    assert_eq!(prior.older_head[0].content_anchor.as_deref(), Some(FIRST_ANCHOR));
+    assert_eq!(prior.older_head[0].head_oid, FIRST_HEAD);
+    set_review_mark(&mut connection, &second, &section(SECOND_FILE_ID), Some(SECOND_ANCHOR))
+        .expect("remark changed section");
+    let current = list_review_marks(&mut connection, &second).expect("current mark");
+    assert!(current.current.len() >= FIXTURE_MARK_FLOOR);
+    assert_eq!(current.current[0].content_anchor.as_deref(), Some(SECOND_ANCHOR));
+    clear_review_mark(&mut connection, &second, &section(SECOND_FILE_ID))
+        .expect("clear carried mark");
+    let cleared = list_review_marks(&mut connection, &second).expect("cleared marks");
+    assert!(current.current.len() >= FIXTURE_MARK_FLOOR);
+    assert!(cleared.current.is_empty());
+    assert!(cleared.older_head.is_empty());
+}
+
 #[test]
 fn mark_survives_reopen_and_clear_deletes_row() {
     let directory = scratch();
@@ -46,7 +81,7 @@ fn mark_survives_reopen_and_clear_deletes_row() {
     {
         let mut connection = open_in(directory.path());
         seed_chain(&mut connection, &seeded_oid("11"));
-        set_review_mark(&mut connection, &scope, &file(FILE_ID)).expect("mark written");
+        set_review_mark(&mut connection, &scope, &file(FILE_ID), None).expect("mark written");
     }
     let mut reopened = open_in(directory.path());
     let listed = list_review_marks(&mut reopened, &scope).expect("marks read");
@@ -62,7 +97,7 @@ fn marks_for_account_a_are_never_served_to_account_b() {
     let mut connection = open_in(directory.path());
     seed_chain(&mut connection, &seeded_oid("11"));
     let owner = scope(FIRST_HEAD);
-    set_review_mark(&mut connection, &owner, &file(FILE_ID)).expect("owner mark");
+    set_review_mark(&mut connection, &owner, &file(FILE_ID), None).expect("owner mark");
     let fixture = list_review_marks(&mut connection, &owner).expect("owner marks");
     assert!(fixture.current.len() >= FIXTURE_MARK_FLOOR);
     let mut account_b = provider_account();
@@ -91,14 +126,14 @@ fn head_change_separates_current_and_older_marks() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     seed_chain(&mut connection, &seeded_oid("11"));
-    set_review_mark(&mut connection, &scope(FIRST_HEAD), &file(FILE_ID)).expect("first mark");
+    set_review_mark(&mut connection, &scope(FIRST_HEAD), &file(FILE_ID), None).expect("first mark");
     store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("22")))
         .expect("head advanced");
     let second = scope(SECOND_HEAD);
     let older = list_review_marks(&mut connection, &second).expect("older marks");
     assert!(older.older_head.len() >= FIXTURE_MARK_FLOOR);
     assert!(older.current.is_empty());
-    set_review_mark(&mut connection, &second, &file(SECOND_FILE_ID)).expect("second mark");
+    set_review_mark(&mut connection, &second, &file(SECOND_FILE_ID), None).expect("second mark");
     let listed = list_review_marks(&mut connection, &second).expect("marks");
     assert_eq!(listed.current.len(), 1);
     assert_eq!(listed.older_head.len(), 1);
@@ -109,15 +144,15 @@ fn prune_retains_only_current_and_previous_heads() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     seed_chain(&mut connection, &seeded_oid("11"));
-    set_review_mark(&mut connection, &scope(FIRST_HEAD), &file(FILE_ID)).expect("first mark");
+    set_review_mark(&mut connection, &scope(FIRST_HEAD), &file(FILE_ID), None).expect("first mark");
     store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("22")))
         .expect("second head");
-    set_review_mark(&mut connection, &scope(SECOND_HEAD), &file(SECOND_FILE_ID))
+    set_review_mark(&mut connection, &scope(SECOND_HEAD), &file(SECOND_FILE_ID), None)
         .expect("second mark");
     store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("33")))
         .expect("third head");
     let third = scope(THIRD_HEAD);
-    set_review_mark(&mut connection, &third, &file(THIRD_FILE_ID)).expect("third mark");
+    set_review_mark(&mut connection, &third, &file(THIRD_FILE_ID), None).expect("third mark");
     let listed = list_review_marks(&mut connection, &third).expect("marks");
     assert!(listed.current.len() >= FIXTURE_MARK_FLOOR);
     assert_eq!(listed.older_head.len(), 1);
@@ -142,8 +177,8 @@ fn remarking_same_node_at_same_head_keeps_one_row() {
     let mut connection = open_in(directory.path());
     seed_chain(&mut connection, &seeded_oid("11"));
     let current = scope(FIRST_HEAD);
-    set_review_mark(&mut connection, &current, &file(FILE_ID)).expect("first mark");
-    set_review_mark(&mut connection, &current, &file(FILE_ID)).expect("same mark");
+    set_review_mark(&mut connection, &current, &file(FILE_ID), None).expect("first mark");
+    set_review_mark(&mut connection, &current, &file(FILE_ID), None).expect("same mark");
     let listed = list_review_marks(&mut connection, &current).expect("marks");
     assert!(listed.current.len() >= FIXTURE_MARK_FLOOR);
     assert_eq!(listed.current.len(), 1);

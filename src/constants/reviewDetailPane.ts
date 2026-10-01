@@ -4,6 +4,8 @@ export const REVIEW_MARK_LIMITS = {
   maxItems: 4096,
   maxNodeIdBytes: 256,
   maxHeadOidBytes: 64,
+  contentAnchorHexLength: 64,
+  contentAnchorPattern: /^[a-f0-9]+$/i,
 } as const
 
 export const REVIEW_DETAIL_PANE_STORAGE_PREFIX = 'gc.review.detailPane:'
@@ -45,6 +47,8 @@ export const REVIEW_DETAIL_PANE_COPY = {
   empty: 'Select a change to review its diff.',
   unmarkReviewed: 'Clear reviewed mark',
   reviewedAtOlderHead: 'Needs re-check · reviewed at an older head',
+  changedSinceReview: 'Changed since your review',
+  newSinceReview: 'Not reviewed on the prior head',
   reviewProgress: (reviewed: number, total: number) => `${reviewed} of ${total} reviewed`,
   markFailed: 'Could not update reviewed mark.',
   openFullDiff: 'Open full diff',

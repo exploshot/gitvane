@@ -52,7 +52,7 @@ describe('GcReviewDetailPane', () => {
   it('shows an older-head mark without counting it as current', () => {
     const nodeId: ReviewNodeId = { kind: 'file', fileId: 'file-a' }
     const marks = useReviewMarksStore()
-    marks.marks = { current: [], olderHead: [{ headOid: '1'.repeat(40), nodeId }] }
+    marks.marks = { current: [], olderHead: [{ headOid: '1'.repeat(40), nodeId, contentAnchor: null }] }
     const wrapper = mountPane({ reviewNodeId: nodeId })
     const button = wrapper.get('[data-review-mark="olderHead"]')
     expect(button.text()).toBe(REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead)

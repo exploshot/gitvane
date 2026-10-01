@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -57,6 +58,7 @@ const NODE_ORDERING_PHASE: &str = "analyze-node-ordering";
 const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
 const STACK_ID_PREFIX: &str = "stack";
 const SECTION_ID_PREFIX: &str = "section";
+const SECTION_ID_HEX_BYTES: usize = 24;
 const ID_DIGITS: usize = 4;
 const FIRST_ORDER_RANK: u32 = 0;
 
@@ -553,6 +555,40 @@ fn file_change_kind(
     }
 }
 
+fn section_fingerprints(path: &str, hunk: &DiffHunk) -> (String, String) {
+    let mut identity = Sha256::new();
+    identity.update(path.as_bytes());
+    identity.update([0]);
+    if let Some(symbol) = tokens::function_context(&hunk.header) {
+        identity.update(symbol.as_bytes());
+    }
+    identity.update([0]);
+    for line in hunk.lines.iter().filter(|line| line.origin == DiffLineOrigin::Context) {
+        identity.update(&line.raw_content);
+        identity.update([0]);
+    }
+    let identity = identity.finalize();
+    let id = format!(
+        "{SECTION_ID_PREFIX}-{}",
+        identity[..SECTION_ID_HEX_BYTES]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    let mut content = Sha256::new();
+    for line in &hunk.lines {
+        let origin = match line.origin {
+            DiffLineOrigin::Addition => b'+',
+            DiffLineOrigin::Deletion => b'-',
+            DiffLineOrigin::Context => continue,
+        };
+        content.update([origin]);
+        content.update(&line.raw_content);
+        content.update([0]);
+    }
+    (id, format!("{:x}", content.finalize()))
+}
+
 fn build_file(
     head_reader: &RevisionBlobReader<'_>,
     inventory_file: &shared_types::ReviewInventoryFile,
@@ -575,11 +611,15 @@ fn build_file(
         } else {
             Vec::new()
         };
-        for (index, hunk) in diff_file.hunks.iter().enumerate() {
-            let position =
-                index.checked_add(1).ok_or_else(|| invalid("review section index overflowed"))?;
+        let mut section_ids = BTreeSet::new();
+        for hunk in &diff_file.hunks {
+            let (id, content_anchor) = section_fingerprints(&inventory_file.path, hunk);
+            if !section_ids.insert(id.clone()) {
+                return Err(invalid("review section identity is ambiguous"));
+            }
             sections.push(SectionFacts {
-                id: format!("{SECTION_ID_PREFIX}-{position:0width$}", width = ID_DIGITS),
+                id,
+                content_anchor,
                 change_kind: classify_hunk(path_classification, hunk),
                 tokens: tokenize_hunk(&inventory_file.path, hunk, &module_scopes)?,
             });
@@ -708,6 +748,7 @@ fn build_section_tree(
         }
         sections.push(ReviewSection {
             id: section.id.clone(),
+            content_anchor: section.content_anchor.clone(),
             title: titles::node_title(graph, *index)?,
             review_priority: priority_for(score, table),
             change_kind: section.change_kind,

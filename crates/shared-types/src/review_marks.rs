@@ -7,6 +7,7 @@ use crate::{ReviewAnalysisScope, ReviewNodeId, WorkspaceReview};
 pub struct ReviewMark {
     pub head_oid: String,
     pub node_id: ReviewNodeId,
+    pub content_anchor: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

@@ -20,12 +20,12 @@ const FIXTURE_DIGEST_CHARACTER = 'd'
 const FIXTURE_SHARED_PREFIX = 'src/'
 const FIXTURE_SCORE = 0
 
-export const REVIEW_ANALYSIS_SCHEMA_VERSION = 'pr-review-analysis/v4'
+export const REVIEW_ANALYSIS_SCHEMA_VERSION = 'pr-review-analysis/v5'
 export const REVIEW_ORDER_RULE_DIGEST = FIXTURE_DIGEST_CHARACTER.repeat(DIGEST_HEX_LENGTH)
 
 type WithOptional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>
 
-export type ReviewSectionDraft = WithOptional<ReviewSection, 'ranking'>
+export type ReviewSectionDraft = WithOptional<ReviewSection, 'ranking' | 'contentAnchor'>
 export type ReviewSectionTreeDraft = Omit<ReviewSectionTree, 'sections'> & { sections: readonly ReviewSectionDraft[] }
 export type ReviewFileDraft = WithOptional<Omit<ReviewFile, 'sectionTree'>, 'ranking'> & { sectionTree: ReviewSectionTreeDraft | null }
 export type ReviewStackDraft = WithOptional<ReviewStack, 'cohesion'>
@@ -51,7 +51,7 @@ export function reviewNodeRanking(overrides: Partial<ReviewNodeRanking> = {}): R
 }
 
 export function reviewSection(draft: ReviewSectionDraft, orderRank = 0): ReviewSection {
-  return { ...draft, ranking: draft.ranking ?? reviewNodeRanking({ orderRank }) }
+  return { contentAnchor: FIXTURE_DIGEST_CHARACTER.repeat(DIGEST_HEX_LENGTH), ...draft, ranking: draft.ranking ?? reviewNodeRanking({ orderRank }) }
 }
 
 export function reviewFile(draft: ReviewFileDraft, orderRank = 0): ReviewFile {

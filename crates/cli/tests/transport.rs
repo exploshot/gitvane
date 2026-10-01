@@ -360,6 +360,42 @@ fn push_with_set_upstream_populates_tracking_ref_and_upstream_config() {
 }
 
 #[test]
+fn push_set_upstream_normalizes_a_fully_qualified_branch_destination() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "qualified-upstream-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let refspec = format!("{branch}:refs/heads/{branch}");
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec, "--set-upstream"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+    assert_eq!(reply["result"]["data"]["branchName"], branch);
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let tracking = repo.find_reference(&format!("refs/remotes/origin/{branch}")).unwrap();
+    assert_eq!(tracking.target(), Some(fixture.head));
+    let config = repo.config().unwrap();
+    assert_eq!(
+        config.get_string(&format!("branch.{branch}.merge")).unwrap(),
+        format!("refs/heads/{branch}")
+    );
+}
+
+#[test]
+fn push_refspec_rejects_non_branch_reference_destinations() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+
+    for destination in ["refs/tags/x", "refs/remotes/origin/x"] {
+        let refspec = format!("{branch}:{destination}");
+        let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec]);
+        assert_eq!(exit, 2, "{reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+    }
+}
+
+#[test]
 fn push_fetch_failure_is_a_success_with_upstream_advisory() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
@@ -1385,6 +1421,20 @@ fn push_refspec_publishes_source_to_distinct_destination() {
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(fixture.head));
     assert!(bare.find_reference(&format!("refs/heads/{source_branch}")).is_err());
+}
+
+#[test]
+fn push_refspec_preserves_a_fully_qualified_destination() {
+    let fixture = common::repository();
+    let bare_path = init_bare_remote(fixture.temp.path(), "qualified-refspec-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let refspec = format!("{}:refs/heads/release", fixture.head);
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(fixture.head));
+    assert!(bare.find_reference("refs/heads/refs/heads/release").is_err());
 }
 
 #[test]

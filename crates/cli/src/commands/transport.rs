@@ -215,7 +215,7 @@ async fn publish(
                 target,
                 &remote,
                 &source_branch,
-                &destination_branch,
+                &outcome.branch_name,
                 token,
             )
             .await

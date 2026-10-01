@@ -24,6 +24,7 @@ use crate::{
     git_environment::{select_repository_location_with_optional_worktree, GitEnvironmentPolicy},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
+    validation::CANONICAL_OID_HEX_LEN,
 };
 
 const OPERATION: &str = "history_purge";
@@ -1170,7 +1171,7 @@ impl Rewrite<'_> {
         let mut mapped_leaves = Vec::new();
         for mut leaf in leaves {
             let key: Vec<u8> = leaf.path.iter().flat_map(|part| part.iter().copied()).collect();
-            if key.len() == 40 && key.iter().all(u8::is_ascii_hexdigit) {
+            if key.len() == CANONICAL_OID_HEX_LEN && key.iter().all(u8::is_ascii_hexdigit) {
                 let old_key =
                     std::str::from_utf8(&key).map_err(|error| refused(error.to_string()))?;
                 let old_oid = Oid::from_str(old_key).map_err(|error| git_err(OPERATION, error))?;

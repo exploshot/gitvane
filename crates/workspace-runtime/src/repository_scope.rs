@@ -514,10 +514,15 @@ impl RepositoryScope {
             return Err(refuse_repository(path));
         }
         for (_, entry) in self.list()? {
+            let matching_repository = path.starts_with(&entry.canonical);
             let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
             let recoveries = match git_engine::list_rebase_recoveries(source) {
                 Ok(recoveries) => recoveries,
-                Err(_) => continue,
+                Err(error) if matching_repository => return Err(error),
+                Err(error) => {
+                    eprintln!("sequencer recovery scan failed for unrelated grant: {error}");
+                    continue;
+                }
             };
             let recorded = recoveries.entries.iter().any(|recovery| {
                 matches!(recovery, RebaseRecoveryEntry::Available(state)

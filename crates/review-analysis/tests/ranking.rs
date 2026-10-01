@@ -1,9 +1,14 @@
 use review_analysis::{
     InboxCiUrgency, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
-    rank_pull_request_inbox,
+    MAX_INBOX_ACCOUNT_STATUS_BYTES, MAX_INBOX_ACCOUNT_STATUSES, rank_pull_request_inbox,
 };
+use shared_errors::Error;
 use shared_types::provider::ProviderKind;
-use shared_types::{InboxSignalValue, NormalizedPullRequest, PrInboxRow, PrQueryState};
+use shared_types::pull_request_inbox::{PrInboxProviderFailure, PrInboxStaleReason};
+use shared_types::{
+    InboxSignalValue, NormalizedPullRequest, PrInboxAccountState, PrInboxAccountStatus, PrInboxRow,
+    PrQueryState, PrTeamMembershipStatus,
+};
 
 const EVALUATED_AT: i64 = 2_000_000;
 
@@ -86,6 +91,80 @@ fn context() -> InboxRankingContext {
     }
 }
 
+fn account_status() -> PrInboxAccountStatus {
+    PrInboxAccountStatus {
+        connection_id: "connection".to_string(),
+        provider_account_id: Some("account".to_string()),
+        bucket: None,
+        state: PrInboxAccountState::NeverSynced,
+        last_complete_at: None,
+        team_membership: None,
+    }
+}
+
+#[test]
+fn ranking_rejects_oversized_account_status_count_with_empty_inbox() {
+    let mut context = context();
+    context.accounts = vec![account_status(); MAX_INBOX_ACCOUNT_STATUSES + 1];
+
+    assert!(matches!(rank_pull_request_inbox(&[], &context), Err(Error::Validation { .. })));
+}
+
+#[test]
+fn ranking_rejects_oversized_account_connection_id_with_empty_inbox() {
+    let mut account = account_status();
+    account.connection_id = "x".repeat(MAX_INBOX_ACCOUNT_STATUS_BYTES + 1);
+    assert_oversized_status_rejected(account);
+}
+
+#[test]
+fn ranking_rejects_oversized_provider_failure_with_empty_inbox() {
+    let mut account = account_status();
+    account.state = PrInboxAccountState::Failed {
+        reason: PrInboxStaleReason::Provider(PrInboxProviderFailure {
+            code: "failed".to_string(),
+            status_code: None,
+            message: "x".repeat(MAX_INBOX_ACCOUNT_STATUS_BYTES + 1),
+        }),
+    };
+    assert_oversized_status_rejected(account);
+}
+
+#[test]
+fn ranking_rejects_oversized_team_failure_with_empty_inbox() {
+    let mut account = account_status();
+    account.team_membership = Some(PrTeamMembershipStatus::RefreshFailed {
+        detail: "x".repeat(MAX_INBOX_ACCOUNT_STATUS_BYTES + 1),
+    });
+    assert_oversized_status_rejected(account);
+}
+
+#[test]
+fn ranking_rejects_combined_account_status_bytes_with_empty_inbox() {
+    let mut context = context();
+    let mut account = account_status();
+    account.connection_id = "x".repeat(MAX_INBOX_ACCOUNT_STATUS_BYTES / 2);
+    context.accounts = vec![account; 2];
+
+    assert!(matches!(rank_pull_request_inbox(&[], &context), Err(Error::Validation { .. })));
+}
+
+fn assert_oversized_status_rejected(account: PrInboxAccountStatus) {
+    let mut context = context();
+    context.accounts.push(account);
+    assert!(matches!(rank_pull_request_inbox(&[], &context), Err(Error::Validation { .. })));
+}
+
+#[test]
+fn ranking_preserves_bounded_account_statuses_with_empty_inbox() {
+    let mut context = context();
+    context.accounts = vec![account_status(); MAX_INBOX_ACCOUNT_STATUSES];
+
+    let ranking = rank_pull_request_inbox(&[], &context).expect("bounded account statuses");
+    assert!(ranking.accounts.len() >= 1);
+    assert_eq!(ranking.accounts, context.accounts);
+}
+
 #[test]
 fn ranking_breakdown_has_all_signals_and_checked_arithmetic() {
     let ranking = rank_pull_request_inbox(&inputs(10), &context()).expect("rank inbox");
@@ -107,13 +186,13 @@ fn ranking_breakdown_has_all_signals_and_checked_arithmetic() {
         .iter()
         .find(|ranked| ranked.row.pull_request.remote_pull_request_id == "1")
         .expect("unknown-signal row exists");
-    assert!(
-        unavailable
-            .score_breakdown
-            .iter()
-            .filter(|component| matches!(component.value, InboxSignalValue::Unavailable))
-            .all(|component| component.contribution == 0)
-    );
+    let unavailable_components = unavailable
+        .score_breakdown
+        .iter()
+        .filter(|component| matches!(component.value, InboxSignalValue::Unavailable))
+        .collect::<Vec<_>>();
+    assert!(unavailable_components.len() >= 1);
+    assert!(unavailable_components.iter().all(|component| component.contribution == 0));
 }
 
 #[test]

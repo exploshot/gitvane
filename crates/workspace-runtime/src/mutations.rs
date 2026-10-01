@@ -99,19 +99,20 @@ pub enum MutationOperation {
         name: String,
         worktree_path: String,
         branch_name: String,
-        #[serde(default)]
-        outside_repository: bool,
+        placement: git_engine::WorktreePlacement,
     },
     AddWorktreeFromStart {
         name: String,
         worktree_path: String,
         branch_name: String,
         start_point: String,
+        placement: git_engine::WorktreePlacement,
     },
     AddWorktreeAtRevision {
         name: String,
         worktree_path: String,
         start_point: String,
+        placement: git_engine::WorktreePlacement,
     },
     AddDetachedWorktree {
         name: String,
@@ -803,12 +804,7 @@ fn dispatch_mutation(
                 .map(MutationResult::CleanupBranch)
         }
 
-        MutationOperation::AddWorktree { name, worktree_path, branch_name, outside_repository } => {
-            let placement = if outside_repository {
-                git_engine::WorktreePlacement::OutsideRepository
-            } else {
-                git_engine::WorktreePlacement::ContainedInRepository
-            };
+        MutationOperation::AddWorktree { name, worktree_path, branch_name, placement } => {
             git_engine::add_worktree_with_placement(
                 path,
                 &name,
@@ -824,25 +820,31 @@ fn dispatch_mutation(
             worktree_path,
             branch_name,
             start_point,
-        } => git_engine::add_worktree_from_start(
+            placement,
+        } => git_engine::add_worktree_from_start_with_placement(
             path,
             &name,
             &worktree_path,
             &branch_name,
             &start_point,
+            placement,
             environment,
         )
         .map(MutationResult::AddWorktreeFromStart),
-        MutationOperation::AddWorktreeAtRevision { name, worktree_path, start_point } => {
-            git_engine::add_worktree_at_revision(
-                path,
-                &name,
-                &worktree_path,
-                &start_point,
-                environment,
-            )
-            .map(MutationResult::AddWorktreeAtRevision)
-        }
+        MutationOperation::AddWorktreeAtRevision {
+            name,
+            worktree_path,
+            start_point,
+            placement,
+        } => git_engine::add_worktree_at_revision_with_placement(
+            path,
+            &name,
+            &worktree_path,
+            &start_point,
+            placement,
+            environment,
+        )
+        .map(MutationResult::AddWorktreeAtRevision),
         MutationOperation::AddDetachedWorktree { name, worktree_path, commit_oid } => {
             git_engine::add_detached_worktree(path, &name, &worktree_path, &commit_oid, environment)
                 .map(MutationResult::AddDetachedWorktree)

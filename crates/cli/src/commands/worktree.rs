@@ -179,20 +179,17 @@ async fn add(
                     worktree_path: path,
                     branch_name,
                     start_point: start,
+                    placement,
                 }
             } else if at_revision {
                 MutationOperation::AddWorktreeAtRevision {
                     name,
                     worktree_path: path,
                     start_point: start,
+                    placement,
                 }
             } else {
-                MutationOperation::AddWorktree {
-                    name,
-                    worktree_path: path,
-                    branch_name,
-                    outside_repository: false,
-                }
+                MutationOperation::AddWorktree { name, worktree_path: path, branch_name, placement }
             };
             target.mutate(operation).await?
         }

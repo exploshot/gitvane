@@ -19,7 +19,7 @@ pub fn render(outcome: &MergeOutcome) -> String {
         output.push_str("merged branch deleted\n");
     }
     if let Some(path) = &outcome.cleanup.worktree_removed {
-        output.push_str(&format!("worktree removed: {path}\n"));
+        output.push_str(&format!("worktree removed: {}\n", super::sanitize(path)));
     }
     if let Some(reason) = &outcome.cleanup.skipped_reason {
         output.push_str(&format!("cleanup skipped: {reason}\n"));

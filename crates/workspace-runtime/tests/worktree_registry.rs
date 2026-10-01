@@ -45,7 +45,7 @@ async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
             name: "qa-wt".into(),
             worktree_path: "qa-wt".into(),
             branch_name: "qa-branch".into(),
-            outside_repository: true,
+            placement: git_engine::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -69,7 +69,7 @@ async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
             name: "escape".into(),
             worktree_path: "../escape".into(),
             branch_name: "escape".into(),
-            outside_repository: true,
+            placement: git_engine::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -85,7 +85,7 @@ async fn gui_worktree_creation_uses_a_sibling_and_keeps_main_status_clean() {
             name: "inside".into(),
             worktree_path: path.join("inside").to_str().unwrap().into(),
             branch_name: "inside".into(),
-            outside_repository: true,
+            placement: git_engine::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -105,7 +105,7 @@ async fn gui_worktree_creation_from_linked_checkout_uses_main_checkout_sibling()
             name: "linked".into(),
             worktree_path: "linked".into(),
             branch_name: "linked".into(),
-            outside_repository: false,
+            placement: git_engine::WorktreePlacement::ContainedInRepository,
         },
         None,
     )
@@ -126,7 +126,7 @@ async fn gui_worktree_creation_from_linked_checkout_uses_main_checkout_sibling()
             name: "qa-wt".into(),
             worktree_path: "qa-wt".into(),
             branch_name: "qa-branch".into(),
-            outside_repository: true,
+            placement: git_engine::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -149,7 +149,7 @@ async fn gui_worktree_creation_from_linked_checkout_uses_main_checkout_sibling()
             name: "inside".into(),
             worktree_path: path.join("inside").to_str().unwrap().into(),
             branch_name: "inside".into(),
-            outside_repository: true,
+            placement: git_engine::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -169,7 +169,7 @@ async fn gui_worktree_creation_rejects_target_inside_external_linked_checkout() 
             name: "external-linked".into(),
             worktree_path: "external-linked".into(),
             branch_name: "external-linked".into(),
-            outside_repository: true,
+            placement: git_engine::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -189,7 +189,7 @@ async fn gui_worktree_creation_rejects_target_inside_external_linked_checkout() 
             name: "nested".into(),
             worktree_path: nested_path.to_str().unwrap().into(),
             branch_name: "nested".into(),
-            outside_repository: true,
+            placement: git_engine::WorktreePlacement::OutsideRepository,
         },
         None,
     )
@@ -227,7 +227,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         name: "linked".into(),
         worktree_path: "linked".into(),
         branch_name: "topic".into(),
-        outside_repository: false,
+        placement: git_engine::WorktreePlacement::ContainedInRepository,
     })
     .unwrap()
     .into_add_worktree()
@@ -275,7 +275,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         name: "second".into(),
         worktree_path: "second".into(),
         branch_name: "second".into(),
-        outside_repository: false,
+        placement: git_engine::WorktreePlacement::ContainedInRepository,
     })
     .unwrap()
     .into_add_worktree()
@@ -299,7 +299,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         name: "stale".into(),
         worktree_path: "stale".into(),
         branch_name: "stale".into(),
-        outside_repository: false,
+        placement: git_engine::WorktreePlacement::ContainedInRepository,
     })
     .unwrap()
     .into_add_worktree()
@@ -337,7 +337,7 @@ async fn linked_worktree_state_reads_never_invalidate_a_concurrent_admission() {
         name: "linked".into(),
         worktree_path: "linked".into(),
         branch_name: "topic".into(),
-        outside_repository: false,
+        placement: git_engine::WorktreePlacement::ContainedInRepository,
     })
     .unwrap()
     .into_add_worktree()

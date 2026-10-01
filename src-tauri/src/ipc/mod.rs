@@ -761,7 +761,7 @@ pub async fn add_worktree(
             name,
             worktree_path,
             branch_name,
-            outside_repository: true,
+            placement: git_engine::WorktreePlacement::OutsideRepository,
         },
         None,
     )

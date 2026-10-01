@@ -72,5 +72,7 @@ mod source_registry;
 mod stack_mutation;
 #[path = "../transport.rs"]
 mod transport;
+#[path = "../worktree_placement.rs"]
+mod worktree_placement;
 #[path = "../worktree_registry.rs"]
 mod worktree_registry;

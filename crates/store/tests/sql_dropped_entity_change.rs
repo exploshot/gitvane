@@ -346,6 +346,7 @@ async fn committed_dropped_entity_change_listing_rejects_rows_over_the_bound() {
         .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
         .await
         .unwrap();
+    store.close().await.unwrap();
     drop(store);
 
     let database_path = directory.path().join(store::SQL_DATABASE_FILE_NAME);

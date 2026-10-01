@@ -1113,10 +1113,19 @@ describe('repository view tab round trips', () => {
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
     commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: { code: 'worktree', message: 'Inspection failed' } })
-    mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+      .mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, isCurrent: false,
+        status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
-    expect(toasts.items.map(toast => toast.message)).toEqual([VIEW_STATE_COPY.comparisonUnavailable])
+    expect(toasts.items.map(toast => toast.message)).toEqual([
+      `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
+    ])
+    await wrapper.get('.inspection-note button').trigger('click')
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(2)
+    expect(toasts.items).toHaveLength(0)
   })
 
   it('uses the same worktree listing through an asynchronous inspection restore', async () => {
@@ -1289,9 +1298,9 @@ describe('repository view tab round trips', () => {
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
-    expect(toasts.items.map(item => item.message)).toEqual([dropsSelection
-      ? `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`
-      : VIEW_STATE_COPY.comparisonUnavailable])
+    expect(toasts.items.map(item => item.message)).toEqual([
+      `${VIEW_STATE_COPY.comparisonUnavailable} ${VIEW_STATE_COPY.worktreeUnavailable('/linked')}`,
+    ])
     expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe(dropsSelection ? '/repo-a' : '/linked')
     if (dropsSelection) expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
     else {

@@ -4,12 +4,28 @@ use clap::Parser;
 use common::{gv_in, json_in, repository};
 use gitvane_cli::{
     Cli,
-    commands::{Command, history::HistoryCommand},
+    commands::{
+        Command,
+        history::{self, HistoryCommand},
+    },
 };
 use serde_json::Value;
+use std::io::Cursor;
 use std::path::Path;
 
 const OVERSIZED_REPLACE_TEXT_BYTES: usize = 1_048_577;
+
+#[test]
+fn history_confirmation_rejects_oversized_input_after_bounded_read() {
+    let input_len = history::CONFIRMATION_MAX_BYTES + 4096;
+    let mut input = Cursor::new(vec![b'x'; input_len]);
+
+    let result = history::read_confirmation(&mut input);
+
+    assert_eq!(input.position(), (history::CONFIRMATION_MAX_BYTES + 1) as u64);
+    let failure = result.expect_err("oversized confirmation should be rejected");
+    assert!(failure.message().contains("exceeds the input limit"));
+}
 
 #[test]
 fn history_tree_parses_every_action() {

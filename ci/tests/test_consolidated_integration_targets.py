@@ -14,7 +14,7 @@ EXPECTED_MODULES = {
     'src-tauri': ('ngg', 65),
     'crates/providers': ('providers', 44),
     'crates/shared-types': ('shared-types', 45),
-    'crates/workspace-runtime': ('workspace-runtime', 37),
+    'crates/workspace-runtime': ('workspace-runtime', 38),
     'crates/cli': ('cli', 37),
 }
 MODULE = re.compile(r'^#\[path = "\.\./([a-z_][a-z_0-9]*)\.rs"\]\nmod \1;$', re.MULTILINE)

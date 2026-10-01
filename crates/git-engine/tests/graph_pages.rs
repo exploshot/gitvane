@@ -4174,7 +4174,7 @@ fn filtered_graph_unresolved_parent_surfaces_hidden_tip_missing_ancestor() {
     let page = case_page(&store, &fixture, &case, true, None, 1).unwrap();
     assert_eq!(page.nodes.len(), 1);
     assert_eq!(page.nodes[0].parents, vec![parent.to_string()]);
-    let error = git_engine::render_graph_page_with_details(
+    let Err(error) = git_engine::render_graph_page_with_details(
         fixture.path(),
         None,
         &page,
@@ -4182,8 +4182,9 @@ fn filtered_graph_unresolved_parent_surfaces_hidden_tip_missing_ancestor() {
         &[broken_tip.to_string()],
         &case.filter,
         test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
-    )
-    .unwrap_err();
+    ) else {
+        panic!("a broken hidden tip must fail the render");
+    };
     assert!(matches!(error, Error::Git { operation: "commit_graph_page", .. }));
 }
 

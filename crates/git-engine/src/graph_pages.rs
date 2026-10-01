@@ -1090,24 +1090,28 @@ fn visible_graph_parents_batch(
             }
         })
         .collect::<Result<HashSet<_>, Error>>()?;
-    let mut visible_parent_set = HashSet::new();
-    for parent in selected {
-        let oid = crate::validation::validated_oid(&parent)?;
-        let mut hidden = false;
-        for tip in &hidden_tips {
-            if *tip == oid
-                || repo
-                    .graph_descendant_of(*tip, oid)
-                    .map_err(|error| git_err(PAGE_OPERATION, error))?
+    let mut visible_parents = selected
+        .into_iter()
+        .map(|parent| Ok((crate::validation::validated_oid(&parent)?, parent)))
+        .collect::<Result<HashMap<_, _>, Error>>()?;
+    if !visible_parents.is_empty() && !hidden_tips.is_empty() {
+        let mut ancestry = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+        for tip in hidden_tips {
+            ancestry.push(tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        }
+        for (index, oid) in ancestry.enumerate() {
+            if index.is_multiple_of(CHECKPOINT_INTERVAL)
+                && deadline.is_some_and(|limit| Instant::now() >= limit)
             {
-                hidden = true;
+                return Err(invalid("filtered graph parent exceeds the page time budget"));
+            }
+            visible_parents.remove(&oid.map_err(|error| git_err(PAGE_OPERATION, error))?);
+            if visible_parents.is_empty() {
                 break;
             }
         }
-        if !hidden {
-            visible_parent_set.insert(parent);
-        }
     }
+    let visible_parent_set = visible_parents.into_values().collect::<HashSet<_>>();
     Ok(parent_rows
         .iter()
         .map(|row| {

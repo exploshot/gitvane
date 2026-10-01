@@ -4027,6 +4027,25 @@ fn filtered_graph_hidden_ref_parent_matches_stock_git() {
 }
 
 #[test]
+fn filtered_graph_parents_share_hidden_tip_ancestry() {
+    const EXPECTED_ROWS: usize = 3;
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let hidden_left = fixture.commit(2, &[root], "hidden left");
+    let hidden_right = fixture.commit(3, &[root], "hidden right");
+    let left = fixture.commit(4, &[hidden_left], "left");
+    let right = fixture.commit(5, &[hidden_right], "right");
+    let merge = fixture.commit(6, &[left, right], "merge");
+    fixture.tip("refs/heads/main", merge);
+    fixture.tip("refs/heads/hidden-left", hidden_left);
+    fixture.tip("refs/heads/hidden-right", hidden_right);
+    assert_filtered_graph_matches_stock_git(
+        &fixture,
+        &LogCase::new(merge, &[hidden_left, hidden_right], None, EXPECTED_ROWS),
+    );
+}
+
+#[test]
 fn filtered_graph_since_and_until_excluded_parents_match_stock_git() {
     const SINCE: &str = "1970-01-03 12:00:00 +0000";
     const UNTIL: &str = "1970-01-06 00:00:00 +0000";

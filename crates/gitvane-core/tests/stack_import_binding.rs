@@ -26,6 +26,7 @@ const BRANCH: &str = "feature/import";
 const TRUNK: &str = "main";
 const HEAD: &str = "1234567890abcdef1234567890abcdef12345678";
 const REMOTE_ID: &str = "42";
+const FORK_SOURCE_ID: &str = "99";
 const ACCOUNT_ID: &str = "account-1";
 const REQUEST_NUMBER: u64 = 17;
 const TIMESTAMP: i64 = 1_700_000_000;
@@ -134,6 +135,27 @@ fn verified_provider_request_binds_imported_node() {
 }
 
 #[test]
+fn fork_request_binds_only_when_target_repository_matches_remote() {
+    let mut fork_request = request();
+    fork_request.from_fork = true;
+    fork_request.source.repository_id = Some(RemoteRepositoryId::new(FORK_SOURCE_ID).unwrap());
+    let mut imported = plan();
+    let issues = bind_import_hints(&mut imported, &[hint()], &[observation(fork_request.clone())]);
+    assert!(imported.imported_stacks.iter().map(|stack| stack.nodes.len()).sum::<usize>() >= 1);
+    assert!(issues.is_empty());
+    let binding = imported.imported_stacks[0].nodes[0].provider_binding.as_ref().unwrap();
+    assert_eq!(binding.remote_repository_id, REMOTE_ID);
+    assert_eq!(binding.source_repository_id.as_deref(), Some(FORK_SOURCE_ID));
+
+    fork_request.target.repository_id = Some(RemoteRepositoryId::new(FORK_SOURCE_ID).unwrap());
+    let mut mismatched = plan();
+    let issues = bind_import_hints(&mut mismatched, &[hint()], &[observation(fork_request)]);
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].reason, StackImportVerificationReason::NoMatchingRequest);
+    assert!(mismatched.imported_stacks[0].nodes[0].provider_binding.is_none());
+}
+
+#[test]
 fn mismatched_requests_remain_unverified() {
     let mut wrong_number = request();
     wrong_number.number += 1;
@@ -147,9 +169,9 @@ fn mismatched_requests_remain_unverified() {
     let mut wrong_target = request();
     wrong_target.target.ref_name = "another-base".to_string();
     let mut wrong_source = request();
-    wrong_source.source.repository_id = Some(RemoteRepositoryId::new("99").unwrap());
+    wrong_source.source.repository_id = Some(RemoteRepositoryId::new(FORK_SOURCE_ID).unwrap());
     let mut wrong_repository = request();
-    wrong_repository.target.repository_id = Some(RemoteRepositoryId::new("99").unwrap());
+    wrong_repository.target.repository_id = Some(RemoteRepositoryId::new(FORK_SOURCE_ID).unwrap());
     let cases = vec![
         vec![],
         vec![observation(wrong_number)],

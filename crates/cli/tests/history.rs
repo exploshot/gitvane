@@ -83,7 +83,8 @@ fn purge_rejects_oversized_replace_text_file() {
         ["history", "purge", "tracked.txt", "--replace-text", replace_text.to_str().unwrap()],
     );
     assert_eq!(status, 2);
-    assert_eq!(reply["failure"]["code"], "validation");
+    assert_eq!(reply["status"], "failure");
+    assert_eq!(reply["code"], "validation");
 }
 
 #[test]

@@ -205,6 +205,7 @@ export const usePullRequestDashboardStore = defineStore('pullRequestDashboard', 
       this.searchQuery = query
       this.selectedIndex = 0
       if (query.length > 0) void this.loadSearchResults()
+      else if (this.loadState === 'loading') void this.reload()
     },
     async loadPage(page: number): Promise<void> {
       const repository = this.repository

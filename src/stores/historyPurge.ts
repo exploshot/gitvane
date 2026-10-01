@@ -81,6 +81,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     if (purgeJob.value !== null) return
     session += 1
     repoPath.value = path
+    busy.value = false
     pathsText.value = initialPaths.join('\n')
     refsText.value = ''
     allRefs.value = true
@@ -103,6 +104,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     if (purgeJob.value !== null) return
     session += 1
     repoPath.value = null
+    busy.value = false
     secretsText.value = ''
     error.value = null
   }
@@ -223,10 +225,12 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     const path = repoPath.value
     const id = report.value?.purgeId ?? existing.value?.purgeId
     if (path === null || id === undefined || busy.value) return false
+    const activeSession = session
     busy.value = true
     error.value = null
     try {
       const result = await commands.undoHistoryPurge(path, id)
+      if (session !== activeSession || repoPath.value !== path) return false
       if (result.status === 'error') { error.value = result.error; return false }
       report.value = null
       existing.value = null
@@ -234,10 +238,11 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       await useRepositoryStore().refreshRepository()
       return true
     } catch (reason: unknown) {
+      if (session !== activeSession || repoPath.value !== path) return false
       error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
       return false
     } finally {
-      busy.value = false
+      if (session === activeSession && repoPath.value === path) busy.value = false
     }
   }
 
@@ -245,20 +250,23 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     const path = repoPath.value
     const id = report.value?.purgeId ?? existing.value?.purgeId
     if (path === null || id === undefined || !finalizeConfirmed.value || busy.value) return false
+    const activeSession = session
     busy.value = true
     error.value = null
     try {
       const result = await commands.finalizeHistoryPurge(path, id)
+      if (session !== activeSession || repoPath.value !== path) return false
       if (result.status === 'error') { error.value = result.error; return false }
       report.value = null
       existing.value = null
       close()
       return true
     } catch (reason: unknown) {
+      if (session !== activeSession || repoPath.value !== path) return false
       error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
       return false
     } finally {
-      busy.value = false
+      if (session === activeSession && repoPath.value === path) busy.value = false
     }
   }
 

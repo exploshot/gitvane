@@ -236,6 +236,32 @@ describe('pull request dashboard store', () => {
     expect(store.displayItems[0]?.number).toBe(83)
   })
 
+  it('reloads the unfiltered list when search is cleared during a page load', async () => {
+    let resolveSearchPage!: (value: PrPageResponse) => void
+    api.listCachedPullRequests
+      .mockResolvedValueOnce(page({ items: [pr({ number: 1, title: 'Alpha' })], returned: 50 }))
+      .mockImplementationOnce(() => new Promise<PrPageResponse>(resolve => { resolveSearchPage = resolve }))
+      .mockResolvedValueOnce(page({ items: [pr({ number: 2, title: 'Current' })], returned: 1 }))
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    store.setSearchQuery('beta')
+    expect(store.loadState).toBe('loading')
+    store.setSearchQuery('')
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    resolveSearchPage(page({ items: [pr({ number: 3, title: 'Stale' })], page: 1, returned: 1 }))
+    await vi.waitFor(() => expect(api.listCachedPullRequests).toHaveBeenCalledTimes(3))
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    const population = store.displayItems.length
+    expect(population).toBeGreaterThan(0)
+    expect(store.displayItems.map(item => item.number)).toEqual([2])
+    expect(store.page).toBe(0)
+    expect(store.searchQuery).toBe('')
+    expect(store.loadState).toBe('ready')
+  })
+
   it('keeps cached items and surfaces the sync error when a refresh fails', async () => {
     const items = [pr({ number: 1 })]
     api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))

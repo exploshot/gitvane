@@ -13,6 +13,7 @@ const { useHistoryPurgeStore } = await import('@/stores/historyPurge')
 const { useRepositoryStore } = await import('@/stores/repository')
 
 const REPO = '/work/example'
+const OTHER_REPO = '/work/other'
 const PREVIEW = {
   purgeId: 'preview', commitsScanned: 5, commitsRewritten: 2, commitsDropped: 1,
   blobsRemoved: 1, blobsRedacted: 0, refsUpdated: [], signaturesDropped: 0,
@@ -183,6 +184,36 @@ describe('history purge wizard state', () => {
     expect(useRepositoryStore().refreshRepository).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps a newer repository wizard open after an earlier undo completes', async () => {
+    let resolveUndo!: (value: { status: 'ok'; data: typeof PREVIEW }) => void
+    commands.undoHistoryPurge.mockImplementationOnce(() => new Promise(resolve => { resolveUndo = resolve }))
+    const store = await completedPurge()
+    const undoing = store.undo()
+    store.open(OTHER_REPO)
+    store.report = { ...PREVIEW, purgeId: 'other' }
+
+    resolveUndo({ status: 'ok', data: PREVIEW })
+    expect(await undoing).toBe(false)
+    expect(store.repoPath).toBe(OTHER_REPO)
+    expect(store.report?.purgeId).toBe('other')
+    expect(store.step).toBe('paths')
+    expect(useRepositoryStore().refreshRepository).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a reopened session at the same path after an earlier undo completes', async () => {
+    let resolveUndo!: (value: { status: 'ok'; data: typeof PREVIEW }) => void
+    commands.undoHistoryPurge.mockImplementationOnce(() => new Promise(resolve => { resolveUndo = resolve }))
+    const store = await completedPurge()
+    const undoing = store.undo()
+    store.open(REPO)
+    store.report = { ...PREVIEW, purgeId: 'reopened' }
+
+    resolveUndo({ status: 'ok', data: PREVIEW })
+    expect(await undoing).toBe(false)
+    expect(store.repoPath).toBe(REPO)
+    expect(store.report?.purgeId).toBe('reopened')
+  })
+
   it('retains the rewritten report when finalize IPC returns an error', async () => {
     const store = await completedPurge()
     store.finalizeConfirmed = true
@@ -191,6 +222,22 @@ describe('history purge wizard state', () => {
     expect(store.error).toEqual(IPC_ERROR)
     expect(store.report).toEqual(PREVIEW)
     expect(store.repoPath).toBe(REPO)
+  })
+
+  it('keeps a newer repository wizard open after an earlier finalize completes', async () => {
+    let resolveFinalize!: (value: { status: 'ok'; data: null }) => void
+    commands.finalizeHistoryPurge.mockImplementationOnce(() => new Promise(resolve => { resolveFinalize = resolve }))
+    const store = await completedPurge()
+    store.finalizeConfirmed = true
+    const finalizing = store.finalize()
+    store.open(OTHER_REPO)
+    store.report = { ...PREVIEW, purgeId: 'other' }
+
+    resolveFinalize({ status: 'ok', data: null })
+    expect(await finalizing).toBe(false)
+    expect(store.repoPath).toBe(OTHER_REPO)
+    expect(store.report?.purgeId).toBe('other')
+    expect(store.step).toBe('paths')
   })
 
   it('does not replace saved manifests when list IPC returns an error', async () => {

@@ -23,11 +23,13 @@ use shared_types::pull_request_inbox::{
     PrInboxLastUsedFilter, PrInboxListRequest, PrInboxPage, PrInboxPollOutcome,
     PrInboxProviderFailure, PrInboxRow, PrInboxStaleReason, PrInboxSyncSummary,
     SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
-    MAX_PR_INBOX_PAGES_PER_BUCKET, MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_CHANGED_EVENT,
+    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_CHANGED_EVENT,
 };
 use shared_types::{PrTeamMembershipStatus, PrTeamMembershipUnavailableReason};
 use tauri::{AppHandle, Emitter, State};
-use tokio::sync::Mutex;
+use workspace_runtime::pull_request_inbox_sweep::{
+    self, InboxFetch, InboxPage, InboxPageSource, InboxSweepAccount,
+};
 
 use crate::error::IpcError;
 use crate::provider_commands::{app_fact_refresh_emitter, Connection, ProviderService};
@@ -39,8 +41,7 @@ use gitvane_core::pull_requests::normalize_pull_request;
 
 pub const MIN_PR_INBOX_POLL_SECONDS: u32 = 60;
 pub const PR_INBOX_FALLBACK_SWEEP_SECONDS: i64 = 300;
-pub const PR_INBOX_BUCKETS: [PrInboxBucket; 2] =
-    [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested];
+pub use workspace_runtime::pull_request_inbox_sweep::{PullRequestInboxGate, PR_INBOX_BUCKETS};
 
 const INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
 const DERIVE_INBOX_STATE_OPERATION: &str = "derive_pr_inbox_account_state";
@@ -48,9 +49,6 @@ const FAILED_STATE_WITHOUT_REASON: &str = "failed inbox state missing failure re
 const UNLISTED_INBOX_ACCOUNT: &str = "inbox row belongs to an account that was not requested";
 const MISSING_NEXT_CHECKPOINT: &str = "pull request inbox next cursor carries no checkpoint";
 const POLL_INTERVAL_UNREPRESENTABLE: &str = "provider poll interval is unrepresentable as u32";
-const CAPABILITY_UNAVAILABLE_CODE: &str = "capability_unavailable";
-const CAPABILITY_UNAVAILABLE_MESSAGE: &str = "Provider inbox capability is unavailable";
-const CAPABILITY_DETAIL_SEPARATOR: &str = ": ";
 
 type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 
@@ -134,26 +132,6 @@ impl PrInboxChangeSink for AppHandle {
     }
 }
 
-// see NGG-336: one lock per account serializes sweep, poll and commit.
-#[derive(Default)]
-pub struct PullRequestInboxGate {
-    accounts: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-}
-
-impl PullRequestInboxGate {
-    async fn account_lock(&self, connection_id: &str) -> Arc<Mutex<()>> {
-        let mut accounts = self.accounts.lock().await;
-        Arc::clone(
-            accounts.entry(connection_id.to_string()).or_insert_with(|| Arc::new(Mutex::new(()))),
-        )
-    }
-}
-
-struct BucketSweep {
-    state: store::PullRequestInboxState,
-    changed: bool,
-}
-
 struct AccountPoll {
     changed: bool,
     poll_interval: Option<Duration>,
@@ -179,12 +157,6 @@ fn observation(item: PullRequestInboxItem) -> Result<store::PullRequestInboxObse
     })
 }
 
-// see NGG-329: only provider faults become a failed sweep; store and clock
-// faults propagate instead of being reported as provider failures.
-fn failed_sweep(error: &Error) -> store::PullRequestInboxSweepOutcome {
-    store::PullRequestInboxSweepOutcome::Failed(classify_error_to_sync_failure(error))
-}
-
 fn checked_next(
     next: &PullRequestInboxCursor,
     scope: &AccountScope,
@@ -196,75 +168,62 @@ fn checked_next(
     Ok(())
 }
 
-async fn walk_bucket<S: PullRequestInboxSource>(
-    store: &store::SqlStore,
-    sweep: &store::PullRequestInboxSweep,
-    source: &S,
-    bucket: PrInboxBucket,
-    clock: &dyn Clock,
-    applied: &mut usize,
-) -> Result<store::PullRequestInboxSweepOutcome, Error> {
-    let mut cursor = PullRequestInboxCursor::first(source.scope(), bucket);
-    for _ in 0..MAX_PR_INBOX_PAGES_PER_BUCKET {
-        let fetched = match source.fetch_page(bucket, cursor).await {
-            Ok(fetched) => fetched,
-            Err(error) => return Ok(failed_sweep(&error)),
-        };
-        let page = match fetched {
-            CapabilityOutcome::Available(page) => page,
-            CapabilityOutcome::Unavailable { capability, detail } => {
-                return Ok(store::PullRequestInboxSweepOutcome::Failed(
-                    store::PullRequestSyncFailure::provider(
-                        CAPABILITY_UNAVAILABLE_CODE,
-                        None,
-                        &format!(
-                            "{CAPABILITY_UNAVAILABLE_MESSAGE}{CAPABILITY_DETAIL_SEPARATOR}{}{CAPABILITY_DETAIL_SEPARATOR}{detail}",
-                            capability.label(),
-                        ),
-                    ),
-                ))
-            }
-        };
-        let (items, next, _) = page.into_parts();
-        let observations =
-            match items.into_iter().map(observation).collect::<Result<Vec<_>, Error>>() {
-                Ok(observations) => observations,
-                Err(error) => return Ok(failed_sweep(&error)),
-            };
-        let outcome = store
-            .apply_pull_request_inbox_page(sweep.clone(), observations, clock.unix_seconds()?)
-            .await?;
-        *applied += outcome.applied;
-        let Some(next) = next else {
-            return Ok(store::PullRequestInboxSweepOutcome::Complete);
-        };
-        if let Err(error) = checked_next(&next, source.scope(), bucket) {
-            return Ok(failed_sweep(&error));
-        }
-        cursor = next;
-    }
-    Ok(store::PullRequestInboxSweepOutcome::Truncated)
-}
+struct InboxSweepSource<'a, S>(&'a S);
 
-async fn sweep_bucket<S: PullRequestInboxSource>(
-    store: &store::SqlStore,
-    account: &InboxAccountId,
-    source: &S,
-    bucket: PrInboxBucket,
-    clock: &dyn Clock,
-) -> Result<BucketSweep, Error> {
-    let sweep = store
-        .begin_pull_request_inbox_sweep(
-            account.provider_account_id.clone(),
-            bucket.into(),
-            clock.unix_seconds()?,
-        )
-        .await?;
-    let mut applied = 0;
-    let outcome = walk_bucket(store, &sweep, source, bucket, clock, &mut applied).await?;
-    let finish =
-        store.finish_pull_request_inbox_sweep(sweep, outcome, clock.unix_seconds()?).await?;
-    Ok(BucketSweep { state: finish.state, changed: applied > 0 || finish.evicted > 0 })
+impl<S: PullRequestInboxSource> InboxPageSource for InboxSweepSource<'_, S> {
+    type Cursor = PullRequestInboxCursor;
+
+    fn first_cursor(&self, bucket: PrInboxBucket) -> Self::Cursor {
+        PullRequestInboxCursor::first(self.0.scope(), bucket)
+    }
+
+    fn fetch_page(
+        &self,
+        bucket: PrInboxBucket,
+        cursor: Self::Cursor,
+    ) -> SourceFuture<'_, InboxFetch<Self::Cursor>> {
+        Box::pin(async move {
+            match self.0.fetch_page(bucket, cursor).await? {
+                CapabilityOutcome::Available(page) => {
+                    let (items, next, _) = page.into_parts();
+                    let observations =
+                        items.into_iter().map(observation).collect::<Result<_, _>>()?;
+                    Ok(InboxFetch::Page(InboxPage { observations, next }))
+                }
+                CapabilityOutcome::Unavailable { capability, detail } => {
+                    Ok(InboxFetch::Unavailable {
+                        capability: capability.label().to_owned(),
+                        detail,
+                    })
+                }
+            }
+        })
+    }
+
+    fn verify_next(&self, next: &Self::Cursor, bucket: PrInboxBucket) -> Result<(), Error> {
+        checked_next(next, self.0.scope(), bucket)
+    }
+
+    fn classify_failure(&self, error: &Error) -> store::PullRequestSyncFailure {
+        classify_error_to_sync_failure(error)
+    }
+
+    fn refresh_membership<'a>(
+        &'a self,
+        store: &'a store::SqlStore,
+        account: &'a store::RecordId,
+        now: &'a (dyn Fn() -> Result<i64, Error> + Send + Sync),
+    ) -> SourceFuture<'a, PrTeamMembershipStatus> {
+        Box::pin(async move {
+            if self.0.scope().instance().kind() == ProviderKind::GitLab {
+                Ok(PrTeamMembershipStatus::Unavailable {
+                    reason: PrTeamMembershipUnavailableReason::UnsupportedProvider,
+                })
+            } else {
+                refresh_viewer_teams(store, account, self.0, now()?).await
+            }
+        })
+    }
 }
 
 async fn sweep_account<S: PullRequestInboxSource>(
@@ -272,12 +231,14 @@ async fn sweep_account<S: PullRequestInboxSource>(
     account: &InboxAccountId,
     source: &S,
     clock: &dyn Clock,
-) -> Result<Vec<BucketSweep>, Error> {
-    let mut sweeps = Vec::with_capacity(PR_INBOX_BUCKETS.len());
-    for bucket in PR_INBOX_BUCKETS {
-        sweeps.push(sweep_bucket(store, account, source, bucket, clock).await?);
-    }
-    Ok(sweeps)
+) -> Result<Vec<pull_request_inbox_sweep::BucketSweep>, Error> {
+    pull_request_inbox_sweep::sweep_account(
+        store,
+        &account.provider_account_id,
+        &InboxSweepSource(source),
+        &|| clock.unix_seconds(),
+    )
+    .await
 }
 
 async fn record_account_failure(
@@ -286,24 +247,13 @@ async fn record_account_failure(
     error: &Error,
     clock: &dyn Clock,
 ) -> Result<(), Error> {
-    let failure = classify_error_to_sync_failure(error);
-    for bucket in PR_INBOX_BUCKETS {
-        let sweep = store
-            .begin_pull_request_inbox_sweep(
-                account.provider_account_id.clone(),
-                bucket.into(),
-                clock.unix_seconds()?,
-            )
-            .await?;
-        store
-            .finish_pull_request_inbox_sweep(
-                sweep,
-                store::PullRequestInboxSweepOutcome::Failed(failure.clone()),
-                clock.unix_seconds()?,
-            )
-            .await?;
-    }
-    Ok(())
+    pull_request_inbox_sweep::record_account_failure(
+        store,
+        &account.provider_account_id,
+        classify_error_to_sync_failure(error),
+        &|| clock.unix_seconds(),
+    )
+    .await
 }
 
 async fn account_states(
@@ -451,46 +401,29 @@ pub async fn sweep_pull_request_inbox_with<S: PullRequestInboxSource>(
     reconnect: &[ReconnectAccount],
     clock: &dyn Clock,
 ) -> Result<PrInboxSyncSummary, Error> {
-    let mut changed = false;
-    let mut team_memberships = HashMap::new();
-    for account in accounts {
-        let lock = gate.account_lock(&account.id.connection_id).await;
-        let _held = lock.lock().await;
-        match &account.source {
-            Ok(source) => {
-                let membership = if source.scope().instance().kind() == ProviderKind::GitLab {
-                    PrTeamMembershipStatus::Unavailable {
-                        reason: PrTeamMembershipUnavailableReason::UnsupportedProvider,
-                    }
-                } else {
-                    refresh_viewer_teams(
-                        store,
-                        &account.id.provider_account_id,
-                        source,
-                        clock.unix_seconds()?,
-                    )
-                    .await?
-                };
-                team_memberships.insert(account.id.connection_id.clone(), membership);
-                for sweep in sweep_account(store, &account.id, source, clock).await? {
-                    changed |= sweep.changed;
-                }
-            }
-            Err(error) => {
-                team_memberships.insert(
-                    account.id.connection_id.clone(),
-                    PrTeamMembershipStatus::RefreshFailed { detail: error.to_string() },
-                );
-                record_account_failure(store, &account.id, error, clock).await?;
-            }
-        }
-    }
+    let adapted: Vec<_> = accounts
+        .iter()
+        .map(|account| InboxSweepAccount {
+            connection_id: &account.id.connection_id,
+            provider_account_id: &account.id.provider_account_id,
+            source: account.source.as_ref().map(InboxSweepSource),
+        })
+        .collect();
+    let result = pull_request_inbox_sweep::sweep_connected_accounts(
+        store,
+        gate,
+        &adapted,
+        &|| clock.unix_seconds(),
+        classify_error_to_sync_failure,
+    )
+    .await?;
     let connected: Vec<InboxAccountId> =
         accounts.iter().map(|account| account.id.clone()).collect();
     let states = account_states(store, provider_account_ids(&connected)).await?;
     let statuses =
-        account_statuses(store, &connected, &states, reconnect, clock, &team_memberships).await?;
-    Ok(PrInboxSyncSummary { accounts: statuses, changed })
+        account_statuses(store, &connected, &states, reconnect, clock, &result.team_memberships)
+            .await?;
+    Ok(PrInboxSyncSummary { accounts: statuses, changed: result.changed })
 }
 
 fn fallback_sweep_due(

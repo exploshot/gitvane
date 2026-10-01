@@ -630,10 +630,7 @@ pub async fn resolve_review_tab_repository_impl(
                 }
                 let discovery = match admission.discover(repo_path, git_dir.clone()).await {
                     Ok(discovery) => discovery,
-                    Err(error) => {
-                        recoveries.push(error);
-                        continue;
-                    }
+                    Err(error) => return Err(error),
                 };
                 healthy_count += 1;
                 if discovery.identities.iter().any(|remote| {

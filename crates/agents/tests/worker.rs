@@ -9,12 +9,13 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(1);
 const TTL: Duration = Duration::from_secs(20);
 const HEARTBEAT: Duration = Duration::from_millis(5);
+const SHUTDOWN_BOUND: Duration = Duration::from_secs(2);
 const OPERATION: &str = "finite_worker_fixture";
 const DETAIL: &str = "retained job error";
 
@@ -175,6 +176,34 @@ async fn cancelled_observer_can_retry_and_cancellation_waits_for_actual_job() {
         tokio::time::timeout(WAIT, worker.wait()).await.unwrap(),
         Err(WorkerError::Cancelled)
     ));
+    fixture.reacquire(initial[0].fence);
+}
+
+#[tokio::test]
+async fn non_cooperative_job_keeps_quarantined_lease_until_thread_finishes() {
+    let fixture = Fixture::new();
+    let (entered, started) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let worker = fixture.spawn(move |context| {
+        drop(context);
+        entered.send(()).unwrap();
+        released.recv().unwrap();
+        Ok(())
+    });
+    started.recv_timeout(WAIT).unwrap();
+    let initial = fixture.service.snapshot().unwrap();
+    assert_eq!(initial.len(), 1);
+    worker.cancel();
+    let started_waiting = Instant::now();
+    let result = tokio::time::timeout(WAIT, worker.wait()).await.unwrap();
+    assert!(matches!(result, Err(WorkerError::ShutdownTimedOut)));
+    assert!(started_waiting.elapsed() < SHUTDOWN_BOUND);
+    let blocked = fixture.service.snapshot().unwrap();
+    assert_eq!(blocked.len(), 1);
+    assert_eq!(blocked[0].status, LeaseStatus::Quarantined);
+    fixture.occupied();
+    release.send(()).unwrap();
+    until(|| fixture.service.snapshot().unwrap().is_empty()).await;
     fixture.reacquire(initial[0].fence);
 }
 

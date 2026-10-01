@@ -241,6 +241,7 @@ impl LeaseService {
                 fence,
                 owner: owner.owner.id,
                 quarantined: AtomicBool::new(false),
+                shutdown_quarantined: AtomicBool::new(false),
             }),
         })
     }
@@ -307,6 +308,7 @@ struct Reservation {
     fence: u64,
     owner: LeaseId,
     quarantined: AtomicBool,
+    shutdown_quarantined: AtomicBool,
 }
 impl Reservation {
     fn current<'a>(&self, state: &'a mut State) -> LeaseResult<&'a mut Entry> {
@@ -337,7 +339,10 @@ impl Reservation {
     fn cleanup(&self) -> LeaseResult<ReservationCleanup> {
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
         match self.current(&mut state) {
-            Ok(_) if self.quarantined.load(Ordering::Acquire) => {
+            Ok(_)
+                if self.quarantined.load(Ordering::Acquire)
+                    || self.shutdown_quarantined.load(Ordering::Acquire) =>
+            {
                 Ok(ReservationCleanup::Quarantined)
             }
             Ok(_) => {
@@ -376,8 +381,19 @@ impl WorkerLease {
         self.reservation.quarantined.store(true, Ordering::Release);
         Ok(())
     }
+    pub(crate) fn quarantine_for_shutdown(&self) -> LeaseResult<()> {
+        let mut state =
+            self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
+        self.reservation.current(&mut state)?.status = LeaseStatus::Quarantined;
+        self.reservation.shutdown_quarantined.store(true, Ordering::Release);
+        Ok(())
+    }
+    pub(crate) fn finish_shutdown_quarantine(&self) {
+        self.reservation.shutdown_quarantined.store(false, Ordering::Release);
+    }
     pub(crate) fn quarantined(&self) -> bool {
         self.reservation.quarantined.load(Ordering::Acquire)
+            || self.reservation.shutdown_quarantined.load(Ordering::Acquire)
     }
     pub fn id(&self) -> LeaseId {
         self.reservation.id

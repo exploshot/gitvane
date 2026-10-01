@@ -40,9 +40,10 @@ fn concurrent_stop_and_checkpoint_refusal_preserve_real_completion_failures() {
                 ttl: Duration::from_secs(20),
                 heartbeat_interval: Duration::from_millis(5),
             },
-            move |context| {
+            move |context, guard| {
                 stopped.store(true, Ordering::Release);
                 thread::Builder::new().spawn(move || {
+                    let _guard = guard;
                     assert!(matches!(context.checkpoint(), Err(WorkerError::Cancelled)));
                     completion
                 })
@@ -73,10 +74,16 @@ fn early_supervisor_failure_preserves_worker_join_panic() {
         .unwrap();
     let lease =
         Arc::new(service.acquire(&owner, &worktree, "task", Duration::from_secs(20)).unwrap());
+    let state = Arc::new(AtomicU8::new(JOB_RUNNING));
+    let guard = JobGuard { lease: Arc::clone(&lease), state: Arc::clone(&state) };
     let retained = RetainedJob {
-        worker: Some(thread::spawn(|| -> WorkerResult<()> { panic!("worker panic") })),
+        worker: Some(thread::spawn(move || -> WorkerResult<()> {
+            let _guard = guard;
+            panic!("worker panic")
+        })),
         cancel: Arc::new(AtomicBool::new(false)),
-        _lease: lease,
+        lease,
+        state,
     };
     let result = cleanup_retained(Err(WorkerError::Cancelled), Some(retained));
     assert!(matches!(
@@ -122,7 +129,7 @@ fn startup_cancellation_and_actual_factory_failure_release_without_starting_effe
                 ttl: Duration::from_secs(20),
                 heartbeat_interval: Duration::from_millis(5),
             },
-            |_| {
+            |_, _guard| {
                 invoked.fetch_add(1, Ordering::SeqCst);
                 Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
@@ -200,8 +207,9 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
                 ttl: Duration::from_secs(20),
                 heartbeat_interval: Duration::from_millis(5),
             },
-            move |context| {
+            move |context, guard| {
                 thread::Builder::new().spawn(move || {
+                    let _guard = guard;
                     drop(context);
                     entered.send(()).unwrap();
                     released.recv_timeout(WAIT).unwrap();

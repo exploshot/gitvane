@@ -343,15 +343,33 @@ impl Reservation {
         }
         Ok(())
     }
+    fn cleanup(&self) -> LeaseResult<ReservationCleanup> {
+        let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
+        match self.current(&mut state) {
+            Ok(_) if self.quarantined.load(Ordering::Acquire) => {
+                Ok(ReservationCleanup::Quarantined)
+            }
+            Ok(_) => {
+                state.entries.remove(&self.path);
+                Ok(ReservationCleanup::Released)
+            }
+            Err(LeaseError::Fenced) => Ok(ReservationCleanup::Fenced),
+            Err(error) => Err(error),
+        }
+    }
+}
+enum ReservationCleanup {
+    Released,
+    Fenced,
+    Quarantined,
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
-        let mut state = match self.core.state.lock() {
-            Ok(state) => state,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if self.current(&mut state).is_ok() && !self.quarantined.load(Ordering::Acquire) {
-            state.entries.remove(&self.path);
+        match self.cleanup() {
+            Ok(ReservationCleanup::Released)
+            | Ok(ReservationCleanup::Fenced)
+            | Ok(ReservationCleanup::Quarantined) => {}
+            Err(error) => eprintln!("gitvane-agent-lease cleanup: {error}"),
         }
     }
 }
@@ -508,6 +526,10 @@ impl Drop for RepositoryMutationPermit {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/private/leases.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "../tests/private/lease_id.rs"]

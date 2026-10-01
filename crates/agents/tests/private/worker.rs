@@ -62,6 +62,31 @@ fn concurrent_stop_and_checkpoint_refusal_preserve_real_completion_failures() {
     }
     assert_eq!(observed, 5);
 }
+
+#[test]
+fn early_supervisor_failure_preserves_worker_join_panic() {
+    let root = tempfile::tempdir().unwrap();
+    let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+    let owner = service.open_session("owner").unwrap();
+    let worktree = service
+        .register_worktree(Arc::new(Authority(root.path().canonicalize().unwrap())))
+        .unwrap();
+    let lease =
+        Arc::new(service.acquire(&owner, &worktree, "task", Duration::from_secs(20)).unwrap());
+    let retained = RetainedJob {
+        worker: Some(thread::spawn(|| -> WorkerResult<()> { panic!("worker panic") })),
+        cancel: Arc::new(AtomicBool::new(false)),
+        _lease: lease,
+    };
+    let result = cleanup_retained(Err(WorkerError::Cancelled), Some(retained));
+    assert!(matches!(
+        result,
+        Err(WorkerError::StoppingFailed { cause, completion })
+            if matches!(*cause, WorkerError::Cancelled)
+                && matches!(*completion, WorkerError::JoinFailed)
+    ));
+}
+
 impl WorktreeAuthority for Authority {
     fn canonical_path(&self) -> &Path {
         &self.0
@@ -206,6 +231,6 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
         tokio::time::timeout(WAIT, worker.wait()).await.unwrap(),
         Err(WorkerError::JoinFailed)
     ));
-    assert!(supervisor.join().is_err());
+    assert!(supervisor.join().is_ok());
     assert!(retained.upgrade().is_none(), "lease must discharge after actual job join");
 }

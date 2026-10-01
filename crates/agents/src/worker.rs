@@ -1,6 +1,7 @@
 use crate::advisory::AdvisoryPublication;
 use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorkerLease, WorktreeHandle};
 use shared_errors::{WorkerError, WorkerResult};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -150,15 +151,16 @@ fn supervise<F>(
 where
     F: FnOnce(WorkerContext) -> std::io::Result<thread::JoinHandle<WorkerResult<()>>>,
 {
-    let result = (|| -> WorkerResult<()> {
+    let mut retained = None;
+    let result = match catch_unwind(AssertUnwindSafe(|| -> WorkerResult<()> {
         let context = WorkerContext { lease: Arc::clone(&lease), cancel: Arc::clone(&cancel) };
         context.checkpoint()?;
         let worker = job(context).map_err(WorkerError::Spawn)?;
-        let mut retained = RetainedJob {
+        retained = Some(RetainedJob {
             worker: Some(worker),
             cancel: Arc::clone(&cancel),
             _lease: Arc::clone(&lease),
-        };
+        });
         let mut stopping = None;
         let mut renewed = Instant::now();
         let mut refresh_failure_reported = false;
@@ -189,12 +191,13 @@ where
                     stopping = Some(error);
                 }
             }
-            if retained.is_finished()? {
+            if retained.as_ref().ok_or(WorkerError::JoinFailed)?.is_finished()? {
                 break;
             }
             thread::sleep(POLL_INTERVAL.min(timing.heartbeat_interval));
         }
-        let completion = retained.join();
+        let completion = retained.as_mut().ok_or(WorkerError::JoinFailed)?.join();
+        retained = None;
         match (stopping, completion) {
             (Some(cause), Err(completion))
                 if cancellation_refusal(&cause) && cancellation_refusal(&completion) =>
@@ -208,7 +211,11 @@ where
             (Some(cause), Ok(())) => Err(cause),
             (None, completion) => completion,
         }
-    })();
+    })) {
+        Ok(result) => result,
+        Err(_) => Err(WorkerError::JoinFailed),
+    };
+    let result = cleanup_retained(result, retained);
     let release = match advisory.as_mut() {
         Some(publication) if lease.quarantined() => {
             let refreshed = publication.refresh(service);
@@ -224,6 +231,24 @@ where
         }
         (Err(cause), Ok(())) => Err(cause),
         (Ok(()), Err(release)) => Err(release),
+        (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
+fn cleanup_retained(result: WorkerResult<()>, retained: Option<RetainedJob>) -> WorkerResult<()> {
+    let completion = retained.map(|mut job| job.join()).transpose();
+    match (result, completion) {
+        (Err(cause), Err(completion))
+            if cancellation_refusal(&cause) && cancellation_refusal(&completion) =>
+        {
+            Err(cause)
+        }
+        (Err(cause), Err(completion)) => Err(WorkerError::StoppingFailed {
+            cause: Box::new(cause),
+            completion: Box::new(completion),
+        }),
+        (Err(cause), Ok(_)) => Err(cause),
+        (Ok(()), Err(completion)) => Err(completion),
         (Ok(()), Ok(())) => Ok(()),
     }
 }

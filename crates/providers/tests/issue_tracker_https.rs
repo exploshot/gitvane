@@ -797,6 +797,21 @@ async fn asset_urls_allow_only_same_https_origin_and_context() {
 }
 
 #[tokio::test]
+async fn nested_percent_encoded_asset_paths_are_refused_before_fetch() {
+    let mut metadata = issue();
+    metadata["project"]["iconUrl"] = json!("avatars/%252e%252e/secret.png");
+    let server = Server::new(vec![Reply::json(200, metadata)]);
+
+    let result = server.client(true).issue_preview("NGG-303").await;
+
+    assert!(matches!(
+        result,
+        Err(Error::Provider { detail, .. })
+            if detail == "tracker asset path contains nested encoding"
+    ));
+}
+
+#[tokio::test]
 async fn raster_normalization_removes_trailing_payload_and_enforces_dimensions_and_format() {
     let mut hostile = raster_png();
     hostile.extend_from_slice(b"<script>unexpected appended payload</script>");

@@ -155,6 +155,20 @@ fn unreadable_grant_does_not_block_another_repositories_sequencer() {
 }
 
 #[test]
+fn unreadable_only_grant_returns_recovery_scan_error() {
+    let root = tempfile::tempdir().unwrap();
+    let stale = root.path().join("stale");
+    git2::Repository::init(&stale).unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    enroll(&scope, &stale);
+    std::fs::rename(stale.join(".git"), stale.join(".git-unavailable")).unwrap();
+
+    assert!(matches!(scope.admit(&sequencer), Err(Error::Repo { operation: "open", .. })));
+}
+
+#[test]
 fn forged_and_foreign_rebase_sequencers_are_refused() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");

@@ -70,6 +70,8 @@ mod token_credentials;
 mod transport_backoff;
 #[path = "../transport_conditional.rs"]
 mod transport_conditional;
+#[path = "../transport_origin_identity.rs"]
+mod transport_origin_identity;
 #[path = "../transport_rate_limit.rs"]
 mod transport_rate_limit;
 #[path = "../transport_redirect.rs"]

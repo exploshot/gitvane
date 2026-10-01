@@ -34,6 +34,8 @@ mod mutations;
 mod native_mutation_protocol;
 #[path = "../path_probe.rs"]
 mod path_probe;
+#[path = "../pull_request_inbox_gate.rs"]
+mod pull_request_inbox_gate;
 #[path = "../read_lane_isolation.rs"]
 mod read_lane_isolation;
 #[path = "../reads.rs"]

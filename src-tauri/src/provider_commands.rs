@@ -1377,12 +1377,17 @@ pub async fn list_provider_accounts(
 pub async fn disconnect_provider(
     state: State<'_, Arc<ProviderService>>,
     queue: State<'_, Arc<workspace_runtime::review_precompute::ReviewPrecomputeQueue>>,
+    gate: State<'_, Arc<crate::pull_request_inbox_commands::PullRequestInboxGate>>,
     connection_id: String,
 ) -> Result<(), IpcError> {
     if let Some(account_id) = state.connected_account_id(&connection_id).await {
         queue.cancel_account(&account_id).map_err(IpcError::from)?;
     }
-    state.disconnect(&connection_id).await.map_err(IpcError::from)
+    let disconnected = state.disconnect(&connection_id).await;
+    if state.connected_account_id(&connection_id).await.is_none() {
+        gate.retire_account(&connection_id).await;
+    }
+    disconnected.map_err(IpcError::from)
 }
 
 #[tauri::command]

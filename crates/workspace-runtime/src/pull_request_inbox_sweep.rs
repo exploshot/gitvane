@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use shared_errors::Error;
 use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket, PrTeamMembershipStatus};
@@ -64,15 +64,48 @@ pub struct InboxSweepResult {
 // see NGG-336: one lock per account serializes sweep, poll and commit.
 #[derive(Default)]
 pub struct PullRequestInboxGate {
-    accounts: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    accounts: Mutex<HashMap<String, Weak<Mutex<()>>>>,
 }
 
 impl PullRequestInboxGate {
     pub async fn account_lock(&self, connection_id: &str) -> Arc<Mutex<()>> {
         let mut accounts = self.accounts.lock().await;
-        Arc::clone(
-            accounts.entry(connection_id.to_string()).or_insert_with(|| Arc::new(Mutex::new(()))),
-        )
+        accounts.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = accounts.get(connection_id).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(Mutex::new(()));
+        accounts.insert(connection_id.to_string(), Arc::downgrade(&lock));
+        lock
+    }
+
+    pub async fn retire_account(&self, connection_id: &str) {
+        let lock = {
+            let mut accounts = self.accounts.lock().await;
+            let Some(weak) = accounts.get(connection_id) else {
+                return;
+            };
+            match weak.upgrade() {
+                Some(lock) => lock,
+                None => {
+                    accounts.remove(connection_id);
+                    return;
+                }
+            }
+        };
+        let _held = lock.lock().await;
+        let mut accounts = self.accounts.lock().await;
+        if Arc::strong_count(&lock) == 1
+            && accounts
+                .get(connection_id)
+                .is_some_and(|current| current.ptr_eq(&Arc::downgrade(&lock)))
+        {
+            accounts.remove(connection_id);
+        }
+    }
+
+    pub async fn retained_account_count(&self) -> usize {
+        self.accounts.lock().await.len()
     }
 }
 

@@ -12,7 +12,7 @@ use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneFailure,
     CloneJobUpdate, CloneUrl, RemoteCloneRequest,
 };
-use shared_types::remote_protocol::RemoteCloneJobId;
+use shared_types::remote_protocol::{MAX_DETAIL_CHARACTERS, RemoteCloneJobId};
 use workspace_runtime::clone_operation::{CloneJobRegistry, CloneProgressPublisher};
 
 const CLONE_SHIM: &str =
@@ -28,6 +28,7 @@ const FLAKY_PUBLISH_FAILURES: u32 = 2;
 const FLAKY_PUBLISH_REFUSAL: &str = "flaky publisher: simulated terminal publish refusal";
 const DUPLICATE_JOB_ID_REFUSAL: &str = "remote clone job id is already active";
 const ID_REUSE_RACE_ATTEMPTS: usize = 128;
+const LONG_ERROR_MARKER: &str = "clone failure marker";
 
 static SHIM_DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
 const SHIM_WORKER: &str = "GV_CLONE_SHIM_WORKER";
@@ -258,6 +259,32 @@ fn panicked_clone_job_releases_its_registry_entry() {
     }
     assert_eq!(registry.active_job_count(), 0);
     assert!(!registry.cancel(&id).unwrap().accepted);
+}
+
+#[test]
+fn long_clone_error_preserves_a_bounded_failure_detail() {
+    let root = tempfile::tempdir().unwrap();
+    let destination = root.path().join("long-error");
+    let registry = Arc::new(CloneJobRegistry::new());
+    let publisher = Arc::new(RecordingPublisher::default());
+    let handle: Arc<dyn CloneProgressPublisher> = publisher.clone();
+    let diagnostic = format!("{LONG_ERROR_MARKER}{}", "x".repeat(MAX_DETAIL_CHARACTERS));
+
+    registry
+        .start_with_run(job_id(JOB_A), request(&destination), handle, move |_, _| {
+            Err(Error::Git { operation: "clone", detail: diagnostic })
+        })
+        .unwrap();
+
+    match publisher.wait_for_finished() {
+        CloneCompletion::Failed { failure, detail: Some(detail) } => {
+            assert_eq!(failure, CloneFailure::DaemonRefused);
+            assert!(detail.as_str().contains(LONG_ERROR_MARKER));
+            assert_eq!(detail.as_str().chars().count(), MAX_DETAIL_CHARACTERS);
+        }
+        other => panic!("missing clone diagnostic: {other:?}"),
+    }
+    registry.cancel_all_and_join();
 }
 
 #[test]

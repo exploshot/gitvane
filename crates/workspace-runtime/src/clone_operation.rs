@@ -262,10 +262,16 @@ fn run_clone_job<F>(
         Ok(completion) => completion,
         Err(error) => {
             let failure = clone_start_failure(&error);
-            CloneCompletion::Failed {
-                failure,
-                detail: ProtocolText::try_from(error.to_string()).ok(),
-            }
+            let detail = match ProtocolText::from_diagnostic(&error.to_string()) {
+                Ok(detail) => Some(detail),
+                Err(conversion) => {
+                    eprintln!(
+                        "clone job {job_id:?}: failure detail conversion refused: {conversion}"
+                    );
+                    None
+                }
+            };
+            CloneCompletion::Failed { failure, detail }
         }
     };
     // see NGG-291

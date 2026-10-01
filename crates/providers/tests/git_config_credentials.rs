@@ -30,6 +30,7 @@ const FILL_OUTPUT_SUFFIX: &str = "\n";
 const SSH_URL_WITHOUT_USER: &str = "ssh://git.corp.test/repository.git";
 const ISOLATED_TEST_PROCESS: &str = "GV_CREDENTIAL_ISOLATED_TEST";
 const NULL_GIT_CONFIG: &str = "/dev/null";
+const DISTINCT_REMOTE_COUNT: usize = 128;
 
 fn isolated_test(directory: &Path) -> bool {
     let name = std::thread::current().name().unwrap().to_owned();
@@ -531,6 +532,54 @@ fn repeated_callback_rejects_cached_credential() {
     ));
     let actions = std::fs::read_to_string(log).unwrap();
     assert_eq!(actions.lines().collect::<Vec<_>>(), ["get", "erase"]);
+}
+
+#[test]
+fn credential_cache_evicts_old_urls_after_reaching_its_bound() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    let log = temp.path().join("helper-actions");
+    let script = helper_script(
+        temp.path(),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword={SECRET}\\n'; fi\n",
+            log.display()
+        ),
+    );
+    configure_helper(&repository, &script);
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
+    let mut requested_remote_count = 0;
+    for index in 0..DISTINCT_REMOTE_COUNT {
+        let url = format!("https://example.test/repository-{index}.git");
+        let request =
+            CredentialRequest::for_remote_url(&url, None, request().allowed(), RemoteIntent::Fetch)
+                .unwrap();
+        assert!(matches!(
+            source.credential(&request).unwrap(),
+            GitCredential::UserPassPlaintext { .. }
+        ));
+        requested_remote_count += 1;
+    }
+    let oldest_url = "https://example.test/repository-0.git";
+    let oldest_request = CredentialRequest::for_remote_url(
+        oldest_url,
+        None,
+        request().allowed(),
+        RemoteIntent::Fetch,
+    )
+    .unwrap();
+    assert!(matches!(
+        source.credential(&oldest_request).unwrap(),
+        GitCredential::UserPassPlaintext { .. }
+    ));
+    let actions = std::fs::read_to_string(log).unwrap();
+    let observed: Vec<_> = actions.lines().collect();
+    assert!(observed.len() >= requested_remote_count);
+    assert_eq!(observed.len(), requested_remote_count + 1);
 }
 
 #[test]

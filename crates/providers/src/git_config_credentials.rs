@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -52,6 +52,7 @@ const PASSWORD_KEY: &str = "password";
 const HOST_KEY: &str = "host";
 const PROTOCOL_KEY: &str = "protocol";
 const URL_KEY: &str = "url";
+const MAX_CACHED_CREDENTIALS: usize = 64;
 
 struct FilledCredential {
     username: String,
@@ -80,11 +81,49 @@ impl Drop for FilledCredential {
 pub struct GitConfigCredentialSource {
     repository: PathBuf,
     filled: Mutex<Option<FilledCredential>>,
-    cached: Mutex<HashMap<String, GitCredential>>,
+    cached: Mutex<CredentialCache>,
     pending: Mutex<Option<String>>,
     warning: Mutex<Option<String>>,
     interactive: bool,
     cancelled: Arc<AtomicBool>,
+}
+
+struct CredentialCache {
+    entries: HashMap<String, GitCredential>,
+    insertion_order: VecDeque<String>,
+}
+
+impl CredentialCache {
+    fn new() -> Self {
+        Self { entries: HashMap::new(), insertion_order: VecDeque::new() }
+    }
+
+    fn get(&self, url: &str) -> Option<&GitCredential> {
+        self.entries.get(url)
+    }
+
+    fn insert(&mut self, url: String, credential: GitCredential) -> Result<()> {
+        if self.entries.contains_key(&url) {
+            self.remove(&url);
+        }
+        if self.entries.len() >= MAX_CACHED_CREDENTIALS {
+            let oldest = self.insertion_order.pop_front().ok_or_else(state_error)?;
+            self.entries.remove(&oldest);
+        }
+        self.insertion_order.push_back(url.clone());
+        self.entries.insert(url, credential);
+        Ok(())
+    }
+
+    fn remove(&mut self, url: &str) {
+        self.entries.remove(url);
+        self.insertion_order.retain(|entry| entry != url);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.insertion_order.clear();
+    }
 }
 
 pub struct CredentialOperationGuard(Arc<AtomicBool>);
@@ -100,7 +139,7 @@ impl GitConfigCredentialSource {
         Self {
             repository,
             filled: Mutex::new(None),
-            cached: Mutex::new(HashMap::new()),
+            cached: Mutex::new(CredentialCache::new()),
             pending: Mutex::new(None),
             warning: Mutex::new(None),
             interactive,
@@ -253,7 +292,7 @@ impl CredentialSource for GitConfigCredentialSource {
             return Ok(credential.clone());
         }
         let credential = self.fill(request)?;
-        cached.insert(request.url().to_owned(), credential.clone());
+        cached.insert(request.url().to_owned(), credential.clone())?;
         *pending = Some(request.url().to_owned());
         Ok(credential)
     }

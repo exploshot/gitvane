@@ -645,12 +645,18 @@ function closeDiff(): void {
     target?.focus()
   })
 }
+async function retryInspection(): Promise<void> {
+  const path = inspectionPath.value
+  if (path === null || inspectionLoading.value) return
+  const owner = repository.activeTabId
+  const generation = repository.loadGeneration
+  await inspection.inspect(path, { comparison: inspectionComparison.value, selectedPath: inspectionSelectedPath.value })
+  if (inspectionPath.value === path && repository.activeTabId === owner && repository.loadGeneration === generation
+    && !inspectionLoading.value && inspectionError.value === null) viewPersistence.clearNotice()
+}
 async function retryDiff(): Promise<void> {
-  if (inspectionPath.value !== null) {
-    if (inspectionLoading.value) return
-    if (inspectionSelectedPath.value !== null) await inspection.selectFile(inspectionSelectedPath.value)
-    else await inspection.load()
-  } else if (selectedSha.value !== null) await repository.retryCommitDiff()
+  if (inspectionPath.value !== null) await retryInspection()
+  else if (selectedSha.value !== null) await repository.retryCommitDiff()
   else if (diffLoadState.value === 'error') await repository.loadDiff(true)
 }
 async function refresh(): Promise<void> {
@@ -801,11 +807,10 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
     if (candidate !== undefined || worktreeLoadState !== 'ready') {
       await inspection.inspect(state.inspection.path, state.inspection)
       if (!current()) return null
-      if (worktreeLoadState !== 'ready' || candidate?.error !== null) notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
       if (inspectionError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
+      if (worktreeLoadState !== 'ready' || candidate?.error !== null || inspectionError.value !== null) notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
       if (inspectionError.value?.code === 'repository_path_unavailable') {
         inspection.close()
-        notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
       } else if (inspectionError.value !== null) {
         inspectionSelectedPath.value = state.inspection.selectedPath
       } else if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) {
@@ -1055,7 +1060,7 @@ watch(tab, async value => {
             </template>
             <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="acceptSelection(); diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
-              <p v-if="inspectionError || inspectionPath === null && diffError" role="alert" class="inspection-note text-red">{{ (inspectionError ?? diffError)?.message }}<button @click="inspectionPath ? inspectionSelectedPath ? inspection.selectFile(inspectionSelectedPath) : inspection.load() : repository.loadDiff(true)">{{ copy.retry }}</button></p>
+              <p v-if="inspectionError || inspectionPath === null && diffError" role="alert" class="inspection-note text-red">{{ (inspectionError ?? diffError)?.message }}<button @click="inspectionPath ? retryInspection() : repository.loadDiff(true)">{{ copy.retry }}</button></p>
               <p v-if="stagingError && inspectionPath === null" role="alert" class="inspection-note text-red">{{ stagingError.message }}</p>
               <GcWorkingChangesLists v-if="(tab !== 'changes' || inspectionPath !== null) && (inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
                 :repo-path="(inspectionPath !== null ? inspectionOperationPath : repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"

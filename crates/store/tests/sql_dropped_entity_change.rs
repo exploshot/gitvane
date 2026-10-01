@@ -17,6 +17,7 @@ const COMPLETE_OPERATION: &str = "UPDATE stack_operation SET state = 'completed'
 const PENDING_BRANCH_NAME: &str = "module::pending_branch";
 const PENDING_OPERATION_NAME: &str = "module::pending_operation";
 const FIRST_ROW_ID: i64 = 1;
+const RETENTION_OVERFLOW: i64 = 1;
 
 fn record() -> NewDroppedEntityChange {
     NewDroppedEntityChange {
@@ -296,4 +297,33 @@ async fn dropped_entity_change_rejects_a_mismatched_content_hash() {
     let rows =
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
     assert!(rows.is_empty());
+}
+
+#[tokio::test]
+async fn committed_dropped_entity_changes_are_retained_and_listed_within_stack_bound() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let store = store::open_app_sql_store(directory.path()).unwrap();
+    let records: Vec<NewDroppedEntityChange> = (0..=store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK)
+        .map(|index| {
+            let mut row = record();
+            row.qualified_name = format!("module::item-{index:03}");
+            row.recorded_at_unix_ms = RECORDED_AT + index;
+            row
+        })
+        .collect();
+    assert!(
+        records.len() as i64 >= store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK + RETENTION_OVERFLOW
+    );
+    store.insert_dropped_entity_changes(records).await.unwrap();
+    store
+        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
+
+    let listed =
+        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
+    assert!(listed.len() as i64 >= store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK);
+    assert_eq!(listed.len() as i64, store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK);
+    assert_eq!(listed[0].qualified_name, "module::item-001");
+    assert_eq!(listed[listed.len() - 1].qualified_name, "module::item-256");
 }

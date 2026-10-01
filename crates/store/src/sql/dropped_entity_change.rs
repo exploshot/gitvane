@@ -4,6 +4,7 @@ use shared_errors::{Error, Result};
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 
 use crate::sql::error::map_backend_error;
+use crate::sql::limits::MAX_DROPPED_ENTITY_CHANGES_PER_STACK;
 use crate::sql::schema::dropped_entity_change;
 use crate::sql::tables::DROPPED_ENTITY_CHANGE_TABLE;
 
@@ -19,6 +20,7 @@ const VISIBLE_OPERATION: &str = "NOT EXISTS (SELECT 1 FROM stack_operation WHERE
 const MAX_DROPPED_TEXT_BYTES: usize = 1024 * 1024;
 const GIT_OID_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
+const RETAIN_STACK_CHANGES: &str = "DELETE FROM dropped_entity_change WHERE repository_identity = ? AND state = 'committed' AND id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY stack_id ORDER BY recorded_at_unix_ms DESC, id DESC) AS stack_position FROM dropped_entity_change WHERE repository_identity = ? AND state = 'committed') WHERE stack_position > ?)";
 
 #[derive(Queryable, Selectable)]
 #[diesel(table_name = dropped_entity_change)]
@@ -124,15 +126,24 @@ pub fn commit_operation(
     repository_identity: &str,
     operation_id: &str,
 ) -> Result<()> {
-    diesel::update(
-        dropped_entity_change::table
-            .filter(dropped_entity_change::repository_identity.eq(repository_identity))
-            .filter(dropped_entity_change::operation_id.eq(operation_id))
-            .filter(dropped_entity_change::state.eq(PENDING)),
-    )
-    .set(dropped_entity_change::state.eq(COMMITTED))
-    .execute(connection)
-    .map_err(|error| map_backend_error(COMMIT_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;
+    connection
+        .transaction::<_, diesel::result::Error, _>(|connection| {
+            diesel::update(
+                dropped_entity_change::table
+                    .filter(dropped_entity_change::repository_identity.eq(repository_identity))
+                    .filter(dropped_entity_change::operation_id.eq(operation_id))
+                    .filter(dropped_entity_change::state.eq(PENDING)),
+            )
+            .set(dropped_entity_change::state.eq(COMMITTED))
+            .execute(connection)?;
+            diesel::sql_query(RETAIN_STACK_CHANGES)
+                .bind::<diesel::sql_types::Text, _>(repository_identity)
+                .bind::<diesel::sql_types::Text, _>(repository_identity)
+                .bind::<diesel::sql_types::BigInt, _>(MAX_DROPPED_ENTITY_CHANGES_PER_STACK)
+                .execute(connection)?;
+            Ok(())
+        })
+        .map_err(|error| map_backend_error(COMMIT_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;
     Ok(())
 }
 
@@ -181,6 +192,7 @@ pub fn list(
         .filter(dropped_entity_change::state.eq(COMMITTED))
         .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(VISIBLE_OPERATION))
         .order((dropped_entity_change::recorded_at_unix_ms, dropped_entity_change::id))
+        .limit(MAX_DROPPED_ENTITY_CHANGES_PER_STACK)
         .select(Row::as_select())
         .load(connection)
         .map_err(|error| map_backend_error(LIST_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;

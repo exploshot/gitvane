@@ -249,7 +249,7 @@ fn cleanup_retained(result: WorkerResult<()>, retained: Option<RetainedJob>) -> 
         }),
         (Err(cause), Ok(_)) => Err(cause),
         (Ok(()), Err(completion)) => Err(completion),
-        (Ok(()), Ok(())) => Ok(()),
+        (Ok(()), Ok(_)) => Ok(()),
     }
 }
 

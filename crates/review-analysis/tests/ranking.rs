@@ -216,7 +216,7 @@ fn future_provider_update_has_zero_age_score() {
     }];
 
     let ranking = rank_pull_request_inbox(&inputs, &context()).expect("rank future update");
-    assert!(ranking.rows.len() >= 1);
+    assert!(!ranking.rows.is_empty());
     let age = ranking.rows[0]
         .score_breakdown
         .iter()

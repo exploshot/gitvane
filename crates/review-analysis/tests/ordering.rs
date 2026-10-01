@@ -422,7 +422,7 @@ fn identical_hunk_contexts_get_distinct_section_ids() {
         .sections;
     let updated_ids =
         updated_sections.iter().map(|section| section.id.clone()).collect::<BTreeSet<_>>();
-    assert!(updated_ids.len() >= original_ids.len() + 1);
+    assert!(updated_ids.len() > original_ids.len());
     assert!(original_ids.is_subset(&updated_ids));
 }
 
@@ -455,10 +455,10 @@ fn same_stem_subject_lookup_handles_many_directories() {
     let matched_pairs = relations
         .iter()
         .filter(|relation| {
-            let Some(ReviewNodeId::File { file_id: subject_id }) = &relation.from_node_id else {
+            let ReviewNodeId::File { file_id: subject_id } = &relation.from_node_id else {
                 return false;
             };
-            let Some(ReviewNodeId::File { file_id: test_id }) = &relation.to_node_id else {
+            let ReviewNodeId::File { file_id: test_id } = &relation.to_node_id else {
                 return false;
             };
             matches!(

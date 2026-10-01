@@ -43,6 +43,8 @@ use crate::repository_watch::{
 const APPLICATION_NAME: &str = "GitVane";
 const REPOSITORY_PICKER_TITLE: &str = "Open repository";
 const REPOSITORY_PICKER_CHANNEL_CLOSED: &str = "the directory chooser closed without a result";
+const REPOSITORY_PICKER_REPLY_AFTER_CANCELLATION: &str =
+    "repository picker reply arrived after command cancellation";
 const REPOSITORY_SELECTION_NOT_A_PATH: &str =
     "the directory chooser returned a location that is not a filesystem path";
 const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
@@ -2077,7 +2079,9 @@ async fn pick_repository_directory(
 ) -> Result<Option<std::path::PathBuf>, IpcError> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.dialog().file().set_title(REPOSITORY_PICKER_TITLE).pick_folder(move |selection| {
-        let _ = sender.send(selection);
+        if sender.send(selection).is_err() {
+            eprintln!("{REPOSITORY_PICKER_REPLY_AFTER_CANCELLATION}");
+        }
     });
     let selection = receiver.await.map_err(|_| shared_errors::Error::Ipc {
         detail: REPOSITORY_PICKER_CHANNEL_CLOSED.to_string(),

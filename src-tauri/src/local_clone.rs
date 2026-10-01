@@ -20,6 +20,8 @@ const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOCAL_CLONE_JOB_ID_RANDOM_FAILED: &str = "local clone job id generation failed";
 const LOCAL_CLONE_CONSENT_TITLE: &str = "Confirm local clone";
 const LOCAL_CLONE_CONSENT_CHANNEL_CLOSED: &str = "local clone consent dialog closed before a reply";
+const LOCAL_CLONE_CONSENT_REPLY_AFTER_CANCELLATION: &str =
+    "local clone consent reply arrived after command cancellation";
 
 // see NGG-346: a random id, not a sequential counter, so a job id cannot be
 // guessed by another session sharing the same trust domain.
@@ -194,7 +196,9 @@ async fn confirm_local_clone_destination(
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::YesNo)
         .show(move |confirmed| {
-            let _ = sender.send(confirmed);
+            if sender.send(confirmed).is_err() {
+                eprintln!("{LOCAL_CLONE_CONSENT_REPLY_AFTER_CANCELLATION}");
+            }
         });
     let confirmed = receiver
         .await

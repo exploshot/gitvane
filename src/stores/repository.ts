@@ -1752,7 +1752,17 @@ export const useRepositoryStore = defineStore('repository', {
         recordIndexFailure(toIpcError(reason, SHELL_COPY.ipcFailed))
       })
 
-      const changeToken = await fetchRepositoryChangeTokenSeed(repoPath)
+      let changeToken: string | null
+      try {
+        changeToken = await fetchRepositoryChangeTokenSeed(repoPath)
+      } catch (reason: unknown) {
+        const live = this.resolveTab(scope)
+        if (live !== null && generation === live.handles.loadGeneration && live.state.repoPath === repoPath) {
+          live.state.error = toIpcError(reason, SHELL_COPY.ipcFailed)
+          live.state.loadState = 'error'
+        }
+        return
+      }
 
       const seeded = this.resolveTab(scope)
       if (seeded === null || generation !== seeded.handles.loadGeneration) return

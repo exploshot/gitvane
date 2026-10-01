@@ -89,6 +89,28 @@ describe('workspace issue integration', () => {
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/one', 'work', 'NGG-1')
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/one', 'personal', 'NGG-1')
   })
+  it('reports provider-link lookup failures while resolving a review repository', async () => {
+    ipc.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [{
+      connectionId: 'github', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+      apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'account-1',
+    }], unavailable: [] } })
+    ipc.resolveRepositoryProviderLink.mockImplementation((path: string) => path === '/one'
+      ? Promise.reject(new Error('Provider link IPC failed'))
+      : Promise.resolve({ status: 'error', error: { code: 'provider', message: 'Provider link unavailable' } }))
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true,
+      review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
+    workspace.activeTabId = 'review1'
+
+    mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
+    await flushPromises()
+
+    const toasts = useToastStore().items
+    expect(toasts.length).toBeGreaterThan(0)
+    expect(toasts.some(item => item.message === REPOSITORY_ISSUES_COPY.loadFailed
+      && item.details === REPOSITORY_ISSUES_COPY.providerUnavailable)).toBe(true)
+    expect(useIssueTrackerStore().repoPath).toBeNull()
+  })
   it('keeps PR issue chips after rebinding a repository tab without changing the tab count', async () => {
     ipc.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
       resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [],

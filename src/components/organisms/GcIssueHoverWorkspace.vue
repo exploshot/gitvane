@@ -55,16 +55,23 @@ watch(() => [workspace.activeTabId, props.view, reviewIdentity.value, repository
   const identity = reviewIdentity.value
   const tabsIdentity = repositoryTabIdentities.value
   const results = await Promise.all(repositoryTabs.value.map(async tab => {
-    if (tab.repoPath === null) return null
+    if (tab.repoPath === null) return { path: null, failed: false }
     try {
       const link = await resolveRepositoryIssueProviderLink(tab.repoPath)
-      return link.kind === 'connected' && link.connectionId === active.review.connectionId
-        && link.repository.fullPath === active.review.fullPath ? tab.repoPath : null
-    } catch { return null }
+      if (link.kind === 'error') return { path: null, failed: true }
+      return {
+        path: link.kind === 'connected' && link.connectionId === active.review.connectionId
+          && link.repository.fullPath === active.review.fullPath ? tab.repoPath : null,
+        failed: false,
+      }
+    } catch { return { path: null, failed: true } }
   }))
   if (identity !== reviewIdentity.value || tabsIdentity !== repositoryTabIdentities.value
     || workspace.activeTabId !== active.id || reviewRepository.value !== null) return
-  const matches = results.filter((path): path is string => path !== null)
+  if (results.some(result => result.failed)) {
+    sourceFailure('provider', active.review.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+  }
+  const matches = results.map(result => result.path).filter((path): path is string => path !== null)
   if (matches.length === 1) reviewRepository.value = matches[0]
 }, { immediate: true })
 const path = computed(() => {

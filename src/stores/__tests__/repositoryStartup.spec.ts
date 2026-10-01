@@ -31,6 +31,20 @@ it('keeps a session admission refusal as the repository load error', async () =>
   expect(store.error).toEqual(refused)
 })
 
+it('surfaces a rejected change token read as the repository load error', async () => {
+  vi.clearAllMocks()
+  setActivePinia(createPinia())
+  commands.getRepositoryChangeToken.mockRejectedValueOnce(new Error('Change token IPC failed'))
+  const store = useRepositoryStore()
+
+  await store.loadRepository('/repo')
+
+  expect(store.loadState).toBe('error')
+  expect(store.error).toEqual({ code: 'ipc', message: 'Change token IPC failed' })
+  expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  expect(commands.listBranches).not.toHaveBeenCalled()
+})
+
 it('records a commit index status error without replacing loaded history', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)

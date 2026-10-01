@@ -14,6 +14,11 @@ const FEATURE_BRANCH: &str = "feature";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
+const IGNORED_FILE: &str = "ignored.txt";
+const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
+const SHOW_UNTRACKED_FILES_KEY: &str = "status.showUntrackedFiles";
+const SHOW_UNTRACKED_FILES_NO: &str = "no";
+const UNFORCED_REMOVAL: u8 = 0;
 const README_FILE: &str = "README.md";
 const AHEAD_FILE: &str = "ahead.txt";
 const MAIN_AHEAD_FILE: &str = "main-ahead.txt";
@@ -344,6 +349,89 @@ fn remove_worktree_with_branch_removes_the_worktree_and_the_branch() {
     assert!(
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err(),
         "the branch must be gone"
+    );
+}
+
+#[test]
+fn remove_worktree_with_branch_removes_a_worktree_with_only_ignored_files() {
+    let fixture = build_fixture("remove-with-branch-ignored");
+    let worktree_path = add_feature_worktree(&fixture);
+    std::fs::write(fixture.path.join(".git/info/exclude"), format!("{IGNORED_FILE}\n"))
+        .expect("ignore rule must be writable");
+    std::fs::write(Path::new(&worktree_path).join(IGNORED_FILE), "ignored\n")
+        .expect("ignored file must be writable");
+
+    let removed = git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        UNFORCED_REMOVAL,
+    )
+    .expect("ignored files must not block removal");
+
+    assert_eq!(removed.worktree.path, worktree_path);
+    assert!(!Path::new(&worktree_path).exists(), "the worktree directory must be gone");
+    assert!(
+        !fixture
+            .repo
+            .commondir()
+            .join(WORKTREE_ADMIN_DIRECTORY)
+            .join(FEATURE_WORKTREE_NAME)
+            .exists(),
+        "the worktree registration must be gone"
+    );
+    assert!(
+        fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err(),
+        "the branch must be gone"
+    );
+}
+
+#[test]
+fn remove_worktree_with_branch_refuses_an_untracked_non_ignored_file() {
+    let fixture = build_fixture("remove-with-branch-untracked");
+    let worktree_path = add_feature_worktree(&fixture);
+    fixture
+        .repo
+        .config()
+        .expect("repository config must be readable")
+        .set_str(SHOW_UNTRACKED_FILES_KEY, SHOW_UNTRACKED_FILES_NO)
+        .expect("untracked files must be hidden from general status");
+    std::fs::write(Path::new(&worktree_path).join(DIRTY_FILE), "untracked\n")
+        .expect("untracked file must be writable");
+
+    let err = git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        UNFORCED_REMOVAL,
+    )
+    .expect_err("untracked non-ignored files must block removal");
+
+    assert!(matches!(err, Error::Worktree { .. }), "unexpected error: {err}");
+    assert!(Path::new(&worktree_path).exists(), "the worktree must survive a refusal");
+    assert!(
+        fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
+        "the branch must survive a refusal"
+    );
+}
+
+#[test]
+fn remove_worktree_with_branch_refuses_a_tracked_modification() {
+    let fixture = build_fixture("remove-with-branch-tracked");
+    let worktree_path = add_feature_worktree(&fixture);
+    std::fs::write(Path::new(&worktree_path).join(README_FILE), "changed\n")
+        .expect("tracked file must be writable");
+
+    let err = git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        UNFORCED_REMOVAL,
+    )
+    .expect_err("tracked modifications must block removal");
+
+    assert!(matches!(err, Error::Worktree { .. }), "unexpected error: {err}");
+    assert!(Path::new(&worktree_path).exists(), "the worktree must survive a refusal");
+    assert!(
+        fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
+        "the branch must survive a refusal"
     );
 }
 

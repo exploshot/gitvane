@@ -1,4 +1,5 @@
 #![cfg(unix)]
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -76,16 +77,34 @@ async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestRes
     let grant = binding.grant_repository(&client.welcome().session_id, dynamic.path()).await?;
     let bootstrap = tokio::time::timeout(WAIT, events.next()).await??;
     assert_eq!(bootstrap.grant_id, grant);
-    let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
     std::fs::write(dynamic.path().join("source.txt"), "dynamic change\n")?;
-    let mut index = repo.index()?;
-    index.add_path(std::path::Path::new("source.txt"))?;
-    index.write()?;
-    let tree = repo.find_tree(index.write_tree()?)?;
-    let oid = repo.commit(Some("HEAD"), &signature, &signature, "dynamic", &tree, &[])?;
+    drop(repo);
+    let path = dynamic.path().to_path_buf();
+    let mut commit = tokio::task::spawn_blocking(move || {
+        let repo = git2::Repository::open(&path)?;
+        let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
+        let mut index = repo.index()?;
+        index.add_path(std::path::Path::new("source.txt"))?;
+        index.write()?;
+        let tree = repo.find_tree(index.write_tree()?)?;
+        repo.commit(Some("HEAD"), &signature, &signature, "dynamic", &tree, &[])
+    });
+    let mut observed = VecDeque::new();
+    let oid = tokio::time::timeout(WAIT, async {
+        loop {
+            tokio::select! {
+                result = &mut commit => break Ok::<_, Box<dyn std::error::Error>>(result??),
+                event = events.next() => observed.push_back(event?),
+            }
+        }
+    })
+    .await??;
     let changed = tokio::time::timeout(WAIT, async {
         loop {
-            let event = events.next().await?;
+            let event = match observed.pop_front() {
+                Some(event) => event,
+                None => events.next().await?,
+            };
             if event.grant_id == grant && event.head_oid == Some(oid.to_string()) {
                 return Ok::<_, shared_errors::Error>(event);
             }

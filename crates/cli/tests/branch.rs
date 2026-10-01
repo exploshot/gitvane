@@ -150,8 +150,21 @@ fn branch_create_with_checkout_switches_head_to_the_new_branch() {
 fn branch_create_checkout_failure_reports_the_created_branch_as_partial_action() {
     let fixture = common::repository();
     let original_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    std::fs::write(fixture.path.join(common::TRACKED), "committed change\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "advance", &tree, &[&parent])
+        .unwrap();
     std::fs::write(fixture.path.join(common::TRACKED), "modified\n").unwrap();
-    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "partial", "--checkout"]);
+    let start = fixture.head.to_string();
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "create", "partial", "--start", &start, "--checkout"]);
     assert_ne!(exit, 0);
     assert_eq!(reply["status"], "failure");
     assert!(

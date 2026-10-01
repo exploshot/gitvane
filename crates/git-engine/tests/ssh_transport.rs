@@ -957,7 +957,12 @@ fn linked_worktree_uses_common_pre_push_hook_and_remote_name() {
                     .unwrap()
                     .map(|entry| entry.unwrap().path())
                     .filter(|path| {
-                        path.file_name().unwrap().to_string_lossy().starts_with("gitvane-hook-")
+                        path.is_dir()
+                            && path
+                                .file_name()
+                                .unwrap()
+                                .to_string_lossy()
+                                .starts_with("gitvane-hook-")
                     })
                     .collect();
                 assert_eq!(gates.len(), 1);

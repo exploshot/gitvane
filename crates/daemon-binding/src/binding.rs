@@ -1132,7 +1132,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     }
     let receipt = slot_release(Arc::clone(&bound.session), key);
     match (stream.as_mut(), terminal) {
-        (Some(active), Some(update)) if !failed => match active.frame(update) {
+        (Some(active), Some(update)) => match active.frame(update) {
             Ok(frame) => sink.send_terminal(frame, receipt).await,
             Err(_) => receipt.complete(false),
         },

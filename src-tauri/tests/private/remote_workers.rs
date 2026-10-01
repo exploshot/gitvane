@@ -1044,7 +1044,7 @@ async fn failed_channel_send_does_not_consume_credit_and_retires_the_session() {
 
     let unsent =
         harness.service.acknowledge_worker_output(&harness.main, subscription.id, 1).unwrap_err();
-    assert_eq!(IpcError::from(unsent), transport_error(ACKNOWLEDGEMENT_OUT_OF_RANGE));
+    assert_eq!(IpcError::from(unsent), out_of_range());
     let replaced =
         harness.service.subscribe_worker_output(&harness.main, capture(&harness.outputs)).unwrap();
     assert_ne!(replaced.id, subscription.id, "subscription ids must never be reused");

@@ -276,14 +276,14 @@ fn overlapping_active_clone_destinations_are_refused_after_normalization() {
     let root = tempfile::tempdir().unwrap();
     let parent = root.path().join("parent");
     let child = parent.join("child");
-    let lexical_child = root.path().join("parent").join(".").join("child");
+    let lexical_child = parent.join(".").join("child");
     let alias = root.path().join("alias");
     symlink(root.path(), &alias).unwrap();
     let aliased_child = alias.join("parent").join("child");
 
     assert_overlap_refused(&parent, &child);
     assert_overlap_refused(&child, &parent);
-    assert_overlap_refused(&parent, &lexical_child);
+    assert!(CloneDestination::try_from(lexical_child.to_str().unwrap().to_owned()).is_err());
     assert_overlap_refused(&parent, &aliased_child);
 }
 

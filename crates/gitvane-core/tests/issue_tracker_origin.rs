@@ -25,6 +25,7 @@ const LOCKED_BASE_URL: &str = "https://locked.example/";
 const HEALTHY_CONNECTION_ID: &str = "healthy-tracker";
 const HEALTHY_BASE_URL: &str = "https://healthy.example/";
 const HEALTHY_TOKEN: &[u8] = b"healthy-token";
+const TRACKER_PROVIDER: &str = "YouTrack issue tracker";
 const INDEPENDENT_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct TrackerCredentialFixture;
@@ -535,6 +536,8 @@ async fn locked_tracker_credential_error_is_propagated() {
         .await;
     assert!(matches!(
         result,
-        Err(Error::Validation { reason }) if reason == "could not read issue tracker credentials"
+        Err(Error::Provider { provider, detail })
+            if provider == TRACKER_PROVIDER
+                && detail == "could not read issue tracker credentials"
     ));
 }

@@ -117,7 +117,9 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
         host: ProviderHost::parse(HOST).expect("provider host"),
-        origin: ORIGIN.to_owned(),
+        origin: providers::transport::origin::InstanceOrigin::parse(ORIGIN)
+            .expect("provider origin")
+            .canonical(),
         remote_account_id: ACCOUNT_ID.to_owned(),
         credential_reference: CredentialReference::parse(CREDENTIAL).expect("credential"),
         login: Some("reviewer".to_owned()),

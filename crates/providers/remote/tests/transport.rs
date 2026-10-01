@@ -21,6 +21,7 @@ use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
+const COUNT_POLL: Duration = Duration::from_millis(1);
 const REAP_GRACE_EXCEEDED: Duration = Duration::from_secs(1);
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
 const CONNECTION_CLOSED: &str = "remote connection closed";
@@ -231,13 +232,13 @@ async fn spawn_request(
     tokio::spawn(request)
 }
 async fn count(counter: &AtomicUsize, expected: usize) -> TestResult {
-    let deadline = std::time::Instant::now() + WAIT;
-    while counter.load(Ordering::SeqCst) != expected {
-        if std::time::Instant::now() >= deadline {
-            return Err(format!("counter did not reach {expected}").into());
+    timeout(WAIT, async {
+        while counter.load(Ordering::SeqCst) != expected {
+            tokio::time::sleep(COUNT_POLL).await;
         }
-        tokio::task::yield_now().await;
-    }
+    })
+    .await
+    .map_err(|_| format!("counter did not reach {expected}"))?;
     Ok(())
 }
 fn value(response: RpcResponse<u32>) -> std::result::Result<u32, Box<dyn std::error::Error>> {
@@ -365,10 +366,12 @@ async fn stuck_cancelled_read_is_aborted_and_releases_server_capacity() -> TestR
     let Err(join) = stuck.await else { panic!("aborted request must fail") };
     assert!(join.is_cancelled(), "{join:?}");
     count(&state.cancelled, 1).await?;
+    tokio::time::sleep(REAP_GRACE_EXCEEDED).await;
     let replacement =
         timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 2 })).await??;
     assert_eq!(value(replacement)?, 2);
     assert_eq!(state.started.load(Ordering::SeqCst), 2);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 1);
     client.close().await?;
     timeout(WAIT, task).await???;
     Ok(())
@@ -790,11 +793,15 @@ async fn byte_admission_timeout_returns_an_unsent_error() -> TestResult {
     };
     assert_eq!(reason, ADMISSION_TIMED_OUT);
     assert_eq!(state.started.load(Ordering::SeqCst), 1);
-    state.release.notify_waiters();
-    count(&state.finished, 1).await?;
-    let _active_result = timeout(WAIT, active).await??;
+    let active_result = timeout(WAIT, active).await??;
+    let Err(Error::RemoteTransport { reason }) = active_result else {
+        panic!("the active read must time out: {active_result:?}");
+    };
+    assert_eq!(reason, "remote read timed out");
+    count(&state.cancelled, 1).await?;
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
     client.close().await?;
-    let _connection_result = timeout(WAIT, task).await??;
+    timeout(WAIT, task).await???;
     Ok(())
 }
 

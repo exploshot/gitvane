@@ -8,8 +8,8 @@ use shared_errors::Error;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcResponse,
 };
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::io::{ErrorKind, Read};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixStream;
 use workspace_runtime::{
@@ -344,8 +344,7 @@ impl Local {
         } else {
             self.invocation_directory.join(supplied)
         };
-        let normalized = normalize_absolute_path(&absolute);
-        let canonical = canonicalize_argument_path(&normalized)?;
+        let canonical = canonicalize_argument_path(&absolute)?;
         let relative = canonical.strip_prefix(&self.path).map_err(|_| {
             Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
         })?;
@@ -361,8 +360,7 @@ impl Local {
         } else {
             self.invocation_directory.join(supplied)
         };
-        let normalized = normalize_absolute_path(&absolute);
-        let canonical = canonicalize_argument_path(&normalized)?;
+        let canonical = canonicalize_argument_path(&absolute)?;
         canonical.to_str().map(str::to_owned).ok_or_else(|| {
             Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
         })
@@ -499,50 +497,44 @@ impl Local {
     }
 }
 
-fn normalize_absolute_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            component => normalized.push(component.as_os_str()),
-        }
-    }
-    normalized
-}
-
 fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {
-    let leaf = path.file_name().ok_or_else(|| {
-        Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
-    })?;
-    let mut ancestor = path
-        .parent()
-        .ok_or_else(|| {
-            Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
-        })?
-        .to_path_buf();
-    let mut missing = vec![leaf.to_os_string()];
-    while !ancestor.exists() {
-        let segment = ancestor.file_name().ok_or_else(|| {
-            Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
-        })?;
-        missing.push(segment.to_os_string());
-        ancestor = ancestor
-            .parent()
-            .ok_or_else(|| {
-                Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
-            })?
-            .to_path_buf();
-    }
-    let mut canonical = ancestor.canonicalize().map_err(|error| Error::Repo {
-        operation: PATH_ARGUMENT_OPERATION,
-        path: Some(ancestor),
-        detail: error.to_string(),
-    })?;
-    for segment in missing.into_iter().rev() {
-        canonical.push(segment);
+    let mut canonical = PathBuf::new();
+    let mut components = path.components().peekable();
+    while let Some(component) = components.next() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                canonical.pop();
+            }
+            Component::Normal(segment) => {
+                canonical.push(segment);
+                if components.peek().is_some() {
+                    match canonical.symlink_metadata() {
+                        Ok(_) => {
+                            canonical = canonical.canonicalize().map_err(|error| Error::Repo {
+                                operation: PATH_ARGUMENT_OPERATION,
+                                path: Some(canonical.clone()),
+                                detail: error.to_string(),
+                            })?;
+                        }
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                ErrorKind::NotFound | ErrorKind::NotADirectory
+                            ) => {}
+                        Err(error) => {
+                            return Err(Error::Repo {
+                                operation: PATH_ARGUMENT_OPERATION,
+                                path: Some(canonical),
+                                detail: error.to_string(),
+                            }
+                            .into());
+                        }
+                    }
+                }
+            }
+            component => canonical.push(component.as_os_str()),
+        }
     }
     Ok(canonical)
 }

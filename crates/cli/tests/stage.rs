@@ -215,6 +215,47 @@ fn absolute_stage_path_accepts_a_symlinked_repository_prefix() {
 
 #[cfg(unix)]
 #[test]
+fn stage_resolves_symlink_before_parent_component() {
+    let fixture = repository();
+    let target = fixture.path.join("subdir");
+    fs::create_dir_all(target.join("inner")).unwrap();
+    fs::write(fixture.path.join("file.txt"), "wrong\n").unwrap();
+    fs::write(target.join("file.txt"), "right\n").unwrap();
+    std::os::unix::fs::symlink(target.join("inner"), fixture.path.join("link")).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["stage", "link/../file.txt"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &["subdir/file.txt"]);
+    let staged = indexed_paths(&fixture.repo);
+    let tracked_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
+    assert!(tracked_population > 0);
+    assert_eq!(staged.len(), tracked_population + 1);
+    assert!(staged.iter().any(|path| path == "subdir/file.txt"));
+    assert!(!staged.iter().any(|path| path == "file.txt"));
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_rejects_symlink_parent_component_outside_repository() {
+    let fixture = repository();
+    let outside = fixture.temp.path().join("outside");
+    fs::create_dir_all(outside.join("inner")).unwrap();
+    fs::write(outside.join("file.txt"), "outside\n").unwrap();
+    fs::write(fixture.path.join("file.txt"), "wrong\n").unwrap();
+    std::os::unix::fs::symlink(outside.join("inner"), fixture.path.join("link")).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["stage", "link/../file.txt"]);
+    assert_eq!(exit, 2, "{reply}");
+    common::assert_failure(&reply, "validation", "invalid_input");
+    let staged = indexed_paths(&fixture.repo);
+    let tracked_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
+    assert!(tracked_population > 0);
+    assert_eq!(staged.len(), tracked_population);
+    assert!(!staged.iter().any(|path| path == "file.txt"));
+}
+
+#[cfg(unix)]
+#[test]
 fn stage_preserves_a_symlink_file_inside_the_repository() {
     let fixture = repository();
     let link = fixture.path.join("link");

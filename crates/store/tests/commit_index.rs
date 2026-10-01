@@ -1,6 +1,8 @@
 use shared_types::{CommitNode, Signature};
 use store::{begin_commit_index, finish_commit_index, get_commit_index_status, get_commit_range};
 
+const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
+
 fn append_indexed_commits(
     db: &store::StoreHandle,
     repo_id: &str,
@@ -326,8 +328,16 @@ fn byte_budget_refusal_is_atomic_and_oversized_nodes_are_rejected() {
     let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
     begin_commit_index(&db, "repo", "s").expect("begin");
     let mut oversized = node(1);
-    oversized.body = Some("x".repeat(1024 * 1024));
+    oversized.body = Some("x".repeat(MAX_NODE_JSON_BYTES));
     assert!(append_indexed_commits(&db, "repo", "s", 0, &[oversized]).is_err());
+    let mut exactly_at_limit = node(2);
+    exactly_at_limit.body = Some(String::new());
+    let empty_body_size = serde_json::to_vec(&exactly_at_limit).expect("JSON").len();
+    exactly_at_limit.body = Some("x".repeat(MAX_NODE_JSON_BYTES - empty_body_size));
+    assert_eq!(serde_json::to_vec(&exactly_at_limit).expect("JSON").len(), MAX_NODE_JSON_BYTES);
+    begin_commit_index(&db, "boundary", "s").expect("begin boundary");
+    append_indexed_commits(&db, "boundary", "s", 0, &[exactly_at_limit])
+        .expect("accept node at JSON byte limit");
     let write = db.begin_write().expect("write");
     {
         use sha2::{Digest, Sha256};

@@ -823,7 +823,7 @@ fn digest_local_file(
     digest.text(inventory_coverage_tag(file.line_coverage))?;
     digest.text(corroboration_tag(&corroboration))?;
     if let ProviderCorroboration::PatchRejected { reason } = &corroboration {
-        digest.text(&reason)?;
+        digest.text(reason)?;
     }
     match &local.patch {
         ReviewDiffPatchEvidence::Available { hunks } => {

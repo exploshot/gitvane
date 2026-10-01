@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc as std_mpsc;
@@ -11,8 +12,9 @@ use shared_types::{
 };
 use tokio::sync::{Notify, Semaphore, mpsc};
 use workspace_runtime::review_precompute::{
-    REVIEW_PRECOMPUTE_CAPACITY, REVIEW_PRECOMPUTE_TOTAL_CAPACITY, ReviewPrecomputeQueue,
-    ReviewPrecomputeStatus, complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
+    REVIEW_PRECOMPUTE_CAPACITY, REVIEW_PRECOMPUTE_FAILURE_CAPACITY,
+    REVIEW_PRECOMPUTE_TOTAL_CAPACITY, ReviewPrecomputeQueue, ReviewPrecomputeStatus,
+    complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
     precompute_manifest_current,
 };
 
@@ -205,12 +207,85 @@ async fn precompute_scheduling_failure_does_not_change_the_completed_sync_result
         team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
     };
     let queue = ReviewPrecomputeQueue::default();
-    let failure = shared_errors::Error::SchedulerSaturated { queued: 128, capacity: 128 };
+    let failure = shared_errors::Error::SchedulerSaturated {
+        queued: REVIEW_PRECOMPUTE_CAPACITY as u32,
+        capacity: REVIEW_PRECOMPUTE_CAPACITY as u32,
+    };
     queue.record_failure("pr", "head", failure.clone()).expect("record per-PR failure");
     let completed = complete_pr_sync_with_precompute(summary.clone(), async { Err(failure) }).await;
     assert_eq!(completed, summary);
     let reported = queue.progress("pr", "head").expect_err("typed per-PR failure");
     assert_eq!(reported.code(), "review_precompute_failed");
+}
+
+#[test]
+fn sync_reconciliation_prunes_scoped_failures_and_bounds_retention() {
+    let queue = ReviewPrecomputeQueue::default();
+    let failure = shared_errors::Error::SchedulerSaturated {
+        queued: REVIEW_PRECOMPUTE_CAPACITY as u32,
+        capacity: REVIEW_PRECOMPUTE_CAPACITY as u32,
+    };
+    queue
+        .record_failure_for_sync_scope(
+            "removed-pr",
+            "old-head",
+            "account",
+            "repository",
+            failure.clone(),
+        )
+        .expect("record stale failure");
+    queue
+        .record_failure_for_sync_scope(
+            "current-pr",
+            "current-head",
+            "account",
+            "repository",
+            failure.clone(),
+        )
+        .expect("record current failure");
+    queue
+        .record_failure_for_sync_scope(
+            "other-pr",
+            "other-head",
+            "other-account",
+            "other-repository",
+            failure,
+        )
+        .expect("record other repository failure");
+
+    let current_rows = HashSet::from([("current-pr".to_owned(), "current-head".to_owned())]);
+    assert!(!current_rows.is_empty());
+    queue
+        .prune_failures_for_sync_scope("account", "repository", &current_rows)
+        .expect("prune stale failures");
+    assert!(queue.failure("removed-pr", "old-head").expect("stale lookup").is_none());
+    assert!(queue.failure("current-pr", "current-head").expect("current lookup").is_some());
+    assert!(queue.failure("other-pr", "other-head").expect("other lookup").is_some());
+
+    let bounded_queue = ReviewPrecomputeQueue::default();
+    let inserted = (0..REVIEW_PRECOMPUTE_FAILURE_CAPACITY + 8)
+        .map(|index| {
+            let key = format!("failure-{index}");
+            bounded_queue
+                .record_failure(
+                    &key,
+                    "head",
+                    shared_errors::Error::SchedulerSaturated {
+                        queued: REVIEW_PRECOMPUTE_CAPACITY as u32,
+                        capacity: REVIEW_PRECOMPUTE_CAPACITY as u32,
+                    },
+                )
+                .expect("record bounded failure");
+            key
+        })
+        .collect::<Vec<_>>();
+    assert!(inserted.len() > REVIEW_PRECOMPUTE_FAILURE_CAPACITY);
+    let retained = inserted
+        .iter()
+        .filter(|key| bounded_queue.failure(key, "head").expect("failure lookup").is_some())
+        .count();
+    assert!(retained >= REVIEW_PRECOMPUTE_FAILURE_CAPACITY);
+    assert!(retained <= REVIEW_PRECOMPUTE_FAILURE_CAPACITY);
 }
 
 #[tokio::test]

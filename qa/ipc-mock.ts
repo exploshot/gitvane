@@ -451,6 +451,7 @@ function dependencyInsight(): DependencyInsight {
     },
     provenance: DEPENDENCY_INSIGHTS_PROVENANCE,
     status: 'offline',
+    unsupportedReason: null,
   }
 }
 function dependencyAnalysisScope(args?: InvokeArgs): DependencyAnalysisScope {
@@ -1000,7 +1001,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   acknowledge_remote_worker_output: (args) => acknowledgeWorker(args),
   list_ssh_config_hosts: (): SshConfigHosts => ({ schemaVersion: 0, hosts: [] }),
   list_remote_directory: (): RemoteDirectoryListing => ({
-    schemaVersion: 0, path: '', entries: [], truncated: false,
+    schemaVersion: 0, path: '', entries: [], truncated: false, omittedEntries: 0,
   }),
   remote_host_specs: (): RemoteHostSpecs => ({
     schemaVersion: 1, cpuCount: 8, totalMemoryBytes: 17179869184, osKernel: 'Linux 6.9.0 x86_64',

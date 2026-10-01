@@ -29,6 +29,7 @@ import {
   STACK_JOIN_GATE_TONES,
   STACK_OPERATION_STATE_LABELS,
   STACK_OPERATION_STATE_TONES,
+  STACK_OPERATION_HISTORY_LIMIT,
   STACK_RESTORE_POINT_CHECKOUT_STALE,
   STACK_RESTORE_POINT_REFUSAL_COPY,
   STACK_SHORT_OID_LENGTH,
@@ -90,7 +91,8 @@ const restorePoints = computed(() => [...state.value.restorePoints].sort((a, b) 
   return b.writtenAtUnixMs - a.writtenAtUnixMs
 }))
 const timeline = computed(() => Object.values(state.value.operationsByStack).flat()
-  .sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs))
+  .sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs)
+  .slice(0, STACK_OPERATION_HISTORY_LIMIT))
 const modeLabel = computed(() => state.value.submissionPreview !== null ? STACK_VIEW_COPY.submission
   : showRestackPreview.value ? STACK_VIEW_COPY.restack
     : pauses.value.length > 0 ? STACK_VIEW_COPY.paused
@@ -137,17 +139,24 @@ async function continueUpstreamMergeScan(): Promise<void> {
   if (props.repoPath !== null) await stacks.checkUpstreamMerges(props.repoPath, branchTips.value)
 }
 
-watch(() => props.repoPath, async (repoPath) => {
+watch(() => props.repoPath, async (repoPath, _, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
   importReview.value = false
   if (repoPath === null) {
     showRecoveries.value = false
     return
   }
+  const repositoryBranchTips = new Map(branchTips.value)
   await stacks.load(repoPath)
+  if (!current) return
   await stacks.loadRecoveries(repoPath)
+  if (!current) return
   await stacks.loadRestorePoints(repoPath)
+  if (!current) return
   await stacks.detectImportable(repoPath)
-  await stacks.checkUpstreamMerges(repoPath, branchTips.value)
+  if (!current) return
+  await stacks.checkUpstreamMerges(repoPath, repositoryBranchTips)
 }, { immediate: true })
 
 watch([stack, branchTips], async () => {

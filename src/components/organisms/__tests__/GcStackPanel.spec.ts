@@ -18,6 +18,7 @@ import {
   STACK_MEMBERSHIP_KEEP_OPTIONS,
   STACK_NODE_VERDICT_LABELS,
   STACK_OPERATION_STATE_LABELS,
+  STACK_OPERATION_HISTORY_LIMIT,
   STACK_REFUSAL_COPY,
   STACK_RESOLUTION_PROVENANCE_EXPLAINERS,
   STACK_RESOLUTION_PROVENANCE_LABELS,
@@ -405,6 +406,66 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('bounds cached and rendered stack operation history', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const operations = Array.from({ length: STACK_OPERATION_HISTORY_LIMIT + 4 }, (_, index) =>
+      stackOperationFixture({
+        id: `timeline-${index}`,
+        stackId: stack.id,
+        updatedAtUnixMs: index + 1,
+      }),
+    )
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+
+    store.rememberOperations(repoPath, operations)
+    await flushPromises()
+
+    const retained = store.stateFor(repoPath).operationsByStack[stack.id] ?? []
+    const rendered = wrapper.findAll('[data-stack-timeline-operation]')
+    expect(operations.length).toBeGreaterThan(STACK_OPERATION_HISTORY_LIMIT)
+    expect(retained.length).toBeGreaterThan(0)
+    expect(retained).toHaveLength(STACK_OPERATION_HISTORY_LIMIT)
+    expect(rendered.length).toBeGreaterThan(0)
+    expect(rendered).toHaveLength(STACK_OPERATION_HISTORY_LIMIT)
+    expect(rendered[0]?.attributes('data-stack-timeline-operation')).toBe(`timeline-${operations.length - 1}`)
+    expect(rendered.at(-1)?.attributes('data-stack-timeline-operation')).toBe('timeline-4')
+  })
+
+  it('cancels a stale repository load before checking upstream merges', async () => {
+    const oldStack = diamondStackFixture()
+    const oldTips = liveTips([oldStack])
+    const nextRepoPath = '/qa/gitvane-next'
+    const nextTips = branchTipsFixture({ 'next/branch': NODE_B_SHA })
+    let resolveOldLoad: ((result: ReturnType<typeof ok<Stack[]>>) => void) | null = null
+    const oldLoad = new Promise<ReturnType<typeof ok<Stack[]>>>((resolve) => {
+      resolveOldLoad = resolve
+    })
+    mockCommands.listStacksForRepository.mockImplementation(async (path: string) =>
+      path === repoPath ? oldLoad : ok([]),
+    )
+    const pinia = createPinia()
+    seedBranches(pinia, oldTips)
+    const store = useStacksStore(pinia)
+    const checkUpstreamMerges = vi.spyOn(store, 'checkUpstreamMerges').mockResolvedValue()
+    const wrapper = mount(GcStackPanel, {
+      props: { repoPath },
+      global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true, Teleport: true } },
+    })
+
+    useRepositoryStore(pinia).$patch({ branches: [...nextTips].map(([name, targetSha]) => makeBranch(name, targetSha)) })
+    await wrapper.setProps({ repoPath: nextRepoPath })
+    await flushPromises()
+    resolveOldLoad?.(ok([oldStack]))
+    await flushPromises()
+
+    expect(checkUpstreamMerges.mock.calls.length).toBeGreaterThan(0)
+    expect(checkUpstreamMerges.mock.calls).toHaveLength(1)
+    expect(checkUpstreamMerges).toHaveBeenCalledWith(nextRepoPath, nextTips)
+    expect(checkUpstreamMerges).not.toHaveBeenCalledWith(repoPath, expect.anything())
+  })
+
   it('loads provider projection through the stacks store', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))

@@ -29,6 +29,7 @@ import type {
   StackUpstreamMergeProbe,
 } from '@/composables/useStackPlan'
 import {
+  STACK_OPERATION_HISTORY_LIMIT,
   STACK_COPY,
   STACK_FIRST_JOB_SEQUENCE,
   STACK_JOB_RESTACK_PREFIX,
@@ -439,6 +440,7 @@ export const useStacksStore = defineStore('stacks', {
         if (known !== undefined && known.updatedAtUnixMs > operation.updatedAtUnixMs) continue
         state.operationsByStack[operation.stackId] = [...history.filter((entry) => entry.id !== operation.id), operation]
           .sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs)
+          .slice(0, STACK_OPERATION_HISTORY_LIMIT)
       }
     },
     recordOperation(repoPath: string, operation: StackOperation): void {

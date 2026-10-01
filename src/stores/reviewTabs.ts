@@ -106,6 +106,15 @@ function reportCachedOperationFailure(record: ReviewTabState, message: string): 
 export const useReviewTabsStore = defineStore('reviewTabs', {
   state: () => ({ records: {} as Record<string, ReviewTabState>, sequence: 0 }),
   actions: {
+    pickRepositoryForReview() {
+      return commands.openRepository()
+    },
+    linkReviewRepository(path: string, connectionId: string, remoteId: string) {
+      return commands.linkReviewTabRepository(path, connectionId, remoteId)
+    },
+    getLinkedRepositoryDiff(repoPath: string, mergeBaseOid: string, headOid: string, path: string) {
+      return commands.getDiffFile(repoPath, { kind: 'treeToTree', oldSha: mergeBaseOid, newSha: headOid }, path)
+    },
     register(id: string, context: WorkspaceReview): void {
       const account = useProvidersStore().accounts.find(candidate => candidate.connectionId === context.connectionId) ?? null
       this.records[id] = { context: { ...context }, identityKey: account === null ? null : providerReviewTaskKey(context, account),

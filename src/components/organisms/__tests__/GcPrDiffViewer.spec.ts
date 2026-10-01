@@ -10,6 +10,7 @@ import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX, REVI
 import { REVIEW_FILE_TREE_COPY } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { ProviderChangedFile, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
@@ -23,7 +24,6 @@ const commands = vi.hoisted(() => ({
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
-  getDiffFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
@@ -348,7 +348,7 @@ describe('GcPrDiffViewer', () => {
           { origin: 'addition', oldLineno: null, newLineno: 1, content: 'new', rawContent: [] },
         ] }],
     }
-    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: localFile })
+    const getLinkedRepositoryDiff = vi.spyOn(useReviewTabsStore(), 'getLinkedRepositoryDiff').mockResolvedValue({ status: 'ok', data: localFile })
     const wrapper = mount(GcPrDiffViewer, { props: {
       files: [{ path: 'src/local.ts', previousPath: null, kind: 'modified', additions: null, deletions: null, binary: null, patch: null }],
       selectedPath: 'src/local.ts', linkedRepositoryPath: '/linked', linkedMergeBaseOid: 'c'.repeat(40),
@@ -357,9 +357,7 @@ describe('GcPrDiffViewer', () => {
 
     await flushPromises()
 
-    expect(commands.getDiffFile).toHaveBeenCalledWith('/linked', {
-      kind: 'treeToTree', oldSha: 'c'.repeat(40), newSha: 'b'.repeat(40),
-    }, 'src/local.ts')
+    expect(getLinkedRepositoryDiff).toHaveBeenCalledWith('/linked', 'c'.repeat(40), 'b'.repeat(40), 'src/local.ts')
     expect(wrapper.findComponent(GcDiffHunk).exists()).toBe(true)
     expect(wrapper.text()).not.toContain(REVIEW_DIFF_COPY.patchUnavailable)
     wrapper.unmount()

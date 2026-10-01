@@ -340,10 +340,10 @@ fn optional_asset_text(value: &Value, field: &str) -> Option<String> {
         None | Some(_) => None,
     }
 }
-fn safe_asset_path(path: &str) -> bool {
-    path.split('/').all(|segment| {
+fn safe_asset_path(path: &str) -> Result<bool> {
+    for segment in path.split('/') {
         if segment == ".." {
-            return false;
+            return Ok(false);
         }
         let mut decoded = Vec::with_capacity(segment.len());
         let mut bytes = segment.bytes();
@@ -353,36 +353,48 @@ fn safe_asset_path(path: &str) -> bool {
                     .next()
                     .and_then(|value| char::from(value).to_digit(PERCENT_ENCODING_RADIX))
                 else {
-                    return false;
+                    return Ok(false);
                 };
                 let Some(low) = bytes
                     .next()
                     .and_then(|value| char::from(value).to_digit(PERCENT_ENCODING_RADIX))
                 else {
-                    return false;
+                    return Ok(false);
                 };
                 (high * PERCENT_ENCODING_RADIX + low) as u8
             } else {
                 byte
             };
             if byte.is_ascii_control() || matches!(byte, b'/' | b'\\') {
-                return false;
+                return Ok(false);
             }
             decoded.push(byte);
         }
         let Ok(decoded) = std::str::from_utf8(&decoded) else {
-            return false;
+            return Ok(false);
         };
-        !matches!(decoded, "." | "..") && !decoded.chars().any(char::is_control)
-    })
+        if decoded.as_bytes().windows(3).any(|bytes| {
+            bytes[0] == b'%' && bytes[1].is_ascii_hexdigit() && bytes[2].is_ascii_hexdigit()
+        }) {
+            return Err(failure("tracker asset path contains nested encoding"));
+        }
+        if matches!(decoded, "." | "..") || decoded.chars().any(char::is_control) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 fn asset_url(connection: &ValidatedTrackerConnection, raw: &str) -> Result<Option<Url>> {
     if raw.is_empty()
         || raw.len() > MAX_URL_BYTES
         || raw.chars().any(|c| c.is_control() || c.is_whitespace())
         || raw.contains('\\')
-        || !raw.split(['?', '#']).next().is_some_and(safe_asset_path)
     {
+        return Ok(None);
+    }
+    let raw_path =
+        raw.split(['?', '#']).next().ok_or_else(|| failure("tracker asset path missing"))?;
+    if !safe_asset_path(raw_path)? {
         return Ok(None);
     }
     let base = Url::parse(&connection.connection().base_url)
@@ -394,11 +406,10 @@ fn asset_url(connection: &ValidatedTrackerConnection, raw: &str) -> Result<Optio
     if url.scheme() != "https" || url.origin() != base.origin() || !within_base_path(&base, &url) {
         return Ok(None);
     }
-    if !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-        || !safe_asset_path(url.path())
-    {
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return Ok(None);
+    }
+    if !safe_asset_path(url.path())? {
         return Ok(None);
     }
     Ok(Some(url))

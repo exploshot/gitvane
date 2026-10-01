@@ -95,6 +95,41 @@ function constellationAt(
   )
 }
 
+const LARGE_CHANGED_RANGE_COUNT = 200_000
+const LARGE_CHANGED_RANGE_POPULATION_FLOOR = 150_000
+
+describe('buildReviewConstellation', () => {
+  it('orders sections with a changed range set larger than the JavaScript argument limit', () => {
+    const source = analysis()
+    const target = source.files.find((current) => current.id === 'runtime')
+    if (target === undefined || target.sectionTree === null) throw new Error('Missing runtime sections')
+    const sections = target.sectionTree.sections.map((section) => section.id === 'handler'
+      ? { ...section, changedLineRanges: Array.from({ length: LARGE_CHANGED_RANGE_COUNT }, () => range(target.path)) }
+      : section)
+    const plan: ReviewAnalysis = {
+      ...source,
+      files: source.files.map((current) => current.id === target.id
+        ? { ...current, sectionTree: { ...target.sectionTree, sections } }
+        : current),
+    }
+    const targetSection = plan.files.find((current) => current.id === target.id)?.sectionTree?.sections
+      .find((section) => section.id === 'handler')
+    if (targetSection === undefined) throw new Error('Missing handler section')
+    expect(targetSection.changedLineRanges.length).toBeGreaterThanOrEqual(LARGE_CHANGED_RANGE_POPULATION_FLOOR)
+
+    const density = useReviewDensity(() => plan, () => '10x', () => new Map())
+    const constellation = buildReviewConstellation(
+      plan,
+      density.visibleFiles.value,
+      density.visibleSections.value,
+      density.foldGroups.value,
+      null,
+    )
+    expect(constellation.nodes.length).toBeGreaterThan(0)
+    expect(constellation.nodes.some((node) => node.id === reviewCanvasSectionNodeId('runtime', 'handler'))).toBe(true)
+  })
+})
+
 function expectNoOverlappingCards(nodes: readonly { x: number; y: number; width: number; height: number }[]): void {
   expect(nodes.length).toBeGreaterThan(1)
   let compared = 0

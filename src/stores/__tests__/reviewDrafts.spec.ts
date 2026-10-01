@@ -480,18 +480,20 @@ describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
     expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
   })
 
-  it('flushes a persisted comment removal when the tab closes during deletion', async () => {
+  it('keeps the persisted comment untouched while deletion is pending and the tab closes', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true } })
     let resolveDelete: (value: { status: 'ok'; data: boolean }) => void = () => {}
     commands.deleteDraftComment.mockImplementationOnce(() => new Promise((resolve) => { resolveDelete = resolve }))
-    commands.saveReviewDraft.mockImplementation(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: { ...request, state: 'drafting' } }))
 
     const removing = store.removeComment(TAB_ID, 'comment-1')
+    const comments = store.records[TAB_ID]?.draft?.comments ?? []
+    expect(comments.length).toBeGreaterThan(0)
+    expect(comments.map(entry => entry.id)).toEqual(['comment-1'])
     await store.close(TAB_ID)
-    expect(commands.saveReviewDraft.mock.calls[0]?.[0].comments).toHaveLength(0)
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
     resolveDelete({ status: 'ok', data: true })
-    await removing
+    expect(await removing).toBe(false)
   })
 
   it('skips the IPC call for a comment the server has never confirmed persisted', async () => {
@@ -522,7 +524,7 @@ describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
     expect(commands.deleteDraftComment).not.toHaveBeenCalled()
   })
 
-  it('surfaces an IPC error while leaving the optimistic local removal in place', async () => {
+  it('keeps a persisted comment and its marker when deletion returns an IPC error', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true } })
     commands.deleteDraftComment.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'gone' } })
@@ -531,7 +533,25 @@ describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
 
     expect(removed).toBe(false)
     expect(store.records[TAB_ID]?.error).toBe('gone')
-    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
+    const comments = store.records[TAB_ID]?.draft?.comments ?? []
+    expect(comments.length).toBeGreaterThan(0)
+    expect(comments.map(entry => entry.id)).toEqual(['comment-1'])
+    expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBe(true)
+    expect(store.records[TAB_ID]?.syncState).toBe('saved')
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+  })
+
+  it('keeps a persisted comment and its marker when deletion throws', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true } })
+    commands.deleteDraftComment.mockRejectedValue(new Error('transport failure'))
+
+    expect(await store.removeComment(TAB_ID, 'comment-1')).toBe(false)
+    const comments = store.records[TAB_ID]?.draft?.comments ?? []
+    expect(comments.length).toBeGreaterThan(0)
+    expect(comments.map(entry => entry.id)).toEqual(['comment-1'])
+    expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBe(true)
+    expect(store.records[TAB_ID]?.syncState).toBe('saved')
   })
 })
 

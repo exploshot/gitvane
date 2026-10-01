@@ -495,16 +495,24 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const draft = record?.draft
       if (record === undefined || draft === undefined || draft === null) return false
       const wasPersisted = record.persistedCommentIds[commentId] === true
-      draft.comments = draft.comments.filter((comment) => comment.id !== commentId)
+      if (wasPersisted) {
+        try {
+          const result = await commands.deleteDraftComment(commentId)
+          if (this.records[id] !== record || record.draft === null) return false
+          if (result.status === 'error') { record.error = result.error.message; return false }
+          if (!result.data) return false
+        } catch (error) {
+          if (this.records[id] === record) record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
+          return false
+        }
+      }
+      if (this.records[id] !== record || record.draft === null) return false
+      record.draft.comments = record.draft.comments.filter((comment) => comment.id !== commentId)
       delete record.persistedCommentIds[commentId]
       record.syncState = 'unsynced'
-      if (!wasPersisted) { this.scheduleSave(id); return true }
-      try {
-        const result = await commands.deleteDraftComment(commentId)
-        if (result.status === 'error') { record.error = result.error.message; return false }
-        void this.saveDraftNow(id)
-        return result.data
-      } catch (error) { record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
+      if (wasPersisted) void this.saveDraftNow(id)
+      else this.scheduleSave(id)
+      return true
     },
     async saveDraftNow(id: string): Promise<boolean> {
       const timer = this.timers[id]

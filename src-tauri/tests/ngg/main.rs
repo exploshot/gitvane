@@ -36,6 +36,8 @@ mod desktop_git_config_credentials;
 mod desktop_transport;
 #[path = "../desktop_workers_uninitialized.rs"]
 mod desktop_workers_uninitialized;
+#[path = "../dialog_reply_cancellation.rs"]
+mod dialog_reply_cancellation;
 #[path = "../diff_context.rs"]
 mod diff_context;
 #[path = "../diff_lazy_files.rs"]

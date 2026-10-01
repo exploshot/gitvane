@@ -3,6 +3,17 @@ use shared_types::remote_workers::WorkerOutcome;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 #[test]
+fn cleanup_lock_surfaces_poisoned_mutex() {
+    let mutex = Mutex::new(());
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = mutex.lock().unwrap();
+        panic!("poison cleanup lock");
+    }));
+    assert!(poisoned.is_err());
+    assert!(matches!(cleanup_lock(&mutex), Err(Error::RemoteCleanupLockPoisoned)));
+}
+
+#[test]
 fn cancellation_before_admission_preserves_clean_worker_completion() {
     let terminal = WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} };
     assert!(terminal.is_terminal());

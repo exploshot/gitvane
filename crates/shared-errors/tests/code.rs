@@ -6,7 +6,7 @@ use shared_errors::{
     PullRequestStartRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 153;
+const EXPECTED_ERROR_CODE_COUNT: usize = 154;
 const EXPECTED_CLASS_COUNT: usize = 8;
 const HELPER_MISSING: &str = "missing";
 
@@ -63,6 +63,7 @@ fn representative_variants_carry_their_code_and_class() {
             "repository_lease_handoff_refused",
             ErrorClass::Refused,
         ),
+        (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
         (Error::RepositoryScopeBusy, "repository_scope_busy", ErrorClass::Busy),
         (
             Error::Authentication { host: "h".into(), username: None },

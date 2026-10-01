@@ -129,6 +129,7 @@ struct Session {
     worker_output: WorkerFrameSink,
     worker_output_receiver: Mutex<Option<WorkerFrameReceiver>>,
     workers: Mutex<BTreeMap<RequestId, WorkerEntry>>,
+    cleanup_failed: Arc<AtomicBool>,
 }
 
 // see NGG-243
@@ -308,6 +309,7 @@ struct Lifecycle {
     workers: AtomicUsize,
     workers_drained: Notify,
     worker_failed: AtomicBool,
+    cleanup_failed: Arc<AtomicBool>,
 }
 
 enum WatchOutcome {
@@ -380,9 +382,13 @@ struct JobLease {
 }
 impl Drop for JobLease {
     fn drop(&mut self) {
-        let mut jobs = cleanup_lock(&self.session.jobs);
-        if let Some(cancellation) = jobs.remove(&self.key) {
-            cancellation.request();
+        match cleanup_lock(&self.session.jobs) {
+            Ok(mut jobs) => {
+                if let Some(cancellation) = jobs.remove(&self.key) {
+                    cancellation.request();
+                }
+            }
+            Err(_) => self.lifecycle.cleanup_failed.store(true, Ordering::Release),
         }
         self.lifecycle.jobs.fetch_sub(1, Ordering::AcqRel);
         self.lifecycle.drained.notify_waiters();
@@ -507,7 +513,10 @@ impl DaemonReadBinding {
                 .await;
                 if let Err(Error::RemoteWatchRetriesExhausted { reason, .. }) = &result {
                     lifecycle.watch_retries_exhausted.store(true, Ordering::Release);
-                    *cleanup_lock(&lifecycle.watch_failure_reason) = Some(reason.clone());
+                    match cleanup_lock(&lifecycle.watch_failure_reason) {
+                        Ok(mut reason_slot) => *reason_slot = Some(reason.clone()),
+                        Err(_) => lifecycle.cleanup_failed.store(true, Ordering::Release),
+                    }
                 }
                 if result.is_err() {
                     lifecycle.watch_failed.store(true, Ordering::Release);
@@ -535,7 +544,7 @@ impl DaemonReadBinding {
 
     pub async fn shutdown_and_drain(&self) -> Result<()> {
         self.lifecycle.closed.store(true, Ordering::Release);
-        let sessions: Vec<_> = lock(&self.sessions)?
+        let sessions: Vec<_> = cleanup_lock(&self.sessions)?
             .iter()
             .map(|(id, session)| (id.clone(), session_owner_scope(id, &session.incarnation)))
             .collect();
@@ -573,10 +582,13 @@ impl DaemonReadBinding {
             tokio::pin!(notified);
             notified.as_mut().enable();
             if self.lifecycle.jobs.load(Ordering::Acquire) == 0 {
+                if self.lifecycle.cleanup_failed.load(Ordering::Acquire) {
+                    return Err(Error::RemoteCleanupLockPoisoned);
+                }
                 if self.lifecycle.watch_failed.load(Ordering::Acquire) {
                     if self.lifecycle.watch_retries_exhausted.load(Ordering::Acquire) {
                         let reason =
-                            match cleanup_lock(&self.lifecycle.watch_failure_reason).as_ref() {
+                            match cleanup_lock(&self.lifecycle.watch_failure_reason)?.as_ref() {
                                 Some(reason) => reason.clone(),
                                 None => WATCH_FAILED.to_owned(),
                             };
@@ -671,7 +683,7 @@ impl DaemonReadBinding {
         let Some(grant) = grants.remove(grant_id) else { return Ok(false) };
         grant.active.store(false, Ordering::Release);
         grant.revoked.request();
-        cancel_workers(&session, Some(grant_id));
+        cancel_workers(&session, Some(grant_id))?;
         let owner = history_owner(session_id, &session.incarnation, grant_id)?;
         self.fence_history_owners(owner.key());
         Ok(true)
@@ -1157,15 +1169,20 @@ fn advisory_release_failure(error: &WorkerError) -> bool {
 // see NGG-243
 fn slot_release(session: Arc<Session>, key: RequestId) -> TerminalReceipt {
     TerminalReceipt::new(move |written| {
-        cleanup_lock(&session.workers).remove(&key);
+        match cleanup_lock(&session.workers) {
+            Ok(mut workers) => {
+                workers.remove(&key);
+            }
+            Err(_) => session.cleanup_failed.store(true, Ordering::Release),
+        }
         if !written {
             session.invalidations.discontinue();
         }
     })
 }
 
-fn cancel_workers(session: &Session, grant: Option<&RemoteGrantId>) {
-    let mut workers = cleanup_lock(&session.workers);
+fn cancel_workers(session: &Session, grant: Option<&RemoteGrantId>) -> Result<()> {
+    let mut workers = cleanup_lock(&session.workers)?;
     for entry in workers.values_mut() {
         let owned = match grant {
             Some(grant) => &entry.grant == grant,
@@ -1178,6 +1195,7 @@ fn cancel_workers(session: &Session, grant: Option<&RemoteGrantId>) {
             entry.process.cancel();
         }
     }
+    Ok(())
 }
 
 // see NGG-243
@@ -1267,6 +1285,7 @@ impl ReadHandler for DaemonReadBinding {
             worker_output,
             worker_output_receiver: Mutex::new(Some(worker_output_receiver)),
             workers: Mutex::new(BTreeMap::new()),
+            cleanup_failed: Arc::clone(&self.lifecycle.cleanup_failed),
         });
         self.start_watches(&welcome.session_id, &session)?;
         sessions.insert(welcome.session_id.clone(), session);
@@ -1274,22 +1293,48 @@ impl ReadHandler for DaemonReadBinding {
     }
 
     fn session_closed(&self, id: &RemoteSessionId) {
-        let mut sessions = cleanup_lock(&self.sessions);
+        let mut sessions = match cleanup_lock(&self.sessions) {
+            Ok(sessions) => sessions,
+            Err(_) => {
+                self.lifecycle.cleanup_failed.store(true, Ordering::Release);
+                return;
+            }
+        };
         if let Some(session) = sessions.remove(id) {
             session.active.store(false, Ordering::Release);
             session.closed.request();
             session.invalidations.close();
             let owned = session_owner_scope(id, &session.incarnation);
-            let mut grants = cleanup_lock(&session.grants);
+            let mut grants = match cleanup_lock(&session.grants) {
+                Ok(grants) => grants,
+                Err(_) => {
+                    self.lifecycle.cleanup_failed.store(true, Ordering::Release);
+                    return;
+                }
+            };
             for grant in grants.values() {
                 grant.active.store(false, Ordering::Release);
                 grant.revoked.request();
             }
             grants.clear();
             drop(grants);
-            cancel_workers(&session, None);
-            *cleanup_lock(&session.worker_output_receiver) = None;
-            let jobs = cleanup_lock(&session.jobs);
+            if cancel_workers(&session, None).is_err() {
+                self.lifecycle.cleanup_failed.store(true, Ordering::Release);
+            }
+            match cleanup_lock(&session.worker_output_receiver) {
+                Ok(mut receiver) => *receiver = None,
+                Err(_) => {
+                    self.lifecycle.cleanup_failed.store(true, Ordering::Release);
+                    return;
+                }
+            }
+            let jobs = match cleanup_lock(&session.jobs) {
+                Ok(jobs) => jobs,
+                Err(_) => {
+                    self.lifecycle.cleanup_failed.store(true, Ordering::Release);
+                    return;
+                }
+            };
             for cancellation in jobs.values() {
                 cancellation.request();
             }
@@ -1578,11 +1623,8 @@ fn random_id() -> Result<String> {
     }
     Ok(text)
 }
-fn cleanup_lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
+fn cleanup_lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
+    mutex.lock().map_err(|_| Error::RemoteCleanupLockPoisoned)
 }
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     mutex.lock().map_err(|_| refusal(LOCK_FAILED))

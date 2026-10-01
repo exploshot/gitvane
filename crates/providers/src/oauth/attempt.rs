@@ -187,6 +187,8 @@ struct Attempt {
     publication_started: AtomicBool,
     publication_gate: Arc<Mutex<()>>,
     cancel: Notify,
+    settled: AtomicBool,
+    settled_notify: Notify,
     record: Mutex<AttemptRecord>,
     pending: Mutex<Option<PendingCallback>>,
 }
@@ -201,6 +203,8 @@ impl Attempt {
             publication_started: AtomicBool::new(false),
             publication_gate: Arc::new(Mutex::new(())),
             cancel: Notify::new(),
+            settled: AtomicBool::new(false),
+            settled_notify: Notify::new(),
             record: Mutex::new(AttemptRecord {
                 state: ProviderSignInState::Opening,
                 verification_url: None,
@@ -280,6 +284,11 @@ impl Attempt {
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
+
+    fn mark_settled(&self) {
+        self.settled.store(true, Ordering::SeqCst);
+        self.settled_notify.notify_waiters();
+    }
 }
 
 pub struct SignInRegistry {
@@ -317,6 +326,7 @@ impl SignInRegistry {
                     _ => ProviderSignInErrorCode::NotConfigured,
                 };
                 attempt.finish(ProviderSignInState::Failed, Some(failure(code))).await;
+                attempt.mark_settled();
             }
             Ok(config) => {
                 let registry = Arc::clone(self);
@@ -332,6 +342,19 @@ impl SignInRegistry {
     pub async fn status(&self, raw: &str) -> Result<ProviderSignInStatus> {
         let attempt = self.lookup(raw).await?;
         attempt.snapshot(self.clock.as_ref()).await
+    }
+
+    pub async fn wait_until_settled(&self, raw: &str) -> Result<()> {
+        let attempt = self.lookup(raw).await?;
+        loop {
+            let notified = attempt.settled_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if attempt.settled.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            notified.await;
+        }
     }
 
     pub async fn cancel(&self, raw: &str) -> Result<ProviderSignInStatus> {
@@ -451,6 +474,7 @@ impl SignInRegistry {
         if let Err(error) = outcome {
             attempt.finish(ProviderSignInState::Failed, Some(classify(&error))).await;
         }
+        attempt.mark_settled();
     }
 
     async fn drive_device(

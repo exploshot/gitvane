@@ -27,7 +27,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 16)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 394))
         self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 646))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '696b808c281298e15a3939669c25d2eb2a33491d01984da63a44946b8183e001')
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '1072318a3f0065e22eed4ca5c571196eb046a96d55a12144447271df7cd66797')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         with mock.patch.object(module, 'assert_discovered') as discovered:

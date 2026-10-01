@@ -1,4 +1,4 @@
-use crate::worker::{OwnedWorker, WorkerContext, WorkerTiming, spawn_owned};
+use crate::worker::{OwnedWorker, ShutdownPolicy, WorkerContext, WorkerTiming, spawn_owned};
 use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
@@ -167,6 +167,7 @@ pub fn start_owned_process(
         owner,
         task,
         timing,
+        ShutdownPolicy::ProcessDrain,
         move |context| {
             admitted.store(true, Ordering::Release);
             run(context, launch, directory, sink, recorded)

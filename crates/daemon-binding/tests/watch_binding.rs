@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use daemon_binding::{
     DaemonReadBinding, RepositoryOperation, RepositoryResult, watch_binding::DaemonWatchHub,
 };
-use providers_remote::{AuthSecret, RemoteClient, RemoteServer, TransportLimits};
+use providers_remote::{AuthSecret, ReadHandler, RemoteClient, RemoteServer, TransportLimits};
 use shared_types::remote_protocol::*;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
@@ -49,32 +49,23 @@ async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestRes
             Arc::new(scope.admit(initial.path())?),
         )],
     )?;
-    let server = RemoteServer::new(
-        binding.clone(),
-        AuthSecret::from_bytes(SECRET),
-        RemoteIncarnationId::try_from("daemon-dynamic-watch".to_owned())?,
-        ProtocolText::try_from("fixture".to_owned())?,
-        TransportLimits::default(),
-    )?;
-    let (left, right) = tokio::net::UnixStream::pair()?;
-    let serving = tokio::spawn(async move { server.serve_private_stream(left).await });
-    let hello = ClientHello {
+    let welcome = ServerWelcome {
         protocol_version: REMOTE_PROTOCOL_VERSION,
         client_nonce: HandshakeNonce::try_from("nonce-dynamic-watch".to_owned())?,
-        client_version: ProtocolText::try_from("fixture".to_owned())?,
+        session_id: RemoteSessionId::try_from("session-dynamic-watch".to_owned())?,
+        incarnation: RemoteIncarnationId::try_from("daemon-dynamic-watch".to_owned())?,
+        daemon_version: ProtocolText::try_from("fixture".to_owned())?,
+        request_bytes: TransportLimits::default().request_bytes,
+        response_bytes: TransportLimits::default().response_bytes,
     };
-    let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
-        right,
-        &AuthSecret::from_bytes(SECRET),
-        hello,
-        TransportLimits::default(),
-    )
-    .await?;
-    let mut events = client.take_invalidations().ok_or("missing invalidation receiver")?;
+    binding.session_opened(&welcome)?;
+    let catalog = binding.repository_grants(&welcome)?.ok_or("missing grant catalog")?;
+    let mut events =
+        binding.take_invalidations(&welcome)?.ok_or("missing invalidation receiver")?;
     let initial_event = tokio::time::timeout(WAIT, events.next()).await??;
-    assert_eq!(client.repository_grants().repositories.len(), 1);
-    assert_eq!(initial_event.grant_id, client.repository_grants().repositories[0].grant_id);
-    let grant = binding.grant_repository(&client.welcome().session_id, dynamic.path()).await?;
+    assert_eq!(catalog.repositories.len(), 1);
+    assert_eq!(initial_event.grant_id, catalog.repositories[0].grant_id);
+    let grant = binding.grant_repository(&welcome.session_id, dynamic.path()).await?;
     let bootstrap = tokio::time::timeout(WAIT, events.next()).await??;
     assert_eq!(bootstrap.grant_id, grant);
     std::fs::write(dynamic.path().join("source.txt"), "dynamic change\n")?;
@@ -112,8 +103,7 @@ async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestRes
     })
     .await??;
     assert!(changed.sequence > bootstrap.sequence);
-    client.close().await?;
-    tokio::time::timeout(WAIT, serving).await???;
+    binding.close_session(&welcome.session_id)?;
     tokio::time::timeout(WAIT, binding.shutdown_and_drain()).await??;
     Ok(())
 }

@@ -103,13 +103,14 @@ describe('buildReviewConstellation', () => {
     const source = analysis()
     const target = source.files.find((current) => current.id === 'runtime')
     if (target === undefined || target.sectionTree === null) throw new Error('Missing runtime sections')
-    const sections = target.sectionTree.sections.map((section) => section.id === 'handler'
+    const sectionTree = target.sectionTree
+    const sections = sectionTree.sections.map((section) => section.id === 'handler'
       ? { ...section, changedLineRanges: Array.from({ length: LARGE_CHANGED_RANGE_COUNT }, () => range(target.path)) }
       : section)
     const plan: ReviewAnalysis = {
       ...source,
       files: source.files.map((current) => current.id === target.id
-        ? { ...current, sectionTree: { ...target.sectionTree, sections } }
+        ? { ...current, sectionTree: { ...sectionTree, sections } }
         : current),
     }
     const targetSection = plan.files.find((current) => current.id === target.id)?.sectionTree?.sections

@@ -19,6 +19,12 @@ const JOB_FINISHED: u8 = 2;
 const SUPERVISOR_NAME: &str = "gitvane-worker-owner";
 const WORKER_NAME: &str = "gitvane-worker";
 
+#[derive(Clone, Copy)]
+pub(crate) enum ShutdownPolicy {
+    Bound,
+    ProcessDrain,
+}
+
 pub struct WorkerTiming {
     pub ttl: Duration,
     pub heartbeat_interval: Duration,
@@ -99,7 +105,7 @@ pub fn start_owned_worker<F>(
 where
     F: FnOnce(WorkerContext) -> WorkerResult<()> + Send + 'static,
 {
-    spawn_owned(service, worktree, owner, task, timing, job, || ())
+    spawn_owned(service, worktree, owner, task, timing, ShutdownPolicy::Bound, job, || ())
 }
 
 pub(crate) fn spawn_owned<F, C>(
@@ -108,6 +114,7 @@ pub(crate) fn spawn_owned<F, C>(
     owner: &str,
     task: &str,
     timing: WorkerTiming,
+    shutdown: ShutdownPolicy,
     job: F,
     released: C,
 ) -> WorkerResult<OwnedWorker>
@@ -135,6 +142,7 @@ where
                 advisory,
                 worker_cancel,
                 timing,
+                shutdown,
                 move |context, guard| {
                     thread::Builder::new().name(WORKER_NAME.to_owned()).spawn(move || {
                         let _guard = guard;
@@ -157,6 +165,7 @@ fn supervise<F>(
     mut advisory: Option<AdvisoryPublication>,
     cancel: Arc<AtomicBool>,
     timing: WorkerTiming,
+    shutdown: ShutdownPolicy,
     job: F,
 ) -> WorkerResult<()>
 where
@@ -207,7 +216,9 @@ where
                     stopping_since = Some(Instant::now());
                 }
             }
-            if stopping_since.is_some_and(|started| started.elapsed() >= SHUTDOWN_TIMEOUT) {
+            if matches!(shutdown, ShutdownPolicy::Bound)
+                && stopping_since.is_some_and(|started| started.elapsed() >= SHUTDOWN_TIMEOUT)
+            {
                 return retained.take().ok_or(WorkerError::JoinFailed)?.timeout();
             }
             if retained.as_ref().ok_or(WorkerError::JoinFailed)?.is_finished()? {
@@ -234,7 +245,7 @@ where
         Ok(result) => result,
         Err(_) => Err(WorkerError::JoinFailed),
     };
-    let result = cleanup_retained(result, retained);
+    let result = cleanup_retained(result, retained, shutdown);
     let release = match advisory.as_mut() {
         Some(publication) if lease.quarantined() => {
             let refreshed = publication.refresh(service);
@@ -254,15 +265,24 @@ where
     }
 }
 
-fn cleanup_retained(result: WorkerResult<()>, retained: Option<RetainedJob>) -> WorkerResult<()> {
+fn cleanup_retained(
+    result: WorkerResult<()>,
+    retained: Option<RetainedJob>,
+    shutdown: ShutdownPolicy,
+) -> WorkerResult<()> {
     let completion = retained
         .map(|mut job| {
             job.cancel.store(true, Ordering::Release);
-            let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
-            while !job.is_finished()? && Instant::now() < deadline {
-                thread::sleep(POLL_INTERVAL);
+            match shutdown {
+                ShutdownPolicy::Bound => {
+                    let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+                    while !job.is_finished()? && Instant::now() < deadline {
+                        thread::sleep(POLL_INTERVAL);
+                    }
+                    if job.is_finished()? { job.join() } else { job.timeout() }
+                }
+                ShutdownPolicy::ProcessDrain => job.join(),
             }
-            if job.is_finished()? { job.join() } else { job.timeout() }
         })
         .transpose();
     match (result, completion) {

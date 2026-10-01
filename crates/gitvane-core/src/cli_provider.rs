@@ -136,6 +136,7 @@ fn same_account(identity: &ConnectedAccountIdentity, account: &ProviderAccountRe
     identity.provider_kind == account.provider_kind
         && identity.deployment == account.deployment
         && identity.host == account.host
+        && identity.origin.canonical() == account.origin
         && identity.remote_account_id == account.remote_account_id
 }
 

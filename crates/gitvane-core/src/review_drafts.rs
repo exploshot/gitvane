@@ -16,7 +16,8 @@ use shared_types::review_draft_ipc::{
     SubmitReviewDraftRequest,
 };
 use store::{
-    PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE, REVIEW_DRAFT_TABLE,
+    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE,
+    REVIEW_DRAFT_TABLE,
 };
 
 pub struct ConnectedAccountIdentity {
@@ -57,6 +58,7 @@ const UNREPRESENTABLE_PROVIDER_LINE: &str =
 const MISSING_PREVIOUS_TEXT: &str = "anchor source text is unavailable at the anchor head";
 const MISSING_ANCHOR_RESOLUTION: &str =
     "the repository anchor pass returned fewer resolutions than the plan requested";
+const DELETED_DURING_RELOCATION: &str = "draft comment deleted during anchor relocation";
 const MISSING_ANCHOR_SOURCE: &str = "anchor source text is unavailable at the requested revision";
 const SUBMISSION_TARGET_MISMATCH: &str =
     "submit request repository and number do not match the review draft's own pull request";
@@ -561,7 +563,7 @@ pub async fn apply_review_draft_anchors(
                 let relocated_end =
                     i32::try_from(anchor.line_end).map_err(|_| invalid_line(RELOCATED_LINE_END))?;
                 let anchor_head_oid = store::CommitOid::parse(&anchor.head_oid)?;
-                store
+                let updated = store
                     .relocate_draft_comment(
                         stored_id,
                         relocated_start,
@@ -570,6 +572,12 @@ pub async fn apply_review_draft_anchors(
                         clock.unix_seconds()?,
                     )
                     .await?;
+                if !updated {
+                    return Err(missing_record(
+                        DRAFT_COMMENT_TABLE,
+                        format!("{DELETED_DURING_RELOCATION}: {comment_id}"),
+                    ));
+                }
                 outcomes.push(DraftCommentAnchorOutcome::Relocated {
                     comment_id,
                     line_start: relocated_start,

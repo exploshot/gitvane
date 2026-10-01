@@ -554,6 +554,7 @@ describe('real binary repository workflow', () => {
     await closeOverlays()
     await abortNativeOperations()
     await abortRetainedRebases()
+    await git('reset', '--mixed', 'HEAD')
     await returnToGraphSurface()
   })
 
@@ -613,6 +614,7 @@ describe('real binary repository workflow', () => {
 
     const stagedFile = await browser.$(workingTreeRow('staged', 'story.txt'))
     await stagedFile.waitForDisplayed()
+    await file.waitForDisplayed({ reverse: true })
     await stagedFile.click()
     const unstage = await browser.$('[data-ui="repo.diff"] [data-staging-verb="unstage"]')
     await unstage.waitForDisplayed()

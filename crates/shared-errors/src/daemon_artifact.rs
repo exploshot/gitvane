@@ -12,6 +12,8 @@ pub enum DaemonArtifactError {
     ManifestTooLarge,
     #[error("expected daemon artifact version is invalid")]
     InvalidExpectedVersion,
+    #[error("daemon artifact {argument} argument is not valid UTF-8: {value:?}")]
+    InvalidArgumentEncoding { argument: &'static str, value: std::ffi::OsString },
     #[error("daemon artifact manifest is invalid")]
     InvalidManifest,
     #[error("daemon artifact manifest schema is unsupported")]

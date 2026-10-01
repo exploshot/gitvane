@@ -517,7 +517,10 @@ impl RepositoryScope {
             let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
             let recoveries = match git_engine::list_rebase_recoveries(source) {
                 Ok(recoveries) => recoveries,
-                Err(_) => continue,
+                Err(error) => {
+                    eprintln!("sequencer recovery scan failed for a granted repository: {error}");
+                    continue;
+                }
             };
             let recorded = recoveries.entries.iter().any(|recovery| {
                 matches!(recovery, RebaseRecoveryEntry::Available(state)

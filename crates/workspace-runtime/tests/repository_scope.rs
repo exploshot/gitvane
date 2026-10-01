@@ -155,6 +155,37 @@ fn unreadable_grant_does_not_block_another_repositories_sequencer() {
 }
 
 #[test]
+fn unreadable_unrelated_grant_keeps_unknown_repository_refusal_opaque() {
+    let root = tempfile::tempdir().unwrap();
+    let stale = root.path().join("stale");
+    git2::Repository::init(&stale).unwrap();
+    let unknown = root.path().join("unknown");
+    git2::Repository::init(&unknown).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &stale);
+    std::fs::rename(stale.join(".git"), stale.join(".git-unavailable")).unwrap();
+
+    assert!(matches!(
+        scope.admit(&unknown),
+        Err(Error::RepositoryNotInSession { path: Some(path) }) if path == unknown
+    ));
+}
+
+#[test]
+fn unreadable_matching_grant_keeps_the_sequencer_refusal_opaque() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    git2::Repository::init(&source).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+    let sequencer = source.join("retained-sequencer");
+    std::fs::create_dir(&sequencer).unwrap();
+    std::fs::rename(source.join(".git"), source.join(".git-unavailable")).unwrap();
+
+    assert!(matches!(scope.admit(&sequencer), Err(Error::RepositoryNotInSession { .. })));
+}
+
+#[test]
 fn forged_and_foreign_rebase_sequencers_are_refused() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");

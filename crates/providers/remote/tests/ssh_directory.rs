@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fs::OpenOptions;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -232,6 +232,23 @@ async fn listing_flags_repositories_and_classifies_every_entry_kind() {
         assert_eq!(entry.kind, kind, "{name} kind");
         assert_eq!(entry.is_git_repository, repository, "{name} repository flag");
     }
+}
+
+#[tokio::test]
+async fn listing_reports_non_utf8_entry_names_as_omitted() {
+    let fixture = Fixture::new();
+    let base = fixture.base();
+    let invalid_name = std::ffi::OsString::from_vec(b"invalid-\xff".to_vec());
+    std::fs::write(base.join(invalid_name), FILE_CONTENT).expect("non-utf8 entry");
+    std::fs::write(base.join("visible.txt"), FILE_CONTENT).expect("visible entry");
+    assert_eq!(population(&base), 2, "fixture population before listing");
+
+    let listing = list(&fixture, text(&base)).await.expect("directory listing");
+
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].name, "visible.txt");
+    assert_eq!(listing.omitted_entries, 1);
+    assert!(!listing.truncated);
 }
 
 #[tokio::test]

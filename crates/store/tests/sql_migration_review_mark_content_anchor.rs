@@ -2,7 +2,7 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
-use crate::sql_support::{open_in, scratch};
+use crate::sql_support::{open_in, revert_after, scratch};
 
 const MIGRATION_VERSION: &str = "00000000000057";
 const EXPECTED_REVIEW_MARK_COLUMNS_BEFORE: usize = 7;
@@ -27,6 +27,7 @@ fn columns(connection: &mut SqliteConnection) -> Vec<String> {
 fn content_anchor_migration_adds_and_reverts_only_the_new_column() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, MIGRATION_VERSION);
     let after = columns(&mut connection);
     assert_eq!(after.len(), EXPECTED_REVIEW_MARK_COLUMNS_AFTER);
     assert!(after.iter().any(|name| name == "content_anchor"));

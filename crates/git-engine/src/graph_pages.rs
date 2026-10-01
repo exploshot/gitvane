@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use git2::{Commit, Oid, Repository};
+use git2::{Commit, ErrorCode, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
@@ -1023,7 +1023,9 @@ fn visible_graph_parents_batch(
     walk: GraphParentWalkOptions,
     selection_steps: &mut usize,
 ) -> Result<Vec<Vec<String>>, Error> {
+    let deadline = walk.deadline()?;
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
+        check_graph_parent_deadline(deadline)?;
         return Ok(parent_rows
             .iter()
             .map(|row| {
@@ -1041,6 +1043,7 @@ fn visible_graph_parents_batch(
     let mut parents = parent_set.iter().cloned().collect::<Vec<_>>();
     parents.sort();
     if parents.is_empty() {
+        check_graph_parent_deadline(deadline)?;
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
     let options = [
@@ -1048,7 +1051,6 @@ fn visible_graph_parents_batch(
         OID_RECORD_FORMAT.to_owned(),
         NO_COMMIT_HEADER_OPTION.to_owned(),
     ];
-    let deadline = walk.deadline()?;
     let command = git_rev_list_command(repo, &options, &parents, &[], filter, walk.environment)?;
     let mut stream = GitLogStream::spawn(command)?;
     let selected = (|| -> Result<HashSet<String>, Error> {
@@ -1089,25 +1091,46 @@ fn visible_graph_parents_batch(
                 Ok(oid)
             }
         })
-        .collect::<Result<HashSet<_>, Error>>()?;
-    let mut visible_parent_set = HashSet::new();
-    for parent in selected {
-        let oid = crate::validation::validated_oid(&parent)?;
-        let mut hidden = false;
-        for tip in &hidden_tips {
-            if *tip == oid
-                || repo
-                    .graph_descendant_of(*tip, oid)
-                    .map_err(|error| git_err(PAGE_OPERATION, error))?
-            {
-                hidden = true;
+        .collect::<Result<Vec<_>, Error>>()?;
+    let mut visible_parents = selected
+        .into_iter()
+        .map(|parent| Ok((crate::validation::validated_oid(&parent)?, parent)))
+        .collect::<Result<HashMap<_, _>, Error>>()?;
+    let hidden_tip_set = hidden_tips.iter().copied().collect::<HashSet<_>>();
+    visible_parents.retain(|oid, _| !hidden_tip_set.contains(oid));
+    if !visible_parents.is_empty() && !hidden_tips.is_empty() {
+        let mut pending = hidden_tips.into_iter().rev().collect::<Vec<_>>();
+        let mut visited = HashSet::new();
+        let mut missing_ancestor = None;
+        while let Some(oid) = pending.pop() {
+            check_graph_parent_deadline(deadline)?;
+            if !visited.insert(oid) {
+                continue;
+            }
+            visible_parents.remove(&oid);
+            if visible_parents.is_empty() {
                 break;
             }
+            match repo.find_commit(oid) {
+                Ok(commit) => pending.extend(commit.parent_ids().rev()),
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    if missing_ancestor.is_none() {
+                        missing_ancestor = Some(git_err(PAGE_OPERATION, error));
+                    }
+                }
+                Err(error) => {
+                    check_graph_parent_deadline(deadline)?;
+                    return Err(git_err(PAGE_OPERATION, error));
+                }
+            }
         }
-        if !hidden {
-            visible_parent_set.insert(parent);
+        check_graph_parent_deadline(deadline)?;
+        if let Some(error) = missing_ancestor.filter(|_| !visible_parents.is_empty()) {
+            return Err(error);
         }
     }
+    check_graph_parent_deadline(deadline)?;
+    let visible_parent_set = visible_parents.into_values().collect::<HashSet<_>>();
     Ok(parent_rows
         .iter()
         .map(|row| {
@@ -1120,6 +1143,13 @@ fn visible_graph_parents_batch(
             visible
         })
         .collect())
+}
+
+fn check_graph_parent_deadline(deadline: Option<Instant>) -> Result<(), Error> {
+    if deadline.is_some_and(|limit| Instant::now() >= limit) {
+        return Err(invalid("filtered graph parent exceeds the page time budget"));
+    }
+    Ok(())
 }
 
 fn render_batched_log_bodies(

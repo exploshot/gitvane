@@ -1758,7 +1758,10 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live !== null && generation === live.handles.loadGeneration && live.state.repoPath === repoPath) {
-          live.state.error = toIpcError(reason, SHELL_COPY.ipcFailed)
+          live.state.error = isRecord(reason) && typeof reason.code === 'string'
+            && isIpcErrorCode(reason.code) && typeof reason.message === 'string'
+            ? { code: reason.code, message: reason.message }
+            : toIpcError(reason, SHELL_COPY.ipcFailed)
           live.state.loadState = 'error'
         }
         return

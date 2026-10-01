@@ -7,15 +7,19 @@ import { DIFF_COPY } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
 
-const { listDiffFiles, getDiffFile } = vi.hoisted(() => ({ listDiffFiles: vi.fn(), getDiffFile: vi.fn() }))
+const { listDiffFiles, getDiffFile, getRepositoryChangeToken } = vi.hoisted(() => ({
+  listDiffFiles: vi.fn(), getDiffFile: vi.fn(), getRepositoryChangeToken: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
-    listDiffFiles, getDiffFile,
+    listDiffFiles, getDiffFile, getRepositoryChangeToken,
     getCommitGraph: vi.fn().mockResolvedValue({ status: 'ok', data: { nodes: [], layout: [] } }),
     listBranches: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
     getRepositoryStatus: vi.fn().mockResolvedValue({ status: 'ok', data: { head: null, headSha: null, detached: false, entries: [] } }),
   },
 }))
+
+const CHANGE_TOKEN = 'a'.repeat(40)
 
 function deferred() {
   let resolve!: (result: Result<DiffFile[], IpcError>) => void
@@ -32,6 +36,7 @@ beforeEach(() => {
   listDiffFiles.mockReset()
   getDiffFile.mockReset()
   installLazyFileResponses(listDiffFiles, getDiffFile)
+  getRepositoryChangeToken.mockReset().mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
   localStorage.clear()
 })
 

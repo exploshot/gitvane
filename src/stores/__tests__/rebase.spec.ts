@@ -8,7 +8,7 @@ import { useRebaseStore } from '@/stores/rebase'
 import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(),
   executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn(), abortRebase: vi.fn(),
 } }))
@@ -27,6 +27,7 @@ const paused: RebaseExecution = {
   pause: { sequencerPath: '/sequencer', editCommitOid: 'second', nextStepIndex: 2 },
 }
 const failure = { code: 'rebase', message: 'Cannot apply the plan' }
+const CHANGE_TOKEN = 'a'.repeat(40)
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -38,6 +39,7 @@ beforeEach(() => {
   }))
   commands.executeRebasePlan.mockResolvedValue({ status: 'ok', data: paused })
   commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
 })
 
 async function prepared() {

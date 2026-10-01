@@ -47,6 +47,25 @@ beforeEach(() => {
 })
 
 describe('PR fact refresh completion', () => {
+  it('resolves readiness when unmounted while listener registration is pending', async () => {
+    let resolveListener!: (stop: () => void) => void
+    let ready: Promise<void> | undefined
+    const stop = vi.fn()
+    event.listen.mockImplementation(() => new Promise(resolve => { resolveListener = resolve }))
+    const host = mount(defineComponent({
+      setup() { ready = usePullRequestFactRefresh(); return () => h('div') },
+    }))
+    let settled = false
+    void ready?.then(() => { settled = true })
+
+    host.unmount()
+    resolveListener(stop)
+    await flushPromises()
+
+    expect(settled).toBe(true)
+    expect(stop).toHaveBeenCalledTimes(1)
+  })
+
   it('reloads a visible inbox row after GitLab change size is backfilled', async () => {
     const inbox = usePullRequestInboxStore()
     const row = inboxRow(1, { providerKind: 'gitLab', additions: null, deletions: null })

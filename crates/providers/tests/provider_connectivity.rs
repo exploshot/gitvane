@@ -14,21 +14,32 @@ use openssl::ssl::{SslAcceptor, SslMethod};
 use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
+use providers::contract::capability::Capability;
 use providers::contract::identity::{
-    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
+    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
+    RepositoryIdentity, RepositoryLocator,
 };
+use providers::github::GithubAdapter;
+use providers::transport::ApiClient;
 use providers::transport::diagnostics::{ConnectionFailure, ErrorSignature, classify_transport};
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::pagination::next_page;
+use providers::transport::pagination::{PageCursor, next_page};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, LINK};
 use reqwest::{Method, Request, StatusCode, Url};
+use serde_json::{Value, json};
 
 const SECRET: &str = "local-fixture-token";
+const GHES_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const GHES_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const GHES_CREATED: &str = "2026-09-06T12:00:00Z";
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(150);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
 const STALL_TIME: Duration = Duration::from_millis(300);
 const RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+const GHES_USER: &[u8] =
+    b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n{\"id\":1}";
+const GHES_META: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 30\r\nConnection: close\r\n\r\n{\"installed_version\":\"3.21.0\"}";
 const REDIRECT: &[u8] = b"HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1:9/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const PROXY_REJECTION: &[u8] = b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=fixture\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
@@ -93,18 +104,28 @@ impl LocalTls {
     }
 
     fn with_reply(expired: bool, reply: &'static [u8]) -> (Self, Vec<u8>) {
+        Self::with_replies(expired, |_| vec![reply.to_vec()])
+    }
+
+    fn with_replies(
+        expired: bool,
+        replies: impl FnOnce(SocketAddr) -> Vec<Vec<u8>>,
+    ) -> (Self, Vec<u8>) {
         let (acceptor, pem) = certificate(expired);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
+        let replies = replies(address);
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = requests.clone();
         let worker = thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(SOCKET_TIMEOUT)).unwrap();
-            stream.set_write_timeout(Some(SOCKET_TIMEOUT)).unwrap();
-            if let Ok(mut stream) = acceptor.accept(stream) {
-                recorded.lock().unwrap().push(read_headers(&mut stream));
-                stream.write_all(reply).unwrap();
+            for reply in replies {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(SOCKET_TIMEOUT)).unwrap();
+                stream.set_write_timeout(Some(SOCKET_TIMEOUT)).unwrap();
+                if let Ok(mut stream) = acceptor.accept(stream) {
+                    recorded.lock().unwrap().push(read_headers(&mut stream));
+                    stream.write_all(&reply).unwrap();
+                }
             }
         });
         (Self { address, requests, worker }, pem)
@@ -118,6 +139,105 @@ impl LocalTls {
         self.worker.join().unwrap();
         Arc::try_unwrap(self.requests).unwrap().into_inner().unwrap()
     }
+}
+
+fn json_reply(value: Value) -> Vec<u8> {
+    let body = serde_json::to_vec(&value).unwrap();
+    let mut response =
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
+            .into_bytes();
+    response.extend(body);
+    response
+}
+
+#[tokio::test]
+async fn github_enterprise_verifies_prefixed_origin_port_and_capabilities_over_tls() {
+    let (server, pem) =
+        LocalTls::with_replies(false, |_| vec![GHES_USER.to_vec(), GHES_META.to_vec()]);
+    let web = InstanceOrigin::parse(&format!("https://localhost:{}/forge", server.address.port()))
+        .unwrap();
+    let api =
+        InstanceOrigin::parse(&format!("https://localhost:{}/forge/api/v3", server.address.port()))
+            .unwrap();
+    let instance =
+        ProviderInstance::new(ProviderKind::GitHub, Deployment::SelfHosted, api.clone(), web);
+    let scope = AccountScope::new(instance, AccountId::new("1").unwrap());
+    let credential =
+        BoundCredential::new(scope, api, AuthScheme::Bearer, ApiToken::new(SECRET).unwrap())
+            .unwrap();
+    let transport = Arc::new(
+        ReqwestTransport::new(TransportConfig {
+            trusted_root_pem: vec![pem],
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let adapter = GithubAdapter::new(ApiClient::new(credential, transport).unwrap()).unwrap();
+    let (version, capabilities) = adapter.verified_capabilities().await.unwrap();
+    assert_eq!(version.release(), Some("3.21.0"));
+    assert!(capabilities.supports(Capability::ChangeRequestList));
+    assert!(!capabilities.supports(Capability::NativeStacks));
+    let requests = server.finish();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with(b"GET /forge/api/v3/user HTTP/1.1\r\n"));
+    assert!(requests[1].starts_with(b"GET /forge/api/v3/meta HTTP/1.1\r\n"));
+    assert!(
+        requests
+            .iter()
+            .all(|headers| headers.windows(SECRET.len()).any(|window| window == SECRET.as_bytes()))
+    );
+}
+
+#[tokio::test]
+async fn github_enterprise_lists_fork_prs_through_the_prefixed_local_api() {
+    let (server, pem) = LocalTls::with_replies(false, |address| {
+        let web = format!("https://localhost:{}/forge", address.port());
+        vec![
+            json_reply(json!({"id":42,"full_name":"group/project","fork":false,
+                "html_url":format!("{web}/group/project")})),
+            json_reply(json!([{"id":900,"number":7,"title":"Review","body":"body",
+                "state":"open","draft":true,"user":{"login":"author"},
+                "head":{"repo":{"id":99,"full_name":"fork/project"},"ref":"topic","sha":GHES_HEAD},
+                "base":{"repo":{"id":42,"full_name":"group/project"},"ref":"main","sha":GHES_BASE},
+                "html_url":format!("{web}/group/project/pull/7"),
+                "created_at":GHES_CREATED,"updated_at":GHES_CREATED}])),
+        ]
+    });
+    let web = InstanceOrigin::parse(&format!("https://localhost:{}/forge", server.address.port()))
+        .unwrap();
+    let api =
+        InstanceOrigin::parse(&format!("https://localhost:{}/forge/api/v3", server.address.port()))
+            .unwrap();
+    let instance =
+        ProviderInstance::new(ProviderKind::GitHub, Deployment::SelfHosted, api.clone(), web);
+    let scope = AccountScope::new(instance, AccountId::new("1").unwrap());
+    let identity = RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").unwrap(),
+    );
+    let credential =
+        BoundCredential::new(scope, api, AuthScheme::Bearer, ApiToken::new(SECRET).unwrap())
+            .unwrap();
+    let transport = Arc::new(
+        ReqwestTransport::new(TransportConfig {
+            trusted_root_pem: vec![pem],
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    let adapter = GithubAdapter::new(ApiClient::new(credential, transport).unwrap()).unwrap();
+    let page = adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert!(page.items[0].from_fork);
+    assert!(page.items[0].draft);
+    let requests = server.finish();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with(b"GET /forge/api/v3/repos/group/project HTTP/1.1\r\n"));
+    assert!(
+        requests[1]
+            .starts_with(b"GET /forge/api/v3/repos/group/project/pulls?per_page=100 HTTP/1.1\r\n")
+    );
 }
 
 fn request(url: Url) -> Request {

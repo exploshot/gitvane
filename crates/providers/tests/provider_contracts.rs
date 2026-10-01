@@ -537,6 +537,45 @@ async fn cloud_repository_rename_keeps_remote_identity_across_adapter_resolution
     assert!(gitlab_requests[1].url().path().ends_with("/projects/group%2Fsubgroup%2Frenamed"));
 }
 
+#[tokio::test]
+async fn ghes_repository_rename_preserves_id_and_fork_parent() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let web = scope.instance().web_origin().canonical();
+    let transport = ScriptedTransport::new(vec![
+        response(json!({"id":42,"full_name":"group/project","fork":true,
+            "parent":{"id":11,"full_name":"upstream/project"},
+            "html_url":format!("{web}/group/project")})),
+        response(json!({"id":42,"full_name":"renamed/project","fork":true,
+            "parent":{"id":11,"full_name":"upstream/project"},
+            "html_url":format!("{web}/renamed/project")})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let before =
+        adapter.repository(&RepositoryLocator::parse("group/project").unwrap()).await.unwrap();
+    let after =
+        adapter.repository(&RepositoryLocator::parse("renamed/project").unwrap()).await.unwrap();
+    assert_eq!(before.remote_id, after.remote_id);
+    assert!(before.is_fork && after.is_fork);
+    assert_eq!(before.upstream, after.upstream);
+    let old_identity = RepositoryIdentity::new(
+        scope.clone(),
+        before.remote_id,
+        RepositoryLocator::parse(&before.full_path).unwrap(),
+    );
+    let new_identity = RepositoryIdentity::new(
+        scope,
+        after.remote_id,
+        RepositoryLocator::parse(&after.full_path).unwrap(),
+    );
+    assert!(old_identity.is_same_repository(&new_identity));
+    assert_ne!(old_identity.locator(), new_identity.locator());
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].url().path(), "/api/v3/repos/group/project");
+    assert_eq!(requests[1].url().path(), "/api/v3/repos/renamed/project");
+}
+
 #[test]
 fn credential_debug_and_authorization_never_cross_instance_boundaries() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
@@ -968,6 +1007,159 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
     assert_eq!(payload["commit_id"], HEAD);
     assert_eq!(payload["comments"][0]["line"], 7);
     assert_eq!(payload["comments"][0]["side"], "RIGHT");
+}
+
+#[tokio::test]
+async fn ghes_fork_pr_diff_review_checks_and_submission_use_documented_paths() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let repository = github_repository(scope.instance());
+    let pull = github_pull(scope.instance());
+    let transport = ScriptedTransport::new(vec![
+        response(repository.clone()),
+        response(json!([pull.clone()])),
+        response(repository.clone()),
+        response(pull.clone()),
+        response(repository.clone()),
+        response(
+            json!([{"filename":"src/main.rs","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-old\n+new"}]),
+        ),
+        response(repository.clone()),
+        response(json!([github_review()])),
+        response(repository.clone()),
+        response(
+            json!({"total_count":1,"check_runs":[{"id":51,"name":"build","head_sha":HEAD,"status":"completed","conclusion":"success"}]}),
+        ),
+        response(repository.clone()),
+        response(pull),
+        response(repository),
+        response(github_review()),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let identity = identity(&scope);
+    let listed = adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
+    assert_eq!(listed.items.len(), 1);
+    assert!(listed.items[0].from_fork);
+    assert!(listed.items[0].draft);
+    assert_eq!(adapter.change_request(&identity, 7).await.unwrap().head_oid, HEAD);
+    assert_eq!(
+        adapter.changed_files(&identity, 7, PageCursor::First).await.unwrap().items.len(),
+        1
+    );
+    assert_eq!(adapter.reviews(&identity, 7, PageCursor::First).await.unwrap().items.len(), 1);
+    let checks = adapter.check_runs(&identity, HEAD, PageCursor::First).await.unwrap();
+    assert_eq!(checks.items.len(), 1);
+    assert_eq!(checks.items[0].head_oid, HEAD);
+    let draft = ReviewDraft {
+        body: "review".into(),
+        verdict: ReviewVerdict::Approved,
+        commit_oid: Some(HEAD.into()),
+        comments: vec![DraftComment {
+            path: "src/main.rs".into(),
+            side: DiffSide::Modified,
+            line: 1,
+            body: "note".into(),
+        }],
+    };
+    assert!(matches!(
+        adapter.submit_review(&identity, 7, HEAD, draft).await.unwrap(),
+        WriteOutcome::Confirmed(_)
+    ));
+    transport.assert_exhausted(14);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 14);
+    for index in [1, 3, 5, 7, 9, 11, 13] {
+        assert!(
+            requests[index].url().path().starts_with("/api/v3/repos/group/project/pulls/7")
+                || requests[index].url().path() == "/api/v3/repos/group/project/pulls"
+        );
+    }
+    assert_eq!(requests[13].method(), Method::POST);
+    assert_eq!(requests[13].url().path(), "/api/v3/repos/group/project/pulls/7/reviews");
+    let payload: Value =
+        serde_json::from_slice(requests[13].body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(payload["commit_id"], HEAD);
+}
+
+#[tokio::test]
+async fn ghes_rejects_mismatched_origins_and_unavailable_native_stacks_before_io() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let mismatched = ProviderInstance::new(
+        ProviderKind::GitHub,
+        Deployment::SelfHosted,
+        InstanceOrigin::parse("https://enterprise.test:8443/other/api/v3").unwrap(),
+        scope.instance().web_origin().clone(),
+    );
+    let transport = ScriptedTransport::new(vec![]);
+    let mismatched_scope = AccountScope::new(mismatched, AccountId::new("1").unwrap());
+    assert!(GithubAdapter::new(client(mismatched_scope, transport.clone())).is_err());
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(
+        adapter
+            .capabilities_for_version(&ServerVersion::SelfHosted { release: "3.20.0".into() })
+            .is_err()
+    );
+    assert!(
+        adapter
+            .capabilities_for_version(&ServerVersion::SelfHosted { release: "3.22.0".into() })
+            .is_err()
+    );
+    assert!(
+        adapter
+            .capabilities_for_version(&ServerVersion::SelfHosted { release: "3.21.1".into() })
+            .is_ok()
+    );
+    assert!(!adapter.capabilities().supports(Capability::NativeStacks));
+    assert!(matches!(
+        adapter.list_stacks(&identity(&scope), PageCursor::First).await.unwrap(),
+        CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
+    ));
+    assert!(adapter.create_stack(&identity(&scope), &[7]).await.is_err());
+    assert_eq!(transport.requests.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn ghes_and_cloud_accounts_keep_credentials_bound_to_their_own_api_origins() {
+    let cloud = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let private = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    assert!(cloud.isolates(&private));
+    let cloud_credential = BoundCredential::new(
+        cloud.clone(),
+        cloud.instance().origin().clone(),
+        AuthScheme::Bearer,
+        ApiToken::new("cloud-fixture-token").unwrap(),
+    )
+    .unwrap();
+    let private_credential = BoundCredential::new(
+        private.clone(),
+        private.instance().origin().clone(),
+        AuthScheme::Bearer,
+        ApiToken::new("private-fixture-token").unwrap(),
+    )
+    .unwrap();
+    let cloud_url = cloud.instance().origin().resolve(&["user"], &[]).unwrap();
+    let private_url = private.instance().origin().resolve(&["user"], &[]).unwrap();
+    assert!(cloud_credential.authorize(&cloud_url).is_ok());
+    assert!(private_credential.authorize(&private_url).is_ok());
+    assert!(cloud_credential.authorize(&private_url).is_err());
+    assert!(private_credential.authorize(&cloud_url).is_err());
+}
+
+#[tokio::test]
+async fn ghes_refuses_a_next_link_that_changes_fixed_query_before_following_it() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::SelfHosted, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response_with(
+            StatusCode::OK,
+            &[(
+                "link",
+                "<https://enterprise.test:8443/api/v3/repos/group/project/pulls?per_page=1&page=2>; rel=\"next\"",
+            )],
+        ),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(adapter.list_change_requests(&identity(&scope), PageCursor::First).await.is_err());
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]

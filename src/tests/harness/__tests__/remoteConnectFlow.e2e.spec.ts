@@ -73,9 +73,6 @@ vi.mock('@/types/generated/bindings', () => ({
       },
     }),
     getRepositoryChangeToken: async () => ({ status: 'ok', data: 'a'.repeat(40) }),
-    // vi.fn()-wrapped (not a plain arrow, unlike the other overrides here):
-    // the flow later calls mockImplementationOnce on this one to hold a
-    // triggered refresh open and drive invariant 2 deterministically.
     getCommitGraph: vi.fn(async () => ({ status: 'ok' as const, data: graphData(fixtureData.COMMITS) })),
     listBranches: async () => ({ status: 'ok', data: fixtureData.BRANCHES }),
     getRepositoryStatus: async () => ({ status: 'ok', data: fixtureData.STATUS }),
@@ -84,7 +81,11 @@ vi.mock('@/types/generated/bindings', () => ({
   PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 },
 }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
-vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: windowEvents.listen, onFocusChanged: vi.fn().mockResolvedValue(() => undefined) }) }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
+  listen: windowEvents.listen,
+  onFocusChanged: vi.fn().mockResolvedValue(() => undefined),
+  onCloseRequested: vi.fn().mockResolvedValue(() => undefined),
+}) }))
 
 const { commands } = await import('@/types/generated/bindings')
 const { REMOTE_EVENT_NAME } = await import('@/composables/remoteRepositoryEvents')

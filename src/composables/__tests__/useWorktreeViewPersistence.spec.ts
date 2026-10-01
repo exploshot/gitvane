@@ -94,10 +94,9 @@ describe('worktree view patches', () => {
       code: 'store', message: 'worktree view state exceeds its storage budget',
     } })
     state.value.search = 'edited A'
-    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
-    await settle()
     key.value = 'repo-2'; path.value = '/other'; state.value = fixture('/other')
     await settle()
+    await persistence.flush()
     expect(persistence.error.value).toContain('exceeds its storage budget')
     await persistence.retry()
     expect(patchWorktreeViewState).toHaveBeenLastCalledWith({ worktreePath: '/repo', changes: { search: 'edited A' } })

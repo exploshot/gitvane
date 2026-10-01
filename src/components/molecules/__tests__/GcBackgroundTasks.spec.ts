@@ -219,7 +219,7 @@ describe('GcBackgroundTasks', () => {
     await nextTick()
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     await nextTick()
-    await vi.advanceTimersByTimeAsync(0)
+    await vi.runOnlyPendingTimersAsync()
     await nextTick()
     expect(wrapper.get(ANNOUNCEMENT).text()).toBe(BACKGROUND_TASK_COPY.label('refresh', null))
     tasks.begin({ kind: 'fetch', repoPath: '/repo', subject: 'origin' })

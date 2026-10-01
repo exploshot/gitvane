@@ -21,6 +21,7 @@ vi.mock('@/types/generated/bindings', () => ({
 }))
 vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...(await importOriginal<typeof import('@tauri-apps/api/core')>()), isTauri: () => true }))
 vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...(await importOriginal<typeof import('@tauri-apps/api/event')>()), listen: event.listen }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: vi.fn().mockResolvedValue(() => undefined) }) }))
 vi.mock('@/api/savedPrViews', () => savedViewApi)
 vi.mock('@/composables/useRepositoryAutoRefresh', () => ({ useRepositoryAutoRefresh: vi.fn() }))
 vi.mock('@/composables/useRemoteConnectionsWindow', () => ({ useRemoteConnectionsWindow: vi.fn() }))

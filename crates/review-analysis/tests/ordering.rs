@@ -691,7 +691,7 @@ fn script_import_with_explicit_extension_resolves_to_extensionless_key() {
     let analysis = analyze(&fixture);
     let importers = import_sources(&analysis, "src/importer.ts");
 
-    assert!(importers.len() >= 1);
+    assert!(!importers.is_empty());
     assert_eq!(importers, BTreeSet::from(["src/foo.ts".to_string()]));
 }
 

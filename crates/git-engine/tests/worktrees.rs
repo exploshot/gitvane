@@ -485,7 +485,7 @@ fn remove_worktree_refuses_symlinked_registered_root_without_changes() {
 
 #[test]
 fn remove_worktree_preserves_checkout_when_registration_is_not_a_directory() {
-    let fixture = build_fixture("remove-admin-rename-failure");
+    let fixture = build_fixture("remove-admin-not-directory");
     let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,

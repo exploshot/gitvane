@@ -1180,6 +1180,7 @@ fn section_analysis() -> ReviewAnalysis {
             line_coverage: ReviewFileLineCoverage::Complete,
             section_tree: Some(ReviewSectionTree {
                 sections: vec![ReviewSection {
+                    content_anchor: "a".repeat(64),
                     id: "section-main".to_string(),
                     title: "Main".to_string(),
                     review_priority: ReviewPriority::Primary,

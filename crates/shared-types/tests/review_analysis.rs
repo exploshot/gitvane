@@ -98,6 +98,7 @@ fn analysis() -> ReviewAnalysis {
                 line_coverage: ReviewFileLineCoverage::Complete,
                 section_tree: Some(ReviewSectionTree {
                     sections: vec![ReviewSection {
+                        content_anchor: "a".repeat(64),
                         id: "entrypoint".to_owned(),
                         title: "Entrypoint".to_owned(),
                         review_priority: ReviewPriority::Primary,
@@ -941,6 +942,7 @@ fn analysis_above_json_limit() -> (ReviewAnalysis, ReviewAnalysisInventory) {
     for index in 0..section_count {
         let section_id = format!("section-{index}");
         sections.push(ReviewSection {
+            content_anchor: "a".repeat(64),
             id: section_id.clone(),
             title: "Section".to_owned(),
             review_priority: ReviewPriority::Primary,

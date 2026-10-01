@@ -95,12 +95,14 @@ function openFullDetail(event: MouseEvent): void {
           :disabled="marks.pending || marks.scope === null"
           :aria-label="markLabel"
           :aria-pressed="markStatus === 'reviewed'"
-          :title="markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel"
+          :title="markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markStatus === 'changed' ? REVIEW_DETAIL_PANE_COPY.changedSinceReview : markLabel"
           @click="marks.toggle(nodeId)"
         >
           <GcIcon name="check" size="tiny" />
         </button>
         <span v-if="markStatus === 'olderHead'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead }}</span>
+        <span v-if="markStatus === 'changed'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.changedSinceReview }}</span>
+        <span v-if="markStatus === 'new'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.newSinceReview }}</span>
         <button
           v-if="fullDetailAvailable"
           type="button"
@@ -119,7 +121,7 @@ function openFullDetail(event: MouseEvent): void {
         <span v-for="line in REVIEW_CANVAS_CARD_PREVIEW_LINES" :key="line" class="review-canvas-preview-skeleton-line" />
       </div>
       <template v-else-if="previewLines.length > 0">
-        <GcDiffLine v-for="(line, index) in previewLines" :key="index" :line="line" />
+        <GcDiffLine v-for="(line, index) in previewLines" :key="index" :line="line" :data-review-new-line="markStatus === 'changed' && line.origin === 'addition' ? true : undefined" />
       </template>
       <p v-else class="review-canvas-preview-empty">{{ REVIEW_CANVAS_NODE_COPY.diffEmpty }}</p>
     </div>
@@ -176,6 +178,9 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-card.active { background: var(--gc-review-node-bg-active); border-color: var(--gc-ac); }
 .review-canvas-card[data-review-mark='reviewed'] { border-color: var(--gc-ac); }
 .review-canvas-card[data-review-mark='olderHead'] { border-color: var(--gc-amber); }
+.review-canvas-card[data-review-mark='changed'] { border-color: var(--gc-amber); }
+.review-canvas-card[data-review-mark='changed'] :deep(.diff-line-body[data-origin='addition']) { background: color-mix(in srgb, var(--gc-amber) 18%, transparent); }
+.review-canvas-card :deep([data-review-new-line='true']) { background: color-mix(in srgb, var(--gc-amber) 18%, transparent); }
 .review-canvas-older-head { position: absolute; right: var(--gc-size-8); bottom: var(--gc-size-8); z-index: 1; border-radius: var(--gc-size-6); background: var(--gc-panel); padding: var(--gc-size-2) var(--gc-size-6); color: var(--gc-amber); font-size: var(--gc-size-10_5); }
 .review-canvas-card.current { box-shadow: 0 0 0 var(--gc-size-2) var(--gc-review-anchor-ring); }
 .review-canvas-header { display: flex; min-width: 0; min-height: 0; max-height: 100%; overflow: hidden; align-items: flex-start; gap: var(--gc-size-8); }

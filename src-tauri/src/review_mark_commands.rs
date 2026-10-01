@@ -15,7 +15,7 @@ pub async fn set_review_mark(
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
 ) -> Result<ReviewMarkSet, IpcError> {
-    validate_review_mark_scope(
+    let content_anchor = validate_review_mark_scope(
         &request.review,
         &request.scope,
         Some(&request.node_id),
@@ -23,7 +23,10 @@ pub async fn set_review_mark(
         &provider,
     )
     .await?;
-    store.set_review_mark(request.scope.clone(), request.node_id).await.map_err(IpcError::from)?;
+    store
+        .set_review_mark(request.scope.clone(), request.node_id, content_anchor)
+        .await
+        .map_err(IpcError::from)?;
     store.list_review_marks(request.scope).await.map_err(IpcError::from)
 }
 

@@ -39,6 +39,7 @@ fn invalid(reason: impl Into<String>) -> Error {
 #[derive(Debug, Clone)]
 pub(crate) struct SectionFacts {
     pub id: String,
+    pub content_anchor: String,
     pub change_kind: ReviewChangeKind,
     pub tokens: HunkTokens,
 }

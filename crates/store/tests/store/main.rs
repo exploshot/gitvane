@@ -90,6 +90,8 @@ mod sql_migration_review_analysis;
 mod sql_migration_review_analysis_chunks;
 #[path = "../sql_migration_review_analysis_v2.rs"]
 mod sql_migration_review_analysis_v2;
+#[path = "../sql_migration_review_mark_content_anchor.rs"]
+mod sql_migration_review_mark_content_anchor;
 #[path = "../sql_migration_review_marks.rs"]
 mod sql_migration_review_marks;
 #[path = "../sql_migration_stack_binding_source_repository.rs"]

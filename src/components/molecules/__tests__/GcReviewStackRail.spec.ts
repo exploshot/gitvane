@@ -96,8 +96,8 @@ it('mutes an unrelated stack', () => {
 it('counts section marks and per-file folds without an extra file mark', () => {
   const fixture = analysis(1)
   const file = fixture.files[0]!
-  file.sectionTree = { branches: [], sections: [{ id: 'section', title: 'Section', reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Why', changedLineRanges: [], ranking: file.ranking }] }
-  useReviewMarksStore().marks.current = [{ headOid: fixture.scope.headOid, nodeId: { kind: 'section', fileId: file.id, sectionId: 'section' } }]
+  file.sectionTree = { branches: [], sections: [{ id: 'section', contentAnchor: 'd'.repeat(64), title: 'Section', reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Why', changedLineRanges: [], ranking: file.ranking }] }
+  useReviewMarksStore().marks.current = [{ headOid: fixture.scope.headOid, nodeId: { kind: 'section', fileId: file.id, sectionId: 'section' }, contentAnchor: null }]
   const wrapper = mount(GcReviewStackRail, { props: { analysis: fixture, selectedStackId: 'stack-0', foldedSectionIds: ['section:stack-0:section'] } })
   expect(wrapper.get('[data-review-progress]').text()).toBe('1 of 1 reviewed')
   expect(wrapper.get('[data-review-file]').text()).toContain('1 folded')

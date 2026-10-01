@@ -467,6 +467,7 @@ diesel::table! {
         node_kind -> Text,
         file_id -> Text,
         section_id -> Text,
+        content_anchor -> Nullable<Text>,
     }
 }
 

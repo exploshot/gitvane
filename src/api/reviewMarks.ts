@@ -23,6 +23,9 @@ function mark(value: unknown): value is ReviewMark {
   if (typeof value !== 'object' || value === null) return false
   const fields = value as Record<string, unknown>
   if (!boundedText(fields.headOid, REVIEW_MARK_LIMITS.maxHeadOidBytes)) return false
+  if (fields.contentAnchor !== null && (typeof fields.contentAnchor !== 'string'
+    || fields.contentAnchor.length !== REVIEW_MARK_LIMITS.contentAnchorHexLength
+    || !REVIEW_MARK_LIMITS.contentAnchorPattern.test(fields.contentAnchor))) return false
   const node = fields.nodeId
   if (typeof node !== 'object' || node === null) return false
   const id = node as Record<string, unknown>

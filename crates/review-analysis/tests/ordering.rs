@@ -1069,11 +1069,8 @@ fn review_order_diverges_from_hunk_order_inside_a_file() {
         .as_ref()
         .expect("the engine has a section tree");
     assert_eq!(sections.sections.len(), ENGINE_SECTION_COUNT);
-    assert_eq!(
-        sections.sections.iter().map(|section| section.id.as_str()).collect::<Vec<_>>(),
-        vec!["section-0001", "section-0002"],
-        "sections are not in hunk order"
-    );
+    assert_ne!(sections.sections[0].id, sections.sections[1].id);
+    assert!(sections.sections.iter().all(|section| section.id.starts_with("section-")));
     assert_eq!(
         sections.sections.iter().map(|section| section.ranking.order_rank).collect::<Vec<_>>(),
         vec![1, 0],
@@ -1081,8 +1078,59 @@ fn review_order_diverges_from_hunk_order_inside_a_file() {
     );
     assert_eq!(sections.branches.len(), ENGINE_SECTION_COUNT - 1);
     let branch = sections.branches.first().expect("the engine section tree has a branch");
-    assert_eq!(branch.parent_id, "section-0002");
-    assert_eq!(branch.child_id, "section-0001");
+    assert_eq!(branch.parent_id, sections.sections[1].id);
+    assert_eq!(branch.child_id, sections.sections[0].id);
+}
+
+#[test]
+fn section_identity_survives_head_moves_and_content_anchor_detects_changed_lines() {
+    let mut fixture = fixture();
+    let first = analyze(&fixture);
+    let first_sections =
+        &file_of(&first, ENGINE_PATH).section_tree.as_ref().expect("engine sections").sections;
+    assert!(first_sections.len() >= ENGINE_SECTION_COUNT);
+    fixture
+        .inventory
+        .files
+        .iter_mut()
+        .find(|file| file.path == ENGINE_PATH)
+        .expect("engine inventory file")
+        .id = "file-moved".to_owned();
+    fs::write(fixture.directory.path().join(DOCS_PATH), "Later release note.\n")
+        .expect("update unrelated file");
+    let repository = Repository::open(fixture.directory.path()).expect("open fixture");
+    fixture.inventory.scope.head_oid = commit(&repository, "unrelated head move");
+    let unchanged = analyze(&fixture);
+    let unchanged_sections = &file_of(&unchanged, ENGINE_PATH)
+        .section_tree
+        .as_ref()
+        .expect("unchanged engine sections")
+        .sections;
+    assert_eq!(unchanged_sections.len(), first_sections.len());
+    for (before, after) in first_sections.iter().zip(unchanged_sections) {
+        assert_eq!(before.id, after.id);
+        assert_eq!(before.content_anchor, after.content_anchor);
+    }
+    fs::write(
+        fixture.directory.path().join(ENGINE_PATH),
+        engine_source(
+            "pub fn describe_total() -> u32 { 2 }",
+            "pub fn compute_total(count: u32) -> u32 { count }",
+        ),
+    )
+    .expect("update reviewed section");
+    fixture.inventory.scope.head_oid = commit(&repository, "changed reviewed section");
+    let changed = analyze(&fixture);
+    let changed_sections = &file_of(&changed, ENGINE_PATH)
+        .section_tree
+        .as_ref()
+        .expect("changed engine sections")
+        .sections;
+    assert_eq!(changed_sections.len(), first_sections.len());
+    assert_eq!(changed_sections[0].id, first_sections[0].id);
+    assert_ne!(changed_sections[0].content_anchor, first_sections[0].content_anchor);
+    assert_eq!(changed_sections[1].id, first_sections[1].id);
+    assert_eq!(changed_sections[1].content_anchor, first_sections[1].content_anchor);
 }
 
 #[test]

@@ -1,11 +1,11 @@
 import { defineStore } from 'pinia'
 import { clearReviewMark, listReviewMarks, setReviewMark } from '@/api/reviewMarks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
-import type { ReviewAnalysis, ReviewAnalysisScope, ReviewMarkSet, ReviewNodeId, ReviewStack, WorkspaceReview } from '@/types/generated/bindings'
+import type { ReviewAnalysis, ReviewAnalysisScope, ReviewMark, ReviewMarkSet, ReviewNodeId, ReviewStack, WorkspaceReview } from '@/types/generated/bindings'
 
 import { errorMessage } from '@/utils/ipcError'
 
-export type ReviewMarkStatus = 'unreviewed' | 'reviewed' | 'olderHead'
+export type ReviewMarkStatus = 'unreviewed' | 'reviewed' | 'changed' | 'new' | 'olderHead'
 
 const EMPTY_MARKS: ReviewMarkSet = { current: [], olderHead: [] }
 
@@ -13,6 +13,10 @@ function nodeKey(node: ReviewNodeId): string {
   return node.kind === 'file'
     ? JSON.stringify([node.kind, node.fileId])
     : JSON.stringify([node.kind, node.fileId, node.sectionId])
+}
+
+function stableNodeKey(node: ReviewNodeId): string {
+  return node.kind === 'section' ? JSON.stringify([node.kind, node.sectionId]) : nodeKey(node)
 }
 
 function scopeKey(scope: ReviewAnalysisScope): string {
@@ -25,6 +29,8 @@ export const useReviewMarksStore = defineStore('reviewMarks', {
     review: null as WorkspaceReview | null,
     scope: null as ReviewAnalysisScope | null,
     marks: { ...EMPTY_MARKS } as ReviewMarkSet,
+    sectionAnchors: {} as Record<string, string>,
+    currentSectionsById: {} as Record<string, ReviewNodeId>,
     pending: false,
     error: null as string | null,
     generation: 0,
@@ -33,12 +39,26 @@ export const useReviewMarksStore = defineStore('reviewMarks', {
     currentNodeKeys(state): ReadonlySet<string> {
       return new Set(state.marks.current.map(mark => nodeKey(mark.nodeId)))
     },
-    olderNodeKeys(state): ReadonlySet<string> {
-      return new Set(state.marks.olderHead.map(mark => nodeKey(mark.nodeId)))
+    olderMarksByKey(state): ReadonlyMap<string, ReviewMark> {
+      return new Map(state.marks.olderHead.map(mark => [stableNodeKey(mark.nodeId), mark]))
+    },
+    hasOlderSections(state): boolean {
+      return state.marks.olderHead.some(mark => mark.nodeId.kind === 'section')
     },
   },
   actions: {
-    async activate(review: WorkspaceReview, scope: ReviewAnalysisScope): Promise<void> {
+    async activate(review: WorkspaceReview, scope: ReviewAnalysisScope, analysis?: ReviewAnalysis): Promise<void> {
+      this.sectionAnchors = {}
+      this.currentSectionsById = {}
+      if (analysis !== undefined) {
+        for (const file of analysis.files) {
+          for (const section of file.sectionTree?.sections ?? []) {
+            const node: ReviewNodeId = { kind: 'section', fileId: file.id, sectionId: section.id }
+            this.sectionAnchors[stableNodeKey(node)] = section.contentAnchor
+            this.currentSectionsById[section.id] = node
+          }
+        }
+      }
       const key = scopeKey(scope)
       if (this.scopeKey === key && this.review?.connectionId === review.connectionId) return
       const generation = ++this.generation
@@ -60,8 +80,20 @@ export const useReviewMarksStore = defineStore('reviewMarks', {
     status(node: ReviewNodeId): ReviewMarkStatus {
       const key = nodeKey(node)
       if (this.currentNodeKeys.has(key)) return 'reviewed'
-      if (this.olderNodeKeys.has(key)) return 'olderHead'
+      const stableKey = stableNodeKey(node)
+      const older = this.olderMarksByKey.get(stableKey)
+      if (older !== undefined) {
+        const currentAnchor = this.sectionAnchors[stableKey]
+        if (older.contentAnchor !== null && currentAnchor !== undefined) {
+          return older.contentAnchor === currentAnchor ? 'reviewed' : 'changed'
+        }
+        return 'olderHead'
+      }
+      if (node.kind === 'section' && this.sectionAnchors[stableKey] !== undefined && this.hasOlderSections) return 'new'
       return 'unreviewed'
+    },
+    currentSection(node: ReviewNodeId): ReviewNodeId | null {
+      return node.kind === 'section' ? this.currentSectionsById[node.sectionId] ?? null : null
     },
     async toggle(node: ReviewNodeId): Promise<void> {
       const review = this.review

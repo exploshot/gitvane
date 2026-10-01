@@ -46,8 +46,6 @@ const MAX_PAGE_NODES: u32 = 5_000;
 const PAGE_LOOKAHEAD_NODES: usize = 1;
 const MAX_SEED_TIPS: usize = 10_000;
 const MAX_GRAPH_PARENT_WALK_TIME: Duration = Duration::from_secs(5);
-const HIDDEN: u8 = 1;
-const PARENT: u8 = 2;
 const MAX_REVISION_BYTES: usize = 4096;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const MAX_AGE: Duration = Duration::from_secs(600);
@@ -1025,7 +1023,9 @@ fn visible_graph_parents_batch(
     walk: GraphParentWalkOptions,
     selection_steps: &mut usize,
 ) -> Result<Vec<Vec<String>>, Error> {
+    let deadline = walk.deadline()?;
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
+        check_graph_parent_deadline(deadline)?;
         return Ok(parent_rows
             .iter()
             .map(|row| {
@@ -1043,6 +1043,7 @@ fn visible_graph_parents_batch(
     let mut parents = parent_set.iter().cloned().collect::<Vec<_>>();
     parents.sort();
     if parents.is_empty() {
+        check_graph_parent_deadline(deadline)?;
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
     let options = [
@@ -1050,7 +1051,6 @@ fn visible_graph_parents_batch(
         OID_RECORD_FORMAT.to_owned(),
         NO_COMMIT_HEADER_OPTION.to_owned(),
     ];
-    let deadline = walk.deadline()?;
     let command = git_rev_list_command(repo, &options, &parents, &[], filter, walk.environment)?;
     let mut stream = GitLogStream::spawn(command)?;
     let selected = (|| -> Result<HashSet<String>, Error> {
@@ -1098,63 +1098,19 @@ fn visible_graph_parents_batch(
         .collect::<Result<HashMap<_, _>, Error>>()?;
     visible_parents.retain(|oid, _| !hidden_tips.contains(oid));
     if !visible_parents.is_empty() && !hidden_tips.is_empty() {
-        let mut flags = HashMap::<Oid, u8>::new();
-        let mut queue = BinaryHeap::<(i64, Oid)>::new();
-        let mut queued = HashSet::new();
-        let mut parent_only = HashSet::new();
-        for tip in hidden_tips {
-            let commit = repo.find_commit(tip).map_err(|error| git_err(PAGE_OPERATION, error))?;
-            flags.insert(tip, HIDDEN);
-            queued.insert(tip);
-            queue.push((commit.time().seconds(), tip));
-        }
+        let hidden_tips = hidden_tips.into_iter().collect::<Vec<_>>();
+        let mut hidden_parents = Vec::new();
         for parent in visible_parents.keys() {
-            let commit =
-                repo.find_commit(*parent).map_err(|error| git_err(PAGE_OPERATION, error))?;
-            flags.insert(*parent, PARENT);
-            queued.insert(*parent);
-            parent_only.insert(*parent);
-            queue.push((commit.time().seconds(), *parent));
-        }
-        while let Some((_, oid)) = queue.pop() {
             check_graph_parent_deadline(deadline)?;
-            queued.remove(&oid);
-            let current = *flags
-                .get(&oid)
-                .ok_or_else(|| invalid("filtered graph parent has no paint state"))?;
-            parent_only.remove(&oid);
-            if current != PARENT && parent_only.is_empty() {
-                break;
+            if repo
+                .graph_reachable_from_any(*parent, &hidden_tips)
+                .map_err(|error| git_err(PAGE_OPERATION, error))?
+            {
+                hidden_parents.push(*parent);
             }
-            let commit = repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
-            for parent in commit.parent_ids() {
-                let state = flags.entry(parent).or_insert(0);
-                let gained = current & !*state;
-                if gained == 0 {
-                    continue;
-                }
-                if *state == PARENT {
-                    parent_only.remove(&parent);
-                }
-                *state |= current;
-                if *state == PARENT {
-                    parent_only.insert(parent);
-                }
-                if *state & HIDDEN != 0 {
-                    visible_parents.remove(&parent);
-                }
-                if visible_parents.is_empty() {
-                    break;
-                }
-                if queued.insert(parent) {
-                    let ancestor =
-                        repo.find_commit(parent).map_err(|error| git_err(PAGE_OPERATION, error))?;
-                    queue.push((ancestor.time().seconds(), parent));
-                }
-            }
-            if visible_parents.is_empty() || parent_only.is_empty() {
-                break;
-            }
+        }
+        for parent in hidden_parents {
+            visible_parents.remove(&parent);
         }
     }
     check_graph_parent_deadline(deadline)?;

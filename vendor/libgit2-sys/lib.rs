@@ -4103,6 +4103,13 @@ extern "C" {
         ancestor: *const git_oid,
     ) -> c_int;
 
+    pub fn git_graph_reachable_from_any(
+        repo: *mut git_repository,
+        commit: *const git_oid,
+        descendants: *const git_oid,
+        length: size_t,
+    ) -> c_int;
+
     pub fn git_diff_format_email(
         out: *mut git_buf,
         diff: *mut git_diff,

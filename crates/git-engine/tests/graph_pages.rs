@@ -4047,29 +4047,38 @@ fn filtered_graph_parents_share_hidden_tip_ancestry() {
 
 #[test]
 fn filtered_graph_keeps_side_branch_parent_and_hides_hidden_ancestor() {
-    let fixture = Fixture::new();
-    let root = fixture.commit(1, &[], "root");
-    let visible = fixture.commit(3, &[root], "visible parent");
-    let hidden_parent = fixture.commit(4, &[root], "hidden parent");
-    let hidden_tip = fixture.commit(5, &[hidden_parent], "hidden tip");
-    let tip = fixture.commit(6, &[visible, hidden_parent], "tip");
-    fixture.tip("refs/heads/main", tip);
-    let case = LogCase::new(tip, &[hidden_tip], None, 1);
-    let store = GraphPageStore::new_portable(test_limits()).unwrap();
-    let page = case_page(&store, &fixture, &case, true, None, 1).unwrap();
-    assert_eq!(page.nodes.len(), 1);
-    assert_eq!(page.nodes[0].parents, vec![visible.to_string(), hidden_parent.to_string()]);
-    let rendered = git_engine::render_graph_page_with_details(
-        fixture.path(),
-        None,
-        &page,
-        true,
-        &case.hidden,
-        &case.filter,
-        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
-    )
-    .unwrap();
-    assert_eq!(rendered.resolved_parents, vec![vec![visible.to_string()]]);
+    const ROOT_TIME: i64 = 1;
+    const SKEWED_HIDDEN_CHILD_TIME: i64 = 2;
+    const VISIBLE_PARENT_TIME: i64 = 3;
+    const HIDDEN_PARENT_TIME: i64 = 4;
+    const ORDERED_HIDDEN_CHILD_TIME: i64 = 5;
+    const TIP_TIME: i64 = 6;
+    for hidden_child_time in [ORDERED_HIDDEN_CHILD_TIME, SKEWED_HIDDEN_CHILD_TIME] {
+        let fixture = Fixture::new();
+        let root = fixture.commit(ROOT_TIME, &[], "root");
+        let visible = fixture.commit(VISIBLE_PARENT_TIME, &[root], "visible parent");
+        let hidden_parent = fixture.commit(HIDDEN_PARENT_TIME, &[root], "hidden parent");
+        let hidden_child = fixture.commit(hidden_child_time, &[hidden_parent], "hidden child");
+        let tip = fixture.commit(TIP_TIME, &[visible, hidden_parent], "tip");
+        fixture.tip("refs/heads/main", tip);
+        fixture.tip("refs/heads/hidden", hidden_child);
+        let case = LogCase::new(tip, &[hidden_child], None, 1);
+        let store = GraphPageStore::new_portable(test_limits()).unwrap();
+        let page = case_page(&store, &fixture, &case, true, None, 1).unwrap();
+        assert_eq!(page.nodes.len(), 1);
+        assert_eq!(page.nodes[0].parents, vec![visible.to_string(), hidden_parent.to_string()]);
+        let rendered = git_engine::render_graph_page_with_details(
+            fixture.path(),
+            None,
+            &page,
+            true,
+            &case.hidden,
+            &case.filter,
+            test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+        )
+        .unwrap();
+        assert_eq!(rendered.resolved_parents, vec![vec![visible.to_string()]]);
+    }
 }
 
 #[test]

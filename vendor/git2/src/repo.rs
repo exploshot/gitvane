@@ -2730,6 +2730,20 @@ impl Repository {
         }
     }
 
+    pub fn graph_reachable_from_any(&self, commit: Oid, descendants: &[Oid]) -> Result<bool, Error> {
+        let raw_descendants =
+            descendants.iter().map(|oid| unsafe { *oid.raw() }).collect::<Vec<_>>();
+        unsafe {
+            let rv = try_call!(raw::git_graph_reachable_from_any(
+                self.raw(),
+                commit.raw(),
+                raw_descendants.as_ptr(),
+                raw_descendants.len()
+            ));
+            Ok(rv != 0)
+        }
+    }
+
     /// Read the reflog for the given reference
     ///
     /// If there is no reflog file for the given reference yet, an empty reflog

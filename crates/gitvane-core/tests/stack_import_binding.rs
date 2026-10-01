@@ -514,6 +514,20 @@ async fn ambiguous_remote_and_unmatched_host_report_local_reasons() {
 }
 
 #[tokio::test]
+async fn malformed_existing_remote_propagates_validation_error() {
+    let source = FakeSource::new(vec![account(GITHUB_HOST)]);
+    let remotes = vec![RemoteEntry {
+        name: "origin".to_owned(),
+        sanitized_url: format!("https://{GITHUB_HOST}/owner"),
+    }];
+    let result =
+        import_provider_observations(&source, &remotes, ForeignStackTool::GhStack, &preview())
+            .await;
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(source.repository_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn invalid_preview_aborts_before_provider_access() {
     let source = FakeSource::new(vec![account(GITHUB_HOST)]);
     let remotes = vec![remote("origin", GITHUB_HOST, REPOSITORY_PATH)];

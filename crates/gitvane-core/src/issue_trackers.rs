@@ -98,7 +98,7 @@ struct CachedProjectList {
 }
 
 pub struct ProjectListCache {
-    lists: Mutex<HashMap<String, CachedProjectList>>,
+    lists: Mutex<HashMap<String, Arc<Mutex<Option<CachedProjectList>>>>>,
 }
 
 impl ProjectListCache {
@@ -117,27 +117,44 @@ impl ProjectListCache {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>>,
     {
-        let mut lists = self.lists.lock().await;
-        if let Some(cached) = lists.get(connection_id) {
-            let age = cached.fetched_at.elapsed().as_secs();
-            let reusable = match &cached.result {
-                Ok(projects) => {
-                    age < PROJECT_LIST_CACHE_AGE_SECONDS
-                        && (!refresh_on_miss
-                            || pending.iter().all(|prefix| projects.contains(prefix)))
-                }
-                Err(_) => age < PROJECT_FAILURE_RETRY_SECONDS,
+        loop {
+            let entry = {
+                let mut lists = self.lists.lock().await;
+                Arc::clone(
+                    lists
+                        .entry(connection_id.to_owned())
+                        .or_insert_with(|| Arc::new(Mutex::new(None))),
+                )
             };
-            if reusable {
-                return Ok(cached.result.clone());
+            let mut cached_entry = entry.lock().await;
+            let lists = self.lists.lock().await;
+            let current = lists.get(connection_id).is_some_and(|value| Arc::ptr_eq(value, &entry));
+            if !current {
+                continue;
             }
+            if let Some(cached) = cached_entry.as_ref() {
+                let age = cached.fetched_at.elapsed().as_secs();
+                let reusable = match &cached.result {
+                    Ok(projects) => {
+                        age < PROJECT_LIST_CACHE_AGE_SECONDS
+                            && (!refresh_on_miss
+                                || pending.iter().all(|prefix| projects.contains(prefix)))
+                    }
+                    Err(_) => age < PROJECT_FAILURE_RETRY_SECONDS,
+                };
+                if reusable {
+                    return Ok(cached.result.clone());
+                }
+            }
+            drop(lists);
+            let fetched = fetch().await?;
+            let lists = self.lists.lock().await;
+            if lists.get(connection_id).is_some_and(|value| Arc::ptr_eq(value, &entry)) {
+                *cached_entry =
+                    Some(CachedProjectList { result: fetched.clone(), fetched_at: Instant::now() });
+            }
+            return Ok(fetched);
         }
-        let fetched = fetch().await?;
-        lists.insert(
-            connection_id.to_owned(),
-            CachedProjectList { result: fetched.clone(), fetched_at: Instant::now() },
-        );
-        Ok(fetched)
     }
 
     pub async fn invalidate(&self, connection_id: &str) {

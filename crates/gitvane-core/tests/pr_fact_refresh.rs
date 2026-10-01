@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gitvane_core::pr_fact_refresh::{
     FactRefreshConnection, FactRefreshEmitter, FactRefreshQueue, PrFactRefreshOutcome,
+    TARGET_LISTING_RETRY_SECONDS,
 };
 use gitvane_core::provider_adapter::{
     sync_pull_requests_for_adapter, sync_pull_requests_for_adapter_full, Adapter,
@@ -1398,7 +1399,7 @@ async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn shared_queue_reports_target_listing_failure_without_a_tauri_service() {
     let directory = tempfile::tempdir().unwrap();
     let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
@@ -1415,4 +1416,14 @@ async fn shared_queue_reports_target_listing_failure_without_a_tauri_service() {
     let event = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
     assert_eq!(event.provider_account_id, "account");
     assert_eq!(event.outcome, PrFactRefreshOutcome::TargetListingFailed);
+    tokio::task::yield_now().await;
+    assert!(receiver.try_recv().is_err());
+    tokio::time::advance(Duration::from_secs(TARGET_LISTING_RETRY_SECONDS - 1)).await;
+    tokio::task::yield_now().await;
+    assert!(receiver.try_recv().is_err());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let retried = receiver.recv().await.unwrap();
+    assert_eq!(retried.provider_account_id, "account");
+    assert_eq!(retried.outcome, PrFactRefreshOutcome::TargetListingFailed);
+    queue.cancel("account").await;
 }

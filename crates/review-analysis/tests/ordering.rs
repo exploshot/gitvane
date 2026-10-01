@@ -709,7 +709,7 @@ fn script_side_effect_import_creates_module_dependency() {
     let analysis = analyze(&fixture);
     let importers = import_sources(&analysis, SIDE_EFFECT_IMPORTER_PATH);
 
-    assert!(importers.len() >= 1);
+    assert!(!importers.is_empty());
     assert_eq!(importers, BTreeSet::from([SIDE_EFFECT_MODULE_PATH.to_string()]));
 }
 

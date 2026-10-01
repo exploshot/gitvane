@@ -18,6 +18,7 @@ const commands = vi.hoisted(() => ({
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
+  reconcileReviewDraftAnchors: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
@@ -99,6 +100,24 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pull-request-42' })
   setActivePinia(createPinia())
+})
+
+describe('review draft head reconciliation', () => {
+  it('saves the new head, re-anchors pending comments, and exposes orphaned drafts', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { repoPath: '/path', draft: draft({ comments: [comment()] }) })
+    commands.saveReviewDraft.mockImplementation(async (request: SaveReviewDraftRequest) => ({ status: 'ok', data: {
+      ...request, state: 'drafting', comments: request.comments.map(entry => ({ ...entry, anchorState: 'stale' })),
+    } }))
+    commands.reconcileReviewDraftAnchors.mockResolvedValue({ status: 'ok', data: { outcomes: [{
+      kind: 'orphaned', commentId: 'comment-1', previous: {}, reason: 'missing', snippet: {},
+    }] } })
+    const nextHead = 'd'.repeat(40)
+    expect(await store.reconcileOnHeadMove(TAB_ID, 'a'.repeat(40), nextHead)).toBe(true)
+    expect(commands.saveReviewDraft).toHaveBeenCalledWith(expect.objectContaining({ headOid: nextHead }))
+    expect(commands.reconcileReviewDraftAnchors).toHaveBeenCalledWith('/path', 'draft-1')
+    expect(store.orphanedAnchors[TAB_ID]).toEqual(['comment-1'])
+  })
 })
 
 describe('useReviewDraftsStore register', () => {

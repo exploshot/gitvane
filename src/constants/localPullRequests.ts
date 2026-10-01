@@ -4,6 +4,7 @@ import type {
   IpcError,
   LocalMergeRefusal,
   LocalPullRequestCreateRefusal,
+  LocalPullRequestAdvanceRefusal,
   LocalPullRequestDiffRefusal,
   LocalPullRequestReadRefusal,
   LocalPullRequestState,
@@ -63,6 +64,9 @@ export const LOCAL_PULL_REQUEST_COPY = {
   targetBranchPlaceholder: 'main',
   mergeSucceeded: 'Local pull request merged.',
   refresh: 'Refresh',
+  advance: 'Advance head', advanceHeadLabel: 'New head branch',
+  advanceSucceeded: 'Local pull request head advanced.',
+  advanceFailed: 'Could not advance the local pull request head.',
   back: 'Back to pull requests',
   state: {
     open: 'Open',
@@ -88,6 +92,13 @@ export function localPullRequestCreateRefusal(reason: LocalPullRequestCreateRefu
   return reason.data.observedRevisionOid === null
     ? 'A local pull request with this identity already exists.'
     : `A local pull request with this identity already exists at ${reason.data.observedRevisionOid}.`
+}
+
+export function localPullRequestAdvanceRefusal(reason: LocalPullRequestAdvanceRefusal): string {
+  if (reason.kind === 'Missing') return LOCAL_PULL_REQUEST_COPY.missing
+  if (reason.kind === 'Busy') return LOCAL_PULL_REQUEST_COPY.advanceFailed
+  if (reason.kind === 'Corrupt') return reason.data.cause
+  return `The local pull request changed to ${reason.data.observedRevisionOid ?? reason.data.expectedRevisionOid}. Refresh and try again.`
 }
 
 export function localPullRequestDiffRefusal(reason: LocalPullRequestDiffRefusal): string {

@@ -26,6 +26,9 @@ export const PROVIDER_COPY = {
   files: 'Files changed', comments: 'Review comments', checks: 'Checks',
   description: 'Description',
   noComments: 'No review comments.', noChecks: 'No checks reported for this head.',
+  openJobLog: 'Open job log', closeJobLog: 'Close job log', jobLogLoading: 'Loading job log…',
+  jobLogFailed: 'Could not load the job log.', jobLogMismatch: 'The provider returned a different job log.',
+  jobLogTruncated: 'This log was truncated by the provider.',
   draft: 'Draft', fork: 'From a fork', resolved: 'Resolved', outdated: 'Outdated',
   review: 'Submit a review', reviewBody: 'Review comment', comment: 'Comment', approve: 'Approve', requestChanges: 'Request changes',
   submit: 'Submit review', submitting: 'Submitting…', confirmed: 'Review submitted',
@@ -72,6 +75,7 @@ export const PROVIDER_ENDPOINTS = {
 } as const
 
 export const PROVIDER_PAGE_LIMIT = 20
+export const PROVIDER_TERMINAL_CHECK_STATUSES = ['completed', 'failed', 'success', 'canceled', 'cancelled', 'skipped', 'timed_out'] as const
 
 export const PROVIDER_SIGN_IN_POLL = {
   defaultSeconds: 5,

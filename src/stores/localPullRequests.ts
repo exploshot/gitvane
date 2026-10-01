@@ -13,6 +13,7 @@ import {
   localMergeRefusal,
   localMergeTargetBranch,
   localPullRequestCreateRefusal,
+  localPullRequestAdvanceRefusal,
   localPullRequestDiffRefusal,
   localPullRequestReadRefusal,
   localReviewThreadRefusal,
@@ -80,6 +81,9 @@ export interface LocalReviewState {
   mergeError: string | null
   mergeRefusal: LocalMergeRefusal | null
   mergeNotice: string | null
+  advancePending: boolean
+  advanceError: string | null
+  advanceNotice: string | null
 }
 
 interface LocalPullRequestsState {
@@ -243,6 +247,9 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         mergeError: null,
         mergeRefusal: null,
         mergeNotice: null,
+        advancePending: false,
+        advanceError: null,
+        advanceNotice: null,
       }
     },
     closeReview(tabId: string): void {
@@ -502,6 +509,38 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         return false
       } finally {
         review.checksLoading = false
+      }
+    },
+    async advance(tabId: string, headRef: string): Promise<boolean> {
+      const review = this.reviews[tabId]
+      if (review === undefined || review.record === null || review.advancePending || headRef.trim().length === 0) return false
+      review.advancePending = true
+      review.advanceError = null
+      review.advanceNotice = null
+      try {
+        const result = await commands.advanceLocalPullRequest({
+          repository_path: review.identity.repoPath,
+          id: review.identity.localPullRequestId,
+          expected_revision_oid: review.record.revision_oid,
+          head: branchSource(headRef.trim()),
+        })
+        if (result.status === 'error') { review.advanceError = result.error.message; return false }
+        if (result.data.kind === 'Refused') {
+          review.advanceError = localPullRequestAdvanceRefusal(result.data.data.reason)
+          return false
+        }
+        review.record = markRaw(result.data.data.record)
+        if (this.repoPath === review.identity.repoPath) {
+          this.records = markRaw(this.records.map(record => record.id === review.record?.id ? result.data.data.record : record))
+        }
+        await this.loadReview(tabId)
+        review.advanceNotice = LOCAL_PULL_REQUEST_COPY.advanceSucceeded
+        return true
+      } catch (reason: unknown) {
+        review.advanceError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.advanceFailed)
+        return false
+      } finally {
+        review.advancePending = false
       }
     },
     async merge(

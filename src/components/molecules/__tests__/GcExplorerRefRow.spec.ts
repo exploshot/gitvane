@@ -40,6 +40,9 @@ const commands = vi.hoisted(() => ({
   getCommitIdentity: vi.fn(),
   resolveRemoteBranchReview: vi.fn(),
   previewBranchIntegration: vi.fn(),
+  classifyBranchHygiene: vi.fn(),
+  removeBranchAndWorktree: vi.fn(),
+  undoBranchRemoval: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', () => ({
@@ -53,6 +56,7 @@ const { useRepositoryStore } = await import('@/stores/repository')
 const { useIssueTrackerStore } = await import('@/stores/issueTracker')
 const { useWorkspaceStore } = await import('@/stores/workspace')
 const { useReviewTabsStore } = await import('@/stores/reviewTabs')
+const { useToastStore } = await import('@/stores/toasts')
 const GcExplorerRefRow = (await import('@/components/molecules/GcExplorerRefRow.vue')).default
 
 const { labels } = CONTEXT_MENU_COPY
@@ -183,6 +187,41 @@ function mountRow(branch: BranchRef) {
   primeStore()
   return mount(GcExplorerRefRow, { props: { branch }, global: { stubs: { teleport: true } } })
 }
+
+it('deletes a linked branch from its context menu and offers undo', async () => {
+  primeStore()
+  const repository = useRepositoryStore()
+  vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
+  const worktreePath = '/repo-topic'
+  const worktrees = [{ row: { worktree: { path: worktreePath, branchName: localBranch.name,
+    headOid: localBranch.targetSha, locked: false, lockReason: null, prunable: false }, state: null, error: null },
+  dirtyCount: 0, missing: false }]
+  const verdict = { kind: 'landed', evidence: { equivalence: 'reachable', baseTipOid: headBranch.targetSha, matched: [] } }
+  commands.classifyBranchHygiene.mockResolvedValue({ status: 'ok', data: { entries: [{
+    branchName: localBranch.name, tipOid: localBranch.targetSha, verdict,
+    worktrees: [{ path: worktreePath, isCurrent: false, locked: false, cleanliness: 'clean' }],
+  }] } })
+  commands.removeBranchAndWorktree.mockResolvedValue({ status: 'ok', data: {
+    branchName: localBranch.name, removedWorktreePath: worktreePath, backupRef: 'refs/ngg/branch-removal/topic',
+  } })
+  commands.undoBranchRemoval.mockResolvedValue({ status: 'ok', data: {
+    branchName: localBranch.name, restoredTipOid: localBranch.targetSha,
+  } })
+  const wrapper = mount(GcExplorerRefRow, { props: { branch: localBranch, worktrees }, global: { stubs: { teleport: true } } })
+  await wrapper.get('[data-ui="explorer-ref"]').trigger('contextmenu', { clientX: 20, clientY: 20 })
+  await itemFor(wrapper.findAll('[role="menuitem"]'), BRANCH_ACTION_COPY.removeLinkedBranch).trigger('click')
+  await flushPromises()
+  expect(commands.classifyBranchHygiene).toHaveBeenCalledWith(REPO_PATH, headBranch.fullName)
+  await wrapper.get('[data-ui="branch-action.confirm-removal"]').trigger('click')
+  await flushPromises()
+  expect(commands.removeBranchAndWorktree).toHaveBeenCalledWith(REPO_PATH, headBranch.fullName, {
+    branchName: localBranch.name, observedTipOid: localBranch.targetSha, observedVerdict: verdict,
+  })
+  const toast = useToastStore().items.find(item => item.action?.label === BRANCH_ACTION_COPY.restoreBranch)
+  expect(toast).toBeDefined()
+  await useToastStore().act(toast!.id)
+  expect(commands.undoBranchRemoval).toHaveBeenCalledWith(REPO_PATH, localBranch.name)
+})
 
 it.each(['feature/NGG-978', 'issue/NGG-978-fix'])('shows one branch issue chip for %s when two trackers resolve the same key', async name => {
   primeStore()

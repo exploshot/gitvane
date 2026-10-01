@@ -3,21 +3,24 @@ use std::sync::Arc;
 use gitvane_core::provider_adapter::ReviewSubmission;
 use gitvane_core::review_drafts::{
     ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture,
-    compute_anchor_context_hash_in_repository, confirm_review_draft_submission_impl,
-    delete_draft_comment_impl, discard_review_draft_impl, reopen_unconfirmed_review_draft_impl,
+    apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
+    confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
+    plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl, resolve_review_draft_anchors,
     save_review_draft_impl, submit_review_draft_impl,
 };
 use providers::contract::time::SystemClock;
 use shared_errors::Error;
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
-    AnchorContextHashRequest, ReviewDraftDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt,
-    SubmitReviewDraftRequest,
+    AnchorContextHashRequest, ReconcileReviewDraftAnchorsResponse, ReviewDraftDto,
+    SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{GitOperationKind, run_repository_operation};
+use crate::ipc::dispatch::{
+    GitOperationKind, run_repository_operation, run_repository_workdir_operation,
+};
 use crate::provider_commands::{ProviderService, submit_review_to_provider};
 
 impl ReviewDraftProvider for ProviderService {
@@ -116,6 +119,32 @@ pub async fn compute_anchor_context_hash(
         compute_anchor_context_hash_in_repository(&request)
     })
     .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn reconcile_review_draft_anchors(
+    store: State<'_, Arc<store::SqlStore>>,
+    repo_path: String,
+    review_draft_id: String,
+) -> Result<ReconcileReviewDraftAnchorsResponse, IpcError> {
+    let plan = plan_review_draft_anchors(&store, review_draft_id).await.map_err(IpcError::from)?;
+    let requests = plan.stale_requests();
+    let base_oid = plan.base_oid.clone();
+    let head_oid = plan.head_oid.clone();
+    let resolutions =
+        run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |path| {
+            resolve_review_draft_anchors(
+                path.to_string_lossy().into_owned(),
+                base_oid,
+                head_oid,
+                requests,
+            )
+        })
+        .await?;
+    apply_review_draft_anchors(&store, plan, resolutions, &SystemClock)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[cfg(test)]

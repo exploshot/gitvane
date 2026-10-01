@@ -24,9 +24,10 @@ import {
 } from '@/constants/historyActions'
 import type { DirectResetMode } from '@/constants/historyActions'
 import { useRepositoryStore } from '@/stores/repository'
+import { useToastStore } from '@/stores/toasts'
 import { commands } from '@/types/generated/bindings'
 import type {
-  BranchRef, DestructiveOperation, IpcError, IpcErrorCode, PatchApplyOutcome, Result,
+  BranchRef, BranchRemovalRequest, DestructiveOperation, IpcError, IpcErrorCode, PatchApplyOutcome, Result,
   TagCreateOutcome,
 } from '@/types/generated/bindings'
 
@@ -58,6 +59,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   const warnings = ref<string[]>([])
   const prompt = ref<BranchActionPrompt | null>(null)
   const remoteDelete = ref<RemoteDeleteOperation | null>(null)
+  const branchRemoval = ref<{ baseRef: string; request: BranchRemovalRequest; worktreePath: string } | null>(null)
   let epoch = 0
 
   const confirmationPath = computed(() => repoPath.value ?? '')
@@ -103,6 +105,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     prompt.value = null
     confirmation.cancel()
     remoteDelete.value = null
+    branchRemoval.value = null
   })
   onScopeDispose(() => { epoch += 1 })
 
@@ -195,6 +198,69 @@ export function useBranchActions(branch: Ref<BranchRef>) {
       remoteName: opened.remoteName, branchName: opened.branchName, expectedRemoteOid: opened.expectedRemoteOid,
     }), () => REMOTE_DELETE_COPY.deleted(opened.remoteName, opened.branchName), pushWarningMessages)
     if (remoteDelete.value === opened) remoteDelete.value = null
+  }
+
+  async function prepareBranchRemoval(worktreePath: string): Promise<void> {
+    const path = repoPath.value
+    const baseRef = repository.currentBranch?.fullName
+    if (path === null || baseRef === undefined || branch.value.kind !== 'localBranch' || branch.value.isHead) {
+      error.value = copy.removeLinkedBranchUnavailable
+      return
+    }
+    const attempt = ++epoch
+    pending.value = true
+    error.value = null
+    try {
+      const result = await commands.classifyBranchHygiene(path, baseRef)
+      if (attempt !== epoch) return
+      if (result.status === 'error') { error.value = result.error.message; return }
+      const entry = result.data.entries.find(candidate => candidate.branchName === branch.value.name)
+      if (entry === undefined || entry.tipOid === null || entry.tipOid !== branch.value.targetSha
+        || !entry.worktrees.some(tree => tree.path === worktreePath && !tree.isCurrent && !tree.locked && tree.cleanliness === 'clean')
+        || !['landed', 'superseded', 'gone'].includes(entry.verdict.kind)) {
+        error.value = copy.removeLinkedBranchUnavailable
+        return
+      }
+      branchRemoval.value = { baseRef, worktreePath, request: {
+        branchName: branch.value.name, observedTipOid: entry.tipOid, observedVerdict: entry.verdict,
+      } }
+    } catch (reason: unknown) {
+      if (attempt === epoch) error.value = branchActionMessage(reason)
+    } finally {
+      if (attempt === epoch) pending.value = false
+    }
+  }
+
+  function cancelBranchRemoval(): void { if (!pending.value) branchRemoval.value = null }
+
+  async function confirmBranchRemoval(): Promise<void> {
+    const opened = branchRemoval.value
+    const path = repoPath.value
+    if (opened === null || path === null || pending.value) return
+    const attempt = ++epoch
+    pending.value = true
+    error.value = null
+    try {
+      const result = await commands.removeBranchAndWorktree(path, opened.baseRef, opened.request)
+      if (attempt !== epoch) return
+      if (result.status === 'error') { error.value = result.error.message; return }
+      branchRemoval.value = null
+      const branchName = result.data.branchName
+      useToastStore().show({ key: `branch-removal:${path}:${branchName}`, kind: 'success',
+        message: copy.removeLinkedBranchSucceeded(branchName),
+        action: { label: copy.restoreBranch, run: async () => {
+          const undone = await commands.undoBranchRemoval(path, branchName)
+          if (undone.status === 'error') throw new BranchActionFailure(undone.error)
+          useToastStore().show({ key: `branch-removal:${path}:${branchName}`, kind: 'success', message: copy.restoreBranchSucceeded(branchName) })
+          await repository.refreshRepository()
+        } },
+      })
+      if (!await repository.refreshRepository()) error.value = copy.refreshFailed
+    } catch (reason: unknown) {
+      if (attempt === epoch) error.value = branchActionMessage(reason)
+    } finally {
+      if (attempt === epoch) pending.value = false
+    }
   }
 
   function resetTo(mode: DirectResetMode): void {
@@ -294,8 +360,9 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   }
 
   return {
-    pending, error, notice, warnings, prompt, remoteDelete, remoteDeleteReason,
+    pending, error, notice, warnings, prompt, remoteDelete, remoteDeleteReason, branchRemoval,
     requestRemoteDelete, cancelRemoteDelete, confirmRemoteDelete,
+    prepareBranchRemoval, cancelBranchRemoval, confirmBranchRemoval,
     confirmation,
     resetReason, revertReason, mutationReason, upstreamTargets, upstreamReason,
     resetTo, requestResetHard, requestDropCommit, requestRevertCommit, moveCommitDown,

@@ -26,6 +26,7 @@ const localPullRequests = useLocalPullRequestsStore()
 const historyPurge = useHistoryPurgeStore()
 const replies = reactive<Record<string, string>>({})
 const targetBranch = ref('')
+const advanceHeadRef = ref('')
 const mergeConfirmation = ref<LocalMergeConfirmationOperation | null>(null)
 const selectedFile = computed(() => props.review.files.find((file) => diffFilePath(file) === props.review.selectedPath)
   ?? props.review.files[0] ?? null)
@@ -63,6 +64,10 @@ async function confirmMerge(): Promise<void> {
   mergeConfirmation.value = null
 }
 
+async function advanceHead(): Promise<void> {
+  if (await localPullRequests.advance(props.tabId, advanceHeadRef.value)) advanceHeadRef.value = ''
+}
+
 watch(() => props.review.section, (section) => {
   if (section === 'comments') void localPullRequests.loadThreads(props.tabId)
   if (section === 'checks') void localPullRequests.loadChecks(props.tabId)
@@ -71,6 +76,12 @@ watch(() => props.review.section, (section) => {
 
 <template>
   <section class="local-review">
+    <div v-if="review.record?.state === 'open'" class="local-review-actions" data-ui="local-review.advance">
+      <label>{{ copy.advanceHeadLabel }} <input v-model="advanceHeadRef" data-ui="local-review.advance-head-ref"></label>
+      <GcButton :disabled="review.advancePending || advanceHeadRef.trim().length === 0" data-ui="local-review.advance-submit" @click="advanceHead">{{ copy.advance }}</GcButton>
+      <p v-if="review.advanceError" role="alert">{{ review.advanceError }}</p>
+      <p v-if="review.advanceNotice" role="status">{{ review.advanceNotice }}</p>
+    </div>
     <nav class="local-review-tabs" :aria-label="copy.title">
       <button type="button" :class="{ active: review.section === 'files' }" @click="showSection('files')">
         {{ copy.files }} ({{ review.files.length }})

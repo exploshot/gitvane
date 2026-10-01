@@ -21,6 +21,7 @@ const commands = vi.hoisted(() => ({
   getLatestLocalCheckRun: vi.fn(),
   runLocalChecks: vi.fn(),
   mergeLocalPullRequest: vi.fn(),
+  advanceLocalPullRequest: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async () => {
@@ -78,6 +79,9 @@ function review(section: LocalReviewState['section'] = 'files'): LocalReviewStat
     mergeError: null,
     mergeRefusal: null,
     mergeNotice: null,
+    advancePending: false,
+    advanceError: null,
+    advanceNotice: null,
   }
 }
 
@@ -88,6 +92,31 @@ function mountReview(activeReview: LocalReviewState) {
     global: { stubs: { GcVirtualDiff: true, GcDestructiveConfirmation: true } },
   })
 }
+
+describe('local pull request head advance', () => {
+  it('advances from the review action and refreshes the record', async () => {
+    const activeReview = review()
+    const store = useLocalPullRequestsStore()
+    const refreshed = vi.spyOn(store, 'loadReview').mockResolvedValue(true)
+    const advanced = { ...activeReview.record!, head_oid: 'd'.repeat(40), revision: 1, revision_oid: 'e'.repeat(40) }
+    commands.advanceLocalPullRequest.mockResolvedValue({ status: 'ok', data: {
+      kind: 'Advanced', data: { record: advanced, projection: { kind: 'Current' } },
+    } })
+    const wrapper = mountReview(activeReview)
+    await wrapper.get('[data-ui="local-review.advance-head-ref"]').setValue('topic-next')
+    await wrapper.get('[data-ui="local-review.advance-submit"]').trigger('click')
+    await flushPromises()
+    expect(commands.advanceLocalPullRequest).toHaveBeenCalledWith({
+      repository_path: activeReview.identity.repoPath,
+      id: activeReview.identity.localPullRequestId,
+      expected_revision_oid: 'c'.repeat(40),
+      head: { kind: 'Branch', data: { name: 'topic-next' } },
+    })
+    expect(refreshed).toHaveBeenCalledWith(TAB_ID)
+    expect(wrapper.get('[data-ui="local-review.advance"]').text()).toContain(LOCAL_PULL_REQUEST_COPY.advanceSucceeded)
+    wrapper.unmount()
+  })
+})
 
 beforeEach(() => {
   setActivePinia(createPinia())

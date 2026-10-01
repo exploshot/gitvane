@@ -4,6 +4,20 @@ use std::io::{self, Write};
 const OUTPUT_OPERATION: &str = "cli_output_write";
 pub const CLOSED_OUTPUT_EXIT_CODE: u8 = 141;
 
+pub fn terminal_safe(output: &str) -> String {
+    let mut safe = String::new();
+    for character in output.chars() {
+        if character == '\n' {
+            safe.push(character);
+        } else if character.is_control() {
+            safe.extend(character.escape_unicode());
+        } else {
+            safe.push(character);
+        }
+    }
+    safe
+}
+
 pub fn write_output(mut writer: impl Write, output: impl AsRef<[u8]>) -> Result<(), Error> {
     write(&mut writer, output).map_err(|error| match error.kind() {
         io::ErrorKind::BrokenPipe => Error::CliOutputClosed,

@@ -49,6 +49,7 @@ const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
 const SECONDARY_REPO_FULL_PATH: &str = "exploshot/secondary-repo";
 const PROVIDER_FAILURE_CODE: &str = "provider";
 const PROVIDER_FAILURE_MESSAGE: &str = "Provider request failed";
+const INVALID_PROVIDER_FAILURE_STATUS: i32 = -1;
 const BEFORE_CONFLICT_ATTEMPT_MIGRATION: &str = "00000000000053";
 const CHANGE_SIZE_STATUS_MIGRATION: &str = "00000000000056";
 
@@ -1474,6 +1475,41 @@ fn failure_and_reopen_offline_preserving_cached_rows_and_prior_success() {
             .expect("gen3 failed");
     assert_eq!(gen3_failed.status, PullRequestSyncStatus::Failed);
     assert_eq!(gen3_failed.last_complete_at, Some(t5));
+}
+
+#[test]
+fn invalid_persisted_provider_failure_status_returns_validation_error() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let scope = primary_sync_scope();
+    let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("refresh begun");
+    store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        started.generation,
+        started.revision,
+        provider_failure(),
+        BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    )
+    .expect("refresh failed");
+    let stored = store::find_pull_request_sync_state(&mut connection, &scope)
+        .expect("sync state lookup")
+        .expect("sync state present");
+    assert_eq!(stored.failure, Some(provider_failure()));
+
+    diesel::sql_query(
+        "UPDATE pull_request_sync_state SET failure_status = ? WHERE provider_repository_id = ?",
+    )
+    .bind::<diesel::sql_types::Integer, _>(INVALID_PROVIDER_FAILURE_STATUS)
+    .bind::<diesel::sql_types::Text, _>(scope.provider_repository_id.as_str())
+    .execute(&mut connection)
+    .expect("invalid status stored");
+
+    match store::find_pull_request_sync_state(&mut connection, &scope) {
+        Err(Error::Validation { .. }) => (),
+        other => panic!("expected validation error for invalid status: {other:?}"),
+    }
 }
 
 #[test]

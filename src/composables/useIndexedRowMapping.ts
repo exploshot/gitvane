@@ -29,10 +29,6 @@ function lastIndexAtMost(values: readonly number[], limit: number): number {
   return result
 }
 
-/**
- * Maps commit indices <-> display rows when worktree WIP rows are inserted
- * immediately before their HEAD commit's row, grouped by shared HEAD.
- */
 export function buildIndexedRowMapping(groups: readonly WorktreeRowGroup[]): IndexedRowMapping {
   const sorted = [...groups].sort((a, b) => a.commitPosition - b.commitPosition)
   const commitPositions = sorted.map(group => group.commitPosition)

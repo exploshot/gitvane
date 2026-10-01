@@ -156,6 +156,14 @@ function relationSortKey(relation: ReviewCanvasRelationInput): string {
   return `${relation.fromId}${RELATION_SORT_KEY_SEPARATOR}${relation.toId}${RELATION_SORT_KEY_SEPARATOR}${relation.kind}`
 }
 
+function earliestChangedLine(section: ReviewSection): number {
+  let earliest = Number.POSITIVE_INFINITY
+  for (const range of section.changedLineRanges) {
+    if (range.lineStart < earliest) earliest = range.lineStart
+  }
+  return earliest
+}
+
 interface BuiltRelations {
   relations: readonly ReviewCanvasRelationInput[]
   droppedRelationCount: number
@@ -515,8 +523,7 @@ export function buildReviewConstellation(
   for (const file of analysis.files) {
     sourceOrders.set(reviewCanvasFileNodeId(file.id), sourceOrders.size)
     for (const section of [...(file.sectionTree?.sections ?? [])].sort((left, right) =>
-      Math.min(...left.changedLineRanges.map((range) => range.lineStart))
-      - Math.min(...right.changedLineRanges.map((range) => range.lineStart)))) {
+      earliestChangedLine(left) - earliestChangedLine(right))) {
       sourceOrders.set(reviewCanvasSectionNodeId(file.id, section.id), sourceOrders.size)
     }
   }

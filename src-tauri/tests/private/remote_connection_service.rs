@@ -257,9 +257,13 @@ async fn non_retryable_reconnect_failure_is_returned_after_disconnection_is_publ
 
     assert!(matches!(result, Err(RemoteConnectError::Cancelled)));
     assert_eq!(calls.load(Ordering::SeqCst), FIRST_RECONNECT_ATTEMPT + 1);
-    let emitted = events.lock().unwrap();
-    assert!(emitted.len() >= 1);
-    assert_eq!(emitted.iter().filter(|event| event["event"]["type"] == "disconnected").count(), 2);
+    let disconnected = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event["event"]["type"] == "disconnected")
+        .count();
+    assert_eq!(disconnected, 2);
     service.shutdown().await.unwrap();
     for fixture in fixtures {
         fixture.joined().await;

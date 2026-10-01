@@ -25,6 +25,7 @@ const UNSUPPORTED_LIMITER: &str = "provider refresh limiter is outside its suppo
 const UNSUPPORTED_TOPIC: &str = "provider refresh topic is invalid";
 const CLOSED_LIMITER: &str = "provider refresh limiter was closed";
 const POISONED_LIMITER: &str = "provider refresh limiter is unavailable";
+const FULL_TRACKED_KEYS: &str = "provider refresh limiter is full of active intervals";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RefreshKey(String);
@@ -105,7 +106,14 @@ impl RefreshLimiter {
             drop(permit);
             return Ok(RefreshAdmission::Refused(refusal));
         }
-        started.insert(key.as_str(), now);
+        let interval_seconds = self.interval_seconds;
+        if !started.insert_evicting_expired(key.as_str(), now.clone(), |started| {
+            now.seconds_since(started) >= interval_seconds
+        }) {
+            drop(started);
+            drop(permit);
+            return Err(Error::Validation { reason: FULL_TRACKED_KEYS.to_owned() });
+        }
         drop(started);
         Ok(RefreshAdmission::Granted(RefreshLease { _permit: permit }))
     }

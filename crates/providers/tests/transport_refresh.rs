@@ -9,8 +9,10 @@ use providers::contract::time::Clock;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::refresh::{
     MAX_REFRESH_CONCURRENCY, MAX_REFRESH_INTERVAL_SECONDS, MAX_REFRESH_TOPIC_BYTES,
-    MIN_REFRESH_INTERVAL_SECONDS, RefreshAdmission, RefreshKey, RefreshLimiter, RefreshRefusal,
+    MAX_TRACKED_REFRESH_KEYS, MIN_REFRESH_INTERVAL_SECONDS, RefreshAdmission, RefreshKey,
+    RefreshLimiter, RefreshRefusal,
 };
+use shared_errors::Error;
 use shared_errors::Result;
 
 const NOW_SECONDS: i64 = 1_700_000_000;
@@ -266,4 +268,26 @@ fn a_released_permit_does_not_restart_the_interval() {
     };
     assert_eq!(reason, RefreshRefusal::TooSoon { retry_in_seconds: INTERVAL_SECONDS });
     assert_eq!(limiter.in_flight(), 0);
+}
+
+#[test]
+fn a_full_refresh_history_refuses_new_keys_until_intervals_expire() {
+    let clock = TestClock::new();
+    let limiter = limiter(1, Arc::clone(&clock));
+    let topics: Vec<String> =
+        (0..MAX_TRACKED_REFRESH_KEYS).map(|index| format!("topic-{index}")).collect();
+    assert!(topics.len() >= 2, "the tracked key population is too small");
+    for topic in &topics {
+        match limiter.admit(&topic_key(topic)).unwrap() {
+            RefreshAdmission::Granted(lease) => drop(lease),
+            RefreshAdmission::Refused(reason) => panic!("{topic} was refused: {reason:?}"),
+        }
+    }
+    assert!(matches!(limiter.admit(&topic_key("overflow")), Err(Error::Validation { .. })));
+    assert!(matches!(
+        limiter.admit(&topic_key(&topics[0])).unwrap(),
+        RefreshAdmission::Refused(RefreshRefusal::TooSoon { .. })
+    ));
+    clock.set(NOW_SECONDS + INTERVAL_SECONDS as i64);
+    assert!(matches!(limiter.admit(&topic_key("overflow")).unwrap(), RefreshAdmission::Granted(_)));
 }

@@ -68,6 +68,8 @@ const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
 const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
 const TRANSITION_REVIEW_DRAFT_STATE_OPERATION: &str = "store_transition_review_draft_state";
+const BEGIN_REVIEW_DRAFT_SUBMISSION_OPERATION: &str = "store_begin_review_draft_submission";
+const SUBMISSION_PULL_REQUEST_CHANGED: &str = "review draft pull request changed during submission";
 const RECOVER_INTERRUPTED_REVIEW_DRAFT_SUBMISSIONS_OPERATION: &str =
     "store_recover_interrupted_review_draft_submissions";
 const DELETE_DRAFT_COMMENT_OPERATION: &str = "store_delete_draft_comment";
@@ -1009,6 +1011,41 @@ pub fn transition_review_draft_state(
         connection.transaction::<(), SqlTransactionError, _>(|connection| {
             ReviewDraftRepository::transition_state(connection, id, expected, next, updated_at)?;
             Ok(())
+        }),
+    )
+}
+
+pub fn begin_review_draft_submission(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+    expected_pull_request_id: &RecordId,
+    updated_at: i64,
+) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
+    unwrap_transaction(
+        BEGIN_REVIEW_DRAFT_SUBMISSION_OPERATION,
+        REVIEW_DRAFT_TABLE,
+        connection.transaction::<_, SqlTransactionError, _>(|connection| {
+            ReviewDraftRepository::transition_state(
+                connection,
+                id,
+                ReviewDraftState::Drafting,
+                ReviewDraftState::Submitting,
+                updated_at,
+            )?;
+            let draft = ReviewDraftRepository::find(connection, id)?.ok_or_else(|| {
+                Error::RecordNotFound {
+                    table: REVIEW_DRAFT_TABLE,
+                    detail: format!("review draft {id} not found after transition"),
+                }
+            })?;
+            if draft.pull_request_id != *expected_pull_request_id {
+                return Err(Error::Validation {
+                    reason: format!("{SUBMISSION_PULL_REQUEST_CHANGED}: {id}"),
+                }
+                .into());
+            }
+            let comments = DraftCommentRepository::list_for_draft(connection, id)?;
+            Ok((draft, comments))
         }),
     )
 }

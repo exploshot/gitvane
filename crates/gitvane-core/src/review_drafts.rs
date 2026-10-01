@@ -346,13 +346,10 @@ pub async fn submit_review_draft_within(
         )
     })?;
     ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
-    let stored_comments = store.list_draft_comments(draft_id.clone()).await?;
-
-    store
-        .transition_review_draft_state(
+    let (draft, stored_comments) = store
+        .begin_review_draft_submission(
             draft_id.clone(),
-            store::ReviewDraftState::Drafting,
-            store::ReviewDraftState::Submitting,
+            draft.pull_request_id,
             clock.unix_seconds()?,
         )
         .await?;

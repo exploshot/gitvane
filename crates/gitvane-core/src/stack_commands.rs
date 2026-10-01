@@ -1226,6 +1226,15 @@ pub fn delete_stack_impl(
     _job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<()> {
     let workspace = restack_workspace(&canonical)?;
+    if block_on(
+        store.stack_operation_in_flight(workspace.repository_identity.clone(), stack_id.clone()),
+    )?
+    .is_some()
+    {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::IncompleteOperationsBlockDelete { stack_id },
+        });
+    }
     // see NGG-417: stack_operation rows are never FK'd to stack (they
     // survive deletion for audit/history), so git refs under this
     // stack's restore scopes need explicit, separate cleanup here.
@@ -1236,15 +1245,15 @@ pub fn delete_stack_impl(
     .into_iter()
     .map(|id| id.as_str().to_string())
     .collect();
-    if !operation_ids.is_empty() {
-        git_engine::delete_restore_points(&workspace.repo_path, &operation_ids)?;
-    }
     let deleted = block_on(store.delete_stack(stack_id.clone(), workspace.repository_identity))?;
     if !deleted {
         return Err(Error::RecordNotFound {
             table: store::STACK_TABLE,
             detail: format!("{DELETE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
         });
+    }
+    if !operation_ids.is_empty() {
+        git_engine::delete_restore_points(&workspace.repo_path, &operation_ids)?;
     }
     Ok(())
 }

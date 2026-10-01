@@ -141,7 +141,7 @@ fn load_identity_once(key: &Path) {
     // Safety: runs at most once per process (OnceLock), before any child ssh
     // process spawned by this suite or the crate under test reads the var.
     unsafe {
-        unsafe { std::env::set_var("SSH_AUTH_SOCK", &sock) };
+        std::env::set_var("SSH_AUTH_SOCK", &sock);
     }
     let added = std::process::Command::new("ssh-add")
         .arg(key)

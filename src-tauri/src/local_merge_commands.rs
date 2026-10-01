@@ -23,21 +23,9 @@ enum MergeGateInputs {
     Failed(Error),
 }
 
-enum MergeThreadCount {
-    Unavailable,
-    Available(usize),
-}
-
-fn unresolved_thread_count_for_merge(
-    repo: &str,
-    id: &LocalPullRequestId,
-) -> Result<MergeThreadCount, Error> {
-    let id = match git_engine::LocalPullRequestId::parse(id.as_str()) {
-        Ok(id) => id,
-        Err(_) => return Ok(MergeThreadCount::Unavailable),
-    };
-    let count = git_engine::unresolved_local_review_thread_count(repo, &id)?;
-    Ok(MergeThreadCount::Available(count))
+fn unresolved_thread_count_for_merge(repo: &str, id: &LocalPullRequestId) -> Result<usize, Error> {
+    let id = git_engine::LocalPullRequestId::parse(id.as_str())?;
+    git_engine::unresolved_local_review_thread_count(repo, &id)
 }
 
 fn latest_local_check_verdict(
@@ -62,13 +50,10 @@ fn merge_gate_inputs(
     head_oid: &LocalCommitOid,
 ) -> MergeGateInputs {
     let unresolved_threads = match unresolved_thread_count_for_merge(worktree, id) {
-        Ok(MergeThreadCount::Available(count)) => match u64::try_from(count) {
+        Ok(count) => match u64::try_from(count) {
             Ok(count) => count,
             Err(_) => return MergeGateInputs::Refused(LocalMergeRefusal::ThreadStateUnavailable),
         },
-        Ok(MergeThreadCount::Unavailable) => {
-            return MergeGateInputs::Refused(LocalMergeRefusal::ThreadStateUnavailable);
-        }
         Err(error) => return MergeGateInputs::Failed(error),
     };
     match latest_local_check_verdict(store, identity, id, head_oid) {

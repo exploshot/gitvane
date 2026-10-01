@@ -44,9 +44,12 @@ fn unavailable_thread_state_is_a_typed_refusal() {
 
 #[test]
 fn thread_state_read_errors_keep_their_ipc_source() {
-    assert!(COMMAND_SOURCE.contains("unresolved_local_review_thread_count(repo, &id)?"));
+    assert!(
+        COMMAND_SOURCE.contains("let id = git_engine::LocalPullRequestId::parse(id.as_str())?;")
+    );
+    assert!(!COMMAND_SOURCE.contains("Err(_) => return Ok(MergeThreadCount::Unavailable)"));
+    assert!(COMMAND_SOURCE.contains("unresolved_local_review_thread_count(repo, &id)"));
     assert!(COMMAND_SOURCE.contains("MergeGateInputs::Failed(error) => return Err(error)"));
-    assert!(COMMAND_SOURCE.contains("Ok(MergeThreadCount::Unavailable)"));
     assert!(!COMMAND_SOURCE.contains(".map_err(|_| LocalMergeRefusal::ThreadStateUnavailable)"));
 }
 

@@ -3,7 +3,7 @@ use std::path::Path;
 use git2::{Repository, Signature};
 use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleIssueReason,
-    SubmoduleMetadata, SubmodulePin, SubmoduleRefusal, SubmoduleUrlScheme,
+    SubmoduleMetadata, SubmoduleRefusal, SubmoduleUrlScheme,
 };
 
 fn configured(parent: &Path, name: &str, path: &str) {
@@ -104,10 +104,10 @@ fn corrupt_head_tree_is_unavailable_instead_of_unborn() {
     let object = repository.path().join("objects").join(&encoded[..2]).join(&encoded[2..]);
     drop(repository);
     std::fs::remove_file(object).unwrap();
-    let listing = git_engine::list_submodules(parent.to_str().unwrap(), || Ok(())).unwrap();
-    assert_eq!(listing.entries.len(), 1);
-    assert_eq!(listing.entries[0].head_pin, SubmodulePin::Unavailable);
-    assert!(!listing.issues.is_empty());
+    let result = git_engine::list_submodules(parent.to_str().unwrap(), || Ok(()));
+    assert!(
+        matches!(result, Err(shared_errors::Error::Git { operation, .. }) if operation == "submodule_head_tree")
+    );
 }
 
 #[test]

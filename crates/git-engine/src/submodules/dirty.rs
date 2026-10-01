@@ -156,7 +156,7 @@ fn compare_staged(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut tracked = BTreeMap::new();
-    match head_tree(child) {
+    match head_tree(child)? {
         HeadTree::Tree(tree) => {
             if !collect_tree(child, &tree, &mut tracked, checkpoint)? {
                 scan.note(SubmoduleDirtyUnknown::HeadTreeBudgetExhausted);
@@ -214,12 +214,12 @@ enum HeadTree<'repo> {
     Unreadable(SubmoduleDirtyUnknown),
 }
 
-fn head_tree(child: &Repository) -> HeadTree<'_> {
-    match read_head(child) {
+fn head_tree(child: &Repository) -> Result<HeadTree<'_>, Error> {
+    Ok(match read_head(child)? {
         Head::Tree(tree) => HeadTree::Tree(tree),
         Head::Unborn => HeadTree::Unborn,
         Head::Unavailable => HeadTree::Unreadable(SubmoduleDirtyUnknown::ScanFailed),
-    }
+    })
 }
 
 fn collect_tree(

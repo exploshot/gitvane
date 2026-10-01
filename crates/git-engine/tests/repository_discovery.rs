@@ -13,6 +13,7 @@ fn git_dir_without_work_tree_discovers_the_invocation_directory() {
             .env(ISOLATED, "1")
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_DISCOVERY_ACROSS_FILESYSTEM")
             .output()
             .unwrap();
         assert!(
@@ -35,6 +36,20 @@ fn git_dir_without_work_tree_discovers_the_invocation_directory() {
     std::env::remove_var("GIT_WORK_TREE");
     let discovered = git_engine::discover_repository_root(&invocation, true).unwrap();
     assert_eq!(discovered, invocation.canonicalize().unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+
+        std::env::set_var(
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+            std::ffi::OsString::from_vec(vec![0xff]),
+        );
+        assert!(matches!(
+            git_engine::discover_repository_root(&invocation, false),
+            Err(shared_errors::Error::Validation { reason })
+                if reason == "GIT_DISCOVERY_ACROSS_FILESYSTEM must contain UTF-8"
+        ));
+    }
 }
 
 #[test]

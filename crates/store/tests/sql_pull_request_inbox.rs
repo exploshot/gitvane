@@ -882,11 +882,13 @@ fn requests_with_matching_repository_ids_paths_and_numbers_remain_distinct_acros
         id: seeded_id(GITLAB_ACCOUNT_ID_SEED),
         provider_kind: StoredProviderKind::GitLab,
         host: store::ProviderHost::parse(GITLAB_HOST).expect("gitlab host"),
+        origin: format!("https://{GITLAB_HOST}:443"),
         ..second_account()
     };
     let other_host = ProviderAccountRecord {
         id: seeded_id(OTHER_HOST_ACCOUNT_ID_SEED),
         host: store::ProviderHost::parse(OTHER_GITHUB_HOST).expect("other github host"),
+        origin: format!("https://{OTHER_GITHUB_HOST}:443"),
         ..second_account()
     };
     for account in [&gitlab, &other_host] {

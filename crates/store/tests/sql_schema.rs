@@ -159,12 +159,15 @@ fn every_declared_column_survives_the_applied_migrations() {
             provider_account::provider_kind,
             provider_account::deployment,
             provider_account::host,
+            provider_account::origin,
             provider_account::remote_account_id,
             provider_account::credential_reference,
             provider_account::login,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, String, Option<String>)>(&mut connection)
+        .load::<(String, String, String, String, String, String, String, Option<String>)>(
+            &mut connection,
+        )
         .expect("provider account projection");
     assert!(accounts.is_empty());
     covered += 1;

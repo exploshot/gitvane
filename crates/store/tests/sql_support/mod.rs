@@ -230,6 +230,7 @@ pub fn provider_account() -> ProviderAccountRecord {
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
         host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
+        origin: format!("https://{}:443", "github.com"),
         remote_account_id: "4711".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/ngg")
             .expect("credential reference"),
@@ -328,7 +329,17 @@ pub fn seed_chain(connection: &mut SqliteConnection, head: &CommitOid) {
     }
     store::upsert_repository(connection, &repository()).expect("repository written");
     store::upsert_worktree(connection, &worktree()).expect("worktree written");
-    store::upsert_provider_account(connection, &provider_account()).expect("account written");
+    let origin_columns: ColumnCount = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM pragma_table_info('provider_account') WHERE name = 'origin'",
+    )
+    .get_result(connection)
+    .expect("provider account schema inspected");
+    if origin_columns.count == 0 {
+        insert_provider_account_before_origin(connection, &provider_account())
+            .expect("historical account written");
+    } else {
+        store::upsert_provider_account(connection, &provider_account()).expect("account written");
+    }
     store::upsert_provider_repository(connection, &provider_repository())
         .expect("provider repository written");
     store::upsert_pull_request(connection, &pull_request(head)).expect("pull request written");
@@ -406,6 +417,65 @@ pub fn insert_provider_account_before_login(
         .bind::<diesel::sql_types::Text, _>(record.remote_account_id.as_str())
         .bind::<diesel::sql_types::Text, _>(record.credential_reference.as_str())
         .execute(connection)
+}
+
+pub fn insert_provider_account_before_origin(
+    connection: &mut SqliteConnection,
+    record: &ProviderAccountRecord,
+) -> diesel::QueryResult<usize> {
+    diesel::sql_query(
+        "INSERT INTO provider_account \
+         (id, provider_kind, deployment, host, remote_account_id, credential_reference, login) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind::<diesel::sql_types::Text, _>(record.id.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.provider_kind.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.deployment.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.host.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.remote_account_id.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.credential_reference.as_str())
+    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(record.login.as_deref())
+    .execute(connection)
+}
+
+pub fn upsert_provider_account_for_schema(
+    connection: &mut SqliteConnection,
+    record: &ProviderAccountRecord,
+) -> std::result::Result<(), String> {
+    #[derive(diesel::QueryableByName)]
+    struct ColumnCount {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        count: i64,
+    }
+
+    let columns: ColumnCount = diesel::sql_query(
+        "SELECT COUNT(*) AS count FROM pragma_table_info('provider_account') WHERE name = 'origin'",
+    )
+    .get_result(connection)
+    .map_err(|error| error.to_string())?;
+    if columns.count != 0 {
+        return store::upsert_provider_account(connection, record)
+            .map_err(|error| error.to_string());
+    }
+    diesel::sql_query(
+        "INSERT INTO provider_account \
+         (id, provider_kind, deployment, host, remote_account_id, credential_reference, login) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+         ON CONFLICT(id) DO UPDATE SET \
+         provider_kind = excluded.provider_kind, deployment = excluded.deployment, \
+         host = excluded.host, remote_account_id = excluded.remote_account_id, \
+         credential_reference = excluded.credential_reference, login = excluded.login",
+    )
+    .bind::<diesel::sql_types::Text, _>(record.id.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.provider_kind.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.deployment.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.host.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.remote_account_id.as_str())
+    .bind::<diesel::sql_types::Text, _>(record.credential_reference.as_str())
+    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(record.login.as_deref())
+    .execute(connection)
+    .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 pub fn insert_provider_repository_before_full_path(

@@ -796,6 +796,7 @@ impl ProviderService {
             .find_provider_account_by_natural_key(
                 identity.provider_kind,
                 identity.host,
+                identity.origin.canonical(),
                 identity.remote_account_id,
             )
             .await?;

@@ -35,6 +35,7 @@ fn second_account() -> ProviderAccountRecord {
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
         host: store::ProviderHost::parse(SECOND_ACCOUNT_HOST).expect("fixture provider host"),
+        origin: format!("https://{}:443", SECOND_ACCOUNT_HOST),
         remote_account_id: SECOND_REMOTE_ACCOUNT_ID.to_string(),
         credential_reference: CredentialReference::parse(SECOND_ACCOUNT_CREDENTIAL)
             .expect("second account credential reference"),

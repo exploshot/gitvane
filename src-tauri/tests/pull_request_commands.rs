@@ -189,6 +189,7 @@ async fn setup_test_store() -> (TempDir, Arc<SqlStore>, PullRequestSyncScope) {
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
         host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
+        origin: format!("https://{}:443", "github.com"),
         remote_account_id: "12345".to_owned(),
         credential_reference: CredentialReference::parse(
             "keychain:owner-v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

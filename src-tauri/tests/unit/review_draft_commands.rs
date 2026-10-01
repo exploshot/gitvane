@@ -42,6 +42,9 @@ const ACCOUNT_LOGIN: &str = "octocat";
 const SEEDED_PROVIDER_ACCOUNT_HOST: &str = "github.com";
 const GITLAB_PROVIDER_ACCOUNT_HOST: &str = "gitlab.com";
 const MISMATCHED_CONNECTION_ACCOUNT_ID: &str = "67890";
+const MISMATCHED_ACCOUNT_ORIGINS: [&str; 2] =
+    ["https://github.com:8443", "https://github.com/enterprise"];
+const EXPECTED_REFUSED_ORIGINS: usize = 2;
 const MOVED_LINE_COUNT: i32 = 6;
 const MOVED_LINE_SHIFT: i64 = 2;
 const TARGET_LINE: &str = "    let three = 3;";
@@ -261,6 +264,7 @@ async fn seeded_store_for_provider(
         provider_kind,
         deployment: store::StoredDeployment::Cloud,
         host: store::ProviderHost::parse(host).expect("fixture provider host"),
+        origin: format!("https://{}:443", host),
         remote_account_id: SEEDED_PROVIDER_ACCOUNT_ID.to_string(),
         credential_reference: store::CredentialReference::parse(credential_reference).unwrap(),
         login: Some(ACCOUNT_LOGIN.to_string()),
@@ -952,6 +956,54 @@ async fn submitting_from_a_mismatched_connected_account_makes_no_provider_call()
     assert_eq!(IpcError::from(refused).code, IpcErrorCode::Validation);
     assert!(transport.requests.lock().unwrap().is_empty());
 
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Drafting);
+}
+
+#[tokio::test]
+async fn submitting_from_a_mismatched_origin_refuses_each_port_and_base_path() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Approved, Vec::new());
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let mut refused_origins = 0;
+    for web_origin in MISMATCHED_ACCOUNT_ORIGINS {
+        let instance = identity::ProviderInstance::new(
+            identity::ProviderKind::GitHub,
+            identity::Deployment::Cloud,
+            InstanceOrigin::parse("https://api.github.com").unwrap(),
+            InstanceOrigin::parse(web_origin).unwrap(),
+        );
+        let scope = identity::AccountScope::new(
+            instance,
+            identity::AccountId::new(SEEDED_PROVIDER_ACCOUNT_ID).unwrap(),
+        );
+        let transport = ScriptedTransport::new(Vec::new());
+        let adapter =
+            Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
+        let (_provider_dir, service) = service_with_connection(
+            &scope,
+            adapter,
+            ProviderKind::GitHub,
+            ProviderDeployment::Cloud,
+        )
+        .await;
+        let request = SubmitReviewDraftRequest {
+            review_draft_id: returned.id.clone(),
+            repository: provider_repository(scope.id()),
+            number: 7,
+        };
+        let refused =
+            submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+                .await
+                .unwrap_err();
+        assert!(matches!(refused, shared_errors::Error::Validation { .. }));
+        assert!(transport.requests.lock().unwrap().is_empty());
+        refused_origins += 1;
+    }
+    assert_eq!(refused_origins, EXPECTED_REFUSED_ORIGINS);
     let stored =
         sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
     assert_eq!(stored.state, store::ReviewDraftState::Drafting);

@@ -454,12 +454,14 @@ pub fn find_provider_account_by_natural_key(
     connection: &mut SqliteConnection,
     provider_kind: StoredProviderKind,
     host: &ProviderHost,
+    origin: &str,
     remote_account_id: &str,
 ) -> Result<Option<ProviderAccountRecord>> {
     ProviderAccountRepository::find_by_natural_key(
         connection,
         provider_kind,
         host,
+        origin,
         remote_account_id,
     )
 }

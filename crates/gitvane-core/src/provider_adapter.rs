@@ -813,6 +813,7 @@ pub fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccount
         provider_kind: stored_provider_kind(scope.instance().kind()),
         deployment,
         host: account_git_host(scope)?,
+        origin: scope.instance().web_origin().clone(),
         remote_account_id: scope.account().as_str().to_string(),
     })
 }
@@ -827,6 +828,7 @@ pub fn account_registration(
         provider_kind: identity.provider_kind,
         deployment: identity.deployment,
         host: identity.host,
+        origin: identity.origin.canonical(),
         remote_account_id: identity.remote_account_id,
         credential_reference: store::CredentialReference::parse(&credential_reference)?,
         login: connected_login(account),
@@ -1101,6 +1103,7 @@ pub async fn resolve_sync_scope(
             provider_kind: registration.provider_kind,
             deployment: registration.deployment,
             host: registration.host,
+            origin: registration.origin,
             remote_account_id: registration.remote_account_id,
             credential_reference: registration.credential_reference,
             login: registration.login,

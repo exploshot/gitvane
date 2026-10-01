@@ -23,6 +23,7 @@ pub struct ConnectedAccountIdentity {
     pub provider_kind: store::StoredProviderKind,
     pub deployment: store::StoredDeployment,
     pub host: store::ProviderHost,
+    pub origin: providers::transport::origin::InstanceOrigin,
     pub remote_account_id: String,
 }
 
@@ -307,7 +308,8 @@ async fn ensure_submission_target_matches_draft(
         && provider_repository.remote_repository_id == request.repository.remote_id
         && provider_account.provider_kind == requested_identity.provider_kind
         && provider_account.deployment == requested_identity.deployment
-        && provider_account.host == requested_identity.host
+        && providers::transport::origin::InstanceOrigin::parse(&provider_account.origin)?
+            == requested_identity.origin
         && provider_account.remote_account_id == requested_identity.remote_account_id;
     if !matches {
         return Err(Error::Validation {

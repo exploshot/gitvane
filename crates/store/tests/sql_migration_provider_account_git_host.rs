@@ -1,5 +1,4 @@
 use diesel::prelude::*;
-use store::ProviderHost;
 
 use crate::sql_support::{open_before_durable, revert_through, scratch, seeded_id};
 
@@ -62,11 +61,13 @@ fn upgrading_past_the_git_host_migration_rewrites_github_cloud_api_hosts() {
     assert_eq!(after.len(), LEGACY_ROWS);
     assert!(after.iter().all(|host| host == GIT_HOST), "rewritten hosts: {after:?}");
 
-    let resolvable = store::find_provider_accounts_by_host(
-        &mut connection,
-        &ProviderHost::parse(GIT_HOST).expect("git host"),
-    )
-    .expect("provider account lookup by host");
+    use store::sql_schema::provider_account::dsl;
+
+    let resolvable: Vec<store::RecordId> = dsl::provider_account
+        .filter(dsl::host.eq(GIT_HOST))
+        .select(dsl::id)
+        .load(&mut connection)
+        .expect("provider account lookup by host");
     assert_eq!(resolvable.len(), LEGACY_ROWS, "both accounts must now resolve from a git remote");
 }
 

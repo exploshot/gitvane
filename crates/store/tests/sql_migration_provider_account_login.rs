@@ -2,7 +2,8 @@ use diesel::prelude::*;
 use store::{CredentialReference, PullRequestCacheRegistration};
 
 use crate::sql_support::{
-    open_before_durable, provider_account, revert_through, scratch, seeded_id,
+    insert_provider_account_before_origin, open_before_durable, open_in, provider_account,
+    revert_through, scratch, seeded_id,
 };
 
 const LOGIN_VERSION: &str = "00000000000015";
@@ -61,6 +62,7 @@ fn registration_with_login(login: Option<String>) -> PullRequestCacheRegistratio
         provider_kind: account.provider_kind,
         deployment: account.deployment,
         host: account.host,
+        origin: account.origin,
         remote_account_id: account.remote_account_id,
         credential_reference: CredentialReference::parse(CREDENTIAL)
             .expect("fixture credential reference"),
@@ -103,7 +105,7 @@ fn upgrading_past_the_login_migration_leaves_every_legacy_login_absent() {
 #[test]
 fn a_login_less_account_defers_preset_seeding_until_a_registration_stores_the_login() {
     let directory = scratch();
-    let mut connection = open_before_durable(directory.path());
+    let mut connection = open_in(directory.path());
 
     let mut account = provider_account();
     account.login = None;
@@ -155,7 +157,7 @@ fn reverting_the_login_migration_drops_the_column_and_keeps_every_row() {
     let mut connection = open_before_durable(directory.path());
 
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("account written");
+    insert_provider_account_before_origin(&mut connection, &account).expect("account written");
     assert_eq!(logins_in_order(&mut connection), vec![account.login.clone()]);
 
     revert_through(&mut connection, LOGIN_VERSION);

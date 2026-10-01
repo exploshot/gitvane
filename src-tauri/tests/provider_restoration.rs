@@ -327,6 +327,7 @@ async fn an_unregistrable_account_is_listed_unavailable_while_the_others_stay_co
         provider_kind: store::StoredProviderKind::GitHub,
         deployment: store::StoredDeployment::Cloud,
         host: store::ProviderHost::parse(GITHUB_HOST).unwrap(),
+        origin: format!("https://{}:443", GITHUB_HOST),
         remote_account_id: profile(1).account.account_id,
         credential_reference: store::CredentialReference::parse(FOREIGN_CREDENTIAL_REFERENCE)
             .unwrap(),

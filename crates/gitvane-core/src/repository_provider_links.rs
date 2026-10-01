@@ -505,6 +505,7 @@ pub async fn resolve_review_tab_repository_impl(
         .find_provider_account_by_natural_key(
             identity.provider_kind,
             identity.host.clone(),
+            identity.origin.canonical(),
             identity.remote_account_id.clone(),
         )
         .await?
@@ -755,6 +756,7 @@ pub async fn link_review_tab_repository_impl(
         .find_provider_account_by_natural_key(
             identity.provider_kind,
             identity.host.clone(),
+            identity.origin.canonical(),
             identity.remote_account_id.clone(),
         )
         .await?

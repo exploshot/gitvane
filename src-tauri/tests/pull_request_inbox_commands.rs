@@ -270,6 +270,7 @@ async fn register_account(store: &SqlStore, remote_account: &str) -> RecordId {
             provider_kind: StoredProviderKind::GitHub,
             deployment: StoredDeployment::Cloud,
             host: store::ProviderHost::parse(GITHUB_HOST).unwrap(),
+            origin: format!("https://{}:443", GITHUB_HOST),
             remote_account_id: remote_account.to_owned(),
             credential_reference: CredentialReference::parse(&format!(
                 "keychain:github.com/{remote_account}"
@@ -290,6 +291,7 @@ async fn register_gitlab_account(store: &SqlStore, remote_account: &str) -> Reco
             provider_kind: StoredProviderKind::GitLab,
             deployment: StoredDeployment::Cloud,
             host: store::ProviderHost::parse("gitlab.com").unwrap(),
+            origin: format!("https://{}:443", "gitlab.com"),
             remote_account_id: remote_account.to_owned(),
             credential_reference: CredentialReference::parse(&format!(
                 "keychain:gitlab.com/{remote_account}"

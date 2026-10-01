@@ -849,6 +849,7 @@ impl SqlStore {
         &self,
         provider_kind: StoredProviderKind,
         host: ProviderHost,
+        origin: String,
         remote_account_id: String,
     ) -> Result<Option<ProviderAccountRecord>> {
         self.call(move |connection| {
@@ -856,6 +857,7 @@ impl SqlStore {
                 connection,
                 provider_kind,
                 &host,
+                &origin,
                 &remote_account_id,
             )
         })

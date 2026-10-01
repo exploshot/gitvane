@@ -75,6 +75,7 @@ fn a_provider_account_round_trips_by_identifier_and_natural_key() {
             &mut connection,
             StoredProviderKind::GitHub,
             &record.host,
+            &record.origin,
             &record.remote_account_id,
         )
         .expect("account natural key lookup"),

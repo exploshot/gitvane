@@ -1,8 +1,8 @@
 use diesel::prelude::*;
 
 use crate::sql_support::{
-    BASE_TIMESTAMP, open_before_durable, provider_account, provider_repository, revert_through,
-    scratch,
+    BASE_TIMESTAMP, insert_provider_account_before_origin, open_before_durable, provider_account,
+    provider_repository, revert_through, scratch,
 };
 
 const MIGRATION_VERSION: &str = "00000000000022";
@@ -36,7 +36,7 @@ fn migration_backfills_provider_causes_in_both_sync_state_tables() {
 
     let account = provider_account();
     let repository = provider_repository();
-    store::upsert_provider_account(&mut connection, &account).expect("provider account");
+    insert_provider_account_before_origin(&mut connection, &account).expect("provider account");
     store::upsert_provider_repository(&mut connection, &repository).expect("provider repository");
     diesel::sql_query(
         "INSERT INTO pull_request_sync_state \

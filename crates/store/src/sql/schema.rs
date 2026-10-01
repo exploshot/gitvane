@@ -204,6 +204,7 @@ diesel::table! {
         provider_kind -> Text,
         deployment -> Text,
         host -> Text,
+        origin -> Text,
         remote_account_id -> Text,
         credential_reference -> Text,
         login -> Nullable<Text>,

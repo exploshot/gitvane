@@ -169,6 +169,7 @@ async fn pending_pull_request(sql: &store::SqlStore) -> store::RecordId {
             provider_kind: registration.provider_kind,
             deployment: registration.deployment,
             host: registration.host,
+            origin: registration.origin,
             remote_account_id: registration.remote_account_id,
             credential_reference: registration.credential_reference,
             login: registration.login,

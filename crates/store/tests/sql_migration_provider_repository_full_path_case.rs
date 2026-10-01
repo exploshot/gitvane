@@ -4,8 +4,9 @@ use diesel_migrations::MigrationHarness;
 use store::{MIGRATIONS, ProviderRepositoryRecord, RecordId};
 
 use crate::sql_support::{
-    STACK_BINDING_SOURCE_REPOSITORY_VERSION, applied_migration_versions, open_in, provider_account,
-    provider_repository, revert_after, revert_through, scratch, seeded_id,
+    STACK_BINDING_SOURCE_REPOSITORY_VERSION, applied_migration_versions,
+    insert_provider_account_before_origin, open_in, provider_account, provider_repository,
+    revert_after, revert_through, scratch, seeded_id,
 };
 
 const CASE_VERSION: &str = "00000000000033";
@@ -18,8 +19,8 @@ const DROPPED_ENTITY_VERSION: &str = "00000000000039";
 const CACHE_REVISION_VERSION: &str = "00000000000040";
 const DURABLE_PAYLOAD_LIMIT_VERSION: &str = "00000000000041";
 const PROJECTION_GENERATION_VERSION: &str = "00000000000042";
-const LATEST_VERSION: &str = "00000000000056";
-const MIGRATION_COUNT: usize = 56;
+const LATEST_VERSION: &str = "00000000000058";
+const MIGRATION_COUNT: usize = 58;
 const SECOND_REPOSITORY_SEED: &str = "d5";
 const SECOND_REMOTE_ID: &str = "99002";
 const MIXED_PATH: &str = "GitVane/GitVane";
@@ -63,7 +64,8 @@ fn migration_preserves_existing_full_paths_and_lookup_matches_mixed_case() {
     let mut connection = open_in(directory.path());
     revert_through(&mut connection, CASE_VERSION);
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("provider account written");
+    insert_provider_account_before_origin(&mut connection, &account)
+        .expect("provider account written");
     let repository = provider_repository();
     insert_raw_repository(
         &mut connection,
@@ -96,7 +98,8 @@ fn migration_preserves_case_collisions_without_choosing_an_owner() {
     let mut connection = open_in(directory.path());
     revert_through(&mut connection, CASE_VERSION);
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("provider account written");
+    insert_provider_account_before_origin(&mut connection, &account)
+        .expect("provider account written");
     let first = provider_repository();
     insert_raw_repository(
         &mut connection,
@@ -174,16 +177,16 @@ fn provider_repository_case_precedes_the_latest_gap_free_migration_and_reverts_c
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 15], PROJECTION_GENERATION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 16], DURABLE_PAYLOAD_LIMIT_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 17], CACHE_REVISION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 18], DROPPED_ENTITY_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 19], RESTORE_EDGE_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 20], RECORDED_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 21], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 22], STRUCTURAL_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 23], FROZEN_BRANCHES_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 24], CASE_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 17], PROJECTION_GENERATION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 18], DURABLE_PAYLOAD_LIMIT_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 19], CACHE_REVISION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 20], DROPPED_ENTITY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 21], RESTORE_EDGE_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 22], RECORDED_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 23], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 24], STRUCTURAL_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 25], FROZEN_BRANCHES_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 26], CASE_VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
@@ -195,7 +198,7 @@ fn provider_repository_case_precedes_the_latest_gap_free_migration_and_reverts_c
         connection.revert_last_migration(MIGRATIONS).expect("revert provider repository case");
     assert_eq!(reverted.to_string(), CASE_VERSION);
     let after_revert = applied_migration_versions(&mut connection);
-    assert_eq!(after_revert.len(), MIGRATION_COUNT - 24);
+    assert_eq!(after_revert.len(), MIGRATION_COUNT - 26);
     assert_eq!(after_revert.last().map(String::as_str), Some(STEP_DISPATCH_VERSION));
     let reapplied =
         connection.run_next_migration(MIGRATIONS).expect("re-apply provider repository case");

@@ -71,6 +71,7 @@ async fn register_account(
             provider_kind: StoredProviderKind::GitHub,
             deployment: StoredDeployment::Cloud,
             host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
+            origin: format!("https://{}:443", "github.com"),
             remote_account_id: remote_account_id.to_owned(),
             credential_reference: CredentialReference::parse(credential).unwrap(),
             login: Some(ACCOUNT_LOGIN.to_string()),

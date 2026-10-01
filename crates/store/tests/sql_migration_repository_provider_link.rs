@@ -1,3 +1,4 @@
+use diesel::prelude::*;
 use store::{RecordId, RepositoryProviderLinkOutcome};
 
 use crate::sql_support::{
@@ -44,13 +45,15 @@ fn upgrading_past_the_repository_provider_link_migration_keeps_prior_rows() {
     assert_eq!(restored_repository, repository());
 
     let provider_account_id: RecordId = seeded_id(PROVIDER_ACCOUNT_ID_SEED);
-    let restored_accounts = store::find_provider_accounts_by_host(
-        &mut connection,
-        &store::ProviderHost::parse("github.com").expect("fixture provider host"),
-    )
-    .expect("provider account lookup by host");
+    use store::sql_schema::provider_account::dsl;
+
+    let restored_accounts: Vec<RecordId> = dsl::provider_account
+        .filter(dsl::host.eq("github.com"))
+        .select(dsl::id)
+        .load(&mut connection)
+        .expect("provider account lookup by host");
     assert_eq!(restored_accounts.len(), 1);
-    assert_eq!(restored_accounts[0].id, provider_account_id);
+    assert_eq!(restored_accounts[0], provider_account_id);
 
     let provider_repository_id: RecordId = seeded_id(PROVIDER_REPOSITORY_ID_SEED);
     let restored_provider_repositories =

@@ -68,6 +68,8 @@ mod sql_migration_provider_account_git_host;
 mod sql_migration_provider_account_host_normalization;
 #[path = "../sql_migration_provider_account_login.rs"]
 mod sql_migration_provider_account_login;
+#[path = "../sql_migration_provider_account_origin.rs"]
+mod sql_migration_provider_account_origin;
 #[path = "../sql_migration_provider_account_team.rs"]
 mod sql_migration_provider_account_team;
 #[path = "../sql_migration_provider_repository_full_path.rs"]

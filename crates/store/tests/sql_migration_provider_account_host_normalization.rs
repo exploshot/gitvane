@@ -1,10 +1,11 @@
 use diesel::prelude::*;
 use shared_errors::Error;
 use store::{
-    CredentialReference, ProviderAccountRecord, ProviderHost, StoredDeployment, StoredProviderKind,
+    CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, StoredDeployment,
+    StoredProviderKind,
 };
 
-use crate::sql_support::{open_before_durable, revert_through, scratch, seeded_id};
+use crate::sql_support::{open_before_durable, open_in, revert_through, scratch, seeded_id};
 
 const HOST_NORMALIZATION_VERSION: &str = "00000000000013";
 const CREDENTIAL: &str = "keychain:github.com/ngg";
@@ -53,6 +54,7 @@ fn account_record(seed: &str, remote: &str, host: &str) -> ProviderAccountRecord
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::SelfHosted,
         host: ProviderHost::parse(host).expect("fixture provider host"),
+        origin: format!("https://{}:443", host),
         remote_account_id: remote.to_string(),
         credential_reference: CredentialReference::parse(CREDENTIAL)
             .expect("fixture credential reference"),
@@ -96,11 +98,16 @@ fn upgrading_past_the_host_normalization_migration_normalizes_every_stored_host(
     let mut resolved = 0usize;
     for (seed, _, _, normalized) in LEGACY_HOST_CASES {
         let host = ProviderHost::parse(normalized).expect("normalized host");
-        let accounts = store::find_provider_accounts_by_host(&mut connection, &host)
+        use store::sql_schema::provider_account::dsl;
+
+        let accounts: Vec<(RecordId, String)> = dsl::provider_account
+            .filter(dsl::host.eq(host.as_str()))
+            .select((dsl::id, dsl::host))
+            .load(&mut connection)
             .expect("provider account lookup by host");
         assert_eq!(accounts.len(), 1, "host {normalized} resolved {} accounts", accounts.len());
-        assert_eq!(accounts[0].id, seeded_id(seed));
-        assert_eq!(accounts[0].host, host);
+        assert_eq!(accounts[0].0, seeded_id(seed));
+        assert_eq!(accounts[0].1, host.as_str());
         resolved += 1;
     }
     assert_eq!(resolved, LEGACY_HOST_CASES.len());
@@ -170,7 +177,7 @@ fn reverting_the_host_normalization_migration_keeps_every_row() {
 #[test]
 fn listing_every_provider_account_survives_an_address_literal_host() {
     let directory = scratch();
-    let mut connection = open_before_durable(directory.path());
+    let mut connection = open_in(directory.path());
 
     let mut written = 0usize;
     for (seed, remote, host) in WHOLE_TABLE_HOSTS {
@@ -181,7 +188,7 @@ fn listing_every_provider_account_survives_an_address_literal_host() {
     assert_eq!(written, WHOLE_TABLE_HOSTS.len());
     assert!(WHOLE_TABLE_HOSTS.iter().any(|(_, _, host)| host.starts_with('[')));
 
-    let mut reopened = open_before_durable(directory.path());
+    let mut reopened = open_in(directory.path());
     let listed = store::list_provider_accounts(&mut reopened).expect("provider account listing");
     assert_eq!(listed.len(), WHOLE_TABLE_HOSTS.len(), "listed accounts: {listed:?}");
     for (seed, _, host) in WHOLE_TABLE_HOSTS {

@@ -5,8 +5,9 @@ use diesel_migrations::MigrationHarness;
 use shared_types::{ViewerTeam, ViewerTeams};
 
 use crate::sql_support::{
-    PROVIDER_ACCOUNT_ID_SEED, added_names, apply_next_migration, catalog, open_before_durable,
-    provider_account, revert_after, revert_through, scratch, seeded_id, user_table_names,
+    PROVIDER_ACCOUNT_ID_SEED, added_names, apply_next_migration, catalog,
+    insert_provider_account_before_origin, open_before_durable, provider_account, revert_after,
+    revert_through, scratch, seeded_id, user_table_names,
 };
 
 const TEAM_VERSION: &str = "00000000000018";
@@ -76,7 +77,8 @@ fn upgrading_adds_only_the_team_tables_and_the_slug_index() {
 fn the_team_table_rejects_unfolded_or_empty_identifiers_and_duplicates() {
     let directory = scratch();
     let mut connection = open_before_durable(directory.path());
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
+    insert_provider_account_before_origin(&mut connection, &provider_account())
+        .expect("account written");
 
     assert_eq!(insert_team(&mut connection, ORGANIZATION, "core").expect("folded row"), 1);
     let rejected_rows = [
@@ -107,7 +109,8 @@ fn the_team_table_rejects_unfolded_or_empty_identifiers_and_duplicates() {
 fn the_refresh_table_rejects_a_negative_time_and_a_second_row_per_account() {
     let directory = scratch();
     let mut connection = open_before_durable(directory.path());
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
+    insert_provider_account_before_origin(&mut connection, &provider_account())
+        .expect("account written");
 
     assert!(insert_refresh(&mut connection, -1).is_err());
     assert_eq!(insert_refresh(&mut connection, REFRESHED_AT).expect("refresh row"), 1);
@@ -120,7 +123,8 @@ fn deleting_an_account_cascades_to_its_teams_and_reverting_drops_the_table() {
 
     let directory = scratch();
     let mut connection = open_before_durable(directory.path());
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
+    insert_provider_account_before_origin(&mut connection, &provider_account())
+        .expect("account written");
     let account_id = seeded_id(PROVIDER_ACCOUNT_ID_SEED);
     let teams = ViewerTeams::new([
         ViewerTeam::new(ORGANIZATION, "core").expect("team"),

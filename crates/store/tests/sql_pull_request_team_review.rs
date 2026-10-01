@@ -54,6 +54,7 @@ fn enterprise_account() -> ProviderAccountRecord {
         id: seeded_id(ENTERPRISE_ACCOUNT_ID_SEED),
         deployment: StoredDeployment::SelfHosted,
         host: store::ProviderHost::parse(ENTERPRISE_HOST).expect("enterprise host"),
+        origin: format!("https://{}:443", ENTERPRISE_HOST),
         remote_account_id: ENTERPRISE_REMOTE_ACCOUNT_ID.to_string(),
         ..provider_account()
     }

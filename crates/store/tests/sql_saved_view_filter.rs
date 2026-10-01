@@ -17,7 +17,7 @@ use store::{
 use crate::sql_support::{
     BASE_TIMESTAMP, PROVIDER_ACCOUNT_LOGIN, open_in, provider_account, provider_repository,
     pull_request, repository, revert_after, saved_pr_view, scratch, seeded_id, seeded_oid, stack,
-    stack_node,
+    stack_node, upsert_provider_account_for_schema,
 };
 
 const FIRST_REPOSITORY_SEED: &str = "d4";
@@ -38,7 +38,7 @@ const RENAMED_PRESET_NAME: &str = "Renamed Failing CI";
 const RENAMED_PRESET_SORT_ORDER: i32 = 9;
 
 fn seed_provider(connection: &mut SqliteConnection) {
-    store::upsert_provider_account(connection, &provider_account())
+    upsert_provider_account_for_schema(connection, &provider_account())
         .expect("provider account written");
     store::upsert_provider_repository(connection, &provider_repository())
         .expect("provider repository written");
@@ -785,8 +785,8 @@ fn a_saved_view_is_scoped_to_its_account() {
     let mut account2 = provider_account();
     account2.id = seeded_id("e2");
     account2.remote_account_id = "other-account".to_string();
-    store::upsert_provider_account(&mut connection, &account1).expect("account1");
-    store::upsert_provider_account(&mut connection, &account2).expect("account2");
+    upsert_provider_account_for_schema(&mut connection, &account1).expect("account1");
+    upsert_provider_account_for_schema(&mut connection, &account2).expect("account2");
 
     let mut view = saved_pr_view(Some(&account1.id));
     view.id = seeded_id("f1");
@@ -814,8 +814,8 @@ fn two_accounts_may_each_have_a_view_with_the_same_name() {
     let mut account2 = provider_account();
     account2.id = seeded_id("e2");
     account2.remote_account_id = "other-account".to_string();
-    store::upsert_provider_account(&mut connection, &account1).expect("account1");
-    store::upsert_provider_account(&mut connection, &account2).expect("account2");
+    upsert_provider_account_for_schema(&mut connection, &account1).expect("account1");
+    upsert_provider_account_for_schema(&mut connection, &account2).expect("account2");
 
     let shared_name = "Assigned to me";
     let mut view1 = saved_pr_view(Some(&account1.id));
@@ -847,8 +847,8 @@ fn a_view_from_another_account_is_not_returned() {
     let mut account2 = provider_account();
     account2.id = seeded_id("e2");
     account2.remote_account_id = "other-account".to_string();
-    store::upsert_provider_account(&mut connection, &account1).expect("account1");
-    store::upsert_provider_account(&mut connection, &account2).expect("account2");
+    upsert_provider_account_for_schema(&mut connection, &account1).expect("account1");
+    upsert_provider_account_for_schema(&mut connection, &account2).expect("account2");
 
     let mut view1 = saved_pr_view(Some(&account1.id));
     view1.id = seeded_id("f1");
@@ -881,7 +881,7 @@ fn a_saved_view_survives_a_store_reopen() {
     let account = provider_account();
     let view = {
         let mut connection = open_in(directory.path());
-        store::upsert_provider_account(&mut connection, &account).expect("account");
+        upsert_provider_account_for_schema(&mut connection, &account).expect("account");
         let mut view = saved_pr_view(Some(&account.id));
         view.id = seeded_id("fa");
         view.name = "Reopen Persistence".to_string();
@@ -908,7 +908,7 @@ fn each_default_preset_is_seeded_for_a_new_account() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("account");
 
     let seeded =
         store::seed_default_presets(&mut connection, &account).expect("seed default presets");
@@ -1166,7 +1166,7 @@ fn fact_refresh_migration_converts_reordered_defaults_by_id_and_preserves_custom
     custom_account.id = seeded_id(CUSTOM_ACCOUNT_SEED);
     custom_account.remote_account_id = CUSTOM_REMOTE_ACCOUNT_ID.to_string();
     custom_account.login = Some(CUSTOM_LOGIN.to_string());
-    store::upsert_provider_account(&mut connection, &custom_account).expect("custom account");
+    upsert_provider_account_for_schema(&mut connection, &custom_account).expect("custom account");
     let mut custom = saved_pr_view(Some(&custom_account.id));
     custom.id = seeded_id(CUSTOM_VIEW_SEED);
     custom.name = store::PRESET_STACKED_ON_MY_BRANCHES_NAME.to_string();
@@ -1249,7 +1249,7 @@ fn repair_migration_converts_a_previously_missed_reordered_stack_default() {
     let mut custom_account = provider_account();
     custom_account.id = seeded_id(CUSTOM_ACCOUNT_SEED);
     custom_account.remote_account_id = CUSTOM_REMOTE_ACCOUNT_ID.to_string();
-    store::upsert_provider_account(&mut connection, &custom_account).expect("custom account");
+    upsert_provider_account_for_schema(&mut connection, &custom_account).expect("custom account");
     let mut custom = saved_pr_view(Some(&custom_account.id));
     custom.id = seeded_id(CUSTOM_VIEW_SEED);
     custom.name = default.name.clone();
@@ -1355,7 +1355,7 @@ fn migration_53_converts_reordered_stack_defaults_after_migration_52() {
     let mut custom_account = provider_account();
     custom_account.id = seeded_id(CUSTOM_ACCOUNT_SEED);
     custom_account.remote_account_id = CUSTOM_REMOTE_ACCOUNT_ID.to_string();
-    store::upsert_provider_account(&mut connection, &custom_account).expect("custom account");
+    upsert_provider_account_for_schema(&mut connection, &custom_account).expect("custom account");
     let mut custom = saved_pr_view(Some(&custom_account.id));
     custom.id = RecordId::parse(CUSTOM_VIEW_ID).expect("custom view id");
     custom.name = default.name.clone();
@@ -1412,7 +1412,7 @@ fn current_account_presets_follow_a_renamed_login_after_reconnect() {
     let population = store::list_pull_requests(&mut connection, &repo.id).expect("population");
     assert!(population.len() >= 2);
     account.login = Some("renamed-user".to_string());
-    store::upsert_provider_account(&mut connection, &account).expect("renamed account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("renamed account");
     store::seed_default_presets_once(&mut connection, &account, BASE_TIMESTAMP + 1)
         .expect("reconnect");
     let loaded = store::load_saved_pr_views_for_account(&mut connection, &account.id)
@@ -1515,7 +1515,7 @@ fn migrated_login_presets_follow_a_changed_login_after_upgrade() {
     drop(connection);
     let mut connection = open_in(directory.path());
     account.login = Some(RENAMED_LOGIN.to_string());
-    store::upsert_provider_account(&mut connection, &account).expect("renamed account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("renamed account");
     let repo = provider_repository();
     let mut child =
         pull_request_for("b9", 1, Some(RENAMED_LOGIN), None, PullRequestState::Open, &repo.id);
@@ -1838,7 +1838,7 @@ fn negated_compound_queries_include_missing_two_valued_facts() {
 fn a_saved_view_combining_state_and_repository_matches_only_the_intersection() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &provider_account()).expect("account");
     let repo1 = provider_repository();
     let repo2 = second_repository();
     store::upsert_provider_repository(&mut connection, &repo1).expect("repo1");
@@ -1913,7 +1913,7 @@ fn seeding_default_presets_is_idempotent_and_never_duplicates() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("account");
 
     let seeded_first = store::seed_default_presets(&mut connection, &account).expect("first seed");
     assert_eq!(seeded_first.seeded.len(), DEFAULT_PRESET_COUNT);
@@ -1986,7 +1986,7 @@ fn a_legacy_provider_repository_equals_view_matches_its_repository() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("account");
 
     let repo1 = provider_repository();
     let repo2 = second_repository();
@@ -2038,7 +2038,7 @@ fn seeding_default_presets_skips_name_owned_by_user_view() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("account");
 
     let mut user_view = saved_pr_view(Some(&account.id));
     user_view.id = seeded_id(USER_VIEW_SEED);
@@ -2072,7 +2072,7 @@ fn a_legacy_unscoped_name_does_not_suppress_a_preset_for_an_account() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("account");
 
     let mut legacy_view = saved_pr_view(None);
     legacy_view.id = seeded_id(LEGACY_VIEW_SEED);
@@ -2096,7 +2096,7 @@ fn recorded_preset_seeding_does_not_repeat_after_every_view_is_deleted() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("account");
 
     let first = store::seed_default_presets_once(&mut connection, &account, SEEDED_AT)
         .expect("first seed once");
@@ -2364,8 +2364,8 @@ fn account_scoped_upsert_rejects_a_record_that_transfers_an_existing_view() {
     let mut other_account = provider_account();
     other_account.id = seeded_id(OTHER_ACCOUNT_SEED);
     other_account.remote_account_id = OTHER_REMOTE_ACCOUNT_ID.to_string();
-    store::upsert_provider_account(&mut connection, &account).expect("account");
-    store::upsert_provider_account(&mut connection, &other_account).expect("other account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &other_account).expect("other account");
 
     let original = saved_pr_view(Some(&account.id));
     store::upsert_saved_pr_view_for_account(&mut connection, &account.id, &original)
@@ -2403,8 +2403,8 @@ fn account_scoped_upsert_rejects_a_new_view_for_another_account() {
     let mut other_account = provider_account();
     other_account.id = seeded_id(OTHER_ACCOUNT_SEED);
     other_account.remote_account_id = OTHER_REMOTE_ACCOUNT_ID.to_string();
-    store::upsert_provider_account(&mut connection, &account).expect("account");
-    store::upsert_provider_account(&mut connection, &other_account).expect("other account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &other_account).expect("other account");
 
     let foreign = saved_pr_view(Some(&other_account.id));
     let result = store::upsert_saved_pr_view_for_account(&mut connection, &account.id, &foreign);
@@ -2441,7 +2441,7 @@ fn seeding_default_presets_never_exceeds_the_account_view_limit() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let account = provider_account();
-    store::upsert_provider_account(&mut connection, &account).expect("account");
+    upsert_provider_account_for_schema(&mut connection, &account).expect("account");
 
     let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).expect("limit");
     for index in 0..limit {

@@ -37,6 +37,39 @@ const PATH_LIKE_LOGIN: &str = "provider login must not look like a path";
 const DUPLICATE_REVIEWER: &str = "pull request reviewer set contains duplicate";
 const TOO_MANY_REVIEWERS: &str = "pull request reviewer count exceeds limit";
 const LOGIN_FORBIDDEN: [char; 3] = ['/', '\\', ':'];
+const HTTPS_SCHEME: &str = "https";
+const MAX_PROVIDER_ORIGIN_BYTES: usize = 512;
+const MAX_PROVIDER_BASE_PATH_SEGMENTS: usize = 8;
+const INVALID_PROVIDER_ORIGIN: &str = "provider account origin is not canonical for its host";
+
+pub(crate) fn validate_provider_origin(host: &ProviderHost, origin: &str) -> Result<()> {
+    validate_text_field(origin, MAX_PROVIDER_ORIGIN_BYTES)?;
+    let parsed = url::Url::parse(origin)
+        .map_err(|_| Error::Validation { reason: INVALID_PROVIDER_ORIGIN.to_string() })?;
+    let parsed_host = parsed
+        .host_str()
+        .ok_or_else(|| Error::Validation { reason: INVALID_PROVIDER_ORIGIN.to_string() })?;
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| Error::Validation { reason: INVALID_PROVIDER_ORIGIN.to_string() })?;
+    let base_path = parsed.path().trim_end_matches('/');
+    let segments: Vec<&str> = base_path.split('/').skip(1).collect();
+    let canonical = format!("{HTTPS_SCHEME}://{parsed_host}:{port}{base_path}");
+    if parsed.scheme() != HTTPS_SCHEME
+        || parsed_host != host.as_str()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || base_path.contains('%')
+        || segments.len() > MAX_PROVIDER_BASE_PATH_SEGMENTS
+        || segments.iter().any(|segment| segment.is_empty())
+        || origin != canonical
+    {
+        return Err(Error::Validation { reason: INVALID_PROVIDER_ORIGIN.to_string() });
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryRecord {
@@ -69,6 +102,7 @@ pub struct ProviderAccountRecord {
     pub provider_kind: StoredProviderKind,
     pub deployment: StoredDeployment,
     pub host: ProviderHost,
+    pub origin: String,
     pub remote_account_id: String,
     pub credential_reference: CredentialReference,
     pub login: Option<String>,
@@ -291,6 +325,7 @@ impl RepositoryRecord {
 
 impl ProviderAccountRecord {
     pub fn validated(&self) -> Result<()> {
+        validate_provider_origin(&self.host, &self.origin)?;
         validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
         match &self.login {
             Some(login) => validate_login(login),

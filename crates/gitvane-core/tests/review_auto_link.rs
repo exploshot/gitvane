@@ -90,6 +90,8 @@ async fn fixture_with_path(
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
         host: ProviderHost::parse(HOST).expect("host"),
+        origin: providers::transport::origin::InstanceOrigin::parse(&format!("https://{HOST}"))
+            .expect("fixture origin"),
         remote_account_id: ACCOUNT_ID.to_string(),
     };
     store
@@ -98,6 +100,7 @@ async fn fixture_with_path(
             provider_kind: identity.provider_kind,
             deployment: identity.deployment,
             host: identity.host.clone(),
+            origin: identity.origin.canonical(),
             remote_account_id: identity.remote_account_id.clone(),
             credential_reference: CredentialReference::parse(CREDENTIAL).expect("credential"),
             login: None,

@@ -11,7 +11,7 @@ use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT
 use crate::sql::pull_request_sync::{self, PullRequestSyncScope, PullRequestSyncState};
 use crate::sql::records::{
     MAX_TEXT_FIELD_BYTES, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
-    fold_login, validate_login, validate_text_field,
+    fold_login, validate_login, validate_provider_origin, validate_text_field,
 };
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::tables::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
@@ -50,6 +50,7 @@ pub struct PullRequestCacheRegistration {
     pub provider_kind: StoredProviderKind,
     pub deployment: StoredDeployment,
     pub host: ProviderHost,
+    pub origin: String,
     pub remote_account_id: String,
     pub credential_reference: CredentialReference,
     pub login: Option<String>,
@@ -71,6 +72,7 @@ impl PullRequestCacheRegistration {
             provider_kind: self.provider_kind,
             deployment: self.deployment,
             host: self.host.clone(),
+            origin: self.origin.clone(),
             remote_account_id: self.remote_account_id.clone(),
             credential_reference: self.credential_reference.clone(),
             login: self.login.clone(),
@@ -83,6 +85,7 @@ pub struct ProviderAccountRegistration {
     pub provider_kind: StoredProviderKind,
     pub deployment: StoredDeployment,
     pub host: ProviderHost,
+    pub origin: String,
     pub remote_account_id: String,
     pub credential_reference: CredentialReference,
     pub login: Option<String>,
@@ -90,6 +93,7 @@ pub struct ProviderAccountRegistration {
 
 impl ProviderAccountRegistration {
     pub fn validated(&self) -> Result<()> {
+        validate_provider_origin(&self.host, &self.origin)?;
         validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
         match &self.login {
             Some(login) => validate_login(login),
@@ -298,6 +302,7 @@ fn register_account(
     let existing_account: Option<DbProviderAccount> = account_dsl::provider_account
         .filter(account_dsl::provider_kind.eq(registration.provider_kind))
         .filter(account_dsl::host.eq(&registration.host))
+        .filter(account_dsl::origin.eq(&registration.origin))
         .filter(account_dsl::remote_account_id.eq(&registration.remote_account_id))
         .select(DbProviderAccount::as_select())
         .first(conn)
@@ -340,6 +345,7 @@ fn register_account(
                 provider_kind: registration.provider_kind,
                 deployment: registration.deployment,
                 host: registration.host.clone(),
+                origin: registration.origin.clone(),
                 remote_account_id: registration.remote_account_id.clone(),
                 credential_reference: registration.credential_reference.clone(),
                 login: connected,

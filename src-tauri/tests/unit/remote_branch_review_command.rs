@@ -196,6 +196,7 @@ async fn command_context(
         provider_kind: store::StoredProviderKind::GitHub,
         deployment: store::StoredDeployment::Cloud,
         host: store::ProviderHost::parse("github.com").unwrap(),
+        origin: format!("https://{}:443", "github.com"),
         remote_account_id: ACCOUNT_ID.to_owned(),
         credential_reference: store::CredentialReference::parse("keychain:fixture").unwrap(),
         login: Some("fixture".to_owned()),

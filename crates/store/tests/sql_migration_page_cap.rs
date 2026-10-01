@@ -4,9 +4,9 @@ use diesel::prelude::*;
 
 use crate::sql_support::{
     BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED, apply_next_migration,
-    insert_provider_account_before_login, insert_provider_repository_before_full_path,
-    open_before_durable, provider_account, provider_repository, repository, revert_through,
-    scratch, seeded_id, worktree,
+    insert_provider_account_before_login, insert_provider_account_before_origin,
+    insert_provider_repository_before_full_path, open_before_durable, provider_account,
+    provider_repository, repository, revert_through, scratch, seeded_id, worktree,
 };
 
 const SECOND_REPOSITORY_SEED: &str = "ee";
@@ -101,7 +101,8 @@ struct ColumnInfo {
 fn seed_entities_without_provider_repository(connection: &mut SqliteConnection) {
     store::upsert_repository(connection, &repository()).expect("repository");
     store::upsert_worktree(connection, &worktree()).expect("worktree");
-    store::upsert_provider_account(connection, &provider_account()).expect("provider account");
+    insert_provider_account_before_origin(connection, &provider_account())
+        .expect("provider account");
 }
 
 fn seed_base_entities(connection: &mut SqliteConnection) {

@@ -323,6 +323,7 @@ fn target() -> ResolvedReviewTarget {
             provider_kind: StoredProviderKind::GitHub,
             deployment: StoredDeployment::Cloud,
             host: ProviderHost::parse("github.com").unwrap(),
+            origin: format!("https://{}:443", "github.com"),
             remote_account_id: ACCOUNT_ID.to_owned(),
             credential_reference: CredentialReference::parse("keychain:fixture").unwrap(),
             login: Some("fixture".to_owned()),

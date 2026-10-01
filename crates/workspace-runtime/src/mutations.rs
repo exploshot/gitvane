@@ -1,6 +1,7 @@
 use crate::jobs::{GitOperationKind, GitScheduler, MutationInterruption};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use git_engine::GitEnvironmentPolicy;
+pub use git_engine::WorktreePlacement;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::history_purge::{PurgeReport, PurgeRequest};
@@ -99,20 +100,20 @@ pub enum MutationOperation {
         name: String,
         worktree_path: String,
         branch_name: String,
-        placement: git_engine::WorktreePlacement,
+        placement: WorktreePlacement,
     },
     AddWorktreeFromStart {
         name: String,
         worktree_path: String,
         branch_name: String,
         start_point: String,
-        placement: git_engine::WorktreePlacement,
+        placement: WorktreePlacement,
     },
     AddWorktreeAtRevision {
         name: String,
         worktree_path: String,
         start_point: String,
-        placement: git_engine::WorktreePlacement,
+        placement: WorktreePlacement,
     },
     AddDetachedWorktree {
         name: String,

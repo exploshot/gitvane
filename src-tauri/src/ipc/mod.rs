@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex, OnceLock};
-use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 use workspace_runtime::transport::TransportOperation;
 
 pub mod dispatch;
@@ -761,7 +761,7 @@ pub async fn add_worktree(
             name,
             worktree_path,
             branch_name,
-            placement: git_engine::WorktreePlacement::OutsideRepository,
+            placement: WorktreePlacement::OutsideRepository,
         },
         None,
     )

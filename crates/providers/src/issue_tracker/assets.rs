@@ -1,4 +1,7 @@
-use super::{failure, validate_issue_id, TrackerClient, ValidatedTrackerConnection, REQUEST_LIMIT};
+use super::{
+    config::within_base_path, failure, validate_issue_id, TrackerClient,
+    ValidatedTrackerConnection, REQUEST_LIMIT,
+};
 use crate::wire;
 use image::{ImageEncoder, ImageFormat, ImageReader, Limits};
 use reqwest::{
@@ -341,6 +344,9 @@ fn asset_url(connection: &ValidatedTrackerConnection, raw: &str) -> Result<Optio
         || raw.len() > MAX_URL_BYTES
         || raw.chars().any(|c| c.is_control() || c.is_whitespace())
         || raw.contains('\\')
+        || raw.split(['?', '#']).next().is_some_and(|path| {
+            path.split('/').any(|segment| segment == ".." || segment.contains('%'))
+        })
     {
         return Ok(None);
     }
@@ -350,10 +356,7 @@ fn asset_url(connection: &ValidatedTrackerConnection, raw: &str) -> Result<Optio
         Ok(url) => url,
         Err(_) => return Ok(None),
     };
-    if url.scheme() != "https"
-        || url.origin() != base.origin()
-        || !url.path().starts_with(base.path())
-    {
+    if url.scheme() != "https" || url.origin() != base.origin() || !within_base_path(&base, &url) {
         return Ok(None);
     }
     if !url.username().is_empty()

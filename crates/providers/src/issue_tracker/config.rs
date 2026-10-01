@@ -84,7 +84,7 @@ impl ValidatedTrackerConnection {
 
     pub(crate) fn endpoint(&self, suffix: &str) -> Result<Url> {
         let url = self.base.join(suffix).map_err(|_| invalid("invalid issue tracker endpoint"))?;
-        if url.origin() != self.base.origin() || !url.path().starts_with(self.base.path()) {
+        if url.origin() != self.base.origin() || !within_base_path(&self.base, &url) {
             return Err(invalid("issue tracker endpoint escaped its connection"));
         }
         Ok(url)
@@ -101,6 +101,12 @@ impl ValidatedTrackerConnection {
         digest.update(self.base.as_str().as_bytes());
         format!("{:x}", digest.finalize())
     }
+}
+
+pub(super) fn within_base_path(base: &Url, url: &Url) -> bool {
+    let base_path = base.path().trim_end_matches('/');
+    url.path() == base_path
+        || url.path().strip_prefix(base_path).is_some_and(|remainder| remainder.starts_with('/'))
 }
 
 pub fn validate_prefix(prefix: &str) -> Result<()> {

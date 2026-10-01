@@ -15,6 +15,7 @@ const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const GIT_INDEX_FILE_ENV: &str = "GIT_INDEX_FILE";
 const GIT_CEILING_DIRECTORIES_ENV: &str = "GIT_CEILING_DIRECTORIES";
 const GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM";
+const INVALID_DISCOVERY_ENV: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM must contain UTF-8";
 const ENABLED_ENV_VALUES: [&str; 4] = ["1", "true", "yes", "on"];
 const WORKDIR_REQUIRED: &str = "repository must have a working directory";
 const SELECTION_CONFLICT: &str = "repository selection changed during this operation";
@@ -133,17 +134,7 @@ pub fn discover_repository_root(
     start: &Path,
     honor_repository_environment: bool,
 ) -> Result<PathBuf, Error> {
-    let repository = discover_repository(start, honor_repository_environment).map_err(|error| {
-        if error.code() == ErrorCode::NotFound {
-            Error::RepositoryNotFound { path: start.to_path_buf() }
-        } else {
-            Error::Repo {
-                operation: DISCOVER_OPERATION,
-                path: Some(start.to_path_buf()),
-                detail: error.message().to_string(),
-            }
-        }
-    })?;
+    let repository = discover_repository(start, honor_repository_environment)?;
     let root = match repository.workdir() {
         Some(workdir) => workdir,
         None if repository.is_bare() => repository.path(),
@@ -159,11 +150,14 @@ pub fn discover_repository_root(
 fn discover_repository(
     start: &Path,
     honor_repository_environment: bool,
-) -> Result<Repository, git2::Error> {
+) -> Result<Repository, Error> {
     if honor_repository_environment && std::env::var_os(GIT_DIR_ENV).is_some() {
-        let repository = Repository::open_from_env()?;
+        let repository =
+            Repository::open_from_env().map_err(|error| discovery_git_error(start, error))?;
         if std::env::var_os(GIT_WORK_TREE_ENV).is_none() && !repository.is_bare() {
-            repository.set_workdir(start, false)?;
+            repository
+                .set_workdir(start, false)
+                .map_err(|error| discovery_git_error(start, error))?;
         }
         return Ok(repository);
     }
@@ -172,15 +166,32 @@ fn discover_repository(
         None => Vec::new(),
     };
     let ceilings = ceilings.iter().map(|path| path.as_os_str()).collect::<Vec<&OsStr>>();
-    let flags = if std::env::var(GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV)
-        .ok()
-        .is_some_and(|value| across_filesystem_enabled(&value))
-    {
-        git2::RepositoryOpenFlags::CROSS_FS
-    } else {
-        git2::RepositoryOpenFlags::empty()
+    let flags = match std::env::var_os(GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV) {
+        Some(value) => {
+            let value = value
+                .into_string()
+                .map_err(|_| Error::Validation { reason: INVALID_DISCOVERY_ENV.to_owned() })?;
+            if across_filesystem_enabled(&value) {
+                git2::RepositoryOpenFlags::CROSS_FS
+            } else {
+                git2::RepositoryOpenFlags::empty()
+            }
+        }
+        None => git2::RepositoryOpenFlags::empty(),
     };
-    Repository::open_ext(start, flags, ceilings)
+    Repository::open_ext(start, flags, ceilings).map_err(|error| discovery_git_error(start, error))
+}
+
+fn discovery_git_error(start: &Path, error: git2::Error) -> Error {
+    if error.code() == ErrorCode::NotFound {
+        Error::RepositoryNotFound { path: start.to_path_buf() }
+    } else {
+        Error::Repo {
+            operation: DISCOVER_OPERATION,
+            path: Some(start.to_path_buf()),
+            detail: error.message().to_string(),
+        }
+    }
 }
 
 fn across_filesystem_enabled(value: &str) -> bool {

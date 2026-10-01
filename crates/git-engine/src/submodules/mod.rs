@@ -73,6 +73,7 @@ const SUBMODULE_WORKTREE_FOREIGN_REASON: &str =
     "submodule path holds unrelated files and was not removed";
 const SUBMODULE_WORKTREE_ESCAPES_REASON: &str =
     "submodule worktree resolves outside the repository";
+const SUBMODULE_HEAD_TREE_OPERATION: &str = "submodule_head_tree";
 
 struct Discovery {
     configured: BTreeMap<String, Configured>,
@@ -129,7 +130,12 @@ where
         discovery.truncation.get_or_insert(SubmoduleTruncation::EntryBudgetExhausted);
     }
 
-    let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
+    let head_tree = discovery
+        .head_tree_oid
+        .map(|oid| {
+            repository.find_tree(oid).map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))
+        })
+        .transpose()?;
     let tree = head_tree.as_ref();
     let mut resolver = Resolver::new(&workdir);
     let mut entries = Vec::with_capacity(paths.len());
@@ -182,7 +188,12 @@ where
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     }
 
-    let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
+    let head_tree = discovery
+        .head_tree_oid
+        .map(|oid| {
+            repository.find_tree(oid).map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))
+        })
+        .transpose()?;
     let tree = head_tree.as_ref();
     let mut resolver = Resolver::new(&workdir);
     let entry = entry_for(
@@ -587,7 +598,12 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let name = configured.name.clone();
     require_gitmodules_section_present(&workdir, &exact, &name, checkpoint)?;
 
-    let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
+    let head_tree = discovery
+        .head_tree_oid
+        .map(|oid| {
+            repository.find_tree(oid).map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))
+        })
+        .transpose()?;
     let mut resolver = Resolver::new(&workdir);
     let entry = entry_for(
         &repository,

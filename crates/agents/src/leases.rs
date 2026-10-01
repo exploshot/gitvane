@@ -336,10 +336,7 @@ impl Reservation {
     }
     fn cleanup(&self) -> LeaseResult<ReservationCleanup> {
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        self.cleanup_locked(&mut state)
-    }
-    fn cleanup_locked(&self, state: &mut State) -> LeaseResult<ReservationCleanup> {
-        match self.current(state) {
+        match self.current(&mut state) {
             Ok(_) if self.quarantined.load(Ordering::Acquire) => {
                 Ok(ReservationCleanup::Quarantined)
             }
@@ -359,17 +356,7 @@ enum ReservationCleanup {
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
-        let cleanup = match self.cleanup() {
-            Err(LeaseError::StateUnavailable) => {
-                let mut state = match self.core.state.lock() {
-                    Ok(state) => state,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                self.cleanup_locked(&mut state)
-            }
-            result => result,
-        };
-        match cleanup {
+        match self.cleanup() {
             Ok(ReservationCleanup::Released)
             | Ok(ReservationCleanup::Fenced)
             | Ok(ReservationCleanup::Quarantined) => {}

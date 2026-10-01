@@ -159,6 +159,14 @@ fn missing_or_malformed_registry_retry_after_uses_fallback_cooldown() {
     assert_eq!(release_retry_delay_seconds(&excessive), (Some(999_999), MAX_RETRY_SECONDS));
 }
 
+#[test]
+fn overflowing_numeric_registry_retry_after_uses_maximum_cooldown() {
+    let mut headers = HeaderMap::new();
+    let overflowing_seconds = format!("{}0", u64::MAX);
+    headers.insert(RETRY_AFTER, HeaderValue::from_str(&overflowing_seconds).expect("header"));
+    assert_eq!(release_retry_delay_seconds(&headers), (Some(MAX_RETRY_SECONDS), MAX_RETRY_SECONDS));
+}
+
 #[derive(Clone)]
 struct FakeHttp {
     response: Arc<Mutex<Option<ReleaseResponse>>>,

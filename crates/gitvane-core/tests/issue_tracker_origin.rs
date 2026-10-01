@@ -496,7 +496,7 @@ async fn failed_detected_project_lookup_reports_connection_without_a_manual_bind
 }
 
 #[tokio::test]
-async fn locked_tracker_credential_keeps_healthy_tracker_binding() {
+async fn locked_tracker_credential_error_is_propagated() {
     install_tracker_credentials();
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
@@ -530,13 +530,11 @@ async fn locked_tracker_credential_keeps_healthy_tracker_binding() {
         connection_id: connection.connection_id,
     });
     assert_eq!(candidates.len(), 2);
-    let outcome = TrackerService::new(store)
+    let result = TrackerService::new(store)
         .verify_detected_bindings(&repo_path, candidates.to_vec(), false)
-        .await
-        .unwrap();
-    assert_eq!(outcome.bindings, vec![healthy_binding]);
-    assert_eq!(outcome.lookup_failures.len(), 1);
-    assert_eq!(outcome.lookup_failures[0].connection_id, LOCKED_CONNECTION_ID);
-    assert_eq!(outcome.lookup_failures[0].project_key, "NGG");
-    assert_eq!(outcome.lookup_failures[0].reason, TrackerIssueListFailure::ConnectionUnavailable);
+        .await;
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason }) if reason == "could not read issue tracker credentials"
+    ));
 }

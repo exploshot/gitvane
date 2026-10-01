@@ -267,18 +267,9 @@ impl TrackerService {
                             &pending,
                             refresh_on_miss,
                             || async {
-                                let result = match self.client(&connection) {
-                                    Ok(Some(client)) => client.list_project_short_names().await,
-                                    Ok(None) => Ok(Err(TrackerIssueListFailure::SignInRequired)),
-                                    Err(_) => {
-                                        Ok(Err(TrackerIssueListFailure::ConnectionUnavailable))
-                                    }
-                                };
-                                match result {
-                                    Ok(projects) => Ok(projects),
-                                    Err(_) => {
-                                        Ok(Err(TrackerIssueListFailure::ConnectionUnavailable))
-                                    }
+                                match self.client(&connection)? {
+                                    Some(client) => client.list_project_short_names().await,
+                                    None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
                                 }
                             },
                         )

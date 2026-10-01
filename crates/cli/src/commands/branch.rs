@@ -22,6 +22,7 @@ const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const WORKTREE_REMOVE_IGNORED_CODE: &str = "worktree_remove_ignored";
 const WORKTREE_REMOVE_DIRTY_CODE: &str = "worktree_remove_dirty";
 const WORKTREE_REMOVE_LOCKED_CODE: &str = "worktree_remove_locked";
+const PARTIAL_CREATE_ACTIONS: &str = "created branch; checkout did not complete";
 
 const LIST_COMMAND: &str = "branch.list";
 const CREATE_COMMAND: &str = "branch.create";
@@ -285,15 +286,26 @@ async fn create(
     let MutationResult::CreateBranch(()) = &result else {
         return Err(result_mismatch(CREATE_COMMAND));
     };
+    let output = Output::new(CREATE_COMMAND, &result, views::branch_created(&name, checkout))?;
     if checkout {
         let checkout_request = shared_types::CheckoutRequest { target: name.clone() };
-        let checkout_result =
-            target.mutate(MutationOperation::Checkout { request: checkout_request }).await?;
-        let MutationResult::Checkout(_) = &checkout_result else {
-            return Err(result_mismatch(CREATE_COMMAND));
-        };
+        match target.mutate(MutationOperation::Checkout { request: checkout_request }).await {
+            Ok(MutationResult::Checkout(_)) => {}
+            Ok(_) => {
+                return Ok(output.with_partial_failure(Failure::PartialActions {
+                    source: Box::new(result_mismatch(CREATE_COMMAND)),
+                    actions: format!("{PARTIAL_CREATE_ACTIONS}: {}", views::sanitize(&name)),
+                }));
+            }
+            Err(failure) => {
+                return Ok(output.with_partial_failure(Failure::PartialActions {
+                    source: Box::new(failure),
+                    actions: format!("{PARTIAL_CREATE_ACTIONS}: {}", views::sanitize(&name)),
+                }));
+            }
+        }
     }
-    Output::new(CREATE_COMMAND, &result, views::branch_created(&name, checkout))
+    Ok(output)
 }
 
 async fn delete(target: &Target, name: String, force: bool) -> Result<Output, Failure> {

@@ -32,7 +32,8 @@ use shared_types::remote_protocol::{
 use shared_types::remote_workers::WORKER_OUTPUT_FOREIGN_SESSION;
 use tokio::net::UnixStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
-use tokio::time::{Instant, timeout};
+use tokio::task::JoinHandle;
+use tokio::time::{Duration, Instant, timeout};
 use tokio_tungstenite::accept_hdr_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -42,6 +43,8 @@ use crate::connection::{
     self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, Heartbeat, Socket, TICK,
     TransportLimits, send, transport,
 };
+
+const READ_CANCELLATION_GRACE: Duration = Duration::from_millis(250);
 
 struct AuthenticateUpgrade {
     secret: AuthSecret,
@@ -148,6 +151,7 @@ impl Drop for ActiveReads {
     fn drop(&mut self) {
         for read in self.0.values() {
             read.cancellation.request();
+            read.task.abort();
         }
     }
 }
@@ -155,6 +159,46 @@ impl Drop for ActiveReads {
 struct ActiveRead {
     cancellation: Cancellation,
     deadline: Instant,
+    cancelled_at: Option<Instant>,
+    task: JoinHandle<Result<()>>,
+}
+
+impl ActiveReads {
+    fn request_cancellation(read: &mut ActiveRead, now: Instant) {
+        read.cancellation.request();
+        if read.cancelled_at.is_none() {
+            read.cancelled_at = Some(now);
+        }
+    }
+
+    async fn cancel_and_reap(&mut self) -> Result<()> {
+        let now = Instant::now();
+        for read in self.0.values_mut() {
+            Self::request_cancellation(read, now);
+        }
+        while let Some((_, mut read)) = self.0.pop_first() {
+            let cancelled_at = match read.cancelled_at {
+                Some(cancelled_at) => cancelled_at,
+                None => return Err(transport("read cancellation state is missing")),
+            };
+            let elapsed = now.duration_since(cancelled_at);
+            let remaining = READ_CANCELLATION_GRACE.saturating_sub(elapsed);
+            match timeout(remaining, &mut read.task).await {
+                Ok(Ok(result)) => result?,
+                Ok(Err(error)) if error.is_cancelled() => {}
+                Ok(Err(_)) => return Err(transport("read handler task failed")),
+                Err(_) => {
+                    read.task.abort();
+                    match read.task.await {
+                        Err(error) if error.is_cancelled() => {}
+                        Err(_) => return Err(transport("read handler task failed")),
+                        Ok(result) => result?,
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<H: ReadHandler> RemoteServer<H> {
@@ -326,7 +370,9 @@ impl<H: ReadHandler> RemoteServer<H> {
                                 match message {
                                     ClientMessage::Cancel(cancel) => {
                                         binding.validate_cancel(&cancel)?;
-                                        if let Some(read) = active.0.get(&cancel.request_id) { read.cancellation.request(); }
+                                        if let Some(read) = active.0.get_mut(&cancel.request_id) {
+                                            ActiveReads::request_cancellation(read, Instant::now());
+                                        }
 
                                     }
                                     ClientMessage::Request(request) => {
@@ -355,12 +401,13 @@ impl<H: ReadHandler> RemoteServer<H> {
                                             }
                                         };
                                         let cancellation = Cancellation::default();
-                                        active.0.insert(request.id, ActiveRead { cancellation: cancellation.clone(), deadline: Instant::now() + self.limits.request_timeout });
+                                        let active_cancellation = cancellation.clone();
+                                        let request_id = request.id;
                                         let handler = Arc::clone(&self.handler);
                                         let codec = binding.clone();
                                         let response_bytes = self.limits.response_bytes;
                                         let completed = completed.clone();
-                                        tokio::spawn(async move {
+                                        let task = tokio::spawn(async move {
                                             let id = request.id;
                                             let output = std::panic::AssertUnwindSafe(handler.execute(request.clone(), cancellation)).catch_unwind().await
                                                 .map_err(|_| transport("remote read handler failed"))
@@ -385,6 +432,12 @@ impl<H: ReadHandler> RemoteServer<H> {
                                             let response = codec.encode_response(&response, &request);
                                             completed.send(Completion { id, response, _slot: slot, _bytes: bytes }).await.map_err(|_| transport("session closed before read completion"))
                                         });
+                                        active.0.insert(request_id, ActiveRead {
+                                            cancellation: active_cancellation,
+                                            deadline: Instant::now() + self.limits.request_timeout,
+                                            cancelled_at: None,
+                                            task,
+                                        });
                                     }
                                 }
                             }
@@ -396,23 +449,41 @@ impl<H: ReadHandler> RemoteServer<H> {
                     }
                     completion = completions.recv() => {
                         let completion = completion.ok_or_else(|| transport("completion channel closed"))?;
-                        active.0.remove(&completion.id);
+                        if let Some(read) = active.0.remove(&completion.id) {
+                            read.task.await.map_err(|_| transport("read handler task failed"))??;
+                        }
                         let delivered = async { send(&mut socket, connection::message(completion.response?)?).await }.await;
                         self.handler.response_delivered(&welcome.session_id, completion.id, delivered.is_ok())?;
                         delivered?;
                     }
                     _ = tick.tick() => {
-                        for read in active.0.values() {
-                            if Instant::now() >= read.deadline { read.cancellation.request(); }
+                        let now = Instant::now();
+                        for read in active.0.values_mut() {
+                            if now >= read.deadline {
+                                ActiveReads::request_cancellation(read, now);
+                            }
+                        }
+                        let expired = active.0.iter()
+                            .filter_map(|(id, read)| read.cancelled_at
+                                .filter(|cancelled_at| now.duration_since(*cancelled_at) >= READ_CANCELLATION_GRACE)
+                                .map(|_| *id))
+                            .collect::<Vec<_>>();
+                        for id in expired {
+                            if let Some(read) = active.0.remove(&id) {
+                                read.task.abort();
+                                match read.task.await {
+                                    Err(error) if error.is_cancelled() => {}
+                                    Err(_) => return Err(transport("read handler task failed")),
+                                    Ok(result) => result?,
+                                }
+                            }
                         }
                         heartbeat.tick(&mut socket).await?;
                     }
                 }
             }
         }.await;
-        for read in active.0.values() {
-            read.cancellation.request();
-        }
+        active.cancel_and_reap().await?;
         result
     }
 }

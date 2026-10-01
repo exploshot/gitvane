@@ -159,16 +159,14 @@ impl ReleaseConstraint {
         if value.trim().is_empty() {
             return Ok(Self::Unsupported(ecosystem));
         }
-        Ok(match ecosystem {
-            Ecosystem::CratesIo => match semver::VersionReq::parse(value) {
-                Ok(range) => Self::Cargo(range),
-                Err(_) => Self::Unsupported(ecosystem),
-            },
-            Ecosystem::Npm => match node_semver::Range::parse(value) {
-                Ok(range) => Self::Npm(range),
-                Err(_) => Self::Unsupported(ecosystem),
-            },
-        })
+        match ecosystem {
+            Ecosystem::CratesIo => semver::VersionReq::parse(value)
+                .map(Self::Cargo)
+                .map_err(|_| Error::Validation { reason: INVALID_RELEASE_CONSTRAINT.to_owned() }),
+            Ecosystem::Npm => node_semver::Range::parse(value)
+                .map(Self::Npm)
+                .map_err(|_| Error::Validation { reason: INVALID_RELEASE_CONSTRAINT.to_owned() }),
+        }
     }
 
     fn matches(&self, version: &semver::Version) -> Result<bool> {

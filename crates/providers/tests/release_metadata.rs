@@ -142,6 +142,7 @@ use std::sync::Arc;
 const FALLBACK_RETRY_SECONDS: u64 = 60;
 const MIN_RETRY_SECONDS: u64 = 1;
 const MAX_RETRY_SECONDS: u64 = 86_400;
+const MIN_MALFORMED_CONSTRAINT_CASES: usize = 5;
 
 #[test]
 fn missing_or_malformed_registry_retry_after_uses_fallback_cooldown() {
@@ -650,7 +651,7 @@ async fn unsupported_release_constraints_preserve_other_rows_without_network_req
         let (identity, bytes) = release_fixture(ecosystem);
         let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
         let transport = RegistryReleaseTransport::new(http.clone());
-        for constraint in ["latest", "next", "workspace:*", ""] {
+        for constraint in [""] {
             let result = lookup_release(
                 &online_settings(),
                 &identity,
@@ -679,8 +680,33 @@ async fn unsupported_release_constraints_preserve_other_rows_without_network_req
         assert_eq!(result.state, ReleaseState::Known);
         known += http.requests.lock().expect("requests").len();
     }
-    assert!(unsupported >= MIN_PRIVATE_POPULATION);
+    assert!(unsupported >= MIN_PUBLIC_POPULATION);
     assert!(known >= MIN_PUBLIC_POPULATION);
+}
+
+#[tokio::test]
+async fn malformed_nonempty_release_constraints_are_validation_errors() {
+    let mut rejected = 0;
+    for ecosystem in [Ecosystem::Npm, Ecosystem::CratesIo] {
+        let (identity, bytes) = release_fixture(ecosystem);
+        let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
+        let transport = RegistryReleaseTransport::new(http.clone());
+        for constraint in ["1.2.3.4.5", "not a valid range", ">=>>"] {
+            let error = lookup_release(
+                &online_settings(),
+                &identity,
+                constraint,
+                TEST_INSTALLED,
+                &transport,
+            )
+            .await
+            .expect_err("malformed nonempty constraint must be rejected");
+            assert!(matches!(error, Error::Validation { .. }));
+            rejected += 1;
+        }
+        assert_eq!(http.requests.lock().expect("requests").len(), NO_REQUESTS);
+    }
+    assert!(rejected >= MIN_MALFORMED_CONSTRAINT_CASES);
 }
 
 #[tokio::test]

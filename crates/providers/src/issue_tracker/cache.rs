@@ -180,13 +180,26 @@ impl PreviewCache {
                     let mut worker = tokio::spawn(async move { client.fetch(&requested).await });
                     let outcome = match tokio::time::timeout(FETCH_TIMEOUT, &mut worker).await {
                         Ok(Ok(result)) => result.map_err(Arc::new),
+                        Ok(Err(error)) if error.is_panic() => {
+                            Err(Arc::new(failure("issue preview worker panicked")))
+                        }
                         Ok(Err(_)) => {
                             Err(Arc::new(failure("issue preview worker did not complete")))
                         }
                         Err(_) => {
                             worker.abort();
-                            let _cancelled = worker.await;
-                            Ok(unavailable(&job_key, TrackerUnavailableReason::Network))
+                            match worker.await {
+                                Ok(result) => result.map_err(Arc::new),
+                                Err(error) if error.is_panic() => {
+                                    Err(Arc::new(failure("issue preview worker panicked")))
+                                }
+                                Err(error) if error.is_cancelled() => {
+                                    Ok(unavailable(&job_key, TrackerUnavailableReason::Network))
+                                }
+                                Err(_) => {
+                                    Err(Arc::new(failure("issue preview worker did not complete")))
+                                }
+                            }
                         }
                     };
                     complete(&inner, &job_key, outcome);

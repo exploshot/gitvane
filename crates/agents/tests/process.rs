@@ -696,6 +696,26 @@ async fn maximum_task_input_reaches_stdin_whole_and_is_closed() {
 }
 
 #[tokio::test]
+async fn early_stdin_close_with_successful_exit_fails_task_delivery() {
+    let fixture = Fixture::new();
+    let input = "a".repeat(MAX_WORKER_TASK_INPUT_BYTES);
+    let (process, mut output) =
+        fixture.launch(shell("exec 0<&-; exit 0"), &input, limits()).unwrap();
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    assert!(matches!(
+        error.error,
+        WorkerError::Operation(Error::Agent {
+            operation: agents::WORKER_PROCESS_INPUT_OPERATION,
+            ..
+        })
+    ));
+    assert_eq!(error.outcome, Some(WorkerOutcome::Exited { code: 0 }));
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(terminal(&updates), WorkerOutcome::Exited { code: 0 });
+    assert!(fixture.released());
+}
+
+#[tokio::test]
 async fn output_flood_is_truncated_explicitly_without_blocking_child() {
     let fixture = Fixture::new();
     let limits = WorkerProcessLimits { output_updates: MIN_WORKER_OUTPUT_UPDATES, ..limits() };

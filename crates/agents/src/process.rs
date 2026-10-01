@@ -487,7 +487,9 @@ impl<'a> Streams<'a> {
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(progressed),
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) if error.kind() == ErrorKind::BrokenPipe => break,
+                Err(error) if error.kind() == ErrorKind::BrokenPipe => {
+                    return Err(fault(WORKER_PROCESS_INPUT_OPERATION, error));
+                }
                 Err(error) => return Err(fault(WORKER_PROCESS_INPUT_OPERATION, error)),
             }
         }

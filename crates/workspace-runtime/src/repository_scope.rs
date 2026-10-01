@@ -513,17 +513,11 @@ impl RepositoryScope {
         {
             return Err(refuse_repository(path));
         }
-        let mut first_scan_error = None;
         for (_, entry) in self.list()? {
             let source = entry.canonical.to_str().ok_or_else(|| refuse_repository(path))?;
             let recoveries = match git_engine::list_rebase_recoveries(source) {
                 Ok(recoveries) => recoveries,
-                Err(error) => {
-                    if first_scan_error.is_none() {
-                        first_scan_error = Some(error);
-                    }
-                    continue;
-                }
+                Err(_) => continue,
             };
             let recorded = recoveries.entries.iter().any(|recovery| {
                 matches!(recovery, RebaseRecoveryEntry::Available(state)
@@ -536,10 +530,7 @@ impl RepositoryScope {
                     .map_err(|_| refuse_repository(path));
             }
         }
-        match first_scan_error {
-            Some(error) => Err(error),
-            None => Err(refuse_repository(path)),
-        }
+        Err(refuse_repository(path))
     }
 
     fn authorize_repository(&self, path: &Path) -> shared_errors::Result<AuthorizedGrant> {

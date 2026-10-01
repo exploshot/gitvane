@@ -24,6 +24,24 @@ const TEST_DEADLINE: Duration = Duration::from_secs(2);
 const ORIGINAL_DIGEST: &str = "original-order-rules";
 const REPLACEMENT_DIGEST: &str = "replacement-order-rules";
 
+#[test]
+fn synchronous_enqueue_without_runtime_returns_typed_error_without_mutating_queue() {
+    let queue = ReviewPrecomputeQueue::default();
+    let error = queue
+        .enqueue("account".into(), "review".into(), "head".into(), async { Ok(()) })
+        .expect_err("enqueue requires a runtime");
+    assert_eq!(error, shared_errors::Error::ReviewPrecomputeRuntimeUnavailable);
+    assert!(queue.progress("review", "head").expect("queue lock remains usable").is_none());
+
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    runtime.block_on(async {
+        queue
+            .enqueue("account".into(), "review".into(), "head".into(), async { Ok(()) })
+            .expect("queue accepts work with a runtime");
+        queue.shutdown_and_drain().await.expect("drain");
+    });
+}
+
 #[tokio::test]
 async fn sync_then_retry_subscribes_to_one_analysis_and_its_outcome() {
     let queue = ReviewPrecomputeQueue::default();

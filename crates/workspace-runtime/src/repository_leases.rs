@@ -1026,10 +1026,26 @@ where
 {
     let a = get(file, start, size);
     let b = get(file, start + size, size);
+    select_slots(a, b)
+}
+fn select_slots<T>(a: LeaseResult<T>, b: LeaseResult<T>) -> LeaseResult<T>
+where
+    T: Serialize,
+{
+    let a = match a {
+        Ok(value) => Some(value),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. }) => None,
+        Err(error) => return Err(error),
+    };
+    let b = match b {
+        Ok(value) => Some(value),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. }) => None,
+        Err(error) => return Err(error),
+    };
     match (a, b) {
-        (Ok(a), Err(_)) => Ok(a),
-        (Err(_), Ok(b)) => Ok(b),
-        (Ok(a), Ok(b)) => {
+        (Some(a), None) => Ok(a),
+        (None, Some(b)) => Ok(b),
+        (Some(a), Some(b)) => {
             let av = serde_json::to_value(&a).map_err(|_| malformed())?["sequence"]
                 .as_u64()
                 .ok_or_else(malformed)?;
@@ -1038,8 +1054,15 @@ where
                 .ok_or_else(malformed)?;
             if av >= bv { Ok(a) } else { Ok(b) }
         }
-        (Err(_), Err(_)) => Err(malformed()),
+        (None, None) => Err(malformed()),
     }
+}
+#[cfg(feature = "test-support")]
+pub fn select_journal_slots_for_test(
+    a: LeaseResult<serde_json::Value>,
+    b: LeaseResult<serde_json::Value>,
+) -> LeaseResult<serde_json::Value> {
+    select_slots(a, b)
 }
 fn put<T: Serialize>(file: &mut File, offset: usize, size: usize, value: &T) -> LeaseResult<()> {
     let payload = serde_json::to_vec(value).map_err(|_| malformed())?;

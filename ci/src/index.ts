@@ -28,6 +28,7 @@ const CLI_LINUX_TARGET_UNSUPPORTED = 'native gv builds support only x86_64/aarch
 const CLI_PACKAGE = 'gitvane-cli'
 const CLI_BINARY = 'gv'
 const CLI_ZIGBUILD_VERSION = '0.23.3'
+const CARGO_DENY_VERSION = '0.19.9'
 const CLI_ZIG_VERSION = '0.16.0'
 const MACOS_DEPLOYMENT_TARGET = '11.0'
 const TAURI_MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
@@ -53,6 +54,7 @@ const TAURI_E2E_PROFILE_ENV = 'GITVANE_E2E_PROFILE'
 const TAURI_E2E_PROFILE_ENABLED = '1'
 const DESKTOP_SMOKE = 'tools/ci/desktop_smoke.py'
 const MACOS_APP_BUNDLE = 'tools/ci/macos_app_bundle.py'
+const BUNDLE_NOTICES_CHECK = 'tools/ci/check_bundle_notices.py'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
 const SOURCE_REVISION_INVALID = 'source revision must be a 40-character lowercase Git commit ID'
 const NODE_IMAGE = 'node:22-bookworm'
@@ -91,7 +93,7 @@ const ROOT_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'store', '--test', 'sql_perm
 const ROOT_SSH_OWNERSHIP_TEST = 'stale_hook_gates_are_swept_before_the_next_push'
 const ROOT_SSH_OWNERSHIP_TEST_ARGS = ['--locked', '-p', 'git-engine', '--test', 'ssh_transport', '--', ROOT_SSH_OWNERSHIP_TEST, '--exact']
 const UNPRIVILEGED_WORKSPACE_TEST_ARGS = ['--locked', '--workspace', '--no-fail-fast', '--', '--skip', ROOT_OWNERSHIP_TEST, '--skip', ROOT_SSH_OWNERSHIP_TEST]
-const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
+const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
@@ -107,7 +109,7 @@ const DOC_TESTS = 'docs/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/ci/cargo_test_targets.py', 'tools/ci/check_desktop_binaries.py', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/agents/src/lib.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/Cargo.toml', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/migrations/**', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/**', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'tools/tauri-wdio/run.mjs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'CLAUDE.md', 'docs/architecture-plan.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const CI_TEST_SOURCE = ['.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/indexed_history_scale.js', 'tools/ci/cargo_test_targets.py', 'tools/ci/check_desktop_binaries.py', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'tools/ci/license_inventory.py', 'tools/ci/npm_license_gate.py', 'crates/agents/src/lib.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon/tests/ssh_owned_process.rs', 'crates/git-engine/Cargo.toml', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/migrations/**', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'src-tauri/**', 'src-tauri/Cargo.toml', 'src-tauri/src/dev/generate_types.rs', 'src-tauri/src/lib.rs', 'src-tauri/tests/*.rs', 'src-tauri/tests/ngg/main.rs', 'Cargo.toml', 'Cargo.lock', 'tools/tauri-wdio/README.md', 'tools/tauri-wdio/run.mjs', 'crates/shared-types/src/remote_protocol.rs', 'src/**', 'CLAUDE.md', 'docs/architecture-plan.md', 'docs/remote-host-transport.md', 'docs/tests/**', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -953,6 +955,7 @@ export class Ci {
       tauriMcp: () => this.tauriMcpTests(source, runId),
       tauriWdio: () => this.tauriWdio(source, runId, sizing.cargoJobs),
       ciTests: () => this.ciTests(source, runId),
+      licenseAudit: () => this.licenseAudit(source, runId, sizing.cargoJobs),
       repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId, sizing.cargoJobs),
     }
     const lanes = laneNames.map(name => ({ name, run: async () => {
@@ -979,6 +982,28 @@ export class Ci {
       }
       throw new Error(sizingReport, { cause: error })
     }
+  }
+
+  private async licenseAudit(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+    const rust = this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
+      .withExec(['cargo', 'install', '--locked', '--version', CARGO_DENY_VERSION, 'cargo-deny'])
+      .withExec(['cargo', 'deny', '--locked', '--all-features', 'check', 'licenses', 'bans'])
+      .withExec(['sh', '-ec', "if cargo deny --config /src/deny.toml --manifest-path /src/ci/tests/fixtures/gpl3/Cargo.toml check licenses > /tmp/gpl3-deny.log 2>&1; then echo 'GPL-3.0-only fixture was accepted' >&2; exit 1; fi; grep -q GPL-3.0-only /tmp/gpl3-deny.log"])
+      .withExec(['sh', '-ec', 'cargo metadata --locked --format-version=1 --all-features > /tmp/cargo-license-metadata.json'])
+    const npm = this.withLaneRunId(dag.container().from(YOUTRACK_IMAGE)
+      .withWorkdir('/src')
+      .withFile('/src/pnpm-lock.yaml', source.file('pnpm-lock.yaml'))
+      .withFile('/src/tools/ci/npm_license_gate.py', source.file('tools/ci/npm_license_gate.py')), runId)
+      .withExec(['python3', 'tools/ci/npm_license_gate.py', 'pnpm-lock.yaml', '/tmp/npm-license-audit.json'])
+    return dag.container().from(YOUTRACK_IMAGE)
+      .withWorkdir('/src')
+      .withFile('/src/Cargo.lock', source.file('Cargo.lock'))
+      .withFile('/src/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
+      .withFile('/src/tools/ci/license_inventory.py', source.file('tools/ci/license_inventory.py'))
+      .withFile('/tmp/cargo-license-metadata.json', rust.file('/tmp/cargo-license-metadata.json'))
+      .withFile('/tmp/npm-license-audit.json', npm.file('/tmp/npm-license-audit.json'))
+      .withExec(['python3', 'tools/ci/license_inventory.py', 'Cargo.lock', '/tmp/cargo-license-metadata.json', '/tmp/npm-license-audit.json', 'THIRD_PARTY_NOTICES.txt'])
+      .stdout()
   }
 
   @func()
@@ -1190,6 +1215,11 @@ export class Ci {
       .withFile('/smoke/desktop_smoke.py', source.file(DESKTOP_SMOKE))
       .withFile('/smoke/tauri.conf.json', source.file(TAURI_CONFIG))
       .withFile('/src/tools/ci/check_desktop_binaries.py', source.file('tools/ci/check_desktop_binaries.py'))
+      .withFile('/src/tools/ci/check_bundle_notices.py', source.file(BUNDLE_NOTICES_CHECK))
+      .withFile('/expected/LICENSE', source.file('LICENSE'))
+      .withFile('/expected/NOTICE', source.file('NOTICE'))
+      .withFile('/expected/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
+      .withFile('/expected/LIBGIT2_COPYING', source.file('vendor/libgit2-sys/libgit2/COPYING'))
       .withExec(['apt-get', 'update'])
       .withExec(['sh', '-ec', `apt-get install -y --no-install-recommends ${TAURI_SMOKE_PACKAGES.join(' ')} /bundle/*.deb`])
       .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
@@ -1197,7 +1227,9 @@ export class Ci {
       .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
       .withExec(['sh', '-ec', `cd /bundle && sha256sum -c SHA256SUMS`])
       .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); dpkg -L "$package" | python3 /src/tools/ci/check_desktop_binaries.py /usr/bin/ngg /usr/bin/${TAURI_STRUCTURAL_HELPER}; ${smoke} /usr/bin/ngg`])
+      .withExec(['sh', '-ec', 'package=$(dpkg-deb -f /bundle/*.deb Package); python3 /src/tools/ci/check_bundle_notices.py /expected --package "$package"'])
       .withExec(['sh', '-ec', `${smoke} /bundle/*.AppImage`])
+      .withExec(['sh', '-ec', 'cd /tmp && /bundle/*.AppImage --appimage-extract > /dev/null && python3 /src/tools/ci/check_bundle_notices.py /expected --directory /tmp/squashfs-root'])
     await runtime.sync()
     return runtime.directory('/bundle').withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
@@ -1329,6 +1361,10 @@ export class Ci {
       .withFile(`/app/${TAURI_STRUCTURAL_HELPER}`, executable.file(TAURI_STRUCTURAL_HELPER))
       .withFile('/app/tauri.conf.json', source.file(TAURI_CONFIG))
       .withDirectory('/app/icons', source.directory(TAURI_ICONS))
+      .withFile('/app/resources/LICENSE', source.file('LICENSE'))
+      .withFile('/app/resources/NOTICE', source.file('NOTICE'))
+      .withFile('/app/resources/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
+      .withFile('/app/resources/LIBGIT2_COPYING', source.file('vendor/libgit2-sys/libgit2/COPYING'))
       .withFile('/app/macos_app_bundle.py', source.file(MACOS_APP_BUNDLE))
       .withExec([
         'python3', '/app/macos_app_bundle.py',
@@ -1336,6 +1372,7 @@ export class Ci {
         '--executable', '/app/ngg',
         '--sidecar', `/app/${TAURI_STRUCTURAL_HELPER}`,
         '--icons', '/app/icons',
+        '--resources', '/app/resources',
         '--minimum-system-version', MACOS_DEPLOYMENT_TARGET,
         '--output', TAURI_BUNDLE_OUTPUT,
       ])

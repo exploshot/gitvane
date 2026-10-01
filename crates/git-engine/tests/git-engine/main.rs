@@ -174,6 +174,8 @@ mod ref_snapshot;
 mod remote_guard;
 #[path = "../remote_guard_rejections.rs"]
 mod remote_guard_rejections;
+#[path = "../remote_show_output_limit.rs"]
+mod remote_show_output_limit;
 #[path = "../remotes.rs"]
 mod remotes;
 #[path = "../repository_discovery.rs"]

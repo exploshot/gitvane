@@ -8,6 +8,7 @@ const BRANCH: &str = "theirs";
 const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
 const CORPUS: &str = "tests/fixtures/stack_restack_source";
 const OVERSIZED_PADDING_BYTES: usize = 2 * 1024 * 1024;
+const OVERSIZED_MERGE_HEAD_BYTES: usize = 65 * 1024;
 const MERGE_HOOK_STDOUT: &str = "pre-merge-commit stdout failure reason";
 const MERGE_HOOK_STDERR: &str = "pre-merge-commit stderr failure reason";
 const OVERSIZED_HOOK_STDOUT_CHARS: usize = 4097;
@@ -138,6 +139,26 @@ fn structural_checkout_uses_exact_paths_with_special_prefixes() {
         assert!(!refreshed_index(&repo).has_conflicts(), "{path}");
         assert_eq!(std::fs::read(directory.path().join(path)).unwrap(), expected, "{path}");
     }
+}
+
+#[test]
+fn oversized_merge_head_metadata_is_rejected() {
+    let (directory, repo) = scenario("rs_adjacent_functions", true);
+    let outcome = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(!outcome.structurally_resolved_paths.is_empty());
+    std::fs::write(repo.path().join("MERGE_HEAD"), "x".repeat(OVERSIZED_MERGE_HEAD_BYTES)).unwrap();
+    let result = git_engine::structurally_resolved_merge_paths(directory.path().to_str().unwrap());
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::OutputLimitExceeded { operation: "merge", .. })
+    ));
 }
 
 #[test]

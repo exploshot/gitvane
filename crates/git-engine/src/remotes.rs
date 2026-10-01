@@ -1,7 +1,9 @@
 use std::{
     cell::{Cell, RefCell},
+    io::{self, Read},
     path::PathBuf,
     process::{Command, Stdio},
+    thread,
 };
 
 use git2::{
@@ -108,10 +110,16 @@ const REMOVE_COMMAND: &str = "remove";
 const RENAME_COMMAND: &str = "rename";
 const END_OF_OPTIONS: &str = "--";
 const PROCESS_EXIT_UNAVAILABLE: &str = "git remote show terminated without an exit code";
+const REMOTE_SHOW_STDOUT_PIPE_UNAVAILABLE: &str = "git remote show stdout pipe is unavailable";
+const REMOTE_SHOW_STDERR_PIPE_UNAVAILABLE: &str = "git remote show stderr pipe is unavailable";
+const REMOTE_SHOW_STDOUT_READER_FAILED: &str = "git remote show stdout reader failed";
+const REMOTE_SHOW_STDERR_READER_FAILED: &str = "git remote show stderr reader failed";
 const MUTATION_EXIT_UNAVAILABLE: &str = "git remote mutation terminated without an exit code";
 const FETCH_URL_LABEL: &str = "Fetch URL";
 const PUSH_URL_LABEL: &str = "Push  URL";
 const REMOTE_SHOW_FIELD_SEPARATOR: &str = ": ";
+const MAX_REMOTE_SHOW_OUTPUT_BYTES: usize = 256 * 1024;
+const REMOTE_OUTPUT_READ_BUFFER_BYTES: usize = 8192;
 
 pub use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
@@ -216,15 +224,57 @@ pub fn show_remote(
     let mut command = Command::new(GIT_PROGRAM);
     command.arg(GIT_DIRECTORY_FLAG).arg(repo_path);
     crate::git_environment::select_repository_location(&mut command, &repo, environment)?;
-    let output = command
+    let mut child = command
         .args([REMOTE_COMMAND, SHOW_COMMAND, END_OF_OPTIONS, name])
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| Error::Git {
             operation: REMOTE_SHOW_OPERATION,
             detail: error.to_string(),
         })?;
-    let status = output.status.code().ok_or_else(|| Error::Git {
+    let stdout = child.stdout.take().ok_or_else(|| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: REMOTE_SHOW_STDOUT_PIPE_UNAVAILABLE.to_owned(),
+    })?;
+    let stderr = child.stderr.take().ok_or_else(|| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: REMOTE_SHOW_STDERR_PIPE_UNAVAILABLE.to_owned(),
+    })?;
+    let stdout_reader = thread::spawn(move || read_capped_output(stdout));
+    let stderr_reader = thread::spawn(move || read_capped_output(stderr));
+    let status = child.wait().map_err(|error| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: error.to_string(),
+    })?;
+    let (stdout, stdout_exceeded) = stdout_reader
+        .join()
+        .map_err(|_| Error::Git {
+            operation: REMOTE_SHOW_OPERATION,
+            detail: REMOTE_SHOW_STDOUT_READER_FAILED.to_owned(),
+        })?
+        .map_err(|error| Error::Git {
+            operation: REMOTE_SHOW_OPERATION,
+            detail: error.to_string(),
+        })?;
+    let (stderr, stderr_exceeded) = stderr_reader
+        .join()
+        .map_err(|_| Error::Git {
+            operation: REMOTE_SHOW_OPERATION,
+            detail: REMOTE_SHOW_STDERR_READER_FAILED.to_owned(),
+        })?
+        .map_err(|error| Error::Git {
+            operation: REMOTE_SHOW_OPERATION,
+            detail: error.to_string(),
+        })?;
+    if stdout_exceeded || stderr_exceeded {
+        return Err(Error::OutputLimitExceeded {
+            operation: REMOTE_SHOW_OPERATION,
+            limit: MAX_REMOTE_SHOW_OUTPUT_BYTES,
+        });
+    }
+    let status = status.code().ok_or_else(|| Error::Git {
         operation: REMOTE_SHOW_OPERATION,
         detail: PROCESS_EXIT_UNAVAILABLE.to_owned(),
     })?;
@@ -232,11 +282,11 @@ pub fn show_remote(
         operation: REMOTE_SHOW_OPERATION,
         detail: error.to_string(),
     })?;
-    let stdout = String::from_utf8(output.stdout).map_err(|error| Error::Git {
+    let stdout = String::from_utf8(stdout).map_err(|error| Error::Git {
         operation: REMOTE_SHOW_OPERATION,
         detail: error.to_string(),
     })?;
-    let stderr = String::from_utf8(output.stderr).map_err(|error| Error::Git {
+    let stderr = String::from_utf8(stderr).map_err(|error| Error::Git {
         operation: REMOTE_SHOW_OPERATION,
         detail: error.to_string(),
     })?;
@@ -245,6 +295,22 @@ pub fn show_remote(
         stderr: scrub_userinfo(&stderr),
         exit_code,
     })
+}
+
+fn read_capped_output(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {
+    let mut bytes = Vec::with_capacity(MAX_REMOTE_SHOW_OUTPUT_BYTES);
+    let mut buffer = [0; REMOTE_OUTPUT_READ_BUFFER_BYTES];
+    let mut exceeded = false;
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            return Ok((bytes, exceeded));
+        }
+        let remaining = MAX_REMOTE_SHOW_OUTPUT_BYTES.saturating_sub(bytes.len());
+        let retained = read.min(remaining);
+        bytes.extend_from_slice(&buffer[..retained]);
+        exceeded |= retained < read;
+    }
 }
 
 fn render_remote_show_output(output: &str) -> String {

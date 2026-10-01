@@ -200,7 +200,7 @@ fn clearing_section_mark_preserves_same_section_in_another_file() {
 
     clear_review_mark(&mut connection, &current, &section(FILE_ID)).expect("first mark cleared");
     let after = list_review_marks(&mut connection, &current).expect("remaining section mark");
-    assert!(after.current.len() >= 1);
+    assert!(!after.current.is_empty());
     assert_eq!(after.current.len(), 1);
     assert_eq!(after.current[0].node_id, section(SECOND_FILE_ID));
 }

@@ -173,7 +173,7 @@ fn unrelated_incomparable_dependency_does_not_suppress_fixed_advisory() {
 
     let result = compare_dependencies(&base, &head).expect("compare");
 
-    assert!(result.incomparable.len() >= 1);
+    assert!(!result.incomparable.is_empty());
     assert_eq!(result.fixed.len(), 1);
     assert_eq!(result.fixed[0].primary, FIXED_ID);
 }

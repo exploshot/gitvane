@@ -302,7 +302,8 @@ fn run(
             sequencer_path: PathBuf::from(repo_path),
         });
     }
-    let detail = String::from_utf8_lossy(&stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
+    let detail: String =
+        String::from_utf8_lossy(&stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
     Err(rebase_error(if detail.is_empty() { EMPTY_DIAGNOSTIC.to_string() } else { detail }))
 }
 

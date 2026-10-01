@@ -172,7 +172,7 @@ fn rejects_provider_patch_with_more_than_the_parsed_line_limit() {
     )
     .expect("oversized patch falls back to local evidence");
 
-    assert!(reconciled.inventory.files.len() >= 1);
+    assert!(!reconciled.inventory.files.is_empty());
     assert_eq!(reconciled.proof.divergent_file_count, 1);
     assert_eq!(reconciled.proof.inventory_source, ReviewInventorySource::Local);
 }
@@ -212,8 +212,8 @@ fn rejects_provider_patch_with_more_than_the_parsed_hunk_limit() {
     )
     .expect("ordinary hunk mismatch falls back to local evidence");
 
-    assert!(oversized.inventory.files.len() >= 1);
-    assert!(mismatch.inventory.files.len() >= 1);
+    assert!(!oversized.inventory.files.is_empty());
+    assert!(!mismatch.inventory.files.is_empty());
     assert_ne!(oversized.proof.digest, mismatch.proof.digest);
 }
 

@@ -10,7 +10,7 @@ import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import { resolveRepositoryIssueProviderLink } from '@/composables/repositoryProviderLink'
 import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
-import { REPOSITORY_ISSUES_COPY, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { trackerFailureDetail } from '@/composables/issueErrors'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -174,7 +174,12 @@ const hover = useIssueHovercard(context, async reference => {
   const repoPath = path.value
   if (repoPath === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
   const connectionIds = reference.connectionIds ?? [reference.connectionId]
-  const results = await Promise.allSettled(connectionIds.map(connectionId => commands.getIssueTrackerPreview(repoPath, connectionId, reference.issueId)))
+  const results: PromiseSettledResult<Awaited<ReturnType<typeof commands.getIssueTrackerPreview>>>[] = []
+  for (let offset = 0; offset < connectionIds.length; offset += TRACKER_HOVER_LOOKUP_CONCURRENCY) {
+    const batch = connectionIds.slice(offset, offset + TRACKER_HOVER_LOOKUP_CONCURRENCY)
+    results.push(...await Promise.allSettled(batch.map(connectionId =>
+      commands.getIssueTrackerPreview(repoPath, connectionId, reference.issueId))))
+  }
   const hits: TrackerIssuePreview[] = []
   let failed = false
   for (const [index, result] of results.entries()) {

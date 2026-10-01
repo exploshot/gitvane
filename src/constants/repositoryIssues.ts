@@ -1,4 +1,5 @@
 export const ISSUE_MENTION_LOOKUP_LIMIT = 100
+export const TRACKER_HOVER_LOOKUP_CONCURRENCY = 3
 
 export const REPOSITORY_ISSUES_COPY = {
   navigation: 'Issues', title: 'Repository issues', loading: 'Loading repository issues…',

@@ -12,7 +12,7 @@ import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { ISSUE_HOVER_COPY } from '@/constants/issueHover'
-import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
+import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { useToastStore } from '@/stores/toasts'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import type { ProviderReviewDetail, TrackerIssueOutcome } from '@/types/generated/bindings'
@@ -203,6 +203,50 @@ describe('workspace issue integration', () => {
     expect(choices[1]?.textContent).toContain('Personal')
     choices[1]?.click(); await flushPromises()
     expect(ipc.openIssueTrackerIssue).toHaveBeenCalledWith('/one', 'personal', 'NGG-1')
+  })
+  it('bounds concurrent tracker previews and preserves candidate order', async () => {
+    const connectionIds = ['work', 'personal', 'shared', 'team', 'legacy']
+    expect(connectionIds.length).toBeGreaterThanOrEqual(TRACKER_HOVER_LOOKUP_CONCURRENCY + 1)
+    ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: connectionIds.map(connectionId => (
+      { connectionId, baseUrl: `https://${connectionId}.example/`, label: connectionId })) })
+    ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: { bindings: connectionIds.map(connectionId => (
+      { repositoryPath: repoPath, connectionId, prefixes: ['NGG'] })), lookupFailures: [] } }))
+    let active = 0
+    let peak = 0
+    const pending: Array<{ connectionId: string; resolve: (value: { status: 'ok'; data: TrackerIssueOutcome }) => void }> = []
+    ipc.getIssueTrackerPreview.mockImplementation((_path: string, connectionId: string) => {
+      active += 1
+      peak = Math.max(peak, active)
+      return new Promise(resolve => pending.push({ connectionId, resolve: value => {
+        active -= 1
+        resolve(value)
+      } }))
+    })
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('.issue-pill').trigger('focus')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    expect(pending.length).toBe(TRACKER_HOVER_LOOKUP_CONCURRENCY)
+    for (const request of [...pending].reverse()) {
+      request.resolve({ status: 'ok', data: { kind: 'found', issue: {
+        connectionId: request.connectionId, issueId: 'NGG-1', summary: String(connectionIds.indexOf(request.connectionId)),
+        project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null,
+        priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+      } } })
+    }
+    await flushPromises()
+    expect(pending.length).toBe(connectionIds.length)
+    expect(peak).toBeLessThanOrEqual(TRACKER_HOVER_LOOKUP_CONCURRENCY)
+    for (const request of pending.slice(TRACKER_HOVER_LOOKUP_CONCURRENCY).reverse()) {
+      request.resolve({ status: 'ok', data: { kind: 'found', issue: {
+        connectionId: request.connectionId, issueId: 'NGG-1', summary: String(connectionIds.indexOf(request.connectionId)),
+        project: { key: 'NGG', name: 'GitVane', icon: null }, issueType: null, state: null,
+        priority: null, assignees: [], labels: [], dueDateMillis: null, resolvedAtMillis: null,
+      } } })
+    }
+    await flushPromises()
+    const choices = [...document.querySelectorAll<HTMLButtonElement>('[data-ui="issue-hover.open"]')]
+    expect(choices).toHaveLength(connectionIds.length)
+    expect(choices.map(choice => choice.textContent?.trim().split(' · ').at(-1))).toEqual(connectionIds.map((_, index) => String(index)))
   })
   it('uses the sole matching tracker when another owner does not have the issue', async () => {
     ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: ['work', 'personal'].map(connectionId => (

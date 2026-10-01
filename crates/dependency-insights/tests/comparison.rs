@@ -161,6 +161,24 @@ fn unresolved_side_yields_unable_to_compare_not_fixed() {
 }
 
 #[test]
+fn unrelated_incomparable_dependency_does_not_suppress_fixed_advisory() {
+    let records = [finding(FIXED_ID, "0", Some(HEAD_VERSION))];
+    let fixed_base = matched(BASE_VERSION, &records);
+    let fixed_head = matched(HEAD_VERSION, &records);
+    let mut unrelated = match_insight(&dependency("unrelated", BASE_VERSION), &[], &provenance())
+        .expect("unrelated dependency");
+    unrelated.resolution_state = ResolutionState::Unresolved;
+    let base = [fixed_base, unrelated.clone()];
+    let head = [fixed_head, unrelated];
+
+    let result = compare_dependencies(&base, &head).expect("compare");
+
+    assert!(result.incomparable.len() >= 1);
+    assert_eq!(result.fixed.len(), 1);
+    assert_eq!(result.fixed[0].primary, FIXED_ID);
+}
+
+#[test]
 fn aliased_advisories_are_deduplicated_across_ghsa_cve_rustsec() {
     let mut ghsa = finding("GHSA-example", "0", None);
     ghsa.identifier.aliases.push("CVE-2026-1000".into());

@@ -3323,11 +3323,16 @@ fn configured_review_teammates_are_bounded_on_write_and_read() {
         .execute(&mut connection)
         .expect("legacy overflow row inserted");
 
-    let listed = list_configured_review_teammates(&mut connection, account.id.as_str())
-        .expect("bounded teammate list");
-    assert!(listed.len() >= store::MAX_CONFIGURED_REVIEW_TEAMMATES);
-    assert_eq!(listed.len(), store::MAX_CONFIGURED_REVIEW_TEAMMATES);
-    assert!(!listed.iter().any(|login| login == "zz-overflow"));
+    let persisted_count: i64 = review_analysis_configured_teammate::table
+        .filter(review_analysis_configured_teammate::provider_account_id.eq(account.id.as_str()))
+        .count()
+        .get_result(&mut connection)
+        .expect("persisted teammate count");
+    assert!(persisted_count > store::MAX_CONFIGURED_REVIEW_TEAMMATES as i64);
+    assert!(matches!(
+        list_configured_review_teammates(&mut connection, account.id.as_str()),
+        Err(shared_errors::Error::Store { .. })
+    ));
 }
 
 #[test]

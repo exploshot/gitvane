@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 
-use crate::sql::error::map_backend_error;
+use crate::sql::error::{list_limit_exceeded, map_backend_error};
 use crate::sql::limits::MAX_DROPPED_ENTITY_CHANGES_PER_STACK;
 use crate::sql::schema::dropped_entity_change;
 use crate::sql::tables::DROPPED_ENTITY_CHANGE_TABLE;
@@ -21,6 +21,7 @@ const MAX_DROPPED_TEXT_BYTES: usize = 1024 * 1024;
 const GIT_OID_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
 const RETAIN_STACK_CHANGES: &str = "DELETE FROM dropped_entity_change WHERE repository_identity = ? AND state = 'committed' AND id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY stack_id ORDER BY recorded_at_unix_ms DESC, id DESC) AS stack_position FROM dropped_entity_change WHERE repository_identity = ? AND state = 'committed') WHERE stack_position > ?)";
+const DROPPED_CHANGE_LIST_OVERFLOW_PROBE_ROWS: i64 = 1;
 
 #[derive(Queryable, Selectable)]
 #[diesel(table_name = dropped_entity_change)]
@@ -191,11 +192,21 @@ pub fn list(
         .filter(dropped_entity_change::stack_id.eq(stack_id))
         .filter(dropped_entity_change::state.eq(COMMITTED))
         .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(VISIBLE_OPERATION))
-        .order((dropped_entity_change::recorded_at_unix_ms, dropped_entity_change::id))
-        .limit(MAX_DROPPED_ENTITY_CHANGES_PER_STACK)
+        .order((
+            dropped_entity_change::recorded_at_unix_ms.desc(),
+            dropped_entity_change::id.desc(),
+        ))
+        .limit(MAX_DROPPED_ENTITY_CHANGES_PER_STACK + DROPPED_CHANGE_LIST_OVERFLOW_PROBE_ROWS)
         .select(Row::as_select())
         .load(connection)
         .map_err(|error| map_backend_error(LIST_OPERATION, DROPPED_ENTITY_CHANGE_TABLE, error))?;
+    if rows.len() as i64 > MAX_DROPPED_ENTITY_CHANGES_PER_STACK {
+        return Err(list_limit_exceeded(
+            LIST_OPERATION,
+            DROPPED_ENTITY_CHANGE_TABLE,
+            MAX_DROPPED_ENTITY_CHANGES_PER_STACK,
+        ));
+    }
     Ok(rows.into_iter().map(DroppedEntityChange::from).collect())
 }
 

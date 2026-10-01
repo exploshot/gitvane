@@ -14,7 +14,9 @@ use shared_types::{
     SetReviewNodeExpandedRequest,
 };
 
-use crate::sql::error::{bounded_value, map_backend_error, sql_err, transaction};
+use crate::sql::error::{
+    bounded_value, list_limit_exceeded, map_backend_error, sql_err, transaction,
+};
 use crate::sql::limits::MAX_CONFIGURED_REVIEW_TEAMMATES;
 use crate::sql::records::{fold_login, validate_login};
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
@@ -61,6 +63,7 @@ const RETENTION_DAYS: i64 = 90;
 const INVALID_RETENTION_DAYS: i64 = 7;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_INVALID_HEADS_PER_PULL_REQUEST: usize = 3;
+const TEAMMATE_LIST_OVERFLOW_PROBE_ROWS: i64 = 1;
 const MAX_CANDIDATE_METADATA_BYTES: usize = 65_536;
 const DECODED_PAGE_MEMORY_MULTIPLIER: usize = 4;
 pub(crate) const REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES: usize = MAX_REVIEW_ANALYSIS_CHUNK_BYTES
@@ -2207,15 +2210,23 @@ pub(crate) fn list_configured_review_teammates(
     let account_id = RecordId::parse(provider_account_id)?;
     ProviderAccountRepository::find(connection, &account_id)?
         .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
-    review_analysis_configured_teammate::table
+    let rows: Vec<String> = review_analysis_configured_teammate::table
         .filter(review_analysis_configured_teammate::provider_account_id.eq(account_id))
         .select(review_analysis_configured_teammate::login)
         .order(review_analysis_configured_teammate::login.asc())
-        .limit(MAX_CONFIGURED_REVIEW_TEAMMATES as i64)
+        .limit(MAX_CONFIGURED_REVIEW_TEAMMATES as i64 + TEAMMATE_LIST_OVERFLOW_PROBE_ROWS)
         .load(connection)
         .map_err(|error| {
             map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error)
-        })
+        })?;
+    if rows.len() > MAX_CONFIGURED_REVIEW_TEAMMATES {
+        return Err(list_limit_exceeded(
+            TEAMMATES_OPERATION,
+            REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+            MAX_CONFIGURED_REVIEW_TEAMMATES as i64,
+        ));
+    }
+    Ok(rows)
 }
 
 pub(crate) fn set_review_node_expanded(

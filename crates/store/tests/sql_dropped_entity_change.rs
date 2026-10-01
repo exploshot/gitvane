@@ -18,6 +18,7 @@ const PENDING_BRANCH_NAME: &str = "module::pending_branch";
 const PENDING_OPERATION_NAME: &str = "module::pending_operation";
 const FIRST_ROW_ID: i64 = 1;
 const RETENTION_OVERFLOW: i64 = 1;
+const OVERFLOW_BRANCH: &str = "module::overflow";
 
 fn record() -> NewDroppedEntityChange {
     NewDroppedEntityChange {
@@ -324,6 +325,65 @@ async fn committed_dropped_entity_changes_are_retained_and_listed_within_stack_b
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
     assert!(listed.len() as i64 >= store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK);
     assert_eq!(listed.len() as i64, store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK);
-    assert_eq!(listed[0].qualified_name, "module::item-001");
-    assert_eq!(listed[listed.len() - 1].qualified_name, "module::item-256");
+    assert_eq!(listed[0].qualified_name, "module::item-256");
+    assert_eq!(listed[listed.len() - 1].qualified_name, "module::item-001");
+}
+
+#[tokio::test]
+async fn committed_dropped_entity_change_listing_rejects_rows_over_the_bound() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let store = store::open_app_sql_store(directory.path()).unwrap();
+    let records: Vec<NewDroppedEntityChange> = (0..store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK)
+        .map(|index| {
+            let mut row = record();
+            row.qualified_name = format!("module::existing-{index:03}");
+            row.recorded_at_unix_ms = RECORDED_AT + index;
+            row
+        })
+        .collect();
+    store.insert_dropped_entity_changes(records).await.unwrap();
+    store
+        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .await
+        .unwrap();
+    drop(store);
+
+    let database_path = directory.path().join(store::SQL_DATABASE_FILE_NAME);
+    let mut connection = diesel::SqliteConnection::establish(
+        database_path.to_str().expect("database path is UTF-8"),
+    )
+    .expect("database connection established");
+    use store::sql_schema::dropped_entity_change;
+    let overflow = record();
+    diesel::insert_into(dropped_entity_change::table)
+        .values((
+            dropped_entity_change::repository_identity.eq(&overflow.repository_identity),
+            dropped_entity_change::stack_id.eq(&overflow.stack_id),
+            dropped_entity_change::operation_id.eq(&overflow.operation_id),
+            dropped_entity_change::branch_name.eq(OVERFLOW_BRANCH),
+            dropped_entity_change::entity_kind.eq(&overflow.entity_kind),
+            dropped_entity_change::qualified_name.eq("module::overflow"),
+            dropped_entity_change::file_path.eq(&overflow.file_path),
+            dropped_entity_change::trunk_commit_oid.eq(&overflow.trunk_commit_oid),
+            dropped_entity_change::resolved_commit_oid.eq(&overflow.resolved_commit_oid),
+            dropped_entity_change::content_sha256.eq(&overflow.content_sha256),
+            dropped_entity_change::dropped_text.eq(&overflow.dropped_text),
+            dropped_entity_change::state.eq("committed"),
+            dropped_entity_change::recorded_at_unix_ms
+                .eq(RECORDED_AT + store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK + RETENTION_OVERFLOW),
+        ))
+        .execute(&mut connection)
+        .expect("overflow row inserted");
+    let persisted_count: i64 = dropped_entity_change::table
+        .filter(dropped_entity_change::repository_identity.eq(REPOSITORY))
+        .filter(dropped_entity_change::stack_id.eq(STACK))
+        .filter(dropped_entity_change::state.eq("committed"))
+        .count()
+        .get_result(&mut connection)
+        .expect("persisted dropped change count");
+    assert!(persisted_count > store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK);
+    drop(connection);
+    let store = store::open_app_sql_store(directory.path()).unwrap();
+    let result = store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await;
+    assert!(matches!(result, Err(shared_errors::Error::Store { .. })));
 }

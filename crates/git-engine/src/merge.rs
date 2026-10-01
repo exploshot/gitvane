@@ -30,6 +30,7 @@ const NONINTERACTIVE_EDITOR: &str = ":";
 const STRUCTURAL_MERGE_RECORD: &str = "gitvane-structural-merge.json";
 const MERGE_HEAD: &str = "MERGE_HEAD";
 const MAX_STRUCTURAL_MERGE_RECORD_BYTES: usize = 4 * 1024 * 1024;
+const MAX_MERGE_HEAD_BYTES: usize = 64 * 1024;
 const INDEX_MERGED_STAGE: i32 = 0;
 const STRUCTURAL_INDEX_ENTRY_MISSING: &str = "structurally resolved path is absent from index";
 
@@ -292,8 +293,16 @@ fn write_structural_merge_record(
 }
 
 fn merge_head_oid(repo: &Repository) -> Result<String, Error> {
-    let value = std::fs::read_to_string(repo.path().join(MERGE_HEAD))
+    let mut bytes = Vec::with_capacity(MAX_MERGE_HEAD_BYTES);
+    std::fs::File::open(repo.path().join(MERGE_HEAD))
+        .map_err(|error| process_error(error.to_string()))?
+        .take(MAX_MERGE_HEAD_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|error| process_error(error.to_string()))?;
+    if bytes.len() > MAX_MERGE_HEAD_BYTES {
+        return Err(Error::OutputLimitExceeded { operation: MERGE, limit: MAX_MERGE_HEAD_BYTES });
+    }
+    let value = String::from_utf8(bytes).map_err(|error| process_error(error.to_string()))?;
     Ok(value.trim().to_owned())
 }
 

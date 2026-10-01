@@ -1,6 +1,8 @@
 use std::{
+    io::{self, Read},
     path::PathBuf,
-    process::{Command, Output, Stdio},
+    process::{Command, Stdio},
+    thread,
 };
 
 use git2::{Oid, Repository, RepositoryState};
@@ -32,6 +34,10 @@ const OPERATION_IN_PROGRESS: &str = "complete the current Git operation before s
 const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the supported range";
 const NO_STEPS_APPLIED: u32 = 0;
 const MAX_ERROR_CHARS: usize = 4096;
+const MAX_REBASE_STDERR_BYTES: usize = 64 * 1024;
+const REBASE_OUTPUT_READ_BUFFER_BYTES: usize = 8192;
+const REBASE_STDERR_PIPE_UNAVAILABLE: &str = "rebase stderr pipe is unavailable";
+const REBASE_STDERR_READER_FAILED: &str = "rebase stderr reader failed";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = "true";
 const STAGED_CHANGES_CONFLICT: &str = "staged changes conflict with the rebased branch";
@@ -256,8 +262,29 @@ fn run(
     if autostash {
         command.arg(AUTOSTASH_FLAG);
     }
-    let output = command.arg(argument).output().map_err(|error| rebase_error(error.to_string()))?;
-    if output.status.success() {
+    let mut child = command
+        .arg(argument)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| rebase_error(error.to_string()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| rebase_error(REBASE_STDERR_PIPE_UNAVAILABLE.to_owned()))?;
+    let stderr_reader = thread::spawn(move || read_capped_stderr(stderr));
+    let status = child.wait().map_err(|error| rebase_error(error.to_string()))?;
+    let (stderr, exceeded) = stderr_reader
+        .join()
+        .map_err(|_| rebase_error(REBASE_STDERR_READER_FAILED.to_owned()))?
+        .map_err(|error| rebase_error(error.to_string()))?;
+    if exceeded {
+        return Err(Error::OutputLimitExceeded {
+            operation: OPERATION,
+            limit: MAX_REBASE_STDERR_BYTES,
+        });
+    }
+    if status.success() {
         return Ok(());
     }
     let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
@@ -281,7 +308,7 @@ fn run(
             sequencer_path: PathBuf::from(repo_path),
         });
     }
-    let detail = bounded_stderr(&output);
+    let detail = String::from_utf8_lossy(&stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
     Err(rebase_error(if detail.is_empty() { EMPTY_DIAGNOSTIC.to_string() } else { detail }))
 }
 
@@ -296,8 +323,20 @@ fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<C
     Ok(command)
 }
 
-fn bounded_stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect()
+fn read_capped_stderr(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {
+    let mut bytes = Vec::with_capacity(MAX_REBASE_STDERR_BYTES);
+    let mut buffer = [0; REBASE_OUTPUT_READ_BUFFER_BYTES];
+    let mut exceeded = false;
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            return Ok((bytes, exceeded));
+        }
+        let remaining = MAX_REBASE_STDERR_BYTES.saturating_sub(bytes.len());
+        let retained = read.min(remaining);
+        bytes.extend_from_slice(&buffer[..retained]);
+        exceeded |= retained < read;
+    }
 }
 
 fn head_oid(repo: &Repository) -> Result<String, Error> {

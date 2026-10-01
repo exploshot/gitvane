@@ -22,6 +22,7 @@ const SESSION_LIMIT_BYTES: usize = 4 * 1024 * 1024;
 const OLD_SESSION_RESERVE_BYTES: usize = 256;
 const EXTRA_COMMITS_FOR_SIZE_TEST: usize = 4;
 const EXPECTED_SIZE_TEST_STEPS: usize = 6;
+const OVERSIZED_REBASE_STDERR_BYTES: usize = 131072;
 const REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
 
 struct Fixture {
@@ -114,6 +115,25 @@ fn pre_rebase_receives_upstream_and_can_refuse_without_mutating_source() {
     assert_eq!(fields[0], "1");
     assert_eq!(fields[1], fixture.upstream.to_string());
     assert_eq!(Path::new(fields[2]), fixture.repository.path());
+}
+
+#[test]
+fn native_rebase_rejects_stderr_that_exceeds_the_stream_limit() {
+    let fixture = Fixture::new();
+    fixture.hook(
+        PRE_REBASE,
+        &format!(
+            "dd if=/dev/zero bs={OVERSIZED_REBASE_STDERR_BYTES} count=1 2>/dev/null | tr '\\000' x >&2\nexit 1"
+        ),
+    );
+    let expected_head = fixture.repository.head().unwrap().target().unwrap().to_string();
+    let result = git_engine::run_native_rebase(
+        fixture.path(),
+        &fixture.upstream.to_string(),
+        &expected_head,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(result, Err(Error::OutputLimitExceeded { operation: "native_rebase", .. })));
 }
 
 #[test]

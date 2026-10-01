@@ -49,7 +49,7 @@ fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
     let fixture = common::repository();
     fixture.repo.remote("origin", fixture.path.to_str().unwrap()).unwrap();
 
-    let held = spawn_take(&fixture.path, "marc", "ngg-474");
+    let mut held = spawn_take(&fixture.path, "marc", "ngg-474");
     assert_success(&held.reply, "lease.take", "lease");
     let lease_id = held.reply["result"]["data"]["leaseId"]
         .as_str()

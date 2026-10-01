@@ -608,16 +608,40 @@ async fn cancelling_an_admitted_job_promotes_the_oldest_backlog_job() {
 #[tokio::test]
 async fn total_capacity_rejects_distinct_jobs_beyond_backlog_and_running_limit() {
     let queue = ReviewPrecomputeQueue::default();
+    let gate = Arc::new(Semaphore::new(0));
+    let (started, mut received) = mpsc::unbounded_channel();
     for number in 0..REVIEW_PRECOMPUTE_TOTAL_CAPACITY {
+        let permit = Arc::clone(&gate);
+        let sender = started.clone();
         queue
             .enqueue(
-                "account".into(),
+                format!("account-{number}"),
                 format!("review-{number}"),
                 "head".into(),
-                std::future::pending(),
+                async move {
+                    sender.send(number).expect("start receiver");
+                    tokio::time::timeout(TEST_DEADLINE, permit.acquire())
+                        .await
+                        .expect("bounded job release")
+                        .expect("semaphore remains open")
+                        .forget();
+                    Ok(())
+                },
             )
             .expect("enqueue within total capacity");
     }
+    let mut running = Vec::with_capacity(REVIEW_PRECOMPUTE_CAPACITY);
+    for _ in 0..REVIEW_PRECOMPUTE_CAPACITY {
+        running.push(
+            tokio::time::timeout(TEST_DEADLINE, received.recv())
+                .await
+                .expect("bounded running start")
+                .expect("running job sends its number"),
+        );
+    }
+    running.sort_unstable();
+    assert_eq!(running, (0..REVIEW_PRECOMPUTE_CAPACITY).collect::<Vec<_>>());
+    assert!(received.try_recv().is_err());
     let error = queue
         .enqueue("account".into(), "overflow".into(), "head".into(), std::future::pending())
         .expect_err("reject beyond total capacity");
@@ -626,7 +650,11 @@ async fn total_capacity_rejects_distinct_jobs_beyond_backlog_and_running_limit()
     };
     assert_eq!(capacity, REVIEW_PRECOMPUTE_TOTAL_CAPACITY as u32);
     assert!(queue.progress("overflow", "head").expect("rejected job has no progress").is_none());
-    queue.shutdown_and_drain().await.expect("drain");
+    gate.add_permits(REVIEW_PRECOMPUTE_TOTAL_CAPACITY);
+    tokio::time::timeout(TEST_DEADLINE, queue.shutdown_and_drain())
+        .await
+        .expect("bounded drain")
+        .expect("drain");
 }
 
 #[tokio::test]

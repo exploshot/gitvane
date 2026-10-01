@@ -188,11 +188,16 @@ async fn collect(
     service: &LeaseService,
     output: &mut WorkerOutputReceiver,
 ) -> Vec<WorkerOutputUpdate> {
+    let updates = drain(output).await;
+    if updates.iter().any(WorkerOutputUpdate::is_terminal) {
+        assert!(service.snapshot().unwrap().is_empty());
+    }
+    updates
+}
+
+async fn drain(output: &mut WorkerOutputReceiver) -> Vec<WorkerOutputUpdate> {
     let mut updates = Vec::new();
     while let Some(update) = next(output).await {
-        if update.is_terminal() {
-            assert!(service.snapshot().unwrap().is_empty());
-        }
         updates.push(update);
     }
     updates
@@ -352,9 +357,11 @@ async fn cancel_propagates_non_fencing_checkpoint_failure() {
     process.cancel();
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(
-        matches!(result, Err(error) if matches!(error.error, WorkerError::Lease(LeaseError::InvalidClock)))
+        matches!(result, Err(ref error) if matches!(error.error, WorkerError::StoppingFailed { ref cause, ref completion }
+            if matches!(**cause, WorkerError::Cancelled | WorkerError::Lease(LeaseError::InvalidClock))
+                && matches!(**completion, WorkerError::Lease(LeaseError::InvalidClock))))
     );
-    assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
+    assert_eq!(terminal(&drain(&mut output).await), terminated());
     assert!(group_gone(ids[0]));
     assert!(matches!(fixture.service.snapshot(), Err(LeaseError::InvalidClock)));
 }

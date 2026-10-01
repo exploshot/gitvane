@@ -1361,6 +1361,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "scheduler_saturated" => Ok(IpcErrorCode::SchedulerSaturated),
         "review_precompute_failed" => Ok(IpcErrorCode::ReviewPrecomputeFailed),
         "remote_request_capacity_busy" => Ok(IpcErrorCode::RemoteRequestCapacityBusy),
+        "review_precompute_capacity_busy" => Ok(IpcErrorCode::ReviewPrecomputeCapacityBusy),
         "view_state_recovery" => Ok(IpcErrorCode::ViewStateRecovery),
         "working_file_stale" => Ok(IpcErrorCode::WorkingFileStale),
         "working_file_unsupported" => Ok(IpcErrorCode::WorkingFileUnsupported),

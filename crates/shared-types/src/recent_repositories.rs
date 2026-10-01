@@ -1,0 +1,27 @@
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RecentRepositoryProfile {
+    Release,
+    Development,
+    E2e,
+}
+
+impl RecentRepositoryProfile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Development => "development",
+            Self::E2e => "e2e",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentRepositoryEntry {
+    pub path: String,
+    pub opened_at: i64,
+}

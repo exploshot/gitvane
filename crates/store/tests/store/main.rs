@@ -138,6 +138,8 @@ mod sql_pull_request_reviewer;
 mod sql_pull_request_sync;
 #[path = "../sql_pull_request_team_review.rs"]
 mod sql_pull_request_team_review;
+#[path = "../sql_recent_repositories.rs"]
+mod sql_recent_repositories;
 #[path = "../sql_review_analysis.rs"]
 mod sql_review_analysis;
 #[path = "../sql_review_draft_lifecycle.rs"]

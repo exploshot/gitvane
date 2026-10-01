@@ -25,7 +25,17 @@ export function currentRecentRepositoriesKey(): string | null {
     typeof window === 'undefined' ? undefined : window.__GITVANE_E2E_PROFILE__, isTauri())
 }
 
+export type RecentRepositoryProfile = 'release' | 'development' | 'e2e'
+
+export function currentRecentRepositoriesProfile(): RecentRepositoryProfile | null {
+  const key = currentRecentRepositoriesKey()
+  if (key === null) return null
+  if (key === E2E_RECENT_REPOSITORIES_KEY) return 'e2e'
+  return key === DEVELOPMENT_RECENT_REPOSITORIES_KEY ? 'development' : 'release'
+}
+
 export const RECENT_REPOSITORIES_LIMIT = 9
+export const RECENT_REPOSITORY_PATH_MAX_BYTES = 4096
 export const RECENT_REPOSITORIES_PREVIEW = RECENT_REPOSITORIES_LIMIT
 export const MORNING_END_HOUR = 12
 export const AFTERNOON_END_HOUR = 18

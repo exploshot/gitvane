@@ -1,6 +1,8 @@
 pub const SQL_RECORD_SUBJECT: &str = "sql_record";
 pub const SQL_DATABASE_SUBJECT: &str = "sql_database";
 pub const REPOSITORY_TABLE: &str = "repository";
+pub const RECENT_REPOSITORY_TABLE: &str = "recent_repository";
+pub const RECENT_REPOSITORY_IMPORT_TABLE: &str = "recent_repository_import";
 pub const WORKTREE_TABLE: &str = "worktree";
 pub const PROVIDER_ACCOUNT_TABLE: &str = "provider_account";
 pub const PROVIDER_REPOSITORY_TABLE: &str = "provider_repository";
@@ -60,7 +62,9 @@ pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
-pub const SQL_TABLE_NAMES: [&str; 59] = [
+pub const SQL_TABLE_NAMES: [&str; 61] = [
+    RECENT_REPOSITORY_TABLE,
+    RECENT_REPOSITORY_IMPORT_TABLE,
     DROPPED_ENTITY_CHANGE_TABLE,
     DURABLE_APP_SETTINGS_TABLE,
     DURABLE_WORKSPACE_SESSION_TABLE,

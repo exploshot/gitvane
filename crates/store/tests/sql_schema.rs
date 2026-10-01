@@ -11,11 +11,11 @@ use store::sql_schema::{
     provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
     pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    repository, repository_provider_link, review_analysis, review_analysis_chunk,
-    review_analysis_configured_teammate, review_analysis_file_index,
-    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
-    review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
-    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
+    recent_repository, recent_repository_import, repository, repository_provider_link,
+    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
+    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
+    review_analysis_settings, review_draft, review_mark, review_mark_head, saved_pr_inbox_filter,
+    saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
     stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
     stack_operation_step, stack_provider_binding, stack_recorded_resolution, worktree,
 };
@@ -931,6 +931,22 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, i64)>(&mut connection)
         .expect("pull request cache revision projection");
     assert!(cache_revision_rows.is_empty());
+    covered += 1;
+
+    let recent_rows = recent_repository::table
+        .select((recent_repository::profile, recent_repository::path, recent_repository::opened_at))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, i64)>(&mut connection)
+        .expect("recent repository projection");
+    assert!(recent_rows.is_empty());
+    covered += 1;
+
+    let imported_rows = recent_repository_import::table
+        .select(recent_repository_import::profile)
+        .limit(ZERO_ROWS)
+        .load::<String>(&mut connection)
+        .expect("recent repository import projection");
+    assert!(imported_rows.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

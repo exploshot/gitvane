@@ -75,7 +75,7 @@ function showAllRepositories(): void {
   query.value = ''
 }
 
-function removeRepository(path: string): void {
+async function removeRepository(path: string): Promise<void> {
   const removed = recentStore.removeRepository(path)
   if (removed === null) {
     if (recentStore.storageUnavailable) toasts.show({
@@ -85,16 +85,23 @@ function removeRepository(path: string): void {
     })
     return
   }
+  await recentStore.flush()
+  if (recentStore.storageUnavailable) {
+    recentStore.rollbackFailedMutation(path, 'remove')
+    toasts.show({ key: `recent-repository-remove:${path}`, kind: 'error', message: WORKSPACE_COPY.recentRemoveFailed })
+    return
+  }
   toasts.show({
     key: `recent-repository:${path}`,
     kind: 'success',
     message: WORKSPACE_COPY.recentRemoved,
     action: { label: DASHBOARD_ROW_COPY.undo, run: async () => {
-      if (!recentStore.restoreRepository(removed)) toasts.show({
-        key: `recent-repository:${path}`,
-        kind: 'error',
-        message: WORKSPACE_COPY.recentRestoreFailed,
-      })
+      const restored = recentStore.restoreRepository(removed)
+      await recentStore.flush()
+      if (!restored || recentStore.storageUnavailable) {
+        if (restored) recentStore.rollbackFailedMutation(path, 'record')
+        toasts.show({ key: `recent-repository:${path}`, kind: 'error', message: WORKSPACE_COPY.recentRestoreFailed })
+      }
     } },
   })
 }

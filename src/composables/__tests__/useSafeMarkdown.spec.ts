@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
+import { renderSafeMarkdown, SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
 
 describe('renderSafeMarkdown', () => {
   it('escapes hostile HTML and renders safe links', () => {
@@ -15,8 +15,8 @@ describe('renderSafeMarkdown', () => {
   })
 
   it('rejects input whose UTF-8 size exceeds the rendering bound', () => {
-    const oversized = 'é'.repeat(22_000)
-    expect(new TextEncoder().encode(oversized).length).toBeGreaterThan(64 * 1024)
+    const oversized = 'é'.repeat(Math.ceil((SAFE_MARKDOWN_MAX_SOURCE_BYTES + 1) / 2))
+    expect(new TextEncoder().encode(oversized).length).toBeGreaterThan(SAFE_MARKDOWN_MAX_SOURCE_BYTES)
     expect(renderSafeMarkdown(oversized)).toBe('')
   })
 

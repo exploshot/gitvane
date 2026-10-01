@@ -5,7 +5,7 @@ const SAFE_LINK_PROTOCOLS = ['http://', 'https://']
 const INLINE_SPAN_MAX = 2000
 const LINK_LABEL_MAX = 300
 const LINK_URL_MAX = 2000
-const MAX_SOURCE_BYTES = 64 * 1024
+export const SAFE_MARKDOWN_MAX_SOURCE_BYTES = 64 * 1024
 const RENDER_CACHE_BYTE_BUDGET = 2 * 1024 * 1024
 
 const encoder = new TextEncoder()
@@ -51,8 +51,8 @@ function memoizedRender(source: string, render: (value: string) => string): stri
 }
 
 export function renderSafeMarkdown(source: string): string {
-  if (source.length > MAX_SOURCE_BYTES) return ''
-  if (encoder.encode(source).length > MAX_SOURCE_BYTES) return ''
+  if (source.length > SAFE_MARKDOWN_MAX_SOURCE_BYTES) return ''
+  if (encoder.encode(source).length > SAFE_MARKDOWN_MAX_SOURCE_BYTES) return ''
   return memoizedRender(source, (value) => {
     const blocks = value.split(/\n{2,}/).filter((block) => block.trim().length > 0)
     if (blocks.length === 0) return ''

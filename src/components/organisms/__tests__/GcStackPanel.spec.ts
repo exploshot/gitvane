@@ -438,9 +438,11 @@ describe('GcStackPanel', () => {
     const oldTips = liveTips([oldStack])
     const nextRepoPath = '/qa/gitvane-next'
     const nextTips = branchTipsFixture({ 'next/branch': NODE_B_SHA })
-    let resolveOldLoad: ((result: ReturnType<typeof ok<Stack[]>>) => void) | null = null
+    const oldLoadResolver: {
+      current: ((result: ReturnType<typeof ok<Stack[]>>) => void) | null
+    } = { current: null }
     const oldLoad = new Promise<ReturnType<typeof ok<Stack[]>>>((resolve) => {
-      resolveOldLoad = resolve
+      oldLoadResolver.current = resolve
     })
     mockCommands.listStacksForRepository.mockImplementation(async (path: string) =>
       path === repoPath ? oldLoad : ok([]),
@@ -457,7 +459,7 @@ describe('GcStackPanel', () => {
     useRepositoryStore(pinia).$patch({ branches: [...nextTips].map(([name, targetSha]) => makeBranch(name, targetSha)) })
     await wrapper.setProps({ repoPath: nextRepoPath })
     await flushPromises()
-    resolveOldLoad?.(ok([oldStack]))
+    oldLoadResolver.current?.(ok([oldStack]))
     await flushPromises()
 
     expect(checkUpstreamMerges.mock.calls.length).toBeGreaterThan(0)

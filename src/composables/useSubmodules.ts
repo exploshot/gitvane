@@ -370,7 +370,7 @@ export function useSubmodules() {
       entries.value = result.data.entries
       issues.value = result.data.issues
       truncation.value = result.data.truncation
-      listState.value = 'ready'
+      if (listError.value === null) listState.value = 'ready'
       if (selectedPath.value !== null && !result.data.entries.some(entry => entry.path === selectedPath.value)) clearInspection()
     } catch (reason: unknown) {
       if (!current()) return

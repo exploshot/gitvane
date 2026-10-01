@@ -12,6 +12,7 @@ const PATHS = [
 
 const COLLIDING_PATH = 'docs/api'
 const COLLIDING_PATHS = [COLLIDING_PATH, `${COLLIDING_PATH}/index.md`]
+const REVIEW_TREE_DEPTH_BOUND = 8_192
 
 describe('buildReviewFileTreeRows', () => {
   it('nests every path under directory nodes carrying their change counts', () => {
@@ -69,4 +70,22 @@ describe('buildReviewFileTreeRows', () => {
     expect(collapsed.find(row => row.kind === 'directory' && row.path === COLLIDING_PATH)?.id).toBe(directory?.id)
     expect(collapsed.find(row => row.kind === 'file' && row.path === COLLIDING_PATH)?.id).toBe(file?.id)
   })
+
+  it('builds rows for a path deeper than the call stack can traverse', () => {
+    const segments: string[] = []
+    const paths: string[] = []
+    for (let depth = 0; depth < REVIEW_TREE_DEPTH_BOUND; depth += 1) {
+      segments.push('a')
+      paths.push(`${segments.join('/')}/leaf-${depth}.ts`)
+    }
+
+    const rows = buildReviewFileTreeRows(paths, new Set())
+    const files = rows.filter(row => row.kind === 'file')
+    const directories = rows.filter(row => row.kind === 'directory')
+    expect(files.length).toBeGreaterThan(1)
+    expect(files).toHaveLength(REVIEW_TREE_DEPTH_BOUND)
+    expect(directories.length).toBeGreaterThan(1)
+    expect(directories).toHaveLength(REVIEW_TREE_DEPTH_BOUND)
+    expect(directories.at(-1)?.depth).toBe(REVIEW_TREE_DEPTH_BOUND - 1)
+  }, 30_000)
 })

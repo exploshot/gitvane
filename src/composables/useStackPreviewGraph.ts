@@ -78,20 +78,36 @@ function computeDepths(
 ): Map<string, number> {
   const depths = new Map<string, number>()
   const walking = new Set<string>()
-  const depthOf = (branchName: string): number => {
-    const settled = depths.get(branchName)
-    if (settled !== undefined) return settled
-    if (walking.has(branchName)) return 0
+  for (const branchName of branchNames) {
+    if (depths.has(branchName)) continue
+    const traversal = [{ branchName, parentIndex: 0, depth: 0 }]
     walking.add(branchName)
-    let depth = 0
-    for (const parent of parentsByChild.get(branchName) ?? []) {
-      depth = Math.max(depth, depthOf(parent) + 1)
+    while (traversal.length > 0) {
+      const current = traversal[traversal.length - 1]
+      if (current === undefined) continue
+      const parents = parentsByChild.get(current.branchName) ?? []
+      if (current.parentIndex < parents.length) {
+        const parent = parents[current.parentIndex]
+        current.parentIndex += 1
+        if (parent === undefined) continue
+        const settled = depths.get(parent)
+        if (settled !== undefined) {
+          current.depth = Math.max(current.depth, settled + 1)
+        } else if (walking.has(parent)) {
+          current.depth = Math.max(current.depth, 1)
+        } else {
+          walking.add(parent)
+          traversal.push({ branchName: parent, parentIndex: 0, depth: 0 })
+        }
+        continue
+      }
+      depths.set(current.branchName, current.depth)
+      walking.delete(current.branchName)
+      traversal.pop()
+      const child = traversal[traversal.length - 1]
+      if (child !== undefined) child.depth = Math.max(child.depth, current.depth + 1)
     }
-    walking.delete(branchName)
-    depths.set(branchName, depth)
-    return depth
   }
-  branchNames.forEach(depthOf)
   return depths
 }
 
@@ -107,9 +123,14 @@ function assignLanes(
       .filter((lane): lane is number => lane !== undefined)
     return assigned.length === 0 ? Number.MAX_SAFE_INTEGER : Math.min(...assigned)
   }
-  const deepest = branchNames.reduce((depth, branchName) => Math.max(depth, depths.get(branchName) ?? 0), 0)
-  for (let depth = 0; depth <= deepest; depth += 1) {
-    const row = branchNames.filter((branchName) => depths.get(branchName) === depth)
+  const rowsByDepth = new Map<number, string[]>()
+  branchNames.forEach((branchName) => {
+    const depth = depths.get(branchName) ?? 0
+    const row = rowsByDepth.get(depth) ?? []
+    row.push(branchName)
+    rowsByDepth.set(depth, row)
+  })
+  for (const [depth, row] of [...rowsByDepth].sort(([left], [right]) => left - right)) {
     row
       .map((branchName) => ({ branchName, anchor: parentLaneAnchor(branchName) }))
       .sort((left, right) => left.anchor - right.anchor || compareBranchNames(left.branchName, right.branchName))

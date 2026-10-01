@@ -31,6 +31,21 @@ describe('settings store', () => {
     expect(document.documentElement.dataset.gcDensity).toBe('compact')
   })
 
+  it('shares the result of a concurrent initial load', async () => {
+    let resolveSettings: (result: unknown) => void = () => undefined
+    commands.getAppSettings.mockReturnValueOnce(new Promise(resolve => { resolveSettings = resolve }))
+    const settings = useSettingsStore()
+    const loads = [settings.load(), settings.load()]
+    await vi.waitFor(() => expect(commands.getAppSettings).toHaveBeenCalledTimes(1))
+
+    resolveSettings({ status: 'ok', data: compactSettings })
+    const results = await Promise.all(loads)
+
+    expect(results.length).toBeGreaterThanOrEqual(2)
+    expect(results).toEqual([true, true])
+    expect(settings.loaded).toBe(true)
+  })
+
   it('persists a density change immediately without a save control', async () => {
     const settings = useSettingsStore()
     await settings.load()

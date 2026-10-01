@@ -25,6 +25,7 @@ interface SettingsStoreState {
 }
 
 let persistChain: Promise<unknown> = Promise.resolve()
+const settingsLoads = new WeakMap<object, Promise<boolean>>()
 
 function defaultSettings(): AppSettings {
   return {
@@ -70,30 +71,37 @@ export const useSettingsStore = defineStore('settings', {
     },
   },
   actions: {
-    async load(): Promise<boolean> {
-      if (this.loading) return this.loaded
+    load(): Promise<boolean> {
+      const inFlight = settingsLoads.get(this)
+      if (inFlight !== undefined) return inFlight
       this.loading = true
-      const toasts = useToastStore()
-      try {
-        const result = await commands.getAppSettings()
-        if (result.status === 'error') {
+      const request = Promise.resolve().then(async () => {
+        const toasts = useToastStore()
+        try {
+          const result = await commands.getAppSettings()
+          if (result.status === 'error') {
+            this.error = SETTINGS_COPY.loadFailed
+            toasts.show({ key: SETTINGS_TOAST_KEYS.load, kind: 'error', message: SETTINGS_COPY.loadFailed })
+            return false
+          }
+          this.settings = result.data
+          this.loaded = true
+          this.error = null
+          toasts.remove(SETTINGS_TOAST_KEYS.load)
+          applyDensity(this.density)
+          return true
+        } catch {
           this.error = SETTINGS_COPY.loadFailed
           toasts.show({ key: SETTINGS_TOAST_KEYS.load, kind: 'error', message: SETTINGS_COPY.loadFailed })
           return false
         }
-        this.settings = result.data
-        this.loaded = true
-        this.error = null
-        toasts.remove(SETTINGS_TOAST_KEYS.load)
-        applyDensity(this.density)
-        return true
-      } catch {
-        this.error = SETTINGS_COPY.loadFailed
-        toasts.show({ key: SETTINGS_TOAST_KEYS.load, kind: 'error', message: SETTINGS_COPY.loadFailed })
-        return false
-      } finally {
+      })
+      const tracked = request.finally(() => {
         this.loading = false
-      }
+        settingsLoads.delete(this)
+      })
+      settingsLoads.set(this, tracked)
+      return tracked
     },
     async loadIdentities(): Promise<void> {
       this.identityError = null

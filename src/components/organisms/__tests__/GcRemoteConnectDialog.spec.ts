@@ -61,6 +61,29 @@ async function openAndFill(wrapper: ReturnType<typeof mountDialog>, overrides: P
 }
 
 describe('GcRemoteConnectDialog manual entry', () => {
+  it('keeps the repository path form available and explains an empty catalog', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'ok',
+      data: {
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        repositories: [],
+      },
+    })
+    const wrapper = mountDialog()
+    await openAndFill(wrapper)
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="remote-connect.catalog-empty"]').text()).toBe(REMOTE_CONNECT_COPY.catalogEmpty)
+    expect(wrapper.find('[data-ui="remote-connect.path"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
+    expect(navigation.openPath).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/ada/another-project')
+    expect((wrapper.get('[data-ui="remote-connect.path"]').element as HTMLInputElement).value)
+      .toBe('/home/ada/another-project')
+  })
+
   it('lets a manually entered alias inherit its configured SSH port', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({ status: 'error', error: { code: 'remote_connect', message: 'fixture' } })

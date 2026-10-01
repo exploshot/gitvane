@@ -37,6 +37,7 @@ const manualPort = ref<number | string>('')
 const path = ref('')
 const label = ref('')
 const labelTouched = ref(false)
+const emptyCatalog = ref(false)
 
 const hostListRoot = ref<HTMLElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
@@ -172,6 +173,7 @@ function resetForm(): void {
   path.value = ''
   label.value = ''
   labelTouched.value = false
+  emptyCatalog.value = false
   showConsentModal.value = false
   consentTarget.value = null
 }
@@ -211,10 +213,14 @@ async function backToHosts(): Promise<void> {
 }
 
 async function attemptConnect(): Promise<void> {
+  emptyCatalog.value = false
   const catalog = await connections.connect(draft.value)
   if (catalog === null) return
   const binding = catalog.repositories[0]
-  if (binding === undefined) return
+  if (binding === undefined) {
+    emptyCatalog.value = true
+    return
+  }
   const returningToClone = clones.consumeRemoteConnectReturn()
   resetForm()
   open.value = false
@@ -302,6 +308,9 @@ defineExpose({ show, close })
 
         <h3 :id="detailsHeadingId" class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.repositoryDetailsHeading }}</h3>
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
+          <p v-if="emptyCatalog" role="status" data-ui="remote-connect.catalog-empty" class="rounded-gc-6 border border-bd bg-elev p-gc-10 text-gc-12 text-tx2">
+            {{ copy.catalogEmpty }}
+          </p>
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
             <GcRemoteDirectoryPathField
               ref="pathField" v-model="path" :disabled="connections.connecting" :invalid="invalid('path')"

@@ -366,7 +366,7 @@ impl gitvane_core::repository_provider_links::PullRequestStartSource<IpcError>
                 .provider
                 .connection(&target.repository.connection_id)
                 .await
-                .map_err(|_| start_refused(PullRequestStartRejection::DisconnectedAccount))?;
+                .map_err(start_connection_error)?;
             let scope = connection.scope();
             let locator = identity::RepositoryLocator::parse(&target.repository.full_path)
                 .map_err(IpcError::from)?;
@@ -412,6 +412,17 @@ pub async fn resolve_remote_branch_review_impl(
 
 fn start_refused(reason: PullRequestStartRejection) -> IpcError {
     IpcError::from(Error::PullRequestStart { reason })
+}
+
+pub fn start_connection_error(error: Error) -> IpcError {
+    match error {
+        Error::Validation { reason }
+            if reason == crate::provider_commands::PROVIDER_ACCOUNT_NOT_CONNECTED =>
+        {
+            start_refused(PullRequestStartRejection::DisconnectedAccount)
+        }
+        error => IpcError::from(error),
+    }
 }
 
 pub async fn start_pull_request_url_impl(

@@ -7,7 +7,8 @@ import { resolveRepositoryProviderLink } from '@/composables/repositoryProviderL
 import type { RepositoryProviderLink } from '@/composables/repositoryProviderLink'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/repositoryPullRequestsPanel'
 import { commands } from '@/types/generated/bindings'
-import type { ProviderRepository } from '@/types/generated/bindings'
+import type { IpcError, ProviderRepository, Result } from '@/types/generated/bindings'
+import { errorMessage } from '@/utils/ipcError'
 
 const props = defineProps<{ repoPath: string | null }>()
 
@@ -26,7 +27,13 @@ async function load(repoPath: string | null): Promise<void> {
   const link = await resolveRepositoryProviderLink(repoPath)
   if (owner !== generation) return
   if (link.kind !== 'connected') { state.value = link; return }
-  const result = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
+  let result: Result<ProviderRepository, IpcError>
+  try {
+    result = await commands.mapProviderRepository(link.connectionId, link.repository.fullPath)
+  } catch (reason: unknown) {
+    if (owner === generation) state.value = { kind: 'error', message: errorMessage(reason, COPY.errorHeading) }
+    return
+  }
   if (owner !== generation) return
   state.value = result.status === 'error' ? { kind: 'error', message: result.error.message } : { kind: 'resolved', repository: result.data }
 }

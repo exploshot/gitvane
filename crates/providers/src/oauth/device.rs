@@ -90,6 +90,9 @@ pub async fn request_device_code(
         None | Some(serde_json::Value::Null) => MIN_POLL_INTERVAL_SECONDS,
         Some(raw) => raw.as_u64().ok_or_else(malformed)?.max(MIN_POLL_INTERVAL_SECONDS),
     };
+    if interval_seconds >= expires_in_seconds {
+        return Err(malformed());
+    }
     Ok(DeviceAuthorization {
         device_code: OAuthSecret::new(device_code)?,
         user_code: user_code.to_owned(),

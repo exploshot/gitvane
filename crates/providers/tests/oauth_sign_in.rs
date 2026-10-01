@@ -541,6 +541,23 @@ async fn device_attempt_expires_when_the_clock_passes_the_deadline() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn device_interval_must_be_shorter_than_its_lifetime() {
+    for (expires_in, interval) in [(10, 10), (10, 11)] {
+        let harness = device_harness(vec![device_authorization(expires_in, interval)]);
+        let started =
+            harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
+        let status = settle(&harness.registry, &started.attempt_id, terminal).await;
+        assert_eq!(status.state, ProviderSignInState::Failed);
+        assert_eq!(
+            status.failure.map(|failure| failure.code),
+            Some(ProviderSignInErrorCode::ProviderRejected)
+        );
+        assert_eq!(harness.transport.requests().len(), 1);
+        assert_eq!(harness.sleeper.intervals().len(), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_token_missing_the_organization_read_scope_never_reaches_the_connection_sink() {
     let harness = device_harness(vec![
         device_authorization(900, 5),

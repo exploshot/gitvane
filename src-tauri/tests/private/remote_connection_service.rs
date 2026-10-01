@@ -206,6 +206,66 @@ async fn failed_reconnects_discharge_retired_error_after_disconnected_event() {
     }
 }
 
+#[tokio::test]
+async fn non_retryable_reconnect_failure_is_returned_after_disconnection_is_published() {
+    let registry = Arc::new(RemoteConnections::default());
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (initial_connector, fixtures) =
+        service_connector(Arc::clone(&registry), 1, Arc::clone(&entered), Arc::clone(&release), 0)
+            .await;
+    assert_eq!(fixtures.len(), 1);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let connector_calls = Arc::clone(&calls);
+    let connector: Connector = Arc::new(move |owner, intent| {
+        if connector_calls.fetch_add(1, Ordering::SeqCst) == INITIAL_CONNECT_ATTEMPT {
+            initial_connector(owner, intent)
+        } else {
+            Box::pin(async { Err(RemoteConnectError::Cancelled) })
+        }
+    });
+    let service = RemoteConnectionService::with_connector(
+        Handle::current(),
+        Arc::clone(&registry),
+        connector,
+    );
+    let (owner, events) = window();
+    let scope = Arc::new(WindowScope {
+        service: Arc::clone(&service.0.identity),
+        label: "main".to_owned(),
+        owner,
+        stop: Cancellation::default(),
+        attempts: Mutex::new(Vec::new()),
+        intents: Arc::new(Mutex::new(HashMap::new())),
+        closing: AtomicBool::new(false),
+        observer: AsyncMutex::new(None),
+    });
+    let registered = RegisteredRemoteWindow(Arc::clone(&scope));
+    release.notify_one();
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+    tokio::time::timeout(WAIT, entered.notified()).await.unwrap();
+    let pid = launcher_pid(fixtures[0].root.path()).await;
+    let killed = std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap();
+    assert!(killed.success());
+    wait_for_event(&events, "disconnected").await;
+    let mut disconnected_events =
+        catalog.disconnected(shared_types::remote_connect::RemoteDisconnectReason::TransportLost);
+    assert_eq!(disconnected_events.len(), 1);
+    let event = disconnected_events.remove(0);
+
+    let result = service.reconnect(Arc::clone(&scope), event, intent()).await;
+
+    assert!(matches!(result, Err(RemoteConnectError::Cancelled)));
+    assert_eq!(calls.load(Ordering::SeqCst), FIRST_RECONNECT_ATTEMPT + 1);
+    let emitted = events.lock().unwrap();
+    assert!(emitted.len() >= 1);
+    assert_eq!(emitted.iter().filter(|event| event["event"]["type"] == "disconnected").count(), 2);
+    service.shutdown().await.unwrap();
+    for fixture in fixtures {
+        fixture.joined().await;
+    }
+}
+
 #[test]
 fn retry_requires_observed_launcher_exit_without_other_cleanup_failures() {
     let exit = RemoteConnectError::Protocol(shared_errors::Error::RemoteTransport {

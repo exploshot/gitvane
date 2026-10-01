@@ -315,7 +315,16 @@ impl RemoteConnectionService {
                     return merge(discharged, (scope.owner.emit)(event.reconnected(catalog)));
                 }
                 Err(error) if reconnectable(&error) => {}
-                Err(_) => break,
+                Err(error) => {
+                    let session_id = event.session_id().as_str().to_owned();
+                    let incarnation = event.incarnation().as_str().to_owned();
+                    let emitted = (scope.owner.emit)(event);
+                    let outcome = match emitted {
+                        Ok(()) => self.0.registry.discharge_retired(&session_id, &incarnation),
+                        Err(emit_error) => Err(emit_error),
+                    };
+                    return merge(Err(error), outcome);
+                }
             }
         }
         let session_id = event.session_id().as_str().to_owned();

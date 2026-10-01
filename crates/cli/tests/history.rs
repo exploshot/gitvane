@@ -9,6 +9,8 @@ use gitvane_cli::{
 use serde_json::Value;
 use std::path::Path;
 
+const OVERSIZED_REPLACE_TEXT_BYTES: usize = 1_048_577;
+
 #[test]
 fn history_tree_parses_every_action() {
     let cases: &[&[&str]] = &[
@@ -69,6 +71,19 @@ fn history_purges_has_structured_result() {
     let result: &Value = &reply["result"];
     assert_eq!(result["operation"], "historyPurges");
     assert!(result["data"].as_array().is_some());
+}
+
+#[test]
+fn purge_rejects_oversized_replace_text_file() {
+    let fixture = repository();
+    let replace_text = fixture.path.join("replace-text.txt");
+    std::fs::write(&replace_text, vec![b'x'; OVERSIZED_REPLACE_TEXT_BYTES]).unwrap();
+    let (status, reply) = json_in(
+        &fixture.path,
+        ["history", "purge", "tracked.txt", "--replace-text", replace_text.to_str().unwrap()],
+    );
+    assert_eq!(status, 2);
+    assert_eq!(reply["failure"]["code"], "validation");
 }
 
 #[test]

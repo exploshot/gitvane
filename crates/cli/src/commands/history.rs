@@ -4,7 +4,7 @@ use crate::views;
 use clap::Subcommand;
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern};
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -20,6 +20,8 @@ const CONFIRM_WORD: &str = "yes";
 const CONFIRM_REQUIRED: &str = "non-interactive history purge requires --yes";
 const CONFIRM_REFUSED: &str = "history purge was not confirmed";
 const REPLACE_REGEX_PREFIX: &[u8] = b"regex:";
+const REPLACE_TEXT_MAX_BYTES: u64 = 1_048_576;
+const REPLACE_TEXT_TOO_LARGE: &str = "history replace-text file exceeds the 1 MiB limit";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum HistoryCommand {
@@ -146,12 +148,38 @@ fn matcher(path: &Path) -> Result<PathMatcher, Failure> {
     }
 }
 
+fn replace_text_too_large() -> Failure {
+    Error::Validation { reason: REPLACE_TEXT_TOO_LARGE.to_owned() }.into()
+}
+
 fn patterns(path: &Path) -> Result<Vec<SecretPattern>, Failure> {
-    let contents = std::fs::read(path).map_err(|error| Error::Repo {
+    let file = std::fs::File::open(path).map_err(|error| Error::Repo {
         operation: REPLACE_TEXT_OPERATION,
         path: Some(path.to_path_buf()),
         detail: error.to_string(),
     })?;
+    let length = file
+        .metadata()
+        .map_err(|error| Error::Repo {
+            operation: REPLACE_TEXT_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        })?
+        .len();
+    if length > REPLACE_TEXT_MAX_BYTES {
+        return Err(replace_text_too_large());
+    }
+    let mut contents = Vec::new();
+    file.take(REPLACE_TEXT_MAX_BYTES + 1).read_to_end(&mut contents).map_err(|error| {
+        Error::Repo {
+            operation: REPLACE_TEXT_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        }
+    })?;
+    if contents.len() as u64 > REPLACE_TEXT_MAX_BYTES {
+        return Err(replace_text_too_large());
+    }
     Ok(contents
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty())

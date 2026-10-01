@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
 import { ISSUE_HOVER_CONTEXT } from '@/composables/issueHoverContext'
 import type { IssueHoverContext } from '@/composables/issueHoverContext'
+import { ISSUE_ASSET_COPY } from '@/constants/issueAssets'
 import { ref } from 'vue'
 const NativeURL = URL
 const create = vi.fn()
@@ -19,7 +20,7 @@ function render(loadAsset: NonNullable<IssueHoverContext['loadAsset']>) {
   return mount(GcIssueTrackerAvatar, { props: { reference: { connectionId: 'work', issueId: 'NGG-1' }, asset: { assetId: 'avatar' }, label: 'Ada' }, global: { provide: { [ISSUE_HOVER_CONTEXT as symbol]: context } } })
 }
 it('revokes object URLs on asset replacement, decode failure and unmount', async () => {
-  const load = vi.fn().mockResolvedValue(new Uint8Array([1]))
+  const load = vi.fn().mockResolvedValue({ kind: 'loaded', bytes: new Uint8Array([1]) })
   const wrapper = render(load); await flushPromises()
   expect(wrapper.get('img').attributes('src')).toBe('blob:avatar-one')
   await wrapper.setProps({ asset: { assetId: 'replacement' } }); await flushPromises()
@@ -31,19 +32,27 @@ it('revokes object URLs on asset replacement, decode failure and unmount', async
   wrapper.unmount(); expect(revoke).toHaveBeenCalledWith('blob:avatar-three')
 })
 it('does not allocate a URL for a late reply belonging to a recycled issue', async () => {
-  let finish!: (value: Uint8Array | null) => void
-  const load = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve })).mockResolvedValueOnce(null)
+  let finish!: (value: { kind: 'loaded'; bytes: Uint8Array }) => void
+  const load = vi.fn().mockImplementationOnce(() => new Promise<{ kind: 'loaded'; bytes: Uint8Array }>(resolve => { finish = resolve })).mockResolvedValueOnce({ kind: 'missing' })
   const wrapper = render(load)
   await wrapper.setProps({ reference: { connectionId: 'work', issueId: 'NGG-2' }, label: 'Grace' })
-  finish(new Uint8Array([1])); await flushPromises()
+  finish({ kind: 'loaded', bytes: new Uint8Array([1]) }); await flushPromises()
   expect(create).not.toHaveBeenCalled(); expect(wrapper.text()).toBe('GR')
   expect(load).toHaveBeenLastCalledWith({ connectionId: 'work', issueId: 'NGG-2' }, 'avatar')
 })
-it('retains initials if optional asset loading fails or completes after unmount', async () => {
-  const failed = render(vi.fn().mockRejectedValue(new Error('offline'))); await flushPromises()
+it('surfaces asset failures and retries on request', async () => {
+  const load = vi.fn().mockResolvedValueOnce({ kind: 'error' }).mockResolvedValueOnce({ kind: 'loaded', bytes: new Uint8Array([1]) })
+  const failed = render(load); await flushPromises()
+  expect(failed.get('button').attributes('aria-label')).toBe(ISSUE_ASSET_COPY.retry)
+  await failed.get('button').trigger('click'); await flushPromises()
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(failed.get('img').exists()).toBe(true)
+})
+it('retains initials when the asset is missing or completes after unmount', async () => {
+  const failed = render(vi.fn().mockResolvedValue({ kind: 'missing' })); await flushPromises()
   expect(failed.text()).toBe('AD'); expect(failed.find('img').exists()).toBe(false)
-  let finish!: (value: Uint8Array | null) => void
-  const pending = render(() => new Promise(resolve => { finish = resolve }))
-  pending.unmount(); finish(new Uint8Array([1])); await flushPromises()
+  let finish!: (value: { kind: 'loaded'; bytes: Uint8Array }) => void
+  const pending = render(() => new Promise<{ kind: 'loaded'; bytes: Uint8Array }>(resolve => { finish = resolve }))
+  pending.unmount(); finish({ kind: 'loaded', bytes: new Uint8Array([1]) }); await flushPromises()
   expect(create).not.toHaveBeenCalled()
 })

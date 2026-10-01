@@ -1,5 +1,6 @@
 import type { InjectionKey, Ref } from 'vue'
 import type { IssueHoverReference } from '@/composables/useIssueHovercard'
+import type { IssueTrackerAssetOutcome } from '@/composables/useIssueTrackerAssets'
 import type { RepositoryTrackerBinding } from '@/types/generated/bindings'
 import type { IssueProviderContext } from '@/composables/issueReferences'
 export interface IssueHoverContext {
@@ -9,7 +10,7 @@ export interface IssueHoverContext {
   active: (reference: IssueHoverReference) => boolean
   enter: (reference: IssueHoverReference, anchor: HTMLElement) => void
   leave: (event: MouseEvent | FocusEvent) => void
-  loadAsset?: (reference: IssueHoverReference, assetId: string) => Promise<Uint8Array | null>
+  loadAsset?: (reference: IssueHoverReference, assetId: string) => Promise<IssueTrackerAssetOutcome>
   dismiss: () => void
   focusCard: (event: KeyboardEvent) => void
 }

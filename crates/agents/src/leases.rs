@@ -31,7 +31,6 @@ impl LeaseClock for SystemLeaseClock {
     }
 }
 
-// Backend implementations retain and validate the original pinned repository admission.
 pub trait WorktreeAuthority: Send + Sync {
     fn canonical_path(&self) -> &Path;
     fn common_repository_path(&self) -> &Path;
@@ -52,7 +51,6 @@ impl LeaseId {
         getrandom::fill(&mut bytes).map_err(|_| LeaseError::RandomUnavailable)?;
         Ok(Self(bytes))
     }
-    /// Reconstructs an id from wire hex; never grants authority on its own.
     pub fn from_hex(hex: &str) -> LeaseResult<Self> {
         if hex.len() != ID_BYTES * 2 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(LeaseError::InvalidInput);
@@ -302,7 +300,6 @@ impl LeaseService {
         result.sort_by(|left, right| left.worktree_path.cmp(&right.worktree_path));
         Ok(result)
     }
-    // Backend callers must obtain explicit takeover consent before invoking this method.
     pub fn break_lease(&self, id: LeaseId) -> LeaseResult<()> {
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
         refresh(&self.core, &mut state)?;
@@ -345,7 +342,10 @@ impl Reservation {
     }
     fn cleanup(&self) -> LeaseResult<ReservationCleanup> {
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        match self.current(&mut state) {
+        self.cleanup_locked(&mut state)
+    }
+    fn cleanup_locked(&self, state: &mut State) -> LeaseResult<ReservationCleanup> {
+        match self.current(state) {
             Ok(_) if self.quarantined.load(Ordering::Acquire) => {
                 Ok(ReservationCleanup::Quarantined)
             }
@@ -365,7 +365,17 @@ enum ReservationCleanup {
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
-        match self.cleanup() {
+        let cleanup = match self.cleanup() {
+            Err(LeaseError::StateUnavailable) => {
+                let mut state = match self.core.state.lock() {
+                    Ok(state) => state,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                self.cleanup_locked(&mut state)
+            }
+            result => result,
+        };
+        match cleanup {
             Ok(ReservationCleanup::Released)
             | Ok(ReservationCleanup::Fenced)
             | Ok(ReservationCleanup::Quarantined) => {}
@@ -374,7 +384,6 @@ impl Drop for Reservation {
     }
 }
 
-// The worker must retain this handle until its process has actually completed.
 pub struct WorkerLease {
     reservation: Arc<Reservation>,
 }
@@ -436,7 +445,6 @@ impl Drop for WorkerLease {
         }
     }
 }
-// Move permits into actual effecting jobs; dropping the owner cannot reclaim their capacity.
 pub struct MutationPermit {
     reservation: Arc<Reservation>,
 }
@@ -481,16 +489,12 @@ fn duration(ttl: Duration) -> LeaseResult<()> {
     Ok(())
 }
 
-// Backend-only conservative reservation; shared-repository peers are excluded too.
 pub struct RepositoryMutationPermit {
     core: Arc<Core>,
     common: PathBuf,
     path: PathBuf,
     authority: Arc<dyn WorktreeAuthority>,
 }
-// Manual: `core`/`authority` hold no `Debug` impl (internal state, a trait
-// object). Only the worktree/common paths are surfaced, matching
-// `LeaseSnapshot`'s already-public path fields.
 impl fmt::Debug for RepositoryMutationPermit {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

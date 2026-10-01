@@ -1457,6 +1457,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("review_partially_submitted", IpcErrorCode::ReviewPartiallySubmitted),
         ("branch_removal_backup_ref_malformed", IpcErrorCode::BranchRemovalBackupRefMalformed),
         ("worktree_rollback_failed", IpcErrorCode::WorktreeRollbackFailed),
+        ("local_check_cleanup_failed", IpcErrorCode::Worktree),
         ("youtrack_rate_limited", IpcErrorCode::YouTrackRateLimited),
         ("worktree_removal_partially_succeeded", IpcErrorCode::WorktreeRemovalPartiallySucceeded),
         ("review_anchor", IpcErrorCode::ReviewAnchorRejected),

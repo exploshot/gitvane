@@ -212,6 +212,7 @@ define_ipc_error_codes! {
     shared_errors::Error::Conflict { .. } => Conflict,
     shared_errors::Error::Worktree { .. } => Worktree,
     shared_errors::Error::WorktreeRollbackFailed { .. } => WorktreeRollbackFailed,
+    shared_errors::Error::LocalCheckCleanupFailed { .. } => Worktree,
     shared_errors::Error::WorktreeBranchCheckedOut { .. } => Worktree,
     shared_errors::Error::WorktreeLockedByAgent { .. } => WorktreeLockedByAgent,
     shared_errors::Error::Store { .. } => Store,

@@ -529,9 +529,10 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           review.advanceError = localPullRequestAdvanceRefusal(result.data.data.reason)
           return false
         }
-        review.record = markRaw(result.data.data.record)
+        const advanced = result.data.data.record
+        review.record = markRaw(advanced)
         if (this.repoPath === review.identity.repoPath) {
-          this.records = markRaw(this.records.map(record => record.id === review.record?.id ? result.data.data.record : record))
+          this.records = markRaw(this.records.map(record => record.id === advanced.id ? advanced : record))
         }
         await this.loadReview(tabId)
         review.advanceNotice = LOCAL_PULL_REQUEST_COPY.advanceSucceeded

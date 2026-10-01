@@ -34,7 +34,7 @@ const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const TWO_COMMENTS: usize = 2;
 const THREE_COMMENTS: usize = 3;
-const EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS: usize = 3;
+const EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS: usize = 4;
 const MISMATCHED_PULL_REQUEST_NUMBER: u64 = 999;
 const MISMATCHED_REMOTE_REPOSITORY_ID: &str = "other-repository";
 const SEEDED_PROVIDER_ACCOUNT_ID: &str = "12345";
@@ -564,6 +564,7 @@ async fn submitting_a_github_draft_sends_every_comment_and_marks_it_submitted() 
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull()),
+        response(github_repository()),
         response(github_review()),
     ]);
     let adapter =
@@ -618,6 +619,7 @@ async fn an_uncertain_github_write_leaves_the_draft_unconfirmed_and_blocks_resub
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull()),
+        response(github_repository()),
         response(json!({})),
     ]);
     let adapter = Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport)).unwrap());
@@ -680,6 +682,7 @@ async fn an_uncertain_github_write_leaves_the_draft_unconfirmed_and_blocks_resub
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull()),
+        response(github_repository()),
         response(json!({})),
     ]);
     let adapter = Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport)).unwrap());
@@ -707,6 +710,7 @@ async fn an_unconfirmed_draft_can_be_confirmed_as_submitted_at_the_command_bound
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull()),
+        response(github_repository()),
         response(json!({})),
     ]);
     let adapter = Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport)).unwrap());
@@ -775,6 +779,7 @@ async fn resubmitting_an_already_submitted_draft_is_refused_without_a_second_pro
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull()),
+        response(github_repository()),
         response(github_review()),
     ]);
     let adapter =
@@ -875,6 +880,7 @@ async fn submitting_against_a_mismatched_target_makes_no_provider_call_and_a_mat
     let matching_transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull()),
+        response(github_repository()),
         response(github_review()),
     ]);
     let matching_adapter = Adapter::GitHub(
@@ -1205,7 +1211,12 @@ async fn stored_state(sql: &SqlStore, draft_id: &str) -> store::ReviewDraftState
 }
 
 fn hung_submission_replies() -> Vec<Option<TransportResult>> {
-    vec![Some(response(github_repository())), Some(response(github_pull())), None]
+    vec![
+        Some(response(github_repository())),
+        Some(response(github_pull())),
+        Some(response(github_repository())),
+        None,
+    ]
 }
 
 // NGG-348: a provider call that never answers must not pin the draft in
@@ -1306,6 +1317,7 @@ async fn a_provider_submission_answering_within_the_timeout_is_submitted() {
     let transport = HangingTransport::new(vec![
         Some(response(github_repository())),
         Some(response(github_pull())),
+        Some(response(github_repository())),
         Some(response(github_review())),
     ]);
     let adapter =

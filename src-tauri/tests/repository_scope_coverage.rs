@@ -282,8 +282,9 @@ const CLI_DAEMON_ONLY_TRANSPORT: [&str; 1] = ["Pull"];
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
-const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 5] = [
+const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 6] = [
     "create_local_pull_request",
+    "advance_local_pull_request",
     "merge_local_pull_request",
     "reply_local_review_thread",
     "resolve_local_review_thread",
@@ -310,7 +311,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 29] = [
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -329,6 +330,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
     // see NGG-304/NGG-323: repository_path names the local checkout the
     // local pull request refs live in; admitted before git-engine runs.
     "create_local_pull_request",
+    "advance_local_pull_request",
     "open_local_pull_request",
     "list_local_pull_requests",
     "read_local_pull_request_diff",
@@ -347,9 +349,10 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 19] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 20] = [
     "save_workspace_session",
     "get_provider_review",
+    "get_provider_job_log",
     "load_provider_review_page",
     "submit_provider_review",
     "list_cached_pull_requests",
@@ -409,7 +412,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 72] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 73] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -512,6 +515,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 72] = [
     ("src/repository_provider_link_commands.rs", "snapshot_remote_branch_review_at"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
+    ("src/local_pull_request_commands.rs", "advance_local_pull_request_impl"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "open_local_pull_request_impl"),
     // see NGG-323

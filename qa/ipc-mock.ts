@@ -617,6 +617,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     kind: 'Created',
     data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },
   }),
+  advance_local_pull_request: () => ({
+    kind: 'Refused', data: { reason: { kind: 'Missing' } },
+  }),
   merge_local_pull_request: (): MergeLocalPullRequestOutcome => ({
     kind: 'Refused',
     data: { reason: { kind: 'ThreadStateUnavailable' } },
@@ -735,6 +738,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     actions: [],
     diagnostics: [],
   }),
+  get_provider_job_log: () => ({
+    checkId: '', lines: [], truncated: false, byteLength: 0, ansiStripped: false,
+    searchHits: [], searchHitsTruncated: false,
+  }),
   load_provider_review_page: (): ProviderReviewPage => ({ kind: 'files', page: emptyPage<ProviderChangedFile>() }),
   submit_provider_review: (): ProviderReviewReceipt => ({ confirmed: false, receiptId: null, detail: '' }),
   sync_pull_requests: () => ({ kind: 'synced', pagesWalked: 0, status: 'complete', providerAccountId: '' }),
@@ -750,6 +757,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   delete_draft_comment: (): boolean => false,
   discard_review_draft: (): null => null,
   submit_review_draft: () => ({ confirmed: false, receiptId: null, detail: '' }),
+  reconcile_review_draft_anchors: () => ({ outcomes: [] }),
   compute_anchor_context_hash: (): string => 'a'.repeat(64),
   confirm_review_draft_submission: (): null => null,
   reopen_unconfirmed_review_draft: (): null => null,
@@ -858,6 +866,13 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   create_branch: (): null => null,
   delete_branch: (): null => null,
+  classify_branch_hygiene: () => ({
+    baseRef: 'main', baseRefName: 'main', baseTipOid: HEAD_SHA, entries: [],
+  }),
+  remove_branch_and_worktree: () => ({
+    branchName: '', removedWorktreePath: null, backupRef: '',
+  }),
+  undo_branch_removal: () => ({ branchName: '', restoredTipOid: HEAD_SHA }),
   rename_branch: (): null => null,
   set_branch_upstream: (): null => null,
   create_tag: (): TagCreateOutcome => ({ tagName: '', tagOid: HEAD_SHA, targetOid: HEAD_SHA, annotated: false }),

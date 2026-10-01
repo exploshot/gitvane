@@ -35,6 +35,7 @@ impl ApiCredentialStore for Credentials {
 fn profile(
     kind: ProviderKind,
     contract_kind: ContractProviderKind,
+    deployment: Deployment,
     account_id: &str,
     host: &str,
     api_origin: &str,
@@ -42,14 +43,17 @@ fn profile(
     let api = InstanceOrigin::parse(api_origin).unwrap();
     let web = InstanceOrigin::parse(&format!("https://{host}")).unwrap();
     let scope = AccountScope::new(
-        ProviderInstance::new(contract_kind, Deployment::SelfHosted, api.clone(), web.clone()),
+        ProviderInstance::new(contract_kind, deployment, api.clone(), web.clone()),
         AccountId::new(account_id).unwrap(),
     );
     ProviderProfile {
         account: ProviderAccount {
             connection_id: scope.id(),
             kind,
-            deployment: ProviderDeployment::SelfHosted,
+            deployment: match deployment {
+                Deployment::Cloud => ProviderDeployment::Cloud,
+                Deployment::SelfHosted => ProviderDeployment::SelfHosted,
+            },
             account_id: account_id.to_string(),
             login: "fixture".to_string(),
             api_origin: api.canonical(),
@@ -70,16 +74,18 @@ async fn import_source_lists_hosts_without_verifying_unrelated_connections() {
     let github = profile(
         ProviderKind::GitHub,
         ContractProviderKind::GitHub,
+        Deployment::Cloud,
         "1",
         GITHUB_HOST,
-        "https://api.github.com",
+        "https://api.github.com:443",
     );
     let gitlab = profile(
         ProviderKind::GitLab,
         ContractProviderKind::GitLab,
+        Deployment::SelfHosted,
         "2",
         GITLAB_HOST,
-        "https://gitlab.example/api/v4",
+        "https://gitlab.example:443/api/v4",
     );
     store::put_provider_profile(&sql, &github).unwrap();
     store::put_provider_profile(&sql, &gitlab).unwrap();

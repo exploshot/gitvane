@@ -1366,6 +1366,7 @@ async fn test_read_query_retry_on_503_vs_mutation_no_retry() {
             headers: HeaderMap::new(),
             body: serde_json::to_vec(&current_pr_rest).unwrap(),
         }),
+        repo_rest_response(42, "octocat/hello-world"),
         Err(TransportFault::new(providers::transport::diagnostics::ConnectionFailure::Timeout)),
     ]);
     let mutation_adapter = test_adapter(scope.clone(), mutation_transport.clone());
@@ -1380,7 +1381,7 @@ async fn test_read_query_retry_on_503_vs_mutation_no_retry() {
         matches!(outcome, WriteOutcome::Uncertain { .. }),
         "mutation POST failure must not be transparently retried"
     );
-    mutation_transport.assert_exhausted(3);
+    mutation_transport.assert_exhausted(4);
 }
 
 #[tokio::test]

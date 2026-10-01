@@ -352,7 +352,9 @@ async fn cancel_propagates_non_fencing_checkpoint_failure() {
     process.cancel();
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(
-        matches!(result, Err(error) if matches!(error.error, WorkerError::Lease(LeaseError::InvalidClock)))
+        matches!(result, Err(error) if matches!(error.error, WorkerError::StoppingFailed { cause, completion }
+            if matches!(*cause, WorkerError::Cancelled | WorkerError::Lease(LeaseError::InvalidClock))
+                && matches!(*completion, WorkerError::Lease(LeaseError::InvalidClock))))
     );
     assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
     assert!(group_gone(ids[0]));

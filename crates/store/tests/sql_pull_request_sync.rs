@@ -1481,6 +1481,9 @@ fn failure_and_reopen_offline_preserving_cached_rows_and_prior_success() {
 fn invalid_persisted_provider_failure_status_returns_validation_error() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
+    store::upsert_provider_repository(&mut connection, &provider_repository())
+        .expect("provider repository written");
     let scope = primary_sync_scope();
     let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
         .expect("refresh begun");

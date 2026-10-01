@@ -488,7 +488,9 @@ async fn failed_watcher_retries_with_capped_backoff_then_reports_exhaustion() {
         Err(Error::RemoteWatchRetriesExhausted {
             attempts: WATCH_RETRY_MAX_ATTEMPTS,
             reason,
-        }) if reason == format!("watcher failure {WATCH_RETRY_MAX_ATTEMPTS}")
+        }) if reason == (Error::Validation {
+            reason: format!("watcher failure {WATCH_RETRY_MAX_ATTEMPTS}"),
+        }).to_string()
     ));
     assert_eq!(attempts.load(Ordering::Acquire), WATCH_RETRY_MAX_ATTEMPTS as usize);
 }

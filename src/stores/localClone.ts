@@ -7,6 +7,9 @@ import { commands } from '@/types/generated/bindings'
 import type { CloneProgressJob } from '@/stores/remoteClone'
 import type { IpcError, LocalCloneProgressEvent } from '@/types/generated/bindings'
 
+export const MAX_PENDING_EVENTS_PER_JOB = 16
+export const MAX_PENDING_JOB_IDS = 8
+
 export interface LocalCloneJobRecord extends CloneProgressJob {
   headOid: string | null
 }
@@ -50,6 +53,9 @@ export const useLocalCloneStore = defineStore('localClone', {
           return null
         }
         const jobId = result.data.jobId
+        for (const pendingJobId of Object.keys(this.pendingEvents)) {
+          if (pendingJobId !== jobId) delete this.pendingEvents[pendingJobId]
+        }
         const job: LocalCloneJobRecord = {
           jobId, url: draft.url, destination: result.data.destination,
           status: 'starting', stage: null, completedUnits: 0, totalUnits: null,
@@ -100,9 +106,12 @@ export const useLocalCloneStore = defineStore('localClone', {
       const job = this.jobs[event.jobId]
       if (job === undefined) {
         if (!this.starting) return
-        const buffered = this.pendingEvents[event.jobId] ?? []
-        buffered.push(event)
-        this.pendingEvents[event.jobId] = buffered
+        const buffered = this.pendingEvents[event.jobId]
+        if (buffered === undefined && Object.keys(this.pendingEvents).length >= MAX_PENDING_JOB_IDS) return
+        if (buffered !== undefined && buffered.length >= MAX_PENDING_EVENTS_PER_JOB) return
+        const events = buffered ?? []
+        events.push(event)
+        this.pendingEvents[event.jobId] = events
         return
       }
       if (TERMINAL_STATUSES.includes(job.status)) return

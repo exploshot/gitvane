@@ -9,7 +9,7 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-const { useLocalCloneStore } = await import('@/stores/localClone')
+const { MAX_PENDING_EVENTS_PER_JOB, MAX_PENDING_JOB_IDS, useLocalCloneStore } = await import('@/stores/localClone')
 
 const JOB = 'local-clone-fixture-one'
 const DRAFT = { url: 'https://example.com/org/repo.git', destination: '/srv/repo' }
@@ -190,11 +190,41 @@ describe('useLocalCloneStore applyProgressEvent', () => {
     commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
     const store = useLocalCloneStore()
     const startPromise = store.startClone(DRAFT)
-    store.applyProgressEvent(event({ jobId: 'different-job' }))
+    store.applyProgressEvent(event({
+      jobId: 'different-job',
+      update: { kind: 'finished', value: { type: 'failed', failure: 'destinationConflict', detail: 'unmatched event' } },
+    }))
     expect(Object.keys(store.pendingEvents)).toHaveLength(1)
     resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     await startPromise
     expect(store.pendingEvents).toEqual({})
+    expect(store.jobFor(JOB)?.status).toBe('starting')
+  })
+
+  it('caps buffered events per job while a start is pending', () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useLocalCloneStore()
+    const startPromise = store.startClone(DRAFT)
+    const eventCount = MAX_PENDING_EVENTS_PER_JOB + 1
+    for (let index = 0; index < eventCount; index += 1) store.applyProgressEvent(event())
+    expect(store.pendingEvents[JOB]).toHaveLength(MAX_PENDING_EVENTS_PER_JOB)
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    return startPromise
+  })
+
+  it('caps the number of buffered job ids while a start is pending', () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useLocalCloneStore()
+    const startPromise = store.startClone(DRAFT)
+    const jobIds = Array.from({ length: MAX_PENDING_JOB_IDS + 1 }, (_, index) => `pending-job-${index}`)
+    expect(jobIds).toHaveLength(MAX_PENDING_JOB_IDS + 1)
+    for (const jobId of jobIds) store.applyProgressEvent(event({ jobId }))
+    expect(Object.keys(store.pendingEvents)).toHaveLength(MAX_PENDING_JOB_IDS)
+    expect(Object.values(store.pendingEvents).every(events => events.length === 1)).toBe(true)
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    return startPromise
   })
 
   it('drops every event after the job reaches a terminal update', async () => {

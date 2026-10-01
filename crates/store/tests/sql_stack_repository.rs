@@ -14,6 +14,8 @@ use crate::sql_support::{
 };
 
 const STACK_ID: &str = "stack-dag";
+const SOURCE_REPOSITORY_ID: &str = "fork-1";
+const STACK_TIMESTAMP_INCREMENT: i64 = 1;
 
 fn binding() -> StackProviderBindingDetails {
     StackProviderBindingDetails {
@@ -26,6 +28,103 @@ fn binding() -> StackProviderBindingDetails {
         target_branch: "main".to_string(),
         state: StoredProviderRequestState::Open,
     }
+}
+
+fn assert_stale_source_replacement_preserves_newer_stack(imported: bool) {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut bound = stack_node("left", "02");
+    bound.provider_binding = Some(binding());
+    let mut initial = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("base", "01"), bound],
+        vec![stack_edge("left", "base", true)],
+    );
+    let import = imported.then(stack_import_record);
+    if let Some(import_record) = &import {
+        initial.provenance = StackProvenanceRecord::Imported;
+        store::import_stack(&mut connection, &initial, import_record).expect("initial import");
+    } else {
+        store::write_stack(&mut connection, &initial).expect("initial stack");
+    }
+    let expected =
+        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("initial lookup")
+            .expect("initial stack present");
+
+    let mut newer = expected.stack.clone();
+    newer.nodes[1].tip_oid = seeded_oid("03");
+    newer.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
+    if let Some(import_record) = &import {
+        store::import_stack(&mut connection, &newer, import_record).expect("concurrent import");
+    } else {
+        store::write_stack(&mut connection, &newer).expect("concurrent update");
+    }
+
+    let mut stale_replacement = expected.stack.clone();
+    stale_replacement.nodes[1]
+        .provider_binding
+        .as_mut()
+        .expect("bound node")
+        .source_repository_id = Some(SOURCE_REPOSITORY_ID.to_string());
+    stale_replacement.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
+    let error = store::replace_stack_if_unchanged(&mut connection, &expected, &stale_replacement)
+        .expect_err("stale source update refused");
+    assert!(matches!(
+        error,
+        Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
+    ));
+    let persisted =
+        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("latest lookup")
+            .expect("latest stack present");
+    assert_eq!(persisted.stack, newer);
+    assert_eq!(persisted.import, import);
+}
+
+#[test]
+fn stale_source_replacement_preserves_newer_native_stack() {
+    assert_stale_source_replacement_preserves_newer_stack(false);
+}
+
+#[test]
+fn stale_source_replacement_preserves_newer_imported_stack() {
+    assert_stale_source_replacement_preserves_newer_stack(true);
+}
+
+#[test]
+fn unchanged_imported_stack_accepts_source_replacement_and_preserves_import() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let mut node = stack_node("left", "02");
+    node.provider_binding = Some(binding());
+    let mut initial = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![node],
+        vec![stack_edge("left", "main", true)],
+    );
+    initial.provenance = StackProvenanceRecord::Imported;
+    let import = stack_import_record();
+    store::import_stack(&mut connection, &initial, &import).expect("initial import");
+    let expected =
+        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("initial lookup")
+            .expect("initial stack present");
+    let mut replacement = expected.stack.clone();
+    replacement.nodes[0].provider_binding.as_mut().expect("bound node").source_repository_id =
+        Some(SOURCE_REPOSITORY_ID.to_string());
+    replacement.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
+
+    store::replace_stack_if_unchanged(&mut connection, &expected, &replacement)
+        .expect("source replacement");
+    let persisted =
+        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+            .expect("updated lookup")
+            .expect("updated stack present");
+    assert_eq!(persisted.stack, replacement);
+    assert_eq!(persisted.import, Some(import));
 }
 
 #[test]

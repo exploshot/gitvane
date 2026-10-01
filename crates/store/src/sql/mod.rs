@@ -132,8 +132,9 @@ pub use repositories::review_analysis::{
 };
 pub use stack::{
     APPLY_STACK_IMPORT_OPERATION, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION,
-    StackImportApplication, StackImportWrite, WRITE_STACK_OPERATION, apply_stack_import,
-    delete_stack, import_stack, list_stacks_for_repository, load_stack, load_stack_with_import,
+    REPLACE_STACK_IF_UNCHANGED_OPERATION, StackImportApplication, StackImportWrite,
+    WRITE_STACK_OPERATION, apply_stack_import, delete_stack, import_stack,
+    list_stacks_for_repository, load_stack, load_stack_with_import, replace_stack_if_unchanged,
     write_stack,
 };
 pub use stack_operation::{

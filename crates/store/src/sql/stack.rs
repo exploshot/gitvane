@@ -13,6 +13,7 @@ pub const WRITE_STACK_OPERATION: &str = "write_stack";
 pub const IMPORT_STACK_OPERATION: &str = "import_stack";
 pub const DELETE_STACK_OPERATION: &str = "delete_stack";
 pub const APPLY_STACK_IMPORT_OPERATION: &str = "apply_stack_import";
+pub const REPLACE_STACK_IF_UNCHANGED_OPERATION: &str = "replace_stack_if_unchanged";
 
 const NON_IMPORTED_PROVENANCE_REQUIRED: &str =
     "write_stack rejects imported provenance; use import_stack";
@@ -20,6 +21,8 @@ const IMPORTED_PROVENANCE_REQUIRED: &str =
     "import_stack requires imported provenance; use write_stack";
 const IMPORT_REPOSITORY_MISMATCH: &str =
     "apply_stack_import received a stack of another repository identity";
+const REPLACEMENT_STACK_MISMATCH: &str =
+    "replacement stack identity or provenance differs from the observed stack";
 
 pub struct StackImportWrite {
     pub stack: StackRecord,
@@ -109,6 +112,56 @@ pub fn load_stack_with_import(
     };
     let import = StackRepository::find_import(connection, id)?;
     Ok(Some(StackWithImport { stack, import }))
+}
+
+pub fn replace_stack_if_unchanged(
+    connection: &mut SqliteConnection,
+    expected: &StackWithImport,
+    replacement: &StackRecord,
+) -> Result<()> {
+    if replacement.id != expected.stack.id
+        || replacement.repository_identity != expected.stack.repository_identity
+        || replacement.provenance != expected.stack.provenance
+    {
+        return Err(Error::Validation { reason: REPLACEMENT_STACK_MISMATCH.to_string() });
+    }
+    unwrap_transaction(
+        REPLACE_STACK_IF_UNCHANGED_OPERATION,
+        STACK_TABLE,
+        connection.immediate_transaction::<(), SqlTransactionError, _>(|conn| {
+            let current = load_stack_with_import(
+                conn,
+                &expected.stack.id,
+                &expected.stack.repository_identity,
+            )?;
+            if current.as_ref() != Some(expected) {
+                return Err(Error::Stack {
+                    reason: StackRejection::StackSubmissionPreviewStale {
+                        stack_id: expected.stack.id.clone(),
+                    },
+                }
+                .into());
+            }
+            if StackOperationRepository::has_incomplete_for_stack(
+                conn,
+                &replacement.id,
+                &replacement.repository_identity,
+            )? {
+                return Err(Error::Stack {
+                    reason: StackRejection::IncompleteOperationsBlockWrite {
+                        stack_id: replacement.id.clone(),
+                    },
+                }
+                .into());
+            }
+            StackRepository::upsert(conn, replacement)?;
+            match &expected.import {
+                Some(import) => StackRepository::upsert_import(conn, &replacement.id, import)?,
+                None => StackRepository::delete_import(conn, &replacement.id)?,
+            }
+            Ok(())
+        }),
+    )
 }
 
 pub fn list_stacks_for_repository(

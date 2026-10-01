@@ -467,8 +467,8 @@ async fn failed_watcher_retries_with_capped_backoff_then_reports_exhaustion() {
     let observed = Arc::clone(&attempts);
     let worker = tokio::spawn(async move {
         run_watch_with_retry(&repository, move || {
-            observed.fetch_add(1, Ordering::AcqRel);
-            async { Err(refusal(WATCH_FAILED)) }
+            let attempt = observed.fetch_add(1, Ordering::AcqRel) + 1;
+            async move { Err(Error::Validation { reason: format!("watcher failure {attempt}") }) }
         })
         .await
     });
@@ -485,7 +485,10 @@ async fn failed_watcher_retries_with_capped_backoff_then_reports_exhaustion() {
     }
     assert!(matches!(
         worker.await.unwrap(),
-        Err(Error::RemoteWatchRetriesExhausted { attempts: WATCH_RETRY_MAX_ATTEMPTS })
+        Err(Error::RemoteWatchRetriesExhausted {
+            attempts: WATCH_RETRY_MAX_ATTEMPTS,
+            reason,
+        }) if reason == format!("watcher failure {WATCH_RETRY_MAX_ATTEMPTS}")
     ));
     assert_eq!(attempts.load(Ordering::Acquire), WATCH_RETRY_MAX_ATTEMPTS as usize);
 }

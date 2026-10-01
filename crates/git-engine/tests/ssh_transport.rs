@@ -2222,7 +2222,7 @@ fn stale_hook_gates_are_swept_before_the_next_push() {
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
-    assert!(pushed.is_ok());
+    assert!(pushed.is_ok(), "{:?}", pushed.as_ref().err());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
     assert!(!stale.exists());
     assert!(live.exists());

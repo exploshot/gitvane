@@ -162,7 +162,8 @@ fn missing_or_malformed_registry_retry_after_uses_fallback_cooldown() {
 struct FakeHttp {
     response: Arc<Mutex<Option<ReleaseResponse>>>,
     requests: Arc<Mutex<Vec<(Url, HeaderMap)>>>,
-    schedule: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
+    crates_schedule: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
+    npm_schedule: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
 }
 
 struct FakeBody(VecDeque<Vec<u8>>);
@@ -183,14 +184,21 @@ impl FakeHttp {
                 body: Box::new(FakeBody(VecDeque::from([bytes.to_vec()]))),
             }))),
             requests: Arc::new(Mutex::new(Vec::new())),
-            schedule: Arc::new(tokio::sync::Mutex::new(None)),
+            crates_schedule: Arc::new(tokio::sync::Mutex::new(None)),
+            npm_schedule: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 }
 
 impl ReleaseHttp for FakeHttp {
-    fn request_schedule(&self) -> &tokio::sync::Mutex<Option<tokio::time::Instant>> {
-        &self.schedule
+    fn request_schedule(
+        &self,
+        ecosystem: Ecosystem,
+    ) -> &tokio::sync::Mutex<Option<tokio::time::Instant>> {
+        match ecosystem {
+            Ecosystem::CratesIo => &self.crates_schedule,
+            Ecosystem::Npm => &self.npm_schedule,
+        }
     }
 
     fn get(&self, request: ReleaseHttpRequest) -> ReleaseHttpFuture<'_, ReleaseResponse> {

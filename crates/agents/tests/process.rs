@@ -1,8 +1,9 @@
 use agents::{
-    start_owned_process, LeaseError, LeaseResult, LeaseService, OwnedProcess, SystemLeaseClock,
-    WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
-    WorkerTiming, WorktreeAuthority, WorktreeHandle, MAX_WORKER_PROCESS_STOP_WINDOW,
-    MIN_WORKER_OUTPUT_UPDATES, WORKER_PROCESS_OUTPUT_OPERATION, WORKER_PROCESS_RUNTIME_OPERATION,
+    start_owned_process, LeaseClock, LeaseError, LeaseResult, LeaseService, OwnedProcess,
+    SystemLeaseClock, WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
+    MAX_WORKER_PROCESS_STOP_WINDOW, MIN_WORKER_OUTPUT_UPDATES, WORKER_PROCESS_OUTPUT_OPERATION,
+    WORKER_PROCESS_RUNTIME_OPERATION,
 };
 use rustix::io::Errno;
 use rustix::process::{test_kill_process, test_kill_process_group, Pid, Signal};
@@ -12,7 +13,7 @@ use shared_types::remote_workers::{
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,14 @@ struct Fixture {
     authority: Arc<Authority>,
     service: Arc<LeaseService>,
 }
+
+struct AdjustableClock(AtomicU64);
+impl LeaseClock for AdjustableClock {
+    fn now(&self) -> Duration {
+        Duration::from_secs(self.0.load(Ordering::Acquire))
+    }
+}
+
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
@@ -313,6 +322,41 @@ async fn cancel_terminates_group_then_releases() {
     assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
     assert!(group_gone(ids[0]));
     assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn cancel_propagates_non_fencing_checkpoint_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let authority = Arc::new(Authority(path, None));
+    let clock = Arc::new(AdjustableClock(AtomicU64::new(10)));
+    let service = Arc::new(LeaseService::new(1, clock.clone()).unwrap());
+    let fixture = Fixture { root, authority, service };
+    let worktree = fixture.worktree();
+    let (process, mut output) = start_owned_process(
+        fixture.service.clone(),
+        worktree,
+        "fixture-owner",
+        "process-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: ADVISORY_HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell("echo \"$$\"; sleep 60")),
+            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            limits: limits(),
+        },
+    )
+    .unwrap();
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 1);
+    clock.0.store(0, Ordering::Release);
+    process.cancel();
+    let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
+    assert!(
+        matches!(result, Err(error) if matches!(error.error, WorkerError::Lease(LeaseError::InvalidClock)))
+    );
+    assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
+    assert!(group_gone(ids[0]));
+    assert!(matches!(fixture.service.snapshot(), Err(LeaseError::InvalidClock)));
 }
 
 #[tokio::test]

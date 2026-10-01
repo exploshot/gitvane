@@ -1,5 +1,5 @@
 use crate::worker::{spawn_owned, OwnedWorker, WorkerContext, WorkerTiming};
-use crate::{LeaseId, LeaseService, MutationPermit, WorktreeHandle};
+use crate::{LeaseError, LeaseId, LeaseService, MutationPermit, WorktreeHandle};
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use rustix::io::Errno;
 use rustix::process::{
@@ -258,9 +258,18 @@ fn settle(
         Ok(()) => streams.observe(context, group, limits.max_runtime),
         Err(error) => Stop::Failed(error),
     };
-    let fenced = matches!(stop, Stop::Cancelled) && permit.checkpoint().is_err();
+    let (fenced, checkpoint_failure) = if matches!(stop, Stop::Cancelled) {
+        match permit.checkpoint() {
+            Ok(()) => (false, None),
+            Err(LeaseError::Fenced | LeaseError::AuthorityRefused) => (true, None),
+            Err(error) => (false, Some(error.into())),
+        }
+    } else {
+        (false, None)
+    };
     let graceful = !matches!(stop, Stop::Exited);
-    let mut failure = stop.failure();
+    let checkpoint_result = checkpoint_failure.map_or(Ok(()), Err);
+    let mut failure = merge(stop.failure(), checkpoint_result);
     failure = merge(failure, terminate(&mut streams, group, graceful, limits.termination_grace));
     let mut leader = Leader { child, status: None };
     let drained = streams.drain(&mut leader, group, limits.drain_deadline);

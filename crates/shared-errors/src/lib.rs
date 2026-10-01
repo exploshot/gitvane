@@ -387,6 +387,9 @@ pub enum Error {
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
 
+    #[error("review precompute queue is at capacity {capacity}")]
+    ReviewPrecomputeCapacityBusy { capacity: u32 },
+
     #[error("review precompute failed for pull request {pull_request_id} at {head_oid}: {source}")]
     ReviewPrecomputeFailed {
         pull_request_id: String,

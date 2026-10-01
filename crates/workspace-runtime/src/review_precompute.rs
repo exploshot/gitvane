@@ -16,6 +16,7 @@ use store::{
 use tokio::sync::{watch, Mutex as AsyncMutex, Notify};
 
 pub const REVIEW_PRECOMPUTE_CAPACITY: usize = 128;
+pub const REVIEW_PRECOMPUTE_TOTAL_CAPACITY: usize = 256;
 const QUEUE_LOCK_FAILED: &str = "review precompute queue lock poisoned";
 const QUEUE_CLOSED: &str = "review precompute queue is closed";
 
@@ -232,6 +233,14 @@ impl ReviewPrecomputeQueue {
             active.head_oid == head_oid && active.order_rule_digest == order_rule_digest
         }) {
             return Ok(active.status.subscribe());
+        }
+        let total_jobs = state.backlog.len() + state.pending.len() + state.running_accounts.len();
+        let replaced_queued_jobs =
+            state.pending.iter().chain(&state.backlog).filter(|job| job.key == key).count();
+        if total_jobs - replaced_queued_jobs >= REVIEW_PRECOMPUTE_TOTAL_CAPACITY {
+            return Err(Error::ReviewPrecomputeCapacityBusy {
+                capacity: REVIEW_PRECOMPUTE_TOTAL_CAPACITY as u32,
+            });
         }
         state.next_sequence = state.next_sequence.checked_add(1).ok_or_else(|| Error::Ipc {
             detail: "review precompute sequence exhausted".to_owned(),

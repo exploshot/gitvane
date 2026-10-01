@@ -196,6 +196,17 @@ fn has_wait_error(error: &WorkerError) -> bool {
     }
 }
 
+fn has_retention_timeout(error: &WorkerError) -> bool {
+    match error {
+        WorkerError::ProcessGroupRetentionTimedOut => true,
+        WorkerError::StoppingFailed { cause, completion }
+        | WorkerError::ReleaseFailed { cause, release: completion } => {
+            has_retention_timeout(cause) || has_retention_timeout(completion)
+        }
+        _ => false,
+    }
+}
+
 #[tokio::test]
 async fn persistent_reap_error_quarantines_and_completes_after_bounded_probes() {
     let root = tempfile::tempdir().unwrap();
@@ -637,7 +648,7 @@ async fn prestart_cancel_or_revocation_delivers_launch_failed_after_release() {
 // Linux keeps zombie-only groups signalable; XNU skips zombies. See NGG-243.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn delayed_drain_keeps_ownership_until_group_dies_then_finishes_once() {
+async fn retention_timeout_quarantines_worktree_while_group_is_alive() {
     const DRAIN_DEADLINE: Duration = Duration::from_millis(200);
     const ESCAPEE_SECONDS: u64 = 3;
     let fixture = Fixture::new();
@@ -651,7 +662,7 @@ async fn delayed_drain_keeps_ownership_until_group_dies_then_finishes_once() {
     let (process, mut output) = fixture.start(&script, limits);
     let (ids, mut updates) = first_line(&mut output).await;
     assert_eq!(ids.len(), 3);
-    let (group, escapee, member) = (ids[0], ids[1], ids[2]);
+    let (group, escapee, _member) = (ids[0], ids[1], ids[2]);
     process.cancel();
     std::thread::sleep(GRACE + DRAIN_DEADLINE + GRACE_PROBE);
     assert!(test_kill_process_group(Pid::from_raw(group).unwrap()).is_ok());
@@ -664,20 +675,13 @@ async fn delayed_drain_keeps_ownership_until_group_dies_then_finishes_once() {
         updates.push(update);
     }
     let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
-    assert!(matches!(
-        error.error,
-        WorkerError::StoppingFailed { ref cause, ref completion }
-            if matches!(**cause, WorkerError::Cancelled)
-                && matches!(**completion, WorkerError::Operation(Error::Agent {
-                    operation: agents::WORKER_PROCESS_DRAIN_OPERATION,
-                    ..
-                }))
-    ));
-    updates.extend(collect(&fixture.service, &mut output).await);
+    assert!(has_retention_timeout(&error.error));
+    let snapshot = fixture.service.snapshot().unwrap();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(format!("{:?}", snapshot[0].status), "Quarantined");
+    assert!(fixture.occupied());
+    updates.extend(drain(&mut output).await);
     assert_eq!(terminal(&updates), terminated());
-    assert!(group_gone(group));
-    assert!(process_gone(member));
-    assert!(fixture.released());
 }
 
 #[tokio::test]

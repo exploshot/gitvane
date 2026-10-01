@@ -16,6 +16,10 @@ pub enum WorkerError {
     ShutdownTimedOut,
     #[error("owned worker completion was already observed")]
     AlreadyObserved,
+    #[error("owned worker advisory lock acquisition timed out")]
+    AdvisoryLockTimedOut,
+    #[error("worker process group retention timed out")]
+    ProcessGroupRetentionTimedOut,
     #[error("owned worker stopping failed ({cause}); completion also failed ({completion})")]
     StoppingFailed {
         #[source]

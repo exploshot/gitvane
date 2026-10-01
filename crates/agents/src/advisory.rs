@@ -12,7 +12,8 @@ use shared_types::agent_lease::{
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MILLIS_PER_SECOND: u64 = 1000;
 const NANOS_PER_MILLISECOND: u32 = 1_000_000;
@@ -20,6 +21,8 @@ const ADVISORY_FILE: &str = "gitvane-lease.json";
 const ADVISORY_LOCK: &str = "gitvane-lease.lock";
 const ADVISORY_OWNER_LOCK: &str = "gitvane-lease.owner.lock";
 const ADVISORY_MISMATCH: &str = "advisory lease identity changed";
+const ADVISORY_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
+const ADVISORY_LOCK_RETRY: Duration = Duration::from_millis(10);
 
 pub(crate) struct AdvisoryPublication {
     directory: File,
@@ -156,8 +159,20 @@ impl AdvisoryPublication {
         )
         .map_err(fault)?;
         let file = File::from(descriptor);
-        flock(&file, FlockOperation::LockExclusive).map_err(fault)?;
-        Ok(file)
+        let started = Instant::now();
+        loop {
+            match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => return Ok(file),
+                Err(Errno::WOULDBLOCK) => {
+                    let remaining = ADVISORY_LOCK_TIMEOUT.saturating_sub(started.elapsed());
+                    if remaining.is_zero() {
+                        return Err(WorkerError::AdvisoryLockTimedOut);
+                    }
+                    thread::sleep(ADVISORY_LOCK_RETRY.min(remaining));
+                }
+                Err(error) => return Err(fault(error)),
+            }
+        }
     }
 
     fn read_existing(&self) -> WorkerResult<Option<Vec<u8>>> {

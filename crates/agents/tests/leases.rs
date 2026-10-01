@@ -164,7 +164,7 @@ fn foreign_handles_clock_rollback_and_invalid_labels_refuse() {
 }
 
 #[test]
-fn poisoned_state_refuses_authority_but_drop_releases_retained_pin() {
+fn panicking_authority_does_not_poison_state_or_prevent_drop_cleanup() {
     struct PanickingAuthority {
         path: PathBuf,
         panic: AtomicBool,
@@ -196,7 +196,12 @@ fn poisoned_state_refuses_authority_but_drop_releases_retained_pin() {
     assert!(
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.checkpoint())).is_err()
     );
-    assert!(matches!(service.snapshot(), Err(LeaseError::StateUnavailable)));
+    let snapshot = service.snapshot().unwrap();
+    assert!(!snapshot.is_empty());
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].status, LeaseStatus::Active);
+    authority.panic.store(false, Ordering::SeqCst);
     drop(worker);
+    assert!(service.snapshot().unwrap().is_empty());
     assert_eq!(Arc::strong_count(&authority), baseline);
 }

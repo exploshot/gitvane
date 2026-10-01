@@ -31,7 +31,6 @@ impl LeaseClock for SystemLeaseClock {
     }
 }
 
-// Backend implementations retain and validate the original pinned repository admission.
 pub trait WorktreeAuthority: Send + Sync {
     fn canonical_path(&self) -> &Path;
     fn common_repository_path(&self) -> &Path;
@@ -52,7 +51,6 @@ impl LeaseId {
         getrandom::fill(&mut bytes).map_err(|_| LeaseError::RandomUnavailable)?;
         Ok(Self(bytes))
     }
-    /// Reconstructs an id from wire hex; never grants authority on its own.
     pub fn from_hex(hex: &str) -> LeaseResult<Self> {
         if hex.len() != ID_BYTES * 2 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(LeaseError::InvalidInput);
@@ -202,14 +200,9 @@ impl LeaseService {
         if !owner.owner.alive.load(Ordering::Acquire) {
             return Err(LeaseError::Fenced);
         }
+        validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
         let now = refresh(&self.core, &mut state)?;
-        worktree.authority.validate()?;
-        if worktree.authority.canonical_path() != worktree.path
-            || worktree.authority.common_repository_path() != worktree.common
-        {
-            return Err(LeaseError::AuthorityRefused);
-        }
         if state.repository_mutations.contains_key(&worktree.common) {
             return Err(LeaseError::Occupied);
         }
@@ -256,14 +249,9 @@ impl LeaseService {
         worktree: &WorktreeHandle,
     ) -> LeaseResult<RepositoryMutationPermit> {
         same_core(&self.core, &worktree.core)?;
+        validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
         refresh(&self.core, &mut state)?;
-        worktree.authority.validate()?;
-        if worktree.authority.canonical_path() != worktree.path
-            || worktree.authority.common_repository_path() != worktree.common
-        {
-            return Err(LeaseError::AuthorityRefused);
-        }
         if let Some((path, entry)) =
             state.entries.iter().find(|(_, entry)| entry.common == worktree.common)
         {
@@ -302,7 +290,6 @@ impl LeaseService {
         result.sort_by(|left, right| left.worktree_path.cmp(&right.worktree_path));
         Ok(result)
     }
-    // Backend callers must obtain explicit takeover consent before invoking this method.
     pub fn break_lease(&self, id: LeaseId) -> LeaseResult<()> {
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
         refresh(&self.core, &mut state)?;
@@ -329,17 +316,21 @@ impl Reservation {
         }
         Ok(entry)
     }
-    fn validate(&self, state: &mut State) -> LeaseResult<()> {
-        refresh(&self.core, state)?;
-        let entry = self.current(state)?;
-        if entry.status != LeaseStatus::Active {
+    fn validate(&self) -> LeaseResult<()> {
+        let (authority, common) = {
+            let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
+            refresh(&self.core, &mut state)?;
+            let entry = self.current(&mut state)?;
+            if entry.status != LeaseStatus::Active {
+                return Err(LeaseError::Fenced);
+            }
+            (Arc::clone(&entry.authority), entry.common.clone())
+        };
+        validate_authority(&authority, &self.path, &common)?;
+        let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
+        refresh(&self.core, &mut state)?;
+        if self.current(&mut state)?.status != LeaseStatus::Active {
             return Err(LeaseError::Fenced);
-        }
-        entry.authority.validate()?;
-        if entry.authority.canonical_path() != self.path
-            || entry.authority.common_repository_path() != entry.common
-        {
-            return Err(LeaseError::AuthorityRefused);
         }
         Ok(())
     }
@@ -374,7 +365,6 @@ impl Drop for Reservation {
     }
 }
 
-// The worker must retain this handle until its process has actually completed.
 pub struct WorkerLease {
     reservation: Arc<Reservation>,
 }
@@ -397,17 +387,19 @@ impl WorkerLease {
     }
     pub fn heartbeat(&self, ttl: Duration) -> LeaseResult<()> {
         duration(ttl)?;
+        self.reservation.validate()?;
         let mut state =
             self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        self.reservation.validate(&mut state)?;
+        refresh(&self.reservation.core, &mut state)?;
+        if self.reservation.current(&mut state)?.status != LeaseStatus::Active {
+            return Err(LeaseError::Fenced);
+        }
         let deadline = state.last_time.checked_add(ttl).ok_or(LeaseError::InvalidClock)?;
         self.reservation.current(&mut state)?.deadline = deadline;
         Ok(())
     }
     pub fn checkpoint(&self) -> LeaseResult<()> {
-        let mut state =
-            self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        self.reservation.validate(&mut state)
+        self.reservation.validate()
     }
     pub fn cancellation_requested(&self) -> LeaseResult<bool> {
         match self.checkpoint() {
@@ -417,9 +409,13 @@ impl WorkerLease {
         }
     }
     pub fn begin_mutation(&self) -> LeaseResult<MutationPermit> {
+        self.reservation.validate()?;
         let mut state =
             self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        self.reservation.validate(&mut state)?;
+        refresh(&self.reservation.core, &mut state)?;
+        if self.reservation.current(&mut state)?.status != LeaseStatus::Active {
+            return Err(LeaseError::Fenced);
+        }
         Ok(MutationPermit { reservation: Arc::clone(&self.reservation) })
     }
 }
@@ -427,16 +423,17 @@ impl Drop for WorkerLease {
     fn drop(&mut self) {
         let mut state = match self.reservation.core.state.lock() {
             Ok(state) => state,
-            Err(poisoned) => poisoned.into_inner(),
+            Err(_) => return,
         };
-        if let Ok(entry) = self.reservation.current(&mut state)
-            && entry.status == LeaseStatus::Active
-        {
-            entry.status = LeaseStatus::Draining;
+        match self.reservation.current(&mut state) {
+            Ok(entry) if entry.status == LeaseStatus::Active => {
+                entry.status = LeaseStatus::Draining;
+            }
+            Ok(_) | Err(LeaseError::Fenced) => {}
+            Err(error) => eprintln!("gitvane-agent-lease drop: {error}"),
         }
     }
 }
-// Move permits into actual effecting jobs; dropping the owner cannot reclaim their capacity.
 pub struct MutationPermit {
     reservation: Arc<Reservation>,
 }
@@ -445,9 +442,7 @@ impl MutationPermit {
         self.reservation.fence
     }
     pub fn checkpoint(&self) -> LeaseResult<()> {
-        let mut state =
-            self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        self.reservation.validate(&mut state)
+        self.reservation.validate()
     }
 }
 
@@ -468,6 +463,17 @@ fn refresh(core: &Core, state: &mut State) -> LeaseResult<Duration> {
     }
     Ok(now)
 }
+fn validate_authority(
+    authority: &Arc<dyn WorktreeAuthority>,
+    path: &Path,
+    common: &Path,
+) -> LeaseResult<()> {
+    authority.validate()?;
+    if authority.canonical_path() != path || authority.common_repository_path() != common {
+        return Err(LeaseError::AuthorityRefused);
+    }
+    Ok(())
+}
 fn same_core(core: &Arc<Core>, candidate: &Weak<Core>) -> LeaseResult<()> {
     match candidate.upgrade() {
         Some(candidate) if Arc::ptr_eq(core, &candidate) => Ok(()),
@@ -481,16 +487,12 @@ fn duration(ttl: Duration) -> LeaseResult<()> {
     Ok(())
 }
 
-// Backend-only conservative reservation; shared-repository peers are excluded too.
 pub struct RepositoryMutationPermit {
     core: Arc<Core>,
     common: PathBuf,
     path: PathBuf,
     authority: Arc<dyn WorktreeAuthority>,
 }
-// Manual: `core`/`authority` hold no `Debug` impl (internal state, a trait
-// object). Only the worktree/common paths are surfaced, matching
-// `LeaseSnapshot`'s already-public path fields.
 impl fmt::Debug for RepositoryMutationPermit {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -515,14 +517,14 @@ impl Drop for RepositoryMutationPermit {
     fn drop(&mut self) {
         let mut state = match self.core.state.lock() {
             Ok(state) => state,
-            Err(poisoned) => poisoned.into_inner(),
+            Err(_) => return,
         };
-        if let Some(count) = state.repository_mutations.get_mut(&self.common) {
-            if *count > 1 {
-                *count -= 1;
-            } else {
+        match state.repository_mutations.get_mut(&self.common) {
+            Some(count) if *count > 1 => *count -= 1,
+            Some(_) => {
                 state.repository_mutations.remove(&self.common);
             }
+            None => eprintln!("gitvane-repository-permit cleanup: missing reservation"),
         }
     }
 }

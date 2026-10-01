@@ -124,6 +124,7 @@ const PUBLIC_SURFACE_MARKER: &str = "#[tauri::command]";
 const RUST_IMPORT_PREFIXES: [&str; 2] = ["use ", "pub use "];
 const SCRIPT_IMPORT_MARKER: &str = "from ";
 const SCRIPT_REQUIRE_MARKER: &str = "require(";
+const PYTHON_COMMENT_MARKER: char = '#';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LanguageFamily {
@@ -344,6 +345,13 @@ enum RustLexState {
     RawString(usize),
 }
 
+#[derive(Clone, Copy, Default)]
+struct CommentLexState {
+    block_comment: bool,
+    quote: Option<char>,
+    escaped: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RustCodeToken<'a> {
     Word(&'a str),
@@ -544,6 +552,68 @@ fn rust_code_line(line: &str, state: &mut RustLexState) -> String {
         .collect()
 }
 
+fn comment_free_line(
+    family: LanguageFamily,
+    line: &str,
+    rust_state: &mut RustLexState,
+    comment_state: &mut CommentLexState,
+) -> String {
+    if family == LanguageFamily::Rust {
+        return rust_code_line(line, rust_state);
+    }
+    let bytes = line.as_bytes();
+    let mut code = vec![b' '; bytes.len()];
+    let mut index = 0;
+    while index < bytes.len() {
+        if comment_state.block_comment {
+            if bytes.get(index..index + 2) == Some(b"*/") {
+                comment_state.block_comment = false;
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        let character = char::from(bytes[index]);
+        if let Some(quote) = comment_state.quote {
+            code[index] = bytes[index];
+            if comment_state.escaped {
+                comment_state.escaped = false;
+            } else if character == '\\' {
+                comment_state.escaped = true;
+            } else if character == quote {
+                comment_state.quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        if character == '"' || (family == LanguageFamily::Python && character == '\'') {
+            comment_state.quote = Some(character);
+            code[index] = bytes[index];
+            index += 1;
+            continue;
+        }
+        if family == LanguageFamily::Python && character == PYTHON_COMMENT_MARKER {
+            break;
+        }
+        if family == LanguageFamily::Script || family == LanguageFamily::Go {
+            if bytes.get(index..index + 2) == Some(b"//") {
+                break;
+            }
+            if bytes.get(index..index + 2) == Some(b"/*") {
+                comment_state.block_comment = true;
+                index += 2;
+                continue;
+            }
+            code[index] = bytes[index];
+        } else {
+            code[index] = bytes[index];
+        }
+        index += 1;
+    }
+    String::from_utf8_lossy(&code).into_owned()
+}
+
 pub(crate) fn function_context(header: &str) -> Option<String> {
     let context = header.splitn(HUNK_HEADER_SEGMENTS, HUNK_HEADER_MARKER).nth(2)?.trim();
     if context.is_empty() || context.chars().any(char::is_control) {
@@ -694,6 +764,8 @@ pub(crate) fn tokenize_hunk(
     let family = language_family(path);
     let mut tokens =
         HunkTokens { function_context: function_context(&hunk.header), ..HunkTokens::default() };
+    let mut rust_lex_state = RustLexState::Code;
+    let mut comment_lex_state = CommentLexState::default();
     for line in &hunk.lines {
         let content = line.content.as_str();
         match line.origin {
@@ -702,7 +774,11 @@ pub(crate) fn tokenize_hunk(
                 tokens.deletions = tokens.deletions.saturating_add(1);
                 continue;
             }
-            DiffLineOrigin::Context => continue,
+            DiffLineOrigin::Context => {}
+        }
+        let code = comment_free_line(family, content, &mut rust_lex_state, &mut comment_lex_state);
+        if line.origin == DiffLineOrigin::Context {
+            continue;
         }
         let line_scope_index = line
             .new_lineno
@@ -719,17 +795,17 @@ pub(crate) fn tokenize_hunk(
             })?;
             tokens.import_specifiers.extend(line_scope.imports.iter().cloned());
             tokens.module_specifiers.extend(line_scope.external_modules.iter().cloned());
-        } else if let Some((specifier, module_declaration)) = import_specifier(family, content) {
+        } else if let Some((specifier, module_declaration)) = import_specifier(family, &code) {
             if module_declaration {
                 tokens.module_specifiers.insert((specifier, Vec::new()));
             } else {
                 tokens.import_specifiers.insert((specifier, Vec::new()));
             }
         }
-        tokens.public_surface = tokens.public_surface || public_surface_line(content);
-        let line_tokens = identifiers(content);
+        tokens.public_surface = tokens.public_surface || public_surface_line(&code);
+        let line_tokens = identifiers(&code);
         let defined =
-            keyword_definition(family, &line_tokens).or_else(|| arrow_definition(family, content));
+            keyword_definition(family, &line_tokens).or_else(|| arrow_definition(family, &code));
         for token in &line_tokens {
             if !usable_symbol(token) || Some(token) == defined.as_ref() {
                 continue;

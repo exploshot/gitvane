@@ -77,6 +77,7 @@ fn sample_insight() -> DependencyInsight {
             lockfile_path: "pnpm-lock.yaml".to_owned(),
         }),
         resolution_state: ResolutionState::Resolved,
+        unsupported_reason: None,
         findings: vec![AdvisoryFinding {
             identifier: AdvisoryIdentifier::canonical(
                 "GHSA-aaaa-bbbb-cccc",

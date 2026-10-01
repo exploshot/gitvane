@@ -147,6 +147,13 @@ onMounted(() => header.value?.focus({ preventScroll: true }))
         {{ DEPENDENCY_STATUS_COPY[security] }}
       </p>
       <p
+        v-if="insight?.unsupportedReason"
+        data-unsupported-reason
+        class="leading-gc-description text-tx3"
+      >
+        {{ insight.unsupportedReason }}
+      </p>
+      <p
         v-if="store.detail.message !== null"
         role="alert"
         class="leading-gc-description text-tx3"

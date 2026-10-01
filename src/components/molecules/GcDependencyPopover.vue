@@ -157,6 +157,13 @@ onBeforeUnmount(() => {
             <GcIcon :name="DEPENDENCY_POPOVER_ICONS[status]" />
             {{ DEPENDENCY_STATUS_COPY[status] }}
           </p>
+          <p
+            v-if="insight?.unsupportedReason"
+            data-unsupported-reason
+            class="leading-gc-description text-tx3"
+          >
+            {{ insight.unsupportedReason }}
+          </p>
         </section>
         <GcDefinitionList
           data-release-status

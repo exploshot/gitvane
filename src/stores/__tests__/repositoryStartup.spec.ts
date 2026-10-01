@@ -31,8 +31,9 @@ it('keeps a session admission refusal as the repository load error', async () =>
   expect(store.error).toEqual(refused)
 })
 
-it('records a commit index status error in the graph load error', async () => {
-  setActivePinia(createPinia())
+it('records a commit index status error without replacing loaded history', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   const indexError = { code: 'git' as const, message: 'Index unavailable' }
   commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: indexError })
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
@@ -40,16 +41,43 @@ it('records a commit index status error in the graph load error', async () => {
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
   const store = useRepositoryStore()
+  const wrapper = mount(GcCommitGraphView, { global: { plugins: [pinia] }, slots: { default: '<div data-history-ready>History visible</div>' } })
 
   await store.loadRepository('/repo')
   await flushPromises()
 
-  expect(store.graphLoadError).toEqual(indexError)
+  expect(store.commitIndexError).toEqual(indexError)
+  expect(store.graphLoadError).toBeNull()
+  expect(store.commitGraph).toEqual([childCommit])
+  expect(wrapper.find('[data-history-ready]').exists()).toBe(true)
+  wrapper.unmount()
 })
 
-it('records a rejected commit index status read in the graph load error', async () => {
-  setActivePinia(createPinia())
+it('records a rejected commit index status read without replacing loaded history', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   commands.getCommitIndexStatus.mockRejectedValueOnce(new Error('Index IPC failed'))
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+  const wrapper = mount(GcCommitGraphView, { global: { plugins: [pinia] }, slots: { default: '<div data-history-ready>History visible</div>' } })
+
+  await store.loadRepository('/repo')
+  await flushPromises()
+
+  expect(store.commitIndexError).toEqual({ code: 'ipc', message: 'Index IPC failed' })
+  expect(store.graphLoadError).toBeNull()
+  expect(store.commitGraph).toEqual([childCommit])
+  expect(wrapper.find('[data-history-ready]').exists()).toBe(true)
+  wrapper.unmount()
+})
+
+it('ignores a commit index status failure from a superseded repository load', async () => {
+  setActivePinia(createPinia())
+  let finishIndex!: (value: unknown) => void
+  commands.getCommitIndexStatus.mockReturnValueOnce(new Promise(resolve => { finishIndex = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
@@ -57,9 +85,13 @@ it('records a rejected commit index status read in the graph load error', async 
   const store = useRepositoryStore()
 
   await store.loadRepository('/repo')
+  await store.loadRepository('/repo')
+  finishIndex({ status: 'error', error: { code: 'git', message: 'Stale index failure' } })
   await flushPromises()
 
-  expect(store.graphLoadError).toEqual({ code: 'ipc', message: 'Index IPC failed' })
+  expect(store.commitIndexError).toBeNull()
+  expect(store.graphLoadError).toBeNull()
+  expect(store.commitGraph).toEqual([childCommit])
 })
 
 it('publishes usable history while status is pending and keeps status errors separate', async () => {

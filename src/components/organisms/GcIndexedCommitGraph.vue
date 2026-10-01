@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
+import { storeToRefs } from 'pinia'
 import { indexedGraphRows } from '@/composables/useIndexedGraphRows'
 import { useGraphHover } from '@/composables/useGraphHover'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue'
@@ -23,6 +24,7 @@ import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HA
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useToastStore } from '@/stores/toasts'
+import { useRepositoryStore } from '@/stores/repository'
 import { useIndexedHistory, anchoredPhysicalScroll, logicalScroll, physicalScroll, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT } from '@/composables/useIndexedHistory'
 import type { BranchRef, CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
 
@@ -43,15 +45,21 @@ function indexedNode(position: number): CommitNode | undefined {
 const indexedLayout = computed(() => history.retiredLayout.value.size === 0 ? history.layout.value
   : new Map([...history.retiredLayout.value, ...history.layout.value]))
 const toasts = useToastStore()
-watch([() => props.repositoryKey, history.error], ([repositoryKey, error], previous) => {
+const repositoryStore = useRepositoryStore()
+const { commitIndexError } = storeToRefs(repositoryStore)
+watch([() => props.repositoryKey, history.error, commitIndexError], ([repositoryKey, historyError, indexError], previous) => {
   if (previous !== undefined && previous[0] !== repositoryKey) toasts.remove(`history-index:${previous[0]}`)
   const key = `history-index:${repositoryKey}`
+  const error = indexError?.message ?? historyError
   if (error !== null) toasts.show({
     key,
     kind: 'error',
     message: INDEX_COPY.historyLoadFailed,
     details: error,
-    action: { label: INDEX_COPY.retry, run: async () => history.retry() },
+    action: { label: INDEX_COPY.retry, run: async () => {
+      if (indexError !== null && repositoryStore.repoPath === repositoryKey) await repositoryStore.loadRepository(repositoryKey)
+      else await history.retry()
+    } },
   })
   else toasts.remove(key)
 }, { immediate: true })

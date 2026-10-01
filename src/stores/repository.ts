@@ -174,6 +174,7 @@ export interface RepositoryTabState {
   error: IpcError | null
   branchLoadError: IpcError | null
   graphLoadError: IpcError | null
+  commitIndexError: IpcError | null
   commitGraph: CommitNode[]
   commitGraphLayout: GraphLayoutRow[]
   indexedCommits: CommitNode[]
@@ -264,6 +265,7 @@ function initialTabState(): RepositoryTabState {
     error: null,
     branchLoadError: null,
     graphLoadError: null,
+    commitIndexError: null,
     commitGraph: [],
     commitGraphLayout: [],
     indexedCommits: [],
@@ -334,6 +336,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     error: source.error,
     branchLoadError: source.branchLoadError,
     graphLoadError: source.graphLoadError,
+    commitIndexError: source.commitIndexError,
     commitGraph: source.commitGraph,
     commitGraphLayout: source.commitGraphLayout,
     indexedCommits: source.indexedCommits,
@@ -1723,6 +1726,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.error = null
       tab.state.branchLoadError = null
       tab.state.graphLoadError = null
+      tab.state.commitIndexError = null
       tab.state.commitGraph = []
       tab.state.commitGraphLayout = []
       tab.state.indexedCommits = []
@@ -1734,7 +1738,7 @@ export const useRepositoryStore = defineStore('repository', {
       const recordIndexFailure = (error: IpcError): void => {
         const live = this.resolveTab(scope)
         if (live !== null && generation === live.handles.loadGeneration && live.state.repoPath === repoPath) {
-          live.state.graphLoadError = error
+          live.state.commitIndexError = error
         }
       }
       void Promise.resolve().then(() => commands.getCommitIndexStatus(repoPath, null, false)).then(result => {

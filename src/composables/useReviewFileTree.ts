@@ -85,24 +85,57 @@ function byName(left: { name: string }, right: { name: string }): number {
   return left.name.localeCompare(right.name)
 }
 
+type RowTask =
+  | { kind: 'directory'; directory: DirectoryDraft; depth: number; emit: boolean; collapsed: boolean }
+  | { kind: 'file'; file: FileDraft; depth: number }
+
 function appendRows(
   directory: DirectoryDraft,
   depth: number,
   collapsedDirectoryRowIds: ReadonlySet<string>,
   rows: ReviewFileTreeRow[],
 ): void {
-  const children = [...directory.directories.values()].map(collapseChain).sort(byName)
-  for (const child of children) {
-    const id = reviewFileTreeRowId('directory', child.path)
-    rows.push({ id, path: child.path, name: child.name, depth, kind: 'directory', fileIndex: null, fileCount: child.fileCount })
-    if (collapsedDirectoryRowIds.has(id)) continue
-    appendRows(child, depth + 1, collapsedDirectoryRowIds, rows)
-  }
-  for (const file of [...directory.files].sort(byName)) {
-    rows.push({
-      id: reviewFileTreeRowId('file', file.path), path: file.path, name: file.name,
-      depth, kind: 'file', fileIndex: file.fileIndex, fileCount: 1,
-    })
+  const tasks: RowTask[] = [{ kind: 'directory', directory, depth, emit: false, collapsed: false }]
+  while (tasks.length > 0) {
+    const task = tasks.pop()
+    if (task === undefined) continue
+    if (task.kind === 'file') {
+      rows.push({
+        id: reviewFileTreeRowId('file', task.file.path), path: task.file.path, name: task.file.name,
+        depth: task.depth, kind: 'file', fileIndex: task.file.fileIndex, fileCount: 1,
+      })
+      continue
+    }
+    if (task.emit) {
+      rows.push({
+        id: reviewFileTreeRowId('directory', task.directory.path),
+        path: task.directory.path,
+        name: task.directory.name,
+        depth: task.depth - 1,
+        kind: 'directory',
+        fileIndex: null,
+        fileCount: task.directory.fileCount,
+      })
+    }
+    if (task.collapsed) continue
+    const children = [...task.directory.directories.values()].map(collapseChain).sort(byName)
+    const files = [...task.directory.files].sort(byName)
+    for (let index = files.length - 1; index >= 0; index -= 1) {
+      const file = files[index]
+      if (file !== undefined) tasks.push({ kind: 'file', file, depth: task.depth })
+    }
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index]
+      if (child === undefined) continue
+      const id = reviewFileTreeRowId('directory', child.path)
+      tasks.push({
+        kind: 'directory',
+        directory: child,
+        depth: task.depth + 1,
+        emit: true,
+        collapsed: collapsedDirectoryRowIds.has(id),
+      })
+    }
   }
 }
 

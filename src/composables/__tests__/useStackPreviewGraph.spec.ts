@@ -12,6 +12,7 @@ import { diamondPreviewAllVerdicts, stackNodePreview, stackPreviewFixture } from
 import type { StackPreview } from '@/types/generated/bindings'
 
 const preview = (): StackPreview => diamondPreviewAllVerdicts()
+const STACK_ANCESTRY_SIZE_BOUND = 12_000
 
 function graphFor(side: StackPreviewGraphSide, source: StackPreview = preview()): StackPreviewGraph {
   return computeStackPreviewGraph(side, stackPreviewGraphEdgesFor(source, side), source.nodes)
@@ -160,6 +161,24 @@ describe('computeStackPreviewGraph', () => {
     expect(graph.nodes).toHaveLength(2)
     expect(nodeFor(graph, 'main').depth).toBe(0)
     expect(nodeFor(graph, 'feature/a').depth).toBe(1)
+  })
+
+  it('computes ancestry deeper than the call stack', () => {
+    const fixture = stackPreviewFixture('deep-stack', [stackNodePreview('seed', 'clean')])
+    const edges: typeof fixture.afterEdges = []
+    const nodes = Array.from({ length: STACK_ANCESTRY_SIZE_BOUND }, (_, index) => {
+      const childNumber = STACK_ANCESTRY_SIZE_BOUND - index - 1
+      const parentNumber = childNumber + 1
+      const childBranch = `node-${String(childNumber).padStart(5, '0')}`
+      const parentBranch = `node-${String(parentNumber).padStart(5, '0')}`
+      edges.push({ childBranch, parentBranch, primary: true, childOid: null })
+      return stackNodePreview(childBranch, 'clean')
+    })
+    const deepestBranch = `node-${String(0).padStart(5, '0')}`
+
+    const graph = computeStackPreviewGraph('after', edges, nodes)
+    expect(graph.nodes.length).toBeGreaterThan(1)
+    expect(nodeFor(graph, deepestBranch).depth).toBe(STACK_ANCESTRY_SIZE_BOUND)
   })
 })
 

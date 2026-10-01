@@ -10,6 +10,7 @@ import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { ProviderReviewComment, ProviderReviewDetail } from '@/types/generated/bindings'
 
@@ -21,6 +22,7 @@ const commands = vi.hoisted(() => ({
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
+  getProviderJobLog: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -93,6 +95,33 @@ describe('GcProviderReview comments tab grouping', () => {
       expect(thread.props('replyDisabled')).toBe(true)
       expect(thread.props('replyDisabledReason')).toBe(draftCopy.replyRequiresDiff)
     }
+    wrapper.unmount()
+  })
+})
+
+describe('GcProviderReview CI log', () => {
+  it('opens a completed check log as escaped text through the review store', async () => {
+    const reviews = useReviewTabsStore()
+    reviews.register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 })
+    const logText = '<img src=x onerror=alert(1)>'
+    commands.getProviderJobLog.mockResolvedValue({ status: 'ok', data: {
+      checkId: 'check-1', lines: [{ number: 1, text: logText }], truncated: false,
+      byteLength: logText.length, ansiStripped: true, searchHits: [], searchHitsTruncated: false,
+    } })
+    const detail: ProviderReviewDetail = { ...baseDetail, checks: { items: [{
+      id: 'check-1', name: 'Build', status: 'completed', conclusion: 'failure',
+      headOid: baseDetail.request.headOid, webUrl: null,
+    }], nextCursor: null } }
+    const wrapper = mount(GcProviderReview, { props: {
+      id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false,
+      submitting: false, receipt: null, section: 'checks',
+    } })
+    await wrapper.get('[data-ui="provider-check.open-log"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.get('[data-ui="provider-check.log-text"]').text()).toBe(logText))
+    expect(wrapper.find('[data-ui="provider-check.log"] img').exists()).toBe(false)
+    expect(commands.getProviderJobLog).toHaveBeenCalledWith({ repository: {
+      connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', webUrl: '', canWrite: false,
+    }, checkId: 'check-1', searchQuery: null })
     wrapper.unmount()
   })
 })

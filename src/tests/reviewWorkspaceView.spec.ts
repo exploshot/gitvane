@@ -199,6 +199,33 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('reconciles pending drafts when the provider head moves and shows orphaned locations', async () => {
+    const initial = review()
+    initial.request.baseOid = baseOid
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: initial })
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const drafts = useReviewDraftsStore()
+    const reconcile = vi.spyOn(drafts, 'reconcileOnHeadMove').mockResolvedValue(true)
+    const nextHead = 'd'.repeat(40)
+    const record = useReviewTabsStore().records[id]
+    if (record?.detail === null || record === undefined) throw new Error('Review fixture did not load')
+    record.detail = { ...record.detail, request: { ...record.detail.request, headOid: nextHead } }
+    await flushPromises()
+    expect(reconcile).toHaveBeenCalledWith(id, baseOid, nextHead)
+    drafts.orphanedAnchors[id] = ['comment-1']
+    if (drafts.records[id] !== undefined) drafts.records[id].draft = {
+      id: 'draft-1', pullRequestId: 'pull-request-7', localRepositoryId: 'local', worktreeId: null,
+      baseOid, headOid: nextHead, state: 'drafting', verdict: 'pending', body: '', updatedAt: 0,
+      comments: [{ id: 'comment-1', reviewDraftId: 'draft-1', path: 'src/review.ts', side: 'new',
+        lineStart: 1, lineEnd: 1, contextHash: 'hash', body: 'pending', anchorHeadOid: HEAD,
+        anchorState: 'stale', updatedAt: 0 }],
+    }
+    await flushPromises()
+    expect(wrapper.get('[data-ui="review-draft.orphaned"]').text()).toContain('src/review.ts')
+    wrapper.unmount()
+  })
   it('toasts a lost review progress channel once without inline error text', async () => {
     const id = openReviewWorkspace()
     const wrapper = mountWorkspace()

@@ -1,3 +1,4 @@
+pub mod branch_hygiene_commands;
 pub mod branch_integration_commands;
 pub mod dependency_insights_commands;
 pub mod desktop_workers;
@@ -131,6 +132,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             provider_commands::get_provider_review,
             provider_commands::load_provider_review_page,
             provider_commands::submit_provider_review,
+            provider_commands::get_provider_job_log,
             pull_request_commands::sync_pull_requests,
             pull_request_commands::get_review_precompute_progress,
             pull_request_commands::list_cached_pull_requests,
@@ -155,6 +157,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             review_draft_commands::reopen_unconfirmed_review_draft,
             review_draft_commands::submit_review_draft,
             review_draft_commands::compute_anchor_context_hash,
+            review_draft_commands::reconcile_review_draft_anchors,
             review_analysis_commands::analyze_pull_request,
             review_analysis_commands::resolve_review_pull_request_id,
             review_analysis_commands::get_review_analysis_manifest,
@@ -169,10 +172,14 @@ pub fn specta_builder() -> StableSpectaBuilder {
             review_mark_commands::clear_review_mark,
             review_mark_commands::list_review_marks,
             local_pull_request_commands::create_local_pull_request,
+            local_pull_request_commands::advance_local_pull_request,
             local_merge_commands::merge_local_pull_request,
             local_pull_request_commands::open_local_pull_request,
             local_pull_request_commands::list_local_pull_requests,
             local_pull_request_commands::read_local_pull_request_diff,
+            branch_hygiene_commands::classify_branch_hygiene,
+            branch_hygiene_commands::remove_branch_and_worktree,
+            branch_hygiene_commands::undo_branch_removal,
             local_review_thread_commands::reply_local_review_thread,
             local_review_thread_commands::resolve_local_review_thread,
             local_review_thread_commands::list_local_review_threads,

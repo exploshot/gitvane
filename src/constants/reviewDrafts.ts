@@ -68,6 +68,8 @@ export const REVIEW_DRAFT_COPY = {
   discardReviewConfirm: 'Discard review',
   anchorUnavailable: 'This comment could not be anchored to a line and was not saved.',
   anchorCheckFailed: 'The anchor check failed. Check your connection and try again.',
+  reanchorFailed: 'Draft comments could not be checked against the new head.',
+  orphanedAnchors: (count: number) => `${count} draft ${count === 1 ? 'comment' : 'comments'} could not be re-anchored. Review their locations before submitting.`,
   unconfirmedTitle: 'Submission not confirmed',
   unconfirmedBody: 'The provider did not confirm this review was submitted. Confirm it went '
     + 'through, or reopen the draft to edit and retry.',

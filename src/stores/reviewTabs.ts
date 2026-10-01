@@ -9,7 +9,7 @@ import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useToastStore } from '@/stores/toasts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { commands } from '@/types/generated/bindings'
-import type { DiffFileSummary, ProviderChangedFile, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFileSummary, ProviderChangedFile, ProviderJobLog, ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 import { diffFilePath } from '@/composables/useDiffStats'
 
 import { errorMessage } from '@/utils/ipcError'
@@ -17,6 +17,7 @@ import { errorMessage } from '@/utils/ipcError'
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
 
 export interface ReviewDraft { body: string; action: ProviderReviewAction; revision: number }
+export interface ReviewJobLogState { checkId: string | null; log: ProviderJobLog | null; loading: boolean; error: string | null }
 export interface ReviewTabState {
   context: WorkspaceReview
   identityKey: string | null
@@ -104,7 +105,7 @@ function reportCachedOperationFailure(record: ReviewTabState, message: string): 
   })
 }
 export const useReviewTabsStore = defineStore('reviewTabs', {
-  state: () => ({ records: {} as Record<string, ReviewTabState>, sequence: 0 }),
+  state: () => ({ records: {} as Record<string, ReviewTabState>, jobLogs: {} as Record<string, ReviewJobLogState>, sequence: 0 }),
   actions: {
     pickRepositoryForReview() {
       return commands.openRepository()
@@ -137,6 +138,28 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       this.invalidateTasks(record, true, PR_LOAD_TASK_KINDS)
       useReviewAnalysisStore().closeReview(record.context)
       delete this.records[id]
+      delete this.jobLogs[id]
+    },
+    closeJobLog(id: string): void {
+      delete this.jobLogs[id]
+    },
+    async openJobLog(id: string, checkId: string): Promise<void> {
+      const record = this.records[id]
+      if (record === undefined) return
+      const state: ReviewJobLogState = { checkId, log: null, loading: true, error: null }
+      this.jobLogs[id] = state
+      const current = this.jobLogs[id]
+      try {
+        const result = await commands.getProviderJobLog({ repository: repository(record.context), checkId, searchQuery: null })
+        if (this.records[id] !== record || this.jobLogs[id] !== current) return
+        if (result.status === 'error') { current.error = result.error.message; return }
+        if (result.data.checkId !== checkId) { current.error = PROVIDER_COPY.jobLogMismatch; return }
+        current.log = result.data
+      } catch (reason: unknown) {
+        if (this.records[id] === record && this.jobLogs[id] === current) current.error = errorMessage(reason, PROVIDER_COPY.jobLogFailed)
+      } finally {
+        if (this.jobLogs[id] === current) current.loading = false
+      }
     },
     async sync(id: string): Promise<boolean> {
       const record = this.records[id]
@@ -222,6 +245,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           record.linkedMergeBaseOid = null
           record.linkedMergeBaseKey = null
         }
+        if (record.detail?.request.headOid !== result.data.request.headOid) delete this.jobLogs[id]
         record.detail = result.data
         record.filesTruncated = 0
         record.pageCounts = { files: 1, comments: 1, checks: 1, statuses: 1 }

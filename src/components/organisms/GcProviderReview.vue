@@ -8,14 +8,15 @@ import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
-import { PROVIDER_COPY as copy } from '@/constants/providers'
+import { PROVIDER_COPY as copy, PROVIDER_TERMINAL_CHECK_STATUSES } from '@/constants/providers'
 import { REVIEW_DIFF_COPY, reviewFilesCountLabel } from '@/constants/reviewDiff'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
 import type { ReviewTabSection } from '@/stores/reviewTabs'
-import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
+import type { ProviderCheck, ProviderKind, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind | null;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
@@ -27,6 +28,8 @@ const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.reques
   props.detail.files.items.length, props.detail.files.nextCursor !== null || props.filesAutoPaging === true))
 
 const drafts = useReviewDraftsStore()
+const reviews = useReviewTabsStore()
+const jobLog = computed(() => reviews.jobLogs[props.id] ?? null)
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const finishReviewOpen = ref(false)
 // see NGG-232 C3/round3: keep the legacy submit form visible until
@@ -101,6 +104,10 @@ function closeReviewComposer(): void {
 function stepFile(delta: number): void { diffViewer.value?.stepFile(delta) }
 defineExpose({ showSection, focusReview, stepFile })
 const checks = computed(() => [...props.detail.checks.items, ...props.detail.statuses.items])
+function canOpenJobLog(check: ProviderCheck, index: number): boolean {
+  return index < props.detail.checks.items.length && (check.conclusion !== null
+    || (PROVIDER_TERMINAL_CHECK_STATUSES as readonly string[]).includes(check.status))
+}
 const approvalWithoutComment = computed(() => props.kind === 'gitLab' && props.action === 'approve')
 const canSubmit = computed(() => !props.busy && !props.submitting && props.detail.request.state === 'open'
   && props.detail.actions.includes(props.action)
@@ -175,8 +182,17 @@ function updateAction(event: Event): void {
       <article v-for="(check, index) in checks" :key="`${check.id}:${index}`">
         <strong>{{ check.name }}</strong><span>{{ check.conclusion ?? check.status }}</span>
         <span v-if="check.headOid !== detail.request.headOid">{{ copy.outdated }}</span>
+        <GcButton v-if="canOpenJobLog(check, index)"
+          size="row" :disabled="jobLog?.loading === true" data-ui="provider-check.open-log" @click="reviews.openJobLog(id, check.id)">{{ copy.openJobLog }}</GcButton>
         <a v-if="check.webUrl" :href="check.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
       </article>
+      <section v-if="jobLog !== null" class="review-job-log" data-ui="provider-check.log">
+        <GcButton size="row" @click="reviews.closeJobLog(id)">{{ copy.closeJobLog }}</GcButton>
+        <p v-if="jobLog.loading" role="status">{{ copy.jobLogLoading }}</p>
+        <p v-if="jobLog.error" role="alert">{{ jobLog.error }}</p>
+        <p v-if="jobLog.log?.truncated" role="status">{{ copy.jobLogTruncated }}</p>
+        <pre v-if="jobLog.log" data-ui="provider-check.log-text">{{ jobLog.log.lines.map(line => line.text).join('\n') }}</pre>
+      </section>
       <GcButton v-if="detail.checks.nextCursor" :disabled="busy" @click="emit('more', 'checks')">{{ copy.more }} · {{ copy.checks }}</GcButton>
       <GcButton v-if="detail.statuses.nextCursor" :disabled="busy" @click="emit('more', 'statuses')">{{ copy.more }}</GcButton>
       <p v-if="!checks.length" class="review-empty">{{ copy.noChecks }}</p>
@@ -217,6 +233,8 @@ function updateAction(event: Event): void {
 .review-comments header span, .review-comments code { color: var(--gc-tx3); font-size: var(--gc-size-11); }
 .review-comments p { margin-top: var(--gc-size-10); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--gc-size-13); }
 .review-checks article { padding-block: var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.review-job-log { min-width: 0; max-height: 24rem; overflow: auto; }
+.review-job-log pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-checks a { margin-left: auto; }
 .review-submit { padding: var(--gc-size-20) var(--gc-size-24); border-top: var(--gc-size-1) solid var(--gc-bd); display: grid; gap: var(--gc-size-12); }
 h3 { font-size: var(--gc-size-14); font-weight: 650; }

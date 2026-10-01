@@ -19,6 +19,7 @@ async openProviderIssueInBrowser(repository: ProviderRepository, number: number)
 async getProviderReview(repository: ProviderRepository, number: number) : Promise<Result<ProviderReviewDetail, IpcError>> {
 async loadProviderReviewPage(repository: ProviderRepository, number: number, expectedHead: string, section: ProviderReviewSection, cursor: string) : Promise<Result<ProviderReviewPage, IpcError>> {
 async submitProviderReview(request: ProviderReviewSubmit) : Promise<Result<ProviderReviewReceipt, IpcError>> {
+async getProviderJobLog(request: ProviderJobLogRequest) : Promise<Result<ProviderJobLog, IpcError>> {
 async syncPullRequests(repository: ProviderRepository) : Promise<Result<PrSyncSummary, IpcError>> {
 async getReviewPrecomputeProgress(review: WorkspaceReview, headOid: string) : Promise<Result<ReviewRepositoryProgress | null, IpcError>> {
 async listCachedPullRequests(repository: ProviderRepository, stateFilter: PrQueryState | null, page: number, limit: number) : Promise<Result<PrPageResponse, IpcError>> {
@@ -43,6 +44,7 @@ async confirmReviewDraftSubmission(reviewDraftId: string) : Promise<Result<null,
 async reopenUnconfirmedReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {
 async submitReviewDraft(request: SubmitReviewDraftRequest) : Promise<Result<SubmitReviewDraftReceipt, IpcError>> {
 async computeAnchorContextHash(request: AnchorContextHashRequest) : Promise<Result<string, IpcError>> {
+async reconcileReviewDraftAnchors(repoPath: string, reviewDraftId: string) : Promise<Result<ReconcileReviewDraftAnchorsResponse, IpcError>> {
 async analyzePullRequest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
 async resolveReviewPullRequestId(review: WorkspaceReview) : Promise<Result<string, IpcError>> {
 async getReviewAnalysisManifest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysisManifest, IpcError>> {
@@ -57,10 +59,14 @@ async setReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, 
 async clearReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
 async listReviewMarks(review: WorkspaceReview, scope: ReviewAnalysisScope) : Promise<Result<ReviewMarkSet, IpcError>> {
 async createLocalPullRequest(request: CreateLocalPullRequestRequest) : Promise<Result<LocalPullRequestCreateOutcome, IpcError>> {
+async advanceLocalPullRequest(request: AdvanceLocalPullRequestHeadRequest) : Promise<Result<LocalPullRequestAdvanceOutcome, IpcError>> {
 async mergeLocalPullRequest(request: MergeLocalPullRequestRequest) : Promise<Result<MergeLocalPullRequestOutcome, IpcError>> {
 async openLocalPullRequest(request: OpenLocalPullRequestRequest) : Promise<Result<LocalPullRequestOpenOutcome, IpcError>> {
 async listLocalPullRequests(request: ListLocalPullRequestsRequest) : Promise<Result<LocalPullRequestListOutcome, IpcError>> {
 async readLocalPullRequestDiff(request: ReadLocalPullRequestDiffRequest) : Promise<Result<ReadLocalPullRequestDiffOutcome, IpcError>> {
+async classifyBranchHygiene(repoPath: string, baseRef: string) : Promise<Result<BranchHygieneReport, IpcError>> {
+async removeBranchAndWorktree(repoPath: string, baseRef: string, request: BranchRemovalRequest) : Promise<Result<BranchRemovalOutcome, IpcError>> {
+async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<BranchRemovalUndo, IpcError>> {
 async replyLocalReviewThread(request: ReplyLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
 async resolveLocalReviewThread(request: ResolveLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
 async listLocalReviewThreads(request: ListLocalReviewThreadsRequest) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {

@@ -142,6 +142,7 @@ function reconcileDraft(local: ReviewDraftDto, submitted: SaveReviewDraftRequest
   const serverIds = new Set(server.comments.map((comment) => comment.id))
   const submittedComments = new Map(submitted.comments.map((comment) => [comment.id, comment]))
   const hasLocalEdits = local.body !== submitted.body || local.verdict !== submitted.verdict
+    || local.baseOid !== submitted.baseOid || local.headOid !== submitted.headOid
     || local.comments.some((comment) => {
       const sent = submittedComments.get(comment.id)
       return sent === undefined || comment.body !== sent.body || comment.updatedAt !== sent.updatedAt
@@ -161,6 +162,8 @@ function reconcileDraft(local: ReviewDraftDto, submitted: SaveReviewDraftRequest
       ...server,
       body: local.body !== submitted.body ? local.body : server.body,
       verdict: local.verdict !== submitted.verdict ? local.verdict : server.verdict,
+      baseOid: local.baseOid !== submitted.baseOid ? local.baseOid : server.baseOid,
+      headOid: local.headOid !== submitted.headOid ? local.headOid : server.headOid,
       comments: [...kept, ...added],
     },
     hasLocalEdits,
@@ -173,6 +176,8 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     timers: {} as Record<string, ReturnType<typeof setTimeout> | undefined>,
     refreshGenerations: {} as Record<string, number>,
     pullRequestRetryStates: {} as Record<string, 'waiting' | 'attempted'>,
+    orphanedAnchors: {} as Record<string, string[]>,
+    anchorErrors: {} as Record<string, string>,
     composerBodies: {} as Record<string, Record<string, ComposerDraft>>,
   }),
   actions: {
@@ -292,6 +297,50 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       delete this.refreshGenerations[id]
       delete this.pullRequestRetryStates[id]
       delete this.composerBodies[id]
+      delete this.orphanedAnchors[id]
+      delete this.anchorErrors[id]
+    },
+    async reconcileOnHeadMove(id: string, baseOid: string, headOid: string): Promise<boolean> {
+      const record = this.records[id]
+      if (record === undefined) return false
+      const preceding = draftSaveTails.get(record)
+      if (preceding !== undefined) await preceding
+      const draft = record.draft
+      if (this.records[id] !== record || draft === null || draft.comments.length === 0
+        || draft.headOid === headOid) return false
+      if (record.repoPath === null) {
+        this.anchorErrors[id] = REVIEW_DRAFT_COPY.reanchorFailed
+        return false
+      }
+      draft.baseOid = baseOid
+      draft.headOid = headOid
+      delete this.orphanedAnchors[id]
+      delete this.anchorErrors[id]
+      if (!await this.saveDraftNow(id)) {
+        this.anchorErrors[id] = record.error ?? REVIEW_DRAFT_COPY.reanchorFailed
+        return false
+      }
+      try {
+        const result = await commands.reconcileReviewDraftAnchors(record.repoPath, draft.id)
+        if (this.records[id] !== record || record.draft?.headOid !== headOid) return false
+        if (result.status === 'error') { this.anchorErrors[id] = result.error.message; return false }
+        const orphaned = result.data.outcomes.filter(outcome => outcome.kind === 'orphaned').map(outcome => outcome.commentId)
+        this.orphanedAnchors[id] = orphaned
+        for (const outcome of result.data.outcomes) {
+          if (outcome.kind !== 'relocated') continue
+          const comment = record.draft?.comments.find(entry => entry.id === outcome.commentId)
+          if (comment !== undefined) {
+            comment.lineStart = outcome.lineStart
+            comment.lineEnd = outcome.lineEnd
+            comment.anchorHeadOid = headOid
+            comment.anchorState = 'fresh'
+          }
+        }
+        return true
+      } catch (reason: unknown) {
+        if (this.records[id] === record) this.anchorErrors[id] = errorMessage(reason, REVIEW_DRAFT_COPY.reanchorFailed)
+        return false
+      }
     },
     ensureDraft(id: string, baseOid: string, headOid: string): ReviewDraftDto | null {
       const record = this.records[id]

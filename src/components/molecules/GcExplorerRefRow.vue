@@ -78,7 +78,7 @@ const actions = useBranchActions(toRef(props, 'branch'))
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() => props.branch))
 const {
-  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, pending,
+  error, notice, warnings, prompt, resetReason, revertReason, mutationReason, remoteDelete, branchRemoval, pending,
 } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
@@ -162,6 +162,8 @@ function contextActions(): ContextMenuAction[] {
     actionItem(mutationReason.value, 'patch', labels.applyPatch),
     ...(remote ? [actionItem(actions.remoteDeleteReason.value, 'delete-remote', labels.deleteRef(props.branch.fullName), true)] : []),
     ...(remote ? [] : [actionItem(mutationReason.value, 'rename', labels.renameRef(props.branch.name))]),
+    ...(remote || props.branch.isHead || worktree === undefined ? []
+      : [actionItem(mutationReason.value, 'delete-branch', branchCopy.removeLinkedBranch, true)]),
     menuSeparator('separator-copy'),
     menuItem('copy-sha', labels.copyCommitSha),
     menuSeparator('separator-view'),
@@ -214,6 +216,9 @@ async function chooseContextAction(action: string): Promise<void> {
     catch (reason: unknown) { error.value = errorMessage(reason, branchCopy.failed) }
   }
   else if (action === 'delete-remote') actions.requestRemoteDelete()
+  else if (action === 'delete-branch' && props.worktrees[0] !== undefined) {
+    await actions.prepareBranchRemoval(props.worktrees[0].row.worktree.path)
+  }
   else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)
   else if (action === RESET_ACTION_IDS.soft) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.soft])
   else if (action === RESET_ACTION_IDS.mixed) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.mixed])
@@ -279,6 +284,15 @@ async function chooseContextAction(action: string): Promise<void> {
       @cancel="actions.cancelRemoteDelete()"
       @confirm="actions.confirmRemoteDelete()"
     />
+    <GcModal v-if="branchRemoval !== null" open :title="branchCopy.removeLinkedBranchTitle" @close="actions.cancelBranchRemoval()">
+      <div class="flex flex-col gap-gc-8">
+        <p>{{ branchCopy.removeLinkedBranchBody(branchRemoval.request.branchName, branchRemoval.worktreePath) }}</p>
+        <div class="flex gap-gc-8">
+          <GcButton :disabled="pending" @click="actions.cancelBranchRemoval()">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
+          <GcButton variant="primary" :disabled="pending" data-ui="branch-action.confirm-removal" @click="actions.confirmBranchRemoval()">{{ branchCopy.removeLinkedBranchConfirm }}</GcButton>
+        </div>
+      </div>
+    </GcModal>
     <GcDestructiveConfirmation
       v-if="confirmationState !== null"
       :operation="confirmationState.operation"

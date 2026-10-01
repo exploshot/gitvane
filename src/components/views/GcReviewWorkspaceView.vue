@@ -414,6 +414,13 @@ watch(() => [providerTab.value?.id, record.value?.detail, record.value?.detail?.
     || detail.request.baseOid === null || detail.files.nextCursor !== null) return
   drafts.syncSessionIdentity(id, detail.request.baseOid, detail.request.headOid, detail.files.items)
 }, { immediate: true })
+watch(() => [providerTab.value?.id, record.value?.detail?.request.headOid] as const,
+  ([id, headOid], [previousId, previousHeadOid]) => {
+    const detail = record.value?.detail
+    if (id === undefined || id !== previousId || headOid === undefined || previousHeadOid === undefined
+      || headOid === previousHeadOid || detail === null || detail === undefined || detail.request.baseOid === null) return
+    void drafts.reconcileOnHeadMove(id, detail.request.baseOid, headOid)
+  })
 watch([
   () => providerTab.value?.review.connectionId,
   () => providerTab.value?.review.remoteId,
@@ -514,6 +521,13 @@ watch(mode, (next) => {
           @recover="recover"
           @update:mode="setMode"
         />
+        <p v-if="drafts.anchorErrors[providerTab.id]" role="alert" data-ui="review-draft.anchor-error">{{ drafts.anchorErrors[providerTab.id] }}</p>
+        <p v-if="drafts.orphanedAnchors[providerTab.id]?.length" role="alert" data-ui="review-draft.orphaned">
+          {{ REVIEW_DRAFT_COPY.orphanedAnchors(drafts.orphanedAnchors[providerTab.id].length) }}
+          <span v-for="commentId in drafts.orphanedAnchors[providerTab.id]" :key="commentId">
+            {{ drafts.records[providerTab.id]?.draft?.comments.find(comment => comment.id === commentId)?.path }}
+          </span>
+        </p>
         <div
           class="review-workspace-main"
           :style="{ gridTemplateColumns: mainGrid }"

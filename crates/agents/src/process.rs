@@ -44,6 +44,7 @@ const READ_CHUNK: usize = 4096;
 const READS_PER_POLL: usize = 64;
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const RETAIN_INTERVAL: Duration = Duration::from_millis(100);
+const RETAIN_PROBE_WINDOW: Duration = Duration::from_secs(2);
 const NUL: u8 = 0;
 const ASSIGNMENT: u8 = b'=';
 const INVALID_PROFILE: &str = "worker process profile is invalid";
@@ -283,7 +284,13 @@ fn settle(
     failure = merge(failure, overdue);
     failure = merge(failure, streams.close());
     if retained {
-        failure = merge(failure, retain(&mut leader, group));
+        match retain(&mut leader, group) {
+            Retention::Gone(result) => failure = merge(failure, result),
+            Retention::Quarantined(error) => {
+                failure = merge(failure, context.quarantine());
+                failure = merge(failure, Err(error));
+            }
+        }
     }
     drop(permit);
     let observed = if fenced { Ok(WorkerOutcome::Fenced {}) } else { leader.outcome() };
@@ -310,15 +317,26 @@ impl Leader {
     }
 }
 
-// Fail closed past the drain deadline: the permit and completion stay held
-// until the group is gone; the first probe failure is kept. See NGG-243.
-fn retain(leader: &mut Leader, group: Pid) -> WorkerResult<()> {
+// see NGG-243
+enum Retention {
+    Gone(WorkerResult<()>),
+    Quarantined(WorkerError),
+}
+
+fn retain(leader: &mut Leader, group: Pid) -> Retention {
     let mut failure = None;
+    let mut failing_since = None;
     loop {
         match leader.reap().and_then(|reaped| Ok(reaped && !group_alive(group)?)) {
-            Ok(true) => return completed(failure),
-            Ok(false) => {}
-            Err(error) => failure = failure.or(Some(error)),
+            Ok(true) => return Retention::Gone(completed(failure)),
+            Ok(false) => failing_since = None,
+            Err(error) => {
+                let since = failing_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= RETAIN_PROBE_WINDOW {
+                    return Retention::Quarantined(error);
+                }
+                failure = failure.or(Some(error));
+            }
         }
         thread::sleep(RETAIN_INTERVAL);
     }

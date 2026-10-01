@@ -73,6 +73,7 @@ pub enum LeaseStatus {
     Broken,
     OwnerClosed,
     Draining,
+    Quarantined,
 }
 #[derive(Debug, Clone)]
 pub struct LeaseSnapshot {
@@ -246,6 +247,7 @@ impl LeaseService {
                 id,
                 fence,
                 owner: owner.owner.id,
+                quarantined: AtomicBool::new(false),
             }),
         })
     }
@@ -317,6 +319,7 @@ struct Reservation {
     id: LeaseId,
     fence: u64,
     owner: LeaseId,
+    quarantined: AtomicBool,
 }
 impl Reservation {
     fn current<'a>(&self, state: &'a mut State) -> LeaseResult<&'a mut Entry> {
@@ -347,7 +350,7 @@ impl Drop for Reservation {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if self.current(&mut state).is_ok() {
+        if self.current(&mut state).is_ok() && !self.quarantined.load(Ordering::Acquire) {
             state.entries.remove(&self.path);
         }
     }
@@ -358,6 +361,16 @@ pub struct WorkerLease {
     reservation: Arc<Reservation>,
 }
 impl WorkerLease {
+    pub(crate) fn quarantine(&self) -> LeaseResult<()> {
+        let mut state =
+            self.reservation.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
+        self.reservation.current(&mut state)?.status = LeaseStatus::Quarantined;
+        self.reservation.quarantined.store(true, Ordering::Release);
+        Ok(())
+    }
+    pub(crate) fn quarantined(&self) -> bool {
+        self.reservation.quarantined.load(Ordering::Acquire)
+    }
     pub fn id(&self) -> LeaseId {
         self.reservation.id
     }

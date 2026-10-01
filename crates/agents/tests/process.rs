@@ -6,14 +6,17 @@ use agents::{
     start_owned_process,
 };
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, test_kill_process, test_kill_process_group};
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process,
+    test_kill_process_group, waitid,
+};
 use shared_errors::{Error, WorkerError, WorkerResult};
 use shared_types::remote_workers::{
     MAX_WORKER_TASK_INPUT_BYTES, WorkerOutcome, WorkerOutputUpdate, WorkerStream, WorkerTaskInput,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -39,6 +42,9 @@ const ADVISORY_FILE: &str = "gitvane-lease.json";
 const STDERR_TEXT: &str = "diagnostic";
 const LAUNCH_MARKER: &str = "launched";
 const REGISTER_AND_ACQUIRE_VALIDATIONS: usize = 2;
+const PROBE_WAIT: Duration = Duration::from_secs(8);
+const SHORT_DRAIN: Duration = Duration::from_millis(100);
+const MONITOR_THREAD: &str = "gitvane-worker-process";
 
 struct Authority(PathBuf, Option<PathBuf>);
 impl WorktreeAuthority for Authority {
@@ -150,6 +156,90 @@ impl WorktreeAuthority for GatedAuthority {
             Gate::Refuse => Err(LeaseError::AuthorityRefused),
         }
     }
+}
+
+struct PausingAuthority {
+    path: PathBuf,
+    armed: AtomicBool,
+    entered: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+impl WorktreeAuthority for PausingAuthority {
+    fn canonical_path(&self) -> &Path {
+        &self.path
+    }
+    fn common_repository_path(&self) -> &Path {
+        &self.path
+    }
+    fn validate(&self) -> LeaseResult<()> {
+        if std::thread::current().name() == Some(MONITOR_THREAD)
+            && self.armed.swap(false, Ordering::AcqRel)
+        {
+            self.entered.send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+        }
+        Ok(())
+    }
+}
+
+fn has_wait_error(error: &WorkerError) -> bool {
+    match error {
+        WorkerError::Operation(Error::Agent {
+            operation: agents::WORKER_PROCESS_WAIT_OPERATION,
+            ..
+        }) => true,
+        WorkerError::StoppingFailed { cause, completion }
+        | WorkerError::ReleaseFailed { cause, release: completion } => {
+            has_wait_error(cause) || has_wait_error(completion)
+        }
+        _ => false,
+    }
+}
+
+#[tokio::test]
+async fn persistent_reap_error_quarantines_and_completes_after_bounded_probes() {
+    let root = tempfile::tempdir().unwrap();
+    let (entered_sender, entered) = mpsc::channel();
+    let (release_sender, release) = mpsc::channel();
+    let authority = Arc::new(PausingAuthority {
+        path: root.path().canonicalize().unwrap(),
+        armed: AtomicBool::new(false),
+        entered: entered_sender,
+        release: Mutex::new(release),
+    });
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let worktree = service.register_worktree(authority.clone()).unwrap();
+    let (process, mut output) = start_owned_process(
+        service.clone(),
+        worktree,
+        "fixture-owner",
+        "process-task",
+        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        WorkerProcessLaunch {
+            profile: Arc::new(shell("echo \"$$\"; exec sleep 60")),
+            input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+            limits: WorkerProcessLimits { drain_deadline: SHORT_DRAIN, ..limits() },
+        },
+    )
+    .unwrap();
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 1);
+    let group = Pid::from_raw(ids[0]).unwrap();
+    authority.armed.store(true, Ordering::Release);
+    entered.recv_timeout(WAIT).unwrap();
+    kill_process_group(group, Signal::KILL).unwrap();
+    assert!(waitid(WaitId::Pid(group), WaitIdOptions::EXITED).unwrap().is_some());
+    release_sender.send(()).unwrap();
+    let error = tokio::time::timeout(PROBE_WAIT, process.wait()).await.unwrap().unwrap_err();
+    assert!(has_wait_error(&error.error));
+    let snapshot = service.snapshot().unwrap();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(format!("{:?}", snapshot[0].status), "Quarantined");
+    let worktree = service.register_worktree(authority).unwrap();
+    assert!(matches!(
+        service.reserve_repository(&worktree),
+        Err(LeaseError::OccupiedByAgent { .. })
+    ));
 }
 
 fn cancelled(error: &WorkerError) -> bool {

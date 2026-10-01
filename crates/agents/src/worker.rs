@@ -36,6 +36,9 @@ pub struct WorkerContext {
     cancel: Arc<AtomicBool>,
 }
 impl WorkerContext {
+    pub(crate) fn quarantine(&self) -> WorkerResult<()> {
+        Ok(self.lease.quarantine()?)
+    }
     pub fn cancellation_requested(&self) -> WorkerResult<bool> {
         if self.cancel.load(Ordering::Acquire) {
             return Ok(true);
@@ -207,6 +210,11 @@ where
         }
     })();
     let release = match advisory.as_mut() {
+        Some(publication) if lease.quarantined() => {
+            let refreshed = publication.refresh(service);
+            publication.retain();
+            refreshed
+        }
         Some(publication) => publication.release(),
         None => Ok(()),
     };

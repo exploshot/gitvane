@@ -29,6 +29,9 @@ pub(crate) struct AdvisoryPublication {
 }
 
 impl AdvisoryPublication {
+    pub(crate) fn retain(&mut self) {
+        self.active = false;
+    }
     pub(crate) fn new(
         path: &Path,
         service: &LeaseService,
@@ -222,6 +225,7 @@ impl LeaseSnapshot {
             LeaseStatus::Broken => AgentLeaseAdvisoryStatus::Broken,
             LeaseStatus::OwnerClosed => AgentLeaseAdvisoryStatus::OwnerClosed,
             LeaseStatus::Draining => AgentLeaseAdvisoryStatus::Draining,
+            LeaseStatus::Quarantined => AgentLeaseAdvisoryStatus::Draining,
         };
         AgentLeaseAdvisory::new(
             path.to_owned(),

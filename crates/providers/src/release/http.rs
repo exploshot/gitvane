@@ -24,7 +24,8 @@ const FALLBACK_RETRY_DELAY_SECONDS: u64 = 60;
 const JSON_ACCEPT: &str = "application/json";
 const NPM_ACCEPT: &str = "application/vnd.npm.install-v1+json";
 const CRATES_PATH: &str = "/api/v1/crates/";
-static NEXT_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
+static NEXT_CRATES_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
+static NEXT_NPM_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 
 pub type ReleaseHttpFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
@@ -56,7 +57,7 @@ impl ReleaseHttpRequest {
 
 pub trait ReleaseHttp: Send + Sync {
     fn get(&self, request: ReleaseHttpRequest) -> ReleaseHttpFuture<'_, ReleaseResponse>;
-    fn request_schedule(&self) -> &Mutex<Option<Instant>>;
+    fn request_schedule(&self, ecosystem: Ecosystem) -> &Mutex<Option<Instant>>;
 }
 
 pub struct RegistryReleaseTransport<H> {
@@ -80,7 +81,7 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
                 Ecosystem::Npm => NPM_ACCEPT,
             }),
         );
-        let mut next = self.http.request_schedule().lock().await;
+        let mut next = self.http.request_schedule(ecosystem).lock().await;
         if let Some(deadline) = *next {
             tokio::time::sleep_until(deadline).await;
         }
@@ -168,8 +169,11 @@ impl ReleaseBody for ResponseBody {
 }
 
 impl ReleaseHttp for ReqwestReleaseHttp {
-    fn request_schedule(&self) -> &Mutex<Option<Instant>> {
-        &NEXT_REQUEST
+    fn request_schedule(&self, ecosystem: Ecosystem) -> &Mutex<Option<Instant>> {
+        match ecosystem {
+            Ecosystem::CratesIo => &NEXT_CRATES_REQUEST,
+            Ecosystem::Npm => &NEXT_NPM_REQUEST,
+        }
     }
 
     fn get(&self, request: ReleaseHttpRequest) -> ReleaseHttpFuture<'_, ReleaseResponse> {

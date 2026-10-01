@@ -15,6 +15,18 @@ const PASSWORD_EXPIRY_GIT_VERSION: (u32, u32) = (2, 40);
 const OAUTH_REFRESH_TOKEN_GIT_VERSION: (u32, u32) = (2, 41);
 const HELPER_START_HANG_GUARD: Duration = Duration::from_secs(15);
 const HELPER_CANCEL_HANG_GUARD: Duration = Duration::from_secs(10);
+const BLOCKED_STDIN_HANG_GUARD: Duration = Duration::from_secs(8);
+const BLOCKED_STDIN_CHILD_SLEEP_SECONDS: u64 = 12;
+const MAX_CREDENTIAL_HELPER_INPUT_BYTES: usize = 64 * 1024 + 1;
+const STORE_INPUT_TERMINATOR_BYTES: usize = "\n".len();
+const MAX_CREDENTIAL_HELPER_OUTPUT_BYTES: usize =
+    MAX_CREDENTIAL_HELPER_INPUT_BYTES - STORE_INPUT_TERMINATOR_BYTES;
+const CREDENTIAL_INPUT_FRAME_BYTES: usize = "url=".len() + "\n\n".len();
+const LONG_REMOTE_PREFIX: &str = "https://example.test/";
+const LONG_REMOTE_CHARACTER: &str = "p";
+const FILL_OUTPUT_PREFIX: &str =
+    "protocol=https\nhost=example.test\nusername=fixture-user\npassword=";
+const FILL_OUTPUT_SUFFIX: &str = "\n";
 const SSH_URL_WITHOUT_USER: &str = "ssh://git.corp.test/repository.git";
 const ISOLATED_TEST_PROCESS: &str = "GV_CREDENTIAL_ISOLATED_TEST";
 const NULL_GIT_CONFIG: &str = "/dev/null";
@@ -254,6 +266,121 @@ fn cancelled_operation_terminates_noninteractive_fill() {
         result,
         Err(shared_errors::Error::Validation { reason })
             if reason == "git credential operation was cancelled"
+    ));
+    worker.join().unwrap();
+}
+
+#[test]
+fn cancellation_interrupts_a_blocked_credential_stdin_write() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let bin = temp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let entered = temp.path().join("git-entered");
+    let git = bin.join("git");
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\nprintf entered > '{}'\nsleep {BLOCKED_STDIN_CHILD_SLEEP_SECONDS}\n",
+            entered.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let prior_path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&prior_path)))
+        .unwrap();
+    unsafe { std::env::set_var("PATH", path) };
+    let long_url = format!(
+        "{LONG_REMOTE_PREFIX}{}",
+        LONG_REMOTE_CHARACTER.repeat(
+            MAX_CREDENTIAL_HELPER_INPUT_BYTES
+                - CREDENTIAL_INPUT_FRAME_BYTES
+                - LONG_REMOTE_PREFIX.len()
+        )
+    );
+    assert_eq!(long_url.len() + CREDENTIAL_INPUT_FRAME_BYTES, MAX_CREDENTIAL_HELPER_INPUT_BYTES);
+    let long_request = CredentialRequest::for_remote_url(
+        &long_url,
+        None,
+        request().allowed(),
+        RemoteIntent::Fetch,
+    )
+    .unwrap();
+    let source = std::sync::Arc::new(GitConfigCredentialSource::with_interaction(
+        temp.path().to_path_buf(),
+        false,
+    ));
+    let guard = source.operation_guard();
+    let worker_source = std::sync::Arc::clone(&source);
+    let (result_sender, result_receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        result_sender.send(worker_source.credential(&long_request)).unwrap();
+    });
+    let deadline = Instant::now() + HELPER_START_HANG_GUARD;
+    while !entered.exists() {
+        assert!(Instant::now() < deadline, "credential helper did not start");
+        std::thread::yield_now();
+    }
+    drop(guard);
+    let result = result_receiver.recv_timeout(BLOCKED_STDIN_HANG_GUARD).unwrap();
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Validation { reason })
+            if reason == "git credential operation was cancelled"
+    ));
+    worker.join().unwrap();
+}
+
+#[test]
+fn store_timeout_includes_a_blocked_credential_stdin_write() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let bin = temp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let entered = temp.path().join("store-entered");
+    let git = bin.join("git");
+    let password = LONG_REMOTE_CHARACTER.repeat(
+        MAX_CREDENTIAL_HELPER_OUTPUT_BYTES - FILL_OUTPUT_PREFIX.len() - FILL_OUTPUT_SUFFIX.len(),
+    );
+    let fill_output = format!("{FILL_OUTPUT_PREFIX}{password}{FILL_OUTPUT_SUFFIX}");
+    assert_eq!(fill_output.len(), MAX_CREDENTIAL_HELPER_OUTPUT_BYTES);
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\nif [ \"$4\" = fill ]; then cat > /dev/null; printf '%s' '{fill_output}'; else printf entered > '{}'; sleep {BLOCKED_STDIN_CHILD_SLEEP_SECONDS}; fi\n",
+            entered.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let prior_path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&prior_path)))
+        .unwrap();
+    unsafe { std::env::set_var("PATH", path) };
+    let source = std::sync::Arc::new(GitConfigCredentialSource::with_interaction(
+        temp.path().to_path_buf(),
+        false,
+    ));
+    assert!(matches!(
+        source.credential(&request()).unwrap(),
+        GitCredential::UserPassPlaintext { .. }
+    ));
+    let worker_source = std::sync::Arc::clone(&source);
+    let (result_sender, result_receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        result_sender.send(worker_source.finish(true)).unwrap();
+    });
+    let deadline = Instant::now() + HELPER_START_HANG_GUARD;
+    while !entered.exists() {
+        assert!(Instant::now() < deadline, "credential store did not start");
+        std::thread::yield_now();
+    }
+    let result = result_receiver.recv_timeout(BLOCKED_STDIN_HANG_GUARD).unwrap();
+    assert!(matches!(
+        result,
+        Err(shared_errors::Error::Validation { reason })
+            if reason == "git credential helper timed out"
     ));
     worker.join().unwrap();
 }

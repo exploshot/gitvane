@@ -59,6 +59,15 @@ struct FilledCredential {
     attributes: Vec<u8>,
 }
 
+struct HelperInput(Vec<u8>);
+
+impl Drop for HelperInput {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        std::hint::black_box(&mut self.0);
+    }
+}
+
 impl Drop for FilledCredential {
     fn drop(&mut self) {
         self.password.fill(0);
@@ -356,12 +365,8 @@ fn run_helper(
             HELPER_IO.to_owned()
         },
     })?;
+    let deadline = timeout.map(|duration| Instant::now() + duration);
     let mut stdin = child.stdin.take().ok_or_else(helper_io)?;
-    if stdin.write_all(input).is_err() {
-        terminate(&mut child, isolated_group)?;
-        return Err(helper_io());
-    }
-    drop(stdin);
     let stdout = child.stdout.take().ok_or_else(helper_io)?;
     let (sender, receiver) = mpsc::channel();
     let reader = std::thread::Builder::new().spawn(move || {
@@ -376,7 +381,43 @@ fn run_helper(
             return Err(helper_io());
         }
     };
-    let deadline = timeout.map(|duration| Instant::now() + duration);
+    let (write_sender, write_receiver) = mpsc::channel();
+    let write_input = HelperInput(input.to_vec());
+    let writer = std::thread::Builder::new().spawn(move || {
+        let result = stdin.write_all(&write_input.0);
+        write_sender.send(result).map_err(|_| helper_io())
+    });
+    let writer = match writer {
+        Ok(writer) => writer,
+        Err(_) => {
+            terminate(&mut child, isolated_group)?;
+            return Err(helper_io());
+        }
+    };
+    let write_result = loop {
+        match write_receiver.try_recv() {
+            Ok(result) => break result,
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                terminate(&mut child, isolated_group)?;
+                return Err(helper_io());
+            }
+        }
+        if cancelled.load(Ordering::Acquire) {
+            terminate(&mut child, isolated_group)?;
+            return Err(Error::Validation { reason: HELPER_CANCELLED.to_owned() });
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            terminate(&mut child, isolated_group)?;
+            return Err(Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() });
+        }
+        std::thread::sleep(HELPER_POLL);
+    };
+    writer.join().map_err(|_| helper_io())??;
+    if write_result.is_err() {
+        terminate(&mut child, isolated_group)?;
+        return Err(helper_io());
+    }
     let mut early_output = None;
     let status = loop {
         if early_output.is_none() {

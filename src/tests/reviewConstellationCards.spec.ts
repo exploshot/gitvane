@@ -87,7 +87,7 @@ describe('constellation card density', () => {
   it('labels an older read as needing re-check when content comparison is unavailable', () => {
     const marks = useReviewMarksStore()
     marks.marks.olderHead = [{ headOid: 'a'.repeat(40),
-      nodeId: { kind: 'section', fileId: props.fileId, sectionId: section.id } }]
+      nodeId: { kind: 'section', fileId: props.fileId, sectionId: section.id }, contentAnchor: null }]
     const wrapper = mount(GcReviewCanvasCard, { props })
     expect(wrapper.get('.review-canvas-older-head').text()).toBe('Needs re-check · reviewed at an older head')
     expect(wrapper.get('.review-canvas-reviewed').attributes('aria-pressed')).toBe('false')

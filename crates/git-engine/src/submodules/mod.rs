@@ -75,7 +75,7 @@ const SUBMODULE_WORKTREE_ESCAPES_REASON: &str =
     "submodule worktree resolves outside the repository";
 const SUBMODULE_HEAD_TREE_OPERATION: &str = "submodule_head_tree";
 
-struct Discovery {
+struct Discovery<'repo> {
     configured: BTreeMap<String, Configured>,
     head_gitlinks: BTreeMap<String, Oid>,
     index_gitlinks: BTreeMap<String, IndexStages>,
@@ -83,7 +83,7 @@ struct Discovery {
     truncation: Option<SubmoduleTruncation>,
     index: Option<Index>,
     head_unborn: bool,
-    head_tree_oid: Option<Oid>,
+    head_tree: Option<Tree<'repo>>,
 }
 
 struct Configured {
@@ -130,13 +130,7 @@ where
         discovery.truncation.get_or_insert(SubmoduleTruncation::EntryBudgetExhausted);
     }
 
-    let head_tree = discovery
-        .head_tree_oid
-        .map(|oid| {
-            repository.find_tree(oid).map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))
-        })
-        .transpose()?;
-    let tree = head_tree.as_ref();
+    let tree = discovery.head_tree.as_ref();
     let mut resolver = Resolver::new(&workdir);
     let mut entries = Vec::with_capacity(paths.len());
     for path in paths {
@@ -188,13 +182,7 @@ where
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     }
 
-    let head_tree = discovery
-        .head_tree_oid
-        .map(|oid| {
-            repository.find_tree(oid).map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))
-        })
-        .transpose()?;
-    let tree = head_tree.as_ref();
+    let tree = discovery.head_tree.as_ref();
     let mut resolver = Resolver::new(&workdir);
     let entry = entry_for(
         &repository,
@@ -250,7 +238,7 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     submodule.init(false).map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))
 }
 
-fn configured_entry<'a>(discovery: &'a Discovery, path: &str) -> Result<&'a Configured, Error> {
+fn configured_entry<'a>(discovery: &'a Discovery<'_>, path: &str) -> Result<&'a Configured, Error> {
     discovery
         .configured
         .get(path)
@@ -598,17 +586,11 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let name = configured.name.clone();
     require_gitmodules_section_present(&workdir, &exact, &name, checkpoint)?;
 
-    let head_tree = discovery
-        .head_tree_oid
-        .map(|oid| {
-            repository.find_tree(oid).map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))
-        })
-        .transpose()?;
     let mut resolver = Resolver::new(&workdir);
     let entry = entry_for(
         &repository,
         &discovery,
-        head_tree.as_ref(),
+        discovery.head_tree.as_ref(),
         discovery.index.as_ref(),
         &mut resolver,
         &workdir,
@@ -713,11 +695,11 @@ fn canonical_workdir(repository: &Repository) -> Result<PathBuf, Error> {
         .map_err(|error| Error::Validation { reason: format!("{CANONICAL_ROOT_REASON}: {error}") })
 }
 
-fn discover(
-    repository: &Repository,
+fn discover<'repo>(
+    repository: &'repo Repository,
     workdir: &Path,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Discovery, Error> {
+) -> Result<Discovery<'repo>, Error> {
     let mut discovery = Discovery {
         configured: BTreeMap::new(),
         head_gitlinks: BTreeMap::new(),
@@ -726,7 +708,7 @@ fn discover(
         truncation: None,
         index: None,
         head_unborn: false,
-        head_tree_oid: None,
+        head_tree: None,
     };
 
     if let Some(read) = read_gitmodules(workdir, checkpoint, &mut discovery.issues)? {
@@ -740,13 +722,13 @@ fn discover(
     }
 
     checkpoint()?;
-    match read_head(repository) {
+    match read_head(repository)? {
         Head::Tree(tree) => {
-            discovery.head_tree_oid = Some(tree.id());
             if !collect_head_gitlinks(repository, &tree, &mut discovery.head_gitlinks, checkpoint)?
             {
                 discovery.truncation.get_or_insert(SubmoduleTruncation::HeadTreeBudgetExhausted);
             }
+            discovery.head_tree = Some(tree);
         }
         Head::Unborn => discovery.head_unborn = true,
         Head::Unavailable => {
@@ -773,7 +755,7 @@ fn discover(
     Ok(discovery)
 }
 
-fn collect_configured(discovery: &mut Discovery, stanza: gitmodules::RawStanza) {
+fn collect_configured(discovery: &mut Discovery<'_>, stanza: gitmodules::RawStanza) {
     let Some(raw_path) = stanza.path else {
         discovery.issues.push(issue(None, SubmoduleIssueReason::PathRejected));
         return;
@@ -911,7 +893,7 @@ fn collect_index_gitlinks(
 
 fn entry_for(
     repository: &Repository,
-    discovery: &Discovery,
+    discovery: &Discovery<'_>,
     head_tree: Option<&Tree<'_>>,
     index: Option<&Index>,
     resolver: &mut Resolver,
@@ -933,7 +915,7 @@ fn entry_for(
 
 fn head_pin(
     repository: &Repository,
-    discovery: &Discovery,
+    discovery: &Discovery<'_>,
     head_tree: Option<&Tree<'_>>,
     path: &str,
 ) -> SubmodulePin {

@@ -5,6 +5,8 @@ use shared_errors::Error;
 
 use super::limits::MAX_CHILD_INDEX_BYTES;
 use super::safe_read::{read_bounded, BoundedRead, Located, OpenMode, Resolver};
+use super::SUBMODULE_HEAD_TREE_OPERATION;
+use crate::repository::git_err;
 
 const INDEX_FILE: &str = "index";
 const MAX_COMMIT_BYTES: usize = 1_048_576;
@@ -87,30 +89,33 @@ pub(super) fn tree_size(repository: &Repository, oid: Oid) -> Option<usize> {
     Some(size)
 }
 
-pub(super) fn read_head(repository: &Repository) -> Head<'_> {
+pub(super) fn read_head(repository: &Repository) -> Result<Head<'_>, Error> {
     let reference = match repository.head() {
         Ok(reference) => reference,
-        Err(error) if error.code() == git2::ErrorCode::UnbornBranch => return Head::Unborn,
-        Err(_) => return Head::Unavailable,
+        Err(error) if error.code() == git2::ErrorCode::UnbornBranch => return Ok(Head::Unborn),
+        Err(_) => return Ok(Head::Unavailable),
     };
     let Some(oid) = reference.target() else {
-        return Head::Unavailable;
+        return Ok(Head::Unavailable);
     };
     let Ok(database) = repository.odb() else {
-        return Head::Unavailable;
+        return Ok(Head::Unavailable);
     };
     match database.read_header(oid) {
         Ok((size, ObjectType::Commit)) if size <= MAX_COMMIT_BYTES => {}
-        Ok(_) | Err(_) => return Head::Unavailable,
+        Ok(_) | Err(_) => return Ok(Head::Unavailable),
     }
     let Ok(commit) = repository.find_commit(oid) else {
-        return Head::Unavailable;
+        return Ok(Head::Unavailable);
     };
-    if tree_size(repository, commit.tree_id()).is_none() {
-        return Head::Unavailable;
+    let (tree_size, tree_kind) = database
+        .read_header(commit.tree_id())
+        .map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
+    if tree_kind != ObjectType::Tree || tree_size > MAX_TREE_BYTES {
+        return Ok(Head::Unavailable);
     }
     match commit.tree() {
-        Ok(tree) => Head::Tree(tree),
-        Err(_) => Head::Unavailable,
+        Ok(tree) => Ok(Head::Tree(tree)),
+        Err(error) => Err(git_err(SUBMODULE_HEAD_TREE_OPERATION, error)),
     }
 }

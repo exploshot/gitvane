@@ -45,6 +45,10 @@ const NESTED_TAKE: &str = "lease.take must not nest another lease.take";
 const NESTED_COMMAND_ARG: &str = "command";
 const FIRST_POSITIONAL_INDEX: usize = 1;
 pub const MCP_LOG_PAGE_LIMIT: u32 = 50;
+pub const MCP_OUTPUT_BUDGET_BYTES: usize = 131_072;
+const MCP_VALUE_OVERHEAD_BYTES: usize = 16;
+const MCP_JSON_ESCAPE_MULTIPLIER: usize = 6;
+const MCP_TRUNCATION_WARNING: &str = "MCP tool output was truncated to the reply limit";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -402,7 +406,12 @@ async fn call(
         Err(error) => return Ok(rpc_error(id, INVALID_PARAMS, &error.to_string())),
     };
     let (reply, is_error) = match run_tool(&call.name, arguments, global, tools).await {
-        Ok(output) => (Reply::from_output(&output), output.is_error()),
+        Ok(mut output) => {
+            if bound_output(&mut output) {
+                output = output.with_warning(Some(MCP_TRUNCATION_WARNING.to_owned()));
+            }
+            (Reply::from_output(&output), output.is_error())
+        }
         Err(failure) => (Reply::failure(&failure), true),
     };
     let text = reply.to_json()?;
@@ -416,6 +425,78 @@ async fn call(
             "isError": is_error
         }
     }))
+}
+
+fn bound_output(output: &mut Output) -> bool {
+    let mut result_budget = MCP_OUTPUT_BUDGET_BYTES;
+    let result_truncated = bound_value(&mut output.result, &mut result_budget);
+    let text_truncated = truncate_string(&mut output.text, MCP_OUTPUT_BUDGET_BYTES);
+    result_truncated || text_truncated
+}
+
+fn bound_value(value: &mut Value, budget: &mut usize) -> bool {
+    if *budget <= MCP_VALUE_OVERHEAD_BYTES {
+        *value = Value::Null;
+        return true;
+    }
+    *budget -= MCP_VALUE_OVERHEAD_BYTES;
+    match value {
+        Value::String(text) => {
+            let truncated = truncate_string(text, *budget / MCP_JSON_ESCAPE_MULTIPLIER);
+            *budget =
+                (*budget).saturating_sub(text.len().saturating_mul(MCP_JSON_ESCAPE_MULTIPLIER));
+            truncated
+        }
+        Value::Array(values) => {
+            let mut truncated = false;
+            let mut kept = 0;
+            for value in values.iter_mut() {
+                if *budget <= MCP_VALUE_OVERHEAD_BYTES {
+                    truncated = true;
+                    break;
+                }
+                truncated |= bound_value(value, budget);
+                kept += 1;
+            }
+            if kept < values.len() {
+                values.truncate(kept);
+                values.shrink_to_fit();
+                truncated = true;
+            }
+            truncated
+        }
+        Value::Object(fields) => {
+            let keys: Vec<_> = fields.keys().cloned().collect();
+            let mut truncated = false;
+            for key in keys {
+                let key_bytes = key.len().saturating_mul(MCP_JSON_ESCAPE_MULTIPLIER);
+                if *budget <= key_bytes.saturating_add(MCP_VALUE_OVERHEAD_BYTES) {
+                    fields.remove(&key);
+                    truncated = true;
+                    continue;
+                }
+                *budget -= key_bytes;
+                if let Some(value) = fields.get_mut(&key) {
+                    truncated |= bound_value(value, budget);
+                }
+            }
+            truncated
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+fn truncate_string(value: &mut String, max_bytes: usize) -> bool {
+    if value.len() <= max_bytes {
+        return false;
+    }
+    let mut end = max_bytes;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value.truncate(end);
+    value.shrink_to_fit();
+    true
 }
 
 fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {

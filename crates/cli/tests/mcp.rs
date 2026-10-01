@@ -4,7 +4,7 @@ use clap::CommandFactory;
 use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
 use gitvane_cli::{
     Cli,
-    mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT},
+    mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -719,6 +719,39 @@ fn status_uses_the_cli_envelope_and_invalid_frames_are_recoverable() {
     assert_eq!(unknown["error"]["code"], -32602);
     let oversized = server.send_bytes(&vec![b'x'; MAX_LINE_BYTES + 1]);
     assert_eq!(oversized["error"]["code"], -32700);
+}
+
+#[test]
+fn mcp_status_reply_bounds_large_changed_file_sets() {
+    let fixture = common::repository();
+    for index in 0..700 {
+        let name = format!("mcp-bound-{index:04}-{}.txt", "x".repeat(180));
+        std::fs::write(fixture.path.join(name), "changed\n").unwrap();
+    }
+    let expected_population = std::fs::read_dir(&fixture.path)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("mcp-bound-"))
+        .count();
+    assert!(expected_population >= 600);
+
+    let mut server = Server::start(&fixture.path);
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 105, "method": "tools/call",
+        "params": {"name": "status", "arguments": {}}
+    }));
+    let structured = &response["result"]["structuredContent"];
+    let entries = structured["result"]["data"]["entries"].as_array().unwrap();
+    assert!(entries.len() < expected_population);
+    assert_eq!(structured["warning"], "MCP tool output was truncated to the reply limit");
+    assert_eq!(
+        response["result"]["content"][0]["text"].as_str().unwrap().len(),
+        serde_json::to_string(structured).unwrap().len()
+    );
+    assert!(
+        response["result"]["content"][0]["text"].as_str().unwrap().len()
+            <= MCP_OUTPUT_BUDGET_BYTES * 2 + 4096
+    );
 }
 
 #[test]

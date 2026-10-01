@@ -147,6 +147,22 @@ fn branch_create_with_checkout_switches_head_to_the_new_branch() {
 }
 
 #[test]
+fn branch_create_checkout_failure_reports_the_created_branch_as_partial_action() {
+    let fixture = common::repository();
+    let original_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    std::fs::write(fixture.path.join(common::TRACKED), "modified\n").unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "partial", "--checkout"]);
+    assert_ne!(exit, 0);
+    assert_eq!(reply["status"], "failure");
+    assert!(
+        reply["message"].as_str().unwrap().contains("created branch; checkout did not complete")
+    );
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("partial", BranchType::Local).is_ok());
+    assert_eq!(repo.head().unwrap().shorthand().unwrap(), original_branch);
+}
+
+#[test]
 fn branch_delete_removes_a_merged_non_current_branch() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();

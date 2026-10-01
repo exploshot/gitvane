@@ -70,6 +70,7 @@ fn acquired_snapshots_project_all_statuses_without_releasing_authority() {
             LeaseStatus::Broken => service.break_lease(id).unwrap(),
             LeaseStatus::OwnerClosed => drop(owner.take()),
             LeaseStatus::Draining => drop(worker.take()),
+            LeaseStatus::Quarantined => unreachable!("quarantine is crate-internal"),
         }
         let snapshot = one(&service);
         assert_eq!(snapshot.status, state);

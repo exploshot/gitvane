@@ -161,7 +161,7 @@ fn ranking_preserves_bounded_account_statuses_with_empty_inbox() {
     context.accounts = vec![account_status(); MAX_INBOX_ACCOUNT_STATUSES];
 
     let ranking = rank_pull_request_inbox(&[], &context).expect("bounded account statuses");
-    assert!(ranking.accounts.len() >= 1);
+    assert!(!ranking.accounts.is_empty());
     assert_eq!(ranking.accounts, context.accounts);
 }
 
@@ -191,7 +191,7 @@ fn ranking_breakdown_has_all_signals_and_checked_arithmetic() {
         .iter()
         .filter(|component| matches!(component.value, InboxSignalValue::Unavailable))
         .collect::<Vec<_>>();
-    assert!(unavailable_components.len() >= 1);
+    assert!(!unavailable_components.is_empty());
     assert!(unavailable_components.iter().all(|component| component.contribution == 0));
 }
 

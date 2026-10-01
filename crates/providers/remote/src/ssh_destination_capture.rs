@@ -34,6 +34,8 @@ pub(crate) fn read_available<R: Read>(
 pub(crate) fn oversized_after_cleanup(
     cleanup: Result<(), RemoteConnectError>,
 ) -> RemoteConnectError {
-    drop(cleanup);
-    RemoteConnectError::OutputTooLarge { phase: RemoteConnectPhase::Capability }
+    match cleanup {
+        Ok(()) => RemoteConnectError::OutputTooLarge { phase: RemoteConnectPhase::Capability },
+        Err(error) => error,
+    }
 }

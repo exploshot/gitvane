@@ -559,12 +559,14 @@ pub struct RemoteDirectoryListing {
     pub path: String,
     pub entries: Vec<RemoteDirectoryEntry>,
     pub truncated: bool,
+    pub omitted_entries: usize,
 }
 impl RemoteDirectoryListing {
     pub fn new(
         path: String,
         entries: Vec<RemoteDirectoryEntry>,
         truncated: bool,
+        omitted_entries: usize,
     ) -> DirectoryResult<Self> {
         if !is_absolute_remote_path(&path)
             || entries.len() > MAX_REMOTE_DIRECTORY_ENTRIES
@@ -572,7 +574,13 @@ impl RemoteDirectoryListing {
         {
             return Err(SshDirectoryError::MalformedOutput);
         }
-        Ok(Self { schema_version: REMOTE_DIRECTORY_SCHEMA_VERSION, path, entries, truncated })
+        Ok(Self {
+            schema_version: REMOTE_DIRECTORY_SCHEMA_VERSION,
+            path,
+            entries,
+            truncated,
+            omitted_entries,
+        })
     }
 }
 

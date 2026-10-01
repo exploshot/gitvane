@@ -36,8 +36,14 @@ fn oversized_capture_never_retains_more_than_the_limit() {
 }
 
 #[test]
-fn oversized_error_survives_cleanup_failure() {
+fn oversized_capture_returns_cleanup_failure() {
     let error = capture::oversized_after_cleanup(Err(RemoteConnectError::ConsentUnreadable));
+    assert!(matches!(error, RemoteConnectError::ConsentUnreadable));
+}
+
+#[test]
+fn oversized_capture_returns_output_too_large_after_successful_cleanup() {
+    let error = capture::oversized_after_cleanup(Ok(()));
     assert!(matches!(
         error,
         RemoteConnectError::OutputTooLarge { phase: RemoteConnectPhase::Capability }

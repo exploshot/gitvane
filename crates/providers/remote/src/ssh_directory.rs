@@ -180,11 +180,12 @@ fn parse(stdout: &[u8], capped: bool, requested: &str) -> Result<RemoteDirectory
     let mut entries: Vec<RemoteDirectoryEntry> = Vec::new();
     let mut repositories: HashSet<String> = HashSet::new();
     let mut truncated = capped;
+    let mut omitted_entries = 0usize;
     let mut index = 0;
     while let Some(tag) = body.get(index) {
         if *tag == RECORD_ENTRY {
             let (Some(kind), Some(name)) = (body.get(index + 1), body.get(index + 2)) else {
-                return truncate_or_reject(capped, path, entries, repositories);
+                return truncate_or_reject(capped, path, entries, repositories, omitted_entries);
             };
             index += ENTRY_RECORD_FIELDS;
             if let Some(entry) = accepted_entry(kind, name) {
@@ -193,10 +194,12 @@ fn parse(stdout: &[u8], capped: bool, requested: &str) -> Result<RemoteDirectory
                     break;
                 }
                 entries.push(entry);
+            } else {
+                omitted_entries = omitted_entries.checked_add(1).ok_or(Error::MalformedOutput)?;
             }
         } else if *tag == RECORD_REPOSITORY {
             let Some(name) = body.get(index + 1) else {
-                return truncate_or_reject(capped, path, entries, repositories);
+                return truncate_or_reject(capped, path, entries, repositories, omitted_entries);
             };
             index += REPOSITORY_RECORD_FIELDS;
             if let Some(name) = accepted_repository(name) {
@@ -206,7 +209,7 @@ fn parse(stdout: &[u8], capped: bool, requested: &str) -> Result<RemoteDirectory
             return Err(Error::MalformedOutput);
         }
     }
-    finish(path, entries, repositories, truncated)
+    finish(path, entries, repositories, truncated, omitted_entries)
 }
 
 fn accepted_repository(name: &[u8]) -> Option<String> {
@@ -222,11 +225,12 @@ fn truncate_or_reject(
     path: &str,
     entries: Vec<RemoteDirectoryEntry>,
     repositories: HashSet<String>,
+    omitted_entries: usize,
 ) -> Result<RemoteDirectoryListing> {
     if !capped {
         return Err(Error::MalformedOutput);
     }
-    finish(path, entries, repositories, true)
+    finish(path, entries, repositories, true, omitted_entries)
 }
 
 fn finish(
@@ -234,11 +238,12 @@ fn finish(
     mut entries: Vec<RemoteDirectoryEntry>,
     repositories: HashSet<String>,
     truncated: bool,
+    omitted_entries: usize,
 ) -> Result<RemoteDirectoryListing> {
     for entry in &mut entries {
         entry.is_git_repository = repositories.contains(&entry.name);
     }
-    RemoteDirectoryListing::new(path.to_owned(), entries, truncated)
+    RemoteDirectoryListing::new(path.to_owned(), entries, truncated, omitted_entries)
 }
 
 fn command(config: &SshDirectoryConfig, request: &RemoteDirectoryRequest) -> Result<Command> {

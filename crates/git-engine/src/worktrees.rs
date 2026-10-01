@@ -22,7 +22,7 @@ use crate::{
     git_environment::{select_repository_location_without_selection, GitEnvironmentPolicy},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
-    status::get_repository_status,
+    status::{get_repository_status, worktree_ignored_path_count},
     validation::{local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
@@ -1008,9 +1008,20 @@ pub fn remove_worktree(
         return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
     }
 
-    if checkout_exists && force < FORCE_OVERRIDE_DIRTY && worktree_has_removal_changes(checkout)? {
+    if force < FORCE_OVERRIDE_DIRTY && !state.status.entries.is_empty() {
         return Err(Error::WorktreeRemoveDirty { worktree_path: worktree_path.to_string() });
     }
+    if checkout_exists && force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_repository(&state.worktree.path)?;
+        let count = worktree_ignored_path_count(&linked)?;
+        if count > 0 {
+            return Err(Error::WorktreeRemoveIgnored {
+                worktree_path: state.worktree.path.clone(),
+                count,
+            });
+        }
+    }
+
     let parent = checkout
         .parent()
         .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
@@ -1825,16 +1836,6 @@ fn inspect_worktree_removal(
     Ok((state, blockers))
 }
 
-fn worktree_has_removal_changes(worktree_path: &Path) -> Result<bool, Error> {
-    let path = path_as_string(worktree_path, REMOVE_OPERATION)?;
-    let repo = open_repository(&path)?;
-    let mut options = StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(false);
-    let statuses =
-        repo.statuses(Some(&mut options)).map_err(|err| git_err(REMOVE_OPERATION, err))?;
-    Ok(statuses.iter().any(|entry| entry.status() != GitStatus::CURRENT))
-}
-
 fn worktree_removal_blockers(
     repo: &Repository,
     state: &WorktreeState,
@@ -1850,11 +1851,11 @@ fn worktree_removal_blockers(
     if state.worktree.locked && force < FORCE_OVERRIDE_LOCKED {
         blockers.push(ConsequenceBlocker::WorktreeLocked);
     }
-    if force < FORCE_OVERRIDE_DIRTY
-        && !directory_missing(Path::new(&state.worktree.path), REMOVE_OPERATION)?
-        && worktree_has_removal_changes(Path::new(&state.worktree.path))?
-    {
-        blockers.push(ConsequenceBlocker::DirtyWorktree);
+    if force < FORCE_OVERRIDE_DIRTY {
+        let linked = open_repository(&state.worktree.path)?;
+        if !state.status.entries.is_empty() || worktree_ignored_path_count(&linked)? > 0 {
+            blockers.push(ConsequenceBlocker::DirtyWorktree);
+        }
     }
     for record in worktree_records(repo)? {
         if record.branch_name.as_deref() == Some(branch_name) && record.path != state.worktree.path

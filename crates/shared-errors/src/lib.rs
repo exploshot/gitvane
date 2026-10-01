@@ -407,6 +407,9 @@ pub enum Error {
     #[error("review precompute queue is at capacity {capacity}")]
     ReviewPrecomputeCapacityBusy { capacity: u32 },
 
+    #[error("review precompute requires an active Tokio runtime")]
+    ReviewPrecomputeRuntimeUnavailable,
+
     #[error("review precompute failed for pull request {pull_request_id} at {head_oid}: {source}")]
     ReviewPrecomputeFailed {
         pull_request_id: String,

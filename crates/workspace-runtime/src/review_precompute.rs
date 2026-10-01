@@ -278,6 +278,8 @@ impl ReviewPrecomputeQueue {
         F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
+        tokio::runtime::Handle::try_current()
+            .map_err(|_| Error::ReviewPrecomputeRuntimeUnavailable)?;
         let JobScope { order_rule_digest, sync_scope } = scope;
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         if state.shutdown {
@@ -353,6 +355,8 @@ impl ReviewPrecomputeQueue {
     }
 
     fn dispatch(&self) -> Result<()> {
+        let runtime = tokio::runtime::Handle::try_current()
+            .map_err(|_| Error::ReviewPrecomputeRuntimeUnavailable)?;
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         while state.pending.len() + state.running_accounts.len() < REVIEW_PRECOMPUTE_CAPACITY {
             let Some(job) = state.backlog.pop_front() else { break };
@@ -364,7 +368,7 @@ impl ReviewPrecomputeQueue {
             let job = state.pending.remove(index).ok_or_else(queue_lock_error)?;
             state.running_accounts.insert(job.account_id.clone());
             let queue = self.clone();
-            tokio::spawn(async move {
+            runtime.spawn(async move {
                 let mut cancelled = job.cancelled;
                 let result = if job.cooperative {
                     Some(job.work.await)

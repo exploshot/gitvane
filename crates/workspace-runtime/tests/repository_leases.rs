@@ -13,11 +13,34 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
+use workspace_runtime::repository_leases::select_journal_slots_for_test;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+
+#[test]
+fn journal_slot_io_error_refuses_stale_slot_while_malformed_slot_recovers() {
+    let older = serde_json::json!({ "sequence": 1 });
+    let newer = serde_json::json!({ "sequence": 2 });
+    let malformed =
+        LeaseError::RepositoryLeaseMalformedControlRecord { reason: "torn journal slot" };
+
+    assert!(matches!(
+        select_journal_slots_for_test(Ok(older.clone()), Err(LeaseError::StateUnavailable)),
+        Err(LeaseError::StateUnavailable)
+    ));
+    assert!(matches!(
+        select_journal_slots_for_test(Err(LeaseError::StateUnavailable), Ok(newer.clone())),
+        Err(LeaseError::StateUnavailable)
+    ));
+    assert_eq!(
+        select_journal_slots_for_test(Ok(older.clone()), Err(malformed.clone())).unwrap(),
+        older
+    );
+    assert_eq!(select_journal_slots_for_test(Err(malformed), Ok(newer.clone())).unwrap(), newer);
+}
 const FOREIGN_CONTROL_BYTES: &[u8] = b"foreign replacement";
 const CHILD_PATH: &str = "NGG474_REPOSITORY_LEASE_CHILD_PATH";
 #[cfg(feature = "lease-test-support")]

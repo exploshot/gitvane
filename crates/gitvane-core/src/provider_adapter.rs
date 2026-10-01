@@ -570,7 +570,7 @@ pub fn headless_token(
     match (supplied, &profile.oauth) {
         (Some(token), _) => Ok(token),
         (None, Some(_)) => Err(missing()),
-        (None, None) => credentials.load(&scope).map_err(|_| missing()),
+        (None, None) => credentials.load(&scope),
     }
 }
 

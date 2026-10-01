@@ -14,7 +14,8 @@ pub trait TeamMembershipSource: Send + Sync {
 }
 
 fn is_current(refresh: &ProviderAccountTeamRefresh, now: i64) -> bool {
-    (0..VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS).contains(&(now - refresh.refreshed_at))
+    now.checked_sub(refresh.refreshed_at)
+        .is_some_and(|age| (0..VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS).contains(&age))
 }
 
 pub async fn refresh_viewer_teams<T: TeamMembershipSource>(

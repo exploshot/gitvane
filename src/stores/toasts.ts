@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
-import { TOAST_COPY } from '@/constants/toasts'
-export { TOAST_COPY, TOAST_SUCCESS_MS } from '@/constants/toasts'
+import { TOAST_COPY, TOAST_LIMIT } from '@/constants/toasts'
+export { TOAST_COPY, TOAST_SUCCESS_MS, TOAST_LIMIT } from '@/constants/toasts'
 
 export type ToastKind = 'error' | 'warning' | 'success'
 export interface ToastInput {
@@ -18,8 +18,8 @@ export const useToastStore = defineStore('toasts', {
   actions: {
     show(input: ToastInput): number {
       const id = ++this.sequence
-      this.items = this.items.filter(item => item.key !== input.key)
-      this.items.push({ ...input, id, busy: false })
+      this.items = [...this.items.filter(item => item.key !== input.key), { ...input, id, busy: false }]
+        .slice(-TOAST_LIMIT)
       return id
     },
     dismiss(id: number): void { this.items = this.items.filter(item => item.id !== id) },

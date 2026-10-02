@@ -87,6 +87,20 @@ describe('GcDashboardView', () => {
     expect(wrapper.find('[data-ui="workspace.toolbar"]').exists()).toBe(false)
   })
 
+  it('prunes snapshots for repositories that are no longer recent', async () => {
+    const { wrapper, recent, dashboard } = mountDashboard()
+    dashboard.snapshots['/work/removed'] = { phase: 'unavailable', status: null, branches: null,
+      checkedAt: null, message: 'Unavailable', detail: null }
+    dashboard.snapshots['/work/current'] = { phase: 'unavailable', status: null, branches: null,
+      checkedAt: null, message: 'Unavailable', detail: null }
+    recent.recordRepository('/work/current', 1)
+    const snapshotPopulation = Object.keys(dashboard.snapshots).length
+    expect(snapshotPopulation).toBeGreaterThan(0)
+    await wrapper.vm.$nextTick()
+    expect(dashboard.snapshots['/work/current']).toBeDefined()
+    expect(dashboard.snapshots['/work/removed']).toBeUndefined()
+  })
+
   it('does not show a stale clean badge on the current repository after a refresh failure', async () => {
     const { wrapper, recent, repository, workspace } = mountDashboard()
     recent.recordRepository('/work/repo', 1)

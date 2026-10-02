@@ -199,9 +199,9 @@ export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode:
   const spans = shallowRef<DiffSpan[]>([])
   const preparing = shallowRef(false)
   let generation = 0
-  watch([hunks, mode, contextKey, gaps], ([, nextMode, nextKey], previous) => {
+  watch([hunks, mode, contextKey, gaps], () => {
     const current = ++generation
-    if (previous?.[1] !== nextMode || previous?.[2] !== nextKey) spans.value = []
+    spans.value = []
     preparing.value = true
     const iterator = diffSpans(hunks.value, mode.value, gaps.value)
     const nextSpans: DiffSpan[] = []

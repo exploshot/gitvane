@@ -1,7 +1,9 @@
+import { mount } from '@vue/test-utils'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { describe, expect, it } from 'vitest'
 
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
-import { diffSpans, findDiffAnchorIndex, visibleDiffRows } from '@/composables/useDiffViewport'
+import { diffSpans, findDiffAnchorIndex, useDiffViewport, visibleDiffRows } from '@/composables/useDiffViewport'
 import type { DiffSpan } from '@/composables/useDiffViewport'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import type { DiffLine } from '@/types/generated/bindings'
@@ -11,6 +13,28 @@ function index(mode: 'unified' | 'split', lines = mixedHunk.lines): DiffSpan[] {
 }
 
 describe('diff viewport indexing', () => {
+  it('clears indexed rows immediately when hunks change with the same mode and context', async () => {
+    const hunks = ref([mixedHunk])
+    const mode = ref<'unified' | 'split'>('unified')
+    const contextKey = ref('same-context')
+    let viewport: ReturnType<typeof useDiffViewport> | undefined
+    const wrapper = mount(defineComponent({
+      setup() {
+        viewport = useDiffViewport(hunks, mode, contextKey)
+        return () => h('div')
+      },
+    }))
+    await nextTick()
+    expect(viewport?.spans.value.length).toBeGreaterThan(0)
+    const nextHunks = Array.from({ length: DIFF_VIEWPORT.indexBatchSize }, () => ({ ...mixedHunk }))
+    expect(nextHunks.length).toBeGreaterThan(0)
+    hunks.value = nextHunks
+    await nextTick()
+    expect(viewport?.preparing.value).toBe(true)
+    expect(viewport?.spans.value).toHaveLength(0)
+    wrapper.unmount()
+  })
+
   it('pairs an unequal replacement without shifting the next split row', () => {
     const deletion = mixedHunk.lines.find(line => line.origin === 'deletion')!
     const addition = mixedHunk.lines.find(line => line.origin === 'addition')!

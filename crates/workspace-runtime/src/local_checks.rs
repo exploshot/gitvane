@@ -28,6 +28,8 @@ const OUTPUT_UPDATES: usize = 64;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 const PATH_VARIABLE: &str = "PATH";
 const INVALID_DEFINITIONS: &str = "local check definition set is invalid";
+const INVALID_HEAD_OID: &str = "local check head oid is invalid";
+const COMMIT_OID_BYTES: usize = 40;
 const PROGRAM_NOT_FOUND: &str = "local check program was not found on the runner PATH";
 const PROGRAM_UNSAFE: &str = "local check program resolves inside the repository";
 const CLOCK_UNAVAILABLE: &str = "local check timestamp is unavailable";
@@ -105,6 +107,10 @@ pub async fn run_local_check_suite(
         || definitions.len() > MAX_LOCAL_CHECK_DEFINITIONS
     {
         return Err(Error::Validation { reason: INVALID_DEFINITIONS.to_owned() });
+    }
+    if head_oid.len() != COMMIT_OID_BYTES || !head_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(Error::Validation { reason: INVALID_HEAD_OID.to_owned() });
     }
     let mut names = BTreeSet::new();
     for definition in &definitions {

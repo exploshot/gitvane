@@ -10,6 +10,9 @@ use git_engine::{
 use providers::git_config_credentials::GitConfigCredentialSource;
 
 const REMOTE_URL: &str = "https://example.test/repository.git";
+const FIRST_REMOTE_URL: &str = "https://example.test/repository-a.git";
+const SECOND_REMOTE_URL: &str = "https://example.test/repository-b.git";
+const EXPECTED_CREDENTIAL_HELPER_ACTIONS: usize = 2;
 const SECRET: &str = "helper-secret-never-print";
 const PASSWORD_EXPIRY_GIT_VERSION: (u32, u32) = (2, 40);
 const OAUTH_REFRESH_TOKEN_GIT_VERSION: (u32, u32) = (2, 41);
@@ -93,8 +96,12 @@ fn credential_fixture_leaves_parent_environment_untouched() {
 }
 
 fn request() -> CredentialRequest {
+    request_for(REMOTE_URL)
+}
+
+fn request_for(url: &str) -> CredentialRequest {
     CredentialRequest::for_remote_url(
-        REMOTE_URL,
+        url,
         None,
         AllowedCredentialKinds {
             default_helper: false,
@@ -105,6 +112,45 @@ fn request() -> CredentialRequest {
         RemoteIntent::Fetch,
     )
     .unwrap()
+}
+
+#[test]
+fn approval_is_bound_to_the_only_unsettled_remote() {
+    let temp = tempfile::tempdir().unwrap();
+    isolated_environment!(temp.path());
+    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    let approvals = temp.path().join("approvals");
+    let actions = temp.path().join("actions");
+    let script = helper_script(
+        temp.path(),
+        &format!(
+            "#!/bin/sh\ninput=$(cat)\nprintf '%s\\n' \"$1\" >> '{}'\nif [ \"$1\" = get ]; then case \"$input\" in *repository-a.git*) printf 'protocol=https\\nhost=example.test\\nusername=first-user\\npassword=first-secret\\n' ;; *) printf 'protocol=https\\nhost=example.test\\nusername=second-user\\npassword=second-secret\\n' ;; esac; fi\nif [ \"$1\" = store ]; then printf '%s\\n' \"$input\" >> '{}'; fi\n",
+            actions.display(),
+            approvals.display(),
+        ),
+    );
+    configure_helper(&repository, &script);
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
+    let first = source.credential(&request_for(FIRST_REMOTE_URL)).unwrap();
+    assert!(
+        matches!(first, GitCredential::UserPassPlaintext { username, .. } if username == "first-user")
+    );
+    assert!(source.credential(&request_for(SECOND_REMOTE_URL)).is_err());
+    source.authenticated();
+
+    let helper_actions = std::fs::read_to_string(actions).unwrap();
+    assert!(helper_actions.lines().count() >= EXPECTED_CREDENTIAL_HELPER_ACTIONS);
+    assert_eq!(helper_actions.lines().collect::<Vec<_>>(), ["get", "store"]);
+    let approval = std::fs::read_to_string(approvals).unwrap();
+    let approved_users: Vec<_> =
+        approval.lines().filter_map(|line| line.strip_prefix("username=")).collect();
+    assert!(
+        approved_users.len() >= helper_actions.lines().filter(|action| *action == "store").count()
+    );
+    assert_eq!(approved_users, ["first-user"]);
 }
 
 fn configure_helper(repository: &git2::Repository, script: &Path) {

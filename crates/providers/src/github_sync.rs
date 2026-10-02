@@ -123,6 +123,7 @@ fn parse_review_state(raw: &str) -> Result<PullRequestReviewerState> {
 fn parse_reviewers(value: &Value) -> Result<Vec<PullRequestReviewer>> {
     let mut merged: BTreeMap<(PullRequestReviewerKind, String), PullRequestReviewerState> =
         BTreeMap::new();
+    let mut latest_authors = BTreeSet::new();
     for node in bounded_connection_nodes(value, "latestReviews", MAX_SYNC_REVIEWERS)? {
         let state = parse_review_state(
             required(node, "state")?
@@ -133,6 +134,9 @@ fn parse_reviewers(value: &Value) -> Result<Vec<PullRequestReviewer>> {
             None => (),
             Some(author) => {
                 let login = wire::text(author, "login")?;
+                if !latest_authors.insert(login.clone()) {
+                    return Err(wire::rejected("latestReviews.author"));
+                }
                 merged.insert((PullRequestReviewerKind::User, login), state);
             }
         }

@@ -3042,6 +3042,23 @@ async fn a_github_reviewer_state_outside_the_closed_set_is_rejected() {
 }
 
 #[tokio::test]
+async fn duplicate_github_latest_reviews_for_one_author_are_rejected() {
+    let node = with_reviewer_connections(
+        make_pr_node(2006, 16, "PR With Conflicting Reviews", "OPEN", Some("author1"), None, &[]),
+        Vec::new(),
+        vec![
+            submitted_review(Some("octocat"), "APPROVED"),
+            submitted_review(Some("octocat"), "CHANGES_REQUESTED"),
+        ],
+    );
+
+    let error = github_reviewers_for(node)
+        .await
+        .expect_err("conflicting duplicate review authors must be rejected");
+    assert!(error.to_string().contains("latestReviews.author"), "{error}");
+}
+
+#[tokio::test]
 async fn a_truncated_github_reviewer_connection_is_rejected() {
     let mut node =
         make_pr_node(2005, 15, "PR With More Reviewers", "OPEN", Some("author1"), None, &[]);

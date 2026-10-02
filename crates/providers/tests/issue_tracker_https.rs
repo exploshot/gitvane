@@ -193,13 +193,22 @@ impl Server {
     }
 
     fn client_for_host(&self, host: &str, trusted: bool) -> TrackerClient {
+        self.client_for_host_with_token(host, trusted, TOKEN)
+    }
+
+    fn client_for_host_with_token(
+        &self,
+        host: &str,
+        trusted: bool,
+        raw_token: &str,
+    ) -> TrackerClient {
         let connection = ValidatedTrackerConnection::new(&TrackerConnection {
             connection_id: "test-tracker".into(),
             base_url: format!("https://{host}:{}/youtrack/", self.address.port()),
             label: "Test".into(),
         })
         .unwrap();
-        let token = ApiToken::new(TOKEN).unwrap();
+        let token = ApiToken::new(raw_token).unwrap();
         if trusted {
             TrackerClient::with_trust_roots(
                 connection,
@@ -639,6 +648,55 @@ async fn actual_asset_request_returns_only_normalized_png_and_cache_is_fenced_on
     assets.invalidate_connection("test-tracker").unwrap();
     assert!(client.asset("NGG-303", &id).await.is_err());
     assert_eq!(server.captured().len(), 2);
+}
+
+#[tokio::test]
+async fn asset_cache_is_invalidated_when_the_connection_token_changes() {
+    let server = Server::new(vec![
+        Reply::json(200, metadata_with_icon()),
+        Reply {
+            status: 200,
+            body: raster_png(),
+            chunked: false,
+            redirect_host: None,
+            content_type: Some("image/png"),
+        },
+        Reply::json(200, metadata_with_icon()),
+        Reply {
+            status: 200,
+            body: raster_png(),
+            chunked: false,
+            redirect_host: None,
+            content_type: Some("image/png"),
+        },
+    ]);
+    let assets = Arc::new(TrackerAssets::default());
+    let first = server.client(true).with_assets(assets.clone()).unwrap();
+    let TrackerIssueOutcome::Found { issue } = first.issue_preview("NGG-303").await.unwrap() else {
+        panic!("issue missing")
+    };
+    let first_id = issue.project.icon.unwrap().asset_id;
+    first.asset("NGG-303", &first_id).await.unwrap();
+
+    let second = server
+        .client_for_host_with_token("localhost", true, "different-fixture-token")
+        .with_assets(assets)
+        .unwrap();
+    let TrackerIssueOutcome::Found { issue } = second.issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("issue missing")
+    };
+    let second_id = issue.project.icon.unwrap().asset_id;
+    assert_ne!(first_id, second_id);
+    second.asset("NGG-303", &second_id).await.unwrap();
+
+    let requests = server.captured();
+    let population = requests.len();
+    assert!(population >= 2);
+    assert_eq!(population, 4);
+    assert!(
+        requests[3].to_ascii_lowercase().contains("authorization: bearer different-fixture-token")
+    );
 }
 
 #[tokio::test]

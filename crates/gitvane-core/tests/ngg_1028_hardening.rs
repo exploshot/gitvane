@@ -24,6 +24,7 @@ use store::{
 
 const HOST: &str = "git.example.test";
 const DEFAULT_HTTPS_PORT: u16 = 443;
+const NON_DEFAULT_HTTPS_PORT: u16 = 8443;
 const ACCOUNT_NUMBER: &str = "42";
 const STACK_ID: &str = "stack-1028";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -34,7 +35,6 @@ const INITIAL_TIMESTAMP: i64 = 1;
 const RELOCATED_START: u32 = 3;
 const RELOCATED_END: u32 = 4;
 const LINE_SHIFT: i64 = 2;
-const EXPECTED_PROFILES: usize = 3;
 const EXPECTED_STALE_COMMENTS: usize = 1;
 
 fn profile(web_origin: &str) -> ProviderProfile {
@@ -70,19 +70,23 @@ fn profile_account(origin: &str) -> ProviderAccountRecord {
     }
 }
 
-async fn assert_profile_selected(target_origin: &str) {
+async fn assert_profile_selected(
+    target_origin: &str,
+    remote_port: u16,
+    mismatched_remote_port: Option<u16>,
+) {
     let root = tempfile::tempdir().expect("fixture root");
     let sql = store::open_app_sql_store(root.path()).expect("fixture store");
     let origins = [
-        format!("https://{HOST}:443"),
-        format!("https://{HOST}:8443"),
-        format!("https://{HOST}:443/gitlab"),
+        format!("https://{HOST}:{DEFAULT_HTTPS_PORT}"),
+        format!("https://{HOST}:{NON_DEFAULT_HTTPS_PORT}"),
+        format!("https://{HOST}:{DEFAULT_HTTPS_PORT}/gitlab"),
     ];
     for origin in &origins {
         store::put_provider_profile(&sql, &profile(origin)).expect("profile stored");
     }
     let profiles = store::list_provider_profiles(&sql).expect("profiles listed");
-    assert!(profiles.profiles.len() >= EXPECTED_PROFILES);
+    assert_eq!(profiles.profiles.len(), origins.len());
     let account = profile_account(target_origin);
     sql.upsert_provider_account(account.clone()).await.expect("account stored");
     sql.upsert_provider_repository(ProviderRepositoryRecord {
@@ -98,24 +102,42 @@ async fn assert_profile_selected(target_origin: &str) {
         canonical_git_dir: root.path().join("repo/.git").to_str().expect("git path").to_owned(),
         identities: vec![RemoteRepositoryIdentitySnapshot {
             host: HOST.to_owned(),
-            port: DEFAULT_HTTPS_PORT,
+            port: remote_port,
             is_ssh: false,
             full_path: "group/repository".to_owned(),
         }],
         failures: Vec::new(),
     };
+    if let Some(mismatched_remote_port) = mismatched_remote_port {
+        let mut mismatched = discovery.clone();
+        mismatched.identities[0].port = mismatched_remote_port;
+        assert!(matches!(
+            resolve_linked_account(&sql, mismatched).await,
+            Err(Error::RecordNotFound { .. })
+        ));
+    }
     let selected = resolve_linked_account(&sql, discovery).await.expect("matching origin selected");
     assert_eq!(selected.profile.account.web_origin, target_origin);
 }
 
 #[tokio::test]
 async fn cli_profile_match_distinguishes_ports() {
-    assert_profile_selected(&format!("https://{HOST}:8443")).await;
+    assert_profile_selected(
+        &format!("https://{HOST}:{NON_DEFAULT_HTTPS_PORT}"),
+        NON_DEFAULT_HTTPS_PORT,
+        Some(DEFAULT_HTTPS_PORT),
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn cli_profile_match_distinguishes_base_paths() {
-    assert_profile_selected(&format!("https://{HOST}:443/gitlab")).await;
+    assert_profile_selected(
+        &format!("https://{HOST}:{DEFAULT_HTTPS_PORT}/gitlab"),
+        DEFAULT_HTTPS_PORT,
+        None,
+    )
+    .await;
 }
 
 #[tokio::test]

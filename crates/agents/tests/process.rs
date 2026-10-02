@@ -47,6 +47,8 @@ const DESTRUCTOR_WAIT: Duration = Duration::from_secs(1);
 const SHORT_DRAIN: Duration = Duration::from_millis(100);
 const MONITOR_THREAD: &str = "gitvane-worker-process";
 const PANIC_TRIGGER: &str = "monitor-panic-trigger";
+const PANIC_RELEASE: &str = "monitor-panic-release";
+const PANIC_POLL_SECONDS: &str = "0.01";
 
 struct Authority(PathBuf, Option<PathBuf>);
 impl WorktreeAuthority for Authority {
@@ -340,7 +342,10 @@ async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
     let authority = Arc::new(PanickingAuthority(root.path().canonicalize().unwrap()));
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
     let worktree = service.register_worktree(authority).unwrap();
-    let script = format!("echo $$; touch {PANIC_TRIGGER}; exec sleep 60");
+    let script = format!(
+        "echo $$; while [ ! -e {PANIC_RELEASE} ]; do sleep {PANIC_POLL_SECONDS}; done; \
+         touch {PANIC_TRIGGER}; exec sleep 60"
+    );
     let (process, mut output) = start_owned_process(
         service.clone(),
         worktree,
@@ -358,6 +363,7 @@ async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
     assert!(!snapshot.is_empty());
     let (ids, _) = first_line(&mut output).await;
     assert_eq!(ids.len(), 1);
+    std::fs::write(root.path().join(PANIC_RELEASE), b"").unwrap();
     let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
     assert!(matches!(error.error, WorkerError::JoinFailed));
     assert!(group_gone(ids[0]));
@@ -389,13 +395,17 @@ async fn monitor_panic_does_not_wait_forever_after_process_group_kill_fails() {
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
     let worktree = service.register_worktree(authority).unwrap();
     let script = format!(
-        "exec perl -MPOSIX -e '$child = fork(); defined $child or die; \
-         if (!$child) {{ setpgid(0, 0) or die; exec \"sleep\", \"60\" }} \
-         setpgid(0, $child) or die; $| = 1; print \"$$ $child\\n\"; \
+        "exec perl -MPOSIX -e 'pipe($reader, $writer) or die; \
+         $child = fork(); defined $child or die; \
+         if (!$child) {{ close $reader; setpgid(0, 0) == 0 or die; \
+         syswrite($writer, \"x\", 1) == 1 or die; close $writer; exec \"sleep\", \"60\" }} \
+         close $writer; sysread($reader, $ready, 1) == 1 or die; close $reader; \
+         setpgid(0, $child) == 0 or die; $| = 1; print \"$$ $child\\n\"; \
+         while (! -e \"{PANIC_RELEASE}\") {{ select undef, undef, undef, {PANIC_POLL_SECONDS} }} \
          open my $marker, \">\", \"{PANIC_TRIGGER}\" or die; close $marker; sleep 60'"
     );
     let (process, mut output) = start_owned_process(
-        service,
+        service.clone(),
         worktree,
         "fixture-owner",
         "process-task",
@@ -412,13 +422,25 @@ async fn monitor_panic_does_not_wait_forever_after_process_group_kill_fails() {
     let original_group = Pid::from_raw(ids[0]).unwrap();
     let escaped_group = Pid::from_raw(ids[1]).unwrap();
     assert!(matches!(test_kill_process_group(original_group), Err(Errno::SRCH)));
+    std::fs::write(root.path().join(PANIC_RELEASE), b"").unwrap();
     let completion = tokio::time::timeout(DESTRUCTOR_WAIT, process.wait()).await;
     let _stopped = kill_process_group(escaped_group, Signal::KILL);
     if completion.is_err() {
         let _recovered = tokio::time::timeout(WAIT, process.wait()).await;
     }
     assert!(completion.is_ok());
-    assert!(matches!(completion.unwrap().unwrap_err().error, WorkerError::JoinFailed));
+    assert!(matches!(
+        completion.unwrap().unwrap_err().error,
+        WorkerError::StoppingFailed { cause, completion }
+            if matches!(*cause, WorkerError::JoinFailed)
+                && matches!(*completion, WorkerError::Operation(Error::Agent {
+                    operation: agents::WORKER_PROCESS_SIGNAL_OPERATION,
+                    ..
+                }))
+    ));
+    let snapshot = service.snapshot().unwrap();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(format!("{:?}", snapshot[0].status), "Quarantined");
 }
 
 fn text(updates: &[WorkerOutputUpdate], wanted: WorkerStream) -> String {

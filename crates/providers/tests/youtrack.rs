@@ -177,7 +177,7 @@ async fn search_results_reject_responses_over_the_requested_limit() {
         let request = String::from_utf8(request).expect("request text");
         let request_line = request.lines().next().expect("request line");
         assert!(request_line.starts_with("GET /api/issues?"));
-        assert!(request_line.contains("%24top=2"));
+        assert!(request_line.contains(&format!("%24top={REQUESTED_LIMIT}")));
         let body = serde_json::to_vec(&response).expect("response JSON");
         let headers = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

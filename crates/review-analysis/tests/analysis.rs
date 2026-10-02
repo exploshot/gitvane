@@ -100,13 +100,7 @@ fn fixture() -> Fixture {
             id: format!("file-{:04}", index + 1),
             path: (*path).to_string(),
             previous_path: None,
-            line_coverage: if *path == "src/large.rs" {
-                ReviewFileLineCoverage::Unavailable {
-                    reason: ReviewLineUnavailableReason::ProviderTooLarge,
-                }
-            } else {
-                ReviewFileLineCoverage::Complete
-            },
+            line_coverage: ReviewFileLineCoverage::Complete,
         })
         .collect();
     Fixture {
@@ -439,6 +433,24 @@ fn mode_only_coverage_requires_exact_tree_mode_evidence() {
 #[test]
 fn mixed_fixture_classification_and_unavailable_coverage_are_exact() {
     let fixture = fixture();
+    let mut false_unavailable = fixture.inventory.clone();
+    let large = false_unavailable
+        .files
+        .iter_mut()
+        .find(|file| file.path == "src/large.rs")
+        .expect("large fixture file exists");
+    large.line_coverage = ReviewFileLineCoverage::Unavailable {
+        reason: ReviewLineUnavailableReason::ProviderTooLarge,
+    };
+    let result = analyze_pull_request(
+        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+        &false_unavailable,
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason })
+            if reason == "review analysis inventory coverage contradicts the local diff"
+    ));
     let analysis = analyze_pull_request(
         fixture.directory.path().to_str().expect("fixture path is UTF-8"),
         &fixture.inventory,
@@ -468,18 +480,13 @@ fn mixed_fixture_classification_and_unavailable_coverage_are_exact() {
         ("types/model.d.ts", ReviewChangeKind::Type),
     ]);
     assert_eq!(actual, expected);
-    let unavailable = analysis
+    let large = analysis
         .files
         .iter()
         .find(|file| file.path == "src/large.rs")
-        .expect("unavailable fixture file exists");
-    assert!(unavailable.section_tree.is_none());
-    assert!(matches!(
-        unavailable.line_coverage,
-        ReviewFileLineCoverage::Unavailable {
-            reason: ReviewLineUnavailableReason::ProviderTooLarge
-        }
-    ));
+        .expect("large fixture file exists");
+    assert!(large.section_tree.is_some());
+    assert_eq!(large.line_coverage, ReviewFileLineCoverage::Complete);
     let assigned = analysis.stacks.iter().flat_map(|stack| stack.file_ids.iter()).count();
     assert!(assigned >= 11);
     assert_eq!(assigned, analysis.files.len());
@@ -608,18 +615,21 @@ fn density_projection_rejects_stale_override_nodes() {
     )
     .expect("analyze fixture");
     assert!(analysis.files.len() >= 11);
-    let unavailable = analysis
-        .files
-        .iter()
-        .find(|file| file.path == "src/large.rs")
-        .expect("unavailable fixture file exists");
     let unknown_file = BTreeSet::from([ReviewNodeId::File { file_id: "file-missing".to_string() }]);
     assert!(project_review_density(&analysis, ReviewDensity::One, &unknown_file).is_err());
-    let unavailable_section = BTreeSet::from([ReviewNodeId::Section {
-        file_id: unavailable.id.clone(),
+    let empty_fixture = empty_file_fixture();
+    let empty_analysis = analyze_pull_request(
+        empty_fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+        &empty_fixture.inventory,
+    )
+    .expect("analyze empty fixture");
+    assert_eq!(empty_analysis.files.len(), 1);
+    assert!(empty_analysis.files[0].section_tree.is_none());
+    let absent_section = BTreeSet::from([ReviewNodeId::Section {
+        file_id: empty_analysis.files[0].id.clone(),
         section_id: "section-0001".to_string(),
     }]);
-    assert!(project_review_density(&analysis, ReviewDensity::One, &unavailable_section).is_err());
+    assert!(project_review_density(&empty_analysis, ReviewDensity::One, &absent_section).is_err());
     let unknown_section = BTreeSet::from([ReviewNodeId::Section {
         file_id: analysis.files[0].id.clone(),
         section_id: "section-missing".to_string(),

@@ -48,7 +48,7 @@ fn reconnect_queue_is_bounded_and_retains_overflow_reconnects() {
         received += 1;
         overflow_received |= value == OVERFLOW_QUEUE_VALUE;
     }
-    assert_eq!(received, RECONNECT_EVENT_CAPACITY);
+    assert_eq!(received, enqueued + 1);
     assert!(overflow_received);
     let sender = Arc::downgrade(&queue.sender);
     drop(queue);

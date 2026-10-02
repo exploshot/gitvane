@@ -97,6 +97,14 @@ fn remote_rename_metadata_permission_error_propagates_for_resync() {
     .expect("removed file is absent at inspection time");
     assert!(!invalidated);
 
+    let vanished = notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::File))
+        .add_path(std::path::PathBuf::from("vanished-lock"));
+    let invalidated = topology_invalidated(&vanished, &HashSet::new(), &[], &[], &[], |_| {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    })
+    .expect("transient created file is absent at inspection time");
+    assert!(!invalidated);
+
     let path = std::path::PathBuf::from("inaccessible-renamed-path");
     let event = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Name(
         notify::event::RenameMode::Both,

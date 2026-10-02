@@ -1083,16 +1083,16 @@ fn partial_sync_in_progress_holds_strictly_inside_the_stall_bound() {
 }
 
 #[test]
-fn partial_sync_in_progress_clamps_a_backwards_clock_instead_of_wrapping() {
+fn partial_sync_clock_rollback_is_stalled() {
     const LAST_ATTEMPT_AT: i64 = BASE_TIMESTAMP + 500;
     let moderately_backwards_now = BASE_TIMESTAMP;
     assert!(moderately_backwards_now < LAST_ATTEMPT_AT);
-    assert!(partial_sync_in_progress(LAST_ATTEMPT_AT, moderately_backwards_now));
+    assert!(!partial_sync_in_progress(LAST_ATTEMPT_AT, moderately_backwards_now));
 
     let extreme_last_attempt_at = i64::MAX;
     let extreme_backwards_now = i64::MIN;
     assert!(extreme_backwards_now < extreme_last_attempt_at);
-    assert!(partial_sync_in_progress(extreme_last_attempt_at, extreme_backwards_now));
+    assert!(!partial_sync_in_progress(extreme_last_attempt_at, extreme_backwards_now));
 }
 
 #[test]

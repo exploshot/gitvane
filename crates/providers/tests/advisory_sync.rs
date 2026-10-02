@@ -455,13 +455,14 @@ async fn verified_archive_yields_shared_ingestion_records() {
 }
 
 #[tokio::test]
-async fn invalid_ranges_and_missing_licences_refuse_ingestion() {
+async fn invalid_ranges_and_conflicting_licences_refuse_ingestion() {
     let mut population = 0;
     for extra in [
-        serde_json::json!({}),
-        serde_json::json!({"license": "CC0-1.0", "affected": [{"package": {"ecosystem": "npm", "name": "public-package"}, "ranges": [{"type": "SEMVER", "events": [{"fixed": "1.0.0"}]}]}]}),
+        serde_json::json!({"affected": [{"package": {"ecosystem": "npm", "name": "public-package"}, "ranges": [{"type": "SEMVER", "events": [{"fixed": "1.0.0"}]}]}]}),
+        serde_json::json!({"license": "MIT", "database_specific": {"license": "CC0-1.0"}}),
     ] {
         let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+        record["license"] = serde_json::json!("CC0-1.0");
         for (key, value) in extra.as_object().expect("object") {
             record[key] = value.clone();
         }
@@ -478,18 +479,58 @@ async fn invalid_ranges_and_missing_licences_refuse_ingestion() {
         let AdvisoryDownload::Staged(mut staged) = downloaded else {
             panic!("expected staged archive");
         };
-        assert!(staged.inspection.accepted_records >= MIN_FIXTURE_RECORDS);
-        let mut iterator = staged.packages().expect("iterator");
         assert!(matches!(
-            iterator.next().expect("one record").expect_err("cannot represent"),
+            staged.packages().err().expect("cannot normalize archive"),
             Error::DependencyInsights {
                 reason: DependencyInsightsRejection::AdvisoryRecordInvalid { .. }
             }
         ));
-        assert!(iterator.next().is_none());
+        assert!(staged.inspection.rejected_records >= MIN_FIXTURE_RECORDS);
         population += 1;
     }
     assert!(population > 0);
+}
+
+#[test]
+fn inspection_rejects_records_without_a_normalizable_licence() {
+    let bytes = bundle(RECORD_NAME, RECORD, zip::CompressionMethod::Stored);
+    let inspection = inspect_archive(Cursor::new(bytes), Ecosystem::Npm).expect("inspection");
+    assert!(inspection.accepted_records + inspection.rejected_records >= MIN_FIXTURE_RECORDS);
+    assert_eq!(inspection.accepted_records, 0);
+    assert_eq!(inspection.rejected_records, 1);
+}
+
+#[tokio::test]
+async fn unknown_severity_does_not_erase_a_supported_cvss_vector() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["license"] = serde_json::json!("CC0-1.0");
+    record["severity"] = serde_json::json!([
+        {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"},
+        {"type": "VENDOR", "score": "critical"}
+    ]);
+    let bytes = bundle(
+        RECORD_NAME,
+        &serde_json::to_vec(&record).expect("json"),
+        zip::CompressionMethod::Stored,
+    );
+    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
+    let downloaded =
+        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
+            .await
+            .expect("download");
+    let AdvisoryDownload::Staged(mut staged) = downloaded else {
+        panic!("expected staged archive");
+    };
+    let packages: Vec<_> =
+        staged.packages().expect("iterator").collect::<Result<_>>().expect("normalized");
+    assert!(packages.len() as u64 >= MIN_FIXTURE_RECORDS);
+    assert_eq!(
+        packages[0].finding.severity,
+        shared_types::AdvisorySeverity::Known {
+            scale: shared_types::AdvisorySeverityScale::Cvss3,
+            vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H".into(),
+        }
+    );
 }
 
 #[tokio::test]

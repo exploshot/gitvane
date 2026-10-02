@@ -90,6 +90,7 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
     let mut nodes = 0;
     check_value(name, &value, &mut nodes)?;
     let record: Record = serde_json::from_slice(bytes).map_err(|error| invalid(name, error))?;
+    validate_licence(name, &record)?;
     identifier(name, &record.id)?;
     text(name, &record.modified, MAX_TIMESTAMP_BYTES)?;
     if let Some(withdrawn) = record.withdrawn {
@@ -274,6 +275,20 @@ const INVALID_RANGE_EVENTS: &str = "invalid or unsupported advisory range events
 const OSV_ALL_VERSIONS: &str = "0";
 const OSV_UNBOUNDED_LIMIT: &str = "*";
 
+fn validate_licence(name: &str, record: &Record) -> Result<String> {
+    let database_licence =
+        record.database_specific.as_ref().and_then(|value| value.license.as_ref());
+    let licence = match (record.license.as_ref(), database_licence) {
+        (Some(first), Some(second)) if first != second => {
+            return Err(invalid(name, "conflicting licence attribution"));
+        }
+        (Some(value), _) | (None, Some(value)) => value.clone(),
+        (None, None) => return Err(invalid(name, MISSING_LICENCE)),
+    };
+    text(name, &licence, MAX_LICENCE_BYTES)?;
+    Ok(licence)
+}
+
 pub(super) fn normalize_record(
     name: &str,
     bytes: &[u8],
@@ -288,15 +303,7 @@ pub(super) fn normalize_record(
         .checked_mul(bytes.len())
         .ok_or_else(|| invalid(name, "normalized record size overflow"))?;
     count(name, normalized_bound, MAX_NORMALIZED_BATCH_BYTES)?;
-    let database_licence = record.database_specific.and_then(|value| value.license);
-    let licence = match (record.license, database_licence) {
-        (Some(first), Some(second)) if first != second => {
-            return Err(invalid(name, "conflicting licence attribution"));
-        }
-        (Some(value), _) | (None, Some(value)) => value,
-        (None, None) => return Err(invalid(name, MISSING_LICENCE)),
-    };
-    text(name, &licence, MAX_LICENCE_BYTES)?;
+    let licence = validate_licence(name, &record)?;
     let mut aliases: Vec<_> = record.aliases.into_iter().flatten().collect();
     aliases.sort();
     aliases.dedup();
@@ -362,7 +369,7 @@ fn normalized_severity(
         let scale = match value.kind.as_str() {
             "CVSS_V3" => AdvisorySeverityScale::Cvss3,
             "CVSS_V4" => AdvisorySeverityScale::Cvss4,
-            _ => return Ok(AdvisorySeverity::Unavailable),
+            _ => continue,
         };
         let next = AdvisorySeverity::Known { scale, vector: value.score.clone() };
         if result != AdvisorySeverity::Unavailable && result != next {

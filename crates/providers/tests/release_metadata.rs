@@ -142,6 +142,7 @@ use std::sync::Arc;
 const FALLBACK_RETRY_SECONDS: u64 = 60;
 const MIN_RETRY_SECONDS: u64 = 1;
 const MAX_RETRY_SECONDS: u64 = 86_400;
+const MAX_COOLDOWN_LOOKUP_WAIT_MILLIS: u64 = 100;
 const MIN_MALFORMED_CONSTRAINT_CASES: usize = 5;
 
 #[test]
@@ -257,6 +258,45 @@ async fn token_absent_uses_unauthenticated_path_and_reports_rate_limit() {
             assert_eq!(headers[USER_AGENT], RELEASE_USER_AGENT);
         }
     }
+}
+
+#[tokio::test]
+async fn long_registry_cooldown_returns_rate_limit_without_waiting_for_timeout() {
+    let identity = identities()
+        .into_iter()
+        .find(|identity| identity.source.is_public_registry())
+        .expect("public fixture");
+    let mut headers = HeaderMap::new();
+    headers.insert(RETRY_AFTER, HeaderValue::from_static("86400"));
+    let http = FakeHttp::response(StatusCode::TOO_MANY_REQUESTS, b"", headers, None);
+    let transport = RegistryReleaseTransport::new(http.clone());
+    let first =
+        lookup_release(&online_settings(), &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
+            .await
+            .expect_err("initial rate limit");
+    assert!(matches!(
+        first,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ReleaseRateLimited {
+                retry_after_seconds: Some(MAX_RETRY_SECONDS),
+                ..
+            }
+        }
+    ));
+    let second = tokio::time::timeout(
+        std::time::Duration::from_millis(MAX_COOLDOWN_LOOKUP_WAIT_MILLIS),
+        lookup_release(&online_settings(), &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport),
+    )
+    .await
+    .expect("cooldown result must be prompt")
+    .expect_err("cooldown remains rate limited");
+    assert!(matches!(
+        second,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ReleaseRateLimited { .. }
+        }
+    ));
+    assert_eq!(http.requests.lock().expect("requests").len(), 1);
 }
 
 #[tokio::test]

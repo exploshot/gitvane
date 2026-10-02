@@ -7,7 +7,7 @@ use shared_types::dependency_insights::{
     MAX_DEPENDENCY_PATH_BYTES,
 };
 
-use super::{invalid, record::validate_record, rejected};
+use super::{invalid, record::normalize_record, rejected};
 
 pub const MAX_ADVISORY_ARCHIVE_ENTRIES: usize = 60_000;
 pub const MAX_ADVISORY_COMPRESSION_RATIO: u64 = 200;
@@ -104,8 +104,8 @@ pub fn inspect_archive<R: Read + Seek>(
         }
         inspection.uncompressed_bytes += actual;
         check_total(inspection.uncompressed_bytes)?;
-        match validate_record(&name, &bytes, ecosystem) {
-            Ok(()) => inspection.accepted_records += 1,
+        match normalize_record(&name, &bytes, ecosystem) {
+            Ok(_) => inspection.accepted_records += 1,
             Err(Error::DependencyInsights {
                 reason: reason @ DependencyInsightsRejection::AdvisoryRecordInvalid { .. },
             }) => {

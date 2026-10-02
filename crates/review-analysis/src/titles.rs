@@ -98,11 +98,23 @@ pub(crate) fn node_title(graph: &RelationGraph, index: usize) -> Result<String> 
     {
         return Ok(format!("Imports {specifier}"));
     }
-    for kind in [ReviewRelationKind::GeneratedFrom, ReviewRelationKind::ConfigConsumer] {
-        if let Some((source, _)) = strongest_incoming(graph, index, kind)? {
-            let origin = basename(&graph.facts(source)?.path).to_string();
-            return Ok(format!("Regenerated from {origin}"));
+    if let Some((source, _)) = strongest_incoming(graph, index, ReviewRelationKind::GeneratedFrom)?
+    {
+        let origin = basename(&graph.facts(source)?.path).to_string();
+        return Ok(format!("Regenerated from {origin}"));
+    }
+    let configuration_consumer =
+        strongest_incoming(graph, index, ReviewRelationKind::ConfigConsumer)?;
+    let configuration_consumer = match configuration_consumer {
+        Some(relation) => Some(relation),
+        None if facts.file_index != index => {
+            strongest_incoming(graph, facts.file_index, ReviewRelationKind::ConfigConsumer)?
         }
+        None => None,
+    };
+    if let Some((source, _)) = configuration_consumer {
+        let origin = basename(&graph.facts(source)?.path).to_string();
+        return Ok(format!("Consumes configuration from {origin}"));
     }
     let additions = facts.additions;
     let deletions = facts.deletions;

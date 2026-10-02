@@ -1559,11 +1559,11 @@ fn corrupt_tree_publication_preserves_previous_published_pair() {
             let source = Repository::open_bare(&fixture.source).unwrap();
             let tree = source.find_commit(next.head).unwrap().tree_id().to_string();
             const PREFIX_BYTES: usize = 2;
-            fs::write(
-                repo.path().join("objects").join(&tree[..PREFIX_BYTES]).join(&tree[PREFIX_BYTES..]),
-                b"corrupt tree",
-            )
-            .unwrap();
+            let object =
+                repo.path().join("objects").join(&tree[..PREFIX_BYTES]).join(&tree[PREFIX_BYTES..]);
+            const WRITABLE_OBJECT_MODE: u32 = 0o644;
+            fs::set_permissions(&object, fs::Permissions::from_mode(WRITABLE_OBJECT_MODE)).unwrap();
+            fs::write(&object, b"corrupt tree").unwrap();
             Ok(())
         });
     assert!(matches!(reason(refusal), Rejection::MissingCommit | Rejection::CorruptRepository));

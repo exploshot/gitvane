@@ -38,6 +38,7 @@ const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 const RECONNECT_ATTEMPTS: usize = 3;
 const RECONNECT_DELAY: Duration = Duration::from_millis(500);
 const RECONNECT_EVENT_CAPACITY: usize = 16;
+const MAX_PENDING_RECONNECT_EVENTS: usize = RECONNECT_EVENT_CAPACITY * 2;
 type SessionKey = (String, String);
 struct ReconnectQueue<T> {
     sender: Arc<mpsc::Sender<(SessionKey, T)>>,
@@ -62,7 +63,11 @@ impl<T> ReconnectQueue<T> {
     }
 
     fn reserve(&self, key: &SessionKey) -> bool {
-        super::recover(&self.pending).insert(key.clone())
+        let mut pending = super::recover(&self.pending);
+        if pending.len() >= MAX_PENDING_RECONNECT_EVENTS {
+            return false;
+        }
+        pending.insert(key.clone())
     }
 
     fn push_reserved(&self, key: SessionKey, value: T) -> QueuePush<T> {

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use git_engine::{ReviewDiffFileEvidence, review_commit_pair_present};
 use shared_errors::{Error, Result, ReviewCaptureRejection};
-use shared_types::{DiffFileStatus, validate_repository_path};
+use shared_types::{DiffFileStatus, validate_oid, validate_repository_path};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewInventorySnapshot {
@@ -51,6 +51,10 @@ pub fn select_review_inventory(
     if fence.before != fence.after {
         return Err(refused(ReviewCaptureRejection::FenceChangedDuringCapture));
     }
+    let base_oid = fence.base_oid.as_str();
+    let head_oid = fence.before.head_oid.as_str();
+    validate_oid(base_oid, "review base oid")?;
+    validate_oid(head_oid, "review head oid")?;
     let incomplete = !fence.provider_complete;
     let Some(path) = linked_repository else {
         return if incomplete {
@@ -59,8 +63,6 @@ pub fn select_review_inventory(
             Ok(ReviewInventorySelection::Provider)
         };
     };
-    let base_oid = fence.base_oid.as_str();
-    let head_oid = fence.before.head_oid.as_str();
     match probe_commit_pair(path, base_oid, head_oid) {
         CommitPairProbe::Present => {}
         CommitPairProbe::Missing if incomplete => {
@@ -68,7 +70,10 @@ pub fn select_review_inventory(
         }
         CommitPairProbe::Missing => return Ok(ReviewInventorySelection::Provider),
         CommitPairProbe::Unavailable(error) if incomplete => return Err(error),
-        CommitPairProbe::Unavailable(_error) => return Ok(ReviewInventorySelection::Provider),
+        CommitPairProbe::Unavailable(error) => {
+            eprintln!("linked repository unavailable for review inventory: {error}");
+            return Ok(ReviewInventorySelection::Provider);
+        }
     };
     let inventory =
         ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(path, base_oid, head_oid)?;

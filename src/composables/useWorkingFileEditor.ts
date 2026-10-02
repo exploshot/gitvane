@@ -203,7 +203,7 @@ export function useWorkingFileEditor(
     const current = version.value
     const key = activeKey
     if (phase.value !== 'editing' || file === null || current === null || key === null) return
-    if (!editable.value) return
+    if (!editable.value || !dirty.value) return
     if (byteLength(content.value) > SOURCE_EDIT.maximumBytes) {
       error.value = SOURCE_EDIT_COPY.tooLarge
       return

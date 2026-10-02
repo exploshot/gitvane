@@ -23,6 +23,8 @@ const RUST_MODULE_FILE_SUFFIX: &str = ".rs";
 const RUST_MODULE_DIRECTORY_SUFFIX: &str = "/mod.rs";
 const SCRIPT_INDEX_SUFFIX: &str = "/index";
 const TEST_FILE_SUFFIX: &str = ".test";
+const SPEC_FILE_SUFFIX: &str = ".spec";
+const STORY_FILE_SUFFIX: &str = ".stories";
 const JAVASCRIPT_EXTENSION: &str = "js";
 const JAVASCRIPT_SUFFIX: &str = ".js";
 const TYPESCRIPT_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
@@ -725,10 +727,13 @@ fn test_relations(
 
 fn test_subject_stem(path: &str) -> Option<&str> {
     let stem = path_stem(path)?;
-    match stem.strip_suffix(TEST_FILE_SUFFIX) {
-        Some(stem) => Some(stem),
-        None => Some(stem),
+    let lower = stem.to_ascii_lowercase();
+    for suffix in [TEST_FILE_SUFFIX, SPEC_FILE_SUFFIX, STORY_FILE_SUFFIX] {
+        if lower.ends_with(suffix) {
+            return stem.get(..stem.len() - suffix.len());
+        }
     }
+    Some(stem)
 }
 
 fn directory_prefixes(path: &str) -> Vec<String> {

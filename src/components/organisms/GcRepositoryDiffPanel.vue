@@ -71,7 +71,9 @@ watch(editorPhase, (next, previous) => {
 
 function onInput(event: Event): void {
   const target = event.target
-  if (target instanceof HTMLTextAreaElement) editor.update(applyTextareaEdit(editorContent.value, target.value))
+  if (!(target instanceof HTMLTextAreaElement)) return
+  editor.update(applyTextareaEdit(editorContent.value, target.value))
+  if (editorError.value === SOURCE_EDIT_COPY.tooLarge) target.value = textareaContent.value
 }
 </script>
 

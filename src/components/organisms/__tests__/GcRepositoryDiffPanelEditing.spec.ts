@@ -90,6 +90,20 @@ describe('working file editing in the diff panel', () => {
     expect(wrapper.find(EDIT).exists()).toBe(true)
   })
 
+  it('restores the visible draft when an oversized paste is rejected', async () => {
+    const { wrapper } = panel()
+    await openEditor(wrapper)
+    await wrapper.get(INPUT).setValue(EDITED)
+    await wrapper.get(INPUT).setValue('é'.repeat(SOURCE_EDIT.maximumBytes / 2 + 1))
+
+    expect((wrapper.get(INPUT).element as HTMLTextAreaElement).value).toBe(EDITED)
+    expect(wrapper.get(ERROR).text()).toBe(SOURCE_EDIT_COPY.tooLarge)
+    expect(readDraft(draftKey('/repo', 'after.ts'))?.content).toBe(EDITED)
+
+    await wrapper.setProps({ path: 'another.ts' })
+    expect(readDraft(draftKey('/repo', 'after.ts'))?.content).toBe(EDITED)
+  })
+
   it('keeps the draft visible and names the stale reason when the save is refused', async () => {
     const { wrapper, save } = panel()
     save.mockResolvedValue(STALE)

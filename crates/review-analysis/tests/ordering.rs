@@ -660,6 +660,46 @@ fn dotted_test_file_matches_its_full_source_stem() {
 }
 
 #[test]
+fn spec_and_story_files_match_their_source_stem() {
+    const SOURCE: &str = "src/foo.bar.ts";
+    const SPEC: &str = "src/foo.bar.spec.ts";
+    const STORY: &str = "src/foo.bar.stories.ts";
+    const UPPERCASE_TEST: &str = "src/foo.bar.TEST.ts";
+    const EXPECTED_FILES: usize = 4;
+    const EXPECTED_RELATIONS: usize = 3;
+    let fixture = dynamic_fixture(
+        &[
+            (SOURCE.to_string(), "export const before = 0;\n".to_string()),
+            (SPEC.to_string(), "const before = 0;\n".to_string()),
+            (STORY.to_string(), "const before = 0;\n".to_string()),
+            (UPPERCASE_TEST.to_string(), "const before = 0;\n".to_string()),
+        ],
+        &[
+            (SOURCE.to_string(), "export const after = 1;\n".to_string()),
+            (SPEC.to_string(), "const after = 1;\n".to_string()),
+            (STORY.to_string(), "const after = 1;\n".to_string()),
+            (UPPERCASE_TEST.to_string(), "const after = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::TestSubject)
+        .collect::<Vec<_>>();
+
+    assert!(analysis.files.len() >= EXPECTED_FILES);
+    assert!(relations.len() >= EXPECTED_RELATIONS);
+    assert_eq!(relations.len(), EXPECTED_RELATIONS);
+    for test in [SPEC, STORY, UPPERCASE_TEST] {
+        assert!(relations.iter().any(|relation| {
+            relation.from_node_id == file_node(&analysis, SOURCE)
+                && relation.to_node_id == file_node(&analysis, test)
+        }));
+    }
+}
+
+#[test]
 fn python_stub_and_windows_scripts_produce_symbol_relations() {
     const STUB: &str = "src/stub.pyi";
     const WINDOWS_SCRIPT: &str = "src/window.pyw";

@@ -101,6 +101,17 @@ fn complete_provider_inventory_survives_an_unavailable_linked_repository() {
 }
 
 #[test]
+fn complete_provider_inventory_rejects_a_malformed_commit_pair() {
+    let (_directory, mut fence) = fixture(1);
+    fence.provider_complete = true;
+    fence.base_oid = "invalid".to_owned();
+    assert!(matches!(
+        select_review_inventory(&fence, Some("/missing-linked-repository")),
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[test]
 fn moving_comparison_fence_is_refused() {
     let (directory, mut fence) = fixture(1);
     fence.after.head_oid = fence.before.target_tip.clone();

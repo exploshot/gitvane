@@ -22,6 +22,7 @@ const RUST_DIRECTORY_MODULE: &str = "mod.rs";
 const RUST_MODULE_FILE_SUFFIX: &str = ".rs";
 const RUST_MODULE_DIRECTORY_SUFFIX: &str = "/mod.rs";
 const SCRIPT_INDEX_SUFFIX: &str = "/index";
+const TEST_FILE_SUFFIX: &str = ".test";
 const JAVASCRIPT_EXTENSION: &str = "js";
 const JAVASCRIPT_SUFFIX: &str = ".js";
 const TYPESCRIPT_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
@@ -682,7 +683,7 @@ fn test_relations(
         if !test_kind(file.change_kind) {
             continue;
         }
-        let Some(stem) = path_stem(&file.path) else {
+        let Some(stem) = test_subject_stem(&file.path) else {
             continue;
         };
         let test_extension = path_extension(&file.path).map(str::to_ascii_lowercase);
@@ -720,6 +721,14 @@ fn test_relations(
         );
     }
     directory_lookups
+}
+
+fn test_subject_stem(path: &str) -> Option<&str> {
+    let stem = path_stem(path)?;
+    match stem.strip_suffix(TEST_FILE_SUFFIX) {
+        Some(stem) => Some(stem),
+        None => Some(stem),
+    }
 }
 
 fn directory_prefixes(path: &str) -> Vec<String> {

@@ -19,7 +19,7 @@ const PYTHON_TRIPLE_QUOTE_WIDTH: usize = 3;
 
 const RUST_EXTENSIONS: [&str; 1] = ["rs"];
 const SCRIPT_EXTENSIONS: [&str; 7] = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue"];
-const PYTHON_EXTENSIONS: [&str; 1] = ["py"];
+const PYTHON_EXTENSIONS: [&str; 3] = ["py", "pyi", "pyw"];
 const GO_EXTENSIONS: [&str; 1] = ["go"];
 
 const RUST_DEFINITION_KEYWORDS: [&str; 10] =
@@ -164,7 +164,7 @@ pub(crate) fn path_extension(path: &str) -> Option<&str> {
 
 pub(crate) fn path_stem(path: &str) -> Option<&str> {
     let name = path.rsplit('/').next()?;
-    match name.split_once('.') {
+    match name.rsplit_once('.') {
         Some((stem, _)) => Some(stem),
         None => Some(name),
     }

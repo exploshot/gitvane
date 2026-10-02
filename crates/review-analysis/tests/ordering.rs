@@ -89,6 +89,10 @@ const CONFIG_CONSUMER_SECTION_COUNT: usize = 1;
 const RESTRICTED_VISIBILITY_RELATION_COUNT: usize = 1;
 const MULTILINE_RUST_IMPORT_RELATION_COUNT: usize = 1;
 const JAVASCRIPT_SPECIFIER_TYPESCRIPT_RELATION_COUNT: usize = 1;
+const DOTTED_TEST_SUBJECT_FILE_COUNT: usize = 3;
+const DOTTED_TEST_SUBJECT_RELATION_COUNT: usize = 1;
+const PYTHON_EXTENSION_FILE_COUNT: usize = 3;
+const PYTHON_EXTENSION_SYMBOL_RELATION_COUNT: usize = 2;
 
 struct Fixture {
     directory: TempDir,
@@ -621,6 +625,89 @@ fn test_subject_prefers_matching_extension_and_rejects_ambiguous_extensions() {
     assert_eq!(test_relations[0].from_node_id, file_node(&analysis, TYPESCRIPT));
     assert_eq!(test_relations[0].to_node_id, file_node(&analysis, TEST));
     assert_ne!(test_relations[0].from_node_id, file_node(&analysis, JAVASCRIPT));
+}
+
+#[test]
+fn dotted_test_file_matches_its_full_source_stem() {
+    const EXPECTED_SOURCE: &str = "src/foo.bar.ts";
+    const WRONG_SOURCE: &str = "src/foo.baz.ts";
+    const TEST: &str = "src/foo.bar.test.ts";
+    let fixture = dynamic_fixture(
+        &[
+            (EXPECTED_SOURCE.to_string(), "export const beforeBar = 0;\n".to_string()),
+            (WRONG_SOURCE.to_string(), "export const beforeBaz = 0;\n".to_string()),
+            (TEST.to_string(), "const beforeTest = 0;\n".to_string()),
+        ],
+        &[
+            (EXPECTED_SOURCE.to_string(), "export const afterBar = 1;\n".to_string()),
+            (WRONG_SOURCE.to_string(), "export const afterBaz = 1;\n".to_string()),
+            (TEST.to_string(), "const afterTest = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let test_relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::TestSubject)
+        .collect::<Vec<_>>();
+
+    assert!(analysis.files.len() >= DOTTED_TEST_SUBJECT_FILE_COUNT);
+    assert!(test_relations.len() >= DOTTED_TEST_SUBJECT_RELATION_COUNT);
+    assert_eq!(test_relations.len(), DOTTED_TEST_SUBJECT_RELATION_COUNT);
+    assert_eq!(test_relations[0].from_node_id, file_node(&analysis, EXPECTED_SOURCE));
+    assert_eq!(test_relations[0].to_node_id, file_node(&analysis, TEST));
+    assert_ne!(test_relations[0].from_node_id, file_node(&analysis, WRONG_SOURCE));
+}
+
+#[test]
+fn python_stub_and_windows_scripts_produce_symbol_relations() {
+    const STUB: &str = "src/stub.pyi";
+    const WINDOWS_SCRIPT: &str = "src/window.pyw";
+    const CALLER: &str = "src/caller.py";
+    const STUB_SYMBOL: &str = "stub_api";
+    const WINDOWS_SYMBOL: &str = "window_api";
+    let fixture = dynamic_fixture(
+        &[
+            (STUB.to_string(), "def stub_api(value):\n    return value\n".to_string()),
+            (WINDOWS_SCRIPT.to_string(), "def window_api(value):\n    return value\n".to_string()),
+            (
+                CALLER.to_string(),
+                "def call_apis():\n    stub_api(1)\n    window_api(2)\n".to_string(),
+            ),
+        ],
+        &[
+            (STUB.to_string(), "def stub_api(value):\n    return value + 1\n".to_string()),
+            (
+                WINDOWS_SCRIPT.to_string(),
+                "def window_api(value):\n    return value + 1\n".to_string(),
+            ),
+            (
+                CALLER.to_string(),
+                "def call_apis():\n    stub_api(3)\n    window_api(4)\n".to_string(),
+            ),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let symbol_relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::SymbolDefUse)
+        .collect::<Vec<_>>();
+
+    assert!(analysis.files.len() >= PYTHON_EXTENSION_FILE_COUNT);
+    assert!(symbol_relations.len() >= PYTHON_EXTENSION_SYMBOL_RELATION_COUNT);
+    assert!(symbol_relations.iter().any(|relation| {
+        relation.from_node_id == file_node(&analysis, STUB)
+            && relation.to_node_id == file_node(&analysis, CALLER)
+            && relation.evidence
+                == ReviewRelationEvidence::SharedSymbol { symbol: STUB_SYMBOL.to_string() }
+    }));
+    assert!(symbol_relations.iter().any(|relation| {
+        relation.from_node_id == file_node(&analysis, WINDOWS_SCRIPT)
+            && relation.to_node_id == file_node(&analysis, CALLER)
+            && relation.evidence
+                == ReviewRelationEvidence::SharedSymbol { symbol: WINDOWS_SYMBOL.to_string() }
+    }));
 }
 
 #[test]

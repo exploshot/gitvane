@@ -1,6 +1,5 @@
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 
-/** One or more worktrees sharing a HEAD, anchored at that commit's index. */
 export interface WorktreeRowGroup {
   commitPosition: number
   worktrees: readonly GraphWorktree[]

@@ -64,6 +64,8 @@ const RETENTION_DAYS: i64 = 90;
 const INVALID_RETENTION_DAYS: i64 = 7;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_INVALID_HEADS_PER_PULL_REQUEST: usize = 3;
+const INVALID_HEAD_OVERFLOW_PROBE_ROWS: i64 = 1;
+const INVALID_HEAD_PRUNE_BATCH_SIZE: i64 = 128;
 const TEAMMATE_LIST_OVERFLOW_PROBE_ROWS: i64 = 1;
 const MAX_CANDIDATE_METADATA_BYTES: usize = 65_536;
 const DECODED_PAGE_MEMORY_MULTIPLIER: usize = 4;
@@ -964,19 +966,33 @@ fn prune(connection: &mut SqliteConnection, pull_request_id: &RecordId, now: i64
     .execute(connection)
     .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
 
-    let invalid_ids: Vec<RecordId> = review_analysis::table
+    let newest_invalid_ids: Vec<RecordId> = review_analysis::table
         .filter(review_analysis::pull_request_id.eq(pull_request_id))
         .filter(review_analysis::is_valid.eq(false))
-        .order(review_analysis::invalidated_at.desc())
+        .order((review_analysis::invalidated_at.desc(), review_analysis::id.desc()))
         .select(review_analysis::id)
+        .limit(MAX_INVALID_HEADS_PER_PULL_REQUEST as i64 + INVALID_HEAD_OVERFLOW_PROBE_ROWS)
         .load(connection)
         .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
-    if invalid_ids.len() > MAX_INVALID_HEADS_PER_PULL_REQUEST {
-        diesel::delete(review_analysis::table.filter(review_analysis::id.eq_any(
-            invalid_ids.into_iter().skip(MAX_INVALID_HEADS_PER_PULL_REQUEST).collect::<Vec<_>>(),
-        )))
-        .execute(connection)
-        .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    if newest_invalid_ids.len() <= MAX_INVALID_HEADS_PER_PULL_REQUEST {
+        return Ok(());
+    }
+    loop {
+        let invalid_ids: Vec<RecordId> = review_analysis::table
+            .filter(review_analysis::pull_request_id.eq(pull_request_id))
+            .filter(review_analysis::is_valid.eq(false))
+            .order((review_analysis::invalidated_at.desc(), review_analysis::id.desc()))
+            .select(review_analysis::id)
+            .limit(INVALID_HEAD_PRUNE_BATCH_SIZE)
+            .offset(MAX_INVALID_HEADS_PER_PULL_REQUEST as i64)
+            .load(connection)
+            .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+        if invalid_ids.is_empty() {
+            break;
+        }
+        diesel::delete(review_analysis::table.filter(review_analysis::id.eq_any(invalid_ids)))
+            .execute(connection)
+            .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
     }
     Ok(())
 }

@@ -48,6 +48,7 @@ const FAILED_STATE_WITHOUT_REASON: &str = "failed inbox state missing failure re
 const UNLISTED_INBOX_ACCOUNT: &str = "inbox row belongs to an account that was not requested";
 const MISSING_NEXT_CHECKPOINT: &str = "pull request inbox next cursor carries no checkpoint";
 const POLL_INTERVAL_UNREPRESENTABLE: &str = "provider poll interval is unrepresentable as u32";
+const POLL_SCHEDULE_UNREPRESENTABLE: &str = "provider poll schedule is unrepresentable";
 
 type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 
@@ -486,11 +487,7 @@ async fn poll_account<S: PullRequestInboxSource>(
     };
     let now = clock.unix_seconds()?;
     let (triggered, poll_interval) = match &polled.signal {
-        InboxSignal::Changed { poll_interval } => (
-            polled.pending.iter().any(|capture| capture.stored().is_some())
-                || fallback_sweep_due(&states, account, now),
-            *poll_interval,
-        ),
+        InboxSignal::Changed { poll_interval } => (true, *poll_interval),
         InboxSignal::Unchanged { poll_interval } => (false, *poll_interval),
         InboxSignal::Unsupported => (fallback_sweep_due(&states, account, now), None),
     };
@@ -523,22 +520,40 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
     clock: &dyn Clock,
 ) -> Result<PrInboxPollOutcome, Error> {
     let mut changed_connection_ids = Vec::new();
-    let mut next_poll_after_seconds = MIN_PR_INBOX_POLL_SECONDS;
+    let connection_ids: Vec<String> =
+        accounts.iter().map(|account| account.id.connection_id.clone()).collect();
+    gate.retain_account_polls(&connection_ids).await;
     for account in accounts {
         let lock = gate.account_lock(&account.id.connection_id).await;
         let _held = lock.lock().await;
-        match &account.source {
+        let now = clock.unix_seconds()?;
+        if !gate.account_poll_due(&account.id.connection_id, now).await {
+            continue;
+        }
+        let poll_interval = match &account.source {
             Ok(source) => {
                 let polled = poll_account(store, &account.id, source, clock).await?;
                 if polled.changed {
                     changed_connection_ids.push(account.id.connection_id.clone());
                 }
-                next_poll_after_seconds =
-                    next_poll_after_seconds.max(poll_seconds(polled.poll_interval)?);
+                poll_seconds(polled.poll_interval)?
             }
-            Err(error) => record_account_failure(store, &account.id, error, clock).await?,
-        }
+            Err(error) => {
+                record_account_failure(store, &account.id, error, clock).await?;
+                MIN_PR_INBOX_POLL_SECONDS
+            }
+        };
+        let scheduled_at = clock.unix_seconds()?;
+        let next_poll = scheduled_at.checked_add(i64::from(poll_interval)).ok_or_else(|| {
+            Error::Validation { reason: POLL_SCHEDULE_UNREPRESENTABLE.to_owned() }
+        })?;
+        gate.schedule_account_poll(&account.id.connection_id, next_poll).await;
     }
+    let now = clock.unix_seconds()?;
+    let next_poll_after_seconds = match gate.next_poll_delay_seconds(&connection_ids, now).await? {
+        Some(delay) => delay.max(MIN_PR_INBOX_POLL_SECONDS),
+        None => MIN_PR_INBOX_POLL_SECONDS,
+    };
     let changed = !changed_connection_ids.is_empty();
     if changed {
         sink.inbox_changed(PrInboxChangedEvent { connection_ids: changed_connection_ids })?;

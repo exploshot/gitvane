@@ -61,7 +61,8 @@ const SQL_APP_DIRECTORY: &str = "app";
 const DEEP_PATH_ORIGIN: &str = "https://git.example.com:443/a/b/c/d/e/f/g/h/i";
 const SIGNAL_REQUEST_KEY: &str = "https://api.github.com/notifications";
 const SIGNAL_ETAG: &str = "\"inbox-etag\"";
-const PROVIDER_POLL_SECONDS: u64 = 120;
+const PROVIDER_POLL_SECONDS: u32 = 120;
+const SLOW_PROVIDER_POLL_SECONDS: u64 = 3_600;
 const BUCKET_COUNT: usize = 2;
 const PROVIDER_FAILURE_STATUS: u16 = 503;
 const PROVIDER_FAILURE_CODE: &str = "provider_response";
@@ -73,6 +74,10 @@ struct TestClock(AtomicI64);
 impl TestClock {
     fn new(start: i64) -> Self {
         Self(AtomicI64::new(start))
+    }
+
+    fn advance_by(&self, seconds: i64) {
+        self.0.fetch_add(seconds, Ordering::SeqCst);
     }
 }
 
@@ -350,9 +355,16 @@ fn validator_capture(scope: &AccountScope) -> ValidatorCapture {
 fn changed_signal(scope: &AccountScope) -> InboxSignalPoll {
     InboxSignalPoll {
         signal: InboxSignal::Changed {
-            poll_interval: Some(Duration::from_secs(PROVIDER_POLL_SECONDS)),
+            poll_interval: Some(Duration::from_secs(u64::from(PROVIDER_POLL_SECONDS))),
         },
         pending: vec![validator_capture(scope)],
+    }
+}
+
+fn changed_signal_without_validator(poll_interval: Duration) -> InboxSignalPoll {
+    InboxSignalPoll {
+        signal: InboxSignal::Changed { poll_interval: Some(poll_interval) },
+        pending: Vec::new(),
     }
 }
 
@@ -808,6 +820,92 @@ async fn successful_sweep_commits_and_persists_validators_and_emits_once() {
     assert_eq!(fake.fetches.load(Ordering::SeqCst), fetches_before);
     assert_eq!(sink.events(), expected_events);
     assert_eq!(fake.commits.lock().unwrap().len(), expected_commits);
+}
+
+#[tokio::test]
+async fn changed_signal_without_validator_sweeps_before_the_fallback_interval() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let sink = RecordingSink::default();
+    let provider_account_id = register_account(&store, "4101").await;
+    let source = FakeSource::new("4101");
+    source.script_signal(Ok(changed_signal(&source.scope)));
+    source.script_signal(Ok(changed_signal_without_validator(Duration::from_secs(
+        PROVIDER_POLL_SECONDS,
+    ))));
+    source.script_page(
+        PrInboxBucket::Authored,
+        Ok(CapabilityOutcome::Available(page(vec![inbox_item(42, 42, 42, false)]))),
+    );
+    source.script_page(
+        PrInboxBucket::Authored,
+        Ok(CapabilityOutcome::Available(page(vec![inbox_item(42, 43, 43, false)]))),
+    );
+    let accounts = vec![InboxAccount {
+        id: account_id("changed-without-validator", &provider_account_id),
+        source: Ok(source),
+    }];
+
+    let initial =
+        poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
+    assert!(initial.changed);
+    let fake = accounts[0].source.as_ref().unwrap();
+    let fetches_before = fake.fetches.load(Ordering::SeqCst);
+    clock.advance_by(i64::from(PROVIDER_POLL_SECONDS));
+
+    let changed =
+        poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
+
+    assert!(changed.changed);
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), fetches_before + BUCKET_COUNT);
+}
+
+#[tokio::test]
+async fn inbox_poll_delay_uses_the_earliest_account_interval() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let sink = RecordingSink::default();
+    let first_id = register_account(&store, "4201").await;
+    let second_id = register_account(&store, "4202").await;
+    let first = FakeSource::new("4201");
+    let second = FakeSource::new("4202");
+    first.script_signal(Ok(changed_signal_without_validator(Duration::from_secs(u64::from(
+        MIN_PR_INBOX_POLL_SECONDS,
+    )))));
+    first.script_signal(Ok(InboxSignalPoll {
+        signal: InboxSignal::Unchanged {
+            poll_interval: Some(Duration::from_secs(u64::from(PROVIDER_POLL_SECONDS))),
+        },
+        pending: Vec::new(),
+    }));
+    second.script_signal(Ok(changed_signal_without_validator(Duration::from_secs(
+        SLOW_PROVIDER_POLL_SECONDS,
+    ))));
+    let accounts = vec![
+        InboxAccount { id: account_id("short-interval", &first_id), source: Ok(first) },
+        InboxAccount { id: account_id("long-interval", &second_id), source: Ok(second) },
+    ];
+    assert!(accounts.len() >= 2);
+
+    let outcome =
+        poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
+
+    assert_eq!(outcome.next_poll_after_seconds, MIN_PR_INBOX_POLL_SECONDS);
+    let first_source = accounts[0].source.as_ref().unwrap();
+    let second_source = accounts[1].source.as_ref().unwrap();
+    let first_fetches = first_source.fetches.load(Ordering::SeqCst);
+    let second_fetches = second_source.fetches.load(Ordering::SeqCst);
+    clock.advance_by(i64::from(MIN_PR_INBOX_POLL_SECONDS));
+
+    let next = poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
+
+    assert_eq!(first_source.fetches.load(Ordering::SeqCst), first_fetches + BUCKET_COUNT);
+    assert_eq!(second_source.fetches.load(Ordering::SeqCst), second_fetches);
+    assert!(next.next_poll_after_seconds > MIN_PR_INBOX_POLL_SECONDS);
 }
 
 #[tokio::test]

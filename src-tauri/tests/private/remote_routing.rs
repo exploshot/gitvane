@@ -1016,13 +1016,13 @@ fn evicted_remote_job_keeps_its_sequence_watermark() {
 }
 
 #[test]
-fn retired_remote_watermarks_remain_bounded_and_reject_old_sequences() {
+fn evicted_caller_sequence_does_not_reject_an_unrelated_query_key() {
     let mut jobs = ReadJobs::default();
     let owner = Arc::new(());
     let population = READ_SEQUENCE_CAPACITY * 2 + 1;
     let mut admitted = 0;
     for index in 0..population {
-        let sequence = u32::try_from(index + 1).unwrap();
+        let sequence = if index == 0 { u32::MAX } else { u32::try_from(index).unwrap() };
         let job = job_id(&format!("{EVICTED_SEQUENCE_KEY}:bounded:{index}"), sequence);
         let (_, registration) =
             jobs.register(&job, &owner, Weak::new(), false, JobKind::Read).unwrap();
@@ -1033,17 +1033,7 @@ fn retired_remote_watermarks_remain_bounded_and_reject_old_sequences() {
     assert!(admitted > READ_SEQUENCE_CAPACITY);
     assert_eq!(jobs.sequences.len(), READ_SEQUENCE_CAPACITY);
     assert_eq!(jobs.sequence_order.len(), READ_SEQUENCE_CAPACITY);
-    assert!(jobs.sequence_floor.is_some());
-
-    let stale = job_id(&format!("{EVICTED_SEQUENCE_KEY}:bounded:0"), 0);
-    assert!(matches!(
-        jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read),
-        Err(Error::Validation { reason }) if reason == STALE_SEQUENCE
-    ));
-    let fresh = job_id(
-        &format!("{EVICTED_SEQUENCE_KEY}:bounded:fresh"),
-        u32::try_from(population + 1).unwrap(),
-    );
+    let fresh = job_id(&format!("{EVICTED_SEQUENCE_KEY}:bounded:fresh"), 1);
     assert!(jobs.register(&fresh, &owner, Weak::new(), false, JobKind::Read).is_ok());
     assert_eq!(jobs.sequences.len(), READ_SEQUENCE_CAPACITY);
 }

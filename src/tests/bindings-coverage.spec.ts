@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { registeredCommandPaths, rustTokens } from '@/tests/support/rustSource'
 import type { RustToken } from '@/tests/support/rustSource'
 
-const BASELINE_COMMAND_COUNT = 55
+const BASELINE_COMMAND_COUNT = 56
 const REVIEW_ANALYSIS_COMMANDS = [
   'analyze_pull_request',
   'get_review_analysis_manifest',
@@ -14,6 +14,7 @@ const REVIEW_ANALYSIS_COMMANDS = [
   'set_review_density',
   'get_review_node_expansions',
   'set_review_node_expanded',
+  'set_review_nodes_expanded',
   'rank_pull_request_inbox',
   'get_review_file_diff',
 ] as const

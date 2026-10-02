@@ -21,12 +21,13 @@ use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
 };
 use shared_types::{
-    DiffFile, InboxRanking, JobId, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxRow, ReviewAnalysis,
-    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnalysisStage,
-    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleTable,
-    ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, WorkspaceReview,
+    DiffFile, InboxRanking, JobId, MAX_REVIEW_NODE_EXPANSION_BATCH, PR_INBOX_LIST_LIMIT,
+    PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnalysisPage,
+    ReviewAnalysisScope, ReviewAnalysisStage, ReviewDensity, ReviewFile, ReviewFileLineCoverage,
+    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewNodeExpansion, ReviewNodeId,
+    ReviewOrderRuleTable, ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest,
+    WorkspaceReview,
 };
 use tauri::{State, ipc::Channel};
 
@@ -1931,6 +1932,35 @@ pub async fn set_review_node_expanded(
     provider: State<'_, Arc<ProviderService>>,
 ) -> Result<ReviewNodeExpansion, IpcError> {
     set_review_node_expanded_impl(request, &store, &provider).await
+}
+
+pub(crate) async fn set_review_nodes_expanded_impl(
+    request: SetReviewNodesExpandedRequest,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<Vec<ReviewNodeExpansion>, IpcError> {
+    if request.node_ids.is_empty() || request.node_ids.len() > MAX_REVIEW_NODE_EXPANSION_BATCH {
+        return Err(IpcError::from(invalid(format!(
+            "review node expansion batch must contain 1..={MAX_REVIEW_NODE_EXPANSION_BATCH} nodes"
+        ))));
+    }
+    require_scope_account(provider, &request.scope).await?;
+    store.set_review_nodes_expanded(request.clone()).await.map_err(IpcError::from)?;
+    Ok(request
+        .node_ids
+        .into_iter()
+        .map(|node_id| ReviewNodeExpansion { node_id, expanded: request.expanded })
+        .collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_review_nodes_expanded(
+    request: SetReviewNodesExpandedRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<Vec<ReviewNodeExpansion>, IpcError> {
+    set_review_nodes_expanded_impl(request, &store, &provider).await
 }
 
 pub(crate) async fn get_review_node_expansions_impl(

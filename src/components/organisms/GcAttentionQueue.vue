@@ -43,6 +43,11 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       toasts.show({ key: `dashboard-attention-open:${path}`, kind: 'error', message })
       return
     }
+    const navigationIntent = {
+      activeView: shell.activeView,
+      repositorySurface: shell.repositorySurface,
+      activeTabId: shell.activeTabId,
+    }
     const refreshed = await repository.refreshRepository()
     if (!refreshed || repoPath.value !== path || loadState.value !== 'ready' || repository.status === null
       || repository.error !== null || repository.stagingError !== null || repository.graphLoadError !== null
@@ -53,6 +58,9 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
       return
     }
+    if (shell.activeView !== navigationIntent.activeView
+      || shell.repositorySurface !== navigationIntent.repositorySurface
+      || shell.activeTabId !== navigationIntent.activeTabId) return
     if (stale) {
       shell.navigate({ view: 'repository', surface: 'graph' })
       return

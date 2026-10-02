@@ -5,7 +5,7 @@ use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::{
     LocalPullRequestId, LocalRepositoryIdentity, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest,
+    SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest,
 };
 
 use crate::sql::error::{SqlTransactionError, unwrap_transaction, write_transaction};
@@ -365,6 +365,18 @@ pub fn set_review_node_expanded(
         SET_REVIEW_NODE_EXPANDED_OPERATION,
         REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
         |connection| review_analysis::set_review_node_expanded(connection, request),
+    )
+}
+
+pub fn set_review_nodes_expanded(
+    connection: &mut SqliteConnection,
+    request: &SetReviewNodesExpandedRequest,
+) -> Result<()> {
+    write_transaction(
+        connection,
+        SET_REVIEW_NODE_EXPANDED_OPERATION,
+        REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
+        |connection| review_analysis::set_review_nodes_expanded(connection, request),
     )
 }
 

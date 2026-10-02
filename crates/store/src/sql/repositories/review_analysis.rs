@@ -8,10 +8,11 @@ use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
     MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
-    REVIEW_ANALYSIS_SCHEMA_VERSION, ReviewAnalysis, ReviewAnalysisInventory,
-    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisPageValidator, ReviewAnalysisScope,
-    ReviewDensity, ReviewFile, ReviewNodeId, ReviewStackSummary, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest,
+    MAX_REVIEW_NODE_EXPANSION_BATCH, REVIEW_ANALYSIS_SCHEMA_VERSION, ReviewAnalysis,
+    ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisPage,
+    ReviewAnalysisPageValidator, ReviewAnalysisScope, ReviewDensity, ReviewFile, ReviewNodeId,
+    ReviewStackSummary, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    SetReviewNodesExpandedRequest,
 };
 
 use crate::sql::error::{
@@ -2291,6 +2292,30 @@ pub(crate) fn set_review_node_expanded(
         deleted.map_err(|error| {
             map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error)
         })?;
+    }
+    Ok(())
+}
+
+pub(crate) fn set_review_nodes_expanded(
+    connection: &mut SqliteConnection,
+    request: &SetReviewNodesExpandedRequest,
+) -> Result<()> {
+    if request.node_ids.is_empty() || request.node_ids.len() > MAX_REVIEW_NODE_EXPANSION_BATCH {
+        return Err(Error::Validation {
+            reason: format!(
+                "review node expansion batch must contain 1..={MAX_REVIEW_NODE_EXPANSION_BATCH} nodes"
+            ),
+        });
+    }
+    for node_id in &request.node_ids {
+        set_review_node_expanded(
+            connection,
+            &SetReviewNodeExpandedRequest {
+                scope: request.scope.clone(),
+                node_id: node_id.clone(),
+                expanded: request.expanded,
+            },
+        )?;
     }
     Ok(())
 }

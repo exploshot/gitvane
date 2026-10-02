@@ -14,7 +14,8 @@ use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope,
-    ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
+    ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    SetReviewNodesExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{mpsc, oneshot};
@@ -793,6 +794,13 @@ impl SqlStore {
         request: SetReviewNodeExpandedRequest,
     ) -> Result<()> {
         self.call(move |connection| store::set_review_node_expanded(connection, &request)).await
+    }
+
+    pub async fn set_review_nodes_expanded(
+        &self,
+        request: SetReviewNodesExpandedRequest,
+    ) -> Result<()> {
+        self.call(move |connection| store::set_review_nodes_expanded(connection, &request)).await
     }
 
     #[cfg(feature = "test-fixtures")]

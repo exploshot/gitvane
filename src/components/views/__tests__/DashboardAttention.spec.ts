@@ -186,6 +186,23 @@ describe('Dashboard attention', () => {
     expect(shell.activeView).toBe('repository')
   })
 
+  it('does not replace navigation made while repository refresh is pending', async () => {
+    const { wrapper, repository, shell } = attention([changed])
+    repository.branchesLoaded = true
+    repository.branches = [makeBranch('main', commitSha)]
+    let finishRefresh: ((value: boolean) => void) | undefined
+    vi.spyOn(repository, 'refreshRepository').mockImplementation(() => new Promise(resolve => { finishRefresh = resolve }))
+
+    await wrapper.get('li button').trigger('click')
+    await flushPromises()
+    expect(finishRefresh).toBeDefined()
+    shell.navigate({ view: 'settings', surface: 'graph' })
+    finishRefresh?.(true)
+    await flushPromises()
+
+    expect(shell.activeView).toBe('settings')
+  })
+
   it('shows the branch error and stays on Dashboard when View branches has no branches', async () => {
     const path = '/unopened-branches'
     const pinia = createPinia()

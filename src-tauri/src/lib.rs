@@ -169,6 +169,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             review_analysis_commands::set_review_density,
             review_analysis_commands::get_review_density,
             review_analysis_commands::set_review_node_expanded,
+            review_analysis_commands::set_review_nodes_expanded,
             review_analysis_commands::get_review_node_expansions,
             review_analysis_commands::rank_pull_request_inbox,
             review_analysis_commands::get_review_file_diff,
@@ -413,6 +414,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
         .typ::<shared_types::ReviewAnalysis>()
         .typ::<shared_types::SetReviewDensityRequest>()
         .typ::<shared_types::SetReviewNodeExpandedRequest>()
+        .typ::<shared_types::SetReviewNodesExpandedRequest>()
         .typ::<shared_types::ReviewNodeExpansion>()
         .typ::<shared_types::InboxRanking>();
     StableSpectaBuilder { inner }

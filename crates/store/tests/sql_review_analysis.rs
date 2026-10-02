@@ -3,14 +3,15 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    DiffSide, MAX_REVIEW_ANALYSIS_CHUNK_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
-    REVIEW_ORDER_RULE_TABLE_VERSION, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope,
-    ReviewAnchor, ReviewBranch, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
-    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewLineUnavailableReason, ReviewNodeId,
-    ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority, ReviewRelation,
-    ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewSection, ReviewSectionTree,
-    ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest,
+    DiffSide, MAX_REVIEW_ANALYSIS_CHUNK_BYTES, MAX_REVIEW_NODE_EXPANSION_BATCH,
+    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, ReviewAnalysis,
+    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewAnchor, ReviewBranch, ReviewChangeKind,
+    ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewLineUnavailableReason, ReviewNodeId, ReviewNodeRanking, ReviewOrderRuleTable,
+    ReviewPriority, ReviewRelation, ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
+    ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackCohesion, ReviewStackTree,
+    ReviewTree, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    SetReviewNodesExpandedRequest,
 };
 use store::{
     ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
@@ -24,7 +25,8 @@ use store::{
     list_configured_review_teammates, load_review_node_expansions, publish_review_analysis,
     publish_review_analysis_stack, replace_configured_review_teammates,
     replace_current_review_comparison, review_density, save_review_analysis, set_review_density,
-    set_review_node_expanded, snapshot_review_publication, upsert_pull_request,
+    set_review_node_expanded, set_review_nodes_expanded, snapshot_review_publication,
+    upsert_pull_request,
 };
 
 fn get_review_analysis(
@@ -485,6 +487,73 @@ fn sections_migration_preserves_pending_publication() {
         .get_result(&mut connection)
         .expect("section count after upgrade");
     assert_eq!(sections, 1);
+}
+
+#[test]
+fn review_node_expansion_batch_persists_atomically_with_a_bound() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    let analysis = section_analysis();
+    save_review_analysis(
+        &mut connection,
+        &analysis,
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("section analysis saved");
+    let node_ids = vec![
+        ReviewNodeId::File { file_id: "file-section".to_string() },
+        ReviewNodeId::Section {
+            file_id: "file-section".to_string(),
+            section_id: "section-main".to_string(),
+        },
+    ];
+    assert!(!node_ids.is_empty());
+    set_review_nodes_expanded(
+        &mut connection,
+        &SetReviewNodesExpandedRequest {
+            scope: scope(),
+            node_ids: node_ids.clone(),
+            expanded: true,
+        },
+    )
+    .expect("expansion batch saved");
+    let expanded = load_review_node_expansions(&mut connection, &scope(), 0)
+        .expect("expansions loaded")
+        .expect("analysis exists");
+    assert!(expanded.len() >= node_ids.len());
+    for node_id in &node_ids {
+        assert!(expanded.contains(node_id));
+    }
+    let oversized = vec![node_ids[0].clone(); MAX_REVIEW_NODE_EXPANSION_BATCH + 1];
+    assert!(
+        set_review_nodes_expanded(
+            &mut connection,
+            &SetReviewNodesExpandedRequest { scope: scope(), node_ids: oversized, expanded: false },
+        )
+        .is_err()
+    );
+    let mut invalid_node_batch = node_ids.clone();
+    invalid_node_batch.push(ReviewNodeId::File { file_id: "missing-file".to_string() });
+    assert!(
+        set_review_nodes_expanded(
+            &mut connection,
+            &SetReviewNodesExpandedRequest {
+                scope: scope(),
+                node_ids: invalid_node_batch,
+                expanded: false,
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(
+        load_review_node_expansions(&mut connection, &scope(), 0)
+            .expect("expansions remain loadable")
+            .expect("analysis remains available"),
+        expanded
+    );
 }
 
 #[test]

@@ -25,6 +25,7 @@ pub const MAX_REVIEW_PATH_BYTES: usize = 4_096;
 pub const MAX_REVIEW_TITLE_BYTES: usize = 4_096;
 pub const MAX_REVIEW_EXPLANATION_BYTES: usize = 8_192;
 pub const MAX_REVIEW_ANCHOR_SPAN_LINES: u32 = 512;
+pub const MAX_REVIEW_NODE_EXPANSION_BATCH: usize = 4_096;
 
 const OID_SHA1_HEX_LEN: usize = 40;
 const OID_SHA256_HEX_LEN: usize = 64;
@@ -315,6 +316,14 @@ pub struct SetReviewDensityRequest {
 pub struct SetReviewNodeExpandedRequest {
     pub scope: ReviewAnalysisScope,
     pub node_id: ReviewNodeId,
+    pub expanded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetReviewNodesExpandedRequest {
+    pub scope: ReviewAnalysisScope,
+    pub node_ids: Vec<ReviewNodeId>,
     pub expanded: bool,
 }
 

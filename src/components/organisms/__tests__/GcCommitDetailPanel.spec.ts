@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, ref } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
@@ -19,12 +20,13 @@ import { DIFF_COPY } from '@/constants/diff'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import type { DiffFile, IpcError } from '@/types/generated/bindings'
 import { useRepositoryStore } from '@/stores/repository'
+import { useToastStore } from '@/stores/toasts'
 
 const commands = vi.hoisted(() => ({ getDiffFile: vi.fn(), getDiffFileStats: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 enableAutoUnmount(afterEach)
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 type FileRowWrapper = VueWrapper<InstanceType<typeof GcCommitFileRow>>
 
@@ -49,7 +51,7 @@ function mountPanel() {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
   const wrapper = mount(GcCommitDetailPanel, { props: { now: FIXTURE_NOW_MS }, global: { plugins: [pinia] } })
-  return { store, wrapper }
+  return { store, wrapper, toasts: useToastStore(pinia) }
 }
 
 describe('GcCommitDetailPanel', () => {
@@ -248,6 +250,24 @@ describe('GcCommitDetailPanel', () => {
     expect(preview.props('target')).toEqual({ kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha })
     expect(rows[1]!.props('selected')).toBe(true)
     expect(rows[0]!.props('selected')).toBe(false)
+  })
+
+  it('shows an error when copying a file path fails', async () => {
+    const { store, wrapper, toasts } = mountPanel()
+    store.$patch({ commitGraph: [childCommit], selectedSha: childCommit.sha,
+      repoPath: '/repo', commitDiffFileSummaries: summaries(files), commitDiffLoadState: 'ready' })
+    const writeText = vi.fn().mockRejectedValue(new Error('Clipboard denied'))
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    await nextTick()
+
+    wrapper.findComponent(GcContextMenu).vm.$emit('select', 'copy-path')
+    await flushPromises()
+
+    expect(writeText).toHaveBeenCalledWith(firstPath)
+    expect(toasts.items.length).toBeGreaterThan(0)
+    expect(toasts.items).toHaveLength(1)
+    expect(toasts.items[0]?.kind).toBe('error')
+    expect(toasts.items[0]?.message).toBe('Clipboard denied')
   })
 
   it('reports a commit whose diff carries no files', async () => {

@@ -73,7 +73,7 @@ function remainingLabel(lease: AgentWorktreeLease): string {
 
 function worktreeActions(row: WorktreeRow, blockedReason: string | null): ContextMenuAction[] {
   if (row.worktree.unavailableReason != null) return []
-  const removable = !row.worktree.locked && row.state?.isCurrent !== true && blockedReason === null
+  const removable = !row.worktree.locked && canPrepareRemoval(row) && blockedReason === null
   const branchName = row.worktree.branchName
   const removalReason = blockedReason ?? (busy.value ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval)
   return [
@@ -85,6 +85,10 @@ function worktreeActions(row: WorktreeRow, blockedReason: string | null): Contex
     conditionalItem(!busy.value && removable && branchName !== null, 'remove-with-branch', menuLabels.removeWorktreeAndBranch,
       blockedReason ?? (busy.value ? menuUnavailable.worktreeBusy : !removable ? menuUnavailable.worktreeRemoval : WORKTREE_COPY.noBranch), true),
   ]
+}
+function canPrepareRemoval(row: WorktreeRow): boolean {
+  return row.worktree.unavailableReason == null && row.worktree.path !== repoPath.value
+    && (row.state === null ? row.error === null : !row.state.isCurrent)
 }
 const worktreeOpenError = ref<IpcError | null>(null)
 watch(() => [store.activeTabId, repoPath.value] as const, () => {
@@ -137,7 +141,7 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
       }
     }
   }
-  else if (action === 'remove') store.requestWorktreeRemoval(path)
+  else if (action === 'remove') await store.prepareWorktreeRemoval(path)
   else if (action === 'lock') await actions.setLock(path, true)
   else if (action === 'unlock') await actions.setLock(path, false)
   else if (action === 'remove-with-branch' && branchName !== null) actions.requestRemovalWithBranch(path, branchName)
@@ -246,15 +250,15 @@ function requestBreakLease(leaseId: string): void {
                 </div>
                 <GcRemoteWorkerPanel v-if="repoPath !== null && remoteConnections.recordFor(repoPath) !== null && entry.row.state?.isCurrent === true"
                   :endpoint="repoPath" :worktree-path="entry.row.worktree.path" :blocked="entry.blockedReason !== null || busy" />
-                <GcTooltip v-if="entry.blockedReason !== null && entry.row.state !== null && !entry.row.state.isCurrent && entry.row.worktree.unavailableReason == null"
+                <GcTooltip v-if="entry.blockedReason !== null && canPrepareRemoval(entry.row)"
                   v-slot="{ describedBy }" :text="entry.blockedReason">
                   <GcButton data-worktree-remove disabled :aria-describedby="describedBy">{{ WORKTREE_COPY.remove }}</GcButton>
                 </GcTooltip>
                 <GcButton
-                  v-else-if="entry.row.state !== null && !entry.row.state.isCurrent && entry.row.worktree.unavailableReason == null"
+                  v-else-if="canPrepareRemoval(entry.row)"
                   data-worktree-remove
-                  :disabled="busy || entry.row.worktree.locked || entry.row.state.worktree.locked"
-                  @click="store.requestWorktreeRemoval(entry.row.worktree.path)"
+                  :disabled="busy || entry.row.worktree.locked || entry.row.state?.worktree.locked === true"
+                  @click="store.prepareWorktreeRemoval(entry.row.worktree.path)"
                 >
                   {{ WORKTREE_COPY.remove }}
                 </GcButton>

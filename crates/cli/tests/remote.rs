@@ -1,7 +1,26 @@
 use crate::common;
 
 use common::{assert_failure, assert_success, gv_in, json_in};
+use gitvane_cli::Failure;
+use shared_errors::Error;
 use std::process::Command;
+
+#[test]
+fn cleanup_failure_is_retained_with_primary_failure() {
+    let primary = Failure::from(Error::Validation { reason: "command failed".to_owned() });
+    let cleanup = Error::Repo {
+        operation: "remote_shutdown",
+        path: None,
+        detail: "connection reset".to_owned(),
+    };
+
+    let failure = Failure::settle::<()>(Err(primary), Err(cleanup))
+        .expect_err("both command and cleanup failures should be retained");
+    let message = failure.message();
+
+    assert!(message.contains("command failed"));
+    assert!(message.contains("connection reset"));
+}
 
 #[test]
 fn no_remotes_reports_an_empty_list() {

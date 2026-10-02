@@ -14,6 +14,8 @@ use std::os::fd::OwnedFd;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 struct Server {
     child: Child,
@@ -105,6 +107,39 @@ fn mcp_stdin_read_error_is_typed() {
 
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("cli_mcp_io"));
+}
+
+#[test]
+fn mcp_closes_after_oversized_unterminated_frame() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(&vec![b'x'; MAX_LINE_BYTES + 1]).unwrap();
+    input.flush().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut output = BufReader::new(output);
+        let mut line = String::new();
+        let read = output.read_line(&mut line);
+        sender.send((read, line)).unwrap();
+    });
+
+    let response = receiver.recv_timeout(Duration::from_secs(2));
+    if response.is_err() {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    let (read, line) = response.expect("oversized frame should be rejected immediately");
+    assert!(read.unwrap() > 0);
+    let response: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(response["error"]["code"], -32700);
+    assert!(child.wait().unwrap().success());
 }
 
 fn schema_accepts(schema: &Value, input: &Value) -> bool {

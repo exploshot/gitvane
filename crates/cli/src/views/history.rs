@@ -43,9 +43,9 @@ pub fn report(report: &PurgeReport, dry_run: bool) -> String {
     for remote in &report.remotes_containing {
         text.push_str(&format!(
             "Force push: gv push {} {} --expected-remote-oid {}\n",
-            sanitize(&remote.remote),
-            sanitize(&remote.branch),
-            sanitize(&remote.old_remote_oid),
+            shell_quote(&remote.remote),
+            shell_quote(&remote.branch),
+            shell_quote(&remote.old_remote_oid),
         ));
     }
     text.push_str(ROTATION_NOTICE);
@@ -85,4 +85,8 @@ pub fn undone(report: &PurgeReport) -> String {
         })
         .collect();
     render_table("Restored refs", REF_HEADERS, rows)
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
 }

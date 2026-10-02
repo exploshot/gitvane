@@ -10,6 +10,7 @@ use gitvane_cli::{
     },
 };
 use serde_json::Value;
+use shared_types::history_purge::{PurgeReport, RemoteRef};
 use std::io::Cursor;
 use std::path::Path;
 
@@ -43,6 +44,33 @@ fn history_tree_parses_every_action() {
         parsed += 1;
     }
     assert_eq!(parsed, 4);
+}
+
+#[test]
+fn purge_force_push_hint_shell_quotes_remote_arguments() {
+    let report = PurgeReport {
+        purge_id: "purge-1".to_owned(),
+        plan_fingerprint: None,
+        commits_scanned: 0,
+        commits_rewritten: 0,
+        commits_dropped: 0,
+        blobs_removed: 0,
+        blobs_redacted: 0,
+        refs_updated: Vec::new(),
+        signatures_dropped: 0,
+        remotes_containing: vec![RemoteRef {
+            remote: "origin".to_owned(),
+            branch: "evil;id;#".to_owned(),
+            ref_name: "refs/remotes/origin/evil;id;#".to_owned(),
+            old_remote_oid: "abc123".to_owned(),
+        }],
+    };
+
+    let output = gitvane_cli::views::history_report(&report, true);
+
+    assert!(
+        output.contains("Force push: gv push 'origin' 'evil;id;#' --expected-remote-oid 'abc123'")
+    );
 }
 
 #[test]

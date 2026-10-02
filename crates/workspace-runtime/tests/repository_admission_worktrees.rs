@@ -1,4 +1,6 @@
 use std::path::Path;
+use std::sync::Barrier;
+use std::thread;
 
 use shared_errors::Error;
 use workspace_runtime::repository_scope::{
@@ -7,6 +9,7 @@ use workspace_runtime::repository_scope::{
 
 const EXPECTED_WORKTREES: usize = 2;
 const EXPECTED_GRANTS: usize = 2;
+const GRANT_RACE_ATTEMPTS: usize = 256;
 
 #[test]
 fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
@@ -35,6 +38,34 @@ fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
         Err(Error::RepositoryNotInSession { .. })
     ));
     assert_eq!(scope.list().expect("grants").len(), paths.len() + 1);
+}
+
+#[test]
+fn concurrent_linked_grant_preserves_explicit_grant() {
+    let (_root, main, linked) = fixture();
+    let identity = repository_identity_from_directory(&linked).expect("linked identity");
+    let common = git_engine::repository_identity(main.to_str().expect("main path"))
+        .expect("common directory");
+    for _ in 0..GRANT_RACE_ATTEMPTS {
+        let scope = RepositoryScope::default();
+        let barrier = Barrier::new(2);
+        thread::scope(|threads| {
+            threads.spawn(|| {
+                barrier.wait();
+                scope.grant_linked_worktree(&common, &linked).expect("linked grant");
+            });
+            threads.spawn(|| {
+                barrier.wait();
+                scope
+                    .grant_repository_identity(identity.clone(), &linked, GrantSource::UserDialog)
+                    .expect("explicit grant");
+            });
+        });
+        assert_eq!(
+            scope.lookup(&identity).expect("grant lookup").expect("grant").granted,
+            GrantSource::UserDialog
+        );
+    }
 }
 
 #[test]

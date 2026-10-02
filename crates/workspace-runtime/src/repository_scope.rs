@@ -489,7 +489,11 @@ impl RepositoryScope {
             canonical: worktree_path.to_path_buf(),
             granted: GrantSource::LinkedWorktree,
         };
-        self.insert_with_common(identity, entry, Some(common.to_path_buf()))?;
+        let prepared = Self::prepare_entry(identity, entry, Some(common.to_path_buf()))?;
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        if !entries.entries.contains_key(&prepared.identity) {
+            Self::insert_prepared(&mut entries, prepared)?;
+        }
         Ok(())
     }
 

@@ -1155,6 +1155,7 @@ pub enum IpcReviewRepositoryRefusal {
     DeadlineExceeded,
     Interrupted,
     CorruptRepository,
+    PreparationPanicked,
     StorageUnavailable,
     OverBudget { resource: IpcReviewRepositoryBudget },
 }
@@ -1178,6 +1179,9 @@ impl From<&shared_errors::ReviewRepositoryRejection> for IpcReviewRepositoryRefu
             shared_errors::ReviewRepositoryRejection::DeadlineExceeded => Self::DeadlineExceeded,
             shared_errors::ReviewRepositoryRejection::Interrupted => Self::Interrupted,
             shared_errors::ReviewRepositoryRejection::CorruptRepository => Self::CorruptRepository,
+            shared_errors::ReviewRepositoryRejection::PreparationPanicked => {
+                Self::PreparationPanicked
+            }
             shared_errors::ReviewRepositoryRejection::StorageUnavailable => {
                 Self::StorageUnavailable
             }

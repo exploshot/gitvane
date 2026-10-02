@@ -400,6 +400,7 @@ export const REVIEW_REPOSITORY_REFUSAL_COPY: Record<IpcReviewRepositoryRefusal['
   deadlineExceeded: 'Repository preparation timed out.',
   interrupted: 'Repository preparation was interrupted.',
   corruptRepository: 'The review repository could not be verified.',
+  preparationPanicked: 'Repository preparation failed internally.',
   storageUnavailable: 'Review repository storage is unavailable.',
   overBudget: 'Repository preparation exceeded its resource budget.',
 }

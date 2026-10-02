@@ -189,6 +189,22 @@ pub(crate) fn security_get(
         .and_then(|row| row.map(|value| checked_payload(table, value.payload)).transpose())
 }
 
+pub(crate) fn security_exists(
+    connection: &mut SqliteConnection,
+    table: &'static str,
+    grantee: &'static str,
+    key: &str,
+) -> Result<bool> {
+    diesel::sql_query(format!(
+        "SELECT COUNT(*) AS count FROM {table} WHERE grantee = ?1 AND record_key = ?2"
+    ))
+    .bind::<Text, _>(grantee)
+    .bind::<Text, _>(key)
+    .get_result::<DurableCountRow>(connection)
+    .map(|row| row.count != 0)
+    .map_err(sql_err("durable_security_exists", table))
+}
+
 pub(crate) fn security_list(
     connection: &mut SqliteConnection,
     table: &'static str,

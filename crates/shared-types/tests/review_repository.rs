@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use serde_json::json;
-use shared_types::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRepositoryProgress};
+use shared_types::{
+    IpcReviewRepositoryRefusal, ReviewAnalysisStage, ReviewRepositoryPhase,
+    ReviewRepositoryProgress,
+};
 
 const MIN_PHASES: usize = 4;
 const MIN_REFUSALS: usize = 16;
@@ -133,4 +136,13 @@ fn repository_refusal_contract_mirrors_only_fixed_discriminants() {
             }
         }
     }
+}
+
+#[test]
+fn preparation_panicked_maps_to_its_ipc_discriminant() {
+    let refusal = IpcReviewRepositoryRefusal::from(
+        &shared_errors::ReviewRepositoryRejection::PreparationPanicked,
+    );
+    let wire = serde_json::to_value(refusal).expect("refusal serializes");
+    assert_eq!(wire, json!({ "kind": "preparationPanicked" }));
 }

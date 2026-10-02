@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use shared_errors::{
     BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
-    PullRequestStartRejection, TransportCause,
+    PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
 const EXPECTED_ERROR_CODE_COUNT: usize = 160;
@@ -111,6 +111,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Refused,
         ),
         (Error::HunkIdInvalid, "hunk_id_invalid", ErrorClass::InvalidInput),
+        (
+            Error::ReviewRepository { reason: ReviewRepositoryRejection::PreparationPanicked },
+            "review_repository",
+            ErrorClass::Refused,
+        ),
         (
             Error::HunkIdStale { id: "a:0:1234567890abcdef".into() },
             "hunk_id_stale",

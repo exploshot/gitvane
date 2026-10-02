@@ -61,13 +61,13 @@ pub fn record_authorized_repository(
             VALIDATION_OPERATION,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
             |connection| {
-                let existing = durable_records::security_get(
+                let existing = durable_records::security_exists(
                     connection,
                     DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
                     grantee.as_str(),
                     &identity,
                 )?;
-                if existing.is_none()
+                if !existing
                     && durable_records::security_count(
                         connection,
                         DURABLE_AUTHORIZED_REPOSITORIES_TABLE,

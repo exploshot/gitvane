@@ -267,6 +267,28 @@ fn control_record_refuses_unbounded_or_noncanonical_values() {
 }
 
 #[test]
+fn control_record_rejects_oversized_path_before_checksum_serialization() {
+    const OVERSIZED_PATH_BYTES: usize = agents::MAX_CONTROL_RECORD_BYTES + 1;
+
+    let holder = RepositoryLeaseHolder::new(
+        LeaseId::from_hex("0123456789abcdef0123456789abcdef").expect("valid lease id"),
+        "agent".to_owned(),
+        "task".to_owned(),
+    )
+    .expect("valid holder");
+    let path = PathBuf::from(format!("/{}", "x".repeat(OVERSIZED_PATH_BYTES)));
+    assert_eq!(
+        RepositoryLeaseControlRecord::new(
+            holder,
+            path,
+            RepositoryLeaseFence::new(1).expect("valid fence"),
+            RepositoryLeaseStatus::Active,
+        ),
+        Err(LeaseError::InvalidInput)
+    );
+}
+
+#[test]
 fn acquire_refuses_deserialized_invalid_holder_labels() {
     const OVERSIZED_LABEL_BYTES: usize = 257;
 

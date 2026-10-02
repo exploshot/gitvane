@@ -371,7 +371,7 @@ async fn broken_worker_keeps_the_advisory_until_its_job_stops_then_removes_it() 
 }
 
 #[tokio::test]
-async fn advisory_refresh_failure_does_not_stop_the_job() {
+async fn advisory_refresh_failure_stops_the_job_and_reports_the_cause() {
     let root = tempfile::tempdir().unwrap();
     let worktree = root.path().canonicalize().unwrap();
     let common = worktree.join(".git");
@@ -381,7 +381,6 @@ async fn advisory_refresh_failure_does_not_stop_the_job() {
     let handle = service
         .register_worktree(Arc::new(Authority { worktree, common, advisory: advisory.clone() }))
         .unwrap();
-    let (release, released) = mpsc::channel();
     let worker = start_owned_worker(
         Arc::clone(&service),
         handle,
@@ -389,22 +388,28 @@ async fn advisory_refresh_failure_does_not_stop_the_job() {
         TASK,
         WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
         move |context| {
-            released.recv().unwrap();
+            while !context.cancellation_requested()? {
+                std::thread::sleep(OBSERVATION_INTERVAL);
+            }
             context.checkpoint()
         },
     )
     .unwrap();
     let obstacle = advisory.join(format!(".gitvane-lease-{}.tmp", worker.id().to_hex()));
     let target = advisory.join(ADVISORY_FILE);
-    let initial = std::fs::read(&target).unwrap();
-    std::fs::create_dir(&obstacle).unwrap();
-    tokio::time::sleep(HEARTBEAT * 3).await;
+    assert!(target.is_file());
     assert_eq!(service.snapshot().unwrap().len(), 1);
+    std::fs::create_dir(&obstacle).unwrap();
+    let result = tokio::time::timeout(OBSERVATION_DEADLINE, worker.wait()).await.unwrap();
+    assert!(matches!(
+        result,
+        Err(WorkerError::StoppingFailed { cause, completion })
+            if matches!(*cause, WorkerError::Operation(Error::Repo { operation: "agent_lease_advisory", .. }))
+                && matches!(*completion, WorkerError::Cancelled)
+    ));
     assert!(obstacle.is_dir());
-    assert_eq!(std::fs::read(&target).unwrap(), initial);
+    assert!(!target.exists());
     std::fs::remove_dir(&obstacle).unwrap();
-    release.send(()).unwrap();
-    worker.wait().await.unwrap();
     assert!(service.snapshot().unwrap().is_empty());
 }
 

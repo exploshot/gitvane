@@ -11,6 +11,7 @@ import type { BackgroundTaskOutcome, BackgroundTaskStart } from '@/stores/backgr
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
+import { issueJobId } from '@/utils/jobId'
 
 const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
 const isRefUpdate = (value: unknown): boolean => record(value)
@@ -36,7 +37,6 @@ export function useRepositoryCommands() {
   const pushOutcome = ref<PushOutcome | null>(null)
   const pushWarnings = ref<string[]>([])
   const pullQueryKey = `pull:${crypto.randomUUID()}`
-  let pullSequence = 0
   let epoch = 0
   let remoteRequest = 0
   const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
@@ -206,11 +206,14 @@ export function useRepositoryCommands() {
     if (policy !== 'fastForwardOnly' && policy !== 'merge' && policy !== 'rebase') return invalid()
     if (busy.value) return false
     const requestEpoch = epoch
-    const job: JobId = { queryKey: pullQueryKey, sequence: ++pullSequence }
-    pullJob.value = job; pullOutcome.value = null
+    pullOutcome.value = null
     try {
       const completed = await execute(tracked({ kind: 'pull', subject: repository.currentBranch?.name ?? null, cancel: () => { void cancelPull() } },
-        path => commands.pullBranch(path, { policy }, job),
+        async path => {
+          const job = await issueJobId(pullQueryKey)
+          pullJob.value = job
+          return commands.pullBranch(path, { policy }, job)
+        },
         () => { void pull(policy) }, pullOutcomeOf), data => {
         if (!isPullOutcome(data)) return false
         if (requestEpoch === epoch) pullOutcome.value = data

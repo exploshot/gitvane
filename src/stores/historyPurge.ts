@@ -3,11 +3,12 @@ import { computed, ref, watch } from 'vue'
 
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { isRecord } from '@/composables/validation'
-import { HISTORY_PURGE_COPY, HISTORY_PURGE_JOB_PREFIX, HISTORY_PURGE_JOB_SEQUENCE, HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
+import { HISTORY_PURGE_COPY, HISTORY_PURGE_JOB_PREFIX, HISTORY_PURGE_POLL_INTERVAL_MS } from '@/constants/historyPurge'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError, JobId, JobProgress, PathMatcher, PurgeManifest, PurgeReport, PurgeRequest, RefScope, SecretPattern } from '@/types/generated/bindings'
 import { toIpcError } from '@/utils/ipcError'
+import { issueJobId } from '@/utils/jobId'
 
 function isPurgeReport(value: unknown): value is PurgeReport {
   if (!isRecord(value)) return false
@@ -133,8 +134,8 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     }
   }
 
-  function newJob(): JobId {
-    return { queryKey: `${HISTORY_PURGE_JOB_PREFIX}${crypto.randomUUID()}`, sequence: HISTORY_PURGE_JOB_SEQUENCE }
+  function newJob(): Promise<JobId> {
+    return issueJobId(`${HISTORY_PURGE_JOB_PREFIX}${crypto.randomUUID()}`)
   }
 
   async function preview(): Promise<boolean> {
@@ -146,7 +147,9 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     const snapshot = JSON.stringify(input)
     const activeSession = session
     try {
-      const result = await commands.purgeHistory(path, input, newJob())
+      const job = await newJob()
+      if (session !== activeSession || repoPath.value !== path || JSON.stringify(request(true)) !== snapshot) return false
+      const result = await commands.purgeHistory(path, input, job)
       if (session !== activeSession || repoPath.value !== path || JSON.stringify(request(true)) !== snapshot) return false
       if (result.status === 'error') { error.value = result.error; return false }
       if (!isPurgeReport(result.data)) { error.value = { code: 'validation', message: HISTORY_PURGE_COPY.invalid }; return false }
@@ -169,11 +172,23 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
     const path = repoPath.value
     const fingerprint = previewReport.value?.planFingerprint
     if (path === null || !canConfirm.value || busy.value || typeof fingerprint !== 'string') return false
+    const activeSession = session
     busy.value = true
+    let job: JobId
+    try {
+      job = await newJob()
+    } catch (reason: unknown) {
+      error.value = toIpcError(reason, HISTORY_PURGE_COPY.failed)
+      busy.value = false
+      return false
+    }
+    if (session !== activeSession || repoPath.value !== path || previewReport.value?.planFingerprint !== fingerprint) {
+      busy.value = false
+      return false
+    }
     error.value = null
     progress.value = null
     cancelling.value = false
-    const job = newJob()
     purgeJob.value = job
     let pollPending = false
     const interval = setInterval(() => {

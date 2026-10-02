@@ -3,22 +3,18 @@ import { toRaw } from 'vue'
 
 import { toIpcError } from '@/utils/ipcError'
 import { SHELL_COPY } from '@/constants/copy'
-import { STASH_COPY, STASH_FIRST_JOB_SEQUENCE, STASH_JOB_SEQUENCE_STEP, STASH_LIST_JOB_PREFIX, STASH_MAX_JOB_SEQUENCE } from '@/constants/stash'
+import { STASH_COPY, STASH_LIST_JOB_PREFIX } from '@/constants/stash'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError, JobId, StashEntry, StashListing } from '@/types/generated/bindings'
+import { issueJobId } from '@/utils/jobId'
 
 export type StashLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
 const stashJobQueryKey = `${STASH_LIST_JOB_PREFIX}${crypto.randomUUID()}`
-let stashJobSequence = STASH_FIRST_JOB_SEQUENCE
-
-function nextStashJob(): JobId {
-  const sequence = stashJobSequence + STASH_JOB_SEQUENCE_STEP
-  if (sequence > STASH_MAX_JOB_SEQUENCE) throw new Error(STASH_COPY.jobSequenceExhausted)
-  stashJobSequence = sequence
-  return { queryKey: stashJobQueryKey, sequence }
+function nextStashJob(): Promise<JobId> {
+  return issueJobId(stashJobQueryKey)
 }
 
 interface StashRepoState {
@@ -78,7 +74,7 @@ export const useStashStore = defineStore('stash', {
       state.loadState = 'loading'
       state.loadError = null
       try {
-        const job = nextStashJob()
+        const job = await nextStashJob()
         const result = await commands.listStashes(repoPath, job)
         if (this.generations[repoPath] !== generation) return
         if (result.status === 'error') {

@@ -216,8 +216,6 @@ export const SUBMODULE_URL_SCHEME_LABELS = {
 
 export const SUBMODULE_LIST_JOB_PREFIX = 'submodules-list-'
 export const SUBMODULE_INSPECT_JOB_PREFIX = 'submodules-inspect-'
-export const SUBMODULE_FIRST_JOB_SEQUENCE = 0
-export const SUBMODULE_JOB_SEQUENCE_STEP = 1
 export const SUBMODULE_MAX_ENTRIES = 256
 export const SUBMODULE_MAX_ISSUES = 512
 export const SUBMODULE_OID_PATTERN = /^[a-f0-9]{40}$/i

@@ -520,6 +520,8 @@ const failures = new Map<string, IpcError>()
 const callbacks = new Map<number, Callback>()
 let callbackId = 0
 let stashSequence = 0
+let jobSequence = 0
+const MAX_JOB_SEQUENCE = 2 ** 32 - 1
 const stashes = new Map<string, StashEntry[]>()
 
 function invalidStashRequest(message: string): never {
@@ -594,6 +596,7 @@ export const control = {
     resetWorkerFixture()
     stashes.clear()
     stashSequence = 0
+    jobSequence = 0
     control.dialogPath = DEFAULT_PATH
   },
 }
@@ -816,6 +819,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_commit_graph_page: (): GraphPage => ({
     snapshotId: HEAD_SHA, nodes: commits, layout: graphLayout, openingRails: [], nextCursor: null, hasMore: false, truncation: null,
   }),
+  issue_job_sequence: (): number => {
+    if (jobSequence >= MAX_JOB_SEQUENCE) throw { code: 'validation', message: 'job sequence is exhausted' } satisfies IpcError
+    return ++jobSequence
+  },
   get_job_progress: (): JobProgress => ({
     job: { queryKey: '', sequence: 0 }, phase: { kind: 'succeeded' }, completedUnits: 0, totalUnits: null,
   }),

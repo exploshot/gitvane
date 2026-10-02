@@ -8,13 +8,11 @@ import {
   SUBMODULE_CHECKOUT_LABELS,
   SUBMODULE_DIRTY_LABELS,
   SUBMODULE_DIRTY_UNKNOWN_LABELS,
-  SUBMODULE_FIRST_JOB_SEQUENCE,
   SUBMODULE_HEAD_LABELS,
   SUBMODULE_HEAD_PIN_LABELS,
   SUBMODULE_INDEX_PIN_LABELS,
   SUBMODULE_INSPECT_JOB_PREFIX,
   SUBMODULE_ISSUE_LABELS,
-  SUBMODULE_JOB_SEQUENCE_STEP,
   SUBMODULE_LIST_JOB_PREFIX,
   SUBMODULE_MAX_BRANCH_LENGTH,
   SUBMODULE_MAX_ENTRIES,
@@ -58,6 +56,7 @@ import type {
   SubtreeEntry,
   SubtreeListing,
 } from '@/types/generated/bindings'
+import { issueJobId } from '@/utils/jobId'
 
 export type SubmoduleLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -236,9 +235,6 @@ export function useSubmodules() {
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
   const subtreeQueryKey = `${SUBTREE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
-  let listSequence = SUBMODULE_FIRST_JOB_SEQUENCE
-  let inspectSequence = SUBMODULE_FIRST_JOB_SEQUENCE
-  let subtreeSequence = SUBMODULE_FIRST_JOB_SEQUENCE
   let listGeneration = 0
   let inspectGeneration = 0
   let subtreeGeneration = 0
@@ -347,7 +343,18 @@ export function useSubmodules() {
       return
     }
     const current = () => !disposed && request === listGeneration && context === scope()
-    const job: JobId = { queryKey: listQueryKey, sequence: listSequence += SUBMODULE_JOB_SEQUENCE_STEP }
+    let job: JobId
+    try {
+      job = await issueJobId(listQueryKey)
+    } catch (reason: unknown) {
+      if (current()) {
+        listError.value = submoduleError(reason)
+        listState.value = 'error'
+        listRefreshing.value = false
+      }
+      return
+    }
+    if (!current()) return
     listJob = job
     if (listState.value === 'ready') listRefreshing.value = true
     else {
@@ -400,7 +407,17 @@ export function useSubmodules() {
       return
     }
     const current = () => !disposed && request === inspectGeneration && context === scope() && selectedPath.value === path
-    const job: JobId = { queryKey: inspectQueryKey, sequence: inspectSequence += SUBMODULE_JOB_SEQUENCE_STEP }
+    let job: JobId
+    try {
+      job = await issueJobId(inspectQueryKey)
+    } catch (reason: unknown) {
+      if (current()) {
+        inspectError.value = submoduleError(reason)
+        inspectState.value = 'error'
+      }
+      return
+    }
+    if (!current()) return
     inspectJob = job
     inspectState.value = 'loading'
     try {
@@ -442,7 +459,17 @@ export function useSubmodules() {
       return
     }
     const current = () => !disposed && request === subtreeGeneration && context === scope()
-    const job: JobId = { queryKey: subtreeQueryKey, sequence: subtreeSequence += SUBMODULE_JOB_SEQUENCE_STEP }
+    let job: JobId
+    try {
+      job = await issueJobId(subtreeQueryKey)
+    } catch (reason: unknown) {
+      if (current()) {
+        subtreeError.value = submoduleError(reason)
+        subtreeState.value = 'error'
+      }
+      return
+    }
+    if (!current()) return
     subtreeJob = job
     if (subtreeState.value !== 'ready') {
       subtreeState.value = 'loading'

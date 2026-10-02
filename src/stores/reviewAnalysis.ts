@@ -3,6 +3,7 @@ import { markRaw, toRaw } from 'vue'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_NOT_IN_SESSION, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { errorMessage } from '@/utils/ipcError'
+import { issueJobId } from '@/utils/jobId'
 import { useToastStore } from '@/stores/toasts'
 import {
   analyzePullRequest,
@@ -157,7 +158,6 @@ interface ReviewAnalysisState {
   reviewViewMounted: boolean
   visibleDiffFileIds: string[]
   fileDiffGeneration: number
-  fileDiffSequence: number
   records: Record<string, ReviewAnalysisRecord>
   activeKey: string | null
   activeHeadOid: string | null
@@ -496,7 +496,6 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     reviewViewMounted: false,
     visibleDiffFileIds: [],
     fileDiffGeneration: 0,
-    fileDiffSequence: 0,
     records: {},
     activeKey: null,
     activeHeadOid: null,
@@ -657,8 +656,9 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const fetch = async (): Promise<ReviewFileDiffState> => {
         try {
           if (!current()) return state
-          const sequence = ++this.fileDiffSequence
-          const diff = await getReviewFileDiff(scope, fileId, { queryKey: this.diffQueryKey, sequence })
+          const job = await issueJobId(this.diffQueryKey)
+          if (!current()) return state
+          const diff = await getReviewFileDiff(scope, fileId, job)
           if (!current()) return state
           if (diff === null) {
             const reason = new ReviewAnalysisLocalError('anchorDiffMissing')

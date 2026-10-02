@@ -59,5 +59,4 @@ export const HISTORY_PURGE_COPY = {
 export const HISTORY_PURGE_STEPS = ['paths', 'preview', 'confirm', 'result'] as const
 export type HistoryPurgeStep = typeof HISTORY_PURGE_STEPS[number]
 export const HISTORY_PURGE_JOB_PREFIX = 'history-purge:'
-export const HISTORY_PURGE_JOB_SEQUENCE = 1
 export const HISTORY_PURGE_POLL_INTERVAL_MS = 250

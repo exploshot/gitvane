@@ -41,5 +41,6 @@ export default defineConfig(({ command, mode }) => ({
   test: {
     environment: 'jsdom',
     include: ['src/**/*.spec.ts', 'src/**/*.test.ts'],
+    setupFiles: ['src/tests/jobIdSetup.ts'],
   },
 }))

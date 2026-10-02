@@ -79,7 +79,7 @@ describe('history purge wizard state', () => {
     await store.purge()
     expect(commands.purgeHistory).toHaveBeenCalledWith(REPO, expect.objectContaining({
       dryRun: false, expectedPlanFingerprint: PREVIEW.planFingerprint,
-    }), expect.objectContaining({ queryKey: expect.any(String), sequence: 1 }))
+    }), expect.objectContaining({ queryKey: expect.any(String), sequence: 2 }))
     expect(store.step).toBe('result')
   })
 

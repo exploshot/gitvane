@@ -31,11 +31,9 @@ import type {
 import {
   STACK_OPERATION_HISTORY_LIMIT,
   STACK_COPY,
-  STACK_FIRST_JOB_SEQUENCE,
   STACK_JOB_RESTACK_PREFIX,
   STACK_JOB_RESTORE_PREFIX,
   STACK_JOB_SUBMISSION_PREFIX,
-  STACK_JOB_SEQUENCE_STEP,
   STACK_REFUSAL_COPY,
   STACK_REFRESH_FAILURE_COPY,
   STACK_STALE_CHECKOUT_REFUSAL,
@@ -70,6 +68,7 @@ import type {
   StackRestorePoint,
   StackReconciliation,
 } from '@/types/generated/bindings'
+import { issueJobId } from '@/utils/jobId'
 
 export type StackLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -314,14 +313,8 @@ export function upstreamMergeReparentOffered(banner: UpstreamMergeBanner | null)
 }
 
 const STACK_JOB_SESSION = crypto.randomUUID()
-const MAX_JOB_SEQUENCE = 2 ** 32 - 1
-let stackJobSequence = STACK_FIRST_JOB_SEQUENCE
-
-function newJobId(prefix: string): JobId {
-  const sequence = stackJobSequence + STACK_JOB_SEQUENCE_STEP
-  if (sequence > MAX_JOB_SEQUENCE) throw new Error('stack job sequence exhausted')
-  stackJobSequence = sequence
-  return { queryKey: `${prefix}${STACK_JOB_SESSION}`, sequence }
+function newJobId(prefix: string): Promise<JobId> {
+  return issueJobId(`${prefix}${STACK_JOB_SESSION}`)
 }
 
 interface StackStoreState {
@@ -590,7 +583,7 @@ export const useStacksStore = defineStore('stacks', {
         const request = { repoPath, preview }
         const result = await commands.confirmStackSubmission(
           request,
-          newJobId(STACK_JOB_SUBMISSION_PREFIX),
+          await newJobId(STACK_JOB_SUBMISSION_PREFIX),
         )
         if (result.status === 'error') {
           state.submissionError = result.error
@@ -657,7 +650,7 @@ export const useStacksStore = defineStore('stacks', {
       state.applyBusy = true
       state.applyError = null
       try {
-        const job = newJobId(STACK_JOB_RESTACK_PREFIX)
+        const job = await newJobId(STACK_JOB_RESTACK_PREFIX)
         const result = await commands.applyStackRestack(repoPath, stack, preview, job)
         if (result.status === 'error') {
           state.applyError = result.error
@@ -693,13 +686,13 @@ export const useStacksStore = defineStore('stacks', {
       }
     },
     async continueNode(repoPath: string, operationId: string, branchName: string): Promise<boolean> {
-      return this.runOperationStep(repoPath, () => commands.continueStackRestack(repoPath, operationId, branchName, newJobId(STACK_JOB_RESTACK_PREFIX)))
+      return this.runOperationStep(repoPath, async () => commands.continueStackRestack(repoPath, operationId, branchName, await newJobId(STACK_JOB_RESTACK_PREFIX)))
     },
     async skipNode(repoPath: string, operationId: string, branchName: string): Promise<boolean> {
-      return this.runOperationStep(repoPath, () => commands.skipStackRestackNode(repoPath, operationId, branchName, newJobId(STACK_JOB_RESTACK_PREFIX)))
+      return this.runOperationStep(repoPath, async () => commands.skipStackRestackNode(repoPath, operationId, branchName, await newJobId(STACK_JOB_RESTACK_PREFIX)))
     },
     async abortOperation(repoPath: string, operationId: string): Promise<boolean> {
-      return this.runOperationStep(repoPath, () => commands.abortStackRestack(repoPath, operationId, newJobId(STACK_JOB_RESTACK_PREFIX)))
+      return this.runOperationStep(repoPath, async () => commands.abortStackRestack(repoPath, operationId, await newJobId(STACK_JOB_RESTACK_PREFIX)))
     },
     async restoreBackup(repoPath: string, operationId: string): Promise<boolean> {
       const state = this.repoState(repoPath)
@@ -708,7 +701,7 @@ export const useStacksStore = defineStore('stacks', {
       state.restoreError = null
       state.restoreAttemptOperationId = operationId
       try {
-        const result = await commands.restoreStackBackup(repoPath, operationId, newJobId(STACK_JOB_RESTORE_PREFIX))
+        const result = await commands.restoreStackBackup(repoPath, operationId, await newJobId(STACK_JOB_RESTORE_PREFIX))
         if (result.status === 'error') {
           state.restoreError = result.error
           return false
@@ -750,7 +743,7 @@ export const useStacksStore = defineStore('stacks', {
       state.checkoutRefreshBusy = true
       state.checkoutRefreshError = null
       try {
-        const result = await commands.refreshStackRestoreCheckouts(repoPath, operationId, newJobId(STACK_JOB_RESTORE_PREFIX))
+        const result = await commands.refreshStackRestoreCheckouts(repoPath, operationId, await newJobId(STACK_JOB_RESTORE_PREFIX))
         if (result.status === 'error') {
           state.checkoutRefreshError = result.error
           return false

@@ -1,3 +1,4 @@
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -67,6 +68,7 @@ describe('NGG-939 review card request supersession', () => {
     const store = activate()
     const firstSelection = store.selectAnchor(anchor('first'), 'first')
     const latestSelection = store.selectAnchor(anchor('latest'), 'latest')
+    await flushPromises()
     expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
     expect(store.active.fileDiffs.first?.loading).toBe(true)
     expect(store.active.fileDiffs.latest?.loading).toBe(true)
@@ -98,7 +100,7 @@ describe('NGG-939 review card request supersession', () => {
     const firstJob = api.getReviewFileDiff.mock.calls[0]?.[2]
     const secondJob = api.getReviewFileDiff.mock.calls[1]?.[2]
     expect(firstJob.queryKey).not.toBe(secondJob.queryKey)
-    expect(firstJob.sequence).toBe(secondJob.sequence)
+    expect(secondJob.sequence).toBeGreaterThan(firstJob.sequence)
   })
 
   it('reuses an in-flight file across anchors and its loaded diff on subsequent steps', async () => {
@@ -107,6 +109,7 @@ describe('NGG-939 review card request supersession', () => {
     const store = activate()
     const first = store.selectAnchor(anchor('same'), 'same')
     const second = store.selectAnchor(anchor('same', 2), 'same')
+    await flushPromises()
     expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
     pending.resolve(diff('same'))
     await Promise.all([first, second])
@@ -123,6 +126,7 @@ describe('NGG-939 review card request supersession', () => {
     const store = activate()
     const firstSelection = store.selectAnchor(anchor('first'), 'first')
     const secondSelection = store.selectAnchor(anchor('second'), 'second')
+    await flushPromises()
     expect(store.active.fileDiffs.second?.loading).toBe(true)
     expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
     first.reject(new Error('first file failed'))
@@ -143,6 +147,7 @@ describe('NGG-939 review card request supersession', () => {
     const store = activate()
     const oldRecord = store.active
     const first = store.selectAnchor(anchor('first'), 'first')
+    await flushPromises()
     activate('3'.repeat(40))
     expect(oldRecord.fileDiffs.first?.loading).toBe(false)
     pending.resolve(diff('first'))
@@ -160,6 +165,7 @@ describe('NGG-939 review card request supersession', () => {
     const firstSelection = store.selectAnchor(anchor('first'), 'first')
     const abandonedSelection = store.selectAnchor(anchor('abandoned'), 'abandoned')
     const returnedSelection = store.selectAnchor(anchor('first', 2), 'first')
+    await flushPromises()
     expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
     first.resolve(diff('first'))
     await Promise.all([firstSelection, returnedSelection])
@@ -178,6 +184,7 @@ describe('NGG-939 review card request supersession', () => {
     api.getReviewFileDiff.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise)
     const store = activate()
     const first = store.selectAnchor(anchor('first'), 'first')
+    await flushPromises()
     activate('3'.repeat(40))
     activate()
     const returned = store.selectAnchor(anchor('first', 2), 'first')
@@ -217,6 +224,7 @@ describe('NGG-939 review card request supersession', () => {
     const tracked = () => new Proxy(store, {})
     const firstCard = tracked().ensureFileDiff('first')
     const secondCard = tracked().ensureFileDiff('second')
+    await flushPromises()
     expect(api.getReviewFileDiff).toHaveBeenCalledTimes(1)
     first.resolve(diff('first'))
     await Promise.all([firstCard, secondCard])

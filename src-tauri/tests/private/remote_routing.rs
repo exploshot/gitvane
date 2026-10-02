@@ -1,4 +1,6 @@
-use super::read_jobs::{JobKind, READ_JOB_CAPACITY, ReadJobs, TransportSettlement};
+use super::read_jobs::{
+    JobKind, READ_JOB_CAPACITY, READ_SEQUENCE_CAPACITY, ReadJobs, TransportSettlement,
+};
 use super::routing::{
     RemoteRoute, cancel_job, list_leases, poll_job, read, read_job, repository_transport,
     reserve_local,
@@ -1011,6 +1013,46 @@ fn evicted_remote_job_keeps_its_sequence_watermark() {
     let stale = job_id(EVICTED_SEQUENCE_KEY, 1);
     let result = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read);
     assert!(matches!(result, Err(Error::Validation { reason }) if reason == STALE_SEQUENCE));
+}
+
+#[test]
+fn retired_remote_watermarks_remain_bounded_and_reject_old_sequences() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let population = READ_SEQUENCE_CAPACITY * 2 + 1;
+    let mut admitted = 0;
+    for index in 0..population {
+        let sequence = u32::try_from(index + 1).unwrap();
+        let job = job_id(&format!("{EVICTED_SEQUENCE_KEY}:bounded:{index}"), sequence);
+        let (_, registration) =
+            jobs.register(&job, &owner, Weak::new(), false, JobKind::Read).unwrap();
+        jobs.complete(&job, registration, true, None).unwrap();
+        admitted += 1;
+    }
+    assert_eq!(admitted, population);
+    assert!(admitted > READ_SEQUENCE_CAPACITY);
+    assert_eq!(jobs.sequences.len(), READ_SEQUENCE_CAPACITY);
+    assert_eq!(jobs.sequence_order.len(), READ_SEQUENCE_CAPACITY);
+    assert!(jobs.sequence_floor.is_some());
+
+    let stale = job_id(&format!("{EVICTED_SEQUENCE_KEY}:bounded:0"), 0);
+    assert!(matches!(
+        jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read),
+        Err(Error::Validation { reason }) if reason == STALE_SEQUENCE
+    ));
+    let fresh = job_id(
+        &format!("{EVICTED_SEQUENCE_KEY}:bounded:fresh"),
+        u32::try_from(population + 1).unwrap(),
+    );
+    assert!(jobs.register(&fresh, &owner, Weak::new(), false, JobKind::Read).is_ok());
+    assert_eq!(jobs.sequences.len(), READ_SEQUENCE_CAPACITY);
+}
+
+#[test]
+fn issued_job_sequences_increase_globally() {
+    let first = crate::ipc::issue_job_sequence().unwrap();
+    let second = crate::ipc::issue_job_sequence().unwrap();
+    assert!(second > first);
 }
 
 #[test]

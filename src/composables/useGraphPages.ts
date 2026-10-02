@@ -8,6 +8,7 @@ import { GRAPH_PAGES } from '@/constants/graphPages'
 import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type { GraphCursor, GraphPage, JobId } from '@/types/generated/bindings'
+import { issueJobId } from '@/utils/jobId'
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const token = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= GRAPH_PAGES.tokenLimit
@@ -36,7 +37,6 @@ export function useGraphPages() {
   const cursor = shallowRef<GraphCursor | null>(null)
   let snapshot: string | null = null
   let generation = 0
-  let sequence = 0
   let disposed = false
   const queryKey = `history-pages-${crypto.randomUUID()}`
   let activeJob: JobId | null = null
@@ -96,7 +96,8 @@ export function useGraphPages() {
     const oldCount = repository.commitGraph.length
     try {
       for (let pageIndex = 0; pageIndex < GRAPH_PAGES.maxPages && current(); pageIndex++) {
-        const job: JobId = { queryKey, sequence: ++sequence }
+        const job = await issueJobId(queryKey)
+        if (!current()) return false
         activeJob = job
         const requestedCursor = cursor.value
         const result = await commands.getCommitGraphPage(path, { cursor: requestedCursor, limit: GRAPH_PAGES.size, seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job)

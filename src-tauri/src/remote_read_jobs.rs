@@ -10,6 +10,7 @@ use shared_types::{
 use super::Session;
 
 pub(super) const READ_JOB_CAPACITY: usize = 128;
+pub(super) const READ_SEQUENCE_CAPACITY: usize = 512;
 const QUERY_KEY_BYTES: usize = 256;
 const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
@@ -70,7 +71,9 @@ pub(super) struct ReadJobs {
     pub(super) jobs: HashMap<JobId, ReadJob>,
     order: VecDeque<JobId>,
     local: HashMap<JobId, usize>,
-    sequences: HashMap<String, u32>,
+    pub(super) sequences: HashMap<String, u32>,
+    pub(super) sequence_order: VecDeque<String>,
+    pub(super) sequence_floor: Option<u32>,
     registrations: u64,
 }
 impl ReadJobs {
@@ -100,7 +103,10 @@ impl ReadJobs {
                 return Err(invalid(TRANSPORT_RUNNING));
             }
         }
-        if self.sequences.get(&job.query_key).is_some_and(|sequence| *sequence >= job.sequence) {
+        let watermark = self.sequences.get(&job.query_key).copied();
+        if watermark.is_some_and(|sequence| sequence >= job.sequence)
+            || watermark.is_none() && self.sequence_floor.is_some_and(|floor| job.sequence <= floor)
+        {
             return Err(invalid(STALE_SEQUENCE));
         }
         while self.jobs.len() >= READ_JOB_CAPACITY {
@@ -140,6 +146,26 @@ impl ReadJobs {
             cancellation: None,
             progress,
         };
+        if watermark.is_none() {
+            if self.sequences.len() >= READ_SEQUENCE_CAPACITY {
+                let mut retired = None;
+                for _ in 0..self.sequence_order.len() {
+                    let key =
+                        self.sequence_order.pop_front().ok_or_else(|| invalid(INCONSISTENT))?;
+                    if self.jobs.keys().any(|id| id.query_key == key) {
+                        self.sequence_order.push_back(key);
+                    } else {
+                        retired = Some(key);
+                        break;
+                    }
+                }
+                let key = retired.ok_or_else(|| invalid(INCONSISTENT))?;
+                let sequence = self.sequences.remove(&key).ok_or_else(|| invalid(INCONSISTENT))?;
+                self.sequence_floor =
+                    Some(self.sequence_floor.map_or(sequence, |floor| floor.max(sequence)));
+            }
+            self.sequence_order.push_back(job.query_key.clone());
+        }
         self.sequences.insert(job.query_key.clone(), job.sequence);
         self.jobs.insert(job.clone(), entry);
         self.order.push_back(job.clone());

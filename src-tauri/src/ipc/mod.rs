@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 use workspace_runtime::transport::TransportOperation;
@@ -51,6 +52,8 @@ const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
 const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const REPOSITORY_GRANT_LOCK_POISONED: &str = "repository grant lock is poisoned";
+const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
+static JOB_SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
 fn repository_grant_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -1510,6 +1513,19 @@ pub async fn get_commit_graph_page(
     .await?
     .into_graph_page()
     .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn issue_job_sequence() -> Result<u32, IpcError> {
+    JOB_SEQUENCE
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sequence| sequence.checked_add(1))
+        .map(|sequence| sequence + 1)
+        .map_err(|_| {
+            IpcError::from(shared_errors::Error::Validation {
+                reason: JOB_SEQUENCE_EXHAUSTED.to_owned(),
+            })
+        })
 }
 
 #[tauri::command]

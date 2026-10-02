@@ -829,6 +829,7 @@ describe('review analysis store', () => {
     const first = store.selectAnchor(anchor(), 'runtime')
     const lastAnchor = anchor({ lineStart: 3, lineEnd: 4 })
     const second = store.selectAnchor(lastAnchor, 'runtime')
+    await flushPromises()
     expect(mockCommands.getReviewFileDiff).toHaveBeenCalledTimes(1)
     resolveDiff(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
     await Promise.all([first, second])

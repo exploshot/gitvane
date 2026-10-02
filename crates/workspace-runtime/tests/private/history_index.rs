@@ -669,8 +669,6 @@ async fn owner_stop_does_not_wait_for_a_prefix_related_retirement() {
         Arc::new(|_| Ok(())),
     );
     service.retiring.lock().expect("retiring registry").insert("foobar".to_owned(), 1);
-    let retiring_population = service.retiring.lock().expect("retiring registry").len();
-    assert!(retiring_population > 0, "retiring owner population");
     let (finished, result) = std::sync::mpsc::channel();
     let stop_service = &service;
     let stop = std::thread::scope(|threads| {

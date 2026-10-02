@@ -86,6 +86,28 @@ describe('branch integration recovery', () => {
     expect(integration.movedCommitIds).toEqual([])
   })
 
+  it('discards a failed moved commit page after switching repositories', async () => {
+    let rejectPage!: (reason: Error) => void
+    commands.listBranchIntegrationMovedCommits.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPage = reject }))
+    const integration = useBranchIntegrationStore()
+    integration.repositoryPath = '/repo'
+    integration.movedRequest = {
+      sourceRef: source.fullName, targetRef: main.fullName,
+      expectedSourceOid: feature, expectedTargetOid: base, operation: 'merge',
+    }
+    integration.movedCommitIds = [feature]
+    integration.movedCommitCount = 2
+    const loadingPage = integration.loadMoreCommits()
+
+    useRepositoryStore().$patch({ repoPath: '/repo-two' })
+    await integration.recover('/repo-two')
+    rejectPage(new Error('old repository failed'))
+    await loadingPage
+
+    expect(integration.error).toBeNull()
+    expect(integration.movedCommitIds).toEqual([])
+  })
+
   it.each([
     { result: { status: 'error', error: { message: 'Session read failed' } }, message: 'Session read failed' },
     { result: new Error('Session lookup failed'), message: 'Session lookup failed' },

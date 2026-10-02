@@ -51,7 +51,7 @@ describe('repository command panels', () => {
     await wrapper.setProps({ locked: true })
     expect(wrapper.find('.command-panel').exists()).toBe(false)
 
-    await (wrapper.vm as unknown as { openBranch: (start: string) => Promise<void> }).openBranch('a'.repeat(40))
+    await (wrapper.vm as unknown as { openBranch: (start: string) => Promise<void> }).openBranch('branch')
     expect(wrapper.find('.command-panel').exists()).toBe(false)
   })
 

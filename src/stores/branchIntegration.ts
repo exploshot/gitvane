@@ -275,7 +275,9 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         else if (result.data.length === 0) this.error = BRANCH_INTEGRATION_COPY.commitListFailed
         else this.movedCommitIds = [...this.movedCommitIds, ...result.data]
       } catch (reason: unknown) {
-        this.error = `${BRANCH_INTEGRATION_COPY.commitListFailed} ${errorMessage(reason, String(reason))}`
+        if (this.repositoryPath === repoPath && this.movedRequest === request && useRepositoryStore().repoPath === repoPath) {
+          this.error = `${BRANCH_INTEGRATION_COPY.commitListFailed} ${errorMessage(reason, String(reason))}`
+        }
       } finally {
         this.loadingCommits = false
       }

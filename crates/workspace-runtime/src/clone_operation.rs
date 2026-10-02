@@ -204,11 +204,13 @@ impl CloneJobRegistry {
                 }
                 let _ = sender.send(());
             });
-        if joiner.is_err() {
-            eprintln!("{CLONE_JOB_THREAD_PANICKED_DURING_SHUTDOWN}");
-            return Ok(());
+        joiner.map_err(|_| transport(CLONE_JOB_THREAD_UNAVAILABLE))?;
+        match receiver.recv_timeout(CLONE_JOB_SHUTDOWN_JOIN_BUDGET) {
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(transport(CLONE_JOB_THREAD_PANICKED_DURING_SHUTDOWN));
+            }
         }
-        let _ = receiver.recv_timeout(CLONE_JOB_SHUTDOWN_JOIN_BUDGET);
         Ok(())
     }
 

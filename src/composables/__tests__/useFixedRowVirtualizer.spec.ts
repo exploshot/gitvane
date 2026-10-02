@@ -35,6 +35,7 @@ describe('useFixedRowVirtualizer', () => {
           h('button', { type: 'button', onClick: () => { replaced.value = !replaced.value } }),
           h('div', { key: String(replaced.value), ref: containerRef, onScroll, 'data-scroll': true }),
           h('span', { 'data-first': range.value.first }),
+          h('span', { 'data-last': range.value.last }),
         ])
       },
     })
@@ -47,8 +48,8 @@ describe('useFixedRowVirtualizer', () => {
     await wrapper.get('button').trigger('click')
     await nextTick()
 
-    expect(items.value.length).toBeGreaterThan(0)
     expect(Number(wrapper.get('[data-first]').attributes('data-first'))).toBe(0)
+    expect(Number(wrapper.get('[data-last]').attributes('data-last'))).toBeGreaterThan(0)
     wrapper.unmount()
   })
 

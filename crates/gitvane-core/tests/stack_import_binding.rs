@@ -162,7 +162,6 @@ fn fork_flag_must_match_repository_identity_difference() {
     let mut inconsistent = request();
     inconsistent.from_fork = true;
     let observations = vec![observation(inconsistent)];
-    assert!(observations.len() >= 1);
 
     let mut imported = plan();
     let issues = bind_import_hints(&mut imported, &[hint()], &observations);

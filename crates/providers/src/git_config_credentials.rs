@@ -553,7 +553,12 @@ fn terminate(child: &mut std::process::Child, isolated_group: bool) -> Result<()
         } else {
             let group =
                 i32::try_from(child.id()).ok().and_then(Pid::from_raw).ok_or_else(helper_io)?;
-            process_group_kill_result(kill_process_group(group, Signal::KILL))?;
+            let group_kill = process_group_kill_result(kill_process_group(group, Signal::KILL));
+            if group_kill.is_err() {
+                child.kill().map_err(|_| helper_io())?;
+            }
+            child.wait().map_err(|_| helper_io())?;
+            return group_kill;
         }
     }
     #[cfg(not(unix))]

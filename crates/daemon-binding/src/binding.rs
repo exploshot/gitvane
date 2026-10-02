@@ -1391,7 +1391,11 @@ impl DaemonReadBinding {
                     }
                 }
             }
-            session.clone_jobs.cancel_all();
+            if let Err(error) = session.clone_jobs.cancel_all()
+                && cleanup_error.is_none()
+            {
+                cleanup_error = Some(error);
+            }
             self.fence_history_owners(&owned);
             if let Some(error) = cleanup_error {
                 self.lifecycle.cleanup_failed.store(true, Ordering::Release);

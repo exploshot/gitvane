@@ -231,12 +231,12 @@ fn duplicate_active_job_id_preserves_the_first_job() {
         matches!(&duplicate, Err(Error::RemoteTransport { reason }) if *reason == DUPLICATE_JOB_ID_REFUSAL),
         "duplicate active clone job ID was accepted: {duplicate:?}"
     );
-    assert_eq!(registry.active_job_count(), 1);
+    assert_eq!(registry.active_job_count().unwrap(), 1);
     assert!(registry.cancel(&id).unwrap().accepted);
     release_sender.send(()).unwrap();
     assert!(cancelled_receiver.recv_timeout(WAIT_DEADLINE).unwrap());
-    registry.cancel_all_and_join();
-    assert_eq!(registry.active_job_count(), 0);
+    registry.cancel_all_and_join().unwrap();
+    assert_eq!(registry.active_job_count().unwrap(), 0);
 }
 
 fn assert_overlap_refused(first_destination: &Path, second_destination: &Path) {
@@ -265,10 +265,10 @@ fn assert_overlap_refused(first_destination: &Path, second_destination: &Path) {
         matches!(&second, Err(Error::RemoteTransport { reason }) if *reason == DESTINATION_CONFLICT_REFUSAL),
         "overlapping destination was accepted: {second:?}"
     );
-    assert_eq!(registry.active_job_count(), 1);
+    assert_eq!(registry.active_job_count().unwrap(), 1);
     release_sender.send(()).unwrap();
-    registry.cancel_all_and_join();
-    assert_eq!(registry.active_job_count(), 0);
+    registry.cancel_all_and_join().unwrap();
+    assert_eq!(registry.active_job_count().unwrap(), 0);
 }
 
 #[test]
@@ -303,10 +303,10 @@ fn panicked_clone_job_releases_its_registry_entry() {
         .unwrap();
     observed.recv_timeout(WAIT_DEADLINE).unwrap();
     let deadline = Instant::now() + WAIT_DEADLINE;
-    while registry.active_job_count() != 0 && Instant::now() < deadline {
+    while registry.active_job_count().unwrap() != 0 && Instant::now() < deadline {
         std::thread::yield_now();
     }
-    assert_eq!(registry.active_job_count(), 0);
+    assert_eq!(registry.active_job_count().unwrap(), 0);
     assert!(!registry.cancel(&id).unwrap().accepted);
 }
 
@@ -333,7 +333,7 @@ fn long_clone_error_preserves_a_bounded_failure_detail() {
         }
         other => panic!("missing clone diagnostic: {other:?}"),
     }
-    registry.cancel_all_and_join();
+    registry.cancel_all_and_join().unwrap();
 }
 
 #[test]
@@ -397,10 +397,10 @@ fn finishing_job_cannot_remove_a_reused_id() {
             std::thread::yield_now();
         }
         assert_eq!(Arc::strong_count(&first_publisher), 1);
-        let active_jobs = registry.active_job_count();
+        let active_jobs = registry.active_job_count().unwrap();
         let accepted = registry.cancel(&id).unwrap().accepted;
         release_sender.send(()).unwrap();
-        registry.cancel_all_and_join();
+        registry.cancel_all_and_join().unwrap();
         assert_eq!(active_jobs, 1, "reused job was removed on attempt {attempt}");
         assert!(accepted, "reused job was not cancellable on attempt {attempt}");
     }
@@ -423,7 +423,7 @@ fn start_refuses_a_destination_already_claimed_by_an_active_job() {
     let error = registry.start(job_id(JOB_B), request(&destination), publisher).unwrap_err();
     assert!(error.to_string().contains("already active"), "{error}");
 
-    registry.cancel_all();
+    registry.cancel_all().unwrap();
 }
 
 // see NGG-291

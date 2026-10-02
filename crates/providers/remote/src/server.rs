@@ -33,7 +33,7 @@ use shared_types::remote_workers::WORKER_OUTPUT_FOREIGN_SESSION;
 use tokio::net::UnixStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
-use tokio::time::{Duration, Instant, timeout};
+use tokio::time::{Duration, Instant, timeout, timeout_at};
 use tokio_tungstenite::accept_hdr_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -411,15 +411,22 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         let active_cancellation = cancellation.clone();
                                         let request_id = request.id;
                                         let is_read = request.method == RpcMethod::RepositoryRead;
+                                        let deadline = Instant::now() + self.limits.request_timeout;
+                                        let mutation_deadline = deadline + self.limits.request_timeout;
                                         let handler = Arc::clone(&self.handler);
                                         let codec = binding.clone();
                                         let response_bytes = self.limits.response_bytes;
                                         let completed = completed.clone();
                                         let task = tokio::spawn(async move {
                                             let id = request.id;
-                                            let output = std::panic::AssertUnwindSafe(handler.execute(request.clone(), cancellation)).catch_unwind().await
-                                                .map_err(|_| transport("remote read handler failed"))
-                                                .and_then(|value| value);
+                                            let execution = std::panic::AssertUnwindSafe(handler.execute(request.clone(), cancellation)).catch_unwind();
+                                            let output = if is_read {
+                                                execution.await.map_err(|_| transport("remote read handler failed"))
+                                            } else {
+                                                timeout_at(mutation_deadline, execution).await
+                                                    .map_err(|_| transport("remote mutation handler timed out"))
+                                                    .and_then(|result| result.map_err(|_| transport("remote mutation handler failed")))
+                                            }.and_then(|value| value);
                                             let response = match output {
                                                 Ok(output) if handler.matches_result(&request.params, &output) => RpcResponse::Success(RpcSuccess {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
@@ -442,7 +449,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         });
                                         active.0.insert(request_id, ActiveRequest {
                                             cancellation: active_cancellation,
-                                            deadline: Instant::now() + self.limits.request_timeout,
+                                            deadline,
                                             cancelled_at: None,
                                             is_read,
                                             task,

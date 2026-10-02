@@ -23,6 +23,7 @@ type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
 const COUNT_POLL: Duration = Duration::from_millis(1);
 const REAP_GRACE_EXCEEDED: Duration = Duration::from_secs(1);
+const MUTATION_REAP_TEST_TIMEOUT: Duration = Duration::from_millis(250);
 const STUCK_READ_BURST: usize = 32;
 const SESSION_CLOSE_LIMIT: Duration = Duration::from_millis(750);
 const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
@@ -1126,6 +1127,37 @@ async fn disconnect_after_mutation_admission_reports_unknown_and_retains_worker(
     assert_eq!(state.started.load(Ordering::SeqCst), 1, "no mutation replay");
     state.release.notify_waiters();
     count(&state.finished, 1).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn disconnected_mutation_ignoring_cancellation_releases_server_capacity() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut constrained = limits();
+    constrained.pending = 1;
+    constrained.request_timeout = MUTATION_REAP_TEST_TIMEOUT;
+    let server = server(Arc::clone(&state), constrained)?;
+    let (client, task) = connect(Arc::clone(&server)).await?;
+    let client = Arc::new(client);
+    let caller = Arc::clone(&client);
+    let mutation: tokio::task::JoinHandle<Result<RpcResponse<u32>>> = tokio::spawn(async move {
+        caller.request(grant()?, Operation::HeldMutation { value: 1 }).await
+    });
+    count(&state.started, 1).await?;
+    client.close().await?;
+    assert_unknown(timeout(WAIT, mutation).await???);
+    timeout(WAIT, task).await???;
+    count(&state.cancelled, 1).await?;
+    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
+    tokio::time::sleep(REAP_GRACE_EXCEEDED).await;
+    let (next, next_task) = connect(Arc::clone(&server)).await?;
+    let replacement =
+        timeout(WAIT, next.request(grant()?, Operation::Immediate { value: 2 })).await??;
+    assert_eq!(value(replacement)?, 2);
+    assert_eq!(state.started.load(Ordering::SeqCst), 2);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 1);
+    next.close().await?;
+    timeout(WAIT, next_task).await???;
     Ok(())
 }
 

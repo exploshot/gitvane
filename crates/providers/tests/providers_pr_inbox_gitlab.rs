@@ -357,6 +357,34 @@ async fn a_next_link_beyond_the_page_cap_is_refused_before_emitting_a_cursor() {
 }
 
 #[tokio::test]
+async fn the_page_after_the_cap_is_emitted_as_a_truncation_cursor() {
+    let scope = cloud_scope();
+    let after_cap = (MAX_PR_INBOX_PAGES_PER_BUCKET + 1).to_string();
+    let next = format!("{AUTHORED_URL}&page={after_cap}");
+    let transport = ScriptedTransport::new(vec![ok_with_next(
+        json!([merge_request(900, 1, 42, "group/project", false)]),
+        &next,
+    )]);
+    let adapter = adapter(&scope, transport.clone());
+    let cursor = PullRequestInboxCursor::next(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        &MAX_PR_INBOX_PAGES_PER_BUCKET.to_string(),
+    )
+    .unwrap();
+
+    let page = fetch(&adapter, PrInboxBucket::Authored, cursor).await.unwrap();
+
+    assert_eq!(page.items().len(), 1);
+    let next_cursor = page.next().expect("page 10 must expose the truncation cursor");
+    assert_eq!(next_cursor.checkpoint(), Some(after_cap.as_str()));
+    let urls = transport.urls();
+    assert!(urls.len() >= 1);
+    assert_eq!(urls, vec![next]);
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
 async fn a_cursor_for_another_bucket_is_refused_without_a_request() {
     let scope = cloud_scope();
     let transport = ScriptedTransport::new(vec![]);

@@ -676,7 +676,7 @@ fn comment_free_line(
             continue;
         }
         if character == '"'
-            || (family == LanguageFamily::Script && character == '`')
+            || (family == LanguageFamily::Script && matches!(character, '\'' | '`'))
             || (family == LanguageFamily::Python && character == '\'')
         {
             comment_state.quote = Some(character);

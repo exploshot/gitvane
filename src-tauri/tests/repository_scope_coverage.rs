@@ -506,7 +506,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 75] = [
     // see NGG-243
     ("../crates/workspace-runtime/src/lease_gate.rs", "LeaseMutationAdmission::admit_worktree"),
     // see NGG-854
-    ("../crates/workspace-runtime/src/worker_control.rs", "directory"),
+    ("../crates/workspace-runtime/src/worker_control.rs", "worker_metadata_directory"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "log_page"),
     // see NGG-561

@@ -170,6 +170,98 @@ async fn wait_for_event(
 }
 
 #[tokio::test]
+async fn dropped_cancelled_attempt_does_not_reject_the_next_connect() {
+    let registry = Arc::new(RemoteConnections::default());
+    let fixture_entered = Arc::new(Notify::new());
+    let fixture_release = Arc::new(Notify::new());
+    let (fixture_connector, fixtures) =
+        service_connector(Arc::clone(&registry), 1, fixture_entered, fixture_release.clone(), 0)
+            .await;
+    let cancelled_entered = Arc::new(Notify::new());
+    let cancelled_release = Arc::new(Notify::new());
+    let connector_calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&connector_calls);
+    let first_entered = Arc::clone(&cancelled_entered);
+    let first_release = Arc::clone(&cancelled_release);
+    let connector: Connector = Arc::new(move |owner, intent| {
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            let entered = Arc::clone(&first_entered);
+            let release = Arc::clone(&first_release);
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+                Err(RemoteConnectError::Cancelled)
+            })
+        } else {
+            fixture_connector(owner, intent)
+        }
+    });
+    let service = RemoteConnectionService::with_connector(Handle::current(), registry, connector);
+    let (owner, _) = window();
+    let registered = service.insert(service.scope("cancelled".into(), owner)).await.unwrap();
+    let cancelled_service = service.clone();
+    let cancelled_window = registered.clone();
+    let cancelled =
+        tokio::spawn(async move { cancelled_service.connect(&cancelled_window, intent()).await });
+    tokio::time::timeout(WAIT, cancelled_entered.notified()).await.unwrap();
+    cancelled.abort();
+    let _ = cancelled.await;
+    cancelled_release.notify_one();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let attempts = lock(&registered.0.attempts).unwrap().clone();
+            let Some(attempt) = attempts.first() else {
+                tokio::task::yield_now().await;
+                continue;
+            };
+            if attempt.worker.lock().await.as_ref().is_some_and(JoinHandle::is_finished) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    fixture_release.notify_one();
+
+    let connected = service.connect(&registered, intent()).await;
+
+    assert!(connected.is_ok());
+    service.shutdown().await.unwrap();
+    for fixture in fixtures {
+        fixture.joined().await;
+    }
+}
+
+#[tokio::test]
+async fn reconnect_propagates_retired_observation_errors_after_disconnect_event() {
+    let registry = Arc::new(RemoteConnections::default());
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (connector, fixtures) =
+        service_connector(Arc::clone(&registry), 1, entered, release.clone(), 0).await;
+    let service = RemoteConnectionService::with_connector(Handle::current(), registry, connector);
+    let (owner, events) = window();
+    let registered = service.insert(service.scope("active".into(), owner)).await.unwrap();
+    release.notify_one();
+    let catalog = service.connect(&registered, intent()).await.unwrap();
+    let event = catalog.disconnected(RemoteDisconnectReason::TransportLost).into_iter().next();
+    let event = event.expect("catalog contains a repository disconnect event");
+
+    let outcome = service.reconnect(Arc::clone(&registered.0), event, intent()).await;
+
+    assert!(matches!(outcome, Err(RemoteConnectError::Protocol(_))));
+    let emitted = events.lock().unwrap();
+    assert!(emitted.len() >= 1);
+    assert_eq!(emitted[0]["event"]["type"], "disconnected");
+    drop(emitted);
+    service.shutdown().await.unwrap();
+    for fixture in fixtures {
+        fixture.joined().await;
+    }
+}
+
+#[tokio::test]
 async fn spontaneous_published_daemon_exit_reconnects_with_fresh_route() {
     let registry = Arc::new(RemoteConnections::default());
     let entered = Arc::new(Notify::new());

@@ -166,6 +166,19 @@ impl Attempt {
         *retained = None;
         result.map_err(|_| RemoteConnectError::SupervisorStopped)?
     }
+
+    async fn reap(&self) -> ConnectResult<()> {
+        let mut retained = self.worker.lock().await;
+        let Some(worker) = retained.as_mut() else {
+            return Ok(());
+        };
+        let result = worker.await;
+        *retained = None;
+        match result.map_err(|_| RemoteConnectError::SupervisorStopped)? {
+            Ok(()) | Err(RemoteConnectError::Cancelled) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
 }
 struct CancelOnDrop(Cancellation);
 impl Drop for CancelOnDrop {
@@ -409,8 +422,20 @@ impl RemoteConnectionService {
             ),
         )
         .await;
-        if !matches!(observed, Ok(Ok(true))) {
-            return (scope.reconnect_emit)(event);
+        match observed {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => return (scope.reconnect_emit)(event),
+            Ok(Err(error)) => {
+                return merge(Err(error), (scope.reconnect_emit)(event));
+            }
+            Err(_) => {
+                return merge(
+                    Err(RemoteConnectError::Timeout {
+                        phase: shared_errors::RemoteConnectPhase::Shutdown,
+                    }),
+                    (scope.reconnect_emit)(event),
+                );
+            }
         }
         let registered = RegisteredRemoteWindow(Arc::clone(&scope));
         for attempt in 0..RECONNECT_ATTEMPTS {
@@ -566,7 +591,7 @@ impl RemoteConnectionService {
                 worker.as_ref().is_none_or(JoinHandle::is_finished)
             };
             if finished {
-                let outcome = attempt.observe().await;
+                let outcome = attempt.reap().await;
                 let removed = lock(&window.0.attempts)
                     .map(|mut attempts| attempts.retain(|current| !Arc::ptr_eq(current, &attempt)));
                 merge(outcome, removed)?;

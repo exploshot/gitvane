@@ -27,7 +27,7 @@ const INVALID_PARAMS: i32 = -32602;
 const PARSE_ERROR: i32 = -32700;
 const OVERSIZED_FRAME: &str = "MCP frame exceeds the line limit";
 const INVALID_VERSION: &str = "jsonrpc must be 2.0";
-const INVALID_ID: &str = "id must be a string, integer, or null";
+const INVALID_ID: &str = "id must be a string or integer";
 const UNKNOWN_METHOD: &str = "unknown MCP method";
 const UNKNOWN_TOOL: &str = "unknown MCP tool";
 const TOO_MANY_ARGUMENTS: &str = "too many tool arguments";
@@ -390,7 +390,7 @@ async fn process(
 }
 
 fn valid_id(id: &Value) -> bool {
-    id.is_null() || id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
+    id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
 }
 
 async fn call(

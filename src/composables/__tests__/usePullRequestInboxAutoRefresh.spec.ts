@@ -208,6 +208,22 @@ describe('pull request inbox auto refresh', () => {
     expect(load).toHaveBeenCalledTimes(2)
   })
 
+  it('runs the coalesced reload after an earlier reload fails', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { load } = await setup()
+    let rejectFirst!: (reason: Error) => void
+    load.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectFirst = reject }))
+    load.mockResolvedValue(undefined)
+
+    emitChanged({ connectionIds: ['github|account-1'] })
+    emitChanged({ connectionIds: ['github|account-1'] })
+    expect(load).toHaveBeenCalledTimes(1)
+    rejectFirst(new Error('temporary reload failure'))
+    await flushPromises()
+
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
   it('reloads after a changed poll when the registered event was missed', async () => {
     tauri.isTauri.mockReturnValue(true)
     const { load } = await setup()

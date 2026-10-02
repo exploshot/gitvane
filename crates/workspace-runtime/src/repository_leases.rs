@@ -22,6 +22,7 @@ const ARBITER_ATTEMPTS: usize = 50;
 const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
 const CONTROL: &str = "gitvane-lease-control";
+const DROP_UNLOCK_FAILURE: &str = "repository lease drop unlock failed";
 #[cfg(feature = "lease-test-support")]
 const CONTENDED_MARKER_ENV: &str = "GITVANE_TEST_LEASE_CONTENDED_MARKER";
 fn mode() -> Mode {
@@ -389,7 +390,7 @@ fn unlock_during_drop(file: &File, backend: &RepositoryLocalLeaseBackend) {
         }
     };
     if let Err(error) = result {
-        eprintln!("repository lease drop unlock failed: {error}");
+        eprintln!("{DROP_UNLOCK_FAILURE}: {error}");
         #[cfg(feature = "lease-test-support")]
         if let Some(hook) = &backend.hook {
             hook.drop_unlock_report(&error);
@@ -401,7 +402,7 @@ pub struct RepositoryLocalPublicationPermit<'a> {
 }
 impl Drop for RepositoryLocalPublicationPermit<'_> {
     fn drop(&mut self) {
-        let _ = flock(&self.permit.control, FlockOperation::Unlock);
+        unlock_during_drop(&self.permit.control, &self.permit.backend);
     }
 }
 impl PublicationPermit for RepositoryLocalPublicationPermit<'_> {

@@ -96,10 +96,13 @@ pub fn retry_after_date_seconds(raw: &[u8], now: &Timestamp) -> Result<u64> {
         .map_err(|_| Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() })?;
     let date = httpdate::parse_http_date(value)
         .map_err(|_| Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() })?;
-    let seconds = match date.duration_since(UNIX_EPOCH) {
-        Ok(duration) => duration.as_secs(),
-        Err(_) => return Ok(0),
-    };
+    if date < UNIX_EPOCH {
+        return Ok(0);
+    }
+    let seconds = date
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() })?
+        .as_secs();
     Ok(seconds.saturating_sub(now.seconds_since_epoch()))
 }
 

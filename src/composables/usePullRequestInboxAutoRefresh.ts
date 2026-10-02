@@ -37,7 +37,9 @@ export function usePullRequestInboxAutoRefresh(): void {
         const updates = [store.load()]
         if (views.providerAccountId !== null) updates.push(views.refreshMatchCounts())
         if (dashboard.activeView !== null || dashboard.repository !== null) updates.push(dashboard.reload())
-        await Promise.all(updates)
+        const settled = await Promise.allSettled(updates)
+        const failed = settled.find((result) => result.status === 'rejected')
+        if (failed?.status === 'rejected' && (!reloadAgain || !alive)) throw failed.reason
       } while (reloadAgain && alive)
     })()
     reloadPromise = reload
@@ -85,7 +87,9 @@ export function usePullRequestInboxAutoRefresh(): void {
       void listen<unknown>(PR_INBOX_CHANGED_EVENT, (event) => {
         if (!alive) return
         if (!isPrInboxChangedEvent(event.payload)) { store.error = PR_INBOX_COPY.invalidPayload; return }
-        void reloadChangedCache()
+        void reloadChangedCache().catch(() => {
+          if (alive) store.error = PR_INBOX_COPY.pollFailed
+        })
       }).then((stop) => {
         if (!alive) { stop(); return }
         unlisten = stop

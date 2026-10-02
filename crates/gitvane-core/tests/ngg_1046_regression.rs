@@ -169,7 +169,7 @@ async fn unrepresentable_team_refresh_age_is_stale() {
 }
 
 #[tokio::test]
-async fn unavailable_team_refresh_supersedes_an_exactly_expired_cache_and_retries() {
+async fn unavailable_team_refresh_never_marks_an_expired_cache_current() {
     let (_root, sql, account) = store_with_account().await;
     let stale_at = NOW - gitvane_core::pull_request_teams::VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS;
     sql.replace_provider_account_teams(account.clone(), ViewerTeams::none(), stale_at)
@@ -187,9 +187,9 @@ async fn unavailable_team_refresh_supersedes_an_exactly_expired_cache_and_retrie
         .await
         .expect("refresh read")
         .expect("refresh stored");
-    assert_eq!(stored.refreshed_at, FUTURE_REFRESH_TIMESTAMP);
+    assert_eq!(stored.refreshed_at, stale_at);
 
-    let second = refresh_viewer_teams(&sql, &account, &source, NOW)
+    let second = refresh_viewer_teams(&sql, &account, &source, NOW + 1)
         .await
         .expect("unavailable refresh retried");
     assert!(matches!(second, PrTeamMembershipStatus::Unavailable { .. }));

@@ -39,11 +39,13 @@ import {
   reviewProgressTaskDetail,
 } from '@/constants/reviewAnalysis'
 import {
+  REVIEW_CANVAS_ARROW_GAP_PX,
   REVIEW_CANVAS_CULL_MARGIN_PX,
   REVIEW_CANVAS_CARD_HEIGHT_BY_DENSITY,
   REVIEW_CANVAS_CARD_PREVIEW_LINES,
   REVIEW_CANVAS_CARD_WIDTH_BY_DENSITY,
   REVIEW_CANVAS_EDGE_DETAIL_ZOOM,
+  REVIEW_CANVAS_EDGE_BOUNDS_MIN_PX,
   REVIEW_CANVAS_EDGE_LABEL_MAX_CHARS,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
@@ -335,12 +337,13 @@ const visibleEdges = computed(() => {
     const child = nodes.get(edge.childId)
     if (parent === undefined || child === undefined) return []
     const left = Math.min(parent.x + parent.width / 2, child.x + child.width / 2)
-    const top = Math.min(parent.y, child.y + child.height)
+    const childEdgeY = child.y + child.height + REVIEW_CANVAS_ARROW_GAP_PX
+    const top = Math.min(parent.y, childEdgeY)
     const bounds = {
       left,
       top,
-      width: Math.max(1, Math.abs(child.x + child.width / 2 - (parent.x + parent.width / 2))),
-      height: Math.max(1, Math.abs(parent.y - (child.y + child.height))),
+      width: Math.max(REVIEW_CANVAS_EDGE_BOUNDS_MIN_PX, Math.abs(child.x + child.width / 2 - (parent.x + parent.width / 2))),
+      height: Math.max(REVIEW_CANVAS_EDGE_BOUNDS_MIN_PX, Math.abs(parent.y - childEdgeY)),
     }
     if (!reviewCanvasRectIntersects(rect, bounds)) return []
     const distanceX = edge.labelX - center.x

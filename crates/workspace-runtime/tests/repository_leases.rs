@@ -629,6 +629,21 @@ fn dropped_permit_reports_each_unlock_failure_with_a_handoff_descriptor() {
 
 #[cfg(feature = "lease-test-support")]
 #[test]
+fn dropped_publication_permit_reports_its_unlock_failure() {
+    let (_root, scope, path) = setup();
+    let diagnostics = Arc::new(AtomicUsize::new(0));
+    let backend =
+        lease_backend(scope, &path).with_test_hook(Arc::new(FailDropUnlocks(diagnostics.clone())));
+    let permit = backend.try_acquire(request(&path)).unwrap();
+    let publication = permit.enter_publication().unwrap();
+
+    drop(publication);
+
+    assert_eq!(diagnostics.load(Ordering::SeqCst), 1);
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
 fn dropped_permit_reports_release_record_failure() {
     let (_root, scope, path) = setup();
     let diagnostics = Arc::new(AtomicUsize::new(0));

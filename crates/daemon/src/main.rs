@@ -165,7 +165,7 @@ async fn serve_claimed(
                 &canonical,
                 GrantSource::HostConfiguration,
             )?;
-            repositories.push((label, Arc::new(scope.admit(&canonical)?)));
+            repositories.push((label, Arc::new(scope.admit(&repository.path)?)));
         }
         let scheduler = GitScheduler::default();
         let cache_database = if owned {

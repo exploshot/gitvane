@@ -14,7 +14,7 @@ use shared_types::remote_workers::{
 use shared_types::{AgentWorktreeLease, BranchCreateRequest};
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -286,6 +286,35 @@ async fn owned_daemon_authenticates_reads_then_owner_eof_removes_only_runtime() 
     assert!(!fixture.runtime.exists());
     fixture.preserved_artifact();
     drop(client);
+}
+
+#[tokio::test]
+async fn symlink_repository_grant_publishes_requested_path_and_reads_canonical_target() {
+    let fixture = Fixture::new();
+    let canonical = fixture.root.join("repository with space");
+    fs::rename(fixture.root.join("repository"), &canonical).unwrap();
+    let requested = fixture.root.join("repository-link");
+    symlink(&canonical, &requested).unwrap();
+    assert!(shared_types::remote_path::is_valid_ssh_absolute_path(requested.to_str().unwrap()));
+    assert!(!shared_types::remote_path::is_valid_ssh_absolute_path(canonical.to_str().unwrap()));
+    let config = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "repositories": [{"label": MAIN_LABEL, "path": requested}],
+    }))
+    .unwrap();
+    fs::write(fixture.runtime.join("config.json"), config).unwrap();
+
+    let mut daemon = fixture.spawn(true);
+    let client = fixture.ready(&mut daemon).await;
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    assert_eq!(
+        client.repository_grants().repositories[0].repository_path,
+        requested.to_str().unwrap()
+    );
+    assert_eq!(requested.canonicalize().unwrap(), canonical);
+    drop(daemon.0.stdin.take().unwrap());
+    let output = finish(daemon).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[tokio::test]

@@ -1,5 +1,5 @@
 import { isRecord as record } from '@/composables/validation'
-import { isRemoteProtocolText } from '@/constants/remoteConnect'
+import { isRemoteProtocolText, isRemoteRepositoryPath } from '@/constants/remoteConnect'
 import type { RemoteRepositoryEvent } from '@/types/generated/bindings'
 
 export const REMOTE_EVENT_NAME = 'remote-repository-event'
@@ -27,9 +27,10 @@ function catalog(value: unknown): boolean {
     || typeof value.daemonVersion !== 'string' || !isRemoteProtocolText(value.daemonVersion)
     || !Array.isArray(value.repositories) || value.repositories.length !== REMOTE_REPOSITORY_COUNT) return false
   const binding: unknown = value.repositories[0]
-  if (!record(binding) || !keys(binding, ['endpoint', 'grantId', 'label'])
+  if (!record(binding) || !keys(binding, ['endpoint', 'grantId', 'label', 'repositoryPath'])
     || typeof binding.grantId !== 'string' || !IDENTIFIER.test(binding.grantId)
     || typeof binding.label !== 'string' || !isRemoteProtocolText(binding.label)
+    || typeof binding.repositoryPath !== 'string' || !isRemoteRepositoryPath(binding.repositoryPath)
     || typeof binding.endpoint !== 'string') return false
   return binding.endpoint === `remote://${value.sessionId.length}-${value.sessionId}-${value.incarnation}/${binding.grantId}`
 }

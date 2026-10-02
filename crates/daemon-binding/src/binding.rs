@@ -1471,7 +1471,7 @@ impl ReadHandler for DaemonReadBinding {
                     Arc::new(Grant {
                         admission: Arc::clone(admission),
                         repository_path: admission
-                            .canonical()
+                            .local()
                             .to_str()
                             .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?
                             .to_owned(),

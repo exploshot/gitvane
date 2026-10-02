@@ -467,7 +467,7 @@ fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Err
         Reply::Success { schema_version, command, result, warning } => (
             Reply::Success {
                 schema_version: *schema_version,
-                command: command,
+                command,
                 result: Value::Null,
                 warning: None,
             },
@@ -477,10 +477,10 @@ fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Err
         Reply::Incomplete { schema_version, code, class, message, command, result, warning } => (
             Reply::Incomplete {
                 schema_version: *schema_version,
-                code: code,
-                class: class,
-                message: message,
-                command: command,
+                code,
+                class,
+                message,
+                command,
                 result: Value::Null,
                 warning: None,
             },

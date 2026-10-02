@@ -14,6 +14,7 @@ use crate::transport::pagination::PageCursor;
 use crate::{github, gitlab, wire};
 
 pub const MAX_REVIEW_CAPTURE_INVENTORY_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_GITLAB_REVIEW_VERSION_PAGES: usize = 4;
 pub const GITHUB_REVIEW_FILES_PAGE_CEILING: usize = 3_000;
 pub const GITHUB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/pull/";
 pub const GITLAB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/merge-requests/";
@@ -576,6 +577,9 @@ async fn gitlab_selected_version(
                     PageCursor::Walk { url, .. } => url.as_str().to_owned(),
                 };
                 if !cursors.insert(key) {
+                    return Ok((None, None));
+                }
+                if pages >= MAX_GITLAB_REVIEW_VERSION_PAGES {
                     return Ok((None, None));
                 }
                 cursor = next;

@@ -14,6 +14,9 @@ const SHORT_OID_LENGTH: usize = 40;
 const LONG_OID_LENGTH: usize = 64;
 const PARENT_SEGMENT: &str = "..";
 const CURRENT_SEGMENT: &str = ".";
+const REF_SEGMENT_LOCK_SUFFIX: &str = ".lock";
+const REF_SEGMENT_PREFIX: &str = ".";
+const REF_TRAILING_DOT: &str = ".";
 const PATH_SEPARATOR: char = '/';
 const WINDOWS_SEPARATOR: char = '\\';
 const DRIVE_SEPARATOR: char = ':';
@@ -215,12 +218,21 @@ pub fn ref_name(raw: &str, field: &str) -> Result<String> {
         && !raw.ends_with(PATH_SEPARATOR)
         && !raw.starts_with(REF_QUALIFIER)
         && !raw.contains(PARENT_SEGMENT)
+        && !raw.ends_with(REF_TRAILING_DOT)
         && !raw.contains(WINDOWS_SEPARATOR)
         && !raw.chars().any(|character| character.is_control() || character.is_whitespace())
         && !raw
             .chars()
             .any(|character| matches!(character, '~' | '^' | ':' | '?' | '*' | '[' | '@'));
     if !structurally_valid {
+        return Err(rejected(field));
+    }
+    let valid_segments = raw.split(PATH_SEPARATOR).all(|segment| {
+        !segment.is_empty()
+            && !segment.starts_with(REF_SEGMENT_PREFIX)
+            && !segment.to_ascii_lowercase().ends_with(REF_SEGMENT_LOCK_SUFFIX)
+    });
+    if !valid_segments {
         return Err(rejected(field));
     }
     Ok(raw.to_owned())

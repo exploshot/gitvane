@@ -122,8 +122,15 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
   const path = row.worktree.path
   const branchName = row.worktree.branchName
   if (action === 'open') {
+    const tabId = store.activeTabId
+    const parentRepoPath = repoPath.value
     worktreeOpenError.value = null
-    if (repoPath.value !== null) worktreeOpenError.value = await navigation.openWorktree(repoPath.value, path)
+    if (parentRepoPath !== null) {
+      const failure = await navigation.openWorktree(parentRepoPath, path)
+      if (store.activeTabId === tabId && repoPath.value === parentRepoPath) {
+        worktreeOpenError.value = failure
+      }
+    }
   }
   else if (action === 'remove') store.requestWorktreeRemoval(path)
   else if (action === 'lock') await actions.setLock(path, true)

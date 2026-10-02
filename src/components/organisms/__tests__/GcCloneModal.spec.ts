@@ -154,6 +154,34 @@ describe('GcCloneModal', () => {
     expect(wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
   })
 
+  it('keeps a reopened modal open when an earlier clone open completes', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    const { wrapper, pinia } = mountModal()
+    let completeOpen: (() => void) | undefined
+    openPath.mockImplementationOnce(() => new Promise<void>((resolve) => { completeOpen = resolve }))
+    const instance = wrapper.vm as unknown as { show: () => void, close: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
+    await flushPromises()
+    const { useLocalCloneStore } = await import('@/stores/localClone')
+    useLocalCloneStore(pinia).applyProgressEvent({
+      jobId: JOB, update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DESTINATION } },
+    })
+    await flushPromises()
+    await wrapper.get('[data-ui="clone-modal.local-open"]').trigger('click')
+    instance.close()
+    instance.show()
+    await wrapper.vm.$nextTick()
+    expect(completeOpen).toBeTypeOf('function')
+    useRepositoryStore(pinia).loadState = 'ready'
+    completeOpen?.()
+    await flushPromises()
+    expect(wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(true)
+  })
+
   it('keeps a local listener failure visible across form resets and clone attempts', async () => {
     commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
     const { wrapper, pinia } = mountModal()

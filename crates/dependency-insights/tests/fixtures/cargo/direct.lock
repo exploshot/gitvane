@@ -3,6 +3,19 @@ version = 4
 [[package]]
 name = "demo"
 version = "0.1.0"
+dependencies = [
+    "serde",
+    "syn 1.0.109",
+    "syn 2.0.100",
+    "pretty_assertions",
+    "cc",
+    "libc",
+]
+
+[[package]]
+name = "member"
+version = "0.1.0"
+dependencies = ["serde"]
 
 [[package]]
 name = "serde"

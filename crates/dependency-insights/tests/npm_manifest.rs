@@ -257,6 +257,19 @@ fn incompatible_lockfile_versions_remain_unresolved() {
 }
 
 #[test]
+fn malformed_semver_range_is_a_typed_manifest_rejection() {
+    let manifest = r#"{"dependencies":{"react":"^not-a-version"}}"#;
+    let error = parse_manifest("package.json", manifest.as_bytes(), None, &public_registry())
+        .expect_err("malformed semver range");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ManifestParseFailed { manifest, .. }
+        } if manifest == "package.json"
+    ));
+}
+
+#[test]
 fn npm_range_alternatives_accept_compatible_lockfile_version() {
     let manifest = r#"{"dependencies":{"react":"^1 || ^2"}}"#;
     let lock = r#"{"lockfileVersion":3,"packages":{"node_modules/react":{"version":"2.1.0"}}}"#;

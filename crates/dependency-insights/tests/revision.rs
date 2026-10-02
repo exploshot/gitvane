@@ -43,7 +43,7 @@ fn cargo_revision_parses_each_workspace_document_once() {
         ),
         (
             "Cargo.lock".to_owned(),
-            b"version = 3\n[[package]]\nname = 'serde'\nversion = '1.0.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n"
+            b"version = 3\n[[package]]\nname = 'alpha'\nversion = '1.0.0'\ndependencies = ['serde']\n[[package]]\nname = 'beta'\nversion = '1.0.0'\ndependencies = ['serde']\n[[package]]\nname = 'gamma'\nversion = '1.0.0'\ndependencies = ['serde']\n[[package]]\nname = 'serde'\nversion = '1.0.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n"
                 .to_vec(),
         ),
     ]);

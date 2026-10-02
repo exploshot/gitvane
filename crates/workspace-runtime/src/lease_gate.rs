@@ -172,7 +172,9 @@ impl MutationGuard for Guard {
                         }))),
                         (Err(payload), Ok(())) => Ok(Err(payload)),
                         (Err(payload), Err(cleanup)) => {
-                            Ok(Err(Box::new(LeasePanicSettlement { payload, cleanup })))
+                            let settlement: Box<dyn Any + Send> =
+                                Box::new(LeasePanicSettlement { payload, cleanup });
+                            Ok(Err(settlement))
                         }
                     }
                 }

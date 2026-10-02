@@ -171,6 +171,68 @@ pub(crate) struct OrderedNode {
     pub parent_kind: Option<ReviewRelationKind>,
 }
 
+fn cyclic_nodes(graph: &RelationGraph, remaining: &BTreeSet<usize>) -> Result<BTreeSet<usize>> {
+    let mut visited = BTreeSet::new();
+    let mut finished = Vec::with_capacity(remaining.len());
+    for start in remaining.iter().copied() {
+        if visited.contains(&start) {
+            continue;
+        }
+        let mut pending = vec![(start, false)];
+        while let Some((index, expanded)) = pending.pop() {
+            if expanded {
+                finished.push(index);
+                continue;
+            }
+            if !visited.insert(index) {
+                continue;
+            }
+            pending.push((index, true));
+            let edges = graph
+                .out_edges
+                .get(index)
+                .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
+            for edge in edges.iter().rev() {
+                if remaining.contains(&edge.target) && !visited.contains(&edge.target) {
+                    pending.push((edge.target, false));
+                }
+            }
+        }
+    }
+    visited.clear();
+    let mut cyclic = BTreeSet::new();
+    for start in finished.into_iter().rev() {
+        if !visited.insert(start) {
+            continue;
+        }
+        let mut component = vec![start];
+        let mut pending = vec![start];
+        while let Some(index) = pending.pop() {
+            let edges = graph
+                .in_edges
+                .get(index)
+                .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
+            for edge in edges {
+                if remaining.contains(&edge.target) && visited.insert(edge.target) {
+                    component.push(edge.target);
+                    pending.push(edge.target);
+                }
+            }
+        }
+        let self_loop = component.len() == 1
+            && graph
+                .out_edges
+                .get(start)
+                .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?
+                .iter()
+                .any(|edge| edge.target == start);
+        if component.len() > 1 || self_loop {
+            cyclic.extend(component);
+        }
+    }
+    Ok(cyclic)
+}
+
 fn dependency_reason(
     graph: &RelationGraph,
     index: usize,
@@ -240,8 +302,9 @@ pub(crate) fn order_group(
                 (picked.1, false)
             }
             None => {
-                let mut blocked = Vec::with_capacity(remaining.len());
-                for index in remaining.iter().copied() {
+                let cycle_nodes = cyclic_nodes(graph, &remaining)?;
+                let mut blocked = Vec::with_capacity(cycle_nodes.len());
+                for index in cycle_nodes {
                     let in_edges = graph
                         .in_edges
                         .get(index)

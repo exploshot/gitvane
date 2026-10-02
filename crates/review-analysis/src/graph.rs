@@ -6,7 +6,7 @@ use shared_types::{
     ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
 };
 
-use crate::tokens::{HunkTokens, path_directory, path_stem};
+use crate::tokens::{HunkTokens, path_directory, path_extension, path_stem};
 
 const RUST_MODULE_SEPARATOR: &str = "::";
 const RUST_CRATE_ROOT: &str = "crate";
@@ -638,14 +638,14 @@ fn test_relations(
     nodes: &[NodeFacts],
     builder: &mut RelationBuilder,
 ) -> usize {
-    let mut subjects: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut subjects: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     for (index, file) in files.iter().enumerate() {
         if test_kind(file.change_kind) {
             continue;
         }
         if let Some(stem) = path_stem(&file.path) {
             for directory in directory_prefixes(&file.path) {
-                subjects.entry((stem.to_owned(), directory)).or_insert(index);
+                subjects.entry((stem.to_owned(), directory)).or_default().push(index);
             }
         }
     }
@@ -660,11 +660,25 @@ fn test_relations(
         let Some(stem) = path_stem(&file.path) else {
             continue;
         };
+        let test_extension = path_extension(&file.path).map(str::to_ascii_lowercase);
         let mut subject_index = None;
         for directory in directory_prefixes(&file.path).into_iter().rev() {
             directory_lookups = directory_lookups.saturating_add(1);
-            subject_index = subjects.get(&(stem.to_owned(), directory)).copied();
-            if subject_index.is_some() {
+            if let Some(candidates) = subjects.get(&(stem.to_owned(), directory)) {
+                let matching_extensions = candidates
+                    .iter()
+                    .filter(|index| {
+                        path_extension(&files[**index].path).is_some_and(|extension| {
+                            Some(extension.to_ascii_lowercase()) == test_extension
+                        })
+                    })
+                    .copied()
+                    .collect::<Vec<_>>();
+                subject_index = match matching_extensions.as_slice() {
+                    [index] => Some(*index),
+                    [] if candidates.len() == 1 => candidates.first().copied(),
+                    [] | [_, _, ..] => None,
+                };
                 break;
             }
         }

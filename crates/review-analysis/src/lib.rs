@@ -684,9 +684,10 @@ fn build_file(
         if diff_file.binary || diff_file.hunks.is_empty() {
             return Err(invalid("complete review coverage has no textual hunks"));
         }
+        let source = head_reader.read_blob_text(&inventory_file.path)?;
         let module_scopes = if language_family(&inventory_file.path) == LanguageFamily::Rust {
-            match head_reader.read_blob_text(&inventory_file.path)? {
-                Some(source) => rust_module_scopes(&source)?,
+            match source.as_deref() {
+                Some(source) => rust_module_scopes(source)?,
                 None => Vec::new(),
             }
         } else {
@@ -706,7 +707,12 @@ fn build_file(
                 id,
                 content_anchor,
                 change_kind: classify_hunk(path_classification, hunk),
-                tokens: tokenize_hunk(&inventory_file.path, hunk, &module_scopes)?,
+                tokens: tokenize_hunk(
+                    &inventory_file.path,
+                    hunk,
+                    &module_scopes,
+                    source.as_deref(),
+                )?,
             });
         }
     }

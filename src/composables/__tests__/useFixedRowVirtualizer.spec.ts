@@ -24,6 +24,34 @@ function mountHarness(populationSize: number, clampScroll = true) {
 }
 
 describe('useFixedRowVirtualizer', () => {
+  it('recomputes the visible range from a replacement container scroll offset', async () => {
+    const POPULATION = 100
+    const items = ref(Array.from({ length: POPULATION }, (_unused, index) => index))
+    const replaced = ref(false)
+    const component = defineComponent({
+      setup() {
+        const { containerRef, range, onScroll } = useFixedRowVirtualizer(computed(() => items.value), ROW_HEIGHT_PX, OVERSCAN_ROWS)
+        return () => h('section', [
+          h('button', { type: 'button', onClick: () => { replaced.value = !replaced.value } }),
+          h('div', { key: String(replaced.value), ref: containerRef, onScroll, 'data-scroll': true }),
+          h('span', { 'data-first': range.value.first }),
+        ])
+      },
+    })
+    const wrapper = mount(component)
+    const originalContainer = wrapper.get('[data-scroll]')
+    Object.defineProperty(originalContainer.element, 'scrollTop', { value: 800, writable: true })
+    await originalContainer.trigger('scroll')
+    expect(Number(wrapper.get('[data-first]').attributes('data-first'))).toBeGreaterThan(0)
+
+    await wrapper.get('button').trigger('click')
+    await nextTick()
+
+    expect(items.value.length).toBeGreaterThan(0)
+    expect(Number(wrapper.get('[data-first]').attributes('data-first'))).toBe(0)
+    wrapper.unmount()
+  })
+
   it('keeps filtered matches mounted after scrolling deep into a large population', async () => {
     const { wrapper, items } = mountHarness(10_000)
     const container = wrapper.element as HTMLElement

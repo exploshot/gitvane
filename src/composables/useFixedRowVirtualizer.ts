@@ -28,6 +28,7 @@ export function useFixedRowVirtualizer<T>(
       viewportHeight.value = 0
       return
     }
+    scrollTop.value = current.scrollTop
     viewportHeight.value = current.clientHeight
     if (typeof ResizeObserver !== 'function') return
     let active = true

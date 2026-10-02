@@ -139,6 +139,23 @@ fn valid_id(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
+fn validate_kinds(kinds: &[FeedbackKind]) -> Result<()> {
+    let mut ids = std::collections::HashSet::with_capacity(kinds.len());
+    if kinds.is_empty()
+        || kinds.len() > MAX_KIND_COUNT
+        || kinds.iter().any(|kind| {
+            !valid_id(&kind.id)
+                || !ids.insert(kind.id.as_str())
+                || kind.name.is_empty()
+                || kind.name.len() > FEEDBACK_MAX_SUMMARY_BYTES
+                || kind.name.chars().any(char::is_control)
+        })
+    {
+        return Err(failure(CONTRACT_CHANGED));
+    }
+    Ok(())
+}
+
 async fn configuration(client: &Client) -> Result<(String, Vec<FeedbackKind>)> {
     let response = client
         .get(endpoint())
@@ -157,17 +174,7 @@ async fn configuration(client: &Client) -> Result<(String, Vec<FeedbackKind>)> {
     let values = read_json(response, false).await?;
     let kinds: Vec<FeedbackKind> =
         serde_json::from_value(values).map_err(|_| failure(CONTRACT_CHANGED))?;
-    if kinds.is_empty()
-        || kinds.len() > MAX_KIND_COUNT
-        || kinds.iter().any(|kind| {
-            !valid_id(&kind.id)
-                || kind.name.is_empty()
-                || kind.name.len() > FEEDBACK_MAX_SUMMARY_BYTES
-                || kind.name.chars().any(char::is_control)
-        })
-    {
-        return Err(failure(CONTRACT_CHANGED));
-    }
+    validate_kinds(&kinds)?;
     Ok((field_id, kinds))
 }
 
@@ -182,6 +189,7 @@ pub fn submission_payload(
     kinds: &[FeedbackKind],
 ) -> Result<Value> {
     validate_draft(draft)?;
+    validate_kinds(kinds)?;
     if !valid_id(field_id) || !kinds.iter().any(|kind| kind.id == draft.kind_id) {
         return Err(failure(CONTRACT_CHANGED));
     }

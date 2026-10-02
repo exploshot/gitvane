@@ -382,6 +382,10 @@ impl SignInRegistry {
         if !is_device_code_kind(attempt.kind) {
             return Err(Error::Validation { reason: ATTEMPT_NOT_DEVICE_CODE.to_owned() });
         }
+        let _poll = attempt.poll_gate.lock().await;
+        if attempt.is_cancelled() {
+            return Err(Error::Validation { reason: ATTEMPT_ALREADY_TERMINAL.to_owned() });
+        }
         if attempt.is_finished().await {
             return Err(Error::Validation { reason: ATTEMPT_ALREADY_TERMINAL.to_owned() });
         }

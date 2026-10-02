@@ -75,6 +75,17 @@ fn rejects_invalid_or_oversized_feedback_and_unknown_kind() {
 }
 
 #[test]
+fn rejects_duplicate_feedback_kind_ids() {
+    let kinds = vec![
+        FeedbackKind { id: "157-44".into(), name: "Question".into() },
+        FeedbackKind { id: "157-44".into(), name: "Suggestion".into() },
+    ];
+    let population = kinds.len();
+    assert!(population >= 2, "duplicate feedback fixture must be populated");
+    assert!(matches!(submission_payload(&draft(), "180-27", &kinds), Err(Error::Provider { .. })));
+}
+
+#[test]
 fn anonymous_reporter_substitutes_the_gitvane_owned_address() {
     let kinds = vec![FeedbackKind { id: "157-44".into(), name: "Question".into() }];
     assert!(validate_draft(&anonymous_draft()).is_ok());

@@ -10,6 +10,7 @@ use providers::contract::auth::{ApiToken, REDACTED};
 use providers::youtrack::{
     IssueClient, YOUTRACK_MAX_QUERY_BYTES, YOUTRACK_MAX_SEARCH_RESULTS, parse_issue_preview,
 };
+use reqwest::Url;
 use serde_json::{Value, json};
 use shared_errors::Error;
 use std::io::{Read, Write};
@@ -53,6 +54,7 @@ async fn issue_reads_report_rate_limit_with_retry_seconds() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("local listener");
     let address = listener.local_addr().expect("local address");
     let server = thread::spawn(move || {
+        let mut requests = Vec::new();
         for _ in 0..2 {
             let (stream, _) = listener.accept().expect("client connection");
             let mut stream = acceptor.accept(stream).expect("TLS handshake");
@@ -63,11 +65,13 @@ async fn issue_reads_report_rate_limit_with_retry_seconds() {
                 request.extend_from_slice(&byte);
                 assert!(request.len() < MAX_REQUEST_BYTES);
             }
+            requests.push(String::from_utf8(request).expect("request headers"));
             let headers = format!(
                 "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {RATE_LIMIT_RETRY_SECONDS}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
             stream.write_all(headers.as_bytes()).expect("response headers");
         }
+        requests
     });
     let client = reqwest::Client::builder()
         .resolve("aethercrystal.youtrack.cloud", address)
@@ -75,8 +79,11 @@ async fn issue_reads_report_rate_limit_with_retry_seconds() {
         .no_proxy()
         .build()
         .expect("local client");
-    let client = IssueClient::with_client(ApiToken::new(TOKEN).expect("token"), client)
-        .expect("YouTrack client");
+    let origin =
+        Url::parse("https://aethercrystal.youtrack.cloud/youtrack").expect("YouTrack test origin");
+    let client =
+        IssueClient::with_client_and_origin(ApiToken::new(TOKEN).expect("token"), client, origin)
+            .expect("YouTrack client");
     for result in [
         client.issue_preview("NGG-238").await.map(|_| ()),
         client.search_issues("project: NGG", 1).await.map(|_| ()),
@@ -86,7 +93,20 @@ async fn issue_reads_report_rate_limit_with_retry_seconds() {
             Err(Error::YouTrackRateLimited { retry_after_seconds: RATE_LIMIT_RETRY_SECONDS })
         ));
     }
-    server.join().expect("server thread");
+    let requests = server.join().expect("server thread");
+    let population = requests.len();
+    assert!(population >= 2, "both issue requests must be captured");
+    assert_eq!(population, 2);
+    assert!(requests.iter().any(|request| {
+        let request = request.to_ascii_lowercase();
+        request.starts_with("get /youtrack/api/issues/ngg-238?")
+            && request.contains("authorization: bearer fixture-youtrack-token-never-live")
+    }));
+    assert!(requests.iter().any(|request| {
+        let request = request.to_ascii_lowercase();
+        request.starts_with("get /youtrack/api/issues?")
+            && request.contains("authorization: bearer fixture-youtrack-token-never-live")
+    }));
 }
 
 fn issue(assignee: Option<&str>) -> Value {

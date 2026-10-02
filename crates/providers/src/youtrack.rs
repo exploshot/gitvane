@@ -95,15 +95,7 @@ impl IssueClient {
         origin: Url,
         certificate: Option<Certificate>,
     ) -> Result<Self> {
-        if origin.scheme() != "https"
-            || origin.host_str().is_none()
-            || !origin.username().is_empty()
-            || origin.password().is_some()
-            || origin.query().is_some()
-            || origin.fragment().is_some()
-        {
-            return Err(failure(CONNECTION_FAILED));
-        }
+        let origin = normalized_origin(origin)?;
         let mut builder = Client::builder()
             .redirect(Policy::none())
             .timeout(Duration::from_secs(TIMEOUT_SECONDS));
@@ -116,7 +108,11 @@ impl IssueClient {
 
     pub fn with_client(token: ApiToken, client: Client) -> Result<Self> {
         let origin = Url::parse(YOUTRACK_ORIGIN).map_err(|_| failure(CONNECTION_FAILED))?;
-        Ok(Self { token, client, origin })
+        Self::with_client_and_origin(token, client, origin)
+    }
+
+    pub fn with_client_and_origin(token: ApiToken, client: Client, origin: Url) -> Result<Self> {
+        Ok(Self { token, client, origin: normalized_origin(origin)? })
     }
 
     pub async fn issue_preview(&self, issue_id: &str) -> Result<IssuePreviewDto> {
@@ -153,6 +149,23 @@ impl IssueClient {
             .await
             .map_err(|_| failure(CONNECTION_FAILED))
     }
+}
+
+fn normalized_origin(mut origin: Url) -> Result<Url> {
+    if origin.scheme() != "https"
+        || origin.host_str().is_none()
+        || !origin.username().is_empty()
+        || origin.password().is_some()
+        || origin.query().is_some()
+        || origin.fragment().is_some()
+    {
+        return Err(failure(CONNECTION_FAILED));
+    }
+    if !origin.path().ends_with('/') {
+        let path = format!("{}/", origin.path());
+        origin.set_path(&path);
+    }
+    Ok(origin)
 }
 
 async fn read_json(mut response: Response, origin: &Url) -> Result<Value> {

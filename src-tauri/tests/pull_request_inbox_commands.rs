@@ -813,6 +813,7 @@ async fn successful_sweep_commits_and_persists_validators_and_emits_once() {
     assert_eq!(persisted[0].etag(), Some(SIGNAL_ETAG));
 
     let fetches_before = fake.fetches.load(Ordering::SeqCst);
+    clock.advance_by(i64::from(MIN_PR_INBOX_POLL_SECONDS));
     let unchanged =
         poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
     assert!(!unchanged.changed);
@@ -876,12 +877,9 @@ async fn inbox_poll_delay_uses_the_earliest_account_interval() {
     first.script_signal(Ok(changed_signal_without_validator(Duration::from_secs(u64::from(
         MIN_PR_INBOX_POLL_SECONDS,
     )))));
-    first.script_signal(Ok(InboxSignalPoll {
-        signal: InboxSignal::Unchanged {
-            poll_interval: Some(Duration::from_secs(u64::from(PROVIDER_POLL_SECONDS))),
-        },
-        pending: Vec::new(),
-    }));
+    first.script_signal(Ok(changed_signal_without_validator(Duration::from_secs(u64::from(
+        PROVIDER_POLL_SECONDS,
+    )))));
     second.script_signal(Ok(changed_signal_without_validator(Duration::from_secs(
         SLOW_PROVIDER_POLL_SECONDS,
     ))));

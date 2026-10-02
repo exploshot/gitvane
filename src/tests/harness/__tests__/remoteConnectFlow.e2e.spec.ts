@@ -24,6 +24,8 @@ const fixtureData = vi.hoisted(() => {
   const signature = { name: 'QA Author', email: 'qa@example.invalid', timestamp: 1_788_512_400, offsetMinutes: 0 }
   return {
     SESSION, INCARNATION, GRANT, ENDPOINT, HOST_ALIAS, REMOTE_PATH, HEAD_SHA,
+    WORKER_OUTPUT_SUBSCRIPTION_ID: 1,
+    WORKER_OUTPUT_LIMIT: 64,
     COMMITS: [{ sha: HEAD_SHA, parents: [], author: signature, committer: signature, summary: 'Initial commit', body: null }],
     BRANCHES: [{
       name: 'main', fullName: 'refs/heads/main', kind: 'localBranch' as const, remoteName: null,
@@ -62,8 +64,15 @@ vi.mock('@/types/generated/bindings', () => ({
     }),
     registerWindow: async () => ({ status: 'ok', data: null }),
     closeWindow: async () => ({ status: 'ok', data: null }),
+    subscribeRemoteWorkerOutput: vi.fn(async () => ({
+      status: 'ok' as const,
+      data: {
+        id: fixtureData.WORKER_OUTPUT_SUBSCRIPTION_ID,
+        unacknowledgedLimit: fixtureData.WORKER_OUTPUT_LIMIT,
+      },
+    })),
     connect: vi.fn(async () => ({
-      status: 'ok',
+      status: 'ok' as const,
       data: {
         schemaVersion: 1,
         sessionId: fixtureData.SESSION,
@@ -80,7 +89,10 @@ vi.mock('@/types/generated/bindings', () => ({
   }),
   PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 },
 }))
-vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
+vi.mock('@tauri-apps/api/core', () => ({
+  isTauri: () => true,
+  Channel: class { onmessage = () => undefined },
+}))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
   listen: windowEvents.listen,
   onFocusChanged: vi.fn().mockResolvedValue(() => undefined),
@@ -120,6 +132,7 @@ describe('remote connect flow, driven through the real App shell', () => {
     const { wrapper } = mountRealApp()
     await flushPromises()
     await nextTick()
+    expect(commands.subscribeRemoteWorkerOutput).toHaveBeenCalledTimes(1)
 
     const triggers = wrapper.findAll(MENU_TRIGGER_SELECTOR)
     expect(triggers).toHaveLength(1)

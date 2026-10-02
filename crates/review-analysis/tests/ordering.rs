@@ -1410,6 +1410,27 @@ fn script_import_with_explicit_extension_resolves_to_extensionless_key() {
 }
 
 #[test]
+fn script_extensionless_import_resolves_to_typescript_declaration() {
+    const EXPECTED_FILE_COUNT: usize = 2;
+    const EXPECTED_IMPORT_COUNT: usize = 1;
+    let files = [
+        ("src/types.d.ts", "export type OldType = string;\n", "export type Value = number;\n"),
+        (
+            "src/importer.ts",
+            "export const oldImport = 1;\n",
+            "import { Value } from './types';\nexport type Result = Value;\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let imports = import_sources(&analysis, "src/importer.ts");
+
+    assert!(analysis.files.len() >= EXPECTED_FILE_COUNT);
+    assert!(imports.len() >= EXPECTED_IMPORT_COUNT);
+    assert_eq!(imports, BTreeSet::from(["src/types.d.ts".to_string()]));
+}
+
+#[test]
 fn script_import_resolves_uppercase_extension_to_extensionless_key() {
     let files = [
         ("src/foo.TS", "export const oldValue = 1;\n", "export const value = 2;\n"),

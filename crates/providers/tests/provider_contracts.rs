@@ -313,6 +313,83 @@ fn github_pull(instance: &ProviderInstance) -> Value {
         "base":{"repo":{"id":42,"full_name":"group/project"},"ref":"main","sha":BASE},
         "html_url":format!("{}/group/project/pull/7",instance.web_origin().canonical()),"created_at":CREATED,"updated_at":CREATED})
 }
+
+#[test]
+fn github_merged_at_requires_a_valid_timestamp() {
+    let instance = instance(ProviderKind::GitHub, Deployment::Cloud);
+    let repository_id = RemoteRepositoryId::from_number(42);
+    let mut pull = github_pull(&instance);
+    pull["state"] = json!("closed");
+    pull["merged"] = json!(true);
+    pull["merged_at"] = json!("bogus");
+    assert!(matches!(
+        github::parse_change_request(&pull, &instance, &repository_id),
+        Err(Error::Validation { reason }) if reason.contains("merged_at")
+    ));
+    pull["merged_at"] = json!(CREATED);
+    assert_eq!(
+        github::parse_change_request(&pull, &instance, &repository_id).unwrap().state,
+        ChangeRequestState::Merged
+    );
+}
+
+#[test]
+fn provider_web_urls_match_repository_and_change_request_identity() {
+    let mut rejected = 0;
+    for deployment in [Deployment::Cloud, Deployment::SelfHosted] {
+        for kind in [ProviderKind::GitHub, ProviderKind::GitLab] {
+            let scope = account_scope(kind, deployment, "1");
+            let instance = scope.instance();
+            let repository = identity(&scope);
+            let web = instance.web_origin().canonical();
+            match kind {
+                ProviderKind::GitHub => {
+                    let mut repo = github_repository(instance);
+                    assert!(github::parse_repository(&repo, instance).is_ok());
+                    repo["html_url"] = json!(format!("{web}/group/other"));
+                    assert!(github::parse_repository(&repo, instance).is_err());
+                    rejected += 1;
+
+                    let mut pull = github_pull(instance);
+                    assert!(
+                        github::parse_change_request(&pull, instance, repository.remote_id())
+                            .is_ok()
+                    );
+                    pull["html_url"] = json!(format!("{web}/group/project/pull/8"));
+                    assert!(
+                        github::parse_change_request(&pull, instance, repository.remote_id())
+                            .is_err()
+                    );
+                    rejected += 1;
+                    pull["html_url"] = json!(format!("{web}/group/other/pull/7"));
+                    assert!(
+                        github::parse_change_request(&pull, instance, repository.remote_id())
+                            .is_err()
+                    );
+                    rejected += 1;
+                }
+                ProviderKind::GitLab => {
+                    let mut repo = json!({"id":42,"path_with_namespace":"group/project",
+                        "web_url":format!("{web}/group/project")});
+                    assert!(gitlab::parse_repository(&repo, instance).is_ok());
+                    repo["web_url"] = json!(format!("{web}/group/other"));
+                    assert!(gitlab::parse_repository(&repo, instance).is_err());
+                    rejected += 1;
+
+                    let mut merge = gitlab_merge(instance);
+                    assert!(gitlab::parse_change_request(&merge, instance, &repository).is_ok());
+                    merge["web_url"] = json!(format!("{web}/group/project/-/merge_requests/8"));
+                    assert!(gitlab::parse_change_request(&merge, instance, &repository).is_err());
+                    rejected += 1;
+                    merge["web_url"] = json!(format!("{web}/group/other/-/merge_requests/7"));
+                    assert!(gitlab::parse_change_request(&merge, instance, &repository).is_err());
+                    rejected += 1;
+                }
+            }
+        }
+    }
+    assert!(rejected >= 8);
+}
 fn gitlab_merge(instance: &ProviderInstance) -> Value {
     json!({"id":900,"iid":7,"title":"Review","description":"body","state":"opened","draft":false,
         "author":{"username":"author"},"source_project_id":99,"target_project_id":42,"source_branch":"topic","target_branch":"main","sha":HEAD,

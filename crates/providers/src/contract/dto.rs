@@ -451,9 +451,15 @@ impl JobLog {
     }
 }
 
-pub fn web_url_within(raw: &str, origin: &InstanceOrigin, field: &str) -> Result<String> {
+pub fn web_url_within(
+    raw: &str,
+    origin: &InstanceOrigin,
+    field: &str,
+    resource_path: &[&str],
+) -> Result<String> {
     let url = reqwest::Url::parse(raw).map_err(|_| crate::wire::rejected(field))?;
-    if !origin.contains(&url) {
+    let expected = origin.resolve(resource_path, &[]).map_err(|_| crate::wire::rejected(field))?;
+    if !origin.contains(&url) || url.path() != expected.path() {
         return Err(crate::wire::rejected(field));
     }
     Ok(url.to_string())

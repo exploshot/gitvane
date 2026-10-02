@@ -40,6 +40,8 @@ pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK_KEY: &str = "with_merge_status_recheck";
 const GITLAB_QUERY_MERGE_STATUS_RECHECK: &str = "true";
 const GITLAB_CAPPED_CHANGES_COUNT: &str = "1000+";
+const GITLAB_MERGE_WEB_ROOT: &str = "-";
+const GITLAB_MERGE_WEB_SEGMENT: &str = "merge_requests";
 
 // see NGG-321, NGG-613
 const GITLAB_ORDER_BY_KEY: &str = "order_by";
@@ -173,7 +175,7 @@ impl GitlabAdapter {
         let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_OPENED);
         let mut page =
             map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
-                parse_change_request(value, self.scope().instance(), repository.remote_id())
+                parse_change_request(value, self.scope().instance(), repository)
             })?;
         page.items.sort_unstable_by(|left, right| {
             (&left.created_at, left.number).cmp(&(&right.created_at, right.number))
@@ -229,7 +231,7 @@ impl GitlabAdapter {
         let change = parse_change_request(
             &self.client.get(&borrow_path(&path)).await?,
             self.scope().instance(),
-            repository.remote_id(),
+            repository,
         )?;
         if change.number != number {
             return Err(wire::rejected("merge request number"));
@@ -247,7 +249,7 @@ impl GitlabAdapter {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?]);
         let value = self.client.get(&borrow_path(&path)).await?;
-        let change = parse_change_request(&value, self.scope().instance(), repository.remote_id())?;
+        let change = parse_change_request(&value, self.scope().instance(), repository)?;
         if change.number != number {
             return Err(wire::rejected("merge request number"));
         }
@@ -278,7 +280,7 @@ impl GitlabAdapter {
         let change = parse_change_request(
             &self.client.get_once(&borrow_path(&path)).await?,
             self.scope().instance(),
-            repository.remote_id(),
+            repository,
         )?;
         if change.number != number {
             return Err(wire::rejected("merge request number"));
@@ -584,7 +586,9 @@ impl GitlabAdapter {
 
 pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<RepositorySummary> {
     let full_path = wire::text(value, "path_with_namespace")?;
-    RepositoryLocator::parse(&full_path)?;
+    let locator = RepositoryLocator::parse(&full_path)?;
+    let path: Vec<&str> =
+        locator.namespace().iter().map(String::as_str).chain([locator.name()]).collect();
     let upstream = wire::optional_object(value, "forked_from_project")?;
     let upstream_full_path =
         upstream.map(|project| wire::text(project, "path_with_namespace")).transpose()?;
@@ -619,19 +623,41 @@ pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<Re
             .transpose()?,
         upstream_full_path,
         permissions,
-        web_url: web_url_within(&wire::text(value, "web_url")?, instance.web_origin(), "web_url")?,
+        web_url: web_url_within(
+            &wire::text(value, "web_url")?,
+            instance.web_origin(),
+            "web_url",
+            &path,
+        )?,
     })
 }
 
 pub fn parse_change_request(
     value: &Value,
     instance: &ProviderInstance,
-    repository_id: &RemoteRepositoryId,
+    repository: &RepositoryIdentity,
 ) -> Result<ChangeRequest> {
+    if repository.scope().instance() != instance {
+        return Err(wire::rejected("merge request repository scope"));
+    }
     let target_id = RemoteRepositoryId::from_number(wire::count(value, "target_project_id")?);
-    if &target_id != repository_id {
+    if &target_id != repository.remote_id() {
         return Err(wire::rejected("merge request target project"));
     }
+    let number = wire::count(value, "iid")?;
+    let number_path = number.to_string();
+    let path: Vec<&str> = repository
+        .locator()
+        .namespace()
+        .iter()
+        .map(String::as_str)
+        .chain([
+            repository.locator().name(),
+            GITLAB_MERGE_WEB_ROOT,
+            GITLAB_MERGE_WEB_SEGMENT,
+            &number_path,
+        ])
+        .collect();
     let source_id =
         wire::optional_count(value, "source_project_id")?.map(RemoteRepositoryId::from_number);
     let head_oid = wire::commit_oid_field(value, "sha")?;
@@ -647,7 +673,7 @@ pub fn parse_change_request(
     };
     Ok(ChangeRequest {
         id: wire::count(value, "id")?.to_string(),
-        number: wire::count(value, "iid")?,
+        number,
         title: wire::text(value, "title")?,
         body: wire::prose(value, "description")?,
         state,
@@ -670,7 +696,12 @@ pub fn parse_change_request(
         head_oid,
         base_oid,
         changed_files: parse_changes_count(value)?,
-        web_url: web_url_within(&wire::text(value, "web_url")?, instance.web_origin(), "web_url")?,
+        web_url: web_url_within(
+            &wire::text(value, "web_url")?,
+            instance.web_origin(),
+            "web_url",
+            &path,
+        )?,
         created_at: Timestamp::from_field(value, "created_at")?,
         updated_at: Timestamp::from_field(value, "updated_at")?,
         native_stack: None,

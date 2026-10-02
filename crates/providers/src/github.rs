@@ -28,6 +28,7 @@ pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
 pub const MAX_OBSERVED_NATIVE_STACK_PAGES: usize = 100;
 pub const MAX_GITHUB_ISSUE_SCAN_PAGES: usize = 10;
 const GITHUB_ISSUE_STATE_OPEN: &str = "open";
+const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
 
 pub struct GithubAdapter {
     client: ApiClient,
@@ -1034,7 +1035,8 @@ pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<Re
     };
     let parent = wire::optional_object(value, "parent")?;
     let full_path = wire::text(value, "full_name")?;
-    RepositoryLocator::parse(&full_path)?.require_flat()?;
+    let locator = RepositoryLocator::parse(&full_path)?;
+    let (owner, name) = locator.require_flat()?;
     Ok(RepositorySummary {
         remote_id: RemoteRepositoryId::from_number(wire::count(value, "id")?),
         full_path,
@@ -1049,6 +1051,7 @@ pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<Re
             &wire::text(value, "html_url")?,
             instance.web_origin(),
             "html_url",
+            &[owner, name],
         )?,
     })
 }
@@ -1076,8 +1079,14 @@ pub fn parse_change_request(
         return Err(wire::rejected("pull request repository"));
     }
     let head_oid = source.commit_oid.clone().ok_or_else(|| wire::rejected("head.sha"))?;
-    let merged = wire::optional_flag(value, "merged")? == Some(true)
-        || wire::optional_text(value, "merged_at")?.is_some();
+    let merged_at = Timestamp::optional_from_field(value, "merged_at")?;
+    let merged = wire::optional_flag(value, "merged")? == Some(true) || merged_at.is_some();
+    let target_path =
+        target.full_path.as_deref().ok_or_else(|| wire::rejected("base.repo.full_name"))?;
+    let target_locator = RepositoryLocator::parse(target_path)?;
+    let (owner, name) = target_locator.require_flat()?;
+    let number = wire::count(value, "number")?;
+    let number_path = number.to_string();
     let state = match wire::text(value, "state")?.as_str() {
         "open" => ChangeRequestState::Open,
         "closed" if merged => ChangeRequestState::Merged,
@@ -1086,7 +1095,7 @@ pub fn parse_change_request(
     };
     Ok(ChangeRequest {
         id: wire::count(value, "id")?.to_string(),
-        number: wire::count(value, "number")?,
+        number,
         title: wire::text(value, "title")?,
         body: wire::prose(value, "body")?,
         state,
@@ -1102,6 +1111,7 @@ pub fn parse_change_request(
             &wire::text(value, "html_url")?,
             instance.web_origin(),
             "html_url",
+            &[owner, name, GITHUB_PULL_WEB_SEGMENT, &number_path],
         )?,
         created_at: Timestamp::from_field(value, "created_at")?,
         updated_at: Timestamp::from_field(value, "updated_at")?,
@@ -1162,7 +1172,7 @@ pub fn parse_provider_stack(value: &Value) -> Result<ProviderStack> {
 
 fn parse_stack_pull_request_ref(value: &Value) -> Result<StackPullRequestRef> {
     let head = wire::object(value, "head")?;
-    let merged = wire::optional_text(value, "merged_at")?.is_some();
+    let merged = Timestamp::optional_from_field(value, "merged_at")?.is_some();
     let state = match wire::text(value, "state")?.as_str() {
         "open" => StackPullRequestState::Open,
         "closed" if merged => StackPullRequestState::Merged,

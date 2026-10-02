@@ -426,8 +426,7 @@ async fn gitlab_start(
     let mut path = adapter.repository_path(repository)?;
     path.extend(["merge_requests".into(), positive_number(number)?]);
     let value = adapter.client().get(&borrow_path(&path)).await?;
-    let change =
-        gitlab::parse_change_request(&value, adapter.scope().instance(), repository.remote_id())?;
+    let change = gitlab::parse_change_request(&value, adapter.scope().instance(), repository)?;
     if change.number != number {
         return Err(Error::Validation { reason: "gitlab merge request number changed".to_owned() });
     }

@@ -960,12 +960,20 @@ async fn deleted_fork_source_does_not_block_the_other_stack_nodes() {
 
 #[tokio::test]
 async fn gitlab_fork_source_project_persists_on_the_stack_binding() {
-    use providers::contract::identity::{Deployment, ProviderInstance, ProviderKind as DomainKind};
+    use providers::contract::identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind as DomainKind,
+        RepositoryIdentity, RepositoryLocator,
+    };
     use providers::transport::origin::InstanceOrigin;
 
     let origin = InstanceOrigin::parse("https://gitlab.com").unwrap();
     let instance =
         ProviderInstance::new(DomainKind::GitLab, Deployment::Cloud, origin.clone(), origin);
+    let repository = RepositoryIdentity::new(
+        AccountScope::new(instance.clone(), AccountId::new(ACCOUNT_ID).unwrap()),
+        RemoteRepositoryId::new(REMOTE_ID).unwrap(),
+        RepositoryLocator::parse("fixture/repository").unwrap(),
+    );
     let request = providers::gitlab::parse_change_request(
         &serde_json::json!({
             "id": 1, "iid": 1, "title": "fixture", "description": "fixture",
@@ -977,7 +985,7 @@ async fn gitlab_fork_source_project_persists_on_the_stack_binding() {
             "updated_at": "2026-09-20T12:00:00Z"
         }),
         &instance,
-        &RemoteRepositoryId::new(REMOTE_ID).unwrap(),
+        &repository,
     )
     .unwrap();
     let mut fixture_stack = stack();

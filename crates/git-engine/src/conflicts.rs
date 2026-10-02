@@ -11,7 +11,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use git2::{ErrorCode, IndexConflict, IndexEntry, Repository};
+use git2::{ErrorCode, IndexConflict, IndexEntry, ObjectType, Repository};
 use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, renameat, statat, symlinkat,
     unlinkat,
@@ -41,6 +41,8 @@ const REGULAR_PERMISSIONS: RawMode = 0o644;
 const EXECUTABLE_PERMISSIONS: RawMode = 0o755;
 const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 const MAX_CONFLICT_WORKDIR_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_CONFLICT_CONTENT_BYTES: usize = 64 * 1024 * 1024;
+const LIST_CONFLICTS: &str = "get_merge_conflicts";
 pub const MAX_CONFLICT_RESOLUTIONS: usize = 256;
 pub const MAX_MERGED_CONFLICT_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_MERGED_CONFLICT_BATCH_BYTES: usize = 64 * 1024 * 1024;
@@ -51,11 +53,13 @@ pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error>
     let index = repo.index().map_err(|err| git_err("repo_index", err))?;
     let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
     let mut result = Vec::new();
+    let mut content_bytes = 0usize;
 
     for conflict in conflicts {
         result.push(conflict_file(
             &repo,
             conflict.map_err(|err| git_err("index_conflict_next", err))?,
+            &mut content_bytes,
         )?);
     }
 
@@ -195,13 +199,24 @@ fn owned_index_entry(entry: &IndexEntry) -> IndexEntry {
     }
 }
 
-fn conflict_file(repo: &Repository, conflict: IndexConflict) -> Result<MergeConflict, Error> {
+fn conflict_file(
+    repo: &Repository,
+    conflict: IndexConflict,
+    content_bytes: &mut usize,
+) -> Result<MergeConflict, Error> {
     let path = conflict_path(&conflict)?;
     validate_conflict_paths(&conflict, &path)?;
     let hunks = workdir_conflict_hunks(repo, &path)?;
-    let ancestor = conflict_blob(repo, conflict.ancestor)?;
-    let ours = conflict_blob(repo, conflict.our)?;
-    let theirs = conflict_blob(repo, conflict.their)?;
+    let hunk_bytes = hunks
+        .iter()
+        .map(|hunk| {
+            hunk.ours.len() + hunk.theirs.len() + hunk.ancestor.as_ref().map_or(0, Vec::len)
+        })
+        .sum();
+    reserve_conflict_content(content_bytes, hunk_bytes)?;
+    let ancestor = conflict_blob(repo, conflict.ancestor, content_bytes)?;
+    let ours = conflict_blob(repo, conflict.our, content_bytes)?;
+    let theirs = conflict_blob(repo, conflict.their, content_bytes)?;
 
     Ok(MergeConflict { path, ancestor, ours, theirs, hunks })
 }
@@ -291,15 +306,39 @@ fn index_entry_path(entry: &IndexEntry) -> Result<String, Error> {
 fn conflict_blob(
     repo: &Repository,
     entry: Option<IndexEntry>,
+    content_bytes: &mut usize,
 ) -> Result<Option<ConflictBlob>, Error> {
     match entry {
         Some(entry) => {
             let path = index_entry_path(&entry)?;
+            let database = repo.odb().map_err(|err| git_err("conflict_blob_odb", err))?;
+            let (size, kind) = database
+                .read_header(entry.id)
+                .map_err(|err| conflict_err(&path, "conflict_blob_header", err.message()))?;
+            if kind != ObjectType::Blob {
+                return Err(conflict_error(&path, "conflict index entry is not a blob"));
+            }
+            reserve_conflict_content(content_bytes, size)?;
             let content = blob_content(repo, &entry, &path)?;
             Ok(Some(ConflictBlob { oid: entry.id.to_string(), mode: entry.mode, content }))
         }
         None => Ok(None),
     }
+}
+
+fn reserve_conflict_content(content_bytes: &mut usize, size: usize) -> Result<(), Error> {
+    let next_bytes = content_bytes.checked_add(size).ok_or(Error::OutputLimitExceeded {
+        operation: LIST_CONFLICTS,
+        limit: MAX_CONFLICT_CONTENT_BYTES,
+    })?;
+    if next_bytes > MAX_CONFLICT_CONTENT_BYTES {
+        return Err(Error::OutputLimitExceeded {
+            operation: LIST_CONFLICTS,
+            limit: MAX_CONFLICT_CONTENT_BYTES,
+        });
+    }
+    *content_bytes = next_bytes;
+    Ok(())
 }
 
 fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec<u8>, Error> {

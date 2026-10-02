@@ -4,6 +4,7 @@ use std::process::{self, Command};
 
 use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
 use rustix::{fs::Mode, process::umask};
+use shared_errors::Error;
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
@@ -28,6 +29,7 @@ const REGULAR_RESTRICTED_PERMISSIONS: u32 = 0o600;
 const EXECUTABLE_RESTRICTED_PERMISSIONS: u32 = 0o700;
 const UMASK_TEST_CHILD: &str = "GITVANE_CONFLICT_UMASK_TEST_CHILD";
 const OVERSIZED_CONFLICT_BYTES: u64 = 8 * 1024 * 1024 + 1;
+const OVERSIZED_CONFLICT_BLOB_BYTES: usize = 64 * 1024 * 1024 + 1;
 
 struct Fixture {
     path: PathBuf,
@@ -219,6 +221,31 @@ fn single_conflict(fixture: &Fixture) -> shared_types::MergeConflict {
     let conflict = conflicts.into_iter().next().expect("fixture conflict must be present");
     assert_eq!(conflict.path, fixture.conflict_path, "fixture conflict path must match");
     conflict
+}
+
+#[test]
+fn conflict_listing_refuses_blob_larger_than_return_budget() {
+    let fixture = build_fixture("oversized-conflict-blob");
+    let mut index = fixture.repo.index().expect("index must be readable");
+    let conflict = index
+        .conflicts()
+        .expect("conflicts must enumerate")
+        .next()
+        .expect("fixture conflict must exist")
+        .expect("fixture conflict must be readable");
+    let mut ours = conflict.our.expect("ours stage must exist");
+    ours.id = fixture
+        .repo
+        .blob(&vec![b'x'; OVERSIZED_CONFLICT_BLOB_BYTES])
+        .expect("oversized blob must be writable");
+    index.add(&ours).expect("oversized conflict stage must be writable");
+    index.write().expect("index must be writable");
+
+    let error = git_engine::get_merge_conflicts(repo_path(&fixture)).unwrap_err();
+    assert!(
+        matches!(error, Error::OutputLimitExceeded { operation: "get_merge_conflicts", .. }),
+        "{error:?}"
+    );
 }
 
 fn assert_resolved(fixture: &Fixture, expected_content: &[u8]) {

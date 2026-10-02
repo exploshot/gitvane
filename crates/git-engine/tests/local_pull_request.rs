@@ -872,6 +872,22 @@ fn hostile_manifest_predecessor_and_comparison_fixtures_refuse_whole_list() {
 }
 
 #[test]
+fn comparison_commit_object_read_failure_is_a_git_error() {
+    let fixture = Fixture::working(false);
+    fixture.create(ID);
+    let oid = fixture.head.to_string();
+    let object_path = fixture.repository.path().join("objects").join(&oid[..2]).join(&oid[2..]);
+    std::fs::write(&object_path, b"broken compressed object").unwrap();
+    let id = LocalPullRequestId::parse(ID).unwrap();
+
+    let error = open_local_pull_request(fixture.path(), &id).unwrap_err();
+    assert!(
+        matches!(error, Error::Git { operation: "read_local_pull_request_comparison_header", .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn hostile_stored_local_pull_request_matrix_refuses_whole_list() {
     let noncanonical_ref = fixture_with_valid_list_population();
     noncanonical_ref

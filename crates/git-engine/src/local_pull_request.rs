@@ -1592,14 +1592,23 @@ fn require_comparison_commit(
                 object,
             }));
         }
-        Err(_) => {
+        Err(error) if error.code() == ErrorCode::NotFound => {
             return Err(ReadFailure::Corrupt(
                 LocalPullRequestCorruption::MissingComparisonCommit { object },
             ));
         }
+        Err(error) => {
+            return Err(ReadFailure::Unexpected(git_err(
+                "read_local_pull_request_comparison_header",
+                error,
+            )));
+        }
     }
-    repository.find_commit(oid).map_err(|_| {
-        ReadFailure::Corrupt(LocalPullRequestCorruption::MissingComparisonCommit { object })
+    repository.find_commit(oid).map_err(|error| match error.code() {
+        ErrorCode::NotFound => {
+            ReadFailure::Corrupt(LocalPullRequestCorruption::MissingComparisonCommit { object })
+        }
+        _ => ReadFailure::Unexpected(git_err("find_local_pull_request_comparison_commit", error)),
     })?;
     Ok(())
 }

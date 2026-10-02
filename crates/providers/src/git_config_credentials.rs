@@ -55,6 +55,7 @@ const URL_KEY: &str = "url";
 const MAX_CACHED_CREDENTIALS: usize = 64;
 
 struct FilledCredential {
+    request_url: String,
     username: String,
     password: Vec<u8>,
     attributes: Vec<u8>,
@@ -83,6 +84,7 @@ pub struct GitConfigCredentialSource {
     filled: Mutex<Option<FilledCredential>>,
     cached: Mutex<CredentialCache>,
     pending: Mutex<Option<String>>,
+    settlement: Mutex<()>,
     warning: Mutex<Option<String>>,
     interactive: bool,
     cancelled: Arc<AtomicBool>,
@@ -141,6 +143,7 @@ impl GitConfigCredentialSource {
             filled: Mutex::new(None),
             cached: Mutex::new(CredentialCache::new()),
             pending: Mutex::new(None),
+            settlement: Mutex::new(()),
             warning: Mutex::new(None),
             interactive,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -152,14 +155,23 @@ impl GitConfigCredentialSource {
     }
 
     pub fn finish(&self, authenticated: bool) -> Result<()> {
+        let _settlement = self.settlement.lock().map_err(|_| state_error())?;
+        self.finish_locked(authenticated)
+    }
+
+    fn finish_locked(&self, authenticated: bool) -> Result<()> {
         if !authenticated {
             self.cached.lock().map_err(|_| state_error())?.clear();
-            *self.pending.lock().map_err(|_| state_error())? = None;
         }
         let filled = self.filled.lock().map_err(|_| state_error())?.take();
         let Some(filled) = filled else {
+            *self.pending.lock().map_err(|_| state_error())? = None;
             return Ok(());
         };
+        let pending = self.pending.lock().map_err(|_| state_error())?.clone();
+        if pending.as_deref() != Some(filled.request_url.as_str()) {
+            return Err(state_error());
+        }
         let action = if authenticated { APPROVE_ACTION } else { REJECT_ACTION };
         let mut input = filled.attributes.clone();
         input.push(b'\n');
@@ -172,6 +184,7 @@ impl GitConfigCredentialSource {
             &self.cancelled,
         );
         input.fill(0);
+        *self.pending.lock().map_err(|_| state_error())? = None;
         if let Some(mut output) = result? {
             output.fill(0);
         }
@@ -227,10 +240,6 @@ impl CredentialSource for GitConfigCredentialSource {
     }
 
     fn authenticated(&self) {
-        match self.pending.lock() {
-            Ok(mut pending) => *pending = None,
-            Err(poisoned) => *poisoned.into_inner() = None,
-        }
         if let Err(error) = self.finish(true) {
             self.record_warning(error);
         }
@@ -272,14 +281,21 @@ impl CredentialSource for GitConfigCredentialSource {
             }
             return Err(missing(request));
         }
+        let _settlement = self.settlement.lock().map_err(|_| state_error())?;
         let mut cached = self.cached.lock().map_err(|_| state_error())?;
         let mut pending = self.pending.lock().map_err(|_| state_error())?;
+        if pending.as_deref().is_some_and(|url| url != request.url()) {
+            return Err(Error::Authentication {
+                host: request.remote().host().to_owned(),
+                username: request.username_from_url().map(str::to_owned),
+            });
+        }
         if pending.as_deref() == Some(request.url()) {
             *pending = None;
             cached.remove(request.url());
             drop(pending);
             drop(cached);
-            if let Err(error) = self.finish(false) {
+            if let Err(error) = self.finish_locked(false) {
                 self.record_warning(error);
             }
             return Err(Error::Authentication {
@@ -357,6 +373,7 @@ fn parse_fill(output: &[u8], request: &CredentialRequest) -> Result<FilledCreden
         return Err(invalid());
     }
     Ok(FilledCredential {
+        request_url: request.url().to_owned(),
         username: username.to_owned(),
         password: password.as_bytes().to_vec(),
         attributes: output.to_vec(),

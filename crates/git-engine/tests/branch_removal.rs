@@ -5,7 +5,7 @@ use std::path::Path;
 use common::{scratch_repo_path, test_signature};
 use git_engine::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
-    remove_branch_and_worktree, undo_branch_removal,
+    delete_branch_if_tip, remove_branch_and_worktree, undo_branch_removal,
 };
 use git2::{Oid, Repository};
 use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
@@ -68,6 +68,7 @@ const REMOTE_NAME: &str = "origin";
 const GONE_UNIQUE_BRANCH: &str = "wip/gone-unique";
 const GONE_REACHABLE_BRANCH: &str = "wip/gone-reachable";
 const GONE_REACHABLE_MIRROR_BRANCH: &str = "wip/gone-reachable-mirror";
+const ADVANCED_BRANCH: &str = "wip/advanced-after-backup";
 
 struct ScratchRepo {
     repo: Repository,
@@ -657,6 +658,40 @@ fn a_landed_branch_with_no_worktree_is_removed_and_can_be_undone() {
     assert_eq!(undone.restored_tip_oid, root.to_string());
     let restored = scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).unwrap();
     assert_eq!(restored.get().target(), Some(root));
+}
+
+#[test]
+fn branch_advanced_after_backup_survives_conditional_delete() {
+    let scratch = init_repo("removal-advanced-after-backup");
+    let backed_up_tip = root_commit(&scratch.repo);
+    checkout_main(&scratch, backed_up_tip);
+    set_branch(&scratch.repo, ADVANCED_BRANCH, backed_up_tip);
+    let backup_ref =
+        seed_backup_ref(&scratch.repo, ADVANCED_BRANCH, FIRST_BACKUP_SEQUENCE, backed_up_tip);
+    let advanced_tip = commit_with_files(
+        &scratch.repo,
+        backed_up_tip,
+        FEATURE_MESSAGE,
+        &[(FEATURE_FILE, FEATURE_CONTENT)],
+    );
+    set_branch(&scratch.repo, ADVANCED_BRANCH, advanced_tip);
+
+    let error = delete_branch_if_tip(scratch.path(), ADVANCED_BRANCH, backed_up_tip).unwrap_err();
+    assert!(matches!(
+        rejection(error),
+        BranchRemovalRejection::ClassificationStale {
+            branch_name,
+            observed_tip_oid,
+            current_tip_oid,
+        } if branch_name == ADVANCED_BRANCH
+            && observed_tip_oid == backed_up_tip.to_string()
+            && current_tip_oid == advanced_tip.to_string()
+    ));
+    assert_eq!(
+        scratch.repo.find_branch(ADVANCED_BRANCH, git2::BranchType::Local).unwrap().get().target(),
+        Some(advanced_tip)
+    );
+    assert_eq!(scratch.repo.find_reference(&backup_ref).unwrap().target(), Some(backed_up_tip));
 }
 
 #[test]

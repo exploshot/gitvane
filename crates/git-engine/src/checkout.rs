@@ -157,8 +157,7 @@ pub fn create_branch(repo_path: &str, request: &BranchCreateRequest) -> Result<(
     create_branch_at_revision(repo_path, &repo, &request.branch_name, &request.start_point)
 }
 
-// NGG-590: shared by worktree add, which must not run require_clean_operation
-// against the current checkout when creating a branch for a brand-new tree.
+// see NGG-590
 pub(crate) fn create_branch_at_revision(
     repo_path: &str,
     repo: &Repository,
@@ -250,7 +249,7 @@ fn validate_branch_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn require_clean_operation(repo: &Repository) -> Result<(), Error> {
+pub(crate) fn require_clean_operation(repo: &Repository) -> Result<(), Error> {
     if repository_operation_in_progress(repo) {
         return Err(Error::Validation { reason: INVALID_STATE.into() });
     }

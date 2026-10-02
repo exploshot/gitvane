@@ -439,8 +439,8 @@ pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
         Reply::Failure { schema_version, code, class, message, warning } => (
             Reply::Failure {
                 schema_version: *schema_version,
-                code: *code,
-                class: *class,
+                code,
+                class,
                 message: String::new(),
                 warning: None,
             },
@@ -459,10 +459,10 @@ pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
         } => (
             Reply::PartialFailure {
                 schema_version: *schema_version,
-                code: *code,
-                class: *class,
+                code,
+                class,
                 message: String::new(),
-                command: *command,
+                command,
                 result: Value::Null,
                 warning: None,
             },
@@ -484,7 +484,7 @@ pub fn bound_failure_reply(reply: &mut Reply) -> Result<(), Error> {
         Some(value) => {
             let mut result_budget = budget / MCP_PARTIAL_FAILURE_BUDGET_DIVISOR;
             let allocated = result_budget;
-            let truncated = bound_value(*value, &mut result_budget)?;
+            let truncated = bound_value(value, &mut result_budget)?;
             budget -= allocated - result_budget;
             truncated
         }

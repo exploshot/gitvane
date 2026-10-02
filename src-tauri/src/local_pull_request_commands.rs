@@ -118,12 +118,8 @@ fn publish(
         projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
         generation: None,
     };
-    match store.upsert(projection) {
-        Ok(()) => Ok(LocalPullRequestProjection::Current),
-        Err(_) => Ok(LocalPullRequestProjection::RebuildPending {
-            authoritative_revision_oid: value.revision_oid,
-        }),
-    }
+    store.upsert(projection)?;
+    Ok(LocalPullRequestProjection::Current)
 }
 
 fn reconcile(

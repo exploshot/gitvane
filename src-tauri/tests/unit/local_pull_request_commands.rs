@@ -194,17 +194,17 @@ fn create_projection_failure_preserves_the_ref_and_open_rebuilds_it() {
         path.clone(),
         create_request(repository.path().to_str().unwrap().to_owned(), base, head),
         &writer,
+    );
+    assert!(matches!(created, Err(Error::Store { .. })));
+    let authoritative = git_engine::open_local_pull_request(
+        path.clone(),
+        &git_engine::LocalPullRequestId::parse(ID).unwrap(),
     )
     .unwrap();
-    let LocalPullRequestCreateOutcome::Created { record, projection } = created else {
-        panic!("create must commit")
+    let git_engine::OpenLocalPullRequestOutcome::Found(authoritative) = authoritative else {
+        panic!("authoritative pull request must remain readable")
     };
-    assert_eq!(
-        projection,
-        LocalPullRequestProjection::RebuildPending {
-            authoritative_revision_oid: record.revision_oid.clone(),
-        }
-    );
+    let record = local_pull_request_record(repository_identity(&path).unwrap().1, authoritative);
     assert!(
         block_on(store.get_local_pull_request_projection(
             record.repository_identity.clone(),

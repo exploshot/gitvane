@@ -2,7 +2,7 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::DbProviderAccount;
-use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error};
+use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error, write_transaction};
 use crate::sql::limits::{
     LIST_OVERFLOW_PROBE_ROWS, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
 };
@@ -17,6 +17,7 @@ const CONFORMANCE_OPERATION: &str = "provider_account_host_conformance";
 const KEY_OWNED_ELSEWHERE: &str =
     "provider account natural key is already recorded against another record";
 const HOST_NOT_NORMALIZED: &str = "stored provider account host is not normalized";
+const ACCOUNT_LIMIT_EXCEEDED: &str = "provider account count exceeds configured limit";
 
 pub(crate) struct ProviderAccountRepository;
 
@@ -26,17 +27,20 @@ impl ProviderAccountRepository {
     pub(crate) fn verify_host_conformance(conn: &mut SqliteConnection) -> Result<()> {
         use crate::sql::schema::provider_account::dsl as provider_account_dsl;
 
-        let stored: Vec<(RecordId, String, String)> = provider_account_dsl::provider_account
+        let stored = provider_account_dsl::provider_account
             .select((
                 provider_account_dsl::id,
                 provider_account_dsl::host,
                 provider_account_dsl::origin,
             ))
-            .load(conn)
+            .load_iter::<(RecordId, String, String), _>(conn)
             .map_err(|error| {
                 map_backend_error(CONFORMANCE_OPERATION, PROVIDER_ACCOUNT_TABLE, error)
             })?;
-        for (id, host, origin) in stored {
+        for row in stored {
+            let (id, host, origin) = row.map_err(|error| {
+                map_backend_error(CONFORMANCE_OPERATION, PROVIDER_ACCOUNT_TABLE, error)
+            })?;
             let normalized = ProviderHost::parse(&host)
                 .map_err(|error| non_conforming_host(&id, &host, &error.to_string()))?;
             if normalized.as_str() != host {
@@ -52,13 +56,22 @@ impl ProviderAccountRepository {
         conn: &mut SqliteConnection,
         record: &ProviderAccountRecord,
     ) -> Result<()> {
-        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
-
         record.validated()?;
-        let record = &ProviderAccountRecord {
+        let record = ProviderAccountRecord {
             login: record.login.as_deref().map(fold_login),
             ..record.clone()
         };
+        write_transaction(conn, UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, |conn| {
+            Self::upsert_in_transaction(conn, &record)
+        })
+    }
+
+    fn upsert_in_transaction(
+        conn: &mut SqliteConnection,
+        record: &ProviderAccountRecord,
+    ) -> Result<()> {
+        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
+
         let owner: Option<RecordId> = provider_account_dsl::provider_account
             .filter(provider_account_dsl::provider_kind.eq(record.provider_kind))
             .filter(provider_account_dsl::host.eq(&record.host))
@@ -87,6 +100,17 @@ impl ProviderAccountRepository {
             .execute(conn)
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
         if updated == 0 {
+            let account_count: i64 =
+                provider_account_dsl::provider_account.count().get_result(conn).map_err(
+                    |error| map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error),
+                )?;
+            if account_count >= PROVIDER_ACCOUNT_LIST_LIMIT {
+                return Err(Error::Store {
+                    operation: UPSERT_OPERATION,
+                    table: PROVIDER_ACCOUNT_TABLE.to_string(),
+                    detail: ACCOUNT_LIMIT_EXCEEDED.to_string(),
+                });
+            }
             diesel::insert_into(provider_account_dsl::provider_account)
                 .values(DbProviderAccount::from_record(record))
                 .execute(conn)

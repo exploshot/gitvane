@@ -113,15 +113,22 @@ impl RequestGenerations {
         &self,
         scope: &DependencyAnalysisScope,
     ) -> shared_errors::Result<RequestGeneration> {
-        let mut request = self.begin(scope)?;
-        let key = request.selection_id.clone();
+        scope.validate_selection()?;
+        let key = scope.selection_id.clone();
         let mut active_scans = self.active_scans.lock().map_err(|_| invalid(REQUEST_SCAN_LOCK))?;
         active_scans.retain(|_, active| active.strong_count() > 0);
         if active_scans.get(&key).is_some_and(|active| active.strong_count() > 0) {
-            return Err(superseded(&request.selection_id));
+            return Err(superseded(&key));
         }
         let scan = Arc::new(());
-        active_scans.insert(key, Arc::downgrade(&scan));
+        active_scans.insert(key.clone(), Arc::downgrade(&scan));
+        let mut request = match self.begin(scope) {
+            Ok(request) => request,
+            Err(error) => {
+                active_scans.remove(&key);
+                return Err(error);
+            }
+        };
         request._online_scan = Some(scan);
         Ok(request)
     }

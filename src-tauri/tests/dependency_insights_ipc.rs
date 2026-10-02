@@ -320,6 +320,20 @@ fn duplicate_online_scans_for_an_active_generation_are_refused() {
 }
 
 #[test]
+fn rejected_newer_online_scan_preserves_active_scan_generation() {
+    let requests = RequestGenerations::default();
+    let active = requests.begin_online_scan(&scope("online-scan", 1)).expect("first scan");
+    let rejected = requests
+        .begin_online_scan(&scope("online-scan", 2))
+        .expect_err("newer scan cannot replace active scan");
+    assert!(matches!(
+        rejected,
+        Error::DependencyInsights { reason: DependencyInsightsRejection::RequestSuperseded { .. } }
+    ));
+    requests.checkpoint(&active).expect("rejected scan leaves active generation current");
+}
+
+#[test]
 fn request_selection_registry_is_bounded_and_existing_selections_can_advance() {
     use ngg::dependency_insights_commands::implementation::MAX_REQUEST_SELECTIONS;
     let requests = RequestGenerations::default();

@@ -143,7 +143,7 @@ where
             &mut resolver,
             &workdir,
             path,
-        ));
+        )?);
     }
 
     Ok(SubmoduleListing { entries, truncation: discovery.truncation, issues: discovery.issues })
@@ -192,7 +192,7 @@ where
         &mut resolver,
         &workdir,
         exact.clone(),
-    );
+    )?;
 
     checkpoint()?;
     let checkout = match &entry.presence {
@@ -591,7 +591,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         &mut resolver,
         &workdir,
         exact.clone(),
-    );
+    )?;
     match entry.presence {
         SubmodulePresence::Present => {
             let checkout =
@@ -806,13 +806,13 @@ fn collect_head_gitlinks(
     let mut visited = 0usize;
     let mut bytes = 0usize;
     let mut overflowed = false;
-    let mut cancelled = None;
+    let mut failure = None;
     let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
         visited += 1;
         if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
             && let Err(error) = checkpoint()
         {
-            cancelled = Some(error);
+            failure = Some(error);
             return TreeWalkResult::Abort;
         }
         if visited > MAX_HEAD_TREE_ENTRIES || gitlinks.len() >= MAX_SUBMODULE_ENTRIES {
@@ -825,10 +825,16 @@ fn collect_head_gitlinks(
         }
         if entry.kind() == Some(ObjectType::Tree) {
             match tree_size(repository, entry.id()) {
-                Some(size) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => bytes += size,
-                Some(_) | None => {
+                Ok(Some(size)) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => {
+                    bytes += size;
+                }
+                Ok(Some(_)) | Ok(None) => {
                     overflowed = true;
                     return TreeWalkResult::Skip;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    return TreeWalkResult::Abort;
                 }
             }
         }
@@ -846,7 +852,7 @@ fn collect_head_gitlinks(
         }
         TreeWalkResult::Ok
     });
-    if let Some(error) = cancelled {
+    if let Some(error) = failure {
         return Err(error);
     }
     Ok(walked.is_ok() && !overflowed)
@@ -897,7 +903,7 @@ fn entry_for(
     resolver: &mut Resolver,
     workdir: &Path,
     path: String,
-) -> SubmoduleEntry {
+) -> Result<SubmoduleEntry, Error> {
     let metadata = match discovery.configured.get(&path) {
         Some(configured) => SubmoduleMetadata::Configured {
             name: configured.name.clone(),
@@ -905,10 +911,10 @@ fn entry_for(
         },
         None => SubmoduleMetadata::Undeclared,
     };
-    let head_pin = head_pin(repository, discovery, head_tree, &path);
+    let head_pin = head_pin(repository, discovery, head_tree, &path)?;
     let index_pin = index_pin(index, &path);
     let presence = probe_presence(resolver, workdir, &path);
-    SubmoduleEntry { path, metadata, head_pin, index_pin, presence }
+    Ok(SubmoduleEntry { path, metadata, head_pin, index_pin, presence })
 }
 
 fn head_pin(
@@ -916,43 +922,43 @@ fn head_pin(
     discovery: &Discovery<'_>,
     head_tree: Option<&Tree<'_>>,
     path: &str,
-) -> SubmodulePin {
+) -> Result<SubmodulePin, Error> {
     if let Some(oid) = discovery.head_gitlinks.get(path) {
-        return SubmodulePin::Pinned { oid: oid.to_string() };
+        return Ok(SubmodulePin::Pinned { oid: oid.to_string() });
     }
     let Some(tree) = head_tree else {
-        return if discovery.head_unborn {
+        return Ok(if discovery.head_unborn {
             SubmodulePin::Unborn
         } else {
             SubmodulePin::Unavailable
-        };
+        });
     };
     let mut current = tree.clone();
     let components: Vec<_> = path.split(PATH_SEPARATOR).collect();
     for (position, component) in components.iter().enumerate() {
         let (oid, mode, kind) = match current.get_name(component) {
             Some(entry) => (entry.id(), entry.filemode(), entry.kind()),
-            None => return SubmodulePin::Absent,
+            None => return Ok(SubmodulePin::Absent),
         };
         if position + 1 == components.len() {
-            return if mode == GITLINK_MODE {
+            return Ok(if mode == GITLINK_MODE {
                 SubmodulePin::Pinned { oid: oid.to_string() }
             } else {
                 SubmodulePin::NotGitlink
-            };
+            });
         }
         if kind != Some(ObjectType::Tree) {
-            return SubmodulePin::Absent;
+            return Ok(SubmodulePin::Absent);
         }
-        if tree_size(repository, oid).is_none() {
-            return SubmodulePin::Unavailable;
+        if tree_size(repository, oid)?.is_none() {
+            return Ok(SubmodulePin::Unavailable);
         }
         current = match repository.find_tree(oid) {
             Ok(tree) => tree,
-            Err(_) => return SubmodulePin::Unavailable,
+            Err(_) => return Ok(SubmodulePin::Unavailable),
         };
     }
-    SubmodulePin::Unavailable
+    Ok(SubmodulePin::Unavailable)
 }
 
 fn index_pin(index: Option<&Index>, path: &str) -> SubmoduleIndexPin {

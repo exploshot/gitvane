@@ -110,6 +110,35 @@ fn corrupt_head_tree_is_unavailable_instead_of_unborn() {
 }
 
 #[test]
+fn missing_nested_head_tree_reports_git_error_instead_of_budget_exhaustion() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    let repository = Repository::init(&parent).unwrap();
+    configured(&parent, "child", "nested/child");
+    std::fs::create_dir(parent.join("nested")).unwrap();
+    std::fs::write(parent.join("nested/file.txt"), "nested").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    index.add_path(Path::new("nested/file.txt")).unwrap();
+    index.write().unwrap();
+    let tree_oid = index.write_tree().unwrap();
+    let tree = repository.find_tree(tree_oid).unwrap();
+    let nested_oid = tree.get_name("nested").unwrap().id();
+    let signature = Signature::now("Fixture", "fixture@example.invalid").unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "parent", &tree, &[]).unwrap();
+    drop(tree);
+    drop(index);
+    let encoded = nested_oid.to_string();
+    let object = repository.path().join("objects").join(&encoded[..2]).join(&encoded[2..]);
+    drop(repository);
+    std::fs::remove_file(object).unwrap();
+    let result = git_engine::list_submodules(parent.to_str().unwrap(), || Ok(()));
+    assert!(
+        matches!(result, Err(shared_errors::Error::Git { operation, .. }) if operation == "submodule_head_tree")
+    );
+}
+
+#[test]
 fn external_gitdir_is_refused_before_loading_its_invalid_configuration() {
     let directory = tempfile::tempdir().unwrap();
     let parent = directory.path().join("parent");

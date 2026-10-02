@@ -315,6 +315,7 @@ describe('GcRepositoryView', () => {
     const pending = new Promise<{ status: 'ok'; data: DiffFile }>(resolve => { settle = resolve })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
     commands.getDiffFile.mockReturnValueOnce(pending)
+      .mockResolvedValueOnce({ status: 'ok', data: diffFile })
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', selectedSha: null })
     const unstaged = store.loadDiff(false, null, diffFile.newPath)

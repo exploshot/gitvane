@@ -198,6 +198,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     },
     async create(repoPath: string, input: LocalPullRequestCreateInput): Promise<LocalPullRequestRecord | null> {
       if (this.creating) return null
+      const generation = this.generation
       this.creating = true
       this.createError = null
       try {
@@ -208,6 +209,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           base: branchSource(input.baseRef),
           head: branchSource(input.headRef),
         })
+        if (generation !== this.generation || this.repoPath !== repoPath) return null
         if (result.status === 'error') {
           this.createError = result.error.message
           return null
@@ -220,7 +222,9 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         if (this.repoPath === repoPath) this.records = markRaw([record, ...this.records])
         return record
       } catch (reason: unknown) {
-        this.createError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        if (generation === this.generation && this.repoPath === repoPath) {
+          this.createError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
+        }
         return null
       } finally {
         this.creating = false

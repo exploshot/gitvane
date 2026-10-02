@@ -1,6 +1,8 @@
 import { ref } from 'vue'
 import type { Ref } from 'vue'
 
+import { SHELL_COPY } from '@/constants/copy'
+import { toIpcError } from '@/utils/ipcError'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
@@ -17,7 +19,19 @@ export function useWorkdirFileOpener(): WorkdirFileOpener {
   }
   return {
     error,
-    open: async (repoPath, path) => { record(await commands.openWorkdirFile(repoPath, path)) },
-    reveal: async (repoPath, path) => { record(await commands.revealWorkdirFile(repoPath, path)) },
+    open: async (repoPath, path) => {
+      try {
+        record(await commands.openWorkdirFile(repoPath, path))
+      } catch (reason: unknown) {
+        error.value = toIpcError(reason, SHELL_COPY.ipcFailed)
+      }
+    },
+    reveal: async (repoPath, path) => {
+      try {
+        record(await commands.revealWorkdirFile(repoPath, path))
+      } catch (reason: unknown) {
+        error.value = toIpcError(reason, SHELL_COPY.ipcFailed)
+      }
+    },
   }
 }

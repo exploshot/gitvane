@@ -1,9 +1,28 @@
 use rusqlite::params;
+use shared_errors::Error;
 use store::{
-    AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES, DurableGrantee,
+    AUTHORIZED_REPOSITORY_ENCODING_VERSION, AUTHORIZED_REPOSITORY_LIST_LIMIT,
+    AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
+    AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES, AuthorizedRepositoryGrant, DurableGrantee,
     load_authorized_repositories, open_app_sql_store, record_authorized_repository,
     remove_authorized_repository, sql_database_path,
 };
+
+fn insert_grant(connection: &rusqlite::Connection, identity: &str) {
+    let grant = AuthorizedRepositoryGrant {
+        identity: identity.to_owned(),
+        canonical_path: "/repo".to_owned(),
+        granted_at_unix_seconds: 1,
+    };
+    let mut payload = vec![AUTHORIZED_REPOSITORY_ENCODING_VERSION];
+    payload.extend(serde_json::to_vec(&grant).unwrap());
+    connection
+        .execute(
+            "INSERT INTO durable_authorized_repositories (grantee, record_key, payload) VALUES (?1, ?2, ?3)",
+            params!["gui", identity, payload],
+        )
+        .unwrap();
+}
 
 #[test]
 fn grants_survive_reopen_are_upserted_and_are_isolated_by_grantee() {
@@ -109,4 +128,55 @@ fn invalid_input_cannot_overwrite_a_prior_authorization() {
     assert_eq!(load.grants.len(), 1);
     assert_eq!(load.grants[0].identity, "directory:1:2");
     assert_eq!(load.grants[0].canonical_path, "/repo/prior");
+}
+
+#[test]
+fn security_listing_bounds_rows_and_payloads_before_decoding() {
+    let root = tempfile::tempdir().unwrap();
+    let store = open_app_sql_store(root.path()).unwrap();
+    let mut connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
+    let transaction = connection.transaction().unwrap();
+    for index in 0..AUTHORIZED_REPOSITORY_LIST_LIMIT {
+        insert_grant(&transaction, &format!("directory:{index:04}"));
+    }
+    transaction.commit().unwrap();
+
+    let full = load_authorized_repositories(&store, DurableGrantee::Gui).unwrap();
+    assert_eq!(full.grants.len(), AUTHORIZED_REPOSITORY_LIST_LIMIT as usize);
+    assert!(full.recoveries.is_empty());
+
+    let overflow_identity = format!("directory:{AUTHORIZED_REPOSITORY_LIST_LIMIT:04}");
+    insert_grant(&connection, &overflow_identity);
+    assert!(matches!(
+        load_authorized_repositories(&store, DurableGrantee::Gui),
+        Err(Error::Store { operation: "durable_security_list", table, detail })
+            if table == "durable_authorized_repositories"
+                && detail == format!("list exceeds {AUTHORIZED_REPOSITORY_LIST_LIMIT} records")
+    ));
+
+    assert_eq!(
+        connection
+            .execute(
+                "DELETE FROM durable_authorized_repositories WHERE grantee = 'gui' AND record_key = ?1",
+                params![overflow_identity],
+            )
+            .unwrap(),
+        1
+    );
+    let oversized = vec![0_u8; AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES + 1];
+    assert_eq!(
+        connection
+            .execute(
+                "UPDATE durable_authorized_repositories SET payload = ?1 WHERE grantee = 'gui' AND record_key = ?2",
+                params![oversized, "directory:0000"],
+            )
+            .unwrap(),
+        1
+    );
+    assert!(matches!(
+        load_authorized_repositories(&store, DurableGrantee::Gui),
+        Err(Error::Store { operation: "durable_oversized", table, detail })
+            if table == "durable_authorized_repositories"
+                && detail == format!("durable payload exceeds budget {AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES} bytes")
+    ));
 }

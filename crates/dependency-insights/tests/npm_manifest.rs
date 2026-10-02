@@ -2,10 +2,11 @@ use dependency_insights::npm::{
     MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, NpmLockfile,
     RegistryContext, RegistryProvenance, parse_manifest,
 };
+use dependency_insights::selection::select;
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
-    ConstraintKind, DependencyInsight, DependencyInsightStatus, PackageSource, ResolutionState,
-    TransmittablePackageName,
+    ConstraintKind, DependencyInsight, DependencyInsightSelector, DependencyInsightStatus,
+    PackageSource, ResolutionState, TransmittablePackageName,
 };
 
 const MANIFEST: &str = r#"{
@@ -54,6 +55,36 @@ fn package_json_direct_dependencies_carry_byte_spans() {
     let span = rows[0].declared.span.as_ref().expect("escaped string span");
     assert_eq!(&escaped[span.byte_start as usize..span.byte_end as usize], r"\u005e18.0.0");
     assert_eq!(rows[0].declared.raw, "^18.0.0");
+}
+
+#[test]
+fn optional_dependencies_override_dependencies_without_duplicate_identity() {
+    const LOCK: &str = "lockfileVersion: '9.0'\nimporters:\n  .:\n    optionalDependencies:\n      react:\n        version: 18.3.1\n";
+    for dependency_specifier in ["^18.0.0", "^17.0.0"] {
+        let manifest = format!(
+            "{{\n  \"dependencies\": {{\"react\": \"{dependency_specifier}\"}},\n  \"optionalDependencies\": {{\"react\": \"^18.0.0\"}}\n}}"
+        );
+        let rows = parse_manifest(
+            "package.json",
+            manifest.as_bytes(),
+            Some(NpmLockfile { path: "pnpm-lock.yaml", bytes: LOCK.as_bytes() }),
+            &public_registry(),
+        )
+        .expect("overridden npm dependency");
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.identity.name, "react");
+        assert_eq!(row.declared.raw, "^18.0.0");
+        assert_eq!(row.resolution_state, ResolutionState::Resolved);
+        assert_eq!(row.resolved.as_ref().expect("optional version").version, "18.3.1");
+        let span = row.declared.span.as_ref().expect("optional span");
+        assert_eq!(span.byte_start as usize, manifest.rfind("^18.0.0").expect("optional range"));
+        let selector = DependencyInsightSelector {
+            identity: row.identity.clone(),
+            version: Some("18.3.1".to_owned()),
+        };
+        assert_eq!(select(rows.clone(), &selector).expect("unique selection"), *row);
+    }
 }
 
 #[test]

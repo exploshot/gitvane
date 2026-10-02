@@ -5,6 +5,7 @@ import { makeSignature } from '@/components/molecules/__tests__/repositoryFixtur
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
 import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
+import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, WIP_POSITION_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import type { CommitNode } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitPosition: vi.fn(), getCommitRange: vi.fn() }))
@@ -193,6 +194,43 @@ describe('worktree row groups', () => {
     await settle()
     expect(commands.getCommitPosition).toHaveBeenCalledTimes(2)
     expect(state.groups.value).toEqual([{ commitPosition: 3, worktrees: [worktree('/a', 'head-a')] }])
+    expect(state.report).toHaveBeenLastCalledWith(null)
+    state.scope.stop()
+  })
+
+  it('backs off failed position lookups and stops after a terminal error', async () => {
+    commands.getCommitPosition.mockRejectedValue(new Error('Transport unavailable'))
+    const state = fixture({ indexedCount: 100, worktrees: [worktree('/a', 'head-a')] })
+    await settle()
+
+    for (let attempts = 1; attempts < WIP_POSITION_MAX_ATTEMPTS; attempts += 1) {
+      expect(commands.getCommitPosition).toHaveBeenCalledTimes(attempts)
+      const delay = INDEX_RECOVERY_MS * INDEX_RETRY_MULTIPLIER ** (attempts - 1)
+      await vi.advanceTimersByTimeAsync(delay - 1)
+      expect(commands.getCommitPosition).toHaveBeenCalledTimes(attempts)
+      await vi.advanceTimersByTimeAsync(1)
+      await settle()
+    }
+
+    expect(commands.getCommitPosition).toHaveBeenCalledTimes(WIP_POSITION_MAX_ATTEMPTS)
+    expect(state.report).toHaveBeenLastCalledWith(INDEX_COPY.positionLookupFailed)
+    expect(vi.getTimerCount()).toBe(0)
+
+    state.indexedCount.value += 1
+    state.worktrees.value = [worktree('/a', 'head-a')]
+    await settle()
+    await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_RETRY_MULTIPLIER ** WIP_POSITION_MAX_ATTEMPTS)
+    expect(commands.getCommitPosition).toHaveBeenCalledTimes(WIP_POSITION_MAX_ATTEMPTS)
+    expect(state.report).toHaveBeenLastCalledWith(INDEX_COPY.positionLookupFailed)
+
+    commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: 7 })
+    state.worktrees.value = [worktree('/a', 'head-a'), worktree('/b', 'head-b')]
+    await settle()
+    expect(commands.getCommitPosition).toHaveBeenCalledTimes(WIP_POSITION_MAX_ATTEMPTS + 1)
+    expect(state.report).toHaveBeenLastCalledWith(INDEX_COPY.positionLookupFailed)
+
+    state.worktrees.value = [worktree('/b', 'head-b')]
+    await settle()
     expect(state.report).toHaveBeenLastCalledWith(null)
     state.scope.stop()
   })

@@ -29,6 +29,7 @@ const INVALID_LABELS: &str = "pull request labels are invalid";
 const INVALID_REVIEWER: &str = "pull request reviewer is invalid";
 const INVALID_REVIEWERS: &str = "pull request reviewers are invalid";
 const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
+const REPEATED_CURSOR: &str = "pagination cursor repeated the provider page";
 const CURSOR_SCOPE_MISMATCH: &str = "pull request sync cursor does not match the current account";
 const CURSOR_REPOSITORY_MISMATCH: &str =
     "pull request sync cursor does not match the current repository";
@@ -234,6 +235,7 @@ pub struct PullRequestSyncToken {
     scope: AccountScope,
     repository_id: RemoteRepositoryId,
     end_cursor: String,
+    seen_cursors: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,7 +265,28 @@ impl PullRequestSyncCursor {
             scope: scope.clone(),
             repository_id: repository_id.clone(),
             end_cursor: end_cursor.to_owned(),
+            seen_cursors: BTreeSet::from([end_cursor.to_owned()]),
         }))
+    }
+
+    pub(crate) fn next_page(
+        &self,
+        scope: &AccountScope,
+        repository_id: &RemoteRepositoryId,
+        end_cursor: &str,
+    ) -> Result<Self> {
+        let mut next = Self::next(scope, repository_id, end_cursor)?;
+        let next_token = match &mut next {
+            Self::Next(token) => token,
+            Self::First { .. } => return Err(invalid(INVALID_CURSOR)),
+        };
+        if let Self::Next(token) = self {
+            if token.seen_cursors.contains(end_cursor) {
+                return Err(invalid(REPEATED_CURSOR));
+            }
+            next_token.seen_cursors.extend(token.seen_cursors.iter().cloned());
+        }
+        Ok(next)
     }
 
     pub(crate) fn end_cursor(&self) -> Option<&str> {

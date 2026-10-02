@@ -23,7 +23,6 @@ const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity
 const DUPLICATE_PULL_REQUEST: &str =
     "the pull request sync page contained a duplicate pull request";
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for cloud sync";
-const REPEATED_CURSOR: &str = "pagination cursor repeated the provider page";
 
 impl GithubAdapter {
     // see NGG-226: cloud-only pull request sync page via fixed GraphQL query.
@@ -46,13 +45,7 @@ impl GithubAdapter {
         let (owner, name) = repository.locator().require_flat()?;
         let request = GitHubSyncRequest::new(owner, name, cursor.end_cursor())?;
         let response = self.client().execute_github_sync(&request).await?;
-        let (items, next) = parse_sync_page(&response.value, self.scope(), repository)?;
-        if let (Some(incoming), Some(next_cursor)) =
-            (cursor.end_cursor(), next.as_ref().and_then(|n| n.end_cursor()))
-            && incoming == next_cursor
-        {
-            return Err(Error::Validation { reason: REPEATED_CURSOR.to_owned() });
-        }
+        let (items, next) = parse_sync_page(&response.value, self.scope(), repository, &cursor)?;
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
             next,
@@ -300,6 +293,7 @@ fn parse_sync_page(
     value: &Value,
     scope: &AccountScope,
     repository: &RepositoryIdentity,
+    cursor: &PullRequestSyncCursor,
 ) -> Result<(Vec<PullRequestSyncItem>, Option<PullRequestSyncCursor>)> {
     let data = required(value, "data")?;
     let repository_value =
@@ -328,7 +322,11 @@ fn parse_sync_page(
         .map(|value| {
             let end_cursor =
                 value.as_str().ok_or_else(|| wire::rejected("pullRequests.pageInfo.endCursor"))?;
-            PullRequestSyncCursor::next(scope, repository.remote_id(), end_cursor)
+            if has_next {
+                cursor.next_page(scope, repository.remote_id(), end_cursor)
+            } else {
+                PullRequestSyncCursor::next(scope, repository.remote_id(), end_cursor)
+            }
         })
         .transpose()?;
     let next = if has_next {

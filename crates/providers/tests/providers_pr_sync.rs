@@ -1217,6 +1217,47 @@ async fn test_cursor_validation_boundaries_and_repeats() {
     assert!(repeat_err.to_string().contains("repeated"));
     t_repeat.assert_exhausted(4);
 
+    let cycle_page_a = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": [],
+                "pageInfo": { "hasNextPage": true, "endCursor": "cursor_cycle_a" }
+            }
+        }
+    });
+    let cycle_page_b = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": [],
+                "pageInfo": { "hasNextPage": true, "endCursor": "cursor_cycle_b" }
+            }
+        }
+    });
+    let t_cycle = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(cycle_page_a.clone(), &[]),
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(cycle_page_b, &[]),
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(cycle_page_a, &[]),
+    ]);
+    let a_cycle = test_adapter(scope.clone(), t_cycle.clone());
+    let first_cycle = PullRequestSyncCursor::first(a_cycle.scope(), repo.remote_id());
+    let page_cycle_a =
+        a_cycle.sync_pull_requests(&repo, first_cycle).await.unwrap().into_available().unwrap();
+    let page_cycle_b = a_cycle
+        .sync_pull_requests(&repo, page_cycle_a.next.unwrap())
+        .await
+        .unwrap()
+        .into_available()
+        .unwrap();
+    let cycle_err =
+        a_cycle.sync_pull_requests(&repo, page_cycle_b.next.unwrap()).await.unwrap_err();
+    assert!(cycle_err.to_string().contains("repeated"));
+    t_cycle.assert_exhausted(6);
+
     let page_missing_end_cursor = json!({
         "repository": {
             "databaseId": 42,

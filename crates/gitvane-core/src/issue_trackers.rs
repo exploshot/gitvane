@@ -290,6 +290,9 @@ impl ProjectListCache {
             let current =
                 lists.get(connection_id).is_some_and(|value| Arc::ptr_eq(&value.value, &entry));
             if !current {
+                if entry.explicitly_invalidated.load(Ordering::SeqCst) {
+                    return Err(invalid(PROJECT_LIST_INVALIDATED));
+                }
                 continue;
             }
             if let Some(cached) = cached_entry.as_ref() {

@@ -1,4 +1,5 @@
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
+import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { commands } from '@/types/generated/bindings'
 import type { BranchRef, CommitGraph, DiffFile, DiffFileSummary, DiffTarget, IpcError, JobId, JobProgress, RepositoryStatus, Result, SubmoduleInspection, SubmoduleListing, SubtreeListing } from '@/types/generated/bindings'
 import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
@@ -6,12 +7,13 @@ import { SUBMODULE_CANCELLATION_REASON } from '@/constants/submodules'
 
 export async function fetchCommitGraph(repoPath: string, pinnedSha: string | null): Promise<Result<CommitGraph, IpcError>> {
   let filter = graphSeedFilterFor(repoPath)
-  for (;;) {
+  for (let attempt = 0; attempt < GRAPH_SEED_FILTER.maxFetchAttempts; attempt += 1) {
     const result = await commands.getCommitGraph(repoPath, filter, pinnedSha)
     const current = graphSeedFilterFor(repoPath)
     if (JSON.stringify(filter) === JSON.stringify(current)) return result
     filter = current
   }
+  return { status: 'error', error: { code: 'ipc', message: GRAPH_SEED_FILTER.refreshChanged } }
 }
 
 export function fetchBranches(repoPath: string): Promise<Result<BranchRef[], IpcError>> {

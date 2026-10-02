@@ -81,12 +81,15 @@ fn modified_seconds(_metadata: &std::fs::Metadata) -> Option<i64> {
     None
 }
 
-pub(super) fn tree_size(repository: &Repository, oid: Oid) -> Option<usize> {
-    let (size, kind) = repository.odb().ok()?.read_header(oid).ok()?;
+pub(super) fn tree_size(repository: &Repository, oid: Oid) -> Result<Option<usize>, Error> {
+    let database =
+        repository.odb().map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
+    let (size, kind) =
+        database.read_header(oid).map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
     if kind != ObjectType::Tree || size > MAX_TREE_BYTES {
-        return None;
+        return Ok(None);
     }
-    Some(size)
+    Ok(Some(size))
 }
 
 pub(super) fn read_head(repository: &Repository) -> Result<Head<'_>, Error> {

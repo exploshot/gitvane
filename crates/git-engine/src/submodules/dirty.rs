@@ -231,13 +231,13 @@ fn collect_tree(
     let mut overflowed = false;
     let mut visited = 0usize;
     let mut bytes = 0usize;
-    let mut cancelled = None;
+    let mut failure = None;
     let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
         visited += 1;
         if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
             && let Err(error) = checkpoint()
         {
-            cancelled = Some(error);
+            failure = Some(error);
             return TreeWalkResult::Abort;
         }
         if visited > MAX_CHILD_HEAD_TREE_ENTRIES
@@ -248,10 +248,16 @@ fn collect_tree(
         }
         if entry.kind() == Some(ObjectType::Tree) {
             match tree_size(repository, entry.id()) {
-                Some(size) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => bytes += size,
-                Some(_) | None => {
+                Ok(Some(size)) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => {
+                    bytes += size;
+                }
+                Ok(Some(_)) | Ok(None) => {
                     overflowed = true;
                     return TreeWalkResult::Skip;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    return TreeWalkResult::Abort;
                 }
             }
         }
@@ -263,7 +269,7 @@ fn collect_tree(
         }
         TreeWalkResult::Ok
     });
-    if let Some(error) = cancelled {
+    if let Some(error) = failure {
         return Err(error);
     }
     Ok(walked.is_ok() && !overflowed)

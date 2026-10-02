@@ -435,7 +435,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 75] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 76] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
     (IPC_COMMAND_MODULE, "validate_worktree_states_request"),
@@ -560,6 +560,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 75] = [
     ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "resolve_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "list_local_review_threads_impl"),
+    ("src/local_check_commands.rs", "local_check_refusal"),
     ("src/local_check_commands.rs", "run_local_checks_impl"),
     ("src/local_merge_commands.rs", "unresolved_thread_count_for_merge"),
     ("src/local_merge_commands.rs", "publish_merged_projection"),

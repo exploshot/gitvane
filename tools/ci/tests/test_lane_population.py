@@ -17,17 +17,17 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1903))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1902)
-        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 20))
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1904))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1903)
+        self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 21))
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 656))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '0422098b6b29bf8663b4809c9a774ce8ab0fb9bd57632fa44371c6e24a3d2f77')
         self.assertEqual(module.FILTERED_TESTS['store'], ('an_app_data_directory_owned_by_another_user_is_refused', 655))
         source = Path(__file__).resolve().parents[3] / 'crates/gitvane-core/tests/issue_tracker_origin.rs'
-        self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 20)
+        self.assertEqual(len(module.DECLARED_TEST.findall(source.read_text())), 21)
         self.assertEqual(module.CONSOLIDATED_TESTS['ngg'], ('ngg_integration', 412))
-        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 693))
-        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], 'e272f3d2b265c2ef8408541314db7dd4f1f3f2998dfe4c05b079daba42c33dce')
+        self.assertEqual(module.CONSOLIDATED_TESTS['providers'], ('providers_integration', 694))
+        self.assertEqual(module.EXPECTED_NAME_DIGESTS['providers'], '683d7a4af1a5d50473244ecea844f64fd5d3e27cf8e53038af2f4817b1162c90')
 
     def test_consolidated_population_uses_only_the_approved_targets(self):
         with mock.patch.object(module, 'assert_discovered') as discovered:
@@ -35,7 +35,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 11)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1903),
+            ('git-engine', 'git_engine_integration', 1904),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

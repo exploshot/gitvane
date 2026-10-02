@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 
-import { handleReviewKeyboardEvent, isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
+import { handleReviewKeyboardEvent, isReviewKeyboardTargetEditable, isReviewKeyboardTargetInteractive, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import type { ReviewKeyboardHandlers } from '@/composables/useReviewKeyboard'
 import { REVIEW_SHORTCUTS } from '@/constants/reviewShortcuts'
 import type { ReviewShortcut, ReviewShortcutId } from '@/constants/reviewShortcuts'
@@ -173,6 +173,34 @@ describe('handleReviewKeyboardEvent', () => {
       expect(handleReviewKeyboardEvent(press(shortcut.keys[0] ?? '', contentEditable), spy.handlers)).toBe(false)
     }
     expect(spy.calls).toHaveLength(0)
+  })
+
+  it('leaves Enter on a focused button to its native action', () => {
+    const spy = recorder()
+    const host = defineComponent({
+      setup() {
+        useReviewKeyboard(spy.handlers)
+        return () => h('button', { type: 'button' }, [h('span', 'Action')])
+      },
+    })
+    const wrapper = mount(host, { attachTo: document.body })
+    try {
+      const button = wrapper.find('button').element
+      const label = wrapper.find('span').element
+      button.focus()
+      expect(document.activeElement).toBe(button)
+      expect(isReviewKeyboardTargetInteractive(button)).toBe(true)
+      expect(isReviewKeyboardTargetInteractive(label)).toBe(true)
+      const buttonEvent = press('Enter')
+      button.dispatchEvent(buttonEvent)
+      expect(buttonEvent.defaultPrevented).toBe(false)
+      const labelEvent = press('Enter')
+      label.dispatchEvent(labelEvent)
+      expect(labelEvent.defaultPrevented).toBe(false)
+      expect(spy.calls).toHaveLength(0)
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('stands down when the surface reports itself disabled', () => {

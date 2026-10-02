@@ -135,6 +135,8 @@ export interface ReviewAnalysisRecord {
   pageLoading: Record<number, boolean>
   pageExpansions: Record<number, Set<string>>
   nodePages: Map<string, { ordinal: number; fileId: string }>
+  pageFileIds: Map<number, Set<string>>
+  filePageOrdinals: Map<string, number>
   pageTaskIds: Record<number, BackgroundTaskId>
   pageTaskOwnerKeys: Set<string>
   pageGeneration: number
@@ -333,6 +335,8 @@ function emptyRecord(): ReviewAnalysisRecord {
     pageLoading: {},
     pageExpansions: {},
     nodePages: markRaw(new Map()),
+    pageFileIds: markRaw(new Map()),
+    filePageOrdinals: markRaw(new Map()),
     pageTaskIds: {},
     pageTaskOwnerKeys: new Set(),
     pageGeneration: 0,
@@ -397,6 +401,7 @@ export function validManifest(value: ReviewAnalysisManifest): boolean {
     && value.generation.length > 0
     && stackIds.size === value.stackIds.length
     && new Set(value.fileIds).size === value.fileIds.length
+    && (value.stackIds.length !== 0 || value.fileIds.length === 0)
     && value.fileTreeStackIds.length === value.stackIds.length
     && new Set(value.fileTreeStackIds).size === value.stackIds.length
     && value.fileTreeStackIds.every(id => stackIds.has(id))
@@ -435,6 +440,20 @@ export function validPage(manifest: ReviewAnalysisManifest, ordinal: number, pag
     && new Set(page.files.map(file => file.id)).size === page.files.length
     && stackFileIds.size === page.stack.fileIds.length
     && page.files.every(file => stackFileIds.has(file.id) && manifestFileIds.has(file.id))
+}
+
+function validPageCoverage(record: ReviewAnalysisRecord, ordinal: number, fileIds: Set<string>): boolean {
+  const manifest = record.manifest
+  if (manifest === null) return false
+  const previous = record.pageFileIds.get(ordinal)
+  if (previous !== undefined && (previous.size !== fileIds.size || [...fileIds].some(id => !previous.has(id)))) return false
+  for (const id of fileIds) {
+    const owner = record.filePageOrdinals.get(id)
+    if (owner !== undefined && owner !== ordinal) return false
+  }
+  const newPage = previous === undefined
+  return record.pageFileIds.size + Number(newPage) !== manifest.stackIds.length
+    || record.filePageOrdinals.size + (newPage ? fileIds.size : 0) === manifest.fileIds.length
 }
 
 async function fetchManifest(review: WorkspaceReview, onProgress: (progress: ReviewRepositoryProgress) => void): Promise<ReviewAnalysisManifest | null> {
@@ -884,9 +903,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         const pageNodes = await getReviewNodeExpansions(manifest.scope, ordinal)
         if (!current()) return
         const pageFileIds = new Set(page.stack.fileIds)
-        if (pageNodes === null || pageNodes.some(node => !pageFileIds.has(node.fileId))) {
+        if (pageNodes === null || pageNodes.some(node => !pageFileIds.has(node.fileId))
+          || !validPageCoverage(record, ordinal, pageFileIds)) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }
+        record.pageFileIds.set(ordinal, pageFileIds)
+        for (const id of pageFileIds) record.filePageOrdinals.set(id, ordinal)
         record.pages[ordinal] = markRaw(page)
         record.pageExpansions[ordinal] = new Set(pageNodes.map(reviewNodeKey))
         for (const file of page.files) {
@@ -1046,6 +1068,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageLoading = {}
         record.pageExpansions = {}
         record.nodePages.clear()
+        record.pageFileIds.clear()
+        record.filePageOrdinals.clear()
         this.invalidatePageRequests(record)
         record.fileDiffs = {}
         record.pinnedOrdinals = []
@@ -1159,6 +1183,8 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         record.pageLoading = {}
         record.pageExpansions = {}
         record.nodePages.clear()
+        record.pageFileIds.clear()
+        record.filePageOrdinals.clear()
         this.invalidatePageRequests(record)
         record.fileDiffs = {}
         record.pinnedOrdinals = []

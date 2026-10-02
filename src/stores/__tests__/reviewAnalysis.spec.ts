@@ -1565,6 +1565,47 @@ it('validates a large page without nested membership scans', () => {
   expect(manifestIncludes).not.toHaveBeenCalled()
 })
 
+it('rejects overlapping page files and incomplete manifest coverage', async () => {
+  const firstPlan = analysis()
+  firstPlan.files = ['a', 'b'].map(id => reviewFile({
+    id, path: `src/${id}.ts`, previousPath: null, reviewPriority: 'primary',
+    changeKind: 'runtime', explanation: '', lineCoverage: { kind: 'complete' }, sectionTree: null,
+  }))
+  firstPlan.stacks = ['first', 'second'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: ['a'] }))
+  const firstManifest = paged(firstPlan)
+  expect(pages).toHaveLength(2)
+  expect(validManifest(firstManifest)).toBe(true)
+  expect(pages.every((page, ordinal) => validPage(firstManifest, ordinal, page))).toBe(true)
+  mockCommands.getReviewAnalysisManifest.mockResolvedValue(ok(firstManifest))
+  const firstStore = useReviewAnalysisStore()
+  await firstStore.load(review, headOid)
+  expect(firstStore.active.pages[0]?.files.map(file => file.id)).toEqual(['a'])
+  expect(firstStore.active.pages[1]).toBeUndefined()
+  expect(firstStore.active.pageErrors[1]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
+  expect(firstStore.active.pageRecoveries[1]).toBe('reanalyze')
+
+  const secondPlan = analysis()
+  secondPlan.files = ['a', 'b', 'c'].map(id => reviewFile({
+    id, path: `src/${id}.ts`, previousPath: null, reviewPriority: 'primary',
+    changeKind: 'runtime', explanation: '', lineCoverage: { kind: 'complete' }, sectionTree: null,
+  }))
+  secondPlan.stacks = ['a', 'b'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [id] }))
+  const secondManifest = paged(secondPlan)
+  secondManifest.stackSummaries = []
+  expect(validManifest({ ...secondManifest, stackIds: [], fileTreeStackIds: [] })).toBe(false)
+  expect(pages).toHaveLength(2)
+  expect(validManifest(secondManifest)).toBe(true)
+  expect(pages.every((page, ordinal) => validPage(secondManifest, ordinal, page))).toBe(true)
+  mockCommands.getReviewAnalysisManifest.mockResolvedValue(ok(secondManifest))
+  setActivePinia(createPinia())
+  const secondStore = useReviewAnalysisStore()
+  await secondStore.load(review, headOid)
+  expect(secondStore.active.pages[0]?.files.map(file => file.id)).toEqual(['a'])
+  expect(secondStore.active.pages[1]).toBeUndefined()
+  expect(secondStore.active.pageErrors[1]).toBe(REVIEW_ANALYSIS_COPY.invalidPayload)
+  expect(secondStore.active.pageRecoveries[1]).toBe('reanalyze')
+})
+
 it('requires re-analysis when a stored stack page fails validation', async () => {
   const plan = visibleDiffAnalysis()
   expect(plan.files).toHaveLength(3)

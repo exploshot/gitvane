@@ -63,11 +63,23 @@ const REVIEW_CONSTELLATION_DENSITY_SHORTCUTS: Partial<Record<ReviewShortcutId, R
 
 export const REVIEW_COMPOSER_ESCAPE_ID: ReviewShortcutId = 'closePaneOrComposer'
 
+const INTERACTIVE_CONTROL_SELECTOR = [
+  'button', 'input', 'textarea', 'select', 'a[href]', 'summary',
+  '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]',
+  '[role="switch"]', '[role="tab"]', '[role="menuitem"]', '[role="combobox"]',
+  '[role="slider"]', '[role="spinbutton"]', '[role="textbox"]',
+  '[contenteditable]:not([contenteditable="false"])',
+].join(', ')
 const EDITABLE_TAGS: readonly string[] = ['INPUT', 'TEXTAREA', 'SELECT']
 
 export function isReviewKeyboardTargetEditable(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   return EDITABLE_TAGS.includes(target.tagName) || target.isContentEditable
+}
+
+export function isReviewKeyboardTargetInteractive(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return isReviewKeyboardTargetEditable(target) || target.closest(INTERACTIVE_CONTROL_SELECTOR) !== null
 }
 
 export function reviewShortcutIdForEvent(event: KeyboardEvent): ReviewShortcutId | null {
@@ -78,7 +90,7 @@ export function reviewShortcutIdForEvent(event: KeyboardEvent): ReviewShortcutId
 
 export function handleReviewKeyboardEvent(event: KeyboardEvent, handlers: ReviewKeyboardHandlers): boolean {
   if (handlers.enabled !== undefined && !handlers.enabled()) return false
-  if (event.defaultPrevented || isReviewKeyboardTargetEditable(event.target)) return false
+  if (event.defaultPrevented || isReviewKeyboardTargetInteractive(event.target)) return false
   const id = reviewShortcutIdForEvent(event)
   if (id === null) return false
   const composerOpen = handlers.composerOpen !== undefined && handlers.composerOpen(event.target)

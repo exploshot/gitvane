@@ -739,7 +739,7 @@ pub(crate) fn run_post_checkout_hook(
         child.wait().map_err(|err| worktree_err(ADD_OPERATION, &err.to_string()))?;
         return Err(worktree_err(ADD_OPERATION, WORKTREE_COMMAND_FAILED));
     };
-    let stderr_reader = match thread::Builder::new().spawn(move || {
+    let stderr_reader = match thread::Builder::new().spawn(move || -> std::io::Result<Vec<u8>> {
         let mut stderr = stderr;
         let mut diagnostic = Vec::with_capacity(MAX_GIT_DIAGNOSTIC_CHARS);
         let mut buffer = [0; HOOK_DIAGNOSTIC_READ_BUFFER_BYTES];

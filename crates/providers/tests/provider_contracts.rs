@@ -47,6 +47,8 @@ const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECRET: &str = "fixture-token-never-live";
 const CREATED: &str = "2026-09-06T12:00:00Z";
+const QUOTED_TITLE_NEXT_LINK: &str =
+    "<https://gitlab.test/api/v4/projects?page=2>; rel=\"next\"; title=\"older, newer\"";
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -783,6 +785,18 @@ fn pagination_rejects_duplicate_relation_parameters() {
     );
 
     assert!(next_page(&headers, &origin).is_err());
+}
+
+#[test]
+fn pagination_accepts_commas_inside_quoted_link_parameters() {
+    let origin = InstanceOrigin::parse("https://gitlab.test/api/v4").unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert("link", HeaderValue::from_static(QUOTED_TITLE_NEXT_LINK));
+
+    assert_eq!(
+        next_page(&headers, &origin).unwrap(),
+        Some(Url::parse("https://gitlab.test/api/v4/projects?page=2").unwrap())
+    );
 }
 
 #[test]

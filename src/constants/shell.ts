@@ -35,6 +35,7 @@ export function currentRecentRepositoriesProfile(): RecentRepositoryProfile | nu
 }
 
 export const RECENT_REPOSITORIES_LIMIT = 9
+export const RECENT_REPOSITORY_PENDING_LIMIT = RECENT_REPOSITORIES_LIMIT * 2
 export const RECENT_REPOSITORY_PATH_MAX_BYTES = 4096
 export const RECENT_REPOSITORIES_PREVIEW = RECENT_REPOSITORIES_LIMIT
 export const MORNING_END_HOUR = 12

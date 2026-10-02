@@ -57,7 +57,7 @@ interface TabController {
 // switching the active tab starts and stops nothing, and a background tab's
 // watch survives it becoming inactive.
 function createTabController(
-  store: RepositoryStore, tabId: TabId, closed: Set<string>, listenerFailed: () => boolean,
+  store: RepositoryStore, tabId: TabId, listenerFailed: () => boolean,
   remoteConnections: RemoteConnectionsStore,
 ): TabController {
   let alive = true
@@ -69,6 +69,7 @@ function createTabController(
   let accepted: RepositoryChangeToken | null = null
   let remoteOrder: { endpoint: string; epoch: bigint; sequence: bigint } | null = null
   let boundPath: string | null = null
+  let closedEndpoint: string | null = null
 
   const repoPath = computed(() => store.resolveTab(tabId)?.state.repoPath ?? null)
   const loadGeneration = computed(() => store.resolveTab(tabId)?.handles.loadGeneration ?? 0)
@@ -94,7 +95,7 @@ function createTabController(
     const path = repoPath.value
     if (!alive || !visible() || path === null || loadState.value !== 'ready' || running === current) return
     const remote = isRemoteRepository(path)
-    if (remote && (closed.has(path) || (!pendingInvalidation && trigger !== 'manual'))) return
+    if (remote && (closedEndpoint === path || (!pendingInvalidation && trigger !== 'manual'))) return
     let deferred = false
     let refreshSkipped = false
     let settledBeforeCheck: RepositoryLoadState = 'idle'
@@ -208,6 +209,7 @@ function createTabController(
     }
     if (value.event.type === 'reconnected') return
     if (value.event.type === 'disconnected') {
+      closedEndpoint = path
       pendingInvalidation = false
       generation += 1
       store.cancelRepositoryRefresh(tabId)
@@ -218,7 +220,7 @@ function createTabController(
       }
       return
     }
-    if (closed.has(path)) return
+    if (closedEndpoint === path) return
     const epoch = BigInt(value.event.epoch)
     const sequence = BigInt(value.event.sequence)
     if (remoteOrder?.endpoint === path && (epoch < remoteOrder.epoch
@@ -238,6 +240,7 @@ function createTabController(
   }
   function restart(): void {
     generation += 1
+    if (boundPath !== repoPath.value) closedEndpoint = null
     pendingInvalidation = pendingInvalidation && boundPath === repoPath.value && isRemoteRepository(repoPath.value)
     boundPath = repoPath.value
     if (listenerFailed()) notificationsUnavailable()
@@ -252,6 +255,9 @@ function createTabController(
 
   const stopWatchers: WatchStopHandle[] = [
     watch([repoPath, loadGeneration, loadState], restart),
+    watch(() => remoteConnections.recordFor(repoPath.value)?.health.status, status => {
+      if (status === undefined && closedEndpoint === repoPath.value) closedEndpoint = null
+    }),
     watch(watchKind, schedule),
     watch(() => {
       const tab = store.resolveTab(tabId)
@@ -282,7 +288,6 @@ export function useRepositoryAutoRefresh() {
   const store = useRepositoryStore()
   const remoteConnections = useRemoteConnectionsStore()
   const controllers = new Map<TabId, TabController>()
-  const closed = new Set<string>()
   let alive = true
   let remoteListenerFailed = false
   let unlistenRemote: (() => void) | undefined
@@ -302,7 +307,7 @@ export function useRepositoryAutoRefresh() {
     }
     for (const tabId of live) {
       if (!controllers.has(tabId)) {
-        controllers.set(tabId, createTabController(store, tabId, closed, () => remoteListenerFailed, remoteConnections))
+        controllers.set(tabId, createTabController(store, tabId, () => remoteListenerFailed, remoteConnections))
       }
     }
   }
@@ -319,7 +324,6 @@ export function useRepositoryAutoRefresh() {
       void getCurrentWindow().listen<unknown>(REMOTE_EVENT_NAME, event => {
         if (!alive || !isRemoteRepositoryEvent(event.payload)) return
         const value = event.payload
-        if (value.event.type === 'disconnected') closed.add(value.endpoint)
         for (const controller of controllers.values()) controller.remoteEvent(value)
       }).then(unlisten => {
         if (!alive) unlisten()

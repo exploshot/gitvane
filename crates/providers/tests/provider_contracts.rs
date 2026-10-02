@@ -646,6 +646,20 @@ fn pagination_rejects_cross_origin_duplicate_and_malformed_next_links() {
 }
 
 #[test]
+fn pagination_rejects_duplicate_relation_parameters() {
+    let origin = InstanceOrigin::parse("https://gitlab.test/api/v4").unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "link",
+        HeaderValue::from_static(
+            "<https://gitlab.test/api/v4/projects?page=2>; rel=\"next\"; rel=\"prev\"",
+        ),
+    );
+
+    assert!(next_page(&headers, &origin).is_err());
+}
+
+#[test]
 fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
     let cases = [
         (401, ConnectionFailure::Authentication),
@@ -1944,6 +1958,23 @@ async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
         matches!(error, Error::Validation { reason } if reason == "pagination cursor repeated the provider page")
     );
     transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn pagination_rejects_a_link_that_skips_a_page() {
+    let skipped_url = "https://gitlab.com/api/v4/projects?per_page=100&page=3";
+    let mut reply = response(json!([])).unwrap();
+    reply
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{skipped_url}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![Ok(reply)]);
+    let api =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    let query = [("per_page", "100".to_owned())];
+    let result = api.page(&["projects"], &query, PageCursor::First).await;
+
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    transport.assert_exhausted(1);
 }
 
 #[tokio::test]

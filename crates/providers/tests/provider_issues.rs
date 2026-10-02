@@ -43,6 +43,22 @@ fn github_issue_filters_pull_requests_and_rejects_foreign_urls() {
 }
 
 #[test]
+fn github_issue_rejects_a_null_pull_request_marker() {
+    let provider = instance(ProviderKind::GitHub);
+    let locator = RepositoryLocator::parse("acme/repo").unwrap();
+    let row = json!({
+        "number": 8,
+        "state": "open",
+        "title": "Issue",
+        "pull_request": null,
+        "user": {"login": "alice"},
+        "html_url": "https://github.com/acme/repo/issues/8"
+    });
+
+    assert!(github_issue(&row, &provider, &locator).is_err());
+}
+
+#[test]
 fn gitlab_issue_uses_project_iid_and_validates_required_fields() {
     let provider = instance(ProviderKind::GitLab);
     let locator = RepositoryLocator::parse("acme/repo").unwrap();

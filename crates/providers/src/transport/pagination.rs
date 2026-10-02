@@ -6,9 +6,9 @@ use shared_errors::{Error, Result};
 use crate::contract::time::Timestamp;
 use crate::transport::{
     headers::{
-        HeaderReading, MALFORMED_NUMERIC_HEADER, RATE_LIMIT_LIMIT_HEADERS,
-        RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER,
-        first_numeric_header, read_numeric_header, retry_after_date_seconds,
+        HeaderReading, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
+        RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER, first_numeric_header, read_numeric_header,
+        retry_after_date_seconds,
     },
     origin::InstanceOrigin,
 };
@@ -79,14 +79,7 @@ impl RateLimit {
             HeaderReading::Value(seconds) => Some(seconds),
             HeaderReading::Malformed => {
                 let raw = headers.get(RETRY_AFTER_HEADER).ok_or_else(malformed)?;
-                match retry_after_date_seconds(raw.as_bytes().trim_ascii(), &now()?) {
-                    Some(seconds) => Some(seconds),
-                    None => {
-                        return Err(Error::Validation {
-                            reason: MALFORMED_NUMERIC_HEADER.to_owned(),
-                        });
-                    }
-                }
+                Some(retry_after_date_seconds(raw.as_bytes().trim_ascii(), &now()?)?)
             }
         };
         Ok(Self { limit, remaining, reset_epoch_seconds, retry_after_seconds })

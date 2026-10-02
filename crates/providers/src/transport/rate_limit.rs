@@ -45,29 +45,26 @@ impl RetryAdvice {
     }
 }
 
-pub fn retry_advice(headers: &HeaderMap, now: &Timestamp) -> RetryAdvice {
+pub fn retry_advice(headers: &HeaderMap, now: &Timestamp) -> Result<RetryAdvice> {
     let Some(value) = headers.get(RETRY_AFTER_HEADER) else {
-        return RetryAdvice::Absent;
+        return Ok(RetryAdvice::Absent);
     };
     let raw = value.as_bytes().trim_ascii();
     if raw.is_empty() || raw.first() == Some(&NEGATIVE_SIGN) {
-        return RetryAdvice::Rejected;
+        return Ok(RetryAdvice::Rejected);
     }
     let seconds = if raw.iter().all(u8::is_ascii_digit) {
         if raw.len() > MAX_RATE_LIMIT_HEADER_DIGITS {
-            return RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true };
+            return Ok(RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true });
         }
         decimal(raw)
     } else {
-        match retry_after_date_seconds(raw, now) {
-            Some(seconds) => seconds,
-            None => return RetryAdvice::Rejected,
-        }
+        retry_after_date_seconds(raw, now)?
     };
     if seconds > MAX_RETRY_AFTER_SECONDS {
-        return RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true };
+        return Ok(RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true });
     }
-    RetryAdvice::Wait { seconds, clamped: false }
+    Ok(RetryAdvice::Wait { seconds, clamped: false })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,11 +128,11 @@ pub fn cool_off_seconds(
     headers: &HeaderMap,
     now: &Timestamp,
     faults: &mut Vec<RateLimitHeaderFault>,
-) -> u64 {
-    match retry_advice(headers, now).seconds() {
+) -> Result<u64> {
+    Ok(match retry_advice(headers, now)?.seconds() {
         Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
         None => reset_wait(headers, now, faults),
-    }
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,7 +207,7 @@ impl RateLimitLedger {
         let limited = status == StatusCode::TOO_MANY_REQUESTS
             || (status == StatusCode::FORBIDDEN && exhausted)
             || is_secondary_rate_limit(status, headers);
-        let cool_off = cool_off_seconds(headers, now, &mut header_faults);
+        let cool_off = cool_off_seconds(headers, now, &mut header_faults)?;
         self.record(scope, remaining, limited, cool_off, header_faults, now)
     }
 
@@ -228,7 +225,7 @@ impl RateLimitLedger {
             RateLimitHeaderFault::Remaining,
             &mut header_faults,
         );
-        let cool_off = match retry_advice(headers, now).seconds() {
+        let cool_off = match retry_advice(headers, now)?.seconds() {
             Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
             None => MIN_RATE_LIMIT_COOLOFF_SECONDS,
         };

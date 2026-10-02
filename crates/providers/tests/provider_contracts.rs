@@ -749,7 +749,12 @@ fn malformed_rate_limit_headers_preserve_numeric_header_errors() {
         headers.insert(name, HeaderValue::from_static("invalid"));
         match RateLimit::from_headers(&headers, || Ok(retry_now())) {
             Err(Error::Validation { reason }) => {
-                assert_eq!(reason, "provider numeric header is malformed", "{name}");
+                let expected = if name == "retry-after" {
+                    "provider retry-after date is malformed"
+                } else {
+                    "provider numeric header is malformed"
+                };
+                assert_eq!(reason, expected, "{name}");
             }
             result => panic!("unexpected result for {name}: {result:?}"),
         }

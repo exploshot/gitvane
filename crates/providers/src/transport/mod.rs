@@ -1278,7 +1278,7 @@ impl ApiClient {
                 RateLimitStatus::Available { .. }
                     if failure == ConnectionFailure::ServerUnavailable =>
                 {
-                    retry_advice(&response.headers, &now)
+                    retry_advice(&response.headers, &now)?
                 }
                 RateLimitStatus::Available { .. } => RetryAdvice::Absent,
             };

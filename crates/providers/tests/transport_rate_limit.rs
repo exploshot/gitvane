@@ -48,7 +48,7 @@ fn scope(account: &str) -> AccountScope {
 }
 
 fn cool_off(probe: &HeaderMap) -> u64 {
-    cool_off_seconds(probe, &now(), &mut Vec::new())
+    cool_off_seconds(probe, &now(), &mut Vec::new()).unwrap()
 }
 
 fn assert_distinct_inputs(labels: &[&str]) {
@@ -76,14 +76,11 @@ fn assert_covers_classes(classes: &[usize], expected: &[usize]) {
 
 #[test]
 fn a_hostile_retry_after_header_is_rejected_or_clamped() {
-    let cases: [(&str, RetryAdvice); 11] = [
+    let cases: [(&str, RetryAdvice); 8] = [
         ("", RetryAdvice::Rejected),
         ("   ", RetryAdvice::Rejected),
         ("-1", RetryAdvice::Rejected),
         ("-999999999999999999999", RetryAdvice::Rejected),
-        ("nan", RetryAdvice::Rejected),
-        ("3.5", RetryAdvice::Rejected),
-        ("1e9", RetryAdvice::Rejected),
         (
             "18446744073709551615",
             RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true },
@@ -101,7 +98,7 @@ fn a_hostile_retry_after_header_is_rejected_or_clamped() {
     assert_covers_classes(&classes, &[1, 2, 3]);
     let mut evaluated = 0;
     for (raw, want) in cases {
-        let advice = retry_advice(&headers(&[("retry-after", raw)]), &now());
+        let advice = retry_advice(&headers(&[("retry-after", raw)]), &now()).unwrap();
         assert_eq!(advice, want, "retry-after {raw:?}");
         if let Some(seconds) = advice.seconds() {
             assert!(seconds <= MAX_RETRY_AFTER_SECONDS, "retry-after {raw:?} yielded {seconds}");
@@ -121,7 +118,7 @@ fn a_well_formed_retry_after_header_is_honoured_verbatim() {
     waits.dedup();
     assert_eq!(waits.len(), cases.len(), "the accepted header population repeats a wait");
     for (raw, want) in cases {
-        let advice = retry_advice(&headers(&[("retry-after", raw)]), &now());
+        let advice = retry_advice(&headers(&[("retry-after", raw)]), &now()).unwrap();
         assert_eq!(advice, RetryAdvice::Wait { seconds: want, clamped: false }, "{raw:?}");
         assert_eq!(advice.seconds(), Some(want));
         assert_ne!(advice, RetryAdvice::Rejected);
@@ -132,7 +129,7 @@ fn a_well_formed_retry_after_header_is_honoured_verbatim() {
 fn an_http_date_retry_after_sets_the_cool_off() {
     let dated = headers(&[("retry-after", RETRY_AFTER_DATE)]);
     assert_eq!(
-        retry_advice(&dated, &now()),
+        retry_advice(&dated, &now()).unwrap(),
         RetryAdvice::Wait { seconds: RETRY_AFTER_DATE_WAIT_SECONDS, clamped: false }
     );
     assert_eq!(cool_off(&dated), RETRY_AFTER_DATE_WAIT_SECONDS);
@@ -152,18 +149,21 @@ fn an_http_date_retry_after_sets_the_cool_off() {
 #[test]
 fn past_and_distant_http_dates_are_bounded() {
     let past = headers(&[("retry-after", "Wed, 21 Oct 2015 07:28:00 GMT")]);
-    assert_eq!(retry_advice(&past, &now()), RetryAdvice::Wait { seconds: 0, clamped: false });
+    assert_eq!(
+        retry_advice(&past, &now()).unwrap(),
+        RetryAdvice::Wait { seconds: 0, clamped: false }
+    );
     assert_eq!(cool_off(&past), MIN_RATE_LIMIT_COOLOFF_SECONDS);
     let distant = headers(&[("retry-after", "Tue, 14 Nov 2023 22:23:20 GMT")]);
     assert_eq!(
-        retry_advice(&distant, &now()),
+        retry_advice(&distant, &now()).unwrap(),
         RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true }
     );
 }
 
 #[test]
 fn an_absent_retry_after_header_is_absent() {
-    let advice = retry_advice(&HeaderMap::new(), &now());
+    let advice = retry_advice(&HeaderMap::new(), &now()).unwrap();
     assert_eq!(advice, RetryAdvice::Absent);
     assert_eq!(advice.seconds(), None);
     assert_eq!(advice_class(advice), 0);
@@ -214,8 +214,27 @@ fn a_reset_header_in_the_past_falls_back_to_the_default_cool_off() {
 fn a_malformed_rate_limit_reset_header_is_recorded_and_still_cools_off() {
     let malformed = headers(&[("x-ratelimit-reset", "not-a-number")]);
     let mut faults = Vec::new();
-    assert_eq!(cool_off_seconds(&malformed, &now(), &mut faults), MIN_RATE_LIMIT_COOLOFF_SECONDS);
+    assert_eq!(
+        cool_off_seconds(&malformed, &now(), &mut faults).unwrap(),
+        MIN_RATE_LIMIT_COOLOFF_SECONDS
+    );
     assert_eq!(faults, vec![RateLimitHeaderFault::Reset]);
+}
+
+#[test]
+fn malformed_retry_after_dates_propagate_through_rate_limit_observation() {
+    let malformed = headers(&[("retry-after", "not-a-date")]);
+    let advice = retry_advice(&malformed, &now());
+    assert!(
+        matches!(advice, Err(Error::Validation { reason }) if reason == "provider retry-after date is malformed")
+    );
+
+    let ledger = RateLimitLedger::new().unwrap();
+    let result =
+        ledger.observe(&scope("malformed-date"), StatusCode::TOO_MANY_REQUESTS, &malformed, &now());
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason == "provider retry-after date is malformed")
+    );
 }
 
 #[test]

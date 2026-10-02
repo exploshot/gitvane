@@ -72,6 +72,7 @@ const READ_POST_COMMIT_FAULT: &str =
 const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
 const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
 pub const REPEATED_PROVIDER_PAGE: &str = "pagination cursor repeated the provider page";
+const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
     "provider job log redirect location is missing or malformed";
@@ -958,6 +959,9 @@ impl ApiClient {
             let next_page = page_number(next)?;
             if next_page <= current_page || visited_pages.contains(&next_page) {
                 return Err(invalid(REPEATED_PROVIDER_PAGE));
+            }
+            if next_page != current_page + 1 {
+                return Err(invalid(NON_SEQUENTIAL_PROVIDER_PAGE));
             }
         }
         let value = decode_response(response)?;

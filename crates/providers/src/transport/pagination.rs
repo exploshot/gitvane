@@ -123,9 +123,14 @@ pub fn next_page(headers: &HeaderMap, origin: &InstanceOrigin) -> Result<Option<
                 .and_then(|target| target.strip_suffix('>'))
                 .ok_or_else(malformed)?;
             let mut is_next = false;
+            let mut relation_seen = false;
             for parameter in parameters {
                 let (name, value) = parameter.split_once('=').ok_or_else(malformed)?;
                 if name.trim().eq_ignore_ascii_case(RELATION_PARAMETER) {
+                    if relation_seen {
+                        return Err(malformed());
+                    }
+                    relation_seen = true;
                     is_next = value
                         .trim()
                         .trim_matches('"')

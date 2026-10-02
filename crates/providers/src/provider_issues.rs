@@ -8,6 +8,7 @@ use crate::wire;
 
 const MIN_ISSUE_NUMBER: u64 = 1;
 const GITHUB_ISSUE_PATH: &str = "issues";
+const GITHUB_PULL_REQUEST_MARKER: &str = "pull_request";
 const GITLAB_ISSUE_SEPARATOR: &str = "-";
 const ISSUE_OPEN: &str = "open";
 const ISSUE_OPENED: &str = "opened";
@@ -39,8 +40,10 @@ pub fn github_issue(
     instance: &ProviderInstance,
     locator: &RepositoryLocator,
 ) -> Result<Option<ProviderIssue>> {
-    if value.get("pull_request").is_some() {
-        return Ok(None);
+    match value.get(GITHUB_PULL_REQUEST_MARKER) {
+        Some(marker) if marker.is_object() => return Ok(None),
+        Some(_) => return Err(wire::rejected(GITHUB_PULL_REQUEST_MARKER)),
+        None => {}
     }
     issue(value, instance, locator, "number", "user", "login", "html_url").map(Some)
 }

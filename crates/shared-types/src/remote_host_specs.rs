@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::SshHostSpecsError as Error;
 use specta::Type;
 
-use crate::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label};
+use crate::remote_connect::{HOST_BYTES, USER_BYTES, has_forgeable_character, ssh_label};
 
 pub const REMOTE_HOST_SPECS_SCHEMA_VERSION: u16 = 1;
 pub const BYTES_PER_KIBIBYTE: u64 = 1024;
@@ -75,9 +75,7 @@ fn invalid_request(field: &'static str) -> Error {
 }
 
 fn is_valid_os_kernel(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_OS_KERNEL_BYTES
-        && value.bytes().all(|byte| !byte.is_ascii_control())
+    !value.is_empty() && value.len() <= MAX_OS_KERNEL_BYTES && !has_forgeable_character(value)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

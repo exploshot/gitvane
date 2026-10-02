@@ -11,6 +11,7 @@ use crate::sql::tables::{STACK_IMPORT_TABLE, STACK_TABLE};
 
 pub const WRITE_STACK_OPERATION: &str = "write_stack";
 pub const IMPORT_STACK_OPERATION: &str = "import_stack";
+pub const CREATE_STACK_OPERATION: &str = "create_stack";
 pub const DELETE_STACK_OPERATION: &str = "delete_stack";
 pub const APPLY_STACK_IMPORT_OPERATION: &str = "apply_stack_import";
 pub const REPLACE_STACK_IF_UNCHANGED_OPERATION: &str = "replace_stack_if_unchanged";
@@ -59,6 +60,36 @@ pub fn write_stack(connection: &mut SqliteConnection, record: &StackRecord) -> R
             StackRepository::upsert(conn, record)?;
             StackRepository::delete_import(conn, &record.id)?;
             Ok(())
+        }),
+    )
+}
+
+pub fn create_stack(
+    connection: &mut SqliteConnection,
+    stack: &StackRecord,
+    import: Option<&StackImportRecord>,
+) -> Result<bool> {
+    if matches!(stack.provenance, StackProvenanceRecord::Imported) != import.is_some() {
+        return Err(Error::Validation {
+            reason: if import.is_some() {
+                IMPORTED_PROVENANCE_REQUIRED
+            } else {
+                NON_IMPORTED_PROVENANCE_REQUIRED
+            }
+            .to_string(),
+        });
+    }
+    unwrap_transaction(
+        CREATE_STACK_OPERATION,
+        STACK_TABLE,
+        connection.transaction::<bool, SqlTransactionError, _>(|conn| {
+            if !StackRepository::insert_only(conn, stack)? {
+                return Ok(false);
+            }
+            if let Some(import) = import {
+                StackRepository::upsert_import(conn, &stack.id, import)?;
+            }
+            Ok(true)
         }),
     )
 }

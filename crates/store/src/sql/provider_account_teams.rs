@@ -12,6 +12,8 @@ use crate::sql::tables::{PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE, PROVIDER_ACCOUNT_T
 use crate::sql::types::RecordId;
 
 const REPLACE_PROVIDER_ACCOUNT_TEAMS_OPERATION: &str = "provider_account_team_replace";
+const REPLACE_PROVIDER_ACCOUNT_TEAMS_IF_NEWER_OPERATION: &str =
+    "provider_account_team_replace_if_newer";
 const FIND_PROVIDER_ACCOUNT_TEAM_REFRESH_OPERATION: &str = "provider_account_team_refresh_find";
 
 const TEAM_COUNT_UNREPRESENTABLE: &str = "stored viewer team count is unrepresentable as usize";
@@ -72,6 +74,37 @@ pub fn replace_provider_account_teams(
                 .execute(conn)
                 .map_err(backend(PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE))?;
             Ok(())
+        }),
+    )
+}
+
+pub fn replace_provider_account_teams_if_newer(
+    connection: &mut SqliteConnection,
+    provider_account_id: &RecordId,
+    teams: &ViewerTeams,
+    refreshed_at: i64,
+) -> Result<bool> {
+    unwrap_transaction(
+        REPLACE_PROVIDER_ACCOUNT_TEAMS_IF_NEWER_OPERATION,
+        PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
+        connection.transaction::<bool, SqlTransactionError, _>(|conn| {
+            let current: Option<i64> = refresh_dsl::provider_account_team_refresh
+                .filter(refresh_dsl::provider_account_id.eq(provider_account_id))
+                .select(refresh_dsl::refreshed_at)
+                .first(conn)
+                .optional()
+                .map_err(|error| {
+                    map_backend_error(
+                        REPLACE_PROVIDER_ACCOUNT_TEAMS_IF_NEWER_OPERATION,
+                        PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
+                        error,
+                    )
+                })?;
+            if current.is_some_and(|current| current >= refreshed_at) {
+                return Ok(false);
+            }
+            replace_provider_account_teams(conn, provider_account_id, teams, refreshed_at)?;
+            Ok(true)
         }),
     )
 }

@@ -1667,6 +1667,23 @@ impl SqlStore {
         .await
     }
 
+    pub async fn replace_provider_account_teams_if_newer(
+        &self,
+        provider_account_id: RecordId,
+        teams: ViewerTeams,
+        refreshed_at: i64,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            provider_account_teams::replace_provider_account_teams_if_newer(
+                connection,
+                &provider_account_id,
+                &teams,
+                refreshed_at,
+            )
+        })
+        .await
+    }
+
     pub async fn find_provider_account_team_refresh(
         &self,
         provider_account_id: RecordId,
@@ -1730,6 +1747,14 @@ impl SqlStore {
 
     pub async fn write_stack(&self, record: StackRecord) -> Result<()> {
         self.call(move |connection| stack::write_stack(connection, &record)).await
+    }
+
+    pub async fn create_stack(
+        &self,
+        record: StackRecord,
+        import: Option<StackImportRecord>,
+    ) -> Result<bool> {
+        self.call(move |connection| stack::create_stack(connection, &record, import.as_ref())).await
     }
 
     pub async fn import_stack(

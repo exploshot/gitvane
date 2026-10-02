@@ -809,6 +809,26 @@ describe('GcReviewWorkspaceView', () => {
     wrapper.unmount()
   })
 
+  it('keeps review priority for a file named __proto__', async () => {
+    const plan = analysis()
+    const firstFile = plan.files[0]
+    if (firstFile === undefined) throw new Error('Analysis fixture declares no files')
+    const priority = firstFile.reviewPriority
+    const protoFile = { ...firstFile, path: '__proto__' }
+    fixtureAnalysis.mockResolvedValue({ status: 'ok', data: { ...plan, files: [protoFile, ...plan.files.slice(1)] } })
+    openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    const priorities = wrapper.getComponent(GcProviderReview).props('priorityByPath')
+    if (priorities === undefined) throw new Error('priorityByPath was left unbound')
+    expect(Object.hasOwn(priorities, '__proto__')).toBe(true)
+    expect(priorities['__proto__']).toBe(priority)
+    expect(reviewOpenHunkCount(REVIEW_OPEN_HUNK_LIMIT + 1, priorities['__proto__'] ?? null))
+      .toBe(reviewOpenHunkCount(REVIEW_OPEN_HUNK_LIMIT + 1, priority))
+    wrapper.unmount()
+  })
+
   it('swaps the analysis panel for the constellation when the header changes mode', async () => {
     const id = openReviewWorkspace()
     const reviews = useReviewTabsStore()

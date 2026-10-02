@@ -275,7 +275,7 @@ function focusDirectoryRow(row: ReviewFileTreeRow): void {
   activeRowId.value = row.id
   ensureRowVisible(fileTree.rows.value.findIndex(candidate => candidate.id === row.id))
   void nextTick(() => {
-    fileListRef.value?.querySelector<HTMLButtonElement>(`[data-row-id="${row.id}"]`)?.focus()
+    fileListRef.value?.querySelector<HTMLButtonElement>(`[data-row-id="${CSS.escape(row.id)}"]`)?.focus()
   })
 }
 function toggleDirectoryRow(row: ReviewFileTreeRow): void {

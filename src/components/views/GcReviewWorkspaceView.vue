@@ -115,7 +115,7 @@ const mainGrid = computed(() => showAnalysis.value && mode.value === 'files'
   ? REVIEW_WORKSPACE_GRID.withPlan
   : REVIEW_WORKSPACE_GRID.withoutPlan)
 const priorityByPath = computed<Readonly<Record<string, ReviewPriority>>>(() => {
-  const priorities: Record<string, ReviewPriority> = {}
+  const priorities = Object.create(null) as Record<string, ReviewPriority>
   for (const file of analysis.active.analysis?.files ?? []) {
     priorities[file.path] = file.reviewPriority
     if (file.previousPath !== null) priorities[file.previousPath] = file.reviewPriority

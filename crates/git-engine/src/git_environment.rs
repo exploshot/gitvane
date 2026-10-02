@@ -2,7 +2,7 @@ use git2::{ErrorCode, Repository};
 use shared_errors::Error;
 use std::io::{self, Read};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::thread;
 
 const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
@@ -33,12 +33,14 @@ const PULL_CONFIG_OPERATION: &str = "read_pull_config";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
 const GIT_CONFIG_GET_ALL: &str = "--get-all";
 const INVALID_FETCH_CONFIG_VALUE: &str = "Git returned an invalid fetch configuration value";
+const MAX_HOOKS_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
+const MAX_HOOKS_CONFIG_ERROR_BYTES: usize = 16 * 1024;
 const MAX_FETCH_CONFIG_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_FETCH_CONFIG_ERROR_BYTES: usize = 16 * 1024;
-const FETCH_CONFIG_READ_BUFFER_BYTES: usize = 8 * 1024;
-const FETCH_CONFIG_STDOUT_UNAVAILABLE: &str = "Git fetch configuration stdout pipe is unavailable";
-const FETCH_CONFIG_STDERR_UNAVAILABLE: &str = "Git fetch configuration stderr pipe is unavailable";
-const FETCH_CONFIG_STDERR_READER_FAILED: &str = "Git fetch configuration stderr reader failed";
+const CONFIG_READ_BUFFER_BYTES: usize = 8 * 1024;
+const CONFIG_STDOUT_UNAVAILABLE: &str = "Git configuration stdout pipe is unavailable";
+const CONFIG_STDERR_UNAVAILABLE: &str = "Git configuration stderr pipe is unavailable";
+const CONFIG_STDERR_READER_FAILED: &str = "Git configuration stderr reader failed";
 const COMMIT_IDENTITY_VARIABLES: [&str; 7] = [
     "GIT_AUTHOR_NAME",
     "GIT_AUTHOR_EMAIL",
@@ -119,10 +121,12 @@ pub(crate) fn configured_hooks_path(
     let mut command = Command::new(GIT_PROGRAM);
     command.args([GIT_CONFIG, GIT_CONFIG_PATH, GIT_CONFIG_GET, HOOKS_PATH_CONFIG]);
     select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = command.output().map_err(|error| Error::Git {
-        operation: HOOKS_PATH_OPERATION,
-        detail: error.to_string(),
-    })?;
+    let output = capture_capped_config_output(
+        &mut command,
+        HOOKS_PATH_OPERATION,
+        MAX_HOOKS_CONFIG_OUTPUT_BYTES,
+        MAX_HOOKS_CONFIG_ERROR_BYTES,
+    )?;
     if output.status.code() == Some(MISSING_CONFIG_EXIT)
         && output.stdout.is_empty()
         && output.stderr.is_empty()
@@ -193,65 +197,25 @@ pub(crate) fn caller_fetch_values(
     let mut command = Command::new(GIT_PROGRAM);
     command.args([GIT_CONFIG, GIT_CONFIG_GET_ALL, key]);
     select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| Error::Git {
-            operation: FETCH_CONFIG_OPERATION,
-            detail: error.to_string(),
-        })?;
-    let stdout = child.stdout.take().ok_or_else(|| Error::Git {
-        operation: FETCH_CONFIG_OPERATION,
-        detail: FETCH_CONFIG_STDOUT_UNAVAILABLE.to_owned(),
-    })?;
-    let stderr = child.stderr.take().ok_or_else(|| Error::Git {
-        operation: FETCH_CONFIG_OPERATION,
-        detail: FETCH_CONFIG_STDERR_UNAVAILABLE.to_owned(),
-    })?;
-    let stderr_reader =
-        thread::spawn(move || read_capped_output(stderr, MAX_FETCH_CONFIG_ERROR_BYTES));
-    let stdout_result = read_capped_output(stdout, MAX_FETCH_CONFIG_OUTPUT_BYTES);
-    let status_result = child.wait();
-    let stderr_result = stderr_reader.join().map_err(|_| Error::Git {
-        operation: FETCH_CONFIG_OPERATION,
-        detail: FETCH_CONFIG_STDERR_READER_FAILED.to_owned(),
-    })?;
-    let (stdout, stdout_exceeded) = stdout_result.map_err(|error| Error::Git {
-        operation: FETCH_CONFIG_OPERATION,
-        detail: error.to_string(),
-    })?;
-    let (stderr, stderr_exceeded) = stderr_result.map_err(|error| Error::Git {
-        operation: FETCH_CONFIG_OPERATION,
-        detail: error.to_string(),
-    })?;
-    let status = status_result.map_err(|error| Error::Git {
-        operation: FETCH_CONFIG_OPERATION,
-        detail: error.to_string(),
-    })?;
-    if stdout_exceeded {
-        return Err(Error::OutputLimitExceeded {
-            operation: FETCH_CONFIG_OPERATION,
-            limit: MAX_FETCH_CONFIG_OUTPUT_BYTES,
-        });
-    }
-    if stderr_exceeded {
-        return Err(Error::OutputLimitExceeded {
-            operation: FETCH_CONFIG_OPERATION,
-            limit: MAX_FETCH_CONFIG_ERROR_BYTES,
-        });
-    }
-    if status.code() == Some(MISSING_CONFIG_EXIT) && stdout.is_empty() && stderr.is_empty() {
+    let output = capture_capped_config_output(
+        &mut command,
+        FETCH_CONFIG_OPERATION,
+        MAX_FETCH_CONFIG_OUTPUT_BYTES,
+        MAX_FETCH_CONFIG_ERROR_BYTES,
+    )?;
+    if output.status.code() == Some(MISSING_CONFIG_EXIT)
+        && output.stdout.is_empty()
+        && output.stderr.is_empty()
+    {
         return Ok(Vec::new());
     }
-    if !status.success() {
+    if !output.status.success() {
         return Err(Error::Git {
             operation: FETCH_CONFIG_OPERATION,
-            detail: String::from_utf8_lossy(&stderr).into_owned(),
+            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
     }
-    let value = String::from_utf8(stdout)
+    let value = String::from_utf8(output.stdout)
         .map_err(|_| Error::Validation { reason: INVALID_FETCH_CONFIG_VALUE.to_owned() })?;
     let value = value
         .strip_suffix('\n')
@@ -259,9 +223,50 @@ pub(crate) fn caller_fetch_values(
     Ok(value.split('\n').map(str::to_owned).collect())
 }
 
+fn capture_capped_config_output(
+    command: &mut Command,
+    operation: &'static str,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<Output, Error> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error::Git { operation, detail: CONFIG_STDOUT_UNAVAILABLE.to_owned() })?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| Error::Git { operation, detail: CONFIG_STDERR_UNAVAILABLE.to_owned() })?;
+    let stderr_reader = thread::spawn(move || read_capped_output(stderr, stderr_limit));
+    let stdout_result = read_capped_output(stdout, stdout_limit);
+    let status_result = child.wait();
+    let stderr_result = stderr_reader
+        .join()
+        .map_err(|_| Error::Git { operation, detail: CONFIG_STDERR_READER_FAILED.to_owned() })?;
+    let (stdout, stdout_exceeded) =
+        stdout_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+    let (stderr, stderr_exceeded) =
+        stderr_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+    let status =
+        status_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+    if stdout_exceeded {
+        return Err(Error::OutputLimitExceeded { operation, limit: stdout_limit });
+    }
+    if stderr_exceeded {
+        return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });
+    }
+    Ok(Output { status, stdout, stderr })
+}
+
 fn read_capped_output(mut input: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
-    let mut buffer = [0; FETCH_CONFIG_READ_BUFFER_BYTES];
+    let mut buffer = [0; CONFIG_READ_BUFFER_BYTES];
     let mut exceeded = false;
     loop {
         let read = input.read(&mut buffer)?;

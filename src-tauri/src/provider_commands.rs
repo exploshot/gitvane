@@ -1,4 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use gitvane_core::pr_fact_refresh::{FactRefreshConnection, FactRefreshQueue};
@@ -315,9 +317,60 @@ pub struct ProviderService {
     sessions: Arc<SessionDependencies>,
     state: tokio::sync::Mutex<ProviderConnections>,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
+    review_reconciliation: Arc<ReviewReconciliationQueue>,
+}
+
+type ReviewReconciliationWork = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+#[derive(Default)]
+struct ReviewReconciliationQueue {
+    state: tokio::sync::Mutex<ReviewReconciliationState>,
+}
+
+#[derive(Default)]
+struct ReviewReconciliationState {
+    in_flight: Option<tokio::task::JoinHandle<()>>,
+    pending: Option<ReviewReconciliationWork>,
+}
+
+impl ReviewReconciliationQueue {
+    async fn enqueue(self: &Arc<Self>, work: ReviewReconciliationWork) {
+        let mut state = self.state.lock().await;
+        state.pending = Some(work);
+        if state.in_flight.as_ref().is_some_and(|task| !task.is_finished()) {
+            return;
+        }
+        let queue = Arc::clone(self);
+        state.in_flight = Some(tauri::async_runtime::spawn(async move {
+            queue.run().await;
+        }));
+    }
+
+    async fn run(&self) {
+        loop {
+            let work = {
+                let mut state = self.state.lock().await;
+                match state.pending.take() {
+                    Some(work) => work,
+                    None => {
+                        state.in_flight = None;
+                        return;
+                    }
+                }
+            };
+            work.await;
+        }
+    }
 }
 
 impl ProviderService {
+    pub async fn enqueue_review_reconciliation(
+        &self,
+        work: impl Future<Output = ()> + Send + 'static,
+    ) {
+        self.review_reconciliation.enqueue(Box::pin(work)).await;
+    }
+
     pub fn new(database: Arc<store::SqlStore>, sql: Arc<store::SqlStore>) -> Result<Self, Error> {
         Self::deferred_with_credentials(database, sql, Arc::new(OsApiCredentialStore))
     }
@@ -346,6 +399,7 @@ impl ProviderService {
                 unavailable: Vec::new(),
             }),
             fact_refresh,
+            review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
         })
     }
 
@@ -381,6 +435,7 @@ impl ProviderService {
             sessions,
             state: tokio::sync::Mutex::new(restored),
             fact_refresh,
+            review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
         })
     }
 
@@ -1350,20 +1405,22 @@ pub async fn list_provider_accounts(
     let service = Arc::clone(service.inner());
     let queue = Arc::clone(queue.inner());
     let accounts = listing.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = crate::pull_request_commands::reconcile_cached_review_precomputes(
-            &accounts,
-            store,
-            &queue,
-            provider,
-            credentials,
-            service,
-        )
-        .await
-        {
-            eprintln!("cached review precompute reconciliation failed: {error}");
-        }
-    });
+    state
+        .enqueue_review_reconciliation(async move {
+            if let Err(error) = crate::pull_request_commands::reconcile_cached_review_precomputes(
+                &accounts,
+                store,
+                &queue,
+                provider,
+                credentials,
+                service,
+            )
+            .await
+            {
+                eprintln!("cached review precompute reconciliation failed: {error}");
+            }
+        })
+        .await;
     Ok(listing)
 }
 

@@ -177,6 +177,25 @@ describe('independent provider review tabs', () => {
     expect(reviews.draft(first)).toMatchObject({ body: 'First draft', action: 'requestChanges' })
     expect(reviews.draft(second)).toMatchObject({ body: 'Second draft', action: 'approve' })
   })
+  it('prunes drafts for old PR heads while preserving the newly active head draft', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    await reviews.load(id)
+    reviews.setDraft(id, { body: 'Old head draft' })
+    const nextHead = 'b'.repeat(40)
+    const previousHeadDraft = reviews.records[id].drafts[HEAD]
+    const nextHeadDraft = { ...previousHeadDraft, body: 'New head draft', action: 'approve' as const }
+    reviews.records[id].drafts[nextHead] = nextHeadDraft
+    expect(Object.keys(reviews.records[id].drafts).length).toBeGreaterThanOrEqual(2)
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review(7, nextHead) })
+
+    await reviews.load(id)
+
+    expect(Object.keys(reviews.records[id].drafts)).toEqual([nextHead])
+    expect(reviews.records[id].drafts[nextHead]).toBe(nextHeadDraft)
+    expect(reviews.records[id].drafts[HEAD]).toBeUndefined()
+    expect(previousHeadDraft?.body).toBe('Old head draft')
+  })
   it('rejects late loads after refresh and after close/reopen without altering another tab', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
     const first = open(), second = open(8)

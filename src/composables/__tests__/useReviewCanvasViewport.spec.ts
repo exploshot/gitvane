@@ -173,6 +173,19 @@ describe('useReviewCanvasViewport', () => {
     expect(background.defaultPrevented).toBe(true)
   })
 
+  it('scales page-mode wheel input by the canvas viewport dimensions', () => {
+    const viewport = useReviewCanvasViewport(() => ({ width: 4000, height: 3000 }))
+    const element = makeCanvasElement()
+    viewport.attach(element)
+    resize(element, 1000, 800)
+
+    const pageScroll = wheelEvent({ deltaY: 1, deltaMode: 2 })
+    element.dispatchEvent(pageScroll)
+
+    expect(viewport.offset.value.y).toBe(-800)
+    expect(pageScroll.defaultPrevented).toBe(true)
+  })
+
   it('starts a pan only from canvas background or card chrome, never from diff text or interactive controls', () => {
     expect(isReviewCanvasPanStart(null)).toBe(false)
     expect(isReviewCanvasPanStart(document.createElement('div'))).toBe(true)

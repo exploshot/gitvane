@@ -188,20 +188,20 @@ describe('omitted diff context', () => {
     }
   })
 
-  it('cancels pending adoption on Show less and permits another request after it settles', async () => {
+  it('removes cancelled requests immediately and ignores their late response', async () => {
     const pending = deferred()
     getDiffContext.mockReturnValueOnce(pending.promise)
     const { state } = setup()
-    const request = state.expand(1, 'down')
+    const cancelledRequest = state.expand(1, 'down')
     state.showLess(1)
-    await state.expand(1, 'down')
-    expect(getDiffContext).toHaveBeenCalledTimes(1)
-    pending.resolve({ status: 'ok', data: lines(34, 35, 20) })
-    await request
-    expect(state.gaps.value[1]).toMatchObject({ count: 50, head: [], tail: [], loading: false })
+    expect(state.gaps.value[1]!.loading).toBe(false)
     respond()
     await state.expand(1, 'down')
+    expect(getDiffContext).toHaveBeenCalledTimes(2)
     expect(state.gaps.value[1]!.head).toHaveLength(20)
+    pending.resolve({ status: 'ok', data: lines(34, 35, 20) })
+    await cancelledRequest
+    expect(state.gaps.value[1]).toMatchObject({ count: 30, head: lines(34, 35, 20), tail: [], loading: false })
   })
 
   it('retains loaded context on failure and lets the same direction retry', async () => {

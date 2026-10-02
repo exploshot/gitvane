@@ -127,6 +127,27 @@ describe('GcReviewAnalysisPanel', () => {
     expect(wrapper.emitted('requestOrdinal')?.[0]).toEqual([1])
   })
 
+  it('orders a deep file tree without exhausting the call stack', () => {
+    const fileCount = 12_000
+    const plan = analysis()
+    plan.files = Array.from({ length: fileCount }, (_, index) => reviewFile({
+      id: `file-${index}`, path: `src/file-${index}.ts`, previousPath: null,
+      reviewPriority: 'primary', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null,
+    }))
+    plan.stacks = [reviewStack({
+      id: 'request-path', title: 'Request path', explanation: '',
+      fileIds: plan.files.map(file => file.id),
+    })]
+    plan.fileTree = [{ stackId: 'request-path', tree: { branches: Array.from({ length: fileCount - 1 }, (_, index) => ({
+      parentId: `file-${index}`, childId: `file-${index + 1}`, order: 0, explanation: '',
+    })) } }]
+    expect(plan.files.length).toBeGreaterThan(10_000)
+    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: plan, density: '10x' } })
+    expect(wrapper.get('.review-analysis-virtual-route').attributes('style'))
+      .toContain(`height: ${fileCount * REVIEW_ROUTE_FILE_ROW_HEIGHT_PX}px`)
+  })
+
   it('keeps every viewport row positioned on a fixed grid with long transitions and sections', async () => {
     const rowCount = 120
     const rowHeight = 96

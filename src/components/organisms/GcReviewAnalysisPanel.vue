@@ -156,15 +156,25 @@ function orderedFiles(
   }
   for (const siblings of children.values()) siblings.sort((left, right) => left.order - right.order)
   const result: OrderedFile[] = []
-  const visit = (fileId: string, level: number, branch: ReviewBranch | null): void => {
-    const file = filesById.get(fileId)
-    if (file === undefined) return
-    result.push({ file, level, branch })
-    for (const child of children.get(fileId) ?? []) visit(child.childId, level + 1, child)
-  }
-  for (const fileId of stack.fileIds) {
-    if (!filesById.has(fileId) || parentOf.has(fileId)) continue
-    visit(fileId, 0, null)
+  const visited = new Set<string>()
+  const pending: { fileId: string; level: number; branch: ReviewBranch | null }[] = []
+  for (const rootId of stack.fileIds) {
+    if (!filesById.has(rootId) || parentOf.has(rootId) || visited.has(rootId)) continue
+    pending.push({ fileId: rootId, level: 0, branch: null })
+    while (pending.length > 0) {
+      const current = pending.pop()
+      if (current === undefined) break
+      if (visited.has(current.fileId)) continue
+      const file = filesById.get(current.fileId)
+      if (file === undefined) continue
+      visited.add(current.fileId)
+      result.push({ file, level: current.level, branch: current.branch })
+      const siblings = children.get(current.fileId) ?? []
+      for (let index = siblings.length - 1; index >= 0; index -= 1) {
+        const child = siblings[index]
+        if (child !== undefined) pending.push({ fileId: child.childId, level: current.level + 1, branch: child })
+      }
+    }
   }
   return result
 }

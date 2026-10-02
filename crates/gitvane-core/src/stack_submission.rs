@@ -185,6 +185,11 @@ pub fn submission_push_remote(
             Ok(identity)
                 if repositories.values().all(|bound| {
                     bound.host == identity.host()
+                        && crate::repository_provider_links::ports_match(
+                            identity.port(),
+                            bound.identity.scope().instance().web_origin().port(),
+                            identity.is_ssh(),
+                        )
                         && bound.full_path.eq_ignore_ascii_case(&identity.full_path())
                 }) =>
             {

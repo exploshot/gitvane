@@ -23,7 +23,9 @@ export function useLocalCloneWindow(): void {
     }).then(stop => {
       if (!alive) stop()
       else unlisten = stop
-    }).catch(() => { clones.listenerError = LOCAL_CLONE_COPY.notificationsUnavailable })
+    }).catch(() => {
+      if (alive) clones.listenerError = LOCAL_CLONE_COPY.notificationsUnavailable
+    })
   })
 
   onBeforeUnmount(() => {

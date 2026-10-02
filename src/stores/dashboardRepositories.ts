@@ -170,6 +170,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       } catch (reason: unknown) {
         probeError = errorMessage(reason, WORKSPACE_COPY.accessUnavailable)
       }
+      if (disposed || !active.value || epoch !== generation
+        || !recent.repositories.some((entry) => entry.path === path)) continue
       if (exists === false) {
         snapshots.value[path] = unavailable(WORKSPACE_COPY.missingPath)
         continue

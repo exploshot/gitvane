@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import { commitSha, makeBranch, parentSha } from '@/components/molecules/__tests__/repositoryFixtures'
@@ -114,6 +115,34 @@ describe('Dashboard attention', () => {
     expect(probe).toHaveBeenCalledWith(path)
     expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
     expect(dashboard.statusIssues.map(row => row.path)).toEqual([path])
+  })
+
+  it('does not restore a snapshot when the recent repository is removed during its probe', async () => {
+    const path = '/removed/during-probe'
+    const pinia = createPinia()
+    const recent = useRecentRepositories(pinia)
+    recent.recordRepository(path, 1)
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: {
+      grants: [], unreadableCount: 0,
+    } as RepositoryGrantList })
+    const pendingProbe: { finish: (result: Awaited<ReturnType<typeof commands.probeRepositoryPath>>) => void } = {
+      finish: () => undefined,
+    }
+    const probe = vi.spyOn(commands, 'probeRepositoryPath').mockImplementation(() => new Promise(resolve => {
+      pendingProbe.finish = resolve
+    }))
+
+    dashboard.activate()
+    await flushPromises()
+    expect(probe).toHaveBeenCalledWith(path)
+    recent.removeRepository(path)
+    await nextTick()
+    pendingProbe.finish({ status: 'ok', data: false })
+    await dashboard.refresh()
+
+    expect(recent.repositories[0]).toBeUndefined()
+    expect(dashboard.snapshots[path]).toBeUndefined()
   })
 
   it('uses loaded clean status without inventing cross-repository or provider state', () => {

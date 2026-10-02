@@ -128,6 +128,7 @@ define_error_codes! {
     Error::CliOutputClosed => "cli_output_closed", Internal,
     Error::RepositoryNotFound { .. } => "repository_not_found", NotFound,
     Error::Git { .. } => "git", Internal,
+    Error::GitSubprocessTimeout { .. } => "git_subprocess_timeout", Transport,
     Error::OutputLimitExceeded { .. } => "output_limit_exceeded", Refused,
     Error::TagCountLimitExceeded { .. } => "tag_count_limit_exceeded", Refused,
     Error::BranchRemovalBackupRefMalformed { .. } => "branch_removal_backup_ref_malformed", InvalidInput,

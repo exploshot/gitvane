@@ -186,6 +186,9 @@ pub enum Error {
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
+    #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]
+    GitSubprocessTimeout { operation: &'static str, timeout_milliseconds: u64 },
+
     #[error("git operation '{operation}' exceeded its {limit}-byte output limit")]
     OutputLimitExceeded { operation: &'static str, limit: usize },
 

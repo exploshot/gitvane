@@ -19,7 +19,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { ConsequenceBlocker, OperationConsequence, RebasePlan, RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
+  getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
   listWorktrees: vi.fn(), previewDestructiveOperation: vi.fn(), resetBranch: vi.fn(), revertCommit: vi.fn(),
   applyHistoryEdit: vi.fn(), createBranch: vi.fn(), createTag: vi.fn(), getCommitIdentity: vi.fn(),
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(), executeRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn(),
@@ -66,6 +66,26 @@ function mountPanel() {
 }
 
 describe('GcCommitGraphPanel', () => {
+  it('retries a failed history page and clears the error after recovery', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, loadState: 'ready' })
+    await wrapper.setProps({ query: 'feature' })
+    commands.getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: { code: 'internal', message: 'History page failed' } })
+      .mockResolvedValueOnce({ status: 'ok', data: {
+        snapshotId: 'history-snapshot', nodes: [], layout: [], openingRails: [],
+        nextCursor: null, hasMore: false, truncation: null,
+      } })
+    wrapper.getComponent({ name: LIST_NAME }).vm.$emit('loadMore')
+    await flushPromises()
+
+    const retry = wrapper.get('[data-ui="history-pages.retry"]')
+    await retry.trigger('click')
+    await flushPromises()
+
+    expect(commands.getCommitGraphPage).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-ui="history-pages.retry"]').exists()).toBe(false)
+  })
+
   it('submits a Ctrl drag as a validated rebase plan and keeps a pause recoverable', async () => {
     const oldest = { ...childCommit, sha: 'c'.repeat(40), parents: [rootCommit.sha], summary: 'Oldest' }
     const middle = { ...childCommit, sha: 'd'.repeat(40), parents: [oldest.sha], summary: 'Middle' }

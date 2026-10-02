@@ -45,6 +45,7 @@ import type { HistoryReorderReady } from '@/composables/useHistoryReorderPlan'
 import { HISTORY_REORDER_COPY } from '@/constants/historyReorder'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
+import { INDEX_COPY } from '@/constants/indexedHistory'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useToastStore } from '@/stores/toasts'
 import { useRepositoryStore } from '@/stores/repository'
@@ -388,6 +389,9 @@ function onSelect(sha: string): void {
           :pinned-ref="pinnedRef" @commit-action="actOnCommit"
           :reveal-target="revealTarget" :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
           @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
+        <div v-if="pages.error.value !== null" class="flex shrink-0 justify-center border-t border-bd p-gc-8">
+          <GcButton data-ui="history-pages.retry" :disabled="pages.busy.value" @click="pages.loadMore()">{{ INDEX_COPY.retry }}</GcButton>
+        </div>
       </GcCommitGraphView>
     </div>
     <div v-if="commits.error.value !== null || commits.notice.value !== null" class="flex shrink-0 items-center gap-gc-8 border-t border-bd px-gc-8 py-gc-4 text-gc-12">

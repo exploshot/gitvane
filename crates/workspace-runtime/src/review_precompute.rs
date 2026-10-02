@@ -684,16 +684,14 @@ where
 pub async fn complete_pr_sync_with_precompute<F>(
     summary: PrSyncSummary,
     scheduling: F,
-) -> PrSyncSummary
+) -> Result<PrSyncSummary>
 where
     F: Future<Output = Result<()>>,
 {
-    if matches!(summary, PrSyncSummary::Synced { .. })
-        && let Err(error) = scheduling.await
-    {
-        eprintln!("review precompute reconciliation failed: {error}");
+    if matches!(summary, PrSyncSummary::Synced { .. }) {
+        scheduling.await?;
     }
-    summary
+    Ok(summary)
 }
 
 pub async fn reconcile_review_precomputes<F, Fut>(

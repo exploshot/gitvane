@@ -520,20 +520,22 @@ function subtreeDetail(entry: SubtreeEntry): string {
 function worktreeContextActions(tree: ExplorerWorktree): ContextMenuAction[] {
   const busy = worktreeBusy.value
   const locked = tree.row.worktree.locked
-  const removable = tree.row.state?.isCurrent !== true && !locked
+  const available = tree.row.worktree.unavailableReason == null
+  const removable = available && tree.row.state?.isCurrent !== true && !locked
   const branchName = tree.row.worktree.branchName
   return [
     menuItem('inspect', menuLabels.openThisWorktree),
-    menuItem('open-new-tab', menuLabels.openWorktreeInNewTab),
-    menuItem('compare-wip', WORKTREE_COPY.compareWip),
+    conditionalItem(available, 'open-new-tab', menuLabels.openWorktreeInNewTab, WORKTREE_COPY.permissionDenied),
+    conditionalItem(available, 'compare-wip', WORKTREE_COPY.compareWip, WORKTREE_COPY.permissionDenied),
     menuSeparator('separator-remove'),
     conditionalItem(!busy && removable, 'remove', WORKTREE_COPY.remove,
       busy ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval, true),
     conditionalItem(!busy && removable && branchName !== null, 'remove-branch', menuLabels.removeWorktreeAndBranch,
       busy ? menuUnavailable.worktreeBusy : branchName === null ? WORKTREE_COPY.noBranch : menuUnavailable.worktreeRemoval, true),
     menuSeparator('separator-lock'),
-    conditionalItem(!busy, locked ? 'unlock' : 'lock',
-      locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree, menuUnavailable.worktreeBusy),
+    conditionalItem(!busy && available, locked ? 'unlock' : 'lock',
+      locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree,
+      available ? menuUnavailable.worktreeBusy : WORKTREE_COPY.permissionDenied),
   ]
 }
 
@@ -735,15 +737,15 @@ watch(repoPath, (path) => {
 
             <GcContextMenu v-else-if="row.kind === 'worktree'" class="h-full" :actions="worktreeContextActions(row.tree)" @select="chooseWorktreeAction($event, row.tree.row)">
               <div data-ui="explorer-worktree" class="flex h-full min-w-0 items-center gap-gc-2 px-gc-4"
-                :title="worktreeReason(row.tree.row.worktree.branchName) ?? undefined"
-                :draggable="worktreeBranch(row.tree.row.worktree.branchName) !== null"
+                :title="row.tree.row.worktree.unavailableReason === 'permissionDenied' ? WORKTREE_COPY.permissionDenied : worktreeReason(row.tree.row.worktree.branchName) ?? undefined"
+                :draggable="row.tree.row.worktree.unavailableReason == null && worktreeBranch(row.tree.row.worktree.branchName) !== null"
                 :data-valid-drop="worktreeValid(row.tree.row.worktree.branchName)"
                 :class="worktreeValid(row.tree.row.worktree.branchName) ? 'ring-2 ring-teal' : ''"
                 @dragstart="startWorktreeDrag($event, row.tree.row.worktree.branchName)" @dragend="integration.end()"
                 @dragover="overWorktree($event, row.tree.row.worktree.branchName)" @drop="dropWorktree($event, row.tree.row.worktree.branchName)">
                 <GcExplorerAction
                   v-bind="treeItem(row) ?? {}"
-                  :label="row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
+                  :label="row.tree.row.worktree.unavailableReason === 'permissionDenied' ? WORKTREE_COPY.unavailable : row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
                   :title="visibleRepositoryText(row.tree.row.worktree.path)"
                   :active="row.tree.row.state?.isCurrent === true"
                   :aria-current="row.tree.row.state?.isCurrent ? 'true' : undefined"
@@ -755,6 +757,7 @@ watch(repoPath, (path) => {
                   @click="emit('inspectWorktree', row.tree.row.worktree.path)"
                 />
                 <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
+                <span v-if="row.tree.row.worktree.unavailableReason === 'permissionDenied'" :title="WORKTREE_COPY.permissionDenied" class="text-gc-10 text-red">{{ WORKTREE_COPY.unavailable }}</span>
                 <GcExplorerWorktreeBadge :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
                   :unloaded="row.tree.row.state === null && row.tree.row.error === null" @inspect="emit('inspectWorktree', $event)" />
               </div>

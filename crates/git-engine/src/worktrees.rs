@@ -14,6 +14,7 @@ use shared_errors::Error;
 use shared_types::{
     BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation, OperationConsequence, Worktree,
     WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    WorktreeUnavailableReason,
 };
 
 use crate::{
@@ -82,6 +83,7 @@ const INVALID_WORKTREE_COMMON_DIRECTORY: &str = "worktree common directory is in
 const INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION: &str =
     "worktree common directory resolves outside the git directory";
 const INVALID_WORKTREE_GITLINK: &str = "worktree .git file does not point to its registration";
+const INVALID_WORKTREE_METADATA_FILE: &str = "worktree metadata file is not a regular file";
 const WORKTREE_PATH_HAS_NO_PARENT: &str = "worktree path has no parent";
 const WORKTREE_PATH_HAS_NO_EXISTING_ANCESTOR: &str = "worktree path has no existing ancestor";
 const WORKTREE_PATH_MUST_NAME_DIRECTORY: &str = "worktree path must name a directory";
@@ -156,15 +158,53 @@ fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     let mut linked = Vec::new();
     let mut seen: HashSet<String> = worktrees.iter().map(|record| record.path.clone()).collect();
+    let mut seen_names = HashSet::new();
     for name in names.iter() {
         let name = name
             .map_err(|err| git_err(LIST_OPERATION, err))?
             .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
+        seen_names.insert(name.to_string());
+        if admin_worktree_access_denied(repo, name)? {
+            let admin_path = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+            let record = unavailable_admin_record(&admin_path)?;
+            if seen.insert(record.path.clone()) {
+                linked.push(record);
+            }
+            continue;
+        }
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         let record = worktree_record(repo, &worktree)?;
         if seen.insert(record.path.clone()) {
             linked.push(record);
         }
+    }
+    let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
+    match std::fs::read_dir(&admin_root) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|err| worktree_err(LIST_OPERATION, &err.to_string()))?;
+                if !entry
+                    .file_type()
+                    .map_err(|err| worktree_err(LIST_OPERATION, &err.to_string()))?
+                    .is_dir()
+                {
+                    continue;
+                }
+                let name = entry.file_name();
+                let name = name
+                    .to_str()
+                    .ok_or_else(|| invalid_worktree(LIST_OPERATION, INVALID_WORKTREE_NAME))?;
+                if seen_names.contains(name) || !admin_worktree_access_denied(repo, name)? {
+                    continue;
+                }
+                let record = unavailable_admin_record(&entry.path())?;
+                if seen.insert(record.path.clone()) {
+                    linked.push(record);
+                }
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(worktree_err(LIST_OPERATION, &err.to_string())),
     }
     if sort_linked {
         linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));
@@ -172,6 +212,18 @@ fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<
     worktrees.extend(linked);
 
     Ok(worktrees)
+}
+
+fn unavailable_admin_record(admin_path: &Path) -> Result<Worktree, Error> {
+    Ok(Worktree {
+        path: path_as_string(admin_path, LIST_OPERATION)?,
+        branch_name: None,
+        head_oid: None,
+        locked: false,
+        lock_reason: None,
+        prunable: false,
+        unavailable_reason: Some(WorktreeUnavailableReason::PermissionDenied),
+    })
 }
 
 fn worktree_sort_key(worktree: &Worktree) -> (&str, &str) {
@@ -1272,7 +1324,7 @@ pub fn get_worktree_states(
         .map(|path| {
             let result = match records.get(path) {
                 Some(record) => {
-                    let status = if record.prunable {
+                    let status = if record.prunable || record.unavailable_reason.is_some() {
                         Ok(unavailable_status())
                     } else {
                         directory_missing(Path::new(path), STATE_OPERATION).and_then(|missing| {
@@ -1324,6 +1376,16 @@ pub fn validate_worktree_state_paths(paths: &[String]) -> Result<(), Error> {
 
 pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
+    if let Some(record) = worktree_records(&repo)?
+        .into_iter()
+        .find(|record| record.path == worktree_path && record.unavailable_reason.is_some())
+    {
+        return Ok(WorktreeState {
+            worktree: record,
+            is_current: false,
+            status: unavailable_status(),
+        });
+    }
     let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION)?;
 
     if let Some(current_path) = repo.workdir()
@@ -1396,6 +1458,12 @@ fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWor
             .map_err(|err| git_err(LIST_OPERATION, err))?
             .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
+        if worktree.path() == target_path {
+            return Ok(worktree);
+        }
+        if linked_worktree_access_denied(repo, &worktree)? {
+            continue;
+        }
         if paths_match(worktree.path(), target_path)? {
             return Ok(worktree);
         }
@@ -1406,14 +1474,19 @@ fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWor
 
 fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeState, Error> {
     let worktree_path = worktree.path();
-    let is_current = match repo.workdir() {
-        Some(current_path) => paths_match(worktree_path, current_path)?,
-        None => false,
-    };
     let record = worktree_record(repo, worktree)?;
+    let is_current = match repo.workdir() {
+        Some(current_path) if record.unavailable_reason.is_none() => {
+            paths_match(worktree_path, current_path)?
+        }
+        _ => false,
+    };
     // NGG-293: a pruned/moved worktree directory yields a typed empty
     // status instead of a raw open failure surfacing to the caller.
-    if record.prunable || directory_missing(worktree_path, STATE_OPERATION)? {
+    if record.prunable
+        || record.unavailable_reason.is_some()
+        || directory_missing(worktree_path, STATE_OPERATION)?
+    {
         return Ok(WorktreeState { worktree: record, is_current, status: unavailable_status() });
     }
     let path = path_as_string(worktree_path, STATE_OPERATION)?;
@@ -1432,6 +1505,17 @@ fn unavailable_status() -> shared_types::RepositoryStatus {
 }
 
 fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree, Error> {
+    if linked_worktree_access_denied(repo, worktree)? {
+        return Ok(Worktree {
+            path: path_as_string(worktree.path(), STATE_OPERATION)?,
+            branch_name: None,
+            head_oid: None,
+            locked: false,
+            lock_reason: None,
+            prunable: false,
+            unavailable_reason: Some(WorktreeUnavailableReason::PermissionDenied),
+        });
+    }
     let (locked, lock_reason) =
         match worktree.is_locked().map_err(|err| git_err(STATE_OPERATION, err))? {
             WorktreeLockStatus::Unlocked => (false, None),
@@ -1454,6 +1538,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         locked,
         lock_reason,
         prunable,
+        unavailable_reason: None,
     })
 }
 
@@ -1480,7 +1565,57 @@ fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
         locked: false,
         lock_reason: None,
         prunable: false,
+        unavailable_reason: None,
     })
+}
+
+pub(crate) fn linked_worktree_access_denied(
+    repo: &Repository,
+    worktree: &GitWorktree,
+) -> Result<bool, Error> {
+    let name = worktree
+        .name()
+        .map_err(|err| git_err(STATE_OPERATION, err))?
+        .ok_or_else(|| invalid_worktree(STATE_OPERATION, MISSING_WORKTREE_NAME))?;
+    if admin_worktree_access_denied(repo, name)? {
+        return Ok(true);
+    }
+    file_access_denied(&worktree.path().join(GITLINK_FILE))
+}
+
+pub(crate) fn admin_worktree_access_denied(repo: &Repository, name: &str) -> Result<bool, Error> {
+    let directory = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    match std::fs::read_dir(&directory) {
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => return Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(worktree_err(STATE_OPERATION, &err.to_string())),
+    }
+    let paths =
+        [directory.join(COMMONDIR_FILE), directory.join(GITDIR_FILE), directory.join(HEAD_FILE)];
+    for path in paths {
+        if file_access_denied(&path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn file_access_denied(path: &Path) -> Result<bool, Error> {
+    match std::fs::metadata(path) {
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(invalid_worktree(STATE_OPERATION, INVALID_WORKTREE_METADATA_FILE));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => return Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(worktree_err(STATE_OPERATION, &err.to_string())),
+    }
+    match std::fs::File::open(path) {
+        Ok(_) => Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => Ok(true),
+        Err(err) => Err(worktree_err(STATE_OPERATION, &err.to_string())),
+    }
 }
 
 // NGG-398: a prunable worktree cannot be opened, so its branch comes from the

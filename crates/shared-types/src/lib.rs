@@ -646,6 +646,15 @@ pub struct Worktree {
     pub locked: bool,
     pub lock_reason: Option<String>,
     pub prunable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub unavailable_reason: Option<WorktreeUnavailableReason>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreeUnavailableReason {
+    PermissionDenied,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

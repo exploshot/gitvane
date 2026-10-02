@@ -70,6 +70,19 @@ impl<T> ReconnectQueue<T> {
         pending.insert(key.clone())
     }
 
+    fn reserve_or_emit<E>(
+        &self,
+        key: &SessionKey,
+        event: E,
+        emit: impl FnOnce(E) -> ConnectResult<()>,
+    ) -> ConnectResult<Option<E>> {
+        if self.reserve(key) {
+            return Ok(Some(event));
+        }
+        emit(event)?;
+        Ok(None)
+    }
+
     fn push_reserved(&self, key: SessionKey, value: T) -> QueuePush<T> {
         let mut pending = recover(&self.pending);
         match self.sender.try_send((key.clone(), value)) {
@@ -346,9 +359,9 @@ impl RemoteConnectionService {
             }
             let key =
                 (event.session_id().as_str().to_owned(), event.incarnation().as_str().to_owned());
-            if !event_reconnect_queue.reserve(&key) {
+            let Some(event) = event_reconnect_queue.reserve_or_emit(&key, event, &emit)? else {
                 return Ok(());
-            }
+            };
             let intent = match lock(&event_intents) {
                 Ok(mut intents) => intents.remove(&key),
                 Err(error) => {

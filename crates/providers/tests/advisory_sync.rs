@@ -22,7 +22,7 @@ use shared_types::dependency_insights::{
 };
 use zip::write::SimpleFileOptions;
 
-const RECORD: &[u8] = br#"{"id":"GHSA-1234-abcd-5678","modified":"2026-09-21T00:00:00Z","affected":[{"package":{"ecosystem":"npm","name":"public-package"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.0.0"}]}]}]}"#;
+const RECORD: &[u8] = br#"{"id":"GHSA-1234-abcd-5678","modified":"2026-09-21T00:00:00Z","license":"CC0-1.0","affected":[{"package":{"ecosystem":"npm","name":"public-package"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.0.0"}]}]}]}"#;
 const RECORD_NAME: &str = "GHSA-1234-abcd-5678.json";
 const TIMESTAMP: i64 = 1_790_000_000_000;
 const CHUNK_BYTES: usize = 31;
@@ -427,6 +427,7 @@ async fn lying_content_length_does_not_bypass_stream_budget() {
 #[tokio::test]
 async fn verified_archive_yields_shared_ingestion_records() {
     let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record.as_object_mut().expect("object").remove("license").expect("license");
     record["database_specific"] = serde_json::json!({"license": "CC-BY-4.0"});
     record["aliases"] = serde_json::json!(["CVE-2026-1234", "CVE-2026-1234"]);
     let bytes = bundle(
@@ -493,7 +494,13 @@ async fn invalid_ranges_and_conflicting_licences_refuse_ingestion() {
 
 #[test]
 fn inspection_rejects_records_without_a_normalizable_licence() {
-    let bytes = bundle(RECORD_NAME, RECORD, zip::CompressionMethod::Stored);
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record.as_object_mut().expect("object").remove("license").expect("license");
+    let bytes = bundle(
+        RECORD_NAME,
+        &serde_json::to_vec(&record).expect("json"),
+        zip::CompressionMethod::Stored,
+    );
     let inspection = inspect_archive(Cursor::new(bytes), Ecosystem::Npm).expect("inspection");
     assert!(inspection.accepted_records + inspection.rejected_records >= MIN_FIXTURE_RECORDS);
     assert_eq!(inspection.accepted_records, 0);

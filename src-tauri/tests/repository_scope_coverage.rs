@@ -762,8 +762,8 @@ fn admitted_history_status_preserves_the_capability_inside_read_dispatch() {
 }
 
 const STACK_COMMAND_SOURCES: [&str; 2] = [STACK_COMMANDS_MODULE, STACK_SUBMISSION_MODULE];
-const STACK_ENGINE_HELPERS: [&str; 5] = [
-    // see NGG-235
+// see NGG-235
+const CORE_SUBMISSION_ENGINE_HELPERS: [&str; 5] = [
     "submission_push_remote",
     "submission_observed_provider_state",
     "submission_observed_and_enriched_stack",
@@ -780,6 +780,7 @@ const CORE_SELF: &str = "self";
 const CORE_INTERNAL_ROOTS: [&str; 3] = ["crate", "super", CORE_CRATE];
 const CORE_STACK_MODULE: &str = "stack_commands";
 const CORE_ENGINE_HELPERS: [&str; 2] = ["validated_stack", "restack_workspace"];
+const CORE_SUBMISSION_MODULE: &str = "stack_submission";
 const CORE_ENGINE_FUNCTION_FLOOR: usize = 21;
 const CORE_ENGINE_IMPORT_SITE: &str = "use gitvane_core";
 const ISSUE_TRACKER_COMMANDS_MODULE: &str = "src/issue_tracker_commands.rs";
@@ -796,7 +797,7 @@ thread_local! {
             for item in parse(file).items {
                 let syn::Item::Fn(function) = item else { continue };
                 let name = function.sig.ident.to_string();
-                if name.ends_with("_impl") || STACK_ENGINE_HELPERS.contains(&name.as_str()) {
+                if name.ends_with("_impl") {
                     assert!(
                         helpers.insert(name.clone(), *function.block).is_none(),
                         "stack helper {name} is defined in more than one stack command source"
@@ -804,10 +805,7 @@ thread_local! {
                 }
             }
         }
-        assert!(helpers.len() > STACK_ENGINE_HELPERS.len());
-        for name in STACK_ENGINE_HELPERS {
-            assert!(helpers.contains_key(name));
-        }
+        assert!(helpers.len() >= STACK_COMMAND_SOURCES.len());
         helpers
     };
 
@@ -921,32 +919,38 @@ fn use_leaves(tree: &syn::UseTree, prefix: &mut Vec<String>, leaves: &mut Vec<Us
         syn::UseTree::Name(name) => leaves.push(UseLeaf {
             path: prefix.clone(),
             name: Some(name.ident.to_string()),
+            source_name: Some(name.ident.to_string()),
             renamed: false,
         }),
         syn::UseTree::Rename(rename) => leaves.push(UseLeaf {
             path: prefix.clone(),
-            name: Some(rename.ident.to_string()),
+            name: Some(rename.rename.to_string()),
+            source_name: Some(rename.ident.to_string()),
             renamed: true,
         }),
-        syn::UseTree::Glob(_) => {
-            leaves.push(UseLeaf { path: prefix.clone(), name: None, renamed: false })
-        }
+        syn::UseTree::Glob(_) => leaves.push(UseLeaf {
+            path: prefix.clone(),
+            name: None,
+            source_name: None,
+            renamed: false,
+        }),
     }
 }
 
 struct UseLeaf {
     path: Vec<String>,
     name: Option<String>,
+    source_name: Option<String>,
     renamed: bool,
 }
 
 impl UseLeaf {
     fn root(&self) -> Option<&str> {
-        self.path.first().or(self.name.as_ref()).map(String::as_str)
+        self.path.first().or(self.source_name.as_ref()).map(String::as_str)
     }
 
     fn imported_module(&self) -> Option<&str> {
-        match (self.path.as_slice(), self.name.as_deref()) {
+        match (self.path.as_slice(), self.source_name.as_deref()) {
             ([_, module], Some(CORE_SELF)) => Some(module.as_str()),
             ([_], Some(module)) => Some(module),
             ([_, module], None) => Some(module.as_str()),
@@ -1030,7 +1034,7 @@ fn core_engine_surface() -> CoreEngineSurface {
                 if !internal {
                     continue;
                 }
-                let Some(name) = leaf.name.as_deref() else {
+                let Some(name) = leaf.source_name.as_deref() else {
                     panic!("{module} glob-imports {:?}", leaf.path)
                 };
                 assert!(
@@ -1049,6 +1053,10 @@ fn core_engine_surface() -> CoreEngineSurface {
         let key = (CORE_STACK_MODULE.to_owned(), name.to_owned());
         assert!(engine.contains(&key), "{name} must remain an engine-reaching core helper");
         assert!(private.contains(&key), "{name} must stay private to {CORE_STACK_MODULE}");
+    }
+    for name in CORE_SUBMISSION_ENGINE_HELPERS {
+        let key = (CORE_SUBMISSION_MODULE.to_owned(), name.to_owned());
+        assert!(engine.contains(&key), "{name} must remain an engine-reaching core helper");
     }
     CoreEngineSurface {
         modules: engine.iter().map(|(module, _)| module.clone()).collect(),
@@ -1386,13 +1394,6 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
         if is_test_only(&function.attrs) {
             return;
         }
-        if STACK_COMMAND_SOURCES.contains(&self.file.as_str())
-            && STACK_ENGINE_HELPERS.contains(&function.sig.ident.to_string().as_str())
-        {
-            assert!(matches!(function.vis, syn::Visibility::Inherited));
-            *self.library.definitions.entry(function.sig.ident.to_string()).or_insert(0) += 1;
-            return;
-        }
         self.record(function.sig.ident.to_string(), &function.sig, &function.block);
     }
 
@@ -1425,6 +1426,9 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if is_test_only(&item.attrs) {
+            return;
+        }
         if let syn::UseTree::Path(path) = &item.tree
             && path.ident == GIT_ENGINE
             && matches!(path.tree.as_ref(), syn::UseTree::Name(name)
@@ -1443,6 +1447,11 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
         {
             self.library.sites.insert((self.file.clone(), ENGINE_IMPORT_SITE.to_owned()));
         }
+        if let syn::UseTree::Rename(rename) = &item.tree
+            && rename.ident == GIT_ENGINE
+        {
+            self.library.sites.insert((self.file.clone(), ENGINE_IMPORT_SITE.to_owned()));
+        }
         if shadows_core_engine(&item.tree) {
             self.library.sites.insert((self.file.clone(), CORE_ENGINE_IMPORT_SITE.to_owned()));
         }
@@ -1455,11 +1464,13 @@ fn shadows_core_engine(tree: &syn::UseTree) -> bool {
     use_leaves(tree, &mut Vec::new(), &mut leaves);
     leaves.iter().filter(|leaf| leaf.root() == Some(CORE_CRATE)).any(|leaf| {
         let crate_glob = leaf.name.is_none() && leaf.path.len() == 1;
+        let crate_alias = leaf.path.is_empty() && leaf.renamed;
         let engine_module = crate_glob
+            || crate_alias
             || leaf
                 .imported_module()
                 .is_some_and(|module| CORE_ENGINE.with(|core| core.modules.contains(module)));
-        let engine_function = leaf.name.as_ref().is_some_and(|name| {
+        let engine_function = leaf.source_name.as_ref().is_some_and(|name| {
             CORE_ENGINE.with(|core| core.functions.contains(name))
                 && (leaf.renamed || STACK_HELPER_BODIES.with(|helpers| helpers.contains_key(name)))
         });
@@ -4684,7 +4695,7 @@ fn gitvane_core_engine_calls_are_traced_inside_and_outside_dispatch_closures() {
     let non_engine: Block =
         syn::parse_quote!({ gitvane_core::stack_commands::path_to_utf8_owned(path) });
     assert_eq!(EngineScan::of_block(&non_engine).engine_sites, 0);
-    let shadowing: [syn::ItemUse; 5] = [
+    let shadowing: [syn::ItemUse; 6] = [
         syn::parse_quote!(
             use gitvane_core::stack_commands::apply_stack_restack_impl;
         ),
@@ -4699,6 +4710,9 @@ fn gitvane_core_engine_calls_are_traced_inside_and_outside_dispatch_closures() {
         ),
         syn::parse_quote!(
             use gitvane_core::*;
+        ),
+        syn::parse_quote!(
+            use gitvane_core as core;
         ),
     ];
     for import in &shadowing {

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gitvane_core::provider_commands::ProviderFuture;
-use gitvane_core::stack_submission::{self as core, SubmissionConnection, SubmissionProvider};
+use gitvane_core::stack_submission::{SubmissionConnection, SubmissionProvider};
 use shared_types::{
     ConfirmStackSubmissionRequest, JobId, StackSubmissionPreview, StackSubmissionPreviewRequest,
     StackSubmissionReceipt,
@@ -49,7 +49,7 @@ pub async fn preview_stack_submission_impl(
         request.repo_path.clone(),
         GitOperationKind::Read,
         move |canonical| {
-            core::preview_stack_submission_impl(
+            gitvane_core::stack_submission::preview_stack_submission_impl(
                 &store,
                 provider.as_ref(),
                 credentials.as_ref(),
@@ -76,7 +76,7 @@ pub async fn confirm_stack_submission_impl(
         request.repo_path,
         Some(job),
         move |canonical, context| {
-            core::confirm_stack_submission_impl(
+            gitvane_core::stack_submission::confirm_stack_submission_impl(
                 &canonical,
                 store,
                 provider,

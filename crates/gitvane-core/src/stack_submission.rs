@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::stack_submission_sources::stale;
-use git_engine::StackOperationJournal;
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::dto::{
     ChangeRequest, ChangeRequestState, StackPullRequestState, WriteOutcome,
@@ -25,7 +24,6 @@ use crate::provider_commands::ProviderFuture;
 use crate::stack_commands::StackJobContext;
 use crate::stack_convert::{stack_with_import_to_dto, stored_stack_operation_to_dto};
 use crate::stack_journal::{SqlStackOperationJournal, block_on};
-use git_engine::{CredentialSource, RepositoryCredentials};
 use shared_types::provider::ProviderAccountListing;
 
 pub const PREVIEW_COMMAND: &str = "preview_stack_submission";
@@ -322,7 +320,7 @@ pub async fn submission_observed_and_enriched_stack(
 pub fn preview_stack_submission_impl(
     store: &Arc<store::SqlStore>,
     provider: &dyn SubmissionProvider,
-    credentials: &dyn RepositoryCredentials,
+    credentials: &dyn git_engine::RepositoryCredentials,
     canonical: &Path,
     request: StackSubmissionPreviewRequest,
 ) -> shared_errors::Result<StackSubmissionPreview> {
@@ -478,7 +476,8 @@ pub fn terminalize_orphan(
         operation.steps.iter().any(|step| step.state == StackStepState::Dispatching);
     for step in &operation.steps {
         if step.state == StackStepState::Dispatching {
-            journal.set_step_state(
+            git_engine::StackOperationJournal::set_step_state(
+                &mut journal,
                 &operation.id,
                 step.ordinal,
                 StackStepState::Uncertain,
@@ -486,7 +485,8 @@ pub fn terminalize_orphan(
             )?;
         }
     }
-    journal.transition(
+    git_engine::StackOperationJournal::transition(
+        &mut journal,
         &operation.id,
         &StackOperationState::Failed { detail: SUBMISSION_INTERRUPTED.to_string() },
         now_unix_ms()?,
@@ -633,7 +633,7 @@ pub struct ActionExecutionContext<'a> {
     pub remote_name: &'a str,
     pub preview: &'a StackSubmissionPreview,
     pub repositories: &'a BoundRepositories,
-    pub credentials: &'a dyn CredentialSource,
+    pub credentials: &'a dyn git_engine::CredentialSource,
     pub report_warning: &'a dyn Fn(String),
 }
 
@@ -763,7 +763,13 @@ pub fn execute_submission_action(
     sync_step: Option<&StackProviderSyncStep>,
     context: &ActionExecutionContext<'_>,
 ) -> shared_errors::Result<ActionResult> {
-    journal.set_step_state(operation_id, ordinal, StackStepState::Dispatching, now_unix_ms()?)?;
+    git_engine::StackOperationJournal::set_step_state(
+        journal,
+        operation_id,
+        ordinal,
+        StackStepState::Dispatching,
+        now_unix_ms()?,
+    )?;
     let result = match submission_run_action(action, sync_step, context) {
         Ok(result) => result,
         Err(error) => classify_action_error(error, action),
@@ -773,7 +779,13 @@ pub fn execute_submission_action(
         ActionResult::Rejected(_) => StackStepState::Failed,
         ActionResult::Uncertain => StackStepState::Uncertain,
     };
-    journal.set_step_state(operation_id, ordinal, state, now_unix_ms()?)?;
+    git_engine::StackOperationJournal::set_step_state(
+        journal,
+        operation_id,
+        ordinal,
+        state,
+        now_unix_ms()?,
+    )?;
     Ok(result)
 }
 
@@ -781,7 +793,7 @@ pub fn confirm_stack_submission_impl(
     canonical: &Path,
     store: Arc<store::SqlStore>,
     provider: Arc<dyn SubmissionProvider>,
-    credentials: Arc<dyn RepositoryCredentials>,
+    credentials: Arc<dyn git_engine::RepositoryCredentials>,
     preview: StackSubmissionPreview,
     job: JobId,
     context: &dyn StackJobContext,
@@ -820,13 +832,14 @@ pub fn confirm_stack_submission_impl(
     let id = StackOperationId::new(store::RecordId::generate()?.as_str().to_string());
     let operation = operation_for(&preview, id.clone())?;
     let mut journal = SqlStackOperationJournal::new(Arc::clone(&store), identity.clone());
-    journal.begin(&operation)?;
+    git_engine::StackOperationJournal::begin(&mut journal, &operation)?;
     let mut confirmed = Vec::new();
     let mut pushed_layers = Vec::new();
     let mut provider_index = 0usize;
     for (index, action) in preview.planned_actions.iter().enumerate() {
         if context.cancellation_requested()? {
-            journal.transition(
+            git_engine::StackOperationJournal::transition(
+                &mut journal,
                 &id,
                 &StackOperationState::Failed { detail: SUBMISSION_INTERRUPTED.to_string() },
                 now_unix_ms()?,
@@ -871,7 +884,8 @@ pub fn confirm_stack_submission_impl(
                 confirmed.push(action.clone());
             }
             ActionResult::Rejected(first_rejection) => {
-                journal.transition(
+                git_engine::StackOperationJournal::transition(
+                    &mut journal,
                     &id,
                     &StackOperationState::Failed { detail: SUBMISSION_REJECTED.to_string() },
                     now_unix_ms()?,
@@ -887,7 +901,8 @@ pub fn confirm_stack_submission_impl(
                 });
             }
             ActionResult::Uncertain => {
-                journal.transition(
+                git_engine::StackOperationJournal::transition(
+                    &mut journal,
                     &id,
                     &StackOperationState::Failed { detail: SUBMISSION_UNCERTAIN.to_string() },
                     now_unix_ms()?,
@@ -906,7 +921,12 @@ pub fn confirm_stack_submission_impl(
             }
         }
     }
-    journal.transition(&id, &StackOperationState::Completed, now_unix_ms()?)?;
+    git_engine::StackOperationJournal::transition(
+        &mut journal,
+        &id,
+        &StackOperationState::Completed,
+        now_unix_ms()?,
+    )?;
     record_pushed_bindings(&store, &identity, &stack, &pushed_layers)?;
     Ok(StackSubmissionReceipt { operation_id: id, outcome: StackSubmissionOutcome::Completed })
 }

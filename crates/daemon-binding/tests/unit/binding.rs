@@ -2,6 +2,8 @@ use super::*;
 use shared_types::remote_workers::{WorkerOutcome, WorkerProfileLabel};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+const CLONE_DESTINATION_EXTENSION: &str = "clone";
+
 struct NoopCloneProgressPublisher;
 
 impl CloneProgressPublisher for NoopCloneProgressPublisher {
@@ -1027,7 +1029,8 @@ async fn host_clone_start_dispatches_through_execute_with_the_session_host_grant
     let session = welcome("session-first-12345678");
     binding.session_opened(&session).unwrap();
     let host_grant = binding.host_grant(&session.session_id).unwrap();
-    let destination = existing_destination(root.path());
+    let destination = root.path().with_extension(CLONE_DESTINATION_EXTENSION);
+    assert!(!destination.exists());
     let operation = CloneOperation::Start(clone_request(&destination));
     let request = host_clone_request(&session, host_grant.clone(), 1, operation);
     assert_eq!(binding.resolve_grant(&request).unwrap(), host_grant);

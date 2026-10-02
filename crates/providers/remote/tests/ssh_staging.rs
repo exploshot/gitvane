@@ -436,7 +436,18 @@ async fn actual_replaced_inode_and_symlink_are_preserved_on_cleanup_refusal() {
             fs::write(&executable, b"replacement survives").unwrap();
         }
         let result = staged.cleanup().await;
-        assert!(matches!(result, Err(shared_errors::RemoteConnectError::Exited { .. })));
+        assert!(matches!(
+            &result,
+            Err(shared_errors::RemoteConnectError::StagingCleanup { path, source })
+                if path == stages[0].to_str().unwrap()
+                    && matches!(
+                        source.as_ref(),
+                        shared_errors::RemoteConnectError::Exited {
+                            phase: shared_errors::RemoteConnectPhase::Shutdown,
+                            code: Some(POLICY_REFUSAL_EXIT)
+                        }
+                    )
+        ));
         assert_eq!(fs::read(&executable).unwrap(), b"replacement survives");
         assert_eq!(fs::read(&replacement).unwrap(), b"replacement survives");
         assert_eq!(fs::symlink_metadata(&executable).unwrap().file_type().is_symlink(), symlink);

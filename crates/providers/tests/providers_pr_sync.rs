@@ -1672,6 +1672,27 @@ fn gitlab_changes_coverage(files: usize, overflow: bool) -> TransportResult {
             "changes_count": files.to_string(),
             "changes": vec![json!({}); files],
             "overflow": overflow,
+            "sha": OID_A,
+            "diff_refs": { "base_sha": OID_B },
+        }),
+        None,
+        &[],
+    )
+}
+
+fn gitlab_changes_coverage_for(
+    files: usize,
+    overflow: bool,
+    head_oid: &str,
+    base_oid: &str,
+) -> TransportResult {
+    gitlab_ok_response(
+        json!({
+            "changes_count": files.to_string(),
+            "changes": vec![json!({}); files],
+            "overflow": overflow,
+            "sha": head_oid,
+            "diff_refs": { "base_sha": base_oid },
         }),
         None,
         &[],
@@ -1708,6 +1729,39 @@ async fn gitlab_change_size_counts_unified_diff_lines() {
     transport.assert_exhausted(2);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests[0].url().path(), "/api/v4/projects/42/merge_requests/7/diffs");
+}
+
+#[tokio::test]
+async fn gitlab_stale_change_coverage_cannot_confirm_counts_for_a_new_head() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut replies = Vec::new();
+    for _ in 0..=MAX_GITLAB_DIFF_READINESS_RETRIES {
+        replies.push(gitlab_ok_response(
+            json!([{ "diff": "@@ -1 +1,2 @@\n-old\n+new\n+more\n" }]),
+            None,
+            &[],
+        ));
+        replies.push(gitlab_changes_coverage_for(1, false, OID_A, OID_B));
+    }
+    let transport = ScriptedTransport::new(replies);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+
+    let size = adapter
+        .pull_request_change_size(
+            &repo,
+            7,
+            OID_C,
+            Some(OID_B),
+            GitlabCachedChangeSize::default(),
+            false,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(size, GitlabChangeSize::Pending);
+    transport.assert_exhausted(2 * (MAX_GITLAB_DIFF_READINESS_RETRIES as usize + 1));
 }
 
 #[tokio::test]
@@ -2008,6 +2062,8 @@ async fn gitlab_collapsed_diff_without_patch_fetches_raw_changes() {
             json!({
                 "changes_count": "2",
                 "overflow": false,
+                "sha": OID_A,
+                "diff_refs": { "base_sha": OID_B },
                 "changes": [
                     { "diff": "@@ -1 +1 @@\n-old\n+new\n" },
                     { "diff": "" }
@@ -2048,7 +2104,9 @@ async fn gitlab_empty_file_patch_with_complete_coverage_counts_zero_lines() {
             json!({
                 "changes_count": "1",
                 "changes": [{ "diff": "" }],
-                "overflow": false
+                "overflow": false,
+                "sha": OID_A,
+                "diff_refs": { "base_sha": OID_B }
             }),
             None,
             &[],
@@ -2105,9 +2163,9 @@ async fn gitlab_change_size_refetches_when_the_base_changes_or_diff_refs_are_abs
     let files = json!([{ "diff": "@@ -1 +1 @@\n-old\n+new\n" }]);
     let transport = ScriptedTransport::new(vec![
         gitlab_ok_response(files.clone(), None, &[]),
-        gitlab_changes_coverage(1, false),
+        gitlab_changes_coverage_for(1, false, OID_A, OID_C),
         gitlab_ok_response(files, None, &[]),
-        gitlab_changes_coverage(1, false),
+        gitlab_changes_coverage_for(1, false, OID_A, OID_C),
     ]);
     let adapter =
         test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());

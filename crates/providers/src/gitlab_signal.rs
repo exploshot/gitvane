@@ -27,8 +27,7 @@ const MALFORMED_MERGE_REQUESTS: &str = "the provider merge request response is n
 const MALFORMED_TOTAL: &str = "the provider merge request total header is malformed";
 
 enum ProbeSignal {
-    Changed(Option<Duration>, ValidatorCapture),
-    Unchanged(Option<Duration>),
+    Changed(Option<Duration>, Option<ValidatorCapture>),
     Unsupported,
 }
 
@@ -51,10 +50,9 @@ impl GitlabAdapter {
                 ProbeSignal::Changed(interval, capture) => {
                     changed = true;
                     poll_interval = poll_interval.max(interval);
-                    pending.push(capture);
-                }
-                ProbeSignal::Unchanged(interval) => {
-                    poll_interval = poll_interval.max(interval);
+                    if let Some(capture) = capture {
+                        pending.push(capture);
+                    }
                 }
             }
         }
@@ -81,10 +79,10 @@ impl GitlabAdapter {
             .await?;
         match outcome {
             ConditionalOutcome::NotModified { poll_interval } => {
-                Ok(ProbeSignal::Unchanged(poll_interval))
+                Ok(ProbeSignal::Changed(poll_interval, None))
             }
             ConditionalOutcome::Modified { poll_interval, validator, .. } => {
-                Ok(ProbeSignal::Changed(poll_interval, validator))
+                Ok(ProbeSignal::Changed(poll_interval, Some(validator)))
             }
             ConditionalOutcome::Unavailable => Ok(ProbeSignal::Unsupported),
         }

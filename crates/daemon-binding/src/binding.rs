@@ -370,9 +370,7 @@ where
         }
         let started = tokio::time::Instant::now();
         let outcome = watch().await;
-        if matches!(&outcome, Ok(WatchOutcome::Restart))
-            && started.elapsed() >= WATCH_RETRY_HEALTHY_INTERVAL
-        {
+        if started.elapsed() >= WATCH_RETRY_HEALTHY_INTERVAL {
             attempts = 0;
         }
         let last_error = match outcome {

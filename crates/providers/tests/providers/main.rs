@@ -1,5 +1,7 @@
 #[path = "../advisory_sync.rs"]
 mod advisory_sync;
+#[path = "../comment_hygiene.rs"]
+mod comment_hygiene;
 #[path = "../contract_time.rs"]
 mod contract_time;
 #[path = "../credential_owner.rs"]

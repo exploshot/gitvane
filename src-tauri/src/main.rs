@@ -12,6 +12,7 @@ use std::time::Duration;
 use providers_remote::TransportLimits;
 use shared_types::remote_protocol::ProtocolText;
 use tauri::{Emitter, Manager};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[cfg(all(feature = "mcp-bridge", debug_assertions))]
 mod mcp {
@@ -86,6 +87,23 @@ const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup fai
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REMOTE_CONNECTION_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
 const REPOSITORY_WATCH_WINDOW_CLEANUP_FAILED: &str = "repository watcher window cleanup failed";
+const MAX_IN_FLIGHT_OAUTH_CALLBACKS: usize = 16;
+const OAUTH_CALLBACK_CAPACITY_EXHAUSTED: &str = "provider sign-in callback capacity exhausted";
+const OAUTH_CALLBACK_TOO_LARGE: &str = "provider sign-in callback is too large";
+
+fn admit_oauth_callback(
+    raw: &str,
+    capacity: &Arc<Semaphore>,
+) -> shared_errors::Result<OwnedSemaphorePermit> {
+    if raw.len() > providers::oauth::code::MAX_CALLBACK_BYTES {
+        return Err(shared_errors::Error::Validation {
+            reason: OAUTH_CALLBACK_TOO_LARGE.to_owned(),
+        });
+    }
+    Arc::clone(capacity).try_acquire_owned().map_err(|_| shared_errors::Error::Validation {
+        reason: OAUTH_CALLBACK_CAPACITY_EXHAUSTED.to_owned(),
+    })
+}
 
 fn release_remote_window(app: tauri::AppHandle, label: String) {
     let service = app.try_state::<ngg::remote_connections::service::RemoteConnectionService>();
@@ -124,11 +142,20 @@ fn register_oauth_deep_link(
     use tauri_plugin_deep_link::DeepLinkExt;
     #[cfg(any(windows, target_os = "linux"))]
     app.deep_link().register_all()?;
+    let capacity = Arc::new(Semaphore::new(MAX_IN_FLIGHT_OAUTH_CALLBACKS));
     app.deep_link().on_open_url(move |event| {
         for url in event.urls() {
+            let permit = match admit_oauth_callback(url.as_str(), &capacity) {
+                Ok(permit) => permit,
+                Err(error) => {
+                    eprintln!("provider sign-in callback rejected: {error}");
+                    continue;
+                }
+            };
             let registry = Arc::clone(&registry);
             let raw = url.to_string();
             tauri::async_runtime::spawn(async move {
+                let _permit = permit;
                 if let Err(error) =
                     ngg::oauth_commands::deliver_oauth_callback(&registry, &raw).await
                 {
@@ -139,6 +166,10 @@ fn register_oauth_deep_link(
     });
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/private/oauth_deep_link.rs"]
+mod oauth_deep_link_tests;
 
 fn seed_scope_and_recover_stacks(sql_store: &Arc<store::SqlStore>) -> shared_errors::Result<()> {
     let seed = ngg::ipc::seed_repository_scope(sql_store.as_ref())?;

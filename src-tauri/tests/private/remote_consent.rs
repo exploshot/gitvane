@@ -79,3 +79,16 @@ fn expired_preview_cannot_be_approved() {
     assert!(matches!(service.grant(preview.clone()), Err(shared_errors::Error::Validation { .. })));
     assert!(matches!(service.evaluate(&preview), Err(RemoteConnectError::ConsentMissing)));
 }
+
+#[tokio::test]
+async fn preview_rejects_at_capacity_before_discovery() {
+    let (_root, service) = service();
+    let _occupied = service.preview_capacity.try_acquire_many(MAX_PENDING_PREVIEWS as u32).unwrap();
+    let target = RemoteDeploymentTarget::new(HOST.to_owned(), Some(USER.to_owned()), PORT).unwrap();
+
+    let error = service.preview(target).await.unwrap_err();
+
+    assert_eq!(error.code, crate::error::IpcErrorCode::Validation);
+    assert_eq!(error.message, PREVIEW_UNAVAILABLE);
+    assert_eq!(service.preview_capacity.available_permits(), 0);
+}

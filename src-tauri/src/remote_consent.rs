@@ -12,6 +12,7 @@ use shared_types::remote_consent::{
     RemoteDeploymentTarget,
 };
 use tauri::State;
+use tokio::sync::Semaphore;
 
 use crate::error::IpcError;
 
@@ -30,6 +31,7 @@ pub struct DeploymentConsentService {
     database: Arc<store::SqlStore>,
     artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     previews: Mutex<HashMap<String, PendingPreview>>,
+    preview_capacity: Arc<Semaphore>,
 }
 
 impl DeploymentConsentService {
@@ -37,6 +39,9 @@ impl DeploymentConsentService {
         &self,
         target: RemoteDeploymentTarget,
     ) -> Result<RemoteDeploymentConsentRequest, IpcError> {
+        let permit = Arc::clone(&self.preview_capacity).try_acquire_owned().map_err(|_| {
+            shared_errors::Error::Validation { reason: PREVIEW_UNAVAILABLE.to_owned() }
+        })?;
         let ssh_binary =
             crate::remote_connections::service::discover_ssh_binary().map_err(IpcError::from)?;
         let known_hosts = providers_remote::user_known_hosts()
@@ -45,8 +50,10 @@ impl DeploymentConsentService {
         let artifacts = self.artifacts.clone();
         let resolution_binary = ssh_binary.clone();
         let resolution_target = target.clone();
-        let (resolved, request) = tokio::task::spawn_blocking(move || {
-            Self::resolved_request(&artifacts, &resolution_binary, resolution_target)
+        let (resolved, request, _permit) = tokio::task::spawn_blocking(move || {
+            let (resolved, request) =
+                Self::resolved_request(&artifacts, &resolution_binary, resolution_target)?;
+            Ok::<_, shared_errors::Error>((resolved, request, permit))
         })
         .await
         .map_err(|_| shared_errors::Error::Ipc {
@@ -68,7 +75,12 @@ impl DeploymentConsentService {
         database: Arc<store::SqlStore>,
         artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     ) -> Self {
-        Self { database, artifacts, previews: Mutex::new(HashMap::new()) }
+        Self {
+            database,
+            artifacts,
+            previews: Mutex::new(HashMap::new()),
+            preview_capacity: Arc::new(Semaphore::new(MAX_PENDING_PREVIEWS)),
+        }
     }
 
     pub fn request(

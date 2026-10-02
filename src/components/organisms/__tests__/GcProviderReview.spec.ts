@@ -257,6 +257,44 @@ describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
     expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull()
     wrapper.unmount()
   })
+
+  it('keeps the finish review modal closed when local draft persistence is unavailable', async () => {
+    seedRecord({ localRepositoryId: null, pullRequestId: null, sessionDraft: {
+      baseOid: baseDetail.request.baseOid!,
+      headOid: baseDetail.request.headOid,
+      comments: [{ id: 'session-comment', path: 'src/a.ts', side: 'new', lineStart: 3, lineEnd: 3,
+        anchorHeadOid: baseDetail.request.headOid, body: 'session only', updatedAt: 0 }],
+    } })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+
+    const finishButton = wrapper.findAll('button').find(button => button.text().startsWith(draftCopy.finishReview))!
+    await finishButton.trigger('click')
+
+    expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain(draftCopy.unavailable)
+    wrapper.unmount()
+  })
+
+  it('explains when the pull request is not linked for local draft persistence', async () => {
+    seedRecord({ pullRequestId: null, sessionDraft: {
+      baseOid: baseDetail.request.baseOid!,
+      headOid: baseDetail.request.headOid,
+      comments: [{ id: 'session-comment', path: 'src/a.ts', side: 'new', lineStart: 3, lineEnd: 3,
+        anchorHeadOid: baseDetail.request.headOid, body: 'session only', updatedAt: 0 }],
+    } })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+
+    const finishButton = wrapper.findAll('button').find(button => button.text().startsWith(draftCopy.finishReview))!
+    await finishButton.trigger('click')
+
+    expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain(draftCopy.pullRequestUnavailable)
+    wrapper.unmount()
+  })
 })
 
 describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () => {

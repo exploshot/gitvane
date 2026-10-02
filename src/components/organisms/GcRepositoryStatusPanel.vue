@@ -94,10 +94,12 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
 function onFileShortcut(event: KeyboardEvent, path: string, group: RepositoryStatusGroup): void {
   if (event.defaultPrevented) return
   const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
-  if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
+  const stage = matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)
+  if (!unstage && !stage) return
+  if (stage && group === 'staged') return
   event.preventDefault()
   if (bulkPending.value) return
-  void chooseFileAction(group === 'staged' || unstage ? 'unstage' : 'stage', path, group)
+  void chooseFileAction(unstage ? 'unstage' : 'stage', path, group)
 }
 
 function onSelectedFileShortcut(event: KeyboardEvent): void {

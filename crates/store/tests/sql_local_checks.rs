@@ -1,3 +1,4 @@
+use diesel::RunQueryDsl;
 use diesel::deserialize::QueryableByName;
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,

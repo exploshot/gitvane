@@ -259,7 +259,7 @@ fn json_child_setup_failure_kills_and_waits_for_child() {
         .spawn()
         .unwrap();
 
-    let result = lease::with_child_setup(&mut child, |_| {
+    let result = lease::with_child_setup::<()>(&mut child, |_| {
         Err(shared_errors::Error::Validation { reason: "injected setup failure".to_owned() })
     });
 

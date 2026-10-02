@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use rustix::fs::{Mode, OFlags, open};
 use shared_errors::SshConfigError as Error;
 use shared_types::remote_connect::{MAX_SSH_CONFIG_HOSTS, SshConfigHost, SshConfigHosts};
 use std::collections::HashSet;
@@ -72,6 +74,18 @@ fn home_directory() -> Result<PathBuf> {
     Ok(PathBuf::from(home))
 }
 
+#[cfg(unix)]
+fn open_config(path: &Path) -> std::io::Result<fs::File> {
+    open(path, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty())
+        .map(fs::File::from)
+        .map_err(std::io::Error::from)
+}
+
+#[cfg(not(unix))]
+fn open_config(path: &Path) -> std::io::Result<fs::File> {
+    fs::File::open(path)
+}
+
 fn read_capped(path: &Path) -> Result<ReadOutcome> {
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
@@ -80,16 +94,22 @@ fn read_capped(path: &Path) -> Result<ReadOutcome> {
         }
         Err(source) => return Err(Error::Unreadable { source }),
     };
+    if !metadata.is_file() {
+        return Err(Error::NonRegularFile);
+    }
     if metadata.len() > MAX_FILE_BYTES as u64 {
         return Err(Error::TooLarge { maximum: MAX_FILE_BYTES });
     }
-    let file = match fs::File::open(path) {
+    let file = match open_config(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(ReadOutcome::Absent);
         }
         Err(source) => return Err(Error::Unreadable { source }),
     };
+    if !file.metadata().map_err(|source| Error::Unreadable { source })?.is_file() {
+        return Err(Error::NonRegularFile);
+    }
     let mut bytes = Vec::new();
     file.take(MAX_READ_BYTES)
         .read_to_end(&mut bytes)

@@ -14,6 +14,7 @@ const DEADLINE: Duration = Duration::from_secs(10);
 const REPLAY_STEP_COUNT: usize = 2;
 const EXPECTED_GRANTS: usize = 2;
 const SCOPE_ORDER_ATTEMPTS: usize = 64;
+const RECOVERY_DIRECTORY: &str = "ngg-rebase-recoveries";
 
 fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
@@ -183,6 +184,20 @@ fn unreadable_matching_grant_keeps_the_sequencer_refusal_opaque() {
     std::fs::rename(source.join(".git"), source.join(".git-unavailable")).unwrap();
 
     assert!(matches!(scope.admit(&sequencer), Err(Error::RepositoryNotInSession { .. })));
+}
+
+#[test]
+fn recovery_scan_failure_is_propagated_for_a_retained_sequencer() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    let sequencer = conflicted_rebase(&source);
+    let scope = RepositoryScope::default();
+    enroll(&scope, &source);
+    let recovery_directory = sequencer.parent().unwrap().parent().unwrap().join(RECOVERY_DIRECTORY);
+    std::fs::remove_dir_all(&recovery_directory).unwrap();
+    std::fs::write(&recovery_directory, "invalid recovery directory").unwrap();
+
+    assert!(matches!(scope.admit(&sequencer), Err(Error::Rebase { .. })));
 }
 
 #[test]

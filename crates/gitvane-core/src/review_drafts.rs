@@ -490,6 +490,14 @@ pub struct AnchorReconciliationPlan {
 }
 
 impl AnchorReconciliationPlan {
+    pub fn base_oid(&self) -> &str {
+        self.draft.base_oid.as_str()
+    }
+
+    pub fn head_oid(&self) -> &str {
+        self.draft.head_oid.as_str()
+    }
+
     pub fn stale_requests(&self) -> Vec<StaleAnchorRequest> {
         self.anchors
             .iter()

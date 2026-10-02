@@ -397,7 +397,7 @@ fn resolve_anchor_plan(
     plan: &AnchorReconciliationPlan,
 ) -> Vec<shared_types::AnchorResolution> {
     let blobs = git_engine::RevisionBlobSource::open(repo_path).unwrap();
-    let head_revision = blobs.revision(&plan.head_oid).unwrap();
+    let head_revision = blobs.revision(plan.head_oid()).unwrap();
     plan.stale_requests()
         .iter()
         .map(|request| {
@@ -418,17 +418,17 @@ fn resolve_anchor_plan(
                     side: request.side,
                     line_start: request.line_start,
                     line_end: request.line_end,
-                    base_oid: &plan.base_oid,
+                    base_oid: plan.base_oid(),
                     head_oid: &request.anchor_head_oid,
                 },
                 &previous_text,
             )
             .unwrap();
             let transition = shared_types::HeadTransition {
-                previous_base_oid: plan.base_oid.clone(),
+                previous_base_oid: plan.base_oid().to_string(),
                 previous_head_oid: request.anchor_head_oid.clone(),
-                next_base_oid: plan.base_oid.clone(),
-                next_head_oid: plan.head_oid.clone(),
+                next_base_oid: plan.base_oid().to_string(),
+                next_head_oid: plan.head_oid().to_string(),
                 renames: Vec::new(),
             };
             git_engine::reconcile_anchor(&git_engine::AnchorReconciliationRequest {

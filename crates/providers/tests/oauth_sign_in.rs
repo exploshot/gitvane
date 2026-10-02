@@ -859,7 +859,7 @@ async fn cancellation_waits_for_oauth_callback_installation_and_browser_launch()
     let release = Arc::new(Barrier::new(2));
     configure();
     let registry = Arc::new(SignInRegistry::new(
-        Arc::new(ScriptedTransport::new(Vec::new())) as Arc<dyn HttpTransport>,
+        ScriptedTransport::new(Vec::new()) as Arc<dyn HttpTransport>,
         Arc::new(BlockingOpener { entered: entered.clone(), release: release.clone() })
             as Arc<dyn BrowserOpener>,
         FakeSleeper::new(&clock, false) as Arc<dyn Sleeper>,

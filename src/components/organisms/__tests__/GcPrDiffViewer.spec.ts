@@ -440,8 +440,8 @@ describe('GcPrDiffViewer', () => {
 
   it('never interprets provider-supplied patch content or file paths as HTML', () => {
     const hostile: ProviderChangedFile[] = [
-      { path: '<script>document.title="owned"</script>.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false,
-        patch: '@@ -1,1 +1,1 @@\n+<script>unsafe()</script>\n' },
+      { path: '<script>document.title="owned"</script>.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false,
+        patch: '@@ -1,1 +1,1 @@\n-previous\n+<script>unsafe()</script>\n' },
     ]
     const wrapper = mount(GcPrDiffViewer, { props: { files: hostile, selectedPath: hostile[0]!.path } })
     expect(wrapper.find('script').exists()).toBe(false)

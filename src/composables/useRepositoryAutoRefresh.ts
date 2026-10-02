@@ -244,10 +244,6 @@ function createTabController(
   }
   function restart(): void {
     generation += 1
-    if (boundPath !== repoPath.value) {
-      closedEndpoint = null
-      closedSession = null
-    }
     pendingInvalidation = pendingInvalidation && boundPath === repoPath.value && isRemoteRepository(repoPath.value)
     boundPath = repoPath.value
     if (listenerFailed()) notificationsUnavailable()

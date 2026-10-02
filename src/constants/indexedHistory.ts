@@ -2,6 +2,7 @@ export const INDEX_SELECTED_CACHE_LIMIT = 16
 export const INDEX_STATUS_RETRIES = 3
 export const INDEX_RETRY_MULTIPLIER = 2
 export const WIP_POSITION_CONCURRENCY = 2
+export const WIP_POSITION_MAX_ATTEMPTS = 3
 export const INDEX_OVERSCAN_ROWS = 8
 export const INDEX_PARTIAL_VIEWPORT_ROWS = 2
 export const INDEX_VISIBLE_ROW_PADDING = INDEX_OVERSCAN_ROWS * 2 + INDEX_PARTIAL_VIEWPORT_ROWS
@@ -12,6 +13,7 @@ export const INDEX_COPY = {
   rangeUnavailable: 'History range unavailable',
   invalidStatus: 'Invalid history index status',
   indexUnavailable: 'History index unavailable',
+  positionLookupFailed: 'Couldn’t locate the working tree position after repeated attempts. Refresh history to try again.',
   historyLoadFailed: 'Couldn’t load commit history. Try loading it again.',
   retry: 'Retry',
   history: 'Indexed commit history',

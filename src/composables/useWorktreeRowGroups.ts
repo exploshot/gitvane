@@ -5,7 +5,7 @@ import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
 import type { WorktreeRowGroup } from '@/composables/useIndexedRowMapping'
 import { GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
-import { INDEX_COPY, WIP_POSITION_CONCURRENCY } from '@/constants/indexedHistory'
+import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, WIP_POSITION_CONCURRENCY, WIP_POSITION_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { commands } from '@/types/generated/bindings'
 import type { CommitNode } from '@/types/generated/bindings'
 
@@ -25,19 +25,44 @@ export function useWorktreeRowGroups(
   const timers = new Set<ReturnType<typeof setTimeout>>()
   const seen = new Set<string>()
   const pendingRetry = new Set<string>()
+  const failures = new Map<string, number>()
   const dirtyHeads = computed<ReadonlySet<string>>(() => new Set(worktrees.value.filter(tree => tree.changeCount > 0).map(tree => tree.headOid)))
   let generation = 0
   let physicalInFlight = 0
   let disposed = false
 
+  function exhausted(head: string): boolean {
+    const attempts = failures.get(head)
+    return attempts !== undefined && attempts >= WIP_POSITION_MAX_ATTEMPTS
+  }
+
+  function hasExhausted(): boolean {
+    for (const head of dirtyHeads.value) {
+      if (exhausted(head)) return true
+    }
+    return false
+  }
+
+  function reportResolved(): void {
+    report(hasExhausted() ? INDEX_COPY.positionLookupFailed : null)
+  }
+
   function prune(desired: ReadonlySet<string>): void {
     if (disposed) return
+    let removedExhausted = false
     for (const head of seen) {
       if (!desired.has(head)) seen.delete(head)
     }
     for (const head of pendingRetry) {
       if (!desired.has(head)) pendingRetry.delete(head)
     }
+    for (const head of failures.keys()) {
+      if (!desired.has(head)) {
+        removedExhausted ||= exhausted(head)
+        failures.delete(head)
+      }
+    }
+    if (removedExhausted) reportResolved()
     for (const head of notFound) {
       if (!desired.has(head)) notFound.delete(head)
     }
@@ -66,13 +91,16 @@ export function useWorktreeRowGroups(
     queue.length = 0
     seen.clear()
     pendingRetry.clear()
+    failures.clear()
+    report(null)
   }
 
   function pump(owned: number): void {
     if (disposed || owned !== generation) return
     while (physicalInFlight < WIP_POSITION_CONCURRENCY && queue.length > 0) {
       const head = queue.shift() as string
-      if (positions.value.has(head) || notFound.has(head) || inFlight.has(head)) continue
+      if (positions.value.has(head) || notFound.has(head) || inFlight.has(head)
+        || exhausted(head)) continue
       inFlight.add(head)
       physicalInFlight += 1
       void lookup(owned, head)
@@ -84,7 +112,8 @@ export function useWorktreeRowGroups(
     const desired = dirtyHeads.value
     for (const head of heads) {
       if (!desired.has(head)) continue
-      if (positions.value.has(head) || notFound.has(head) || inFlight.has(head) || queue.includes(head)) continue
+      if (positions.value.has(head) || notFound.has(head) || inFlight.has(head) || queue.includes(head)
+        || exhausted(head)) continue
       queue.push(head)
     }
     pump(owned)
@@ -104,6 +133,7 @@ export function useWorktreeRowGroups(
       if (result.status === 'error') throw new Error(result.error.message)
       const index = result.data
       if (index === null) {
+        failures.delete(head)
         const progressAdvanced = indexedCount.value !== dispatchedCount || isComplete.value !== dispatchedComplete
         if (progressAdvanced) {
           pendingRetry.delete(head)
@@ -116,20 +146,29 @@ export function useWorktreeRowGroups(
             pendingRetry.add(head)
           }
         }
-        report(null)
+        reportResolved()
         return
       }
       if (!Number.isSafeInteger(index) || index < 0) throw new Error(INDEX_COPY.invalidPosition)
+      failures.delete(head)
       pendingRetry.delete(head)
       const next = new Map(positions.value)
       next.set(head, index)
       positions.value = next
-      report(null)
+      reportResolved()
     } catch (reason: unknown) {
       if (disposed || owned !== generation) return
       const desired = dirtyHeads.value
       if (!desired.has(head)) return
-      report(errorMessage(reason, INDEX_COPY.indexUnavailable))
+      pendingRetry.delete(head)
+      const previousAttempts = failures.get(head)
+      const attempts = previousAttempts === undefined ? 1 : previousAttempts + 1
+      failures.set(head, attempts)
+      if (attempts >= WIP_POSITION_MAX_ATTEMPTS) {
+        report(INDEX_COPY.positionLookupFailed)
+        return
+      }
+      report(hasExhausted() ? INDEX_COPY.positionLookupFailed : errorMessage(reason, INDEX_COPY.indexUnavailable))
       const timer = setTimeout(() => {
         timers.delete(timer)
         if (disposed || owned !== generation) return
@@ -137,7 +176,7 @@ export function useWorktreeRowGroups(
         if (!currentDesired.has(head)) return
         if (!queue.includes(head)) queue.push(head)
         pump(owned)
-      }, INDEX_RECOVERY_MS)
+      }, INDEX_RECOVERY_MS * INDEX_RETRY_MULTIPLIER ** (attempts - 1))
       timers.add(timer)
       return
     } finally {

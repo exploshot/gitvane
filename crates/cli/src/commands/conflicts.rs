@@ -22,7 +22,9 @@ const OURS_HELP: &str = "Resolve using our side of the conflict";
 const THEIRS_HELP: &str = "Resolve using their side of the conflict";
 const CHOICE_REQUIRED: &str = "pass exactly one of --ours or --theirs";
 const CONFLICT_OPERATION: &str = "mergeConflicts";
+const CONFLICT_LIST_LIMIT_OPERATION: &str = "cli_conflicts_list";
 const BASE64_ENCODING: &str = "base64";
+const MAX_CONFLICT_LIST_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +73,37 @@ fn encoded_content(content: &[u8]) -> (Cow<'_, str>, Option<&'static str>) {
         Ok(text) => (Cow::Borrowed(text), None),
         Err(_) => (Cow::Owned(STANDARD.encode(content)), Some(BASE64_ENCODING)),
     }
+}
+
+fn check_conflict_content_size(conflicts: &[MergeConflict]) -> Result<(), Error> {
+    let mut total = 0usize;
+    for conflict in conflicts {
+        for blob in [&conflict.ancestor, &conflict.ours, &conflict.theirs].into_iter().flatten() {
+            total = checked_conflict_content_size(total, blob.content.len())?;
+        }
+        for hunk in &conflict.hunks {
+            for content in
+                [&hunk.ancestor, Some(&hunk.ours), Some(&hunk.theirs)].into_iter().flatten()
+            {
+                total = checked_conflict_content_size(total, content.len())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn checked_conflict_content_size(total: usize, next: usize) -> Result<usize, Error> {
+    let size = total.checked_add(next).ok_or(Error::OutputLimitExceeded {
+        operation: CONFLICT_LIST_LIMIT_OPERATION,
+        limit: MAX_CONFLICT_LIST_BYTES,
+    })?;
+    if size > MAX_CONFLICT_LIST_BYTES {
+        return Err(Error::OutputLimitExceeded {
+            operation: CONFLICT_LIST_LIMIT_OPERATION,
+            limit: MAX_CONFLICT_LIST_BYTES,
+        });
+    }
+    Ok(size)
 }
 
 impl<'a> From<&'a ConflictBlob> for CliConflictBlob<'a> {
@@ -140,6 +173,7 @@ async fn list(target: &Target) -> Result<Output, Failure> {
     let ReadResult::MergeConflicts(conflicts) = &result else {
         return Err(result_mismatch(LIST_COMMAND));
     };
+    check_conflict_content_size(conflicts)?;
     let paths_result = target.read(ReadOperation::StructuralMergePaths {}).await?;
     let ReadResult::StructuralMergePaths(paths) = paths_result else {
         return Err(result_mismatch(LIST_COMMAND));

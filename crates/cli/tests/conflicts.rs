@@ -17,6 +17,7 @@ const THEIRS_BRANCH: &str = "theirs-branch";
 const UNRELATED_FILE: &str = "unrelated.txt";
 const LARGE_LINE_COUNT: usize = 600;
 const MAX_JSON_EXPANSION_FACTOR: usize = 3;
+const OVERSIZED_CONFLICT_SIDE_BYTES: usize = 3 * 1024 * 1024;
 const DIFF3_CONFLICT: &str =
     "<<<<<<< ours\nour-change\n||||||| base\nbase\n=======\ntheir-change\n>>>>>>> theirs\n";
 const TWO_HUNK_CONFLICT: &str = "<<<<<<< ours\nfirst ours\n=======\nfirst theirs\n>>>>>>> theirs\nshared\n<<<<<<< ours\nsecond ours\n=======\nsecond theirs\n>>>>>>> theirs\n";
@@ -174,6 +175,19 @@ fn conflicts_list_json_size_tracks_source_text() {
     assert_eq!(conflicts[0]["ours"]["content"], ours);
     assert_eq!(conflicts[0]["theirs"]["content"], theirs);
     assert!(output.stdout.len() < (ours.len() + theirs.len()) * MAX_JSON_EXPANSION_FACTOR);
+}
+
+#[test]
+fn conflicts_list_refuses_aggregate_conflict_content_above_limit() {
+    let ours = vec![u8::MAX; OVERSIZED_CONFLICT_SIDE_BYTES];
+    let theirs = vec![u8::MAX - 1; OVERSIZED_CONFLICT_SIDE_BYTES];
+    let fixture = build_with_contents(&ours, &theirs);
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert!(expected_conflicts >= 1);
+
+    let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
+    assert_eq!(exit, 4);
+    common::assert_failure(&reply, "output_limit_exceeded", "refused");
 }
 
 #[test]

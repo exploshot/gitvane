@@ -368,8 +368,12 @@ fn reconciles_each_no_newline_transition() {
     ];
     for (base_content, head_content, patch) in transitions {
         let (directory, capture) = no_newline_capture(base_content, head_content, patch);
-        reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
-            .expect("reconcile no-newline transition");
+        let reconciled =
+            reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
+                .expect("reconcile no-newline transition");
+        assert_eq!(reconciled.proof.complete_patch_file_count, 1);
+        assert_eq!(reconciled.proof.corroborated_file_count, 1);
+        assert_eq!(reconciled.proof.divergent_file_count, 0);
     }
 }
 

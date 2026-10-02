@@ -155,9 +155,7 @@ pub fn classify_local_branches(
     })
 }
 
-// see NGG-444: removal re-derives the verdict through this entry point so a
-// caller-supplied verdict is compared against repository content, never
-// trusted as the classification itself.
+// see NGG-444
 pub fn classify_local_branch(
     repo_path: &str,
     base_ref: &str,
@@ -169,7 +167,7 @@ pub fn classify_local_branch(
     let base_reference = resolve_base_reference(&repository, base_ref)?;
     let base_tip = base_reference.peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id();
 
-    let branch = match repository.find_branch(branch_name, BranchType::Local) {
+    let repository_branch = match repository.find_branch(branch_name, BranchType::Local) {
         Ok(branch) => branch,
         Err(err) if err.code() == ErrorCode::NotFound => {
             return Err(Error::GitRefNotFound {
@@ -179,13 +177,13 @@ pub fn classify_local_branch(
         }
         Err(err) => return Err(git_err(OPERATION, err)),
     };
-    match branch_listing(&repository, &branch)? {
+    match branch_listing(&repository, &repository_branch)? {
         BranchListing::Unresolved(unresolved) => Ok(BranchHygieneVerdict::Unclassified {
             reason: BranchUnclassifiedReason::TipUnresolved { cause: unresolved.cause },
         }),
-        BranchListing::Listed(listed) => {
+        BranchListing::Listed(current_branch) => {
             let detector = StackMergeDetector::open(repo_path, limits.max_walk_commits)?;
-            Ok(classify_listed_branch(&repository, &detector, &listed, base_tip).verdict)
+            Ok(classify_listed_branch(&repository, &detector, &current_branch, base_tip).verdict)
         }
     }
 }

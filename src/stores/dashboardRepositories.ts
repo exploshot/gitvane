@@ -268,6 +268,10 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   })
 
   const stopRecentPaths = watch(() => JSON.stringify(recent.repositories.map((entry) => entry.path)), () => {
+    const recentPaths = new Set(recent.repositories.map((entry) => entry.path))
+    for (const path of Object.keys(snapshots.value)) {
+      if (!recentPaths.has(path)) delete snapshots.value[path]
+    }
     if (!active.value) return
     epoch += 1
     refreshRequested = true

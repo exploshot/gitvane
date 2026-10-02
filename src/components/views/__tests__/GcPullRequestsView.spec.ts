@@ -47,7 +47,7 @@ beforeEach(() => {
 })
 
 describe('GcPullRequestsView', () => {
-  it('opens a newly created local pull request under the repository captured at submission', async () => {
+  it('ignores a completed local pull request create after switching repositories', async () => {
     const originalPath = '/work/original'
     const nextPath = '/work/next'
     const repository = useRepositoryStore()
@@ -79,11 +79,9 @@ describe('GcPullRequestsView', () => {
     resolveCreation(ok({ kind: 'Created', data: { record: localReview, projection: { kind: 'Current' } } }))
     await flushPromises()
 
-    expect(openLocalReviewTab.mock.calls.length).toBeGreaterThanOrEqual(1)
-    expect(openLocalReviewTab).toHaveBeenCalledWith(
-      { repoPath: originalPath, localPullRequestId: localReview.id },
-      localReview.title,
-    )
+    expect(mockCommands.createLocalPullRequest).toHaveBeenCalledTimes(1)
+    expect(openLocalReviewTab).not.toHaveBeenCalled()
+    expect(useLocalPullRequestsStore().repoPath).toBe(nextPath)
   })
 
   it('shows restoration pending instead of claiming no accounts before credential loading settles', async () => {

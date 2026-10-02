@@ -898,6 +898,11 @@ describe('GcRepositoryView', () => {
     const retain = vi.spyOn(worktreeLoadCache, 'retainOpenWorktreeTabs')
     const firstTab = workspace.openRepositoryTab('/repo-a')
     const closedTab = workspace.openRepositoryTab('/repo-b')
+    await nextTick()
+    workspace.activateTab(firstTab)
+    await nextTick()
+    workspace.activateTab(closedTab)
+    await nextTick()
     workspace.activateTab(firstTab)
     await nextTick()
     const tracked = retain.mock.calls.at(-1)?.[0]

@@ -35,6 +35,7 @@ import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
+import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -889,6 +890,25 @@ describe('GcRepositoryView', () => {
     const peerRequests = commands.listDiffFiles.mock.calls.slice(settled)
     expect(peerRequests.length).toBeGreaterThan(0)
     for (const request of peerRequests) expect(request).toEqual(['/other', { kind: 'indexToHead' }])
+  })
+
+  it('removes closed tabs from revision tracking', async () => {
+    const { pinia } = mountView()
+    const workspace = useWorkspaceStore(pinia)
+    const retain = vi.spyOn(worktreeLoadCache, 'retainOpenWorktreeTabs')
+    const firstTab = workspace.openRepositoryTab('/repo-a')
+    const closedTab = workspace.openRepositoryTab('/repo-b')
+    workspace.activateTab(firstTab)
+    await nextTick()
+    const tracked = retain.mock.calls.at(-1)?.[0]
+    expect(tracked).toBeDefined()
+    expect(tracked?.size).toBeGreaterThan(1)
+    expect(tracked?.has(closedTab)).toBe(true)
+
+    workspace.closeTab(closedTab)
+    await nextTick()
+
+    expect(tracked?.has(closedTab)).toBe(false)
   })
 
   it('preserves selected commit, file and graph search when returning from settings', async () => {

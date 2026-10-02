@@ -116,14 +116,18 @@ async function cancelLocal(): Promise<void> {
 
 async function openLocal(): Promise<void> {
   if (localJob.value?.status !== 'succeeded' || openingLocal.value) return
+  const requestGeneration = dialogGeneration
   openingLocal.value = true
   localOpenError.value = null
   try {
     await navigation.openPath(localJob.value.destination)
+    if (requestGeneration !== dialogGeneration) return
     if (repository.loadState === 'ready') close()
     else localOpenError.value = repository.error?.message ?? LOCAL_CLONE_COPY.openFailed
   } catch (reason: unknown) {
-    localOpenError.value = errorMessage(reason, LOCAL_CLONE_COPY.openFailed)
+    if (requestGeneration === dialogGeneration) {
+      localOpenError.value = errorMessage(reason, LOCAL_CLONE_COPY.openFailed)
+    }
   } finally {
     openingLocal.value = false
   }

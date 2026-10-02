@@ -235,6 +235,26 @@ describe('GcWorktreeManager', () => {
     expect(wrapper.findAll('[role="menu"]')).toHaveLength(0)
   })
 
+  it('does not show a worktree open failure after switching repositories', async () => {
+    let finishOpen: ((result: { status: 'error', error: typeof lockRefusal }) => void) | undefined
+    const { wrapper, store } = await mountTabbedManager()
+    const parked = store.tabStates['tab-b']
+    if (parked === undefined) throw new Error('Missing parked tab-b state')
+    parked.repoPath = '/other'
+    commands.getWorktreeState.mockImplementationOnce(() => new Promise<{ status: 'error', error: typeof lockRefusal }>(
+      resolve => { finishOpen = resolve },
+    ))
+    await wrapper.get(`[data-worktree-path="${linked.path}"]`).trigger('contextmenu', { clientX: 40, clientY: 40 })
+    await menuEntry(wrapper.get('[role="menu"]').findAll('button'), WORKTREE_COPY.open).trigger('click')
+    store.activateTab('tab-b')
+    await wrapper.vm.$nextTick()
+    expect(finishOpen).toBeTypeOf('function')
+    finishOpen?.({ status: 'error', error: lockRefusal })
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="worktree-open.error"]').exists()).toBe(false)
+  })
+
   it('grants session admission through getWorktreeState before opening a linked worktree', async () => {
     const { wrapper, workspace } = await mountManager()
     const entries = await openRowMenu(wrapper, linked.path)

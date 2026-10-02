@@ -75,6 +75,7 @@ import { REPOSITORY_INSPECTOR_COPY } from '@/constants/repositoryInspector'
 import { STASH_COPY } from '@/constants/stash'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
+import { retainOpenWorktreeTabs } from '@/utils/worktreeLoadCache'
 import { useRepositoryStore } from '@/stores/repository'
 import { useConflictStore } from '@/stores/conflict'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
@@ -682,6 +683,12 @@ watch(() => repository.commitGraph, commits => {
   if (sha !== null && !commits.some(commit => commit.sha === sha)) graphReveal.value = { kind: 'commit', sha }
 }, { flush: 'sync' })
 const reloadedRevision = new Map<TabId, number>()
+watch(() => [repository.activeTabId, Object.keys(repository.tabStates)] as const, ([activeTabId, parkedTabIds]) => {
+  const openTabIds = activeTabId === null
+    ? [...parkedTabIds, UNATTACHED_TAB_KEY]
+    : [...parkedTabIds, activeTabId]
+  retainOpenWorktreeTabs(reloadedRevision, openTabIds)
+}, { immediate: true })
 // NGG-150
 watch(
   () => [repository.activeTabId, repository.refreshRevision] as const,

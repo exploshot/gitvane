@@ -13,7 +13,7 @@ use shared_types::remote_connect::{
 };
 use shared_types::remote_protocol::ProtocolText;
 use shared_types::{JobCancelRequest, JobId, JobProgress};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -42,16 +42,23 @@ type SessionKey = (String, String);
 struct ReconnectQueue<T> {
     sender: mpsc::Sender<(SessionKey, T)>,
     pending: Arc<Mutex<HashSet<SessionKey>>>,
+    deferred: Arc<Mutex<VecDeque<(SessionKey, T)>>>,
 }
 enum QueuePush<T> {
     Enqueued,
-    Full(T),
     Closed(T),
 }
 impl<T> ReconnectQueue<T> {
     fn new() -> (Self, mpsc::Receiver<(SessionKey, T)>) {
         let (sender, receiver) = mpsc::channel(RECONNECT_EVENT_CAPACITY);
-        (Self { sender, pending: Arc::new(Mutex::new(HashSet::new())) }, receiver)
+        (
+            Self {
+                sender,
+                pending: Arc::new(Mutex::new(HashSet::new())),
+                deferred: Arc::new(Mutex::new(VecDeque::new())),
+            },
+            receiver,
+        )
     }
 
     fn reserve(&self, key: &SessionKey) -> bool {
@@ -62,9 +69,9 @@ impl<T> ReconnectQueue<T> {
         let mut pending = super::recover(&self.pending);
         match self.sender.try_send((key.clone(), value)) {
             Ok(()) => QueuePush::Enqueued,
-            Err(mpsc::error::TrySendError::Full((_, value))) => {
-                pending.remove(&key);
-                QueuePush::Full(value)
+            Err(mpsc::error::TrySendError::Full((key, value))) => {
+                super::recover(&self.deferred).push_back((key, value));
+                QueuePush::Enqueued
             }
             Err(mpsc::error::TrySendError::Closed((_, value))) => {
                 pending.remove(&key);
@@ -75,6 +82,20 @@ impl<T> ReconnectQueue<T> {
 
     fn release(&self, key: &SessionKey) {
         super::recover(&self.pending).remove(key);
+    }
+
+    fn promote_deferred(&self) {
+        let mut deferred = super::recover(&self.deferred);
+        while let Some((key, value)) = deferred.pop_front() {
+            match self.sender.try_send((key, value)) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Full((key, value)))
+                | Err(mpsc::error::TrySendError::Closed((key, value))) => {
+                    deferred.push_front((key, value));
+                    break;
+                }
+            }
+        }
     }
 }
 type PublicationFuture = Pin<Box<dyn Future<Output = ConnectResult<RemotePublication>> + Send>>;
@@ -274,8 +295,11 @@ impl RemoteConnectionService {
         let event_intents = Arc::clone(&intents);
         let event_stop = stop.clone();
         let event_sender = queue.sender.clone();
-        let event_reconnect_queue =
-            ReconnectQueue { sender: event_sender, pending: Arc::clone(&queue.pending) };
+        let event_reconnect_queue = ReconnectQueue {
+            sender: event_sender,
+            pending: Arc::clone(&queue.pending),
+            deferred: Arc::clone(&queue.deferred),
+        };
         owner.emit = Arc::new(move |event: RemoteRepositoryEvent| {
             if !matches!(
                 event.event(),
@@ -311,10 +335,6 @@ impl RemoteConnectionService {
                     }
                     match event_reconnect_queue.push_reserved(key.clone(), (event, intent)) {
                         QueuePush::Enqueued => Ok(()),
-                        QueuePush::Full((event, intent)) => {
-                            lock(&event_intents)?.insert(key, intent);
-                            emit(event)
-                        }
                         QueuePush::Closed((event, _)) => emit(event),
                     }
                 }
@@ -334,8 +354,14 @@ impl RemoteConnectionService {
         let weak = Arc::downgrade(&registered.0);
         let weak_service = Arc::downgrade(&self.0);
         let receiver_pending = Arc::clone(&queue.pending);
+        let receiver_queue = ReconnectQueue {
+            sender: queue.sender.clone(),
+            pending: Arc::clone(&queue.pending),
+            deferred: Arc::clone(&queue.deferred),
+        };
         self.0.runtime.spawn(async move {
             while let Some((key, (event, intent))) = receiver.recv().await {
+                receiver_queue.promote_deferred();
                 let Some(scope) = weak.upgrade() else { break };
                 let Some(service) = weak_service.upgrade() else { break };
                 let service = RemoteConnectionService(service);

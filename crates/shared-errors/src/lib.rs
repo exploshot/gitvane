@@ -401,6 +401,9 @@ pub enum Error {
     #[error("review analysis was cancelled")]
     ReviewAnalysisCancelled,
 
+    #[error("review analysis inventory has {actual} files; maximum is {maximum}")]
+    ReviewAnalysisInventoryLimitExceeded { actual: usize, maximum: usize },
+
     #[error("job '{query_key}' sequence {sequence} is unknown to the scheduler")]
     JobNotFound { query_key: String, sequence: u32 },
 

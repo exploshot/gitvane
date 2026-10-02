@@ -175,6 +175,7 @@ define_error_codes! {
     Error::GraphCursorRejected { .. } => "graph_cursor_rejected", InvalidInput,
     Error::JobCancelled { .. } => "job_cancelled", Refused,
     Error::ReviewAnalysisCancelled => "review_analysis_cancelled", Refused,
+    Error::ReviewAnalysisInventoryLimitExceeded { .. } => "review_analysis_inventory_limit_exceeded", Refused,
     Error::JobNotFound { .. } => "job_not_found", NotFound,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
     Error::HistoryPinRetirementOverflow { .. } => "history_pin_retirement_overflow", Internal,

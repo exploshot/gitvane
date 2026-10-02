@@ -131,6 +131,10 @@ pub enum RepositoryLeaseTestPhase {
 pub trait RepositoryLeaseTestHook: Send + Sync {
     fn reached(&self, phase: RepositoryLeaseTestPhase);
     fn drop_release_failure(&self, _error: &LeaseError) {}
+    fn drop_unlock_failure(&self) -> Option<LeaseError> {
+        None
+    }
+    fn drop_unlock_report(&self, _error: &LeaseError) {}
     fn rotation_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
         None
     }
@@ -364,9 +368,31 @@ impl Drop for RepositoryLocalLeasePermit {
                 hook.drop_release_failure(&error);
             }
         }
-        let _ = flock(&self.control, FlockOperation::Unlock);
+        unlock_during_drop(&self.control, &self.backend);
         if !self.inherited {
-            let _ = flock(&self.lock, FlockOperation::Unlock);
+            unlock_during_drop(&self.lock, &self.backend);
+        }
+    }
+}
+fn unlock_during_drop(file: &File, backend: &RepositoryLocalLeaseBackend) {
+    let result = {
+        #[cfg(feature = "lease-test-support")]
+        if let Some(error) = backend.hook.as_ref().and_then(|hook| hook.drop_unlock_failure()) {
+            Err(error)
+        } else {
+            flock(file, FlockOperation::Unlock).map_err(io)
+        }
+        #[cfg(not(feature = "lease-test-support"))]
+        {
+            let _ = backend;
+            flock(file, FlockOperation::Unlock).map_err(io)
+        }
+    };
+    if let Err(error) = result {
+        eprintln!("repository lease drop unlock failed: {error}");
+        #[cfg(feature = "lease-test-support")]
+        if let Some(hook) = &backend.hook {
+            hook.drop_unlock_report(&error);
         }
     }
 }

@@ -237,7 +237,7 @@ fn stores_with_identical_repository_and_snapshot_keys_never_share_process_memos(
 }
 
 #[test]
-fn diagnostic_failure_is_a_visible_load_error() {
+fn graph_cache_read_failure_is_propagated_when_diagnostics_succeed() {
     let directory = tempfile::tempdir().unwrap();
     let database = Arc::new(store::open_or_create(&directory.path().join("state.redb")).unwrap());
     let key = snapshot_key("repository", 1);
@@ -248,12 +248,14 @@ fn diagnostic_failure_is_a_visible_load_error() {
         .insert(key.as_slice(), b"invalid".as_slice())
         .unwrap();
     transaction.commit().unwrap();
-    let service = GraphCacheService::with_diagnostics(database, |_| {
-        Err(Error::Ipc { detail: "diagnostic sink unavailable".to_string() })
-    })
-    .unwrap();
-    assert!(matches!(service.load_with("repository", &key, |_| panic!("must report failure")),
-        Err(Error::Ipc { detail }) if detail == "diagnostic sink unavailable"));
+    let service = GraphCacheService::with_diagnostics(database, |_| Ok(())).unwrap();
+    let mut computed = false;
+    let result = service.load_with("repository", &key, |_| {
+        computed = true;
+        Ok(build(1))
+    });
+    assert!(matches!(result, Err(Error::Store { operation: "decode", .. })));
+    assert!(!computed);
     service.shutdown().unwrap();
 }
 

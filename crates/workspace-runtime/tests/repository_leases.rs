@@ -595,6 +595,39 @@ impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for ObserveDr
 }
 
 #[cfg(feature = "lease-test-support")]
+struct FailDropUnlocks(Arc<AtomicUsize>);
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for FailDropUnlocks {
+    fn reached(&self, _phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {}
+
+    fn drop_unlock_failure(&self) -> Option<LeaseError> {
+        Some(LeaseError::StateUnavailable)
+    }
+
+    fn drop_unlock_report(&self, _error: &LeaseError) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn dropped_permit_reports_each_unlock_failure_with_a_handoff_descriptor() {
+    let (_root, scope, path) = setup();
+    let diagnostics = Arc::new(AtomicUsize::new(0));
+    let backend =
+        lease_backend(scope, &path).with_test_hook(Arc::new(FailDropUnlocks(diagnostics.clone())));
+    let permit = backend.try_acquire(request(&path)).unwrap();
+    let handoff = permit.in_process_handoff().unwrap();
+
+    drop(permit);
+
+    assert_eq!(diagnostics.load(Ordering::SeqCst), 2);
+    assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::Occupied)));
+    drop(handoff);
+}
+
+#[cfg(feature = "lease-test-support")]
 #[test]
 fn dropped_permit_reports_release_record_failure() {
     let (_root, scope, path) = setup();

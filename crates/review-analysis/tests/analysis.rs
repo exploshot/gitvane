@@ -30,6 +30,7 @@ const INITIAL_FILES: &[(&str, &str)] = &[
     ("src/large.rs", "pub fn old_large() {}\n"),
     ("src/lib.rs", "pub fn old_runtime() {}\n"),
     ("src/style.rs", "let value=1;\n"),
+    ("src/selectors.css", ".foo .bar { color: red; }\n"),
     ("stories/button.stories.ts", "export const Old = {};\n"),
     ("tests/lib_test.rs", "fn old_test() {}\n"),
     ("types/model.d.ts", "export type Model = string;\n"),
@@ -47,6 +48,7 @@ const UPDATED_FILES: &[(&str, &str)] = &[
     ("src/large.rs", "pub fn new_large() {}\n"),
     ("src/lib.rs", "pub fn new_runtime() { println!(\"changed\"); }\n"),
     ("src/style.rs", "let value = 1;\n"),
+    ("src/selectors.css", ".foo.bar { color: red; }\n"),
     ("stories/button.stories.ts", "export const New = {};\n"),
     ("tests/lib_test.rs", "fn new_test() { assert!(true); }\n"),
     ("types/model.d.ts", "export type Model = number;\n"),
@@ -381,6 +383,57 @@ fn partition_precedes_detail_and_first_stack_publishes_while_others_remain_pendi
 }
 
 #[test]
+fn oversized_anchor_revision_fails_before_publication_begins() {
+    let fixture = fixture();
+    let repository = Repository::open(fixture.directory.path()).expect("open fixture repository");
+    let unchanged_line = "xxxxx\n";
+    let unchanged_line_count = git_engine::MAX_BLOB_TEXT_BYTES / unchanged_line.len() + 1;
+    let oversized_prefix = unchanged_line.repeat(unchanged_line_count);
+    fs::write(
+        fixture.directory.path().join("src/oversized.txt"),
+        format!("{oversized_prefix}old\n"),
+    )
+    .expect("write oversized base blob");
+    let base_oid = commit(&repository, "oversized base");
+    fs::write(
+        fixture.directory.path().join("src/oversized.txt"),
+        format!("{oversized_prefix}new\n"),
+    )
+    .expect("write oversized head blob");
+    let head_oid = commit(&repository, "replacement head");
+    let mut inventory = fixture.inventory.clone();
+    inventory.scope.base_oid = base_oid;
+    inventory.scope.head_oid = head_oid;
+    inventory.files = vec![ReviewInventoryFile {
+        id: "oversized-file".to_string(),
+        path: "src/oversized.txt".to_string(),
+        previous_path: None,
+        line_coverage: ReviewFileLineCoverage::Complete,
+    }];
+    assert!(inventory.files.len() >= 1);
+    let mut began = false;
+    let mut published = 0;
+    let result = analyze_pull_request_with_rules_and_publication(
+        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+        &inventory,
+        &ReviewOrderRuleTable::default(),
+        &shared_errors::ReviewOrderRuleSource::Global,
+        &mut |_, _, _, _| Ok(()),
+        &mut |_| {
+            began = true;
+            Ok("generation".to_owned())
+        },
+        &mut |_| {
+            published += 1;
+            Ok(())
+        },
+    );
+    assert!(result.is_err());
+    assert!(!began);
+    assert_eq!(published, 0);
+}
+
+#[test]
 fn no_text_coverage_requires_matching_local_provenance() {
     let fixture = empty_file_fixture();
     let repository_path = fixture.directory.path().to_str().expect("fixture path is UTF-8");
@@ -472,6 +525,7 @@ fn mixed_fixture_classification_and_unavailable_coverage_are_exact() {
         ("src/imports.ts", ReviewChangeKind::Imports),
         ("src/blank.rs", ReviewChangeKind::Formatting),
         ("src/semantic.js", ReviewChangeKind::Runtime),
+        ("src/selectors.css", ReviewChangeKind::Runtime),
         ("src/large.rs", ReviewChangeKind::Runtime),
         ("src/lib.rs", ReviewChangeKind::Runtime),
         ("src/style.rs", ReviewChangeKind::Formatting),

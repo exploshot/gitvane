@@ -381,6 +381,12 @@ fn path_kind(path: &str) -> Option<ReviewChangeKind> {
     None
 }
 
+fn stylesheet_path(path: &str) -> bool {
+    [".css", ".scss", ".sass", ".less"]
+        .iter()
+        .any(|extension| path.to_ascii_lowercase().ends_with(extension))
+}
+
 fn import_line(line: &str) -> bool {
     let trimmed = line.trim();
     trimmed.starts_with("import ")
@@ -464,6 +470,7 @@ fn formatting_hunk(hunk: &DiffHunk) -> bool {
 
 fn classify_hunk(
     path_classification: Option<ReviewChangeKind>,
+    stylesheet: bool,
     hunk: &DiffHunk,
 ) -> ReviewChangeKind {
     if let Some(kind) = path_classification {
@@ -482,7 +489,7 @@ fn classify_hunk(
     if any_import && all_import_or_blank {
         return ReviewChangeKind::Imports;
     }
-    if has_changed && formatting_hunk(hunk) {
+    if has_changed && !stylesheet && formatting_hunk(hunk) {
         return ReviewChangeKind::Formatting;
     }
     ReviewChangeKind::Runtime
@@ -676,6 +683,7 @@ fn build_file(
     diff_file: Option<&DiffFile>,
 ) -> Result<FileDraft> {
     let path_classification = path_kind(&inventory_file.path);
+    let stylesheet = stylesheet_path(&inventory_file.path);
     let section_anchors = Vec::new();
     let mut sections = Vec::new();
     if inventory_file.line_coverage == ReviewFileLineCoverage::Complete {
@@ -711,7 +719,7 @@ fn build_file(
             sections.push(SectionFacts {
                 id,
                 content_anchor,
-                change_kind: classify_hunk(path_classification, hunk),
+                change_kind: classify_hunk(path_classification, stylesheet, hunk),
                 tokens: tokenize_hunk(
                     &inventory_file.path,
                     hunk,
@@ -969,6 +977,9 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         relations: graph.relations.clone(),
         relations_truncated: graph.relations_truncated,
     };
+    for draft in drafts.iter_mut() {
+        materialize_file_anchors(draft, diff, base_reader, head_reader, &inventory.scope)?;
+    }
     let generation = begin(&analysis)?;
     let file_stacks = analysis
         .stacks
@@ -1008,7 +1019,6 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             let draft = drafts
                 .get_mut(*index)
                 .ok_or_else(|| invalid("review stack file draft is unavailable"))?;
-            materialize_file_anchors(draft, diff, base_reader, head_reader, &inventory.scope)?;
             let members = sections_by_file
                 .get(*index)
                 .ok_or_else(|| invalid("review file section nodes are unavailable"))?;

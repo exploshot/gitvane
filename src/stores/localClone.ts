@@ -9,6 +9,7 @@ import type { IpcError, LocalCloneProgressEvent } from '@/types/generated/bindin
 
 export const MAX_PENDING_EVENTS_PER_JOB = 16
 export const MAX_PENDING_JOB_IDS = 8
+export const MAX_RETAINED_TERMINAL_JOBS = 32
 
 export interface LocalCloneJobRecord extends CloneProgressJob {
   headOid: string | null
@@ -90,7 +91,7 @@ export const useLocalCloneStore = defineStore('localClone', {
           this.cancelErrors[jobId] = { code: 'ipc', message: LOCAL_CLONE_COPY.cancelRefused }
           return false
         }
-        job.status = 'cancelling'
+        if (!TERMINAL_STATUSES.includes(job.status)) job.status = 'cancelling'
         return true
       } catch (reason: unknown) {
         this.cancelErrors[jobId] = toIpcError(reason, LOCAL_CLONE_COPY.cancelRefused)
@@ -113,6 +114,15 @@ export const useLocalCloneStore = defineStore('localClone', {
       }
       if (TERMINAL_STATUSES.includes(job.status)) return
       applyCloneUpdate(job, event.update)
+      if (TERMINAL_STATUSES.includes(job.status)) {
+        const terminalJobIds = Object.values(this.jobs)
+          .filter(candidate => TERMINAL_STATUSES.includes(candidate.status))
+          .map(candidate => candidate.jobId)
+        while (terminalJobIds.length > MAX_RETAINED_TERMINAL_JOBS) {
+          const oldestJobId = terminalJobIds.shift()
+          if (oldestJobId !== undefined) delete this.jobs[oldestJobId]
+        }
+      }
     },
   },
 })

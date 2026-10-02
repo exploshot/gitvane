@@ -626,10 +626,11 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
                             })
                             .copied();
                     }
-                    if target.is_none() && path_extension(&resolved) == Some(JAVASCRIPT_EXTENSION) {
-                        if let Some(typescript_key) = resolved.strip_suffix(JAVASCRIPT_SUFFIX) {
-                            target = by_typescript_key.get(typescript_key).copied();
-                        }
+                    if target.is_none()
+                        && path_extension(&resolved) == Some(JAVASCRIPT_EXTENSION)
+                        && let Some(typescript_key) = resolved.strip_suffix(JAVASCRIPT_SUFFIX)
+                    {
+                        target = by_typescript_key.get(typescript_key).copied();
                     }
                 }
                 let Some(target) = target.filter(|index| *index != importer_index) else {

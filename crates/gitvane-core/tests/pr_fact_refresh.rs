@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -52,6 +53,20 @@ struct FixedClock;
 impl Clock for FixedClock {
     fn unix_seconds(&self) -> shared_errors::Result<i64> {
         Ok(TEST_TIMESTAMP)
+    }
+}
+
+struct FailAfterSetupClock {
+    calls: AtomicUsize,
+}
+
+impl Clock for FailAfterSetupClock {
+    fn unix_seconds(&self) -> shared_errors::Result<i64> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) < 2 {
+            Ok(TEST_TIMESTAMP)
+        } else {
+            Err(Error::Validation { reason: "clock unavailable".to_owned() })
+        }
     }
 }
 
@@ -122,6 +137,47 @@ fn github_page(mergeable: Value) -> TransportResult {
             }
         }
     }))
+}
+
+#[tokio::test]
+async fn pull_request_sync_clock_failure_records_failed_state_at_last_valid_time() {
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(vec![github_page(json!("MERGEABLE"))].into()),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = github_connection_with_transport(transport);
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_owned(),
+        full_path: "example/project".to_owned(),
+        web_url: "https://github.com/example/project".to_owned(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+    let clock = FailAfterSetupClock { calls: AtomicUsize::new(0) };
+
+    let result = sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &clock,
+    )
+    .await;
+
+    assert!(matches!(result, Err(Error::Validation { reason }) if reason == "clock unavailable"));
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    let population = targets.targets.len();
+    assert_eq!(population, 1);
+    let scope = store::PullRequestSyncScope {
+        provider_account_id: targets.targets[0].provider_account_id.clone(),
+        provider_repository_id: targets.targets[0].provider_repository_id.clone(),
+    };
+    let sync = sql.find_pull_request_sync_state(scope).await.unwrap().expect("sync state");
+    assert_eq!(sync.status, store::PullRequestSyncStatus::Failed);
+    assert!(sync.failure.is_some());
+    assert_eq!(sync.last_attempt_at, TEST_TIMESTAMP);
 }
 
 fn github_repository_response() -> TransportResult {

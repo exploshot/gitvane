@@ -38,6 +38,8 @@ const PROJECT_LIST_CACHE_AGE_SECONDS: u64 = 10 * 60;
 const ISSUE_PREFIX_COMMIT_WINDOW: usize = git_engine::MAX_COMMIT_GRAPH_NODES;
 const MAX_PREFIX_BYTES: usize = 16;
 const MAX_ISSUE_DIGITS: usize = 10;
+pub const MAX_ISSUE_PREFIX_SCAN_BYTES: usize = 65_536;
+pub const MAX_DETECTED_ISSUE_PREFIXES: usize = 256;
 
 pub type IssueListKey = (String, String, String, String, TrackerIssueQuery, u32);
 
@@ -604,7 +606,23 @@ pub fn branch_issue_short_name(branch: &BranchRef) -> Option<&str> {
 
 pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut prefixes = HashMap::<String, (usize, usize)>::new();
+    let mut remaining_scan_bytes = MAX_ISSUE_PREFIX_SCAN_BYTES;
     for text in texts {
+        if remaining_scan_bytes == 0 {
+            break;
+        }
+        let scanned_bytes = if text.len() <= remaining_scan_bytes {
+            text.len()
+        } else {
+            text.char_indices()
+                .take_while(|(index, character)| {
+                    index + character.len_utf8() <= remaining_scan_bytes
+                })
+                .last()
+                .map_or(0, |(index, character)| index + character.len_utf8())
+        };
+        remaining_scan_bytes -= scanned_bytes;
+        let text = &text[..scanned_bytes];
         for (start, _) in text.match_indices('-') {
             let left = &text[..start];
             let prefix = left
@@ -632,6 +650,14 @@ pub fn detected_prefixes<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<St
                         !character.is_ascii_alphanumeric() && character != '_'
                     });
             if valid {
+                if prefixes.len() == MAX_DETECTED_ISSUE_PREFIXES {
+                    if let Some((_, (count, _))) =
+                        prefixes.iter_mut().find(|(key, _)| key.eq_ignore_ascii_case(prefix))
+                    {
+                        *count += 1;
+                    }
+                    continue;
+                }
                 let position = prefixes.len();
                 prefixes.entry(prefix.to_ascii_uppercase()).or_insert((0, position)).0 += 1;
             }

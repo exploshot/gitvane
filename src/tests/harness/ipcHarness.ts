@@ -24,6 +24,8 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  loadRecentRepositories: notFixtured('loadRecentRepositories'),
+  replaceRecentRepositories: notFixtured('replaceRecentRepositories'),
   listDroppedEntityChanges: notFixtured('listDroppedEntityChanges'),
   markDroppedEntityChangeReviewed: notFixtured('markDroppedEntityChangeReviewed'),
   listStacksForRepository: notFixtured('listStacksForRepository'),

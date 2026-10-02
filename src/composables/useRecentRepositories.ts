@@ -86,7 +86,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     }
     loading = (async () => {
       try {
-        const result = await commands.loadRecentRepositories({ profile, legacyEntries: readRecentRepositories() })
+        const result = await commands.loadRecentRepositories(profile, readRecentRepositories())
         if (result.status === 'error' || !Array.isArray(result.data) || !result.data.every(isRecentRepository)) {
           storageUnavailable.value = true
           return
@@ -118,7 +118,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
         const count = pending.length
         const entries = [...repositories.value]
         try {
-          const result = await commands.replaceRecentRepositories({ profile, entries })
+          const result = await commands.replaceRecentRepositories(profile, entries)
           if (result.status === 'error') {
             storageUnavailable.value = true
             return
@@ -151,7 +151,6 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     const mutation: Mutation = { kind: 'remove', path }
     repositories.value = applyMutation(repositories.value, mutation)
     pending.push(mutation)
-    void flush()
     return removed
   }
 
@@ -162,7 +161,6 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     const mutation: Mutation = { kind: 'record', entry: restored }
     repositories.value = applyMutation(repositories.value, mutation)
     pending.push(mutation)
-    void flush()
     return true
   }
 

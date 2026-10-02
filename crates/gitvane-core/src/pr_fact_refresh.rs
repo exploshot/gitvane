@@ -25,7 +25,7 @@ pub struct PrFactRefreshEvent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PrFactRefreshOutcome {
     Succeeded,
     SyncFailed { error_code: Option<String> },

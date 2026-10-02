@@ -155,6 +155,35 @@ fn single_file_fixture() -> Fixture {
     }
 }
 
+fn rust_import_fixture(head_content: &str) -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    write_files(directory.path(), &[("src/lib.rs", "pub fn value() -> u8 { 1 }\n")]);
+    let base_oid = commit(&repository, "base");
+    write_files(directory.path(), &[("src/lib.rs", head_content)]);
+    let head_oid = commit(&repository, "head");
+    Fixture {
+        directory,
+        inventory: ReviewAnalysisInventory {
+            scope: ReviewAnalysisScope {
+                provider_kind: ProviderKind::GitHub,
+                provider_account_id: "account-1".to_string(),
+                provider_repository_id: "repository-1".to_string(),
+                pull_request_id: "pull-request-1".to_string(),
+                base_oid,
+                head_oid,
+            },
+            completeness: ReviewInventoryCompleteness::Complete,
+            files: vec![ReviewInventoryFile {
+                id: "file-0001".to_string(),
+                path: "src/lib.rs".to_string(),
+                previous_path: None,
+                line_coverage: ReviewFileLineCoverage::Complete,
+            }],
+        },
+    }
+}
+
 fn empty_file_fixture() -> Fixture {
     let directory = tempfile::tempdir().expect("create fixture directory");
     let repository = Repository::init(directory.path()).expect("initialize fixture repository");
@@ -296,6 +325,26 @@ fn small_text_pr_builds_real_old_and_new_anchors() {
     assert_eq!(sides, vec![shared_types::DiffSide::Old, shared_types::DiffSide::New]);
     assert!(anchors.iter().all(|anchor| anchor.context_hash.len() == 64));
     assert!(anchors.iter().all(|anchor| anchor.target_hash.len() == 64));
+}
+
+#[test]
+fn rust_imports_beyond_the_nesting_limit_are_rejected() {
+    const EXCESSIVE_IMPORT_NESTING_DEPTH: usize = 128;
+
+    let import = format!(
+        "use {}leaf{};\npub fn value() -> u8 {{ 2 }}\n",
+        "{".repeat(EXCESSIVE_IMPORT_NESTING_DEPTH),
+        "}".repeat(EXCESSIVE_IMPORT_NESTING_DEPTH),
+    );
+    let fixture = rust_import_fixture(&import);
+    let result = analyze_pull_request(
+        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
+        &fixture.inventory,
+    );
+
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason.contains("maximum nesting depth"))
+    );
 }
 
 #[test]

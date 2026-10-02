@@ -17,6 +17,7 @@ import {
 } from '@/constants/reviewCanvas'
 
 const WHEEL_DELTA_MODE_LINE = 1
+const WHEEL_DELTA_MODE_PAGE = 2
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 const PANNABLE_POINTER_BUTTONS: readonly number[] = [0, 1]
 
@@ -96,7 +97,10 @@ function wheelScrollsInsideCard(event: WheelEvent, card: HTMLElement): boolean {
   return false
 }
 
-function wheelDelta(event: WheelEvent): ReviewCanvasPoint {
+function wheelDelta(event: WheelEvent, width: number, height: number): ReviewCanvasPoint {
+  if (event.deltaMode === WHEEL_DELTA_MODE_PAGE) {
+    return { x: event.deltaX * width, y: event.deltaY * height }
+  }
   const scale = event.deltaMode === WHEEL_DELTA_MODE_LINE ? DIFF_VIEWPORT.rowHeight : REVIEW_CANVAS_PAN_WHEEL_FACTOR
   return { x: event.deltaX * scale, y: event.deltaY * scale }
 }
@@ -297,7 +301,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     if (card !== null && wheelScrollsInsideCard(event, card)) return
     event.preventDefault()
     if (card !== null) return
-    const delta = wheelDelta(event)
+    const delta = wheelDelta(event, elementWidth.value, elementHeight.value)
     panBy(-delta.x, -delta.y)
   }
 

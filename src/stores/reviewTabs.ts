@@ -252,6 +252,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         }
         if (record.detail?.request.headOid !== result.data.request.headOid) delete this.jobLogs[id]
         record.detail = result.data
+        for (const head of Object.keys(record.drafts)) {
+          if (head !== result.data.request.headOid) delete record.drafts[head]
+        }
         record.filesTruncated = 0
         record.pageCounts = { files: 1, comments: 1, checks: 1, statuses: 1 }
         const diagnostics = [...result.data.diagnostics]

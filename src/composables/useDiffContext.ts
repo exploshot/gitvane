@@ -156,8 +156,11 @@ export function useDiffContext(
     const gap = original.find(item => item.id === id)
     if (gap === undefined) return
     const pending = requests.get(id)
-    if (pending !== undefined) pending.cancelled = true
-    replace(id, () => ({ ...gap, loading: pending !== undefined }))
+    if (pending !== undefined) {
+      pending.cancelled = true
+      requests.delete(id)
+    }
+    replace(id, () => ({ ...gap, loading: false }))
   }
 
   function showLessAll(): void { for (const gap of original) showLess(gap.id) }

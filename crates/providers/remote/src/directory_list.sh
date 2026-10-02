@@ -29,6 +29,22 @@ case "$target" in /*) ;; *) exit "$refused_exit" ;; esac
 [ -r "$target" ] && [ -x "$target" ] || exit "$denied_exit"
 printf 'GITVANE_DIR_V1\0%s\0' "$target"
 find -H "$target" -mindepth 1 -maxdepth 1 \
-    -printf 'e\0%y\0%f\0' \
-    '(' -type d -exec test -e '{}/.git' ';' -printf 'g\0%f\0' ')' \
+    -exec sh -ec '
+        for entry do
+            name=${entry##*/}
+            if [ -L "$entry" ]; then
+                kind=l
+            elif [ -d "$entry" ]; then
+                kind=d
+            elif [ -f "$entry" ]; then
+                kind=f
+            else
+                kind=u
+            fi
+            printf "e\0%s\0%s\0" "$kind" "$name"
+            if [ "$kind" = d ] && [ -e "$entry/.git" ]; then
+                printf "g\0%s\0" "$name"
+            fi
+        done
+    ' sh '{}' + \
     || exit "$incomplete_exit"

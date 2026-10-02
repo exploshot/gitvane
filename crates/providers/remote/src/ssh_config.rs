@@ -2,11 +2,13 @@ use shared_errors::SshConfigError as Error;
 use shared_types::remote_connect::{MAX_SSH_CONFIG_HOSTS, SshConfigHost, SshConfigHosts};
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Error>;
 
 pub const MAX_FILE_BYTES: usize = 1_048_576;
+const MAX_READ_BYTES: u64 = MAX_FILE_BYTES as u64 + 1;
 pub const MAX_LINE_BYTES: usize = 8192;
 const MAX_HOSTS: usize = MAX_SSH_CONFIG_HOSTS;
 pub const MAX_INCLUDE_DEPTH: usize = 8;
@@ -79,13 +81,17 @@ fn read_capped(path: &Path) -> Result<ReadOutcome> {
     if metadata.len() > MAX_FILE_BYTES as u64 {
         return Err(Error::TooLarge { maximum: MAX_FILE_BYTES });
     }
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(ReadOutcome::Absent);
         }
         Err(source) => return Err(Error::Unreadable { source }),
     };
+    let mut bytes = Vec::new();
+    file.take(MAX_READ_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(|source| Error::Unreadable { source })?;
     if bytes.len() > MAX_FILE_BYTES {
         return Err(Error::TooLarge { maximum: MAX_FILE_BYTES });
     }

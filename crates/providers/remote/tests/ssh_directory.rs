@@ -235,6 +235,21 @@ async fn listing_flags_repositories_and_classifies_every_entry_kind() {
 }
 
 #[tokio::test]
+async fn directory_listing_uses_only_portable_find_output() {
+    let script = include_str!("../src/directory_list.sh");
+    assert!(!script.contains("-printf"), "GNU-only find output is unsupported on macOS");
+
+    let fixture = Fixture::new();
+    let base = build_base(&fixture);
+    let on_disk = population(&base);
+    assert!(on_disk >= 2, "fixture must contain multiple entry kinds");
+    let listing = list(&fixture, text(&base)).await.expect("portable directory listing");
+    assert_eq!(listing.entries.len(), on_disk);
+    assert!(listing.entries.iter().any(|entry| entry.is_git_repository));
+    assert!(listing.entries.iter().any(|entry| entry.kind == RemoteEntryKind::Symlink));
+}
+
+#[tokio::test]
 async fn listing_reports_non_utf8_entry_names_as_omitted() {
     let fixture = Fixture::new();
     let base = fixture.base();

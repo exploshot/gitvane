@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { MAX_LINE_NUMBER } from '@/constants/diff'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 
 describe('parseProviderPatch', () => {
@@ -56,6 +57,12 @@ describe('parseProviderPatch', () => {
 
     expect(hunks).toHaveLength(1)
     expect(hunks[0]!.oldStart).toBe(8)
+  })
+
+  it('rejects hunk ranges that produce zero or out-of-range line numbers', () => {
+    expect(parseProviderPatch('@@ -0,0 +0,1 @@\n+x')).toEqual([])
+    expect(parseProviderPatch('@@ -0,1 +1,0 @@\n-x')).toEqual([])
+    expect(parseProviderPatch(`@@ -1,0 +${MAX_LINE_NUMBER},2 @@\n+x\n+y`)).toEqual([])
   })
 
   it('rejects malformed no-newline markers', () => {

@@ -19,6 +19,11 @@ function stripTrailingNewline(lines: DiffLine[]): void {
   lines[lines.length - 1] = { ...last, content, rawContent: toRawContent(content) }
 }
 
+function validHunkRange(start: number, count: number): boolean {
+  return start >= 0 && count >= 0 && start <= MAX_LINE_NUMBER && count <= MAX_LINE_NUMBER
+    && (count === 0 || (start > 0 && count - 1 <= MAX_LINE_NUMBER - start))
+}
+
 // see NGG-231: provider patches are untrusted text, parsed defensively —
 // a malformed hunk header is skipped rather than throwing.
 export function parseProviderPatch(patch: string | null): DiffHunk[] {
@@ -35,8 +40,7 @@ export function parseProviderPatch(patch: string | null): DiffHunk[] {
     const newStart = Number(match[3])
     const newLines = match[4] === undefined ? 1 : Number(match[4])
     if (![oldStart, oldLines, newStart, newLines].every(Number.isSafeInteger)
-      || oldStart > MAX_LINE_NUMBER || newStart > MAX_LINE_NUMBER
-      || oldLines > MAX_LINE_NUMBER || newLines > MAX_LINE_NUMBER) { index += 1; continue }
+      || !validHunkRange(oldStart, oldLines) || !validHunkRange(newStart, newLines)) { index += 1; continue }
     const lines: DiffLine[] = []
     let oldCursor = oldStart
     let newCursor = newStart
@@ -58,10 +62,20 @@ export function parseProviderPatch(patch: string | null): DiffHunk[] {
         continue
       }
       const content = `${row.slice(1)}\n`
-      if (marker === '+') { pushLine(lines, 'addition', null, newCursor, content); newCursor += 1 }
-      else if (marker === '-') { pushLine(lines, 'deletion', oldCursor, null, content); oldCursor += 1 }
-      else if (marker === ' ') { pushLine(lines, 'context', oldCursor, newCursor, content); oldCursor += 1; newCursor += 1 }
-      else valid = false
+      if (marker === '+') {
+        if (newCursor <= 0 || newCursor > MAX_LINE_NUMBER) valid = false
+        else pushLine(lines, 'addition', null, newCursor, content)
+        newCursor += 1
+      } else if (marker === '-') {
+        if (oldCursor <= 0 || oldCursor > MAX_LINE_NUMBER) valid = false
+        else pushLine(lines, 'deletion', oldCursor, null, content)
+        oldCursor += 1
+      } else if (marker === ' ') {
+        if (oldCursor <= 0 || oldCursor > MAX_LINE_NUMBER || newCursor <= 0 || newCursor > MAX_LINE_NUMBER) valid = false
+        else pushLine(lines, 'context', oldCursor, newCursor, content)
+        oldCursor += 1
+        newCursor += 1
+      } else valid = false
       index += 1
     }
     if (valid && oldCursor - oldStart === oldLines && newCursor - newStart === newLines) {

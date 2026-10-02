@@ -279,16 +279,17 @@ function overflowRelationAnalysis(): ReviewAnalysis {
 
 function focusedOverflowRelationAnalysis(): ReviewAnalysis {
   const plan = largeAnalysis()
-  const focusFile = plan.files[0]
+  const files = plan.files.map((file, index) => ({ ...file, ranking: { ...file.ranking, orderRank: index } }))
+  const focusFile = files[0]
   if (focusFile === undefined) throw new Error('Missing focused relation file')
-  const relations: ReviewRelation[] = plan.files.slice(1).map((file) => ({
+  const relations: ReviewRelation[] = files.slice(1).map((file) => ({
     fromNodeId: { kind: 'file', fileId: focusFile.id },
     toNodeId: { kind: 'file', fileId: file.id },
     kind: RELATION_EDGE_TEST_KIND,
     weight: REVIEW_RELATION_KIND_WEIGHTS[RELATION_EDGE_TEST_KIND],
     evidence: { kind: 'sharedSymbol', symbol: file.id },
   }))
-  return { ...plan, relations }
+  return { ...plan, files, relations }
 }
 
 function largeAnalysis(): ReviewAnalysis {
@@ -1220,13 +1221,18 @@ describe('constellation QA regressions', () => {
     const plan = focusedOverflowRelationAnalysis()
     expect(plan.relations.length).toBeGreaterThan(REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    api(wrapper).zoomToFit()
+    await nextTick()
     const focus = wrapper.get('[data-review-canvas-node="section:file-0:section-0"]')
     await focus.trigger('mouseenter')
     const rendered = wrapper.findAll('.review-constellation-relation-edge')
     expect(rendered.length).toBeGreaterThan(0)
-    expect(rendered.length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES)
+    expect(rendered).toHaveLength(REVIEW_CANVAS_MAX_RENDERED_RELATION_EDGES)
     const renderedIds = rendered.map((edge) => edge.attributes('data-review-canvas-relation-edge'))
     expect(new Set(renderedIds).size).toBe(rendered.length)
+    const lexicalTail = [...plan.files.slice(1)].sort((left, right) => left.id.localeCompare(right.id)).at(-1)
+    if (lexicalTail === undefined) throw new Error('Missing relation endpoint')
+    expect(renderedIds).toContain(`relation:file:file-0->file:${lexicalTail.id}:${RELATION_EDGE_TEST_KIND}`)
   })
 
   it('omits a focused relation when both endpoints are outside the actual viewport', async () => {

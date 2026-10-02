@@ -45,6 +45,7 @@ it('returns a typed error when the seed filter changes during every graph reques
     status: 'error',
     error: { code: 'ipc', message: GRAPH_SEED_FILTER.refreshChanged },
   })
+  expect(getCommitGraph.mock.calls.length).toBeGreaterThan(1)
   expect(getCommitGraph).toHaveBeenCalledTimes(GRAPH_SEED_FILTER.maxFetchAttempts)
 })
 

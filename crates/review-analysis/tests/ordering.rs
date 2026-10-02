@@ -79,6 +79,12 @@ const EXPECTED_RELATED_STACK_FLOOR: usize = 1;
 const DERIVATION_SOURCE_GLOB: &str = "src/[c]aller_one.rs";
 const DERIVATION_DERIVED_GLOB: &str = "src/[c]aller_two.rs";
 const EXPECTED_DERIVATION_RELATION_COUNT: usize = 1;
+const SCRIPT_IMPORT_FIXTURE_FILE_COUNT: usize = 3;
+const OVER_LIMIT_IMPORT_FIXTURE_FILE_COUNT: usize = 2;
+const CONFIG_CONSUMER_FIXTURE_FILE_COUNT: usize = 2;
+const MAX_SCRIPT_IMPORT_SEGMENTS: usize = 16;
+const OVER_LIMIT_SCRIPT_IMPORT_SEGMENTS: usize = MAX_SCRIPT_IMPORT_SEGMENTS + 1;
+const CONFIG_CONSUMER_SECTION_COUNT: usize = 1;
 
 struct Fixture {
     directory: TempDir,
@@ -628,6 +634,139 @@ fn rules_with(
     overrides: Vec<ReviewOrderRuleOverride>,
 ) -> ReviewOrderRules {
     ReviewOrderRules { version: REVIEW_ORDER_RULE_TABLE_VERSION, global, overrides }
+}
+
+#[test]
+fn script_imports_prefer_an_explicit_extension_match() {
+    const IMPORTER: &str = "src/importer.ts";
+    const JAVASCRIPT: &str = "src/foo.js";
+    const JSON: &str = "src/foo.json";
+    const EXPECTED_IMPORT_RELATIONS: usize = 1;
+
+    let fixture = dynamic_fixture(
+        &[
+            (IMPORTER.to_string(), "export const old = 0;\n".to_string()),
+            (JAVASCRIPT.to_string(), "export const oldJs = 0;\n".to_string()),
+            (JSON.to_string(), "export const oldJson = 0;\n".to_string()),
+        ],
+        &[
+            (
+                IMPORTER.to_string(),
+                "import value from './foo.json';\nexport { value };\n".to_string(),
+            ),
+            (JAVASCRIPT.to_string(), "export const newJs = 1;\n".to_string()),
+            (JSON.to_string(), "export const newJson = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let module_relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::ModuleImport)
+        .collect::<Vec<_>>();
+    let json_target = file_node(&analysis, JSON);
+    let javascript_target = file_node(&analysis, JAVASCRIPT);
+    let importer = file_node(&analysis, IMPORTER);
+
+    assert!(analysis.files.len() >= SCRIPT_IMPORT_FIXTURE_FILE_COUNT);
+    assert!(module_relations.len() >= EXPECTED_IMPORT_RELATIONS);
+    assert_eq!(
+        module_relations
+            .iter()
+            .filter(|relation| {
+                relation.from_node_id == json_target && relation.to_node_id == importer
+            })
+            .count(),
+        EXPECTED_IMPORT_RELATIONS,
+    );
+    assert_eq!(
+        module_relations
+            .iter()
+            .filter(|relation| {
+                relation.from_node_id == javascript_target && relation.to_node_id == importer
+            })
+            .count(),
+        0,
+    );
+}
+
+#[test]
+fn script_imports_over_the_segment_limit_are_not_resolved_by_prefix() {
+    const IMPORTER: &str = "src/importer.ts";
+    let segments = (0..OVER_LIMIT_SCRIPT_IMPORT_SEGMENTS)
+        .map(|index| format!("part{index}"))
+        .collect::<Vec<_>>();
+    let truncated_path = format!("src/{}.ts", segments[..MAX_SCRIPT_IMPORT_SEGMENTS].join("/"));
+    let specifier = format!("./{}", segments.join("/"));
+    let fixture = dynamic_fixture(
+        &[
+            (IMPORTER.to_string(), "export const old = 0;\n".to_string()),
+            (truncated_path.clone(), "export const oldTarget = 0;\n".to_string()),
+        ],
+        &[
+            (
+                IMPORTER.to_string(),
+                format!("import value from '{specifier}';\nexport {{ value }};\n"),
+            ),
+            (truncated_path, "export const newTarget = 1;\n".to_string()),
+        ],
+    );
+    let analysis = analyze(&fixture);
+    let module_relation_count = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::ModuleImport)
+        .count();
+
+    assert!(analysis.files.len() >= OVER_LIMIT_IMPORT_FIXTURE_FILE_COUNT);
+    assert_eq!(module_relation_count, 0);
+}
+
+#[test]
+fn configuration_consumers_receive_a_configuration_title() {
+    const CONFIG_PATH: &str = "config/app.json";
+    const CONSUMER_PATH: &str = "src/settings.ts";
+    const EXPECTED_CONFIG_RELATIONS: usize = 1;
+
+    let fixture = dynamic_fixture(
+        &[
+            (CONFIG_PATH.to_string(), "{\"enabled\":false}\n".to_string()),
+            (CONSUMER_PATH.to_string(), "export const enabled = false;\n".to_string()),
+        ],
+        &[
+            (CONFIG_PATH.to_string(), "{\"enabled\":true}\n".to_string()),
+            (CONSUMER_PATH.to_string(), "export const enabled = true;\n".to_string()),
+        ],
+    );
+    let rules = rules_with(
+        ReviewOrderRuleTable {
+            derivations: vec![ReviewDerivationRule {
+                kind: ReviewRelationKind::ConfigConsumer,
+                source_glob: CONFIG_PATH.to_string(),
+                derived_glob: CONSUMER_PATH.to_string(),
+            }],
+            ..Default::default()
+        },
+        Vec::new(),
+    );
+    let analysis = analyze_with(&fixture, &rules);
+    let consumer = file_of(&analysis, CONSUMER_PATH);
+    let section_titles = consumer
+        .section_tree
+        .as_ref()
+        .map(|tree| tree.sections.iter().map(|section| section.title.as_str()).collect::<Vec<_>>())
+        .expect("consumer file has changed sections");
+    let config_relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| relation.kind == ReviewRelationKind::ConfigConsumer)
+        .count();
+
+    assert!(analysis.files.len() >= CONFIG_CONSUMER_FIXTURE_FILE_COUNT);
+    assert!(config_relations >= EXPECTED_CONFIG_RELATIONS);
+    assert_eq!(config_relations, EXPECTED_CONFIG_RELATIONS);
+    assert!(section_titles.len() >= CONFIG_CONSUMER_SECTION_COUNT);
+    assert_eq!(section_titles, vec!["Consumes configuration from app.json"]);
 }
 
 #[test]

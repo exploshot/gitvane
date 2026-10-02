@@ -409,12 +409,16 @@ fn script_import_candidate(importer: &str, specifier: &str) -> Option<String> {
     if !specifier.starts_with(RELATIVE_SELF) {
         return None;
     }
+    let segments = specifier.split('/').filter(|segment| !segment.is_empty()).collect::<Vec<_>>();
+    if segments.len() > MAX_IMPORT_SEGMENTS {
+        return None;
+    }
     let mut components = path_directory(importer)
         .split('/')
         .filter(|component| !component.is_empty())
         .map(str::to_string)
         .collect::<Vec<_>>();
-    for segment in specifier.split('/').take(MAX_IMPORT_SEGMENTS) {
+    for segment in segments {
         match segment {
             RELATIVE_SELF => {}
             RELATIVE_PARENT => {
@@ -603,11 +607,16 @@ fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut Rela
                 if target.is_none()
                     && let Some(resolved) = script_import_candidate(&file.path, specifier)
                 {
-                    let resolved = script_resolution_key(&resolved);
-                    target = by_script_key
-                        .get(&resolved)
-                        .or_else(|| by_script_key.get(&format!("{resolved}{SCRIPT_INDEX_SUFFIX}")))
-                        .copied();
+                    target = by_path.get(resolved.as_str()).copied();
+                    if target.is_none() {
+                        let resolved = script_resolution_key(&resolved);
+                        target = by_script_key
+                            .get(&resolved)
+                            .or_else(|| {
+                                by_script_key.get(&format!("{resolved}{SCRIPT_INDEX_SUFFIX}"))
+                            })
+                            .copied();
+                    }
                 }
                 let Some(target) = target.filter(|index| *index != importer_index) else {
                     continue;

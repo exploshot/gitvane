@@ -18,6 +18,7 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const WAIT: Duration = Duration::from_secs(15);
+const SHUTDOWN_RETRY_TEST_DEADLINE: Duration = Duration::from_millis(20);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 const FIXTURE_REPO_GRANT: &str = "fixture-grant-one";
 const FIXTURE_HOST_GRANT: &str = "fixture-host-grant-one";
@@ -25,6 +26,17 @@ const FIXTURE_CLONE_JOB_ID: &str = "fixture-clone-job-000001";
 const FIXTURE_CLONE_URL: &str = "https://127.0.0.1:1/repo.git";
 const FIXTURE_CLONE_DESTINATION: &str = "/srv/gitvane/fixture-repo";
 pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
+
+#[tokio::test]
+async fn second_client_shutdown_attempt_expires_at_its_deadline() {
+    let result = bounded_client_shutdown(
+        || async { std::future::pending::<Result<(), Error>>().await },
+        SHUTDOWN_RETRY_TEST_DEADLINE,
+    )
+    .await;
+    assert!(matches!(result, Err(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown })));
+}
+
 pub(super) fn window() -> (RemoteWindow, Collected) {
     let collected = Arc::new(Mutex::new(Vec::new()));
     let output = collected.clone();

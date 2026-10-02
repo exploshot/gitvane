@@ -14,7 +14,7 @@ const FIRST_QUEUE_VALUE: usize = 1;
 const OVERFLOW_QUEUE_VALUE: usize = 99;
 
 #[test]
-fn reconnect_queue_is_bounded_and_retains_overflow_reconnects() {
+fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
     let (queue, mut receiver) = ReconnectQueue::new();
     let first_key = ("session-0".to_owned(), "incarnation-0".to_owned());
     assert!(queue.reserve(&first_key));
@@ -24,31 +24,42 @@ fn reconnect_queue_is_bounded_and_retains_overflow_reconnects() {
     ));
     assert!(!queue.reserve(&first_key));
     let mut enqueued = 1;
-    for index in 1..RECONNECT_EVENT_CAPACITY {
+    for index in 1..MAX_PENDING_RECONNECT_EVENTS {
         let key = (format!("session-{index}"), format!("incarnation-{index}"));
         assert!(queue.reserve(&key));
         assert!(matches!(queue.push_reserved(key, index), QueuePush::Enqueued));
         enqueued += 1;
     }
-    assert_eq!(enqueued, RECONNECT_EVENT_CAPACITY);
+    assert_eq!(enqueued, MAX_PENDING_RECONNECT_EVENTS);
+    let pending = super::recover(&queue.pending);
+    assert!(pending.len() >= enqueued);
+    assert_eq!(pending.len(), MAX_PENDING_RECONNECT_EVENTS);
+    drop(pending);
     let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
-    assert!(queue.reserve(&overflow_key));
-    match queue.push_reserved(overflow_key.clone(), OVERFLOW_QUEUE_VALUE) {
-        QueuePush::Enqueued => {}
-        _ => panic!("full reconnect queue must retain the deferred event"),
-    }
     assert!(!queue.reserve(&overflow_key));
+    let pending = super::recover(&queue.pending);
+    assert!(pending.len() >= enqueued);
+    assert_eq!(pending.len(), MAX_PENDING_RECONNECT_EVENTS);
+    drop(pending);
     let (received_key, first_value) = receiver.try_recv().unwrap();
     assert_eq!(received_key, first_key);
     assert_eq!(first_value, FIRST_QUEUE_VALUE);
+    queue.release(&first_key);
     ReconnectQueue::promote_deferred_with(&queue.sender, &queue.deferred);
+    assert!(queue.reserve(&overflow_key));
+    assert!(matches!(
+        queue.push_reserved(overflow_key.clone(), OVERFLOW_QUEUE_VALUE),
+        QueuePush::Enqueued
+    ));
     let mut received = 1;
     let mut overflow_received = false;
-    while let Ok((_, value)) = receiver.try_recv() {
+    while let Ok((key, value)) = receiver.try_recv() {
         received += 1;
         overflow_received |= value == OVERFLOW_QUEUE_VALUE;
+        queue.release(&key);
+        ReconnectQueue::promote_deferred_with(&queue.sender, &queue.deferred);
     }
-    assert_eq!(received, RECONNECT_EVENT_CAPACITY);
+    assert_eq!(received, MAX_PENDING_RECONNECT_EVENTS);
     assert!(overflow_received);
     let sender = Arc::downgrade(&queue.sender);
     drop(queue);

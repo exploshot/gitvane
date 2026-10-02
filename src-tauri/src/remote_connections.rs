@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
@@ -853,9 +854,19 @@ async fn cleanup(
     outcome = merge(outcome, tunnel.shutdown().await.map(|_| ()).map_err(ConnectError::Tunnel));
     outcome = merge(outcome, daemon.shutdown().await.map(|_| ()));
     if retry {
-        outcome = merge(outcome, client.shutdown().await.map_err(ConnectError::Protocol));
+        outcome = merge(outcome, bounded_client_shutdown(|| client.shutdown(), CLIENT_GRACE).await);
     }
     outcome
+}
+async fn bounded_client_shutdown<F, Fut>(shutdown: F, deadline: Duration) -> ConnectResult<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<(), Error>>,
+{
+    tokio::time::timeout(deadline, shutdown())
+        .await
+        .map_err(|_| ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown })?
+        .map_err(ConnectError::Protocol)
 }
 fn lock<T>(state: &Mutex<T>) -> ConnectResult<MutexGuard<'_, T>> {
     state.lock().map_err(|_| ConnectError::SupervisorStopped)

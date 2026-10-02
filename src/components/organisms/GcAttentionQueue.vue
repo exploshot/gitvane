@@ -35,18 +35,16 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
   pendingAction.value = action
   actionError.value = null
   try {
-    await openPath(path, null, { deferNavigation: true })
+    const opening = openPath(path, null, { deferNavigation: true })
+    const navigationRevision = shell.navigationRevision
+    await opening
+    if (shell.navigationRevision !== navigationRevision) return
     if (repoPath.value !== path || loadState.value !== 'ready') {
       const message = errorMessage(repository.error ?? repository.graphLoadError ?? repository.stagingError,
         DASHBOARD_ATTENTION_COPY.openFailed)
       actionError.value = message
       toasts.show({ key: `dashboard-attention-open:${path}`, kind: 'error', message })
       return
-    }
-    const navigationIntent = {
-      activeView: shell.activeView,
-      repositorySurface: shell.repositorySurface,
-      activeTabId: shell.activeTabId,
     }
     const refreshed = await repository.refreshRepository()
     if (!refreshed || repoPath.value !== path || loadState.value !== 'ready' || repository.status === null
@@ -58,9 +56,7 @@ async function act(path: string, action: DashboardAction, stale: boolean): Promi
       toasts.show({ key: `dashboard-attention-refresh:${path}`, kind: 'error', message })
       return
     }
-    if (shell.activeView !== navigationIntent.activeView
-      || shell.repositorySurface !== navigationIntent.repositorySurface
-      || shell.activeTabId !== navigationIntent.activeTabId) return
+    if (shell.navigationRevision !== navigationRevision) return
     if (stale) {
       shell.navigate({ view: 'repository', surface: 'graph' })
       return

@@ -15,6 +15,7 @@ import {
   REVIEW_ANALYSIS_ICONS,
   REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_DENSITY_OPTIONS,
+  REVIEW_NODE_EXPANSION_BATCH_LIMIT,
   REVIEW_TREE_INDENT_PX,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_OVERSCAN,
@@ -265,7 +266,10 @@ function chooseDensity(density: ReviewDensity): void {
 function unfold(group: ReviewFoldGroup): void {
   const analysis = props.analysis
   if (analysis === null) return
-  emit('setNodesExpanded', { scope: analysis.scope, nodeIds: group.nodeIds, expanded: true })
+  for (let index = 0; index < group.nodeIds.length; index += REVIEW_NODE_EXPANSION_BATCH_LIMIT) {
+    emit('setNodesExpanded', { scope: analysis.scope,
+      nodeIds: group.nodeIds.slice(index, index + REVIEW_NODE_EXPANSION_BATCH_LIMIT), expanded: true })
+  }
 }
 
 function updateRouteNode(request: SetReviewNodeExpandedRequest): void {

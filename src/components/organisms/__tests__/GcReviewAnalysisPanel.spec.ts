@@ -8,6 +8,7 @@ import { expansionNodeKey } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_DENSITY_OPTIONS,
+  REVIEW_NODE_EXPANSION_BATCH_LIMIT,
   REVIEW_ROUTE_FILE_ROW_HEIGHT_PX,
   REVIEW_ROUTE_FILE_WINDOW_THRESHOLD,
 } from '@/constants/reviewAnalysis'
@@ -345,6 +346,26 @@ describe('GcReviewAnalysisPanel', () => {
     ) })
     expect(wrapper.find('[data-review-analysis-file="assets/logo.png"]').exists()).toBe(true)
     expect(wrapper.find('[data-review-fold]').exists()).toBe(false)
+  })
+
+  it('splits a large fold group into bounded expansion requests', async () => {
+    const plan = analysis()
+    const fileCount = REVIEW_NODE_EXPANSION_BATCH_LIMIT + 1
+    plan.files = Array.from({ length: fileCount }, (_, index) => reviewFile({
+      id: `file-${index}`, path: `src/file-${index}.ts`, previousPath: null,
+      reviewPriority: 'skim', changeKind: 'runtime', explanation: '',
+      lineCoverage: { kind: 'complete' }, sectionTree: null,
+    }))
+    plan.stacks = [reviewStack({ id: 'request-path', title: 'Request path', explanation: '', fileIds: plan.files.map(file => file.id) })]
+    plan.fileTree = []
+    const wrapper = panel('1x', [], plan)
+    await wrapper.get('[data-review-fold="request-path:request-path"]').trigger('click')
+
+    const batches = wrapper.emitted('setNodesExpanded') ?? []
+    expect(batches).toHaveLength(2)
+    expect(batches[0]?.[0]?.nodeIds).toHaveLength(REVIEW_NODE_EXPANSION_BATCH_LIMIT)
+    expect(batches[1]?.[0]?.nodeIds).toHaveLength(1)
+    expect(batches.flatMap(batch => batch[0].nodeIds.map(node => node.fileId))).toEqual(plan.files.map(file => file.id))
   })
 
   it('keeps a skim file adjacent to a primary node visible at Standard', () => {

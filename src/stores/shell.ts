@@ -24,6 +24,7 @@ interface ShellTabState {
 interface ShellStoreState extends ShellTabState {
   settingsSection: SettingsSectionId
   activeView: ShellView
+  navigationRevision: number
   repositoryPickerOpen: boolean
   shortcutsModalOpen: boolean
   activeTabId: TabId | null
@@ -51,6 +52,7 @@ export const useShellStore = defineStore('shell', {
   state: (): ShellStoreState => ({
     settingsSection: DEFAULT_SETTINGS_SECTION,
     activeView: 'home',
+    navigationRevision: 0,
     repositoryPickerOpen: false,
     shortcutsModalOpen: false,
     ...initialTabState(),
@@ -71,6 +73,7 @@ export const useShellStore = defineStore('shell', {
   actions: {
     setRepositorySurface(tabId: TabId, surface: RepositorySurface): boolean {
       if (this.activeTabId === tabId) {
+        if (this.repositorySurface !== surface) this.navigationRevision += 1
         this.repositorySurface = surface
         return true
       }
@@ -83,6 +86,7 @@ export const useShellStore = defineStore('shell', {
       if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false
       if (this.activeTabId === null) {
         this.activeTabId = tabId
+        this.navigationRevision += 1
         return true
       }
       this.tabStates[tabId] = initialTabState()
@@ -97,6 +101,7 @@ export const useShellStore = defineStore('shell', {
         this.tabStates[previous] = snapshotTabState(this)
       }
       this.activeTabId = tabId
+      this.navigationRevision += 1
       applyTabState(this, incoming)
       delete this.tabStates[tabId]
       return true
@@ -105,6 +110,7 @@ export const useShellStore = defineStore('shell', {
       delete this.tabStates[tabId]
       if (this.activeTabId !== tabId) return
       this.activeTabId = null
+      this.navigationRevision += 1
       applyTabState(this, initialTabState())
     },
     navigate(entry: NavigationEntry): void {
@@ -112,6 +118,7 @@ export const useShellStore = defineStore('shell', {
       const changed = previous.view !== entry.view || previous.surface !== entry.surface
       this.activeView = entry.view
       this.repositorySurface = entry.surface
+      this.navigationRevision += 1
       if (this.activeTabId === null || !changed) return
       this.past.push(previous)
       if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
@@ -138,6 +145,7 @@ export const useShellStore = defineStore('shell', {
       this.future.push(current)
       this.activeView = previous.view
       this.repositorySurface = previous.surface
+      this.navigationRevision += 1
     },
     goForward(): void {
       if (!this.canGoForward) return
@@ -148,6 +156,7 @@ export const useShellStore = defineStore('shell', {
       if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
       this.activeView = next.view
       this.repositorySurface = next.surface
+      this.navigationRevision += 1
     },
   },
 })

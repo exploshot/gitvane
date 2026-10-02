@@ -197,10 +197,11 @@ describe('Dashboard attention', () => {
     await flushPromises()
     expect(finishRefresh).toBeDefined()
     shell.navigate({ view: 'settings', surface: 'graph' })
+    shell.navigate({ view: 'home', surface: 'graph' })
     finishRefresh?.(true)
     await flushPromises()
 
-    expect(shell.activeView).toBe('settings')
+    expect(shell.activeView).toBe('home')
   })
 
   it('shows the branch error and stays on Dashboard when View branches has no branches', async () => {

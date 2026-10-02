@@ -39,3 +39,17 @@ async fn retirement_waits_for_an_active_account_lock() {
     assert!(weak.upgrade().is_none());
     assert_eq!(gate.retained_account_count().await, 0);
 }
+
+#[tokio::test]
+async fn retiring_account_clears_its_poll_schedule() {
+    let gate = PullRequestInboxGate::default();
+    let connection_id = "reconnected-account";
+    let lock = gate.account_lock(connection_id).await;
+    gate.schedule_account_poll(connection_id, i64::MAX).await;
+    assert!(!gate.account_poll_due(connection_id, 0).await);
+    drop(lock);
+
+    gate.retire_account(connection_id).await;
+
+    assert!(gate.account_poll_due(connection_id, 0).await);
+}

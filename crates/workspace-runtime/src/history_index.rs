@@ -806,7 +806,7 @@ impl HistoryIndexService {
         let _retiring = self
             .retirement_ready
             .wait_while(retiring, |active| {
-                active.keys().any(|owner| scope.is_none_or(|scope| owner.starts_with(scope)))
+                active.keys().any(|owner| scope.is_none_or(|scope| owner_in_scope(owner, scope)))
             })
             .map_err(|_| invalid("retired worker registry poisoned"))?;
         Ok(())

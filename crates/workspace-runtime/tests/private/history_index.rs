@@ -4,6 +4,8 @@ use std::process::Command;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
+const UNRELATED_RETIREMENT_WAIT: Duration = Duration::from_millis(100);
+
 #[test]
 fn cancelled_index_work_is_refused_by_shared_checkpoint() {
     let cancel = AtomicBool::new(false);
@@ -655,6 +657,30 @@ async fn owner_stop_releases_shutdown_lock_while_joining_worker() {
     });
     assert!(service.retiring.lock().expect("retiring").is_empty());
     service.0.shutdown().expect("subsequent shutdown");
+}
+
+#[tokio::test]
+async fn owner_stop_does_not_wait_for_a_prefix_related_retirement() {
+    let service = HistoryIndexService::new(
+        Arc::new(store::open_in_memory().expect("store")),
+        Arc::new(RepositoryScope::default()),
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    );
+    service.retiring.lock().expect("retiring registry").insert("foobar".to_owned(), 1);
+    let retiring_population = service.retiring.lock().expect("retiring registry").len();
+    assert!(retiring_population > 0, "retiring owner population");
+    let (finished, result) = std::sync::mpsc::channel();
+    let stop_service = &service;
+    let stop = std::thread::scope(|threads| {
+        threads.spawn(move || finished.send(stop_service.wait_retiring(Some("foo"))));
+        let result = result.recv_timeout(UNRELATED_RETIREMENT_WAIT);
+        service.retiring.lock().expect("retiring registry").clear();
+        service.retirement_ready.notify_all();
+        result
+    });
+    assert!(matches!(stop, Ok(Ok(()))), "unrelated retirement blocked owner stop");
 }
 
 #[tokio::test(flavor = "multi_thread")]

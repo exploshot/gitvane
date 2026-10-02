@@ -173,6 +173,28 @@ fn unreadable_unrelated_grant_keeps_unknown_repository_refusal_opaque() {
 }
 
 #[test]
+fn broken_unrelated_rebase_recovery_keeps_unknown_repository_refusal_opaque() {
+    let root = tempfile::tempdir().unwrap();
+    let stale = root.path().join("stale");
+    git2::Repository::init(&stale).unwrap();
+    let unknown = root.path().join("unknown");
+    git2::Repository::init(&unknown).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &stale);
+    std::fs::write(stale.join(".git").join(RECOVERY_DIRECTORY), "invalid recovery directory")
+        .unwrap();
+    assert!(matches!(
+        git_engine::list_rebase_recoveries(stale.to_str().unwrap()),
+        Err(Error::Rebase { .. })
+    ));
+
+    assert!(matches!(
+        scope.admit(&unknown),
+        Err(Error::RepositoryNotInSession { path: Some(path) }) if path == unknown
+    ));
+}
+
+#[test]
 fn removed_grant_keeps_unknown_repository_refusal_opaque() {
     let root = tempfile::tempdir().unwrap();
     let removed = root.path().join("removed");

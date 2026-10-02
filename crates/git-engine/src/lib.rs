@@ -171,7 +171,8 @@ pub use pull::{
 };
 pub use rebase::{
     abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
-    execute_rebase_plan, list_rebase_recoveries, parse_rebase_plan,
+    execute_rebase_plan, is_retained_rebase_sequencer_path, list_rebase_recoveries,
+    parse_rebase_plan,
 };
 pub use remote_guard::is_scp_like_remote_url;
 pub use remotes::{

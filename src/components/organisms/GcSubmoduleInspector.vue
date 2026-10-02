@@ -54,20 +54,22 @@ const available = computed(() => props.inspection === null ? null : submoduleChe
 const dirty = computed(() => available.value?.dirty ?? null)
 const matchLabel = (value: boolean | null): string => value === null ? copy.unknownMatch : value ? copy.matches : copy.differs
 const isUninitialized = computed(() => entry.value !== null && SUBMODULE_UNINITIALIZED_PRESENCE_KINDS.has(entry.value.presence.kind))
-const removeConfirmOpen = ref(false)
+const removeConfirmation = ref<{ path: string; repoPath: string | null | undefined } | null>(null)
 
-watch(() => props.path, () => { removeConfirmOpen.value = false })
+watch([() => props.path, () => props.repoPath], cancelRemove)
 
 function requestRemove(): void {
-  removeConfirmOpen.value = true
+  removeConfirmation.value = { path: props.path, repoPath: props.repoPath }
 }
 
 function cancelRemove(): void {
-  removeConfirmOpen.value = false
+  removeConfirmation.value = null
 }
 
 function confirmRemove(): void {
-  removeConfirmOpen.value = false
+  const confirmation = removeConfirmation.value
+  cancelRemove()
+  if (confirmation === null || confirmation.path !== props.path || confirmation.repoPath !== props.repoPath) return
   emit('remove')
 }
 </script>
@@ -230,7 +232,7 @@ function confirmRemove(): void {
       <small data-ui="submodule-inspector.notice" class="text-tx3">{{ copy.inspecting }}</small>
     </footer>
 
-    <GcModal v-if="removeConfirmOpen" open role="alertdialog" :title="copy.removeConfirmTitle" @close="cancelRemove">
+    <GcModal v-if="removeConfirmation !== null" open role="alertdialog" :title="copy.removeConfirmTitle" @close="cancelRemove">
       <p data-ui="submodule-inspector.remove-confirm-body" class="text-gc-13 text-tx">{{ copy.removeConfirmBody(path) }}</p>
       <p class="text-gc-13 text-red">{{ copy.removeConfirmWarning }}</p>
       <div class="flex gap-gc-8">

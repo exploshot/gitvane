@@ -50,11 +50,24 @@ const emit = defineEmits<{
 
 const NAMESPACE = 'repo.settings.submodules'
 const addSubtreeModalOpen = ref(false)
+const addSubtreeRepoPath = ref<string | null>(null)
 const addSubtreeForm = ref<InstanceType<typeof GcAddSubtreeForm> | null>(null)
 
-function openAddSubtreeModal(): void { addSubtreeModalOpen.value = true }
-function closeAddSubtreeModal(): void { addSubtreeModalOpen.value = false; addSubtreeForm.value?.reset() }
+function openAddSubtreeModal(): void {
+  if (props.repoPath === null) return
+  addSubtreeRepoPath.value = props.repoPath
+  addSubtreeModalOpen.value = true
+}
+function closeAddSubtreeModal(): void {
+  addSubtreeModalOpen.value = false
+  addSubtreeRepoPath.value = null
+  addSubtreeForm.value?.reset()
+}
 function submitAddSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): void {
+  if (!addSubtreeModalOpen.value || addSubtreeRepoPath.value === null || addSubtreeRepoPath.value !== props.repoPath) {
+    closeAddSubtreeModal()
+    return
+  }
   emit('addSubtree', prefix, remoteUrl, gitRef, squash)
 }
 function pullSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): void {
@@ -64,6 +77,7 @@ function pullSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: 
 watch(() => props.isAddSubtreePending, (pending, wasPending) => {
   if (wasPending && !pending && props.submoduleActionError === null) closeAddSubtreeModal()
 })
+watch(() => props.repoPath, closeAddSubtreeModal)
 </script>
 
 <template>
@@ -105,7 +119,7 @@ watch(() => props.isAddSubtreePending, (pending, wasPending) => {
     <section :data-ui="`${NAMESPACE}.subtrees`" :aria-label="SUBMODULE_COPY.subtreesHeading" class="submodule-settings-subtrees">
       <header>
         <h3>{{ SUBMODULE_COPY.subtreesHeading }}</h3>
-        <GcButton :data-ui="`${NAMESPACE}.subtrees.add`" @click="openAddSubtreeModal">{{ SUBMODULE_COPY.addSubtreeHeading }}</GcButton>
+        <GcButton :data-ui="`${NAMESPACE}.subtrees.add`" :disabled="repoPath === null" @click="openAddSubtreeModal">{{ SUBMODULE_COPY.addSubtreeHeading }}</GcButton>
       </header>
       <GcSubtreeList
         :namespace="`${NAMESPACE}.subtrees`"

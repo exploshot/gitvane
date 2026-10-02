@@ -14,6 +14,7 @@ const HUNK_HEADER_SEGMENTS: usize = 3;
 const STRING_DELIMITER: char = '"';
 const IDENTIFIER_JOINER: char = '_';
 const SCRIPT_SIDE_EFFECT_IMPORT_PREFIX: &str = "import ";
+const PYTHON_TRIPLE_QUOTE_WIDTH: usize = 3;
 
 const RUST_EXTENSIONS: [&str; 1] = ["rs"];
 const SCRIPT_EXTENSIONS: [&str; 7] = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue"];
@@ -389,6 +390,7 @@ enum RustLexState {
 struct CommentLexState {
     block_comment: bool,
     quote: Option<char>,
+    python_triple_quote: Option<char>,
     escaped: bool,
 }
 
@@ -605,6 +607,16 @@ fn comment_free_line(
     let mut code = vec![b' '; bytes.len()];
     let mut index = 0;
     while index < bytes.len() {
+        if let Some(quote) = comment_state.python_triple_quote {
+            let delimiter = [quote as u8; PYTHON_TRIPLE_QUOTE_WIDTH];
+            if bytes.get(index..index + PYTHON_TRIPLE_QUOTE_WIDTH) == Some(delimiter.as_slice()) {
+                comment_state.python_triple_quote = None;
+                index += PYTHON_TRIPLE_QUOTE_WIDTH;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
         if comment_state.block_comment {
             if bytes.get(index..index + 2) == Some(b"*/") {
                 comment_state.block_comment = false;
@@ -625,6 +637,15 @@ fn comment_free_line(
                 comment_state.quote = None;
             }
             index += 1;
+            continue;
+        }
+        if family == LanguageFamily::Python
+            && (character == '\'' || character == '"')
+            && bytes.get(index..index + PYTHON_TRIPLE_QUOTE_WIDTH)
+                == Some([character as u8; PYTHON_TRIPLE_QUOTE_WIDTH].as_slice())
+        {
+            comment_state.python_triple_quote = Some(character);
+            index += PYTHON_TRIPLE_QUOTE_WIDTH;
             continue;
         }
         if character == '"'

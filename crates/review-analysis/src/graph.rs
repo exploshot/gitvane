@@ -28,6 +28,9 @@ const MAX_IMPORT_SEGMENTS: usize = 16;
 const MAX_REVIEW_RELATION_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 const GLOB_ANY: char = '*';
 const GLOB_ONE: char = '?';
+const GLOB_CLASS_START: char = '[';
+const GLOB_CLASS_END: char = ']';
+const GLOB_CLASS_RANGE: char = '-';
 const SCRIPT_STRIPPED_EXTENSIONS: [&str; 8] =
     ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue", "json"];
 
@@ -247,6 +250,37 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
                 pattern_index += 1;
                 value_index += 1;
             }
+            Some(&GLOB_CLASS_START) => {
+                if let Some((end, matches)) =
+                    glob_class_matches(&pattern, pattern_index, value[value_index])
+                {
+                    if matches {
+                        pattern_index = end;
+                        value_index += 1;
+                        continue;
+                    }
+                    match star {
+                        Some(position) => {
+                            pattern_index = position + 1;
+                            resume += 1;
+                            value_index = resume;
+                        }
+                        None => return false,
+                    }
+                } else if pattern[pattern_index] == value[value_index] {
+                    pattern_index += 1;
+                    value_index += 1;
+                } else {
+                    match star {
+                        Some(position) => {
+                            pattern_index = position + 1;
+                            resume += 1;
+                            value_index = resume;
+                        }
+                        None => return false,
+                    }
+                }
+            }
             Some(character) if *character == value[value_index] => {
                 pattern_index += 1;
                 value_index += 1;
@@ -262,6 +296,29 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
         }
     }
     pattern[pattern_index..].iter().all(|character| *character == GLOB_ANY)
+}
+
+fn glob_class_matches(pattern: &[char], start: usize, value: char) -> Option<(usize, bool)> {
+    let end = pattern
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find_map(|(index, character)| (*character == GLOB_CLASS_END).then_some(index))?;
+    if end == start + 1 {
+        return None;
+    }
+    let mut matched = false;
+    let mut index = start + 1;
+    while index < end {
+        if index + 2 < end && pattern[index + 1] == GLOB_CLASS_RANGE {
+            matched = matched || (pattern[index]..=pattern[index + 2]).contains(&value);
+            index += 3;
+        } else {
+            matched = matched || pattern[index] == value;
+            index += 1;
+        }
+    }
+    Some((end + 1, matched))
 }
 
 fn rust_import_candidates(

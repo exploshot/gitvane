@@ -8,6 +8,7 @@ use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
 const COMMENT_CASE_COUNT: usize = 5;
 const EXPECTED_REFERENCE_FLOOR: usize = 1;
 const EXPECTED_TEMPLATE_REFERENCE_FLOOR: usize = 1;
+const PYTHON_TRIPLE_QUOTE_CASE_COUNT: usize = 4;
 
 fn tokenize(path: &str, source_lines: &[&str]) -> tokens::HunkTokens {
     let lines = source_lines
@@ -102,6 +103,24 @@ fn escaped_quotes_do_not_expose_string_contents_as_references() {
     assert!(tokens.references.len() >= EXPECTED_REFERENCE_FLOOR);
     assert!(!tokens.references.contains("phantom_dependency"));
     assert!(tokens.references.contains("source_value"));
+}
+
+#[test]
+fn python_triple_quoted_strings_do_not_create_symbol_references() {
+    let cases = [
+        vec!["text = \"\"\"", "billing_client", "\"\"\"", "live = source_value"],
+        vec!["text = '''", "billing_client", "'''", "live = source_value"],
+        vec!["text = \"\"\"billing_client\"\"\"", "live = source_value"],
+        vec!["text = '''billing_client'''", "live = source_value"],
+    ];
+    assert_eq!(cases.len(), PYTHON_TRIPLE_QUOTE_CASE_COUNT);
+
+    for source_lines in cases {
+        let tokens = tokenize("src/file.py", &source_lines);
+        assert!(tokens.references.len() >= EXPECTED_REFERENCE_FLOOR);
+        assert!(!tokens.references.contains("billing_client"));
+        assert!(tokens.references.contains("source_value"));
+    }
 }
 
 #[test]

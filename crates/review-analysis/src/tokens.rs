@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::{DiffHunk, DiffLineOrigin};
@@ -456,11 +457,53 @@ enum TemplateState {
 }
 
 #[derive(Clone, Default)]
+struct TemplateStack(Option<Arc<TemplateNode>>);
+
+struct TemplateNode {
+    state: TemplateState,
+    parent: Option<Arc<TemplateNode>>,
+    depth: usize,
+}
+
+impl TemplateStack {
+    fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |node| node.depth)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    fn last(&self) -> Option<TemplateState> {
+        self.0.as_ref().map(|node| node.state)
+    }
+
+    fn push(&mut self, state: TemplateState) {
+        let depth = self.len() + 1;
+        self.0 = Some(Arc::new(TemplateNode { state, parent: self.0.clone(), depth }));
+    }
+
+    fn pop(&mut self) {
+        self.0 = self.0.as_ref().and_then(|node| node.parent.clone());
+    }
+
+    fn replace_last(&mut self, state: TemplateState) {
+        if let Some(node) = &self.0 {
+            self.0 = Some(Arc::new(TemplateNode {
+                state,
+                parent: node.parent.clone(),
+                depth: node.depth,
+            }));
+        }
+    }
+}
+
+#[derive(Clone, Default)]
 struct CommentLexState {
     block_comment: bool,
     quote: Option<char>,
     python_triple_quote: Option<char>,
-    template_states: Vec<TemplateState>,
+    template_states: TemplateStack,
     template_overflow: bool,
     go_raw_string: bool,
     escaped: bool,
@@ -787,28 +830,24 @@ fn comment_free_line(
             continue;
         }
         if family == LanguageFamily::Script
-            && let Some(TemplateState::Expression(depth)) =
-                comment_state.template_states.last().copied()
+            && let Some(TemplateState::Expression(depth)) = comment_state.template_states.last()
         {
             if character == '}' {
                 if depth == 0 {
                     comment_state.template_states.pop();
                 } else {
-                    if let Some(TemplateState::Expression(current_depth)) =
-                        comment_state.template_states.last_mut()
-                    {
-                        *current_depth = depth - 1;
-                    }
+                    comment_state
+                        .template_states
+                        .replace_last(TemplateState::Expression(depth - 1));
                     code[index] = bytes[index];
                 }
                 index += 1;
                 continue;
             }
-            if character == '{'
-                && let Some(TemplateState::Expression(current_depth)) =
-                    comment_state.template_states.last_mut()
-            {
-                *current_depth = depth.saturating_add(1);
+            if character == '{' {
+                comment_state
+                    .template_states
+                    .replace_last(TemplateState::Expression(depth.saturating_add(1)));
             }
         }
         if family == LanguageFamily::Python && character == PYTHON_COMMENT_MARKER {

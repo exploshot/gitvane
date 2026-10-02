@@ -7,7 +7,7 @@ use git_engine::RepositoryWatchSnapshotReader;
 use providers_remote::{Cancellation, PendingInvalidation};
 use shared_errors::{Error, Result};
 use shared_types::remote_events::{
-    InvalidationKind, InvalidationMethod, MAX_CHANGED_REFS, MAX_REF_PAYLOAD_BYTES,
+    InvalidationKind, InvalidationMethod, MAX_CHANGED_REFS, MAX_REF_BYTES, MAX_REF_PAYLOAD_BYTES,
     RepositoryInvalidation,
 };
 use shared_types::remote_protocol::{JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RequestId};
@@ -368,7 +368,7 @@ impl DaemonWatchHub {
             .await
     }
 }
-fn build_invalidation(
+pub(crate) fn build_invalidation(
     previous: &git_engine::RepositoryWatchSnapshot,
     current: &git_engine::RepositoryWatchSnapshot,
     event: RemoteInvalidation,
@@ -393,7 +393,12 @@ fn build_invalidation(
         || current.truncated
         || changed.len() > MAX_CHANGED_REFS
         || changed_bytes > MAX_REF_PAYLOAD_BYTES
-    {
+        || changed.iter().any(|name| {
+            name.is_empty()
+                || name.len() > MAX_REF_BYTES
+                || !name.starts_with("refs/")
+                || name.chars().any(char::is_control)
+        }) {
         kind = InvalidationKind::ResyncRequired;
         Vec::new()
     } else {

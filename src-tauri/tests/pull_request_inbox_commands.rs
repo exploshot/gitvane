@@ -83,7 +83,7 @@ impl TestClock {
 
 impl Clock for TestClock {
     fn unix_seconds(&self) -> Result<i64> {
-        Ok(self.0.fetch_add(1, Ordering::SeqCst))
+        Ok(self.0.load(Ordering::SeqCst))
     }
 }
 

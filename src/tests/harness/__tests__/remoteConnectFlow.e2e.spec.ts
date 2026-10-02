@@ -1,5 +1,5 @@
 import { graphData } from '@/tests/support/graphData'
-import { flushPromises } from '@vue/test-utils'
+import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -62,7 +62,7 @@ vi.mock('@/types/generated/bindings', () => ({
     }),
     registerWindow: async () => ({ status: 'ok', data: null }),
     closeWindow: async () => ({ status: 'ok', data: null }),
-    connect: async () => ({
+    connect: vi.fn(async () => ({
       status: 'ok',
       data: {
         schemaVersion: 1,
@@ -71,7 +71,7 @@ vi.mock('@/types/generated/bindings', () => ({
         daemonVersion: 'daemon-1',
         repositories: [{ endpoint: fixtureData.ENDPOINT, grantId: fixtureData.GRANT, label: 'gitvane' }],
       },
-    }),
+    })),
     getRepositoryChangeToken: async () => ({ status: 'ok', data: 'a'.repeat(40) }),
     getCommitGraph: vi.fn(async () => ({ status: 'ok' as const, data: graphData(fixtureData.COMMITS) })),
     listBranches: async () => ({ status: 'ok', data: fixtureData.BRANCHES }),
@@ -97,6 +97,7 @@ const LIST_STEP_SELECTOR = '[data-ui="remote-connect.list-step"]'
 const HOST_OPTION_SELECTOR = '[data-ui="remote-connect.host-option"]'
 const PATH_INPUT_SELECTOR = '[data-ui="remote-connect.path"]'
 const LABEL_INPUT_SELECTOR = '[data-ui="remote-connect.label"]'
+const FORM_SELECTOR = '[data-ui="remote-connect.form"]'
 const SUBMIT_SELECTOR = '[data-ui="remote-connect.submit"]'
 const HEALTH_PILL_SELECTOR = '[data-ui="workspace-tab-health"]'
 
@@ -149,19 +150,21 @@ describe('remote connect flow, driven through the real App shell', () => {
     const pathInput = document.querySelector<HTMLInputElement>(PATH_INPUT_SELECTOR)
     const labelInput = document.querySelector<HTMLInputElement>(LABEL_INPUT_SELECTOR)
     if (pathInput === null || labelInput === null) throw new Error('NGG-62: details step inputs did not render')
-    pathInput.value = fixtureData.REMOTE_PATH
-    pathInput.dispatchEvent(new Event('input'))
-    labelInput.value = 'gitvane'
-    labelInput.dispatchEvent(new Event('input'))
-    await nextTick()
+    await new DOMWrapper(pathInput).setValue(fixtureData.REMOTE_PATH)
+    await new DOMWrapper(labelInput).setValue('gitvane')
 
     const submit = document.querySelector<HTMLButtonElement>(SUBMIT_SELECTOR)
     if (submit === null) throw new Error('NGG-62: submit button did not render')
-    submit.click()
+    const form = document.querySelector<HTMLFormElement>(FORM_SELECTOR)
+    if (form === null) throw new Error('NGG-62: connect form did not render')
+    expect(form.checkValidity()).toBe(true)
+    expect(submit.disabled).toBe(false)
+    await new DOMWrapper(form).trigger('submit')
     await flushPromises()
     await nextTick()
     await flushPromises()
 
+    expect(commands.connect).toHaveBeenCalledTimes(1)
     await vi.waitFor(() => expect(wrapper.findAll(HEALTH_PILL_SELECTOR)).toHaveLength(1))
     const pills = wrapper.findAll(HEALTH_PILL_SELECTOR)
     expect(pills).toHaveLength(1)

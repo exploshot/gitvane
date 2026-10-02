@@ -236,6 +236,8 @@ fn create_projection_failure_preserves_the_ref_and_open_rebuilds_it() {
 
 #[test]
 fn diff_refuses_an_exact_stale_revision() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
     let (repository, store, base, head) = fixture();
     let path = repository.path().to_path_buf();
     let created = create_local_pull_request_impl(

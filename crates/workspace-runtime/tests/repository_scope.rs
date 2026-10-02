@@ -173,6 +173,23 @@ fn unreadable_unrelated_grant_keeps_unknown_repository_refusal_opaque() {
 }
 
 #[test]
+fn removed_grant_keeps_unknown_repository_refusal_opaque() {
+    let root = tempfile::tempdir().unwrap();
+    let removed = root.path().join("removed");
+    git2::Repository::init(&removed).unwrap();
+    let unknown = root.path().join("unknown");
+    git2::Repository::init(&unknown).unwrap();
+    let scope = RepositoryScope::default();
+    enroll(&scope, &removed);
+    std::fs::remove_dir_all(&removed).unwrap();
+
+    assert!(matches!(
+        scope.admit(&unknown),
+        Err(Error::RepositoryNotInSession { path: Some(path) }) if path == unknown
+    ));
+}
+
+#[test]
 fn unreadable_matching_grant_keeps_the_sequencer_refusal_opaque() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");

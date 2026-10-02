@@ -268,6 +268,7 @@ fn open_request_wins_over_earlier_closed_request() {
 fn accounts_observing_one_request_bind_the_same_pr_deterministically() {
     let mut preferred = observation(request());
     preferred.account_id = "account-a".to_string();
+    preferred.repository_writable = true;
     let mut other = observation(request());
     other.account_id = "account-z".to_string();
     let orders = [vec![other.clone(), preferred.clone()], vec![preferred, other]];

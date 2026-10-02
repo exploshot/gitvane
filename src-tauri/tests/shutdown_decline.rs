@@ -1,6 +1,6 @@
 const MAIN_SOURCE: &str = include_str!("../src/main.rs");
 const DIALOG_CALLBACK_START: &str = ".show(move |force_quit| {";
-const DIALOG_CALLBACK_END: &str = "\n                        });";
+const DIALOG_CALLBACK_END: &str = "\n                            });";
 const DECLINE_BRANCH_START: &str = "} else {";
 
 #[test]

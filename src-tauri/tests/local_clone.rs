@@ -89,10 +89,10 @@ fn start(
 // able to report an expected-vs-actual mismatch instead of a masked panic.
 fn wait_for_active_count(registry: &LocalCloneRegistry, target: usize) -> usize {
     let deadline = Instant::now() + WAIT_DEADLINE;
-    let mut count = registry.active_job_count();
+    let mut count = registry.active_job_count().unwrap();
     while count != target && Instant::now() < deadline {
         std::thread::sleep(POLL_INTERVAL);
-        count = registry.active_job_count();
+        count = registry.active_job_count().unwrap();
     }
     count
 }
@@ -138,7 +138,7 @@ fn cancelling_a_stalled_single_job_reports_cancelled() {
         return;
     }
     let registry = LocalCloneRegistry::new();
-    assert_eq!(registry.active_job_count(), 0);
+    assert_eq!(registry.active_job_count().unwrap(), 0);
 
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("mode"), "stall").unwrap();
@@ -179,7 +179,7 @@ fn declined_consent_refuses_before_any_job_is_registered() {
     assert!(matches!(error, Error::RemoteClone { reason: RemoteCloneRefusal::ConsentDeclined }));
     let expected_active = 0;
     assert_eq!(
-        registry.active_job_count(),
+        registry.active_job_count().unwrap(),
         expected_active,
         "a declined consent must never register a job"
     );

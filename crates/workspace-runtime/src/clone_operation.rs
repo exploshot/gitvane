@@ -89,7 +89,9 @@ struct CloneJobCompletionGuard {
 
 impl Drop for CloneJobCompletionGuard {
     fn drop(&mut self) {
-        self.registry.finish(&self.job_id);
+        if let Err(error) = self.registry.finish(&self.job_id) {
+            eprintln!("clone job {:?}: registry cleanup refused: {error}", self.job_id);
+        }
     }
 }
 
@@ -171,25 +173,26 @@ impl CloneJobRegistry {
         Ok(CloneCancelOutcome { job_id: job_id.clone(), accepted })
     }
 
-    pub fn cancel_all(&self) {
-        for job in cleanup_lock(&self.state).jobs.values() {
+    pub fn cancel_all(&self) -> Result<()> {
+        for job in lock(&self.state)?.jobs.values() {
             job.handle.cancel();
         }
+        Ok(())
     }
 
     // see NGG-346 (G8): waits at most CLONE_JOB_SHUTDOWN_JOIN_BUDGET in
     // total; a joiner still running past the budget is abandoned to the
     // process exit that follows this call, never blocking it further.
-    pub fn cancel_all_and_join(&self) {
+    pub fn cancel_all_and_join(&self) -> Result<()> {
         let handles: Vec<JoinHandle<()>> = {
-            let mut state = cleanup_lock(&self.state);
+            let mut state = lock(&self.state)?;
             for job in state.jobs.values() {
                 job.handle.cancel();
             }
             std::mem::take(&mut state.threads).into_values().collect()
         };
         if handles.is_empty() {
-            return;
+            return Ok(());
         }
         let (sender, receiver) = std::sync::mpsc::channel();
         let joiner =
@@ -203,19 +206,21 @@ impl CloneJobRegistry {
             });
         if joiner.is_err() {
             eprintln!("{CLONE_JOB_THREAD_PANICKED_DURING_SHUTDOWN}");
-            return;
+            return Ok(());
         }
         let _ = receiver.recv_timeout(CLONE_JOB_SHUTDOWN_JOIN_BUDGET);
+        Ok(())
     }
 
-    pub fn active_job_count(&self) -> usize {
-        cleanup_lock(&self.state).jobs.len()
+    pub fn active_job_count(&self) -> Result<usize> {
+        Ok(lock(&self.state)?.jobs.len())
     }
 
-    fn finish(&self, job_id: &RemoteCloneJobId) {
-        let mut state = cleanup_lock(&self.state);
+    fn finish(&self, job_id: &RemoteCloneJobId) -> Result<()> {
+        let mut state = lock(&self.state)?;
         state.threads.remove(job_id);
         state.jobs.remove(job_id);
+        Ok(())
     }
 }
 
@@ -335,11 +340,4 @@ fn publish_terminal_update(
 
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     mutex.lock().map_err(|_| transport(CLONE_REGISTRY_LOCK_POISONED))
-}
-
-fn cleanup_lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
 }

@@ -152,12 +152,12 @@ impl LocalCloneRegistry {
         if outcome.accepted { Ok(outcome) } else { Err(unknown_clone_job()) }
     }
 
-    pub fn active_job_count(&self) -> usize {
+    pub fn active_job_count(&self) -> shared_errors::Result<usize> {
         self.jobs.active_job_count()
     }
 
-    pub fn cancel_all_and_join(&self) {
-        self.jobs.cancel_all_and_join();
+    pub fn cancel_all_and_join(&self) -> shared_errors::Result<()> {
+        self.jobs.cancel_all_and_join()
     }
 }
 

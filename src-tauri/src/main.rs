@@ -548,7 +548,9 @@ fn handle_run_event(
                 }
             }
             if let Some(registry) = app.try_state::<Arc<ngg::local_clone::LocalCloneRegistry>>() {
-                registry.cancel_all_and_join();
+                if let Err(error) = registry.cancel_all_and_join() {
+                    eprintln!("local clone shutdown failed: {error}");
+                }
             }
         }
         _ => {}

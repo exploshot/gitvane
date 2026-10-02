@@ -2067,6 +2067,33 @@ fn contract_explanation_excludes_unrelated_sibling_edges() {
 }
 
 #[test]
+fn caller_explanation_excludes_unrelated_sibling_edges() {
+    const CALLER: &str = "src/bconsumer.rs";
+    let fixture = rust_import_fixture(&[
+        (CALLER, "pub fn run() {}\n", "use crate::zapi::new_item;\npub fn run() { new_item(); }\n"),
+        ("src/zapi.rs", "pub fn old_item() {}\n", "pub fn new_item() {}\n"),
+        ("src/aunrelated.rs", "pub fn before() {}\n", "pub fn after() {}\n"),
+    ]);
+    let analysis = analyze(&fixture);
+    let caller = file_node(&analysis, CALLER);
+    let incoming = analysis.relations.iter().filter(|relation| relation.to_node_id == caller);
+    let real_count = incoming
+        .clone()
+        .filter(|relation| relation.kind != ReviewRelationKind::SiblingPath)
+        .count();
+    let sibling_count =
+        incoming.filter(|relation| relation.kind == ReviewRelationKind::SiblingPath).count();
+    assert!(real_count >= 1);
+    assert!(sibling_count >= 1);
+    assert_eq!(file_of(&analysis, CALLER).ranking.role, ReviewRole::Caller);
+    let noun = if real_count == 1 { "hunk" } else { "hunks" };
+    assert_eq!(
+        file_of(&analysis, CALLER).explanation,
+        format!("bconsumer.rs follows {real_count} changed {noun} it depends on.")
+    );
+}
+
+#[test]
 fn titles_and_explanations_name_the_relation_that_placed_each_node() {
     let fixture = fixture();
     let analysis = analyze(&fixture);

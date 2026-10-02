@@ -293,6 +293,8 @@ fn worktree_classifier_has_no_result_fallback() {
 #[test]
 fn production_watcher_comment_lines_are_ticket_pointers() {
     let source = include_str!("../src/repository_watch.rs");
+    assert!(!source.contains("/*"));
+    assert!(!source.contains("*/"));
     let comment_lines: Vec<_> =
         source.lines().map(str::trim).filter(|line| line.starts_with("//")).collect();
     assert!(comment_lines.len() >= 1);

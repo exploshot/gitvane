@@ -1275,15 +1275,15 @@ pub fn delete_stack_impl(
     .into_iter()
     .map(|id| id.as_str().to_string())
     .collect();
+    if !operation_ids.is_empty() {
+        git_engine::delete_restore_points(&workspace.repo_path, &operation_ids)?;
+    }
     let deleted = block_on(store.delete_stack(stack_id.clone(), workspace.repository_identity))?;
     if !deleted {
         return Err(Error::RecordNotFound {
             table: store::STACK_TABLE,
             detail: format!("{DELETE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
         });
-    }
-    if !operation_ids.is_empty() {
-        git_engine::delete_restore_points(&workspace.repo_path, &operation_ids)?;
     }
     Ok(())
 }

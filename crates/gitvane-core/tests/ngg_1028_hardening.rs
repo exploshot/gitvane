@@ -1,3 +1,4 @@
+use std::fs::{File, create_dir_all, remove_file};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -486,5 +487,110 @@ async fn refused_stack_deletion_preserves_restore_ref() {
             .await
             .expect("stack lookup")
             .is_some()
+    );
+}
+
+#[tokio::test]
+async fn failed_restore_ref_deletion_keeps_stack_available_for_retry() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let repo_path = root.path().join("repo");
+    let repository = git2::Repository::init(&repo_path).expect("repository initialized");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree id");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
+    let commit_id = repository
+        .commit(Some("refs/heads/main"), &signature, &signature, "Fixture", &tree, &[])
+        .expect("commit");
+    let sql =
+        Arc::new(store::open_app_sql_store(&root.path().join("state")).expect("fixture store"));
+    let repository_identity =
+        git_engine::repository_identity(repo_path.to_str().expect("repository path"))
+            .expect("repository identity")
+            .to_str()
+            .expect("repository identity path")
+            .to_owned();
+    sql.write_stack(StackRecord {
+        id: STACK_ID.to_owned(),
+        repository_identity: repository_identity.clone(),
+        trunk_branch: "main".to_owned(),
+        schema_version: STACK_SCHEMA_VERSION as i32,
+        provenance: StackProvenanceRecord::Native,
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+        created_at_unix_ms: INITIAL_TIMESTAMP,
+        updated_at_unix_ms: INITIAL_TIMESTAMP,
+    })
+    .await
+    .expect("stack stored");
+    let operation_id = RecordId::generate().expect("operation id");
+    sql.begin_stack_operation(StackOperationRecord {
+        id: operation_id.clone(),
+        stack_id: STACK_ID.to_owned(),
+        repository_identity: repository_identity.clone(),
+        kind: StoredStackOperationKind::Restack,
+        state: StackOperationStateRecord::Completed,
+        steps: Vec::new(),
+        merge_base_collapses: Vec::new(),
+        created_at_unix_ms: INITIAL_TIMESTAMP,
+        updated_at_unix_ms: INITIAL_TIMESTAMP,
+    })
+    .await
+    .expect("operation stored");
+    let restore_ref = format!(
+        "{}{}/feature",
+        git_engine::STACK_RESTACK_RESTORE_REF_PREFIX,
+        operation_id.as_str()
+    );
+    repository.reference(&restore_ref, commit_id, false, "fixture").expect("restore ref");
+    let lock_path = repository.path().join(format!("{restore_ref}.lock"));
+    create_dir_all(lock_path.parent().expect("lock parent")).expect("lock directory");
+    File::create(&lock_path).expect("restore ref lock");
+
+    let deletion_store = Arc::clone(&sql);
+    let deletion_repo = repo_path.clone();
+    let first_result = tokio::task::spawn_blocking(move || {
+        delete_stack_impl(
+            &STACK_SERVICES,
+            deletion_store,
+            deletion_repo.to_str().expect("repository path").to_owned(),
+            STACK_ID.to_owned(),
+            deletion_repo,
+            &NoCancellation,
+        )
+    })
+    .await
+    .expect("first delete task");
+    assert!(first_result.is_err());
+    assert!(
+        sql.load_stack(STACK_ID.to_owned(), repository_identity.clone())
+            .await
+            .expect("stack lookup")
+            .is_some()
+    );
+
+    remove_file(lock_path).expect("remove restore ref lock");
+    let deletion_store = Arc::clone(&sql);
+    let deletion_repo = repo_path.clone();
+    let retry_result = tokio::task::spawn_blocking(move || {
+        delete_stack_impl(
+            &STACK_SERVICES,
+            deletion_store,
+            deletion_repo.to_str().expect("repository path").to_owned(),
+            STACK_ID.to_owned(),
+            deletion_repo,
+            &NoCancellation,
+        )
+    })
+    .await
+    .expect("retry delete task");
+    assert!(retry_result.is_ok());
+    assert!(repository.find_reference(&restore_ref).is_err());
+    assert!(
+        sql.load_stack(STACK_ID.to_owned(), repository_identity)
+            .await
+            .expect("stack lookup")
+            .is_none()
     );
 }

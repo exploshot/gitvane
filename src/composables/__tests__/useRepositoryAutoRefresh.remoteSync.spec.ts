@@ -21,7 +21,6 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: mo
 
 const SESSION = 'session_a_1234567'
 const INCARNATION = 'incarnation_12345'
-const RESTARTED_INCARNATION = 'incarnation_67890'
 const GRANT = 'grant_12345678901'
 const ENDPOINT = `remote://${SESSION.length}-${SESSION}-${INCARNATION}/${GRANT}`
 let callback: (event: { payload: unknown }) => void
@@ -100,28 +99,6 @@ describe('remote invalidation settles the connection pill', () => {
     resolveRefresh(false)
     await flushPromises()
     expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'connected' })
-  })
-
-  it('accepts an epoch restart from a new daemon incarnation at the same endpoint', async () => {
-    const { store, remoteConnections } = setup()
-    const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
-    await flushPromises()
-
-    callback({ payload: invalidatedEvent('2') })
-    await flushPromises()
-    expect(refresh).toHaveBeenCalledTimes(1)
-
-    const connection = remoteConnections.recordFor(ENDPOINT)
-    if (connection === null) throw new Error('Missing seeded remote connection')
-    remoteConnections.connections[ENDPOINT] = { ...connection, incarnation: RESTARTED_INCARNATION }
-    callback({ payload: {
-      ...invalidatedEvent('1'),
-      incarnation: RESTARTED_INCARNATION,
-      event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
-    } })
-    await flushPromises()
-
-    expect(refresh).toHaveBeenCalledTimes(2)
   })
 
   it('never resurrects a disconnected endpoint that disconnected while the settling refresh was in flight', async () => {

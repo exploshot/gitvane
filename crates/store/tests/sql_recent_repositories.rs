@@ -1,12 +1,25 @@
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
 use shared_errors::Error;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
-use store::{load_recent_repositories, replace_recent_repositories};
+use store::{RECENT_REPOSITORY_LIMIT, load_recent_repositories, replace_recent_repositories};
 
 use crate::sql_support::{open_in, scratch};
 
 const PATH_A: &str = "/work/alpha";
 const PATH_B: &str = "/work/beta";
 const FIXTURE_FLOOR: usize = 1;
+const RESTORED_ROW_COUNT: usize = 100;
+const INSERT_RECENT_REPOSITORY: &str =
+    "INSERT INTO recent_repository (profile, path, opened_at) VALUES (?, ?, ?)";
+const INSERT_INVALID_RECENT_REPOSITORY: &str =
+    "INSERT INTO recent_repository (profile, path, opened_at) VALUES (?, CAST(x'80' AS TEXT), ?)";
+
+#[derive(diesel::QueryableByName)]
+struct RowCount {
+    #[diesel(sql_type = BigInt)]
+    count: i64,
+}
 
 fn entry(path: &str, opened_at: i64) -> RecentRepositoryEntry {
     RecentRepositoryEntry { path: path.to_string(), opened_at }
@@ -70,4 +83,40 @@ fn profiles_are_isolated_and_invalid_replace_preserves_rows() {
             .expect("reload development");
     assert!(other.len() >= FIXTURE_FLOOR);
     assert_eq!(other, development);
+}
+
+#[test]
+fn restored_history_rejects_overflow_before_reading_later_malformed_rows() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let profile = RecentRepositoryProfile::Release;
+
+    for index in 0..RESTORED_ROW_COUNT {
+        let path = format!("/restored/{index}");
+        let opened_at = i64::try_from(RESTORED_ROW_COUNT - index).expect("timestamp fits");
+        diesel::sql_query(INSERT_RECENT_REPOSITORY)
+            .bind::<Text, _>(profile.as_str())
+            .bind::<Text, _>(&path)
+            .bind::<BigInt, _>(opened_at)
+            .execute(&mut connection)
+            .expect("restored row inserted");
+    }
+    diesel::sql_query(INSERT_INVALID_RECENT_REPOSITORY)
+        .bind::<Text, _>(profile.as_str())
+        .bind::<BigInt, _>(0_i64)
+        .execute(&mut connection)
+        .expect("malformed later row inserted");
+
+    let count: RowCount =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM recent_repository WHERE profile = ?")
+            .bind::<Text, _>(profile.as_str())
+            .get_result(&mut connection)
+            .expect("restored rows counted");
+    assert!(count.count > i64::try_from(RECENT_REPOSITORY_LIMIT + 1).expect("limit fits"));
+
+    let result = load_recent_repositories(&mut connection, profile, &[]);
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason }) if reason == "recent repository list exceeds its limit"
+    ));
 }

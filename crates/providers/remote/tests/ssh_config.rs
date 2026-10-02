@@ -311,6 +311,23 @@ fn literal_include_is_followed_and_contributes_hosts() {
 }
 
 #[test]
+fn host_scoped_include_keeps_the_active_host_context() {
+    let root = tempfile::tempdir().unwrap();
+    let ssh_dir = root.path().join(".ssh");
+    fs::create_dir_all(&ssh_dir).unwrap();
+    fs::write(ssh_dir.join("fields.conf"), "HostName scoped.example.test\nUser included-user\n")
+        .unwrap();
+    write_config(root.path(), "Host scoped\n  Include fields.conf\n  Port 2222\n");
+
+    let result = list_ssh_config_hosts_at(root.path()).unwrap();
+    assert_eq!(result.hosts.len(), 1);
+    assert_eq!(result.hosts[0].alias, "scoped");
+    assert_eq!(result.hosts[0].hostname, Some("scoped.example.test".to_owned()));
+    assert_eq!(result.hosts[0].user, Some("included-user".to_owned()));
+    assert_eq!(result.hosts[0].port, Some(2222));
+}
+
+#[test]
 fn tilde_relative_include_resolves_against_the_provided_home() {
     let root = tempfile::tempdir().unwrap();
     let ssh_dir = root.path().join(".ssh");

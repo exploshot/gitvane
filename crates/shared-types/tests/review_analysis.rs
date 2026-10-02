@@ -1198,7 +1198,6 @@ fn relation_graph_requires_known_endpoints_canonical_order_and_matching_roles() 
         ReviewOrderReason::RoleRank { role: ReviewRole::Core };
     assert!(sibling_ranked_core.validated_against(&inventory()).is_err());
 
-    let mut connected_isolate = connected_isolate;
     connected_isolate.relations[0].kind = ReviewRelationKind::SymbolDefUse;
     connected_isolate.relations[0].weight = ReviewRelationKind::SymbolDefUse.default_weight();
     connected_isolate.relations[0].evidence = related_evidence(ReviewRelationKind::SymbolDefUse);

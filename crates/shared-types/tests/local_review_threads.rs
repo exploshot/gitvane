@@ -96,6 +96,7 @@ fn local_review_thread_requests_and_outcomes_round_trip() {
             revision_oid: LocalPullRequestRevisionOid::new("next"),
             thread: thread(),
             projection: LocalPullRequestProjection::Current,
+            projection_failure: None,
         }),
     };
     let listing = LocalReviewThreadListOutcome::Listed {

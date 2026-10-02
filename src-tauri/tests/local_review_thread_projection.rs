@@ -52,6 +52,18 @@ fn committed_thread_mutation_survives_projection_failure() {
     assert_eq!(result.revision_oid.as_str(), REVISION_OID);
     assert_eq!(result.thread.id, "thread");
     assert_eq!(
+        result.projection_failure.as_ref().map(|failure| failure.operation.as_str()),
+        Some("fixture_projection_write")
+    );
+    assert_eq!(
+        result.projection_failure.as_ref().map(|failure| failure.table.as_str()),
+        Some("local_pull_request_projection")
+    );
+    assert_eq!(
+        result.projection_failure.as_ref().map(|failure| failure.detail.as_str()),
+        Some("forced after authoritative git update")
+    );
+    assert_eq!(
         result.projection,
         LocalPullRequestProjection::RebuildPending {
             authoritative_revision_oid: LocalPullRequestRevisionOid::new(REVISION_OID),
@@ -66,6 +78,7 @@ fn committed_thread_mutation_reports_current_projection_after_success() {
         outcome,
         LocalReviewThreadMutationOutcome::Updated { result }
             if result.projection == LocalPullRequestProjection::Current
+                && result.projection_failure.is_none()
     ));
 }
 

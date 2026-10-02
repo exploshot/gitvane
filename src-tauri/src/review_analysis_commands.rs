@@ -1064,18 +1064,33 @@ async fn heal_cached_review_target(
     Ok(healed)
 }
 
-fn provider_remote_name(remotes: &[RemoteEntry], host: &str, full_path: &str) -> Option<String> {
-    remotes
-        .iter()
-        .find(|entry| remote_identifies_repository(entry, host, full_path))
-        .map(|entry| entry.name.clone())
-}
-
-fn remote_identifies_repository(entry: &RemoteEntry, host: &str, full_path: &str) -> bool {
-    match providers::parse_remote_repository_identity(&entry.sanitized_url) {
-        Ok(identity) => remote_names_repository(&identity, host, full_path),
-        Err(_) => false,
+fn provider_remote_name(
+    remotes: &[RemoteEntry],
+    host: &str,
+    full_path: &str,
+) -> Result<Option<String>, Error> {
+    let mut invalid_remote = None;
+    for entry in remotes {
+        let identity = match providers::parse_remote_repository_identity(&entry.sanitized_url) {
+            Ok(identity) => identity,
+            Err(error) => {
+                if invalid_remote.is_none() {
+                    invalid_remote = Some(invalid(format!(
+                        "review remote '{}' has an invalid URL: {error}",
+                        entry.name
+                    )));
+                }
+                continue;
+            }
+        };
+        if remote_names_repository(&identity, host, full_path) {
+            return Ok(Some(entry.name.clone()));
+        }
     }
+    if let Some(error) = invalid_remote {
+        return Err(error);
+    }
+    Ok(None)
 }
 
 fn remote_names_repository(
@@ -1100,6 +1115,7 @@ async fn review_remote_name(
     .await?;
     let host = connection.adapter.scope().instance().web_origin().host().to_string();
     provider_remote_name(&remotes, &host, &target.repository.full_path)
+        .map_err(IpcError::from)?
         .ok_or_else(|| IpcError::from(invalid(REVIEW_REMOTE_UNRESOLVED)))
 }
 

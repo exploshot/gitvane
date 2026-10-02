@@ -3,9 +3,9 @@ use shared_types::{
     ListLocalReviewThreadsRequest, LocalCommitOid, LocalPullRequestId, LocalPullRequestProjection,
     LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestState,
     LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment,
-    LocalReviewThread, LocalReviewThreadListOutcome, LocalReviewThreadListing,
-    LocalReviewThreadMutation, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
-    ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
+    LocalReviewProjectionFailure, LocalReviewThread, LocalReviewThreadListOutcome,
+    LocalReviewThreadListing, LocalReviewThreadMutation, LocalReviewThreadMutationOutcome,
+    LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
 };
 use tauri::Window;
 
@@ -17,6 +17,9 @@ use crate::local_command_support::{
     CLOCK_UNREPRESENTABLE, repository_identity, repository_path_str, store, unix_timestamp_secs,
 };
 use gitvane_core::stack_journal::block_on;
+
+const LOCAL_REVIEW_PROJECTION_OPERATION: &str = "local_pull_request_projection";
+const LOCAL_REVIEW_PROJECTION_TABLE: &str = "local_pull_request_projection";
 
 fn author(value: LocalReviewAuthor) -> git_engine::LocalReviewAuthor {
     match value {
@@ -140,19 +143,39 @@ pub fn mutation_outcome(
 ) -> LocalReviewThreadMutationOutcome {
     match value {
         git_engine::LocalReviewThreadMutationOutcome::Updated { pull_request, thread } => {
-            let projection = match publish(&pull_request) {
-                Ok(()) => LocalPullRequestProjection::Current,
-                Err(_) => LocalPullRequestProjection::RebuildPending {
-                    authoritative_revision_oid: LocalPullRequestRevisionOid::new(
-                        pull_request.revision_oid.clone(),
-                    ),
-                },
+            let (projection, projection_failure) = match publish(&pull_request) {
+                Ok(()) => (LocalPullRequestProjection::Current, None),
+                Err(Error::Store { operation, table, detail }) => (
+                    LocalPullRequestProjection::RebuildPending {
+                        authoritative_revision_oid: LocalPullRequestRevisionOid::new(
+                            pull_request.revision_oid.clone(),
+                        ),
+                    },
+                    Some(LocalReviewProjectionFailure {
+                        operation: operation.to_owned(),
+                        table,
+                        detail,
+                    }),
+                ),
+                Err(error) => (
+                    LocalPullRequestProjection::RebuildPending {
+                        authoritative_revision_oid: LocalPullRequestRevisionOid::new(
+                            pull_request.revision_oid.clone(),
+                        ),
+                    },
+                    Some(LocalReviewProjectionFailure {
+                        operation: LOCAL_REVIEW_PROJECTION_OPERATION.to_owned(),
+                        table: LOCAL_REVIEW_PROJECTION_TABLE.to_owned(),
+                        detail: error.to_string(),
+                    }),
+                ),
             };
             LocalReviewThreadMutationOutcome::Updated {
                 result: Box::new(LocalReviewThreadMutation {
                     revision_oid: LocalPullRequestRevisionOid::new(pull_request.revision_oid),
                     thread: dto_thread(*thread),
                     projection,
+                    projection_failure,
                 }),
             }
         }

@@ -413,6 +413,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           return false
         }
         this.applyThreadMutation(review, result.data.result)
+        review.threadsError = result.data.result.projectionFailure?.detail ?? null
         return true
       } catch (reason: unknown) {
         review.threadsError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
@@ -440,6 +441,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           return false
         }
         this.applyThreadMutation(review, result.data.result)
+        review.threadsError = result.data.result.projectionFailure?.detail ?? null
         return true
       } catch (reason: unknown) {
         review.threadsError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)

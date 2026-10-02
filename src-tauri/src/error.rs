@@ -198,6 +198,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RepositoryNotFound { .. } => RepositoryNotFound,
     shared_errors::Error::Git { .. } => Git,
     shared_errors::Error::OutputLimitExceeded { .. } => Git,
+    shared_errors::Error::GitSubprocessTimeout { .. } => Git,
     shared_errors::Error::TagCountLimitExceeded { .. } => Git,
     shared_errors::Error::BranchRemovalBackupRefMalformed { .. } => BranchRemovalBackupRefMalformed,
     shared_errors::Error::GitExit { .. } => Git,

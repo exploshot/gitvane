@@ -178,6 +178,8 @@ mod remote_guard;
 mod remote_guard_rejections;
 #[path = "../remote_show_output_limit.rs"]
 mod remote_show_output_limit;
+#[path = "../remote_show_timeout.rs"]
+mod remote_show_timeout;
 #[path = "../remotes.rs"]
 mod remotes;
 #[path = "../repository_discovery.rs"]

@@ -6,7 +6,7 @@ use shared_errors::{
     PullRequestStartRejection, ReviewRepositoryRejection, TransportCause,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 161;
+const EXPECTED_ERROR_CODE_COUNT: usize = 162;
 const EXPECTED_CLASS_COUNT: usize = 8;
 const HELPER_MISSING: &str = "missing";
 
@@ -77,6 +77,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Transport,
         ),
         (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
+        (
+            Error::GitSubprocessTimeout { operation: "remote_show", timeout_milliseconds: 1 },
+            "git_subprocess_timeout",
+            ErrorClass::Transport,
+        ),
         (
             Error::TagCountLimitExceeded { operation: "list_tags", limit: 1 },
             "tag_count_limit_exceeded",

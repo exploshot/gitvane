@@ -1366,6 +1366,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_not_found" => Ok(IpcErrorCode::RepositoryNotFound),
         "git" => Ok(IpcErrorCode::Git),
         "output_limit_exceeded" => Ok(IpcErrorCode::Git),
+        "git_subprocess_timeout" => Ok(IpcErrorCode::Git),
         "tag_count_limit_exceeded" => Ok(IpcErrorCode::Git),
         "structural_helper_unavailable" => Ok(IpcErrorCode::StructuralHelperUnavailable),
         "diff" => Ok(IpcErrorCode::Diff),

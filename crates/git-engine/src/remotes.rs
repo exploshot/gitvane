@@ -4,6 +4,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     thread,
+    time::{Duration, Instant},
 };
 
 use git2::{
@@ -120,6 +121,8 @@ const PUSH_URL_LABEL: &str = "Push  URL";
 const REMOTE_SHOW_FIELD_SEPARATOR: &str = ": ";
 const MAX_REMOTE_SHOW_OUTPUT_BYTES: usize = 256 * 1024;
 const REMOTE_OUTPUT_READ_BUFFER_BYTES: usize = 8192;
+const REMOTE_SHOW_TIMEOUT: Duration = Duration::from_secs(30);
+const REMOTE_SHOW_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 pub use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
@@ -244,10 +247,31 @@ pub fn show_remote(
     })?;
     let stdout_reader = thread::spawn(move || read_capped_output(stdout));
     let stderr_reader = thread::spawn(move || read_capped_output(stderr));
-    let status = child.wait().map_err(|error| Error::Git {
-        operation: REMOTE_SHOW_OPERATION,
-        detail: error.to_string(),
-    })?;
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| Error::Git {
+            operation: REMOTE_SHOW_OPERATION,
+            detail: error.to_string(),
+        })? {
+            break status;
+        }
+        if started.elapsed() >= REMOTE_SHOW_TIMEOUT {
+            terminate_remote_show(&mut child)?;
+            let _ = stdout_reader.join().map_err(|_| Error::Git {
+                operation: REMOTE_SHOW_OPERATION,
+                detail: REMOTE_SHOW_STDOUT_READER_FAILED.to_owned(),
+            })?;
+            let _ = stderr_reader.join().map_err(|_| Error::Git {
+                operation: REMOTE_SHOW_OPERATION,
+                detail: REMOTE_SHOW_STDERR_READER_FAILED.to_owned(),
+            })?;
+            return Err(Error::GitSubprocessTimeout {
+                operation: REMOTE_SHOW_OPERATION,
+                timeout_milliseconds: REMOTE_SHOW_TIMEOUT.as_millis() as u64,
+            });
+        }
+        thread::sleep(REMOTE_SHOW_POLL_INTERVAL);
+    };
     let (stdout, stdout_exceeded) = stdout_reader
         .join()
         .map_err(|_| Error::Git {
@@ -295,6 +319,25 @@ pub fn show_remote(
         stderr: scrub_userinfo(&stderr),
         exit_code,
     })
+}
+
+fn terminate_remote_show(child: &mut std::process::Child) -> Result<(), Error> {
+    if let Err(error) = child.kill() {
+        match child.try_wait() {
+            Ok(Some(_)) if error.kind() == io::ErrorKind::InvalidInput => return Ok(()),
+            Ok(_) | Err(_) => {
+                return Err(Error::Git {
+                    operation: REMOTE_SHOW_OPERATION,
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    child.wait().map_err(|error| Error::Git {
+        operation: REMOTE_SHOW_OPERATION,
+        detail: error.to_string(),
+    })?;
+    Ok(())
 }
 
 fn read_capped_output(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {

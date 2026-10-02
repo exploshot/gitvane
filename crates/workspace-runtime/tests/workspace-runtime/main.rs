@@ -6,6 +6,8 @@ mod agent_leases;
 mod branch_hygiene;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
+#[path = "../clone_operation_poison.rs"]
+mod clone_operation_poison;
 #[path = "../credential_settlement.rs"]
 mod credential_settlement;
 #[path = "../dependency_boundary.rs"]

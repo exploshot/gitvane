@@ -16,6 +16,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 const ADVISORY_FILE: &str = "gitvane-lease.json";
+const OWNER_LOCK_FILE: &str = "gitvane-lease.owner.lock";
 const OWNER: &str = "AgentQ";
 const TASK: &str = "run-284";
 const TTL: Duration = Duration::from_secs(2);
@@ -60,6 +61,7 @@ async fn owned_worker_publishes_renews_and_cleans_its_advisory_after_join() {
     let advisory = common.join("worktrees").join("agent");
     std::fs::create_dir_all(&advisory).unwrap();
     let target = advisory.join(ADVISORY_FILE);
+    let owner_lock_path = advisory.join(OWNER_LOCK_FILE);
 
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
     let handle = service
@@ -84,6 +86,7 @@ async fn owned_worker_publishes_renews_and_cleans_its_advisory_after_join() {
     assert_eq!(initial.owner(), OWNER);
     assert_eq!(initial.task_id(), TASK);
     assert_eq!(initial.lease_id(), worker.id().to_hex());
+    assert_eq!(std::fs::read(&owner_lock_path).unwrap(), worker.id().to_hex().as_bytes());
     assert_eq!(initial.status(), AgentLeaseAdvisoryStatus::Active);
 
     let deadline = Instant::now() + OBSERVATION_DEADLINE;
@@ -121,7 +124,7 @@ async fn restarted_worker_replaces_an_orphaned_advisory_before_expiry() {
     .unwrap();
     let bytes = encode_agent_lease_advisory(&foreign).unwrap();
     std::fs::write(&target, &bytes).unwrap();
-    std::fs::write(advisory.join("gitvane-lease.owner.lock"), b"").unwrap();
+    std::fs::write(advisory.join(OWNER_LOCK_FILE), b"").unwrap();
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
     let handle =
         service.register_worktree(Arc::new(Authority { worktree, common, advisory })).unwrap();

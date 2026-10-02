@@ -78,7 +78,14 @@ vi.mock('@/types/generated/bindings', () => ({
         sessionId: fixtureData.SESSION,
         incarnation: fixtureData.INCARNATION,
         daemonVersion: 'daemon-1',
-        repositories: [{ endpoint: fixtureData.ENDPOINT, grantId: fixtureData.GRANT, label: 'gitvane' }],
+        repositories: [
+          {
+            endpoint: fixtureData.ENDPOINT,
+            grantId: fixtureData.GRANT,
+            label: 'gitvane',
+            repositoryPath: fixtureData.REMOTE_PATH,
+          },
+        ],
       },
     })),
     getRepositoryChangeToken: async () => ({ status: 'ok', data: 'a'.repeat(40) }),

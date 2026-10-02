@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Barrier, Mutex, Once};
 use std::time::Duration;
 
 use providers::contract::identity::ProviderKind;
@@ -112,6 +112,19 @@ impl BrowserOpener for RecordingOpener {
         if self.fails {
             return Err(Error::Ipc { detail: "browser unavailable".to_owned() });
         }
+        Ok(())
+    }
+}
+
+struct BlockingOpener {
+    entered: Arc<Barrier>,
+    release: Arc<Barrier>,
+}
+
+impl BrowserOpener for BlockingOpener {
+    fn open(&self, _url: &str) -> Result<()> {
+        self.entered.wait();
+        self.release.wait();
         Ok(())
     }
 }
@@ -837,6 +850,38 @@ async fn a_callback_arriving_after_cancellation_connects_nothing() {
     assert_eq!(after.state, ProviderSignInState::Cancelled);
     assert!(harness.sink.completions().is_empty());
     assert!(harness.transport.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancellation_waits_for_oauth_callback_installation_and_browser_launch() {
+    let clock = FakeClock::new();
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    configure();
+    let registry = Arc::new(SignInRegistry::new(
+        Arc::new(ScriptedTransport::new(Vec::new())) as Arc<dyn HttpTransport>,
+        Arc::new(BlockingOpener { entered: entered.clone(), release: release.clone() })
+            as Arc<dyn BrowserOpener>,
+        FakeSleeper::new(&clock, false) as Arc<dyn Sleeper>,
+        clock as Arc<dyn Clock>,
+        RecordingSink::new() as Arc<dyn SignInSink>,
+    ));
+    let started = registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
+    let entered_barrier = entered.clone();
+    tokio::task::spawn_blocking(move || entered_barrier.wait()).await.unwrap();
+
+    let cancel_registry = registry.clone();
+    let cancel_id = started.attempt_id.clone();
+    let mut cancellation = tokio::spawn(async move { cancel_registry.cancel(&cancel_id).await });
+    assert!(
+        tokio::time::timeout(SETTLE_TICK, &mut cancellation).await.is_err(),
+        "cancellation completed during the protected browser launch"
+    );
+
+    release.wait();
+    let cancelled = cancellation.await.unwrap().unwrap();
+    assert_eq!(cancelled.state, ProviderSignInState::Cancelled);
+    wait_until_settled(&registry, &started.attempt_id).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

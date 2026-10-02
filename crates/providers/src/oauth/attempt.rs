@@ -365,8 +365,8 @@ impl SignInRegistry {
         if attempt.publication_started.load(Ordering::SeqCst) || attempt.is_finished().await {
             return attempt.snapshot(self.clock.as_ref()).await;
         }
-        attempt.cancel();
         let _poll = attempt.poll_gate.lock().await;
+        attempt.cancel();
         attempt.pending.lock().await.take();
         attempt
             .finish(
@@ -584,6 +584,10 @@ impl SignInRegistry {
         let (state, verifier) = request.into_parts();
         let deadline =
             self.clock.unix_seconds()?.saturating_add(seconds_as_i64(MAX_ATTEMPT_LIFETIME_SECONDS));
+        let _poll = attempt.poll_gate.lock().await;
+        if attempt.is_cancelled() {
+            return Ok(());
+        }
         {
             let mut record = attempt.record.lock().await;
             if is_terminal(record.state) {
@@ -592,6 +596,10 @@ impl SignInRegistry {
             record.expires_at = Some(deadline);
         }
         *attempt.pending.lock().await = Some(PendingCallback { state, sender });
+        if attempt.is_cancelled() {
+            attempt.pending.lock().await.take();
+            return Ok(());
+        }
         if self.opener.open(&authorize_url).is_err() {
             attempt.pending.lock().await.take();
             attempt
@@ -603,6 +611,7 @@ impl SignInRegistry {
             return Ok(());
         }
         attempt.advance(ProviderSignInState::Waiting).await;
+        drop(_poll);
         let outcome = self.await_callback(attempt, receiver).await;
         attempt.pending.lock().await.take();
         let callback = match outcome {

@@ -249,7 +249,10 @@ impl GitlabAdapter {
                     Some(_) => return Err(wire::rejected("diff")),
                 };
                 if collapsed && supplied_diff.is_none_or(str::is_empty) {
-                    match self.pull_request_raw_change_size(&changes_path).await? {
+                    match self
+                        .pull_request_raw_change_size(&changes_path, head_oid, base_oid)
+                        .await?
+                    {
                         GitlabChangeSize::Pending => {
                             pending_page = true;
                             break;
@@ -270,7 +273,7 @@ impl GitlabAdapter {
                 cursor = PageCursor::Next(next);
                 continue;
             } else {
-                self.pull_request_changes_coverage(&changes_path, files).await?
+                self.pull_request_changes_coverage(&changes_path, files, head_oid, base_oid).await?
             };
             if coverage == GitlabDiffCoverage::TooLarge {
                 return Ok(GitlabChangeSize::TooLarge);
@@ -296,6 +299,8 @@ impl GitlabAdapter {
         &self,
         changes_path: &[String],
         files: usize,
+        head_oid: &str,
+        base_oid: Option<&str>,
     ) -> Result<GitlabDiffCoverage> {
         let value = self.client().get(&borrow_path(changes_path)).await?;
         let changes = wire::present(&value, "changes")?
@@ -307,7 +312,17 @@ impl GitlabAdapter {
             None => return Ok(GitlabDiffCoverage::Pending),
         }
         let expected_count = crate::gitlab::parse_changes_count(&value)?;
-        if files > 0 && changes.len() == files && expected_count == Some(files as u64) {
+        let response_head_oid = wire::optional_commit_oid(&value, "sha")?;
+        let response_base_oid = wire::optional_object(&value, "diff_refs")?
+            .map(|diff| wire::optional_commit_oid(diff, "base_sha"))
+            .transpose()?
+            .flatten();
+        if files > 0
+            && changes.len() == files
+            && expected_count == Some(files as u64)
+            && response_head_oid.as_deref() == Some(head_oid)
+            && base_oid.is_none_or(|expected| response_base_oid.as_deref() == Some(expected))
+        {
             Ok(GitlabDiffCoverage::Complete)
         } else {
             Ok(GitlabDiffCoverage::Pending)
@@ -317,6 +332,8 @@ impl GitlabAdapter {
     async fn pull_request_raw_change_size(
         &self,
         changes_path: &[String],
+        head_oid: &str,
+        base_oid: Option<&str>,
     ) -> Result<GitlabChangeSize> {
         let value = self
             .client()
@@ -331,7 +348,16 @@ impl GitlabAdapter {
             .as_array()
             .ok_or_else(|| wire::rejected("changes"))?;
         let expected_count = crate::gitlab::parse_changes_count(&value)?;
-        if changes.is_empty() || expected_count != Some(changes.len() as u64) {
+        let response_head_oid = wire::optional_commit_oid(&value, "sha")?;
+        let response_base_oid = wire::optional_object(&value, "diff_refs")?
+            .map(|diff| wire::optional_commit_oid(diff, "base_sha"))
+            .transpose()?
+            .flatten();
+        if changes.is_empty()
+            || expected_count != Some(changes.len() as u64)
+            || response_head_oid.as_deref() != Some(head_oid)
+            || base_oid.is_some_and(|expected| response_base_oid.as_deref() != Some(expected))
+        {
             return Ok(GitlabChangeSize::Pending);
         }
         let mut bytes = 0usize;

@@ -189,6 +189,30 @@ describe('GcRepositorySwitchers', () => {
     expect(wrapper.emitted('switched')).toHaveLength(1)
   })
 
+  it('does not emit another tab branch SHA or close its switcher after checkout completes', async () => {
+    const { wrapper, store, feature, workspace } = mountSwitchers()
+    workspace.$patch({
+      tabs: [
+        { id: 'current-tab', kind: 'repository', repoPath: '/repos/current', label: 'current', available: true },
+        { id: 'other-tab', kind: 'repository', repoPath: '/repos/other', label: 'other', available: true },
+      ],
+      activeTabId: 'current-tab',
+    })
+    let finishCheckout!: (result: boolean) => void
+    vi.spyOn(store, 'checkoutBranch').mockImplementation(() => new Promise(resolve => { finishCheckout = resolve }))
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    await search('feature')
+    popup().querySelector<HTMLButtonElement>('[data-branch-target]')!.click()
+    workspace.activeTabId = 'other-tab'
+    store.branches = store.branches.map(branch => ({ ...branch, isHead: branch.name === feature.name, targetSha: 'other-tab-sha' }))
+
+    finishCheckout(true)
+    await flushPromises()
+
+    expect(wrapper.emitted('switched')).toBeUndefined()
+    expect(document.querySelector('.repository-switch-menu')).not.toBeNull()
+  })
+
   it('opens the occupying worktree without issuing a checkout', async () => {
     const { wrapper, store, feature, workspace } = mountSwitchers()
     store.worktreeRows = [{ worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, lockReason: null, prunable: false }, state: null, error: null }]

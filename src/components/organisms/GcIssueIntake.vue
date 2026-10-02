@@ -369,7 +369,8 @@ function refresh(): void {
     void loadMentions(props.repoPath, generation)
     void loadTrackers(props.repoPath, generation, false, true)
   }
-  void loadPage(null, generation, 'refresh')
+  if (repository === null) providerListReady.value = true
+  else void loadPage(null, generation, 'refresh')
 }
 
 async function startWork(id: string, title: string): Promise<void> {
@@ -445,6 +446,7 @@ watch(filter, (current, previous) => {
 <template>
   <section class="issue-intake" :aria-label="copy.title" :data-issues-state="state.kind">
     <h3>{{ copy.title }}</h3>
+    <button v-if="state.kind === 'ready' || trackerBindings.length > 0" data-ui="issues.refresh" type="button" :disabled="loading" @click="refresh">{{ copy.refresh }}</button>
     <p v-if="state.kind === 'loading'" role="status">{{ copy.loading }}</p>
     <template v-else-if="state.kind === 'notLinked'">
       <p>{{ copy[state.reason] }}</p>
@@ -453,7 +455,6 @@ watch(filter, (current, previous) => {
     <p v-else-if="state.kind === 'ambiguousRepositories'">{{ copy.ambiguous }}</p>
     <p v-else-if="state.kind === 'error'" role="status">{{ copy.loadFailed }}</p>
     <template v-else>
-      <button type="button" :disabled="loading" @click="refresh">{{ copy.refresh }}</button>
       <p v-if="loading" role="status">{{ copy.loading }}</p>
       <p v-if="loadError" role="status">{{ copy.loadFailed }}</p>
       <p v-if="!loading && loadError === null && issues.length === 0 && nextCursor !== null" role="status">{{ copy.continue }}</p>

@@ -19,7 +19,6 @@ use crate::wire;
 
 const PULL_REQUEST_TYPENAME: &str = "PullRequest";
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for the inbox";
-const REPEATED_CURSOR: &str = "pull request inbox cursor repeated the provider page";
 const DUPLICATE_PULL_REQUEST: &str = "pull request inbox page contained a duplicate pull request";
 const SEARCH_NODES: &str = "search.nodes";
 const SEARCH_TYPENAME: &str = "search.nodes.__typename";
@@ -48,13 +47,7 @@ impl GithubAdapter {
         let search = required_nullable(required(&response.value, "data")?, "search")?
             .ok_or_else(|| wire::rejected("search"))?;
         let items = parse_search_nodes(search)?;
-        let next = parse_next_cursor(self.scope(), search, bucket)?;
-        if let (Some(incoming), Some(outgoing)) =
-            (cursor.checkpoint(), next.as_ref().and_then(PullRequestInboxCursor::checkpoint))
-            && incoming == outgoing
-        {
-            return Err(Error::Validation { reason: REPEATED_CURSOR.to_owned() });
-        }
+        let next = parse_next_cursor(self.scope(), search, bucket, &cursor)?;
         Ok(CapabilityOutcome::Available(PullRequestInboxPage::new(
             items,
             next,
@@ -109,6 +102,7 @@ fn parse_next_cursor(
     scope: &AccountScope,
     search: &Value,
     bucket: PrInboxBucket,
+    cursor: &PullRequestInboxCursor,
 ) -> Result<Option<PullRequestInboxCursor>> {
     let page_info = required(search, "pageInfo")?;
     if !wire::flag(page_info, "hasNextPage")? {
@@ -117,5 +111,5 @@ fn parse_next_cursor(
     let end_cursor = required_nullable(page_info, "endCursor")?
         .and_then(Value::as_str)
         .ok_or_else(|| wire::rejected(SEARCH_END_CURSOR))?;
-    PullRequestInboxCursor::next(scope, bucket, end_cursor).map(Some)
+    cursor.next_page(scope, bucket, end_cursor).map(Some)
 }

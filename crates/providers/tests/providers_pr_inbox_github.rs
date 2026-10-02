@@ -387,6 +387,22 @@ async fn a_repeated_cursor_is_rejected() {
 
     assert_validation(fetch(&adapter, PrInboxBucket::Authored, cursor).await);
     transport.assert_exhausted(1);
+
+    let scope = cloud_scope();
+    let transport = ScriptedTransport::new(vec![
+        search_reply(vec![], Some("cursor_cycle_a")),
+        search_reply(vec![], Some("cursor_cycle_b")),
+        search_reply(vec![], Some("cursor_cycle_a")),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+    let first = fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
+    let second =
+        fetch(&adapter, PrInboxBucket::Authored, first.next().cloned().unwrap()).await.unwrap();
+    let cycle_error =
+        fetch(&adapter, PrInboxBucket::Authored, second.next().cloned().unwrap()).await;
+
+    assert_validation(cycle_error);
+    transport.assert_exhausted(3);
 }
 
 #[tokio::test]

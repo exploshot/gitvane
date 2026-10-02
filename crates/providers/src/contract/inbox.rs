@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use shared_errors::Result;
@@ -9,12 +10,16 @@ use crate::contract::{
 };
 use crate::transport::pagination::RateLimit;
 use crate::wire::invalid;
+use shared_types::pull_request_inbox::MAX_PR_INBOX_PAGES_PER_BUCKET;
 
 pub const MAX_INBOX_CURSOR_BYTES: usize = 512;
 
 const UNASSIGNED_REPOSITORY_ID: u64 = 0;
 const INVALID_INBOX_REPOSITORY_ID: &str = "pull request inbox repository identifier is invalid";
 const INVALID_INBOX_CURSOR: &str = "pull request inbox cursor is invalid";
+const REPEATED_INBOX_CURSOR: &str = "pull request inbox cursor repeated the provider page";
+const INBOX_CURSOR_HISTORY_LIMIT: &str =
+    "pull request inbox cursor history exceeded its page bound";
 const INBOX_CURSOR_SCOPE_MISMATCH: &str =
     "pull request inbox cursor does not match the current account";
 const INBOX_CURSOR_BUCKET_MISMATCH: &str =
@@ -60,6 +65,7 @@ pub struct PullRequestInboxToken {
     scope: AccountScope,
     bucket: PrInboxBucket,
     end_cursor: String,
+    seen_cursors: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,7 +94,31 @@ impl PullRequestInboxCursor {
             scope: scope.clone(),
             bucket,
             end_cursor: checked_inbox_cursor(end_cursor)?.to_owned(),
+            seen_cursors: BTreeSet::from([end_cursor.to_owned()]),
         }))
+    }
+
+    pub(crate) fn next_page(
+        &self,
+        scope: &AccountScope,
+        bucket: PrInboxBucket,
+        end_cursor: &str,
+    ) -> Result<Self> {
+        let mut next = Self::next(scope, bucket, end_cursor)?;
+        let next_token = match &mut next {
+            Self::Next(token) => token,
+            Self::First { .. } => return Err(invalid(INVALID_INBOX_CURSOR)),
+        };
+        if let Self::Next(token) = self {
+            if token.seen_cursors.contains(end_cursor) {
+                return Err(invalid(REPEATED_INBOX_CURSOR));
+            }
+            if token.seen_cursors.len() >= MAX_PR_INBOX_PAGES_PER_BUCKET as usize {
+                return Err(invalid(INBOX_CURSOR_HISTORY_LIMIT));
+            }
+            next_token.seen_cursors.extend(token.seen_cursors.iter().cloned());
+        }
+        Ok(next)
     }
 
     pub fn checkpoint(&self) -> Option<&str> {

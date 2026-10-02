@@ -204,7 +204,10 @@ async fn download(
             .filter(|_| cached.is_some())
             .ok_or_else(|| invalid(BUNDLE_ID, "unsolicited not-modified response"))?;
         if let Some(expected) = request.expected_sha256
-            && provenance.bundle_revision_sha256.as_deref() != Some(expected)
+            && !provenance
+                .bundle_revision_sha256
+                .as_deref()
+                .is_some_and(|observed| observed.eq_ignore_ascii_case(expected))
         {
             return Err(invalid(BUNDLE_ID, "not-modified revision does not match expected digest"));
         }

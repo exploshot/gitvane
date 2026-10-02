@@ -40,7 +40,7 @@ const RECONNECT_DELAY: Duration = Duration::from_millis(500);
 const RECONNECT_EVENT_CAPACITY: usize = 16;
 type SessionKey = (String, String);
 struct ReconnectQueue<T> {
-    sender: mpsc::Sender<(SessionKey, T)>,
+    sender: Arc<mpsc::Sender<(SessionKey, T)>>,
     pending: Arc<Mutex<HashSet<SessionKey>>>,
     deferred: Arc<Mutex<VecDeque<(SessionKey, T)>>>,
 }
@@ -53,7 +53,7 @@ impl<T> ReconnectQueue<T> {
         let (sender, receiver) = mpsc::channel(RECONNECT_EVENT_CAPACITY);
         (
             Self {
-                sender,
+                sender: Arc::new(sender),
                 pending: Arc::new(Mutex::new(HashSet::new())),
                 deferred: Arc::new(Mutex::new(VecDeque::new())),
             },
@@ -84,10 +84,13 @@ impl<T> ReconnectQueue<T> {
         super::recover(&self.pending).remove(key);
     }
 
-    fn promote_deferred(&self) {
-        let mut deferred = super::recover(&self.deferred);
+    fn promote_deferred_with(
+        sender: &mpsc::Sender<(SessionKey, T)>,
+        deferred: &Mutex<VecDeque<(SessionKey, T)>>,
+    ) {
+        let mut deferred = super::recover(deferred);
         while let Some((key, value)) = deferred.pop_front() {
-            match self.sender.try_send((key, value)) {
+            match sender.try_send((key, value)) {
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Full((key, value)))
                 | Err(mpsc::error::TrySendError::Closed((key, value))) => {
@@ -354,14 +357,13 @@ impl RemoteConnectionService {
         let weak = Arc::downgrade(&registered.0);
         let weak_service = Arc::downgrade(&self.0);
         let receiver_pending = Arc::clone(&queue.pending);
-        let receiver_queue = ReconnectQueue {
-            sender: queue.sender.clone(),
-            pending: Arc::clone(&queue.pending),
-            deferred: Arc::clone(&queue.deferred),
-        };
+        let receiver_sender = Arc::downgrade(&queue.sender);
+        let receiver_deferred = Arc::clone(&queue.deferred);
         self.0.runtime.spawn(async move {
             while let Some((key, (event, intent))) = receiver.recv().await {
-                receiver_queue.promote_deferred();
+                if let Some(sender) = receiver_sender.upgrade() {
+                    ReconnectQueue::promote_deferred_with(&sender, &receiver_deferred);
+                }
                 let Some(scope) = weak.upgrade() else { break };
                 let Some(service) = weak_service.upgrade() else { break };
                 let service = RemoteConnectionService(service);

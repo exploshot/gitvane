@@ -222,6 +222,22 @@ async fn conditional_resync_skips_unchanged_bundle_on_not_modified() {
     let requests = transport.requests.lock().expect("requests");
     assert!(!requests.is_empty());
     assert_eq!(requests[0].1.get(IF_NONE_MATCH).expect("conditional header"), "\"revision-one\"");
+    drop(requests);
+    let expected = staged
+        .provenance
+        .bundle_revision_sha256
+        .as_deref()
+        .expect("download digest")
+        .to_ascii_uppercase();
+    let mut options = request(Some(&staged.provenance));
+    options.expected_sha256 = Some(&expected);
+    let transport = FakeTransport::new(&[], StatusCode::NOT_MODIFIED, None, true);
+    let result =
+        download_bundle(&transport, &cache, options).await.expect("uppercase revalidation");
+    let AdvisoryDownload::NotModified { provenance, .. } = result else {
+        panic!("not modified expected")
+    };
+    assert_eq!(provenance.bundle_revision_sha256, staged.provenance.bundle_revision_sha256);
 }
 
 #[tokio::test]

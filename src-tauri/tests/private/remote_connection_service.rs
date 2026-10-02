@@ -41,16 +41,19 @@ fn reconnect_queue_is_bounded_and_retains_overflow_reconnects() {
     let (received_key, first_value) = receiver.try_recv().unwrap();
     assert_eq!(received_key, first_key);
     assert_eq!(first_value, FIRST_QUEUE_VALUE);
-    queue.promote_deferred();
+    ReconnectQueue::promote_deferred_with(&queue.sender, &queue.deferred);
     let mut received = 1;
     let mut overflow_received = false;
     while let Ok((_, value)) = receiver.try_recv() {
         received += 1;
         overflow_received |= value == OVERFLOW_QUEUE_VALUE;
     }
-    assert!(received > 0);
     assert_eq!(received, RECONNECT_EVENT_CAPACITY);
     assert!(overflow_received);
+    let sender = Arc::downgrade(&queue.sender);
+    drop(queue);
+    assert!(sender.upgrade().is_none());
+    assert!(matches!(receiver.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)));
 }
 
 async fn launcher_pid(root: &std::path::Path) -> String {

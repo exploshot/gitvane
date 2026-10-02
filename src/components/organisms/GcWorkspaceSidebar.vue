@@ -520,22 +520,22 @@ function subtreeDetail(entry: SubtreeEntry): string {
 function worktreeContextActions(tree: ExplorerWorktree): ContextMenuAction[] {
   const busy = worktreeBusy.value
   const locked = tree.row.worktree.locked
-  const available = tree.row.worktree.unavailableReason == null
-  const removable = available && tree.row.state?.isCurrent !== true && !locked
+  if (tree.row.worktree.unavailableReason != null) return []
+  const removable = tree.row.state?.isCurrent !== true && !locked
   const branchName = tree.row.worktree.branchName
   return [
     menuItem('inspect', menuLabels.openThisWorktree),
-    conditionalItem(available, 'open-new-tab', menuLabels.openWorktreeInNewTab, WORKTREE_COPY.permissionDenied),
-    conditionalItem(available, 'compare-wip', WORKTREE_COPY.compareWip, WORKTREE_COPY.permissionDenied),
+    menuItem('open-new-tab', menuLabels.openWorktreeInNewTab),
+    menuItem('compare-wip', WORKTREE_COPY.compareWip),
     menuSeparator('separator-remove'),
     conditionalItem(!busy && removable, 'remove', WORKTREE_COPY.remove,
       busy ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval, true),
     conditionalItem(!busy && removable && branchName !== null, 'remove-branch', menuLabels.removeWorktreeAndBranch,
       busy ? menuUnavailable.worktreeBusy : branchName === null ? WORKTREE_COPY.noBranch : menuUnavailable.worktreeRemoval, true),
     menuSeparator('separator-lock'),
-    conditionalItem(!busy && available, locked ? 'unlock' : 'lock',
+    conditionalItem(!busy, locked ? 'unlock' : 'lock',
       locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree,
-      available ? menuUnavailable.worktreeBusy : WORKTREE_COPY.permissionDenied),
+      menuUnavailable.worktreeBusy),
   ]
 }
 
@@ -547,6 +547,7 @@ async function openWorktreeInNewTab(path: string): Promise<void> {
 }
 
 async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<void> {
+  if (row.worktree.unavailableReason != null) return
   const path = row.worktree.path
   const branchName = row.worktree.branchName
   if (action === 'inspect') emit('inspectWorktree', path)
@@ -743,9 +744,9 @@ watch(repoPath, (path) => {
                 :class="worktreeValid(row.tree.row.worktree.branchName) ? 'ring-2 ring-teal' : ''"
                 @dragstart="startWorktreeDrag($event, row.tree.row.worktree.branchName)" @dragend="integration.end()"
                 @dragover="overWorktree($event, row.tree.row.worktree.branchName)" @drop="dropWorktree($event, row.tree.row.worktree.branchName)">
-                <GcExplorerAction
+                <GcExplorerAction v-if="row.tree.row.worktree.unavailableReason == null"
                   v-bind="treeItem(row) ?? {}"
-                  :label="row.tree.row.worktree.unavailableReason === 'permissionDenied' ? WORKTREE_COPY.unavailable : row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
+                  :label="row.tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
                   :title="visibleRepositoryText(row.tree.row.worktree.path)"
                   :active="row.tree.row.state?.isCurrent === true"
                   :aria-current="row.tree.row.state?.isCurrent ? 'true' : undefined"
@@ -756,9 +757,9 @@ watch(repoPath, (path) => {
                   data-tree-focus
                   @click="emit('inspectWorktree', row.tree.row.worktree.path)"
                 />
+                <span v-else class="min-w-0 truncate text-red">{{ WORKTREE_COPY.unavailable }}</span>
                 <span data-ui="explorer-worktree-path" :title="visibleRepositoryText(row.tree.row.worktree.path)" class="explorer-worktree-path text-gc-10 text-tx3">{{ visibleRepositoryText(row.tree.row.worktree.path) }}</span>
-                <span v-if="row.tree.row.worktree.unavailableReason === 'permissionDenied'" :title="WORKTREE_COPY.permissionDenied" class="text-gc-10 text-red">{{ WORKTREE_COPY.unavailable }}</span>
-                <GcExplorerWorktreeBadge :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
+                <GcExplorerWorktreeBadge v-if="row.tree.row.worktree.unavailableReason == null" :path="row.tree.row.worktree.path" :dirty-count="row.tree.dirtyCount" :missing="row.tree.missing"
                   :unloaded="row.tree.row.state === null && row.tree.row.error === null" @inspect="emit('inspectWorktree', $event)" />
               </div>
             </GcContextMenu>

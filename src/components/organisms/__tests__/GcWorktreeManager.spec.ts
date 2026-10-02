@@ -159,6 +159,7 @@ type ManagerWrapper = Awaited<ReturnType<typeof mountManager>>['wrapper']
 
 it('shows an unreadable linked worktree with its typed reason', async () => {
   const unavailable = { ...linked, unavailableReason: 'permissionDenied' as const }
+  commands.listAgentWorktreeLeases.mockResolvedValueOnce({ status: 'ok', data: [AGENT_LEASE] })
   commands.listWorktrees.mockResolvedValueOnce({ status: 'ok', data: records.map(record =>
     record.path === linked.path ? unavailable : record) })
   commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
@@ -171,10 +172,11 @@ it('shows an unreadable linked worktree with its typed reason', async () => {
   const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
   expect(row.get('[data-worktree-state="unavailable"]').text()).toBe(WORKTREE_COPY.unavailable)
   expect(row.text()).toContain(WORKTREE_COPY.permissionDenied)
-  expect(row.find('[data-worktree-remove]').attributes('disabled')).toBeDefined()
+  expect(row.find('[data-worktree-remove]').exists()).toBe(false)
+  expect(row.find('[data-worktree-break-lease]').exists()).toBe(false)
   expect(row.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
-  const entries = await openRowMenu(wrapper, linked.path)
-  expect(menuEntry(entries, WORKTREE_COPY.open).attributes('disabled')).toBeDefined()
+  await row.trigger('contextmenu')
+  expect(document.body.querySelector('[data-ui="context-menu"]')).toBeNull()
 })
 
 async function mountTabbedManager() {

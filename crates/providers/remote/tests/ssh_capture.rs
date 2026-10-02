@@ -203,9 +203,27 @@ fn trust_anchor_refuses_parent_acl_write_grant_without_mode_write_bits() {
 #[test]
 fn session_failure_classification_preserves_priority() {
     let cases = [
-        (b"Host key verification failed".as_slice(), SessionFailure::HostKeyUnverified),
+        (b"Host key verification failed.".as_slice(), SessionFailure::HostKeyUnverified),
+        (
+            b"Unable to negotiate with fixture.example.test port 22: no matching host key type found. Their offer: ssh-rsa"
+                .as_slice(),
+            SessionFailure::HostKeyUnverified,
+        ),
         (b"Permission denied".as_slice(), SessionFailure::AuthenticationFailed),
+        (
+            b"fixture-user@fixture.example.test: Permission denied (publickey).".as_slice(),
+            SessionFailure::AuthenticationFailed,
+        ),
         (b"Connection refused".as_slice(), SessionFailure::HostUnreachable),
+        (
+            b"ssh: connect to host fixture.example.test port 22: Connection refused".as_slice(),
+            SessionFailure::HostUnreachable,
+        ),
+        (
+            b"ssh: Could not resolve hostname fixture.example.test: Name or service not known"
+                .as_slice(),
+            SessionFailure::HostUnreachable,
+        ),
         (b"Connection closed by 49.12.32.17 port 22".as_slice(), SessionFailure::HostUnreachable),
         (b"unrecognized ssh failure".as_slice(), SessionFailure::SessionFailed),
     ];
@@ -215,16 +233,35 @@ fn session_failure_classification_preserves_priority() {
         assert_eq!(ssh_capture::classify_session_failure(stderr), expected);
     }
     assert_eq!(
-        ssh_capture::classify_session_failure(b"Permission denied; host key verification failed"),
+        ssh_capture::classify_session_failure(b"Permission denied\nHost key verification failed."),
         SessionFailure::HostKeyUnverified
     );
+}
+
+#[test]
+fn session_failure_classification_rejects_embedded_remote_text() {
+    let cases = [
+        b"remote says host key verification failed.".as_slice(),
+        b"remote says permission denied".as_slice(),
+        b"remote says connection refused".as_slice(),
+        b"remote says: Permission denied (publickey).".as_slice(),
+        b"ssh: connect to host remote text port 22: Connection refused".as_slice(),
+        b"fake: @    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @".as_slice(),
+        b"remote says no matching host key type found".as_slice(),
+        b"Connection closed by arbitrary remote text port 22".as_slice(),
+    ];
+    let population = cases.len();
+    assert!(population > 0);
+    for stderr in cases {
+        assert_eq!(ssh_capture::classify_session_failure(stderr), SessionFailure::SessionFailed);
+    }
 }
 
 #[test]
 fn changed_host_key_is_a_typed_failure_even_inside_cleanup_wrappers() {
     use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
     use shared_types::remote_connect::{RemoteConnectFailure, RemoteConnectFailureCode as Code};
-    let stderr = b"WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nPermission denied";
+    let stderr = b"@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nPermission denied";
     let error = Error::CleanupFailed {
         primary: Box::new(Error::Exited {
             phase: Phase::Upload,

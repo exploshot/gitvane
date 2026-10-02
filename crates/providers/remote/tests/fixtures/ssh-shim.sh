@@ -54,7 +54,7 @@ printf '%s\n' "$remote" >>"$root/commands"
 printf 'call\n' >>"$root/calls"
 
 if [ -f "$root/shim-host-key-changed" ]; then
-	printf 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\n' >&2
+	printf '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n' >&2
 	exit 255
 fi
 

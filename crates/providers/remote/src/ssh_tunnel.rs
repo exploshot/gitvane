@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use shared_errors::SshTunnelError;
+use shared_errors::{RemoteConnectError, RemoteConnectPhase, SshTunnelError};
 use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label, valid_ssh_host};
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use tokio::io::AsyncReadExt;
@@ -52,10 +52,23 @@ enum ProcessState {
 }
 type Supervisor = JoinHandle<Result<SshTunnelExit, SshTunnelError>>;
 
+fn classify_tunnel_failure(primary: SshTunnelError, stderr: &[u8]) -> RemoteConnectError {
+    match primary {
+        SshTunnelError::Exited { code: Some(ssh_capture::SSH_FAILURE_EXIT) } => {
+            match ssh_capture::session_connect_error(stderr, RemoteConnectPhase::Launch) {
+                Some(classified) => classified,
+                None => SshTunnelError::Exited { code: Some(ssh_capture::SSH_FAILURE_EXIT) }.into(),
+            }
+        }
+        other => other.into(),
+    }
+}
+
 pub struct SshTunnel {
     shutdown: Option<oneshot::Sender<()>>,
     supervisor: Option<Supervisor>,
     state: watch::Receiver<ProcessState>,
+    diagnostics: watch::Receiver<Vec<u8>>,
     socket: PathBuf,
 }
 
@@ -77,32 +90,19 @@ impl SshTunnel {
         let mut tunnel = Self::launch(&config).await?;
         match tunnel.forwarding_stream(config.startup_timeout).await {
             Ok(stream) => Ok((tunnel, stream)),
-            Err(primary) => match tunnel.shutdown().await {
-                Ok(exit) => {
-                    let error = match primary {
-                        SshTunnelError::Exited {
-                            code: Some(crate::ssh_capture::SSH_FAILURE_EXIT),
-                        } => {
-                            match crate::ssh_capture::session_connect_error(
-                                &exit.stderr,
-                                shared_errors::RemoteConnectPhase::Launch,
-                            ) {
-                                Some(error) => error,
-                                None => SshTunnelError::Exited {
-                                    code: Some(crate::ssh_capture::SSH_FAILURE_EXIT),
-                                }
-                                .into(),
-                            }
-                        }
-                        other => other.into(),
-                    };
-                    Err(error)
+            Err(primary) => {
+                let diagnostics = tunnel.diagnostics.clone();
+                match tunnel.shutdown().await {
+                    Ok(exit) => Err(classify_tunnel_failure(primary, &exit.stderr)),
+                    Err(cleanup) => Err(RemoteConnectError::CleanupFailed {
+                        primary: Box::new(classify_tunnel_failure(
+                            primary,
+                            diagnostics.borrow().as_slice(),
+                        )),
+                        cleanup: Box::new(cleanup.into()),
+                    }),
                 }
-                Err(cleanup) => Err(shared_errors::RemoteConnectError::CleanupFailed {
-                    primary: Box::new(primary.into()),
-                    cleanup: Box::new(cleanup.into()),
-                }),
-            },
+            }
         }
     }
 
@@ -195,8 +195,9 @@ impl SshTunnel {
         };
         let (shutdown, mut requested) = oneshot::channel();
         let (state_sender, state) = watch::channel(ProcessState::Running);
+        let (diagnostic_sender, diagnostics) = watch::channel(Vec::new());
         let supervisor = tokio::spawn(async move {
-            let mut reader = tokio::spawn(read_stderr(stderr));
+            let mut reader = tokio::spawn(read_stderr(stderr, diagnostic_sender));
             let status = tokio::select! {
                 result = child.wait() => result,
                 _ = &mut requested => {
@@ -236,7 +237,13 @@ impl SshTunnel {
             }
             result
         });
-        Ok(Self { shutdown: Some(shutdown), supervisor: Some(supervisor), state, socket })
+        Ok(Self {
+            shutdown: Some(shutdown),
+            supervisor: Some(supervisor),
+            state,
+            diagnostics,
+            socket,
+        })
     }
 
     pub fn local_socket(&self) -> &Path {
@@ -311,6 +318,7 @@ impl Drop for SshTunnel {
 
 async fn read_stderr(
     mut stderr: tokio::process::ChildStderr,
+    diagnostics: watch::Sender<Vec<u8>>,
 ) -> Result<(Vec<u8>, bool), SshTunnelError> {
     let mut retained = Vec::new();
     let mut truncated = false;
@@ -327,6 +335,7 @@ async fn read_stderr(
             truncated = true;
         }
         retained.extend_from_slice(&chunk[..count]);
+        diagnostics.send_replace(retained.clone());
     }
 }
 

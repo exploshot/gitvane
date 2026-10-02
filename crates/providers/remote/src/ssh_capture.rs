@@ -26,28 +26,25 @@ const UNTRUSTED_WRITE: u32 = 0o022;
 const STICKY_DIRECTORY: u32 = 0o1000;
 const ROOT_UID: u32 = 0;
 
-const HOST_KEY_CHANGED_MARKER: &str = "remote host identification has changed";
-const HOST_KEY_MARKERS: [&str; 3] =
-    ["host key verification failed", HOST_KEY_CHANGED_MARKER, "no matching host key"];
+const HOST_KEY_CHANGED_MARKER: &str = "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @";
+const HOST_KEY_VERIFICATION_MARKER: &str = "Host key verification failed.";
 pub(crate) const SSH_FAILURE_EXIT: i32 = 255;
 pub(crate) const SSH_STDIN_OPERATION: &str = "upload_stdin";
-const AUTHENTICATION_MARKERS: [&str; 4] = [
-    "permission denied",
-    "too many authentication failures",
-    "no supported authentication methods",
-    "authentications that can continue",
+const AUTHENTICATION_MARKERS: [&str; 2] = ["Permission denied", "Too many authentication failures"];
+const UNREACHABLE_MARKERS: [&str; 5] = [
+    "Connection refused",
+    "Connection timed out",
+    "No route to host",
+    "Network is unreachable",
+    "Operation timed out",
 ];
-const UNREACHABLE_MARKERS: [&str; 9] = [
-    "could not resolve hostname",
-    "name or service not known",
-    "connection refused",
-    "connection timed out",
-    "connection closed by remote host",
-    "connection closed by ",
-    "no route to host",
-    "network is unreachable",
-    "operation timed out",
-];
+const SSH_CONNECT_PREFIX: &str = "ssh: connect to host ";
+const SSH_RESOLVE_PREFIX: &str = "ssh: Could not resolve hostname ";
+const SSH_RESOLVE_SUFFIX: &str = ": Name or service not known";
+const SSH_CLOSED_PREFIX: &str = "Connection closed by ";
+const SSH_PORT_SEPARATOR: &str = " port ";
+const SSH_NEGOTIATION_PREFIX: &str = "Unable to negotiate with ";
+const SSH_HOST_KEY_TYPE_MARKER: &str = ": no matching host key type found. Their offer: ";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct TrustRefusal {
@@ -157,17 +154,71 @@ pub(crate) async fn reap(child: &mut Child) -> ReapOutcome {
 }
 
 pub(crate) fn classify_session_failure(stderr: &[u8]) -> SessionFailure {
-    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
-    if HOST_KEY_MARKERS.iter().any(|marker| text.contains(marker)) {
+    let text = String::from_utf8_lossy(stderr);
+    let lines: Vec<&str> = text.lines().map(|line| line.trim_end_matches('\r')).collect();
+    if lines.iter().any(|line| host_key_diagnostic(line)) {
         return SessionFailure::HostKeyUnverified;
     }
-    if AUTHENTICATION_MARKERS.iter().any(|marker| text.contains(marker)) {
+    if lines.iter().any(|line| authentication_diagnostic(line)) {
         return SessionFailure::AuthenticationFailed;
     }
-    if UNREACHABLE_MARKERS.iter().any(|marker| text.contains(marker)) {
+    if lines.iter().any(|line| unreachable_diagnostic(line)) {
         return SessionFailure::HostUnreachable;
     }
     SessionFailure::SessionFailed
+}
+
+fn host_key_diagnostic(line: &str) -> bool {
+    line == HOST_KEY_CHANGED_MARKER
+        || line == HOST_KEY_VERIFICATION_MARKER
+        || line.strip_prefix(SSH_NEGOTIATION_PREFIX).is_some_and(|detail| {
+            detail.split_once(SSH_HOST_KEY_TYPE_MARKER).is_some_and(|(target_port, offer)| {
+                !offer.is_empty()
+                    && target_port.rsplit_once(SSH_PORT_SEPARATOR).is_some_and(|(host, port)| {
+                        !host.is_empty()
+                            && !host.chars().any(char::is_whitespace)
+                            && port.parse::<u16>().is_ok()
+                    })
+            })
+        })
+}
+
+fn authentication_diagnostic(line: &str) -> bool {
+    AUTHENTICATION_MARKERS.contains(&line)
+        || line.split_once(": Permission denied (").is_some_and(|(target, methods)| {
+            !target.is_empty()
+                && !target.chars().any(char::is_whitespace)
+                && methods.strip_suffix(").").is_some_and(|methods| {
+                    !methods.is_empty()
+                        && methods
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte == b',' || byte == b'-')
+                })
+        })
+}
+
+fn unreachable_diagnostic(line: &str) -> bool {
+    UNREACHABLE_MARKERS.contains(&line)
+        || line.strip_prefix(SSH_CONNECT_PREFIX).is_some_and(|detail| {
+            detail.rsplit_once(": ").is_some_and(|(target_port, reason)| {
+                UNREACHABLE_MARKERS.contains(&reason)
+                    && target_port.rsplit_once(SSH_PORT_SEPARATOR).is_some_and(|(host, port)| {
+                        !host.is_empty()
+                            && !host.chars().any(char::is_whitespace)
+                            && port.parse::<u16>().is_ok()
+                    })
+            })
+        })
+        || line.strip_prefix(SSH_RESOLVE_PREFIX).is_some_and(|detail| {
+            detail
+                .strip_suffix(SSH_RESOLVE_SUFFIX)
+                .is_some_and(|host| !host.is_empty() && !host.chars().any(char::is_whitespace))
+        })
+        || line.strip_prefix(SSH_CLOSED_PREFIX).is_some_and(|detail| {
+            detail.split_once(SSH_PORT_SEPARATOR).is_some_and(|(address, port)| {
+                address.parse::<std::net::IpAddr>().is_ok() && port.parse::<u16>().is_ok()
+            })
+        })
 }
 
 pub(crate) fn classify_connect_error(
@@ -201,8 +252,10 @@ pub(crate) fn session_connect_error(
     phase: shared_errors::RemoteConnectPhase,
 ) -> Option<shared_errors::RemoteConnectError> {
     use shared_errors::RemoteConnectError as Error;
-    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
-    if text.contains(HOST_KEY_CHANGED_MARKER) {
+    if String::from_utf8_lossy(stderr)
+        .lines()
+        .any(|line| line.trim_end_matches('\r') == HOST_KEY_CHANGED_MARKER)
+    {
         return Some(Error::HostKeyChanged { phase });
     }
     match classify_session_failure(stderr) {

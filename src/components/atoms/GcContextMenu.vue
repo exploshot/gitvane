@@ -114,12 +114,14 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onMouseDown(event: MouseEvent): void {
+  if (props.actions.length === 0) return
   if (event.button !== 2) return
   event.preventDefault()
   window.getSelection()?.removeAllRanges()
 }
 
 function onContextMenu(event: MouseEvent): void {
+  if (props.actions.length === 0) return
   event.preventDefault()
   const invoker = event.target instanceof HTMLElement ? event.target.closest('button,a[href]') : null
   trigger.value = invoker instanceof HTMLElement

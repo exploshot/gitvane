@@ -10,6 +10,7 @@ use std::time::Duration;
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
 const HELPER_LIMIT_SECONDS: u64 = 30;
+const SSH_FAILURE_EXIT: i32 = 255;
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 
 struct StderrHolder {
@@ -106,6 +107,68 @@ async fn owned_open_reports_changed_host_key_without_retrying_ssh() {
         shared_types::remote_connect::RemoteConnectFailureCode::HostKeyChanged
     );
     assert_eq!(fs::read_to_string(root.path().join("calls")).unwrap().lines().count(), 1);
+}
+
+#[tokio::test]
+async fn owned_open_preserves_host_key_failure_when_stderr_cleanup_times_out() {
+    let mut holder = StderrHolder::start().await;
+    let root = tempfile::tempdir().unwrap();
+    let hosts = root.path().join("known_hosts");
+    fs::write(&hosts, b"populated fixture trust\n").unwrap();
+    let helper = root.path().join("ssh.py");
+    let control =
+        serde_json::to_string(holder.root.path().join("control.sock").to_str().unwrap()).unwrap();
+    fs::write(
+        &helper,
+        format!(
+            r#"import array,socket,sys
+h=socket.socket(socket.AF_UNIX); h.settimeout({HELPER_LIMIT_SECONDS}); h.connect({control})
+h.sendmsg([b'F'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array('i',[2]))])
+assert h.recv(1)==b'R'; h.close()
+sys.stderr.write('@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n')
+sys.stderr.flush()
+sys.exit({SSH_FAILURE_EXIT})
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(root.path().join("shim-python"), helper.to_str().unwrap()).unwrap();
+    let binary = root.path().join("ssh-shim.sh");
+    std::os::unix::fs::symlink(SSH_SHIM, &binary).unwrap();
+    let result = tokio::time::timeout(
+        WAIT,
+        SshTunnel::open_owned(SshTunnelConfig {
+            ssh_binary: binary,
+            known_hosts: hosts,
+            host: "fixture.example.test".into(),
+            user: None,
+            port: 22,
+            pinned_host: None,
+            pinned_proxy_command: None,
+            pinned_proxy_jump: None,
+            remote_socket: "/run/fixture.sock".into(),
+            startup_timeout: WAIT,
+        }),
+    )
+    .await;
+    let retained = fs::read(holder.root.path().join("retained"));
+    let holder_still_running = holder.child.try_wait().unwrap().is_none();
+    holder.finish().await;
+    assert_eq!(retained.unwrap(), b"retained");
+    assert!(holder_still_running);
+    let error = match result.unwrap() {
+        Ok(_) => panic!("changed host key must block tunnel startup"),
+        Err(error) => error,
+    };
+    let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+    assert_eq!(
+        public.code(),
+        shared_types::remote_connect::RemoteConnectFailureCode::HostKeyChanged
+    );
+    assert_eq!(
+        public.cleanup_code(),
+        Some(shared_types::remote_connect::RemoteConnectFailureCode::TunnelFailed)
+    );
 }
 
 #[tokio::test]

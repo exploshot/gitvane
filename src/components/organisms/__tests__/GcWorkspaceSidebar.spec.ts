@@ -474,6 +474,27 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.emitted('inspectWorktree')).toEqual([[path]])
   })
 
+  it('offers no inspection or context actions for an unavailable worktree', async () => {
+    const unavailable: Worktree = {
+      ...worktrees[1]!, branchName: null, headOid: null, unavailableReason: 'permissionDenied',
+    }
+    seedWorktrees([worktrees[0]!, unavailable])
+    const { wrapper } = mountSidebar(true)
+    await flushPromises()
+
+    const rows = wrapper.findAll(ui('explorer-worktree'))
+    expect(rows.length).toBeGreaterThan(0)
+    const row = rows.find(candidate => candidate.text().includes(LINKED_PATH))
+    expect(row).toBeDefined()
+    if (row === undefined) throw new Error('Missing unavailable worktree row')
+    expect(row.text()).toContain(WORKTREE_COPY.unavailable)
+    expect(row.find(ui('explorer-inspect-worktree')).exists()).toBe(false)
+    expect(row.find(ui('explorer-worktree-badge')).exists()).toBe(false)
+    await row.trigger('contextmenu')
+    expect(document.body.querySelector('[data-ui="context-menu"]')).toBeNull()
+    expect(wrapper.emitted('inspectWorktree')).toBeUndefined()
+  })
+
   it('does not call a failed worktree status clean', async () => {
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Permission denied' } })
     const { wrapper } = mountSidebar(true)

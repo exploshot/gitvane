@@ -72,15 +72,14 @@ function remainingLabel(lease: AgentWorktreeLease): string {
 }
 
 function worktreeActions(row: WorktreeRow, blockedReason: string | null): ContextMenuAction[] {
-  const available = row.worktree.unavailableReason == null
-  const removable = available && !row.worktree.locked && row.state?.isCurrent !== true && blockedReason === null
+  if (row.worktree.unavailableReason != null) return []
+  const removable = !row.worktree.locked && row.state?.isCurrent !== true && blockedReason === null
   const branchName = row.worktree.branchName
   const removalReason = blockedReason ?? (busy.value ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval)
   return [
-    conditionalItem(!busy.value && available, 'open', WORKTREE_COPY.open,
-      available ? menuUnavailable.worktreeBusy : WORKTREE_COPY.permissionDenied),
+    conditionalItem(!busy.value, 'open', WORKTREE_COPY.open, menuUnavailable.worktreeBusy),
     conditionalItem(!busy.value && removable, 'remove', WORKTREE_COPY.remove, removalReason, true),
-    conditionalItem(!busy.value && available && blockedReason === null, row.worktree.locked ? 'unlock' : 'lock',
+    conditionalItem(!busy.value && blockedReason === null, row.worktree.locked ? 'unlock' : 'lock',
       row.worktree.locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree,
       blockedReason ?? menuUnavailable.worktreeBusy),
     conditionalItem(!busy.value && removable && branchName !== null, 'remove-with-branch', menuLabels.removeWorktreeAndBranch,
@@ -124,6 +123,7 @@ async function createWorktree(): Promise<void> {
 }
 
 async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<void> {
+  if (row.worktree.unavailableReason != null) return
   const path = row.worktree.path
   const branchName = row.worktree.branchName
   if (action === 'open') {
@@ -240,20 +240,20 @@ function requestBreakLease(leaseId: string): void {
                   <p data-ui="worktree-lease-owner" class="text-gc-11 text-tx2">{{ AGENT_LEASE_COPY.owner(entry.lease.owner) }}</p>
                   <p data-ui="worktree-lease-task" class="text-gc-11 text-tx2">{{ AGENT_LEASE_COPY.task(entry.lease.taskId) }}</p>
                   <p data-ui="worktree-lease-remaining" class="text-gc-11 text-tx2">{{ AGENT_LEASE_COPY.remaining(remainingLabel(entry.lease)) }}</p>
-                  <GcButton data-worktree-break-lease :disabled="busy || !isStoppableAgentLease(entry.lease.status)" @click="requestBreakLease(entry.lease.leaseId)">
+                  <GcButton v-if="entry.row.worktree.unavailableReason == null" data-worktree-break-lease :disabled="busy || !isStoppableAgentLease(entry.lease.status)" @click="requestBreakLease(entry.lease.leaseId)">
                     {{ AGENT_LEASE_COPY.breakLease }}
                   </GcButton>
                 </div>
                 <GcRemoteWorkerPanel v-if="repoPath !== null && remoteConnections.recordFor(repoPath) !== null && entry.row.state?.isCurrent === true"
                   :endpoint="repoPath" :worktree-path="entry.row.worktree.path" :blocked="entry.blockedReason !== null || busy" />
-                <GcTooltip v-if="entry.blockedReason !== null && entry.row.state !== null && !entry.row.state.isCurrent"
+                <GcTooltip v-if="entry.blockedReason !== null && entry.row.state !== null && !entry.row.state.isCurrent && entry.row.worktree.unavailableReason == null"
                   v-slot="{ describedBy }" :text="entry.blockedReason">
                   <GcButton data-worktree-remove disabled :aria-describedby="describedBy">{{ WORKTREE_COPY.remove }}</GcButton>
                 </GcTooltip>
                 <GcButton
-                  v-else-if="entry.row.state !== null && !entry.row.state.isCurrent"
+                  v-else-if="entry.row.state !== null && !entry.row.state.isCurrent && entry.row.worktree.unavailableReason == null"
                   data-worktree-remove
-                  :disabled="busy || entry.row.worktree.locked || entry.row.state.worktree.locked || entry.row.worktree.unavailableReason != null"
+                  :disabled="busy || entry.row.worktree.locked || entry.row.state.worktree.locked"
                   @click="store.requestWorktreeRemoval(entry.row.worktree.path)"
                 >
                   {{ WORKTREE_COPY.remove }}

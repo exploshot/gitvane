@@ -22,6 +22,7 @@ use workspace_runtime::repository_watch::{RepositoryWatchService, WatchProfile};
 use crate::BoundRepository;
 
 type Routes = Arc<Mutex<BTreeMap<u32, Arc<RemoteWatchQueue>>>>;
+const BEFORE_FIRST_INVALIDATION_SEQUENCE: u64 = 0;
 
 #[derive(Clone)]
 pub struct DaemonWatchHub {
@@ -169,11 +170,12 @@ impl DaemonWatchHub {
             tokio::task::spawn_blocking(move || initial_queue.publish(initial_queue.binding()))
                 .await
                 .map_err(|_| invalid("initial invalidation worker failed"))??;
+            let mut previous_sequence = BEFORE_FIRST_INVALIDATION_SEQUENCE;
             loop {
                 let event = tokio::select! {
                     _ = stop.cancelled() => return Ok(()),
                     _ = repository.revoked() => return Ok(()),
-                    event = queue.next_coalesced(queue.binding()) => event?,
+                    event = queue.next_coalesced_after(queue.binding(), previous_sequence) => event?,
                 };
                 check_active(&repository, &cancelled)?;
                 let ref_changes = match &event {
@@ -191,6 +193,7 @@ impl DaemonWatchHub {
                     .await?;
                 let (event, kind) =
                     build_invalidation(&previous, &current, event, queue.binding(), epoch)?;
+                let sequence = event.sequence.value();
                 let scope = Arc::clone(&self.scope);
                 let admission = repository.admission();
                 let authority = repository.clone();
@@ -218,6 +221,7 @@ impl DaemonWatchHub {
                     cancelled.store(true, Ordering::Release);
                 }
                 enqueued?;
+                previous_sequence = sequence;
                 previous = Arc::new(current);
                 if kind == InvalidationKind::ResyncRequired {
                     return Ok(());

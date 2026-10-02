@@ -244,6 +244,27 @@ async fn single_issue_endpoints_read_closed_issues_without_page_scans() {
 }
 
 #[tokio::test]
+async fn github_single_issue_rejects_a_response_for_a_different_number() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(json!({
+            "number": 974,
+            "state": "open",
+            "title": "Different issue",
+            "user": { "login": "author" },
+            "html_url": "https://github.com/group/project/issues/974"
+        })),
+    ]);
+    let github = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+
+    let result = github.issue(&identity(&scope), 973).await;
+
+    assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn github_issue_scan_preserves_the_next_page_after_a_pull_request_only_budget() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let mut replies = vec![response(github_repository(scope.instance()))];

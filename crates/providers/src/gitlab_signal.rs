@@ -28,6 +28,7 @@ const MALFORMED_TOTAL: &str = "the provider merge request total header is malfor
 
 enum ProbeSignal {
     Changed(Option<Duration>, Option<ValidatorCapture>),
+    Unchanged(Option<Duration>),
     Unsupported,
 }
 
@@ -46,6 +47,9 @@ impl GitlabAdapter {
                         signal: InboxSignal::Unsupported,
                         pending: Vec::new(),
                     });
+                }
+                ProbeSignal::Unchanged(interval) => {
+                    poll_interval = poll_interval.max(interval);
                 }
                 ProbeSignal::Changed(interval, capture) => {
                     changed = true;
@@ -79,7 +83,7 @@ impl GitlabAdapter {
             .await?;
         match outcome {
             ConditionalOutcome::NotModified { poll_interval } => {
-                Ok(ProbeSignal::Changed(poll_interval, None))
+                Ok(ProbeSignal::Unchanged(poll_interval))
             }
             ConditionalOutcome::Modified { poll_interval, validator, .. } => {
                 Ok(ProbeSignal::Changed(poll_interval, Some(validator)))

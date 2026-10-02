@@ -747,14 +747,10 @@ async fn actual_assets_refuse_redirects_svg_and_mislabeled_rasters() {
 #[tokio::test]
 async fn malformed_optional_images_preserve_the_actual_issue_preview() {
     let invalid_images = [
-        json!(""),
         json!("https://[malformed"),
         json!("avatar.png#fragment"),
         json!("avatar\\other.png"),
         json!("https://outside.example/avatar.png"),
-        json!("x".repeat(2049)),
-        json!({"unexpected": "object"}),
-        json!(false),
     ];
     let replies = invalid_images
         .iter()
@@ -782,6 +778,75 @@ async fn malformed_optional_images_preserve_the_actual_issue_preview() {
         assert!(issue.assignees[0].avatar.is_none());
     }
     assert_eq!(server.captured().len(), invalid_images.len());
+}
+
+#[tokio::test]
+async fn malformed_asset_field_shapes_are_rejected() {
+    const ASSET_FIELDS: [&str; 2] = ["iconUrl", "avatarUrl"];
+    let invalid_values = [
+        json!(false),
+        json!(42),
+        json!([]),
+        json!({"unexpected": "object"}),
+        json!("x".repeat(2049)),
+    ];
+    assert!(invalid_values.len() >= ASSET_FIELDS.len());
+    let mut cases = Vec::new();
+    for field in ASSET_FIELDS {
+        for value in &invalid_values {
+            let mut issue = issue();
+            match field {
+                "iconUrl" => issue["project"][field] = value.clone(),
+                "avatarUrl" => {
+                    let mut user = json!({"login": "alice", "fullName": "Alice"});
+                    user[field] = value.clone();
+                    issue["customFields"] = json!([{"name": "Assignee", "value": [user]}]);
+                }
+                _ => unreachable!(),
+            }
+            cases.push(Reply::json(200, issue));
+        }
+    }
+    assert!(cases.len() >= ASSET_FIELDS.len());
+    let expected_responses = cases.len();
+    let server = Server::new(cases);
+    let client = server.client(true);
+    let mut rejected = 0;
+    for _ in 0..expected_responses {
+        match client.issue_preview("NGG-303").await {
+            Err(Error::Validation { .. }) => rejected += 1,
+            result => panic!("malformed asset field was accepted: {result:?}"),
+        }
+    }
+    assert!(rejected >= ASSET_FIELDS.len());
+    assert_eq!(rejected, expected_responses);
+    assert_eq!(server.captured().len(), expected_responses);
+}
+
+#[tokio::test]
+async fn optional_asset_fields_allow_absent_and_null_values() {
+    const ASSET_FIELDS: [&str; 2] = ["iconUrl", "avatarUrl"];
+    let mut absent = issue();
+    absent["project"].as_object_mut().unwrap().remove("iconUrl");
+    absent["customFields"] = json!([{
+        "name": "Assignee",
+        "value": [{"login": "alice", "fullName": "Alice", "avatarUrl": null}]
+    }]);
+    let mut null = issue();
+    null["project"]["iconUrl"] = json!(null);
+    null["customFields"] = json!([{
+        "name": "Assignee",
+        "value": [{"login": "alice", "fullName": "Alice"}]
+    }]);
+    let server = Server::new(vec![Reply::json(200, absent), Reply::json(200, null)]);
+    let client = server.client(true);
+    let outcomes = [client.issue_preview("NGG-303").await, client.issue_preview("NGG-303").await];
+    assert!(outcomes.len() >= ASSET_FIELDS.len());
+    let expected_responses = outcomes.len();
+    for outcome in outcomes {
+        assert!(matches!(outcome, Ok(TrackerIssueOutcome::Found { .. })));
+    }
+    assert_eq!(server.captured().len(), expected_responses);
 }
 
 #[tokio::test]

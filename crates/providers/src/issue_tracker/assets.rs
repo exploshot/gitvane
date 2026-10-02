@@ -115,7 +115,7 @@ impl TrackerAssets {
             connection,
             generation,
             &issue.issue_id,
-            optional_asset_text(project, "iconUrl"),
+            optional_asset_text(project, "iconUrl")?,
         )?;
         for field in wire::list(value, "customFields")? {
             if wire::text(field, "name")? != "Assignee" {
@@ -139,7 +139,7 @@ impl TrackerAssets {
                     connection,
                     generation,
                     &issue.issue_id,
-                    optional_asset_text(user, "avatarUrl"),
+                    optional_asset_text(user, "avatarUrl")?,
                 )?;
             }
         }
@@ -341,10 +341,11 @@ fn sequence(state: &mut State) -> Result<u64> {
         state.sequence.checked_add(1).ok_or_else(|| failure("asset sequence exhausted"))?;
     Ok(state.sequence)
 }
-fn optional_asset_text(value: &Value, field: &str) -> Option<String> {
+fn optional_asset_text(value: &Value, field: &str) -> Result<Option<String>> {
     match value.get(field) {
-        Some(Value::String(raw)) if raw.len() <= MAX_URL_BYTES => Some(raw.clone()),
-        None | Some(_) => None,
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) if raw.len() <= MAX_URL_BYTES => Ok(Some(raw.clone())),
+        Some(_) => Err(wire::rejected(field)),
     }
 }
 fn safe_asset_path(path: &str) -> Result<bool> {

@@ -1,10 +1,8 @@
 use std::collections::BTreeSet;
 
 use serde_json::json;
-use shared_types::{
-    IpcReviewRepositoryRefusal, ReviewAnalysisStage, ReviewRepositoryPhase,
-    ReviewRepositoryProgress,
-};
+use shared_types::ipc_refusal::IpcReviewRepositoryRefusal;
+use shared_types::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRepositoryProgress};
 
 const MIN_PHASES: usize = 4;
 const MIN_REFUSALS: usize = 16;

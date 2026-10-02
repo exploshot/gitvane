@@ -1,7 +1,10 @@
+#[allow(dead_code)]
 #[path = "../src/submodules/gitdir_metadata.rs"]
 mod gitdir_metadata;
+#[allow(dead_code)]
 #[path = "../src/submodules/limits.rs"]
 mod limits;
+#[allow(dead_code)]
 #[path = "../src/submodules/safe_read.rs"]
 mod safe_read;
 

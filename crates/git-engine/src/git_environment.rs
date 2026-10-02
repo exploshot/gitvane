@@ -37,6 +37,8 @@ const MAX_HOOKS_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_HOOKS_CONFIG_ERROR_BYTES: usize = 16 * 1024;
 const MAX_FETCH_CONFIG_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_FETCH_CONFIG_ERROR_BYTES: usize = 16 * 1024;
+const MAX_PULL_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
+const MAX_PULL_CONFIG_ERROR_BYTES: usize = 16 * 1024;
 const CONFIG_READ_BUFFER_BYTES: usize = 8 * 1024;
 const CONFIG_STDOUT_UNAVAILABLE: &str = "Git configuration stdout pipe is unavailable";
 const CONFIG_STDERR_UNAVAILABLE: &str = "Git configuration stderr pipe is unavailable";
@@ -165,10 +167,12 @@ pub(crate) fn configured_pull_value(
     let mut command = Command::new(GIT_PROGRAM);
     command.args([GIT_CONFIG, GIT_CONFIG_GET, key]);
     select_repository_location_with_optional_worktree(&mut command, repository, environment)?;
-    let output = command.output().map_err(|error| Error::Git {
-        operation: PULL_CONFIG_OPERATION,
-        detail: error.to_string(),
-    })?;
+    let output = capture_capped_config_output(
+        &mut command,
+        PULL_CONFIG_OPERATION,
+        MAX_PULL_CONFIG_OUTPUT_BYTES,
+        MAX_PULL_CONFIG_ERROR_BYTES,
+    )?;
     if output.status.code() == Some(MISSING_CONFIG_EXIT)
         && output.stdout.is_empty()
         && output.stderr.is_empty()

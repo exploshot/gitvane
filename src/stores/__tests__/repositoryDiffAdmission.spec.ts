@@ -152,6 +152,34 @@ describe('repository diff read admission', () => {
     expect(store.diffFiles).toEqual([])
   })
 
+  it('loads the staged side of a partially staged path before an obsolete unstaged read settles', async () => {
+    const store = ready()
+    const first = deferred<Result<DiffFile, IpcError>>()
+    commands.getDiffFile.mockReturnValueOnce(first.promise)
+    const unstaged = store.selectDiffPath(paths[0]!)
+    expect(commands.getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'workdirToIndex' }, paths[0])
+
+    store.setDiffTarget({ kind: 'indexToHead' })
+    const staged = store.loadDiff(false, null, paths[0]!)
+    await flushPromises()
+    const stagedListStarted = commands.listDiffFiles.mock.calls.some(call => call[0] === '/repo'
+      && call[1]?.kind === 'indexToHead')
+    const stagedFileStarted = commands.getDiffFile.mock.calls.some(call => call[0] === '/repo'
+      && call[1]?.kind === 'indexToHead' && call[2] === paths[0])
+    const stagedReadyBeforeOldRead = store.diffTarget.kind === 'indexToHead'
+      && store.diffLoadState === 'ready' && store.diffFiles.length > 0
+
+    first.resolve({ status: 'ok', data: files[0]! })
+    await Promise.all([unstaged, staged])
+    expect(stagedListStarted).toBe(true)
+    expect(stagedFileStarted).toBe(true)
+    expect(stagedReadyBeforeOldRead).toBe(true)
+    expect(store.diffTarget).toEqual({ kind: 'indexToHead' })
+    expect(store.workingDiffPath).toBe(paths[0])
+    expect(store.diffFiles).toEqual([files[0]!])
+    expect(store.diffLoadState).toBe('ready')
+  })
+
   it('isolates closed and recreated tab lifetimes even when repository and generations repeat', async () => {
     const store = ready()
     const first = deferred<Result<DiffFile, IpcError>>()

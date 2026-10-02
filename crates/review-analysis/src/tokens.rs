@@ -433,6 +433,7 @@ struct CommentLexState {
     block_comment: bool,
     quote: Option<char>,
     python_triple_quote: Option<char>,
+    go_raw_string: bool,
     escaped: bool,
 }
 
@@ -661,6 +662,13 @@ fn comment_free_line(
     let mut code = vec![b' '; bytes.len()];
     let mut index = 0;
     while index < bytes.len() {
+        if family == LanguageFamily::Go && comment_state.go_raw_string {
+            if bytes[index] == b'`' {
+                comment_state.go_raw_string = false;
+            }
+            index += 1;
+            continue;
+        }
         if let Some(quote) = comment_state.python_triple_quote {
             let delimiter = [quote as u8; PYTHON_TRIPLE_QUOTE_WIDTH];
             if bytes.get(index..index + PYTHON_TRIPLE_QUOTE_WIDTH) == Some(delimiter.as_slice()) {
@@ -681,6 +689,11 @@ fn comment_free_line(
             continue;
         }
         let character = char::from(bytes[index]);
+        if family == LanguageFamily::Go && character == '`' {
+            comment_state.go_raw_string = true;
+            index += 1;
+            continue;
+        }
         if let Some(quote) = comment_state.quote {
             code[index] = bytes[index];
             if comment_state.escaped {

@@ -8,6 +8,8 @@ use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
 const COMMENT_CASE_COUNT: usize = 5;
 const EXPECTED_REFERENCE_FLOOR: usize = 1;
 const EXPECTED_TEMPLATE_REFERENCE_FLOOR: usize = 1;
+const EXPECTED_GO_RAW_STRING_REFERENCE_FLOOR: usize = 1;
+const EXPECTED_GO_RAW_STRING_DEFINITION_FLOOR: usize = 1;
 const PYTHON_TRIPLE_QUOTE_CASE_COUNT: usize = 4;
 const SPACED_HUNK_COUNT: usize = 2;
 const EXPECTED_SPACED_HUNK_REFERENCE_FLOOR: usize = 1;
@@ -163,6 +165,27 @@ fn template_literal_slashes_do_not_hide_following_code() {
 
     assert!(tokens.references.len() >= EXPECTED_TEMPLATE_REFERENCE_FLOOR);
     assert!(tokens.references.contains("source_value"));
+}
+
+#[test]
+fn go_raw_string_identifiers_do_not_create_symbol_references() {
+    let tokens = tokenize(
+        "src/file.go",
+        &[
+            "type BillingClient struct {}",
+            "message := `",
+            "BillingClient phantom_dependency",
+            "`",
+            "live_value := source_value",
+        ],
+    );
+
+    assert!(tokens.references.len() >= EXPECTED_GO_RAW_STRING_REFERENCE_FLOOR);
+    assert!(tokens.definitions.len() >= EXPECTED_GO_RAW_STRING_DEFINITION_FLOOR);
+    assert!(tokens.definitions.contains("BillingClient"));
+    assert!(tokens.references.contains("source_value"));
+    assert!(!tokens.references.contains("BillingClient"));
+    assert!(!tokens.references.contains("phantom_dependency"));
 }
 
 #[test]

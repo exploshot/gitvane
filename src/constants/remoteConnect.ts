@@ -244,6 +244,7 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   processExited: 'The remote connection process exited unexpectedly.',
   cancelled: 'The connection attempt was cancelled.',
   supervisorStopped: 'The connection supervisor stopped unexpectedly.',
+  cleanupRetentionLimitReached: 'The remote process could not be stopped within the cleanup limit.',
   cleanupFailed: 'Disconnecting did not clean up completely.',
 }
 

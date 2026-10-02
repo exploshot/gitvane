@@ -603,6 +603,8 @@ export function noFixtureMessage(command: string): string {
 }
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  load_recent_repositories: (): [] => [],
+  replace_recent_repositories: (): null => null,
   list_dropped_entity_changes: () => [],
   mark_dropped_entity_change_reviewed: () => false,
   analyze_pull_request: (): ReviewAnalysisManifest => REVIEW_ANALYSIS_MANIFEST,

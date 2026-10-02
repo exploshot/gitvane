@@ -42,10 +42,8 @@ describe('useRecentRepositories', () => {
     const recent = useRecentRepositories()
     recent.recordRepository('/qa/fixture', 1)
     await recent.flush()
-    expect(loadRecentRepositories).toHaveBeenCalledWith({ profile: 'e2e', legacyEntries: [] })
-    expect(replaceRecentRepositories).toHaveBeenCalledWith({
-      profile: 'e2e', entries: [{ path: '/qa/fixture', openedAt: 1 }],
-    })
+    expect(loadRecentRepositories).toHaveBeenCalledWith('e2e', [])
+    expect(replaceRecentRepositories).toHaveBeenCalledWith('e2e', [{ path: '/qa/fixture', openedAt: 1 }])
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 
@@ -68,10 +66,8 @@ describe('useRecentRepositories', () => {
       { path: '/beta', openedAt: 3 }, { path: '/alpha', openedAt: 2 },
     ])
     expect(loadRecentRepositories).toHaveBeenCalledTimes(1)
-    expect(loadRecentRepositories).toHaveBeenCalledWith({
-      profile: 'development',
-      legacyEntries: [{ path: '/beta', openedAt: 3 }, { path: '/alpha', openedAt: 2 }],
-    })
+    expect(loadRecentRepositories).toHaveBeenCalledWith('development',
+      [{ path: '/beta', openedAt: 3 }, { path: '/alpha', openedAt: 2 }])
     expect(replaceRecentRepositories).not.toHaveBeenCalled()
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
@@ -83,23 +79,18 @@ describe('useRecentRepositories', () => {
     recent.recordRepository('/beta', 2)
     await recent.flush()
     expect(recent.repositories.length).toBeGreaterThan(0)
-    expect(replaceRecentRepositories).toHaveBeenLastCalledWith({
-      profile: 'development',
-      entries: [{ path: '/beta', openedAt: 2 }, { path: '/alpha', openedAt: 1 }],
-    })
+    expect(replaceRecentRepositories).toHaveBeenLastCalledWith('development',
+      [{ path: '/beta', openedAt: 2 }, { path: '/alpha', openedAt: 1 }])
 
     const removed = recent.removeRepository('/alpha')
     if (removed === null) throw new Error('Expected seeded repository')
     await recent.flush()
-    expect(replaceRecentRepositories).toHaveBeenLastCalledWith({
-      profile: 'development', entries: [{ path: '/beta', openedAt: 2 }],
-    })
+    expect(replaceRecentRepositories).toHaveBeenLastCalledWith('development',
+      [{ path: '/beta', openedAt: 2 }])
     expect(recent.restoreRepository(removed, 3)).toBe(true)
     await recent.flush()
-    expect(replaceRecentRepositories).toHaveBeenLastCalledWith({
-      profile: 'development',
-      entries: [{ path: '/alpha', openedAt: 3 }, { path: '/beta', openedAt: 2 }],
-    })
+    expect(replaceRecentRepositories).toHaveBeenLastCalledWith('development',
+      [{ path: '/alpha', openedAt: 3 }, { path: '/beta', openedAt: 2 }])
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 
@@ -113,9 +104,7 @@ describe('useRecentRepositories', () => {
     await recent.flush()
     expect(recent.repositories).toHaveLength(RECENT_REPOSITORIES_LIMIT)
     expect(recent.repositories[0]).toEqual({ path: paths[0], openedAt: paths.length })
-    expect(replaceRecentRepositories).toHaveBeenLastCalledWith({
-      profile: 'development', entries: recent.repositories,
-    })
+    expect(replaceRecentRepositories).toHaveBeenLastCalledWith('development', recent.repositories)
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 
@@ -133,10 +122,8 @@ describe('useRecentRepositories', () => {
     recent.recordRepository('/beta', 2)
     await recent.flush()
     expect(recent.storageUnavailable).toBe(false)
-    expect(replaceRecentRepositories).toHaveBeenLastCalledWith({
-      profile: 'development',
-      entries: [{ path: '/beta', openedAt: 2 }, { path: '/alpha', openedAt: 1 }],
-    })
+    expect(replaceRecentRepositories).toHaveBeenLastCalledWith('development',
+      [{ path: '/beta', openedAt: 2 }, { path: '/alpha', openedAt: 1 }])
   })
 
   it('rejects malformed legacy input without writing it', async () => {
@@ -147,7 +134,7 @@ describe('useRecentRepositories', () => {
     expect(readRecentRepositories()).toEqual([])
     const recent = useRecentRepositories()
     await recent.load()
-    expect(loadRecentRepositories).toHaveBeenCalledWith({ profile: 'development', legacyEntries: [] })
+    expect(loadRecentRepositories).toHaveBeenCalledWith('development', [])
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 
@@ -157,9 +144,8 @@ describe('useRecentRepositories', () => {
     recent.recordRepository('/private/var/folders/fixture/mixed', 1)
     await recent.flush()
     expect(recent.repositories.length).toBeGreaterThan(0)
-    expect(replaceRecentRepositories).toHaveBeenCalledWith({
-      profile: 'development', entries: [{ path: '/private/var/folders/fixture/mixed', openedAt: 1 }],
-    })
+    expect(replaceRecentRepositories).toHaveBeenCalledWith('development',
+      [{ path: '/private/var/folders/fixture/mixed', openedAt: 1 }])
     expect(storage.size).toBe(0)
   })
 
@@ -167,7 +153,7 @@ describe('useRecentRepositories', () => {
     const recent = useRecentRepositories()
     await recent.load()
     expect(recent.repositories).toEqual([])
-    expect(loadRecentRepositories).toHaveBeenCalledWith({ profile: 'development', legacyEntries: [] })
+    expect(loadRecentRepositories).toHaveBeenCalledWith('development', [])
     expect(localStorage.getItem).toHaveBeenCalledWith(currentRecentRepositoriesKey())
   })
 
@@ -209,7 +195,7 @@ describe('useRecentRepositories', () => {
     expect(storage.size).toBeGreaterThan(0)
     expect(readRecentRepositories()).toEqual([])
     await useRecentRepositories().load()
-    expect(loadRecentRepositories).toHaveBeenCalledWith({ profile: 'development', legacyEntries: [] })
+    expect(loadRecentRepositories).toHaveBeenCalledWith('development', [])
   })
 
   it('loads from SQLite when legacy localStorage access is denied', async () => {
@@ -219,7 +205,7 @@ describe('useRecentRepositories', () => {
     await recent.load()
     expect(recent.repositories.length).toBeGreaterThan(0)
     expect(recent.repositories).toEqual([{ path: '/stored', openedAt: 1 }])
-    expect(loadRecentRepositories).toHaveBeenCalledWith({ profile: 'development', legacyEntries: [] })
+    expect(loadRecentRepositories).toHaveBeenCalledWith('development', [])
     expect(localStorage.setItem).not.toHaveBeenCalled()
   })
 

@@ -97,7 +97,7 @@ async fn passing_and_failing_checks_produce_green_and_red_verdicts() {
         path,
         PR_ID,
         &fixture.head_oid,
-        vec![fixture.definition("test", "cat tracked.txt", 10)],
+        vec![fixture.definition("test", "cat >/dev/null; cat tracked.txt", 10)],
     )
     .await
     .expect("green run");
@@ -110,7 +110,7 @@ async fn passing_and_failing_checks_produce_green_and_red_verdicts() {
         path,
         PR_ID,
         &fixture.head_oid,
-        vec![fixture.definition("lint", "printf fail >&2; exit 7", 10)],
+        vec![fixture.definition("lint", "cat >/dev/null; printf fail >&2; exit 7", 10)],
     )
     .await
     .expect("red run");

@@ -46,7 +46,8 @@ it('surfaces asset failures and retries on request', async () => {
   expect(failed.get('button').attributes('aria-label')).toBe(ISSUE_ASSET_COPY.retry)
   await failed.get('button').trigger('click'); await flushPromises()
   expect(load).toHaveBeenCalledTimes(2)
-  expect(failed.get('img').exists()).toBe(true)
+  expect(failed.find('img').exists()).toBe(true)
+  failed.unmount()
 })
 it('retains initials when the asset is missing or completes after unmount', async () => {
   const failed = render(vi.fn().mockResolvedValue({ kind: 'missing' })); await flushPromises()

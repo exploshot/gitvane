@@ -46,6 +46,15 @@ fn human_git_output_escapes_terminal_controls_and_json_keeps_raw_values() {
 }
 
 #[test]
+fn terminal_output_escapes_bidirectional_formatting_characters() {
+    let raw = "before\u{202e}reversed\u{2066}isolated\u{2069}after";
+    assert_eq!(
+        gitvane_cli::output::terminal_safe(raw),
+        "before\\u{202e}reversed\\u{2066}isolated\\u{2069}after"
+    );
+}
+
+#[test]
 fn global_options_parse_before_or_after_the_subcommand() {
     let expected = Cli {
         global: GlobalArgs {

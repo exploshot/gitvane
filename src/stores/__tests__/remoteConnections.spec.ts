@@ -69,6 +69,40 @@ describe('useRemoteConnectionsStore connect', () => {
     })
   })
 
+  it('discards a connect response that resolves after the window closes', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.closeWindow.mockResolvedValue({ status: 'ok', data: null })
+    let resolveConnect!: (value: { status: 'ok'; data: RemoteConnectionCatalog }) => void
+    commands.connect.mockReturnValue(new Promise((resolve) => { resolveConnect = resolve }))
+    const store = useRemoteConnectionsStore()
+    const connecting = store.connect(DRAFT)
+
+    await vi.waitFor(() => expect(commands.connect).toHaveBeenCalledTimes(1))
+    await store.closeWindow()
+    resolveConnect({ status: 'ok', data: catalog() })
+
+    expect(await connecting).toBeNull()
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+  })
+
+  it('replays an invalidation received before the connect catalog arrives', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    let resolveConnect!: (value: { status: 'ok'; data: RemoteConnectionCatalog }) => void
+    commands.connect.mockReturnValue(new Promise((resolve) => { resolveConnect = resolve }))
+    const store = useRemoteConnectionsStore()
+    const connecting = store.connect(DRAFT)
+
+    await vi.waitFor(() => expect(commands.connect).toHaveBeenCalledTimes(1))
+    store.applyEvent({
+      schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: 'incarnation_12345',
+      event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
+    })
+    resolveConnect({ status: 'ok', data: catalog() })
+
+    expect(await connecting).not.toBeNull()
+    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
+  })
+
   it('surfaces the typed RemoteConnectFailure and message on an IPC error, without a record', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({

@@ -21,14 +21,31 @@ export function usePullRequestInboxAutoRefresh(): void {
   let alive = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let unlisten: (() => void) | undefined
+  let reloadPromise: Promise<void> | undefined
+  let reloadAgain = false
 
   function visible(): boolean { return document.visibilityState !== 'hidden' }
   function clearTimer(): void { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
-  async function reloadChangedCache(): Promise<void> {
-    const updates = [store.load()]
-    if (views.providerAccountId !== null) updates.push(views.refreshMatchCounts())
-    if (dashboard.activeView !== null || dashboard.repository !== null) updates.push(dashboard.reload())
-    await Promise.all(updates)
+  function reloadChangedCache(): Promise<void> {
+    if (reloadPromise !== undefined) {
+      reloadAgain = true
+      return reloadPromise
+    }
+    const reload = (async (): Promise<void> => {
+      do {
+        reloadAgain = false
+        const updates = [store.load()]
+        if (views.providerAccountId !== null) updates.push(views.refreshMatchCounts())
+        if (dashboard.activeView !== null || dashboard.repository !== null) updates.push(dashboard.reload())
+        await Promise.all(updates)
+      } while (reloadAgain && alive)
+    })()
+    reloadPromise = reload
+    void reload.then(
+      () => { if (reloadPromise === reload) reloadPromise = undefined },
+      () => { if (reloadPromise === reload) reloadPromise = undefined },
+    )
+    return reload
   }
   function schedule(): void {
     clearTimer()

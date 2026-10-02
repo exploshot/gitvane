@@ -2,10 +2,13 @@ use std::sync::Arc;
 
 use gitvane_core::provider_commands::{
     ProviderCommandConnection, ProviderCommandSource, ProviderFuture, get_provider_review_impl,
+    load_provider_review_page_impl, map_provider_repository_impl,
 };
 use gitvane_core::pull_request_sync::{PARTIAL_SYNC_STALL_BOUND_SECONDS, partial_sync_in_progress};
 use providers::contract::capability::CapabilityOutcome;
-use providers::contract::dto::{BranchAnchor, ChangeRequest, ChangeRequestState};
+use providers::contract::dto::{
+    BranchAnchor, ChangeRequest, ChangeRequestState, RepositoryPermissions, RepositorySummary,
+};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
     RepositoryIdentity, RepositoryLocator,
@@ -16,13 +19,17 @@ use providers::transport::pagination::{Page, PageCursor};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderRepository,
-    ProviderReviewReceipt,
+    ProviderReviewReceipt, ProviderReviewSection,
 };
 
 const REQUESTED_NUMBER: u64 = 17;
 const RETURNED_NUMBER: u64 = 18;
 const TEST_TIMESTAMP: i64 = 1_700_000_000;
 const UNAVAILABLE: &str = "unused provider operation";
+const REQUESTED_REPOSITORY: &str = "example/project";
+const RETURNED_REPOSITORY: &str = "other/project";
+const REQUESTED_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const NEXT_CURSOR: &str = "https://api.github.com/page?cursor=next";
 
 fn unavailable<'a, T>() -> ProviderFuture<'a, T> {
     Box::pin(async { Err(Error::Validation { reason: UNAVAILABLE.to_string() }) })
@@ -66,6 +73,60 @@ async fn provider_review_detail_rejects_a_different_request_number() {
         result,
         Err(Error::Validation { reason }) if reason == "Pull request detail number is invalid"
     ));
+}
+
+#[tokio::test]
+async fn provider_repository_lookup_rejects_a_different_repository_path() {
+    let scope = test_scope();
+    let source = FakeSource { connection: Arc::new(FakeConnection { scope }) };
+    let result = map_provider_repository_impl(
+        &source,
+        source.connection.scope().id(),
+        REQUESTED_REPOSITORY.to_string(),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason }) if reason == "Provider returned a different repository"
+    ));
+}
+
+#[tokio::test]
+async fn review_pagination_rejects_a_different_request_number_with_the_same_head() {
+    let scope = test_scope();
+    let source = FakeSource { connection: Arc::new(FakeConnection { scope }) };
+    let repository = ProviderRepository {
+        connection_id: source.connection.scope().id(),
+        remote_id: "42".to_string(),
+        full_path: REQUESTED_REPOSITORY.to_string(),
+        web_url: "https://github.com/example/project".to_string(),
+        can_write: false,
+    };
+    let result = load_provider_review_page_impl(
+        &source,
+        repository,
+        REQUESTED_NUMBER,
+        REQUESTED_HEAD.to_string(),
+        ProviderReviewSection::Checks,
+        NEXT_CURSOR.to_string(),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason }) if reason == "Pull request page number is invalid"
+    ));
+}
+
+fn test_scope() -> AccountScope {
+    AccountScope::new(
+        ProviderInstance::new(
+            ProviderKind::GitHub,
+            Deployment::Cloud,
+            InstanceOrigin::parse("https://api.github.com").unwrap(),
+            InstanceOrigin::parse("https://github.com").unwrap(),
+        ),
+        AccountId::new("fixture").unwrap(),
+    )
 }
 
 struct FakeConnection {
@@ -120,7 +181,18 @@ impl ProviderCommandConnection for FakeConnection {
         &'a self,
         _locator: &'a RepositoryLocator,
     ) -> ProviderFuture<'a, providers::contract::dto::RepositorySummary> {
-        unavailable()
+        Box::pin(async {
+            Ok(RepositorySummary {
+                remote_id: RemoteRepositoryId::new("42")?,
+                full_path: RETURNED_REPOSITORY.to_string(),
+                default_branch: None,
+                is_fork: false,
+                upstream: None,
+                upstream_full_path: None,
+                permissions: RepositoryPermissions::default(),
+                web_url: "https://github.com/other/project".to_string(),
+            })
+        })
     }
 
     fn issues<'a>(
@@ -172,7 +244,7 @@ impl ProviderCommandConnection for FakeConnection {
         _cursor: PageCursor,
         _statuses: bool,
     ) -> ProviderFuture<'a, ProviderCheckPage> {
-        unavailable()
+        Box::pin(async { Ok(ProviderCheckPage { items: Vec::new(), next_cursor: None }) })
     }
 
     fn approvals<'a>(

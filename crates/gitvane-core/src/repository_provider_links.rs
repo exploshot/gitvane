@@ -50,7 +50,7 @@ fn remote_matches_repository(
         && remote.full_path.eq_ignore_ascii_case(full_path)
 }
 
-fn ports_match(remote_port: u16, provider_port: u16, is_ssh: bool) -> bool {
+pub(crate) fn ports_match(remote_port: u16, provider_port: u16, is_ssh: bool) -> bool {
     remote_port == provider_port
         || (is_ssh && remote_port == DEFAULT_SSH_PORT && provider_port == DEFAULT_HTTPS_PORT)
 }

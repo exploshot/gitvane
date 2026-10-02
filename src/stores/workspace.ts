@@ -29,6 +29,7 @@ import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import type { LocalPullRequestIdentity } from '@/stores/localPullRequests'
 import { useShellStore } from '@/stores/shell'
+import { useStashStore } from '@/stores/stash'
 import type { DiffFile, DiffFileSummary, IpcError, WorkspaceReview } from '@/types/generated/bindings'
 
 export type TabId = string
@@ -390,7 +391,9 @@ export const useWorkspaceStore = defineStore('workspace', {
       const closingActive = this.activeTabId === id
       const repository = useRepositoryStore()
       const closingRepoPath = repository.resolveTab(id)?.state.repoPath
+      const closingTab = this.tabs[index]
       this.tabs.splice(index, SINGLE_TAB_REMOVAL)
+      if (closingTab?.kind === REPOSITORY_TAB_KIND) useStashStore().evict(closingTab.repoPath)
       delete this.inspectionViews[id]
       delete this.repositoryViews[id]
       if (this.commitRevealRequest?.tabId === id) this.commitRevealRequest = null

@@ -172,6 +172,11 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     if (line !== null && path !== null) setComposerBody(path, line, '')
     closeComposer()
   }
+  function clearSubmittedComposer(path: string, line: DiffLine, body: string): void {
+    if (!activeComposerMatches(path, line) || composerBody(path, line) !== body) return
+    setComposerBody(path, line, '')
+    closeComposer()
+  }
   function lineHasExpandedContent(path: string, line: DiffLine): boolean {
     return commentsFor(path, line).length > 0
       || publishedThreadFor(path, line).length > 0
@@ -232,8 +237,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
         return
       }
       actionError.value = null
-      if (activeComposerMatches(path, line)) setComposerBody(path, line, '')
-      closeComposer()
+      clearSubmittedComposer(path, line, body)
       closeReply()
       return
     }
@@ -265,8 +269,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
       return
     }
     actionError.value = null
-    if (activeComposerMatches(path, line)) setComposerBody(path, line, '')
-    closeComposer()
+    clearSubmittedComposer(path, line, body)
     closeReply()
   }
   function saveActiveComposerComment(body: string): void {

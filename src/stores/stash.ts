@@ -76,7 +76,7 @@ export const useStashStore = defineStore('stash', {
       try {
         const job = await nextStashJob()
         const result = await commands.listStashes(repoPath, job)
-        if (this.generations[repoPath] !== generation) return
+        if (this.generations[repoPath] !== generation || toRaw(this.repos[repoPath]) !== toRaw(state)) return
         if (result.status === 'error') {
           state.loadError = result.error
           state.loadState = 'error'
@@ -85,7 +85,7 @@ export const useStashStore = defineStore('stash', {
         state.entries = result.data.entries
         state.loadState = 'ready'
       } catch (reason: unknown) {
-        if (this.generations[repoPath] !== generation) return
+        if (this.generations[repoPath] !== generation || toRaw(this.repos[repoPath]) !== toRaw(state)) return
         state.loadError = toIpcError(reason, SHELL_COPY.ipcFailed)
         state.loadState = 'error'
       }
@@ -93,6 +93,10 @@ export const useStashStore = defineStore('stash', {
     reset(repoPath: string): void {
       this.generations[repoPath] = (this.generations[repoPath] ?? 0) + 1
       this.repos[repoPath] = initialRepoState()
+    },
+    evict(repoPath: string): void {
+      delete this.repos[repoPath]
+      delete this.generations[repoPath]
     },
     applyListing(repoPath: string, listing: StashListing): void {
       const state = this.repoState(repoPath)
@@ -108,6 +112,7 @@ export const useStashStore = defineStore('stash', {
       state.mutationError = null
       try {
         const result = await commands.saveStash(repoPath, { message: message.length === 0 ? null : message, includeUntracked, keepIndex: false })
+        if (toRaw(this.repos[repoPath]) !== toRaw(state)) return false
         if (result.status === 'error') {
           state.mutationError = result.error
           return false
@@ -210,6 +215,7 @@ export const useStashStore = defineStore('stash', {
       state.mutationError = null
       try {
         const result = await commands.dropStash(repoPath, { index, oid })
+        if (toRaw(this.repos[repoPath]) !== toRaw(state)) return false
         if (result.status === 'error') {
           state.mutationError = await this.handleMutationRefusal(repoPath, result.error)
           return false
@@ -221,7 +227,7 @@ export const useStashStore = defineStore('stash', {
         state.mutationError = toIpcError(reason, SHELL_COPY.ipcFailed)
         return false
       } finally {
-        this.setPending(repoPath, index, false)
+        if (toRaw(this.repos[repoPath]) === toRaw(state)) this.setPending(repoPath, index, false)
       }
     },
   },

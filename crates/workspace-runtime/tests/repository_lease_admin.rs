@@ -113,7 +113,8 @@ fn break_result_stays_bound_to_the_broken_lease_after_successor_acquisition() {
     let backend = RepositoryLocalLeaseBackend::new(scope.clone(), admission.clone()).unwrap();
     let (broken, successor) =
         break_repository_lease_after(&backend, &admission, &first_view.lease_id, || {
-            hold_repository_lease(scope, admission, SUCCESSOR_OWNER, SUCCESSOR_TASK).unwrap()
+            hold_repository_lease(scope, admission.clone(), SUCCESSOR_OWNER, SUCCESSOR_TASK)
+                .unwrap()
         })
         .unwrap();
     assert_eq!(broken.lease_id, first_view.lease_id);

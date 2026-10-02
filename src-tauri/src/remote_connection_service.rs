@@ -1,6 +1,6 @@
 use super::{
     ConnectResult, Emit, OwnedConnection, RemoteConnections, RemotePublication, RemoteWindow, lock,
-    merge, refused,
+    merge, recover, refused,
 };
 use providers_remote::{
     Cancellation, DaemonDeploymentConsent, SshConnectConfig, TransportLimits,
@@ -63,7 +63,7 @@ impl<T> ReconnectQueue<T> {
     }
 
     fn reserve(&self, key: &SessionKey) -> bool {
-        let mut pending = super::recover(&self.pending);
+        let mut pending = recover(&self.pending);
         if pending.len() >= MAX_PENDING_RECONNECT_EVENTS {
             return false;
         }
@@ -71,11 +71,11 @@ impl<T> ReconnectQueue<T> {
     }
 
     fn push_reserved(&self, key: SessionKey, value: T) -> QueuePush<T> {
-        let mut pending = super::recover(&self.pending);
+        let mut pending = recover(&self.pending);
         match self.sender.try_send((key.clone(), value)) {
             Ok(()) => QueuePush::Enqueued,
             Err(mpsc::error::TrySendError::Full((key, value))) => {
-                super::recover(&self.deferred).push_back((key, value));
+                recover(&self.deferred).push_back((key, value));
                 QueuePush::Enqueued
             }
             Err(mpsc::error::TrySendError::Closed((_, value))) => {
@@ -86,14 +86,14 @@ impl<T> ReconnectQueue<T> {
     }
 
     fn release(&self, key: &SessionKey) {
-        super::recover(&self.pending).remove(key);
+        recover(&self.pending).remove(key);
     }
 
     fn promote_deferred_with(
         sender: &mpsc::Sender<(SessionKey, T)>,
         deferred: &Mutex<VecDeque<(SessionKey, T)>>,
     ) {
-        let mut deferred = super::recover(deferred);
+        let mut deferred = recover(deferred);
         while let Some((key, value)) = deferred.pop_front() {
             match sender.try_send((key, value)) {
                 Ok(()) => {}
@@ -145,7 +145,7 @@ impl WindowScope {
         self.owner.closed.store(true, Ordering::Release);
         self.owner.close_outputs();
         self.stop.request();
-        super::recover(&self.intents).clear();
+        recover(&self.intents).clear();
     }
 }
 impl Drop for WindowScope {
@@ -375,7 +375,7 @@ impl RemoteConnectionService {
                 if let Err(error) = service.reconnect(scope, event, intent).await {
                     eprintln!("remote reconnect failed: {error}");
                 }
-                super::recover(&receiver_pending).remove(&key);
+                recover(&receiver_pending).remove(&key);
             }
         });
         registered

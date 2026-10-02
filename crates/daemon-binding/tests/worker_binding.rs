@@ -1261,7 +1261,7 @@ async fn revoking_grant_before_launch_response_drains_worker() -> TestResult {
     let active_before_revoke = binding.active_workers(&welcome.session_id)?;
     assert!(active_before_revoke >= 1);
     let leases_before_revoke = leases.snapshot()?;
-    assert!(leases_before_revoke.len() >= 1);
+    assert!(!leases_before_revoke.is_empty());
 
     assert!(binding.revoke_grant(&welcome.session_id, &grant).await?);
 

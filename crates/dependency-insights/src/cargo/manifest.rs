@@ -27,6 +27,7 @@ const MISSING_SOURCE: &str = "dependency requires a version, git or path source"
 const PUBLIC_REGISTRY: &str = "crates-io";
 const DEFAULT_REQUIREMENT: &str = "*";
 const INVALID_FEATURES: &str = "features must be a bounded table of string arrays";
+const MISSING_INHERITED_VERSION: &str = "workspace package version cannot be resolved";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SpanContext {
@@ -75,11 +76,31 @@ struct ManifestPackage {
     version: Option<Value>,
 }
 
-pub(super) fn package_identity(manifest: &Manifest) -> Option<(&str, Option<&str>)> {
-    manifest
-        .package
-        .as_ref()
-        .map(|package| (package.name.as_str(), package.version.as_ref().and_then(Value::as_str)))
+pub(super) fn package_identity<'a>(
+    manifest: &'a Manifest,
+    workspace_manifest: Option<&'a Manifest>,
+    path: &str,
+) -> Result<Option<(&'a str, Option<&'a str>)>> {
+    let Some(package) = manifest.package.as_ref() else {
+        return Ok(None);
+    };
+    let version = match package.version.as_ref() {
+        Some(Value::String(version)) => Some(version.as_str()),
+        Some(Value::Table(version))
+            if version.get("workspace").and_then(Value::as_bool) == Some(true) =>
+        {
+            Some(
+                workspace_manifest
+                    .and_then(|manifest| manifest.workspace.as_ref())
+                    .and_then(|workspace| workspace.package.as_ref())
+                    .and_then(|package| package.version.as_ref())
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| input::manifest_error(path, MISSING_INHERITED_VERSION))?,
+            )
+        }
+        _ => None,
+    };
+    Ok(Some((package.name.as_str(), version)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,7 +114,13 @@ struct Tables {
 
 #[derive(Debug, Deserialize)]
 struct Workspace {
+    package: Option<WorkspacePackage>,
     dependencies: Option<Dependencies>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkspacePackage {
+    version: Option<Value>,
 }
 
 pub(super) struct Declaration {
@@ -169,7 +196,7 @@ pub(super) fn parse(
     Ok(declarations)
 }
 
-fn root_manifest_path(root: &str) -> String {
+pub(super) fn root_manifest_path(root: &str) -> String {
     if root.is_empty() { "Cargo.toml".to_owned() } else { format!("{root}/Cargo.toml") }
 }
 

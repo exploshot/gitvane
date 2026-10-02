@@ -552,11 +552,11 @@ pub async fn apply_review_draft_anchors(
     validated: ValidatedAnchorResolutions,
     clock: &dyn Clock,
 ) -> Result<ReconcileReviewDraftAnchorsResponse, Error> {
-    let relocated_at = clock.unix_seconds()?;
     ensure_review_draft_anchor_plan_current(store, &plan).await?;
     let resolutions = validated.resolutions;
     let expected_draft = plan.draft;
     let mut resolved = resolutions.into_iter();
+    let mut relocated_at = None;
     let mut outcomes = Vec::with_capacity(plan.anchors.len());
     for planned in plan.anchors {
         let (stored_comment, resolution) = match planned {
@@ -579,6 +579,14 @@ pub async fn apply_review_draft_anchors(
                 outcomes.push(DraftCommentAnchorOutcome::Unchanged { comment_id });
             }
             shared_types::AnchorResolution::Relocated { anchor, line_shift, .. } => {
+                let relocated_at = match relocated_at {
+                    Some(timestamp) => timestamp,
+                    None => {
+                        let timestamp = clock.unix_seconds()?;
+                        relocated_at = Some(timestamp);
+                        timestamp
+                    }
+                };
                 let relocated_start = i32::try_from(anchor.line_start)
                     .map_err(|_| invalid_line(RELOCATED_LINE_START))?;
                 let relocated_end =

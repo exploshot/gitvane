@@ -80,6 +80,7 @@ describe('GcTooltip', () => {
     const bridge = shownTooltip().parentElement!
     await wrapper.get('span').trigger('mouseleave', { relatedTarget: bridge })
     bridge.dispatchEvent(new MouseEvent('mouseenter'))
+    await nextTick()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await nextTick()
     expect(document.querySelector('[role="tooltip"]')).toBeNull()

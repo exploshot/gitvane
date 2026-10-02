@@ -1534,6 +1534,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("git_exit", IpcErrorCode::Git),
         ("cli_output_closed", IpcErrorCode::CliOutputClosed),
         ("review_precompute_failed", IpcErrorCode::ReviewPrecomputeFailed),
+        ("history_pin_retirement_overflow", IpcErrorCode::HistoryPinRetirementOverflow),
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),
     ];
     assert!(cases.len() >= shared_errors::ERROR_CODES.len());

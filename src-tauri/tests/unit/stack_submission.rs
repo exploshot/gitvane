@@ -793,7 +793,7 @@ fn remote_selection_uses_origin_for_unbound_stacks() {
 }
 
 #[test]
-fn bound_remote_selection_checks_the_push_endpoint_and_ignores_bad_siblings() {
+fn bound_remote_selection_checks_the_push_endpoint_and_rejects_bad_siblings() {
     let fixture = BareRemoteFixture::new();
     let transport = ScriptedProviderTransport::new(Vec::new());
     let repositories = scripted_repositories(transport);
@@ -803,6 +803,13 @@ fn bound_remote_selection_checks_the_push_endpoint_and_ignores_bad_siblings() {
     );
     git(&fixture.local, &["remote", "add", "backup", "/tmp/backup.git"]);
     let stack = fixture_stack(&fixture);
+    let error =
+        submission_push_remote(fixture.local.to_str().unwrap(), &stack, &repositories).unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+    git(
+        &fixture.local,
+        &["remote", "set-url", "backup", "https://github.com/other/repository.git"],
+    );
     assert_eq!(
         submission_push_remote(fixture.local.to_str().unwrap(), &stack, &repositories).unwrap(),
         "origin"
@@ -813,10 +820,7 @@ fn bound_remote_selection_checks_the_push_endpoint_and_ignores_bad_siblings() {
     );
     let error =
         submission_push_remote(fixture.local.to_str().unwrap(), &stack, &repositories).unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
-    ));
+    assert!(matches!(error, Error::Validation { .. }));
 }
 
 #[test]
@@ -1531,7 +1535,7 @@ async fn bound_submission_refuses_a_local_push_remote_before_dispatch() {
     )
     .await
     .unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::Stack);
+    assert_eq!(error.code, IpcErrorCode::Validation);
     assert!(transport.requests().is_empty());
     assert!(!fixture.layers.is_empty());
     for layer in &fixture.layers {

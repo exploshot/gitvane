@@ -206,6 +206,7 @@ where
     if current.provider_account_id != target.provider_account_id
         || current.repository.connection_id != target.repository.connection_id
         || current.repository.remote_id != target.repository.remote_id
+        || current.repository.full_path != target.repository.full_path
     {
         return Err(start_refused::<E>(PullRequestStartRejection::RemoteNotLinked));
     }

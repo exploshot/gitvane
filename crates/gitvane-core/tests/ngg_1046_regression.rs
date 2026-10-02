@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gitvane_core::provider_adapter::headless_token;
 use gitvane_core::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
@@ -59,6 +60,21 @@ impl TeamMembershipSource for FailingTeams {
         &self,
     ) -> Pin<Box<dyn Future<Output = Result<ViewerTeamsOutcome>> + Send + '_>> {
         Box::pin(async { Err(Error::Validation { reason: TEAM_SOURCE_FAILURE.to_owned() }) })
+    }
+}
+
+struct UnavailableTeams(AtomicUsize);
+
+impl TeamMembershipSource for UnavailableTeams {
+    fn viewer_teams(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<ViewerTeamsOutcome>> + Send + '_>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {
+            Ok(ViewerTeamsOutcome::Unavailable(
+                shared_types::PrTeamMembershipUnavailableReason::EndpointUnavailable,
+            ))
+        })
     }
 }
 
@@ -150,4 +166,32 @@ async fn unrepresentable_team_refresh_age_is_stale() {
         .expect("stale refresh fetched");
 
     assert!(matches!(result, PrTeamMembershipStatus::RefreshFailed { .. }));
+}
+
+#[tokio::test]
+async fn unavailable_team_refresh_supersedes_an_exactly_expired_cache_and_retries() {
+    let (_root, sql, account) = store_with_account().await;
+    let stale_at = NOW - gitvane_core::pull_request_teams::VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS;
+    sql.replace_provider_account_teams(account.clone(), ViewerTeams::none(), stale_at)
+        .await
+        .expect("stale refresh stored");
+    let source = UnavailableTeams(AtomicUsize::new(0));
+
+    let first = refresh_viewer_teams(&sql, &account, &source, NOW)
+        .await
+        .expect("unavailable refresh reported");
+    assert!(matches!(first, PrTeamMembershipStatus::Unavailable { .. }));
+
+    let stored = sql
+        .find_provider_account_team_refresh(account.clone())
+        .await
+        .expect("refresh read")
+        .expect("refresh stored");
+    assert_eq!(stored.refreshed_at, FUTURE_REFRESH_TIMESTAMP);
+
+    let second = refresh_viewer_teams(&sql, &account, &source, NOW)
+        .await
+        .expect("unavailable refresh retried");
+    assert!(matches!(second, PrTeamMembershipStatus::Unavailable { .. }));
+    assert_eq!(source.0.load(Ordering::SeqCst), 2);
 }

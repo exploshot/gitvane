@@ -70,6 +70,8 @@ const MANY_CACHE_STACK_COUNT: usize = 160;
 const MANY_CACHE_FILE_COUNT: usize = MANY_CACHE_STACK_COUNT * 2;
 const MANY_CACHE_PAGE_BYTES: usize = 128_000;
 const TEAMMATE_OVERFLOW: usize = 1;
+const RESTORED_INVALID_HEAD_COUNT: i64 = 33_000;
+const RETAINED_INVALID_HEAD_COUNT: i64 = 3;
 
 #[derive(Debug, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = store::sql_schema::review_analysis)]
@@ -3099,6 +3101,86 @@ fn sections_backfill_does_not_rescan_analysis_without_sections() {
     assert_eq!(store::take_review_analysis_page_decode_count(), 1);
     store::backfill_review_analysis_sections(&mut connection).expect("completed backfill");
     assert_eq!(store::take_review_analysis_page_decode_count(), 0);
+}
+
+#[test]
+fn restored_large_invalid_head_backlog_prunes_in_bounded_batches() {
+    use diesel::sql_types::{BigInt, Text};
+    use store::sql_schema::review_analysis;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let review_scope = scope();
+    seed_chain(&mut connection, &seeded_oid("b2"));
+    replace_current_review_comparison(
+        &mut connection,
+        &review_scope,
+        &capture_for(&review_scope, "main", BASE_TIMESTAMP),
+    )
+    .expect("initial comparison saved");
+
+    let insert = format!(
+        "WITH RECURSIVE sequence(value) AS (\
+             SELECT 1 UNION ALL SELECT value + 1 FROM sequence \
+             WHERE value < {RESTORED_INVALID_HEAD_COUNT}\
+         ) \
+         INSERT INTO review_analysis (\
+             id, provider_account_id, provider_repository_id, pull_request_id, \
+             effective_base_oid, head_oid, schema_version, is_valid, payload, \
+             payload_bytes, reconciliation_digest, candidate_metadata, saved_at, \
+             invalidated_at, generation, order_rule_digest\
+         ) \
+         SELECT printf('%032x', value), ?, ?, ?, ?, printf('%040x', value), \
+             ?, 0, x'7b7d', 2, ?, '{{}}', ?, ? + value, '', '' \
+         FROM sequence"
+    );
+    diesel::sql_query(insert)
+        .bind::<Text, _>(&review_scope.provider_account_id)
+        .bind::<Text, _>(&review_scope.provider_repository_id)
+        .bind::<Text, _>(&review_scope.pull_request_id)
+        .bind::<Text, _>(&review_scope.base_oid)
+        .bind::<Text, _>(REVIEW_ANALYSIS_SCHEMA_VERSION)
+        .bind::<Text, _>(DIGEST)
+        .bind::<BigInt, _>(BASE_TIMESTAMP)
+        .bind::<BigInt, _>(BASE_TIMESTAMP)
+        .execute(&mut connection)
+        .expect("restored invalid analyses inserted");
+    let seeded: i64 = review_analysis::table
+        .filter(review_analysis::pull_request_id.eq(&review_scope.pull_request_id))
+        .filter(review_analysis::is_valid.eq(false))
+        .count()
+        .get_result(&mut connection)
+        .expect("seeded invalid analysis count");
+    assert_eq!(seeded, RESTORED_INVALID_HEAD_COUNT);
+    drop(connection);
+
+    let mut connection = open_in(directory.path());
+    replace_current_review_comparison(
+        &mut connection,
+        &review_scope,
+        &capture_for(&review_scope, "main", BASE_TIMESTAMP + RESTORED_INVALID_HEAD_COUNT + 1),
+    )
+    .expect("restored invalid analyses pruned");
+
+    let retained_heads: Vec<String> = review_analysis::table
+        .filter(review_analysis::pull_request_id.eq(&review_scope.pull_request_id))
+        .filter(review_analysis::is_valid.eq(false))
+        .order(review_analysis::invalidated_at.desc())
+        .select(review_analysis::head_oid)
+        .load(&mut connection)
+        .expect("retained invalid heads");
+    assert_eq!(
+        i64::try_from(retained_heads.len()).expect("retained head count fits"),
+        RETAINED_INVALID_HEAD_COUNT
+    );
+    assert_eq!(
+        retained_heads,
+        (RESTORED_INVALID_HEAD_COUNT - RETAINED_INVALID_HEAD_COUNT + 1
+            ..=RESTORED_INVALID_HEAD_COUNT)
+            .rev()
+            .map(|value| format!("{value:040x}"))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]

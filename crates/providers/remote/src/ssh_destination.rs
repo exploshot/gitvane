@@ -102,7 +102,11 @@ pub fn resolve_ssh_deployment_target(
         match key {
             "hostname" => host = Some(value.to_owned()),
             "user" => user = Some(value.to_owned()),
-            "port" => port = value.parse::<u16>().ok(),
+            "port" => {
+                let parsed =
+                    value.parse::<u16>().map_err(|source| Error::InvalidSshPort { source })?;
+                port = Some(parsed);
+            }
             "proxycommand" if value != "none" => proxy_command = Some(value.to_owned()),
             "proxyjump" if value != "none" => proxy_jump = Some(value.to_owned()),
             _ => {}

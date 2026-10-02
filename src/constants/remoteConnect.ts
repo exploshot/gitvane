@@ -226,6 +226,7 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   consentMissing: 'This host needs your approval before GitVane can deploy its remote daemon to it.',
   consentArtifactUnapproved: 'Your earlier approval for this host was for a different GitVane daemon build, so it no longer covers this one.',
   consentUnreadable: 'The recorded approval for this host could not be read.',
+  invalidSshPort: 'SSH reported an invalid destination port for this host.',
   artifactRejected: 'The remote daemon artifact was rejected.',
   // see NGG-269: dist/daemon-bundles/<target>/ is what a packaged build
   // ships and what src-tauri/src/main.rs:189-193 looks for; a dev server

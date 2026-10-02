@@ -126,6 +126,22 @@ fn detects_project_keys_in_branches_and_commit_subjects() {
 }
 
 #[test]
+fn issue_prefix_detection_bounds_scanned_text_and_retained_candidates() {
+    let candidates: Vec<_> = (0..=gitvane_core::issue_trackers::MAX_DETECTED_ISSUE_PREFIXES)
+        .map(|index| format!("P{index}-1"))
+        .collect();
+    assert!(candidates.len() > gitvane_core::issue_trackers::MAX_DETECTED_ISSUE_PREFIXES);
+    let ranked = detected_prefixes(candidates.iter().map(String::as_str));
+    assert_eq!(ranked.len(), gitvane_core::issue_trackers::MAX_DETECTED_ISSUE_PREFIXES);
+
+    let repeated_issue = "HOT-1 "
+        .repeat(gitvane_core::issue_trackers::MAX_ISSUE_PREFIX_SCAN_BYTES / "HOT-1 ".len() + 1);
+    let late_issue = "LATE-1";
+    assert!(repeated_issue.len() > gitvane_core::issue_trackers::MAX_ISSUE_PREFIX_SCAN_BYTES);
+    assert_eq!(detected_prefixes([repeated_issue.as_str(), late_issue]), vec!["HOT"]);
+}
+
+#[test]
 fn detects_project_keys_in_branch_refs_without_tag_refs() {
     let root = tempfile::tempdir().unwrap();
     let repo = git2::Repository::init(root.path()).unwrap();

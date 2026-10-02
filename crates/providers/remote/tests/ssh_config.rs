@@ -7,7 +7,11 @@ use providers_remote::{
 use shared_errors::SshConfigError;
 use shared_types::remote_connect::{HOST_BYTES, MAX_SSH_CONFIG_HOSTS};
 use std::fs;
+use std::io::Write;
 use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
 
 fn write_config(home: &Path, contents: &str) {
     let ssh_dir = home.join(".ssh");
@@ -234,6 +238,37 @@ fn a_config_file_larger_than_the_size_limit_fails_with_a_typed_error() {
     match list_ssh_config_hosts_at(root.path()) {
         Err(SshConfigError::TooLarge { maximum }) => assert_eq!(maximum, MAX_SSH_CONFIG_FILE_BYTES),
         other => panic!("expected SshConfigError::TooLarge, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_streaming_config_is_rejected_before_the_writer_closes() {
+    let root = tempfile::tempdir().unwrap();
+    let ssh_dir = root.path().join(".ssh");
+    fs::create_dir_all(&ssh_dir).unwrap();
+    let config = ssh_dir.join("config");
+    let status = Command::new("mkfifo").arg(&config).status().unwrap();
+    assert!(status.success());
+    assert_eq!(fs::metadata(&config).unwrap().len(), 0);
+
+    let home = root.path().to_path_buf();
+    let (sender, receiver) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        sender.send(list_ssh_config_hosts_at(&home)).unwrap();
+    });
+    let mut writer = fs::OpenOptions::new().write(true).open(&config).unwrap();
+    writer.write_all(&vec![b'#'; MAX_SSH_CONFIG_FILE_BYTES]).unwrap();
+    writer.write_all(b"#").unwrap();
+    let outcome = receiver.recv_timeout(Duration::from_secs(3));
+    drop(writer);
+    reader.join().unwrap();
+
+    match outcome {
+        Ok(Err(SshConfigError::TooLarge { maximum })) => {
+            assert_eq!(maximum, MAX_SSH_CONFIG_FILE_BYTES)
+        }
+        Ok(other) => panic!("expected capped TooLarge before EOF, got {other:?}"),
+        Err(error) => panic!("config reader waited for EOF after limit: {error:?}"),
     }
 }
 

@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 #[cfg(unix)]
@@ -11,6 +11,20 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 const NEW_FILE_MODE: u32 = 0o666;
 
 pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result<()> {
+    publish_inner(path, bytes, create_new, None, || {}).map(|_| ())
+}
+
+pub(crate) fn publish_if_matches(path: &Path, bytes: &[u8], expected: &[u8]) -> io::Result<bool> {
+    publish_inner(path, bytes, false, Some(expected), || {})
+}
+
+pub(crate) fn publish_inner(
+    path: &Path,
+    bytes: &[u8],
+    create_new: bool,
+    expected: Option<&[u8]>,
+    checkpoint: impl FnOnce(),
+) -> io::Result<bool> {
     let parent = path.parent().ok_or_else(|| io::Error::other("destination has no parent"))?;
     let original = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -29,6 +43,9 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
+    if expected.is_some() && original.is_none() {
+        return Ok(false);
+    }
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     builder.permissions(match &original {
@@ -41,6 +58,7 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
         copy_metadata(&original, temporary.as_file())?;
     }
     temporary.as_file().sync_all()?;
+    checkpoint();
     let current = fs::symlink_metadata(path);
     match current {
         Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -53,6 +71,24 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
+    if let Some(expected) = expected {
+        let current = match open_original(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let expected_len = u64::try_from(expected.len()).map_err(io::Error::other)?;
+        if current.metadata()?.len() != expected_len {
+            return Ok(false);
+        }
+        let limit =
+            expected_len.checked_add(1).ok_or_else(|| io::Error::other("preimage too large"))?;
+        let mut actual = Vec::new();
+        current.take(limit).read_to_end(&mut actual)?;
+        if actual != expected {
+            return Ok(false);
+        }
+    }
     if create_new {
         temporary.persist_noclobber(path).map_err(|error| error.error)?;
     } else {
@@ -60,7 +96,7 @@ pub(crate) fn publish(path: &Path, bytes: &[u8], create_new: bool) -> io::Result
     }
     #[cfg(unix)]
     fs::File::open(parent)?.sync_all()?;
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(unix)]

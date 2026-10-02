@@ -236,6 +236,8 @@ mod stack_submission_plan;
 mod staging;
 #[path = "../staging_ignore.rs"]
 mod staging_ignore;
+#[path = "../staging_publication.rs"]
+mod staging_publication;
 #[path = "../staging_selection.rs"]
 mod staging_selection;
 #[path = "../staging_snapshot.rs"]

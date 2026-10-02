@@ -17,8 +17,8 @@ SPEC.loader.exec_module(module)
 class LanePopulationTests(unittest.TestCase):
     def test_issue_source_tests_have_counted_targets(self):
         self.assertFalse(hasattr(module, 'ISSUE_SOURCE_TESTS'))
-        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1892))
-        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1891)
+        self.assertEqual(module.CONSOLIDATED_TESTS['git-engine'], ('git_engine_integration', 1893))
+        self.assertEqual(module.FILTERED_TESTS['git-engine'][1], 1892)
         self.assertEqual(module.CONSOLIDATED_TESTS['gitvane-core'], ('issue_tracker_origin', 19))
         self.assertEqual(module.CONSOLIDATED_TESTS['store'], ('store_integration', 646))
         self.assertEqual(module.EXPECTED_NAME_DIGESTS['store'], '8f3a9e9b4a7850b7a1ce271c253c42f8dd50e2df62b975b01be11c6b366b8e8c')
@@ -35,7 +35,7 @@ class LanePopulationTests(unittest.TestCase):
         self.assertEqual(discovered.call_count, 11)
         self.assertEqual(
             discovered.call_args_list[0].args,
-            ('git-engine', 'git_engine_integration', 1892),
+            ('git-engine', 'git_engine_integration', 1893),
         )
         code = module.assert_discovered.__code__
         self.assertEqual(

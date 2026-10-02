@@ -329,6 +329,32 @@ fn text_response(status: StatusCode, body: &str) -> TransportResult {
 fn oversized_job_log_body() -> String {
     "log line filler\n".repeat(MAX_JOB_LOG_BODY_BYTES / 8)
 }
+
+#[test]
+fn job_log_truncation_preserves_content_after_invalid_utf8() {
+    let mut raw_bytes = b"before \xff after\n".to_vec();
+    raw_bytes.resize(MAX_JOB_LOG_BODY_BYTES + 1, b'x');
+
+    let log = JobLog::build("check".to_owned(), raw_bytes, None).unwrap();
+
+    assert!(log.truncated);
+    assert!(log.lines.len() >= 2);
+    assert_eq!(log.lines[0].text, "before � after");
+    assert_eq!(log.lines[1].text.len(), MAX_JOB_LOG_BODY_BYTES - 15);
+}
+
+#[test]
+fn job_log_osc_string_terminated_by_st_preserves_following_lines() {
+    let log =
+        JobLog::build("check".to_owned(), b"before\x1b]0;title\x1b\\after\nlater\n".to_vec(), None)
+            .unwrap();
+
+    assert!(log.lines.len() >= 2);
+    assert_eq!(log.lines[0].text, "beforeafter");
+    assert_eq!(log.lines[1].text, "later");
+    assert!(log.ansi_stripped);
+}
+
 fn needle_heavy_job_log_body(lines: usize) -> String {
     (0..lines).map(|index| format!("needle occurs on line {index}\n")).collect()
 }

@@ -301,7 +301,8 @@ const OVERSIZED_SEARCH_QUERY: &str = "the job log search query exceeds its size 
 const ANSI_ESCAPE: char = '\u{1b}';
 const CSI_FINAL_LOW: u8 = 0x40;
 const CSI_FINAL_HIGH: u8 = 0x7e;
-const OSC_TERMINATOR: char = '\u{7}';
+const OSC_BEL_TERMINATOR: char = '\u{7}';
+const OSC_ST_TERMINATOR: char = '\\';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobLogLine {
@@ -332,8 +333,15 @@ fn truncate_to_cap(bytes: Vec<u8>, cap: usize) -> (Vec<u8>, bool) {
     }
     let mut truncated = bytes;
     truncated.truncate(cap);
-    while !truncated.is_empty() && std::str::from_utf8(&truncated).is_err() {
-        truncated.pop();
+    let tail_start = truncated.len().saturating_sub(3);
+    for start in tail_start..truncated.len() {
+        if let Err(error) = std::str::from_utf8(&truncated[start..])
+            && error.valid_up_to() == 0
+            && error.error_len().is_none()
+        {
+            truncated.truncate(start);
+            break;
+        }
     }
     (truncated, true)
 }
@@ -360,8 +368,13 @@ fn strip_ansi_escapes(raw: &str) -> (String, bool) {
             }
             Some(']') => {
                 characters.next();
-                for next in characters.by_ref() {
-                    if next == OSC_TERMINATOR {
+                while let Some(next) = characters.next() {
+                    if next == OSC_BEL_TERMINATOR
+                        || (next == ANSI_ESCAPE && characters.peek() == Some(&OSC_ST_TERMINATOR))
+                    {
+                        if next == ANSI_ESCAPE {
+                            characters.next();
+                        }
                         break;
                     }
                 }

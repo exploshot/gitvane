@@ -932,7 +932,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 .and_then(|record| record.facts.conflict_retry_after)
                                 .is_none_or(|retry_after| retry_after <= now))
                     {
-                        let conflict = match adapter
+                        let conflict = adapter
                             .pull_request_conflict(
                                 &self.identity,
                                 item.number,
@@ -941,23 +941,7 @@ impl PullRequestPageSource for AdapterPageSource<'_> {
                                 item.facts.conflict_target_oid.as_deref(),
                                 item.facts.base_ref_name.as_deref(),
                             )
-                            .await
-                        {
-                            Ok(conflict) => conflict,
-                            Err(error)
-                                if matches!(
-                                    &error,
-                                    Error::Provider { .. }
-                                        | Error::ProviderResponse { .. }
-                                        | Error::RateLimited { .. }
-                                        | Error::Transport { .. }
-                                ) =>
-                            {
-                                eprintln!("GitLab conflict detail request failed: {error}");
-                                None
-                            }
-                            Err(error) => return Err(error),
-                        };
+                            .await?;
                         item.facts.has_conflict = conflict;
                         item.facts.presence.has_conflict = true;
                         item.facts.conflict_attempt_head_oid = Some(item.head_oid.clone());

@@ -966,7 +966,7 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
     assert_eq!(targets.targets.len(), 1);
     assert!(targets.targets[0].needs_fact_refresh);
 
-    sync_pull_requests_for_adapter_full(
+    let error = sync_pull_requests_for_adapter_full(
         &sql,
         &connected.adapter,
         &connected.account,
@@ -974,7 +974,16 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
         &SystemClock,
     )
     .await
-    .unwrap();
+    .expect_err("conflict detail request must fail the sync");
+    assert!(matches!(error, Error::ProviderResponse { status_code: 400, .. }));
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(targets.targets.len(), 1);
+    let scope = store::PullRequestSyncScope {
+        provider_account_id: targets.targets[0].provider_account_id.clone(),
+        provider_repository_id: targets.targets[0].provider_repository_id.clone(),
+    };
+    let failed = sql.find_pull_request_sync_state(scope).await.unwrap().expect("sync state");
+    assert_eq!(failed.status, store::PullRequestSyncStatus::Failed);
     let cached = sql
         .find_pull_request_by_provider_repository_and_number(
             targets.targets[0].provider_repository_id.clone(),
@@ -989,12 +998,6 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
         Some(TEST_HEAD)
     );
     assert!(cached.facts.conflict_retry_after.is_some());
-    let scope = store::PullRequestSyncScope {
-        provider_account_id: targets.targets[0].provider_account_id.clone(),
-        provider_repository_id: targets.targets[0].provider_repository_id.clone(),
-    };
-    let completed = sql.find_pull_request_sync_state(scope).await.unwrap().expect("sync state");
-    assert_eq!(completed.status, store::PullRequestSyncStatus::Complete);
     let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(waiting.targets.len(), targets.targets.len());
     assert!(!waiting.targets[0].needs_fact_refresh);

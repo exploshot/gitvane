@@ -14,8 +14,9 @@ use shared_types::remote_connect::{
 use shared_types::remote_protocol::ProtocolText;
 use shared_types::{JobCancelRequest, JobId, JobProgress};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::CString;
 use std::future::Future;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +34,6 @@ const SSH_BINARY_NAME: &str = "ssh";
 const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh binary";
 const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
 const AUTHORITY_REFUSED: &str = "remote window authority refused";
-const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 const RECONNECT_ATTEMPTS: usize = 3;
 const RECONNECT_DELAY: Duration = Duration::from_millis(500);
@@ -201,16 +201,29 @@ pub(crate) fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
     let search_path = std::env::var_os("PATH").ok_or_else(|| shared_errors::Error::Validation {
         reason: SSH_SEARCH_PATH_UNSET.to_owned(),
     })?;
-    std::env::split_paths(&search_path)
+    discover_ssh_binary_in(&search_path)
+}
+
+fn discover_ssh_binary_in(search_path: &std::ffi::OsStr) -> shared_errors::Result<PathBuf> {
+    std::env::split_paths(search_path)
         .map(|directory| directory.join(SSH_BINARY_NAME))
         .find(|candidate| is_executable_file(candidate))
         .ok_or_else(|| shared_errors::Error::Validation { reason: SSH_BINARY_MISSING.to_owned() })
 }
 
 fn is_executable_file(candidate: &Path) -> bool {
-    candidate.metadata().is_ok_and(|metadata| {
-        metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_PERMISSION_BITS != 0
-    })
+    let Ok(metadata) = candidate.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    let Ok(candidate) = CString::new(candidate.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe {
+        libc::faccessat(libc::AT_FDCWD, candidate.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
+    }
 }
 
 impl RemoteConnectionService {

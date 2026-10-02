@@ -48,6 +48,7 @@ providers = { workspace = true }
 review-analysis = { workspace = true }
 dependency-insights = { workspace = true }
 getrandom = { workspace = true }
+libc = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 tauri-plugin-single-instance = { workspace = true }

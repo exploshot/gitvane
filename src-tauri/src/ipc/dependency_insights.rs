@@ -355,8 +355,21 @@ pub async fn sync_advisory_corpus_impl(
     }
     let service = service()?;
     let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+    let request = with_configured_corpus_budget(request, &configured);
     service.sync.sync(service.directory.clone(), request, &transport).await
 }
+
+fn with_configured_corpus_budget(
+    mut request: SyncAdvisoryCorpusRequest,
+    configured: &DependencyInsightSettings,
+) -> SyncAdvisoryCorpusRequest {
+    request.budget_bytes = configured.corpus_budget_bytes;
+    request
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/dependency_insights.rs"]
+mod tests;
 
 pub fn release_cache_key(row: &DependencyInsight) -> (Ecosystem, String, String, Option<String>) {
     (

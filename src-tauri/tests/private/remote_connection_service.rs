@@ -2,6 +2,7 @@ use super::*;
 use crate::remote_connections::tests::{service_connector, service_window, window};
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_protocol::RpcResponse;
+use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 use tokio::sync::Notify;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -12,6 +13,30 @@ const INITIAL_CONNECT_ATTEMPT: usize = 0;
 const FIRST_RECONNECT_ATTEMPT: usize = INITIAL_CONNECT_ATTEMPT + 1;
 const FIRST_QUEUE_VALUE: usize = 1;
 const OVERFLOW_QUEUE_VALUE: usize = 99;
+const GROUP_EXECUTE_ONLY: u32 = 0o010;
+const OWNER_EXECUTE_ONLY: u32 = 0o100;
+
+#[test]
+fn ssh_discovery_skips_files_not_executable_by_the_current_process() {
+    let temporary = tempfile::tempdir().unwrap();
+    let inaccessible_directory = temporary.path().join("first");
+    let executable_directory = temporary.path().join("second");
+    std::fs::create_dir(&inaccessible_directory).unwrap();
+    std::fs::create_dir(&executable_directory).unwrap();
+    let inaccessible = inaccessible_directory.join("ssh");
+    let executable = executable_directory.join("ssh");
+    std::fs::write(&inaccessible, b"").unwrap();
+    std::fs::write(&executable, b"").unwrap();
+    std::fs::set_permissions(&inaccessible, std::fs::Permissions::from_mode(GROUP_EXECUTE_ONLY))
+        .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(OWNER_EXECUTE_ONLY))
+        .unwrap();
+    let search_path = std::env::join_paths([inaccessible_directory, executable_directory]).unwrap();
+
+    let discovered = discover_ssh_binary_in(&search_path).unwrap();
+
+    assert_eq!(discovered, executable);
+}
 
 #[test]
 fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {

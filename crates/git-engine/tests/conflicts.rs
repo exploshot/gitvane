@@ -410,6 +410,52 @@ fn resolve_merge_conflicts_accepts_supplied_merged_content() {
 }
 
 #[test]
+fn resolve_merge_conflicts_rejects_oversized_batches_and_merged_content() {
+    let batch: Vec<ConflictResolution> = (0..=git_engine::MAX_CONFLICT_RESOLUTIONS)
+        .map(|index| ConflictResolution {
+            path: format!("file-{index}"),
+            choice: ConflictResolutionChoice::Ours,
+        })
+        .collect();
+    assert!(batch.len() >= 2, "expected multiple conflict resolutions");
+    assert!(batch.len() > git_engine::MAX_CONFLICT_RESOLUTIONS);
+    let batch_error = git_engine::resolve_merge_conflicts("", &batch)
+        .expect_err("oversized conflict resolution batches must be rejected");
+    assert!(matches!(batch_error, shared_errors::Error::Validation { .. }));
+
+    let content = vec![0; git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES + 1];
+    let resolutions = vec![ConflictResolution {
+        path: CONFLICT_FILE.to_owned(),
+        choice: ConflictResolutionChoice::Merged { content },
+    }];
+    let content_error = git_engine::resolve_merge_conflicts("", &resolutions)
+        .expect_err("oversized merged conflict content must be rejected");
+    assert!(matches!(content_error, shared_errors::Error::Validation { .. }));
+
+    let resolutions: Vec<ConflictResolution> = (0..9)
+        .map(|index| ConflictResolution {
+            path: format!("file-{index}"),
+            choice: ConflictResolutionChoice::Merged {
+                content: vec![0; git_engine::MAX_MERGED_CONFLICT_CONTENT_BYTES],
+            },
+        })
+        .collect();
+    let batch_population = resolutions.len();
+    assert!(batch_population >= 2, "expected multiple merged resolutions");
+    let merged_bytes: usize = resolutions
+        .iter()
+        .map(|resolution| match &resolution.choice {
+            ConflictResolutionChoice::Merged { content } => content.len(),
+            ConflictResolutionChoice::Ours | ConflictResolutionChoice::Theirs => 0,
+        })
+        .sum();
+    assert!(merged_bytes > git_engine::MAX_MERGED_CONFLICT_BATCH_BYTES);
+    let batch_content_error = git_engine::resolve_merge_conflicts("", &resolutions)
+        .expect_err("oversized merged conflict payloads must be rejected");
+    assert!(matches!(batch_content_error, shared_errors::Error::Validation { .. }));
+}
+
+#[test]
 fn missing_conflict_path_can_be_listed_and_restored() {
     let fixture = build_fixture("missing-path");
     std::fs::remove_file(fixture.path.join(CONFLICT_FILE))

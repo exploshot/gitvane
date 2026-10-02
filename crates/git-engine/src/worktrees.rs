@@ -54,6 +54,7 @@ const CURRENT_WORKTREE_NOT_REMOVABLE: &str = "the repository's current worktree 
 const FORCE_OVERRIDE_DIRTY: u8 = 1;
 const FORCE_OVERRIDE_LOCKED: u8 = 2;
 const MAX_LOCK_REASON_LENGTH: usize = 512;
+pub const MAX_WORKTREE_STATE_PATHS: usize = 256;
 const NOT_LOCKED: &str = "worktree is not locked";
 const NO_MATCHING_WORKTREE: &str = "no worktree matches the requested path";
 const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
@@ -1253,6 +1254,7 @@ pub fn get_worktree_states(
     repo_path: &str,
     paths: &[String],
 ) -> Result<Vec<WorktreeStateRead>, Error> {
+    validate_worktree_state_paths(paths)?;
     let repo = open_repository(repo_path)?;
     let current = repo
         .workdir()
@@ -1301,6 +1303,23 @@ pub fn get_worktree_states(
             })
         })
         .collect()
+}
+
+pub fn validate_worktree_state_paths(paths: &[String]) -> Result<(), Error> {
+    if paths.len() > MAX_WORKTREE_STATE_PATHS {
+        return Err(Error::Validation {
+            reason: format!(
+                "worktree state requests accept at most {MAX_WORKTREE_STATE_PATHS} paths"
+            ),
+        });
+    }
+    let unique_paths: HashSet<&String> = paths.iter().collect();
+    if unique_paths.len() != paths.len() {
+        return Err(Error::Validation {
+            reason: "worktree state requests must not contain duplicate paths".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {

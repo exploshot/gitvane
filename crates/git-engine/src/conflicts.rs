@@ -41,6 +41,9 @@ const REGULAR_PERMISSIONS: RawMode = 0o644;
 const EXECUTABLE_PERMISSIONS: RawMode = 0o755;
 const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 const MAX_CONFLICT_WORKDIR_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_CONFLICT_RESOLUTIONS: usize = 256;
+pub const MAX_MERGED_CONFLICT_CONTENT_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_MERGED_CONFLICT_BATCH_BYTES: usize = 64 * 1024 * 1024;
 const CONFLICT_WORKDIR_TOO_LARGE: &str = "conflict worktree file exceeds the size limit";
 
 pub fn get_merge_conflicts(repo_path: &str) -> Result<Vec<MergeConflict>, Error> {
@@ -63,6 +66,7 @@ pub fn resolve_merge_conflicts(
     repo_path: &str,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
+    validate_conflict_resolutions(resolutions)?;
     let repo = open_repository(repo_path)?;
     validate_resolution_paths(&repo, resolutions)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
@@ -133,6 +137,40 @@ pub fn resolve_merge_conflicts(
     }
 
     index.write().map_err(|err| git_err("index_write", err))
+}
+
+pub fn validate_conflict_resolutions(resolutions: &[ConflictResolution]) -> Result<(), Error> {
+    if resolutions.len() > MAX_CONFLICT_RESOLUTIONS {
+        return Err(Error::Validation {
+            reason: format!(
+                "conflict resolution batches accept at most {MAX_CONFLICT_RESOLUTIONS} entries"
+            ),
+        });
+    }
+    let mut merged_bytes = 0usize;
+    for resolution in resolutions {
+        if let ConflictResolutionChoice::Merged { content } = &resolution.choice {
+            if content.len() > MAX_MERGED_CONFLICT_CONTENT_BYTES {
+                return Err(Error::Validation {
+                    reason: format!(
+                        "merged conflict content exceeds {MAX_MERGED_CONFLICT_CONTENT_BYTES} bytes"
+                    ),
+                });
+            }
+            merged_bytes =
+                merged_bytes.checked_add(content.len()).ok_or_else(|| Error::Validation {
+                    reason: "merged conflict content batch size overflowed".to_owned(),
+                })?;
+            if merged_bytes > MAX_MERGED_CONFLICT_BATCH_BYTES {
+                return Err(Error::Validation {
+                    reason: format!(
+                        "merged conflict content batches accept at most {MAX_MERGED_CONFLICT_BATCH_BYTES} bytes"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 struct PreparedResolution {

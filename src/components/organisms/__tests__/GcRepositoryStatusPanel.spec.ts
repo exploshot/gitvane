@@ -368,4 +368,17 @@ describe('GcRepositoryStatusPanel', () => {
     expect(mutate).toHaveBeenCalledTimes(1)
     expect(mutate).toHaveBeenCalledWith('new.ts', 'stage')
   })
+
+  it('ignores the stage shortcut on an already staged row', async () => {
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
+    const { store, wrapper } = mountPanel()
+    await store.loadRepository(REPO_PATH)
+    const rows = wrapper.findAll('[data-working-tree-row]')
+    expect(rows).toHaveLength(EXPECTED_ROW_COUNT)
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+
+    await rows[0].trigger('keydown', { key: '+' })
+
+    expect(mutate).not.toHaveBeenCalled()
+  })
 })

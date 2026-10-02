@@ -32,6 +32,7 @@ const reviews = useReviewTabsStore()
 const jobLog = computed(() => reviews.jobLogs[props.id] ?? null)
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const finishReviewOpen = ref(false)
+const finishReviewUnavailable = ref<string | null>(null)
 // see NGG-232 C3/round3: keep the legacy submit form visible until
 // drafts.isDurable resolves (NGG-341/NGG-232).
 const hasDraftRecord = computed(() => drafts.isDurable(props.id) || drafts.pendingCount(props.id) > 0)
@@ -50,7 +51,15 @@ const pendingComments = computed<readonly PendingCommentSummary[]>(() => (
 // open a modal that promises a flow ensureDraft was just refused for.
 function openFinishReview(): void {
   if (props.detail.request.baseOid === null) return
-  drafts.ensureDraft(props.id, props.detail.request.baseOid, props.detail.request.headOid)
+  const draft = drafts.ensureDraft(props.id, props.detail.request.baseOid, props.detail.request.headOid)
+  if (draft === null) {
+    const record = drafts.records[props.id]
+    finishReviewUnavailable.value = record?.localRepositoryId === null
+      ? draftCopy.unavailable
+      : draftCopy.pullRequestUnavailable
+    return
+  }
+  finishReviewUnavailable.value = null
   finishReviewOpen.value = true
 }
 function closeFinishReview(): void { finishReviewOpen.value = false }
@@ -137,6 +146,7 @@ function updateAction(event: Event): void {
           <template #panel><slot name="stack-navigation" /></template>
         </GcMenuButton>
       </div>
+      <p v-if="finishReviewUnavailable" role="alert">{{ finishReviewUnavailable }}</p>
       <div v-if="isUnconfirmed" class="discard-review-confirm" role="alert" :aria-label="draftCopy.unconfirmedTitle">
         <p><strong>{{ draftCopy.unconfirmedTitle }}</strong> {{ draftCopy.unconfirmedBody }}</p>
         <div class="discard-review-confirm-actions">

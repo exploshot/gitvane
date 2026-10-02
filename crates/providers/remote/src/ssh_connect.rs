@@ -225,7 +225,9 @@ where
         })
         .and_then(|catalog| {
             let binding = catalog.repositories().first().ok_or(Error::InvalidCatalog)?;
-            if binding.label() != intent.repository().label() {
+            if binding.label() != intent.repository().label()
+                || binding.repository_path() != intent.repository().path()
+            {
                 return Err(Error::InvalidCatalog);
             }
             Ok(catalog)

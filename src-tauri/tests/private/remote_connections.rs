@@ -127,6 +127,7 @@ impl ReadHandler for Handler {
             repositories: vec![GrantedRepository {
                 grant_id: RemoteGrantId::try_from("fixture-grant-one".to_owned())?,
                 label: ProtocolText::try_from("Remote fixture".to_owned())?,
+                repository_path: "/fixture/repository".to_owned(),
             }],
         }))
     }

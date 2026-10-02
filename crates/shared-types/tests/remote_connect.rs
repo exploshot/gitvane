@@ -41,6 +41,7 @@ fn catalog() -> (ServerWelcome, RepositoryGrants) {
         repositories: vec![GrantedRepository {
             grant_id: RemoteGrantId::try_from("fixture-grant-0001".to_owned()).unwrap(),
             label: text("Fixture repository"),
+            repository_path: "/fixture/repository".to_owned(),
         }],
     };
     assert_eq!(catalog.repositories.len(), 1);
@@ -245,6 +246,7 @@ fn authenticated_catalog_binds_only_one_actual_grant_to_existing_endpoint_conven
             "multiple" => wrong.repositories.push(GrantedRepository {
                 grant_id: RemoteGrantId::try_from("fixture-grant-0002".to_owned()).unwrap(),
                 label: text("Other repository"),
+                repository_path: "/other/repository".to_owned(),
             }),
             "session" => {
                 wrong.session_id =

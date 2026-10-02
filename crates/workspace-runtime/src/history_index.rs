@@ -1085,12 +1085,8 @@ impl HistoryIndexService {
             {
                 return Err(error.clone());
             }
-            let authority_live = entry.authority.checkpoint().is_ok();
-            if entry.snapshot == token
-                && authority_live
-                && !failed
-                && !entry.cancel.load(Ordering::Acquire)
-            {
+            entry.authority.checkpoint()?;
+            if entry.snapshot == token && !failed && !entry.cancel.load(Ordering::Acquire) {
                 if let Some(status) = store::get_commit_index_status(&self.db, store_key)?
                     && status.snapshot == token
                 {

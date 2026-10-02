@@ -15,6 +15,81 @@ fn cancelled_index_work_is_refused_by_shared_checkpoint() {
     ));
 }
 
+#[tokio::test]
+async fn admission_checkpoint_failure_does_not_cancel_an_active_index_worker() {
+    const SNAPSHOT: &str = "admission-checkpoint-snapshot";
+    const STORE_KEY: &str = "admission-checkpoint-key";
+
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = dispatch::repository_identity_from_directory(&path).expect("identity");
+    scope
+        .grant_repository_identity(identity.clone(), &path, dispatch::GrantSource::UserDialog)
+        .expect("grant");
+    let admission = HistoryAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&path).expect("admission")),
+        HistoryOwner::in_process(),
+    )
+    .expect("history admission");
+    let database = Arc::new(store::open_in_memory().expect("store"));
+    let service = HistoryIndexService::new(
+        Arc::clone(&database),
+        Arc::clone(&scope),
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = Arc::clone(&cancel);
+    let (release_worker, wait_for_release) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        wait_for_release.recv_timeout(RETIREMENT_WAIT).expect("worker release");
+        worker_cancel.load(Ordering::Acquire)
+    });
+    let entry = Entry {
+        canonical_repo: path,
+        authority: admission.clone(),
+        repo: String::new(),
+        snapshot: SNAPSHOT.to_owned(),
+        store_key: STORE_KEY.to_owned(),
+        cancel: Arc::clone(&cancel),
+        worker: Some(worker),
+        total: Arc::new(AtomicU64::new(UNKNOWN_TOTAL)),
+        failure: Arc::new(Mutex::new(None)),
+        membership: Arc::new(Mutex::new(None)),
+        preferred_pin: None,
+        requested_pin: None,
+        pin_failure: None,
+        pin_workers: HashMap::new(),
+        retired_pin_workers: Vec::new(),
+        pin_guard: Arc::new(Mutex::new(())),
+    };
+    let mut entries = HashMap::new();
+    entries.insert((admission.owner.key().to_owned(), STORE_KEY.to_owned()), entry);
+    assert!(scope.remove_repository_grant(identity.as_str()).expect("revoke grant"));
+    let expected = admission.checkpoint().expect_err("revoked admission");
+
+    let result = service.reclaim_or_reuse_entry(
+        &entries,
+        &(admission.owner.key().to_owned(), STORE_KEY.to_owned()),
+        SNAPSHOT,
+        STORE_KEY,
+        &admission,
+        false,
+    );
+
+    let error = result.expect_err("checkpoint failure propagates");
+    assert_eq!(error, expected);
+    assert!(!cancel.load(Ordering::Acquire));
+    cancel.store(true, Ordering::Release);
+    release_worker.send(()).expect("release worker");
+    let entry = entries.remove(&(admission.owner.key().to_owned(), STORE_KEY.to_owned()));
+    entry.expect("entry").worker.expect("worker").join().expect("worker result");
+}
+
 const RETIREMENT_WAIT: Duration = Duration::from_secs(10);
 const SHUTDOWN_ADVANCE_WAIT: Duration = Duration::from_secs(2);
 const JOIN_PENDING_PROBE: Duration = Duration::from_millis(200);

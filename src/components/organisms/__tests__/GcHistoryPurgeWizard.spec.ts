@@ -146,6 +146,7 @@ describe('GcHistoryPurgeWizard', () => {
     await pushButton!.trigger('click')
     store.close()
     store.open(REPO, ['.env'])
+    await flushPromises()
     await finishPurge()
     await selectAndConfirmRemote()
     finishPush?.({ status: 'ok', data: {} })

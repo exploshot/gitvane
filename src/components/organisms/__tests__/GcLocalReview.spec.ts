@@ -204,12 +204,14 @@ describe('GcLocalReview', () => {
   })
 
   it('discards merge confirmation state when the local review tab changes', async () => {
-    const wrapper = mountReview(reactive(review()))
+    commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
+    const wrapper = mountReview(reactive(review('checks')))
+    await flushPromises()
     await wrapper.get('[data-ui="local-review.target-branch"]').setValue('main')
     await wrapper.get('[data-ui="local-review.merge"]').trigger('click')
     expect(wrapper.findComponent(GcDestructiveConfirmation).exists()).toBe(true)
 
-    await wrapper.setProps({ review: review(), tabId: 'tab-local-review-next' })
+    await wrapper.setProps({ review: review('checks'), tabId: 'tab-local-review-next' })
 
     expect(wrapper.findComponent(GcDestructiveConfirmation).exists()).toBe(false)
     expect((wrapper.get('[data-ui="local-review.target-branch"]').element as HTMLInputElement).value).toBe('')

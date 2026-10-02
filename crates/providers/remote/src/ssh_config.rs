@@ -60,7 +60,9 @@ pub fn list_ssh_config_hosts_at(home: &Path) -> Result<SshConfigHosts> {
         state
             .visited
             .insert(fs::canonicalize(&config_path).map_err(|source| Error::Unreadable { source })?);
-        parse_lines(&context, &text, 0, &mut state)?;
+        let mut current = None;
+        parse_lines(&context, &text, 0, &mut state, &mut current)?;
+        flush(current, &mut state.hosts)?;
     }
     Ok(SshConfigHosts::new(state.hosts))
 }
@@ -185,8 +187,8 @@ fn parse_lines(
     text: &str,
     depth: usize,
     state: &mut ParseState,
+    current: &mut Option<StanzaBuilder>,
 ) -> Result<()> {
-    let mut current: Option<StanzaBuilder> = None;
     for (index, raw_line) in text.lines().enumerate() {
         let line = index + 1;
         if raw_line.len() > MAX_LINE_BYTES {
@@ -205,7 +207,7 @@ fn parse_lines(
                     return Err(Error::Malformed { line, reason: "Host requires a pattern" });
                 }
                 let aliases = tokens.into_iter().filter(|token| is_literal_alias(token)).collect();
-                current = Some(StanzaBuilder { aliases, hostname: None, user: None, port: None });
+                *current = Some(StanzaBuilder { aliases, hostname: None, user: None, port: None });
             }
             "match" => {
                 flush(current.take(), &mut state.hosts)?;
@@ -243,15 +245,14 @@ fn parse_lines(
                 if tokens.is_empty() {
                     return Err(Error::Malformed { line, reason: "Include requires a path" });
                 }
-                flush(current.take(), &mut state.hosts)?;
                 for token in tokens {
-                    process_include(context, &token, depth, line, state)?;
+                    process_include(context, &token, depth, line, state, current)?;
                 }
             }
             _ => {}
         }
     }
-    flush(current, &mut state.hosts)
+    Ok(())
 }
 
 fn resolve_include_path(context: &ParseContext<'_>, token: &str) -> Result<PathBuf> {
@@ -272,6 +273,7 @@ fn process_include(
     depth: usize,
     line: usize,
     state: &mut ParseState,
+    current: &mut Option<StanzaBuilder>,
 ) -> Result<()> {
     if depth >= MAX_INCLUDE_DEPTH {
         return Err(Error::IncludeDepthExceeded { line, maximum: MAX_INCLUDE_DEPTH });
@@ -301,7 +303,7 @@ fn process_include(
     let outcome = read_capped(&canonical)?;
     let parsed = match outcome {
         ReadOutcome::Absent => Ok(()),
-        ReadOutcome::Content(text) => parse_lines(context, &text, depth + 1, state),
+        ReadOutcome::Content(text) => parse_lines(context, &text, depth + 1, state, current),
     };
     state.visited.remove(&canonical);
     parsed

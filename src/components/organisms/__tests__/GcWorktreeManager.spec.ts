@@ -422,6 +422,28 @@ describe('GcWorktreeManager', () => {
     expect(commands.pruneWorktrees).not.toHaveBeenCalled()
   })
 
+  it.each(['button', 'menu'] as const)('loads an unhydrated worktree before %s removal', async (action) => {
+    const { wrapper, store } = await mountManager()
+    store.worktreeRows = store.worktreeRows.map(row => row.worktree.path === linked.path
+      ? { ...row, state: null, error: null }
+      : row)
+    commands.getWorktreeState.mockClear()
+    await nextTick()
+
+    const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
+    expect(store.worktreeRows.find(item => item.worktree.path === linked.path)?.state).toBeNull()
+    expect(row.get('[data-worktree-remove]').attributes('disabled')).toBeUndefined()
+    if (action === 'button') await row.get('[data-worktree-remove]').trigger('click')
+    else await menuEntry(await openRowMenu(wrapper, linked.path), WORKTREE_COPY.remove).trigger('click')
+    await flushPromises()
+
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(1)
+    expect(commands.getWorktreeState).toHaveBeenCalledWith(current.path, linked.path)
+    expect(store.worktreeRows.find(item => item.worktree.path === linked.path)?.state?.worktree.path).toBe(linked.path)
+    expect(store.worktreeConfirmation?.paths).toEqual([linked.path])
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
   it.each(['remove', 'prune'] as const)('executes %s only after confirmation and refreshes', async (kind) => {
     const { wrapper } = await mountManager()
     if (kind === 'remove') await wrapper.get(`[data-worktree-path="${linked.path}"] [data-worktree-remove]`).trigger('click')

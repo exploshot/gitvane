@@ -832,9 +832,9 @@ async fn changed_signal_without_validator_sweeps_before_the_fallback_interval() 
     let provider_account_id = register_account(&store, "4101").await;
     let source = FakeSource::new("4101");
     source.script_signal(Ok(changed_signal(&source.scope)));
-    source.script_signal(Ok(changed_signal_without_validator(Duration::from_secs(
+    source.script_signal(Ok(changed_signal_without_validator(Duration::from_secs(u64::from(
         PROVIDER_POLL_SECONDS,
-    ))));
+    )))));
     source.script_page(
         PrInboxBucket::Authored,
         Ok(CapabilityOutcome::Available(page(vec![inbox_item(42, 42, 42, false)]))),

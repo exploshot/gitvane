@@ -997,13 +997,13 @@ fn evicted_remote_job_keeps_its_sequence_watermark() {
     let fillers: Vec<JobId> = (0..READ_JOB_CAPACITY - 1)
         .map(|index| job_id(&format!("{EVICTED_SEQUENCE_KEY}:{index}"), 1))
         .collect();
-    assert!(fillers.len() >= 1);
+    assert!(!fillers.is_empty());
     let registrations: Vec<_> = fillers
         .iter()
         .map(|job| jobs.register(job, &owner, Weak::new(), false, JobKind::Read).unwrap().1)
         .collect();
     jobs.complete(&fillers[0], registrations[0], true, None).unwrap();
-    assert!(jobs.jobs.len() >= 1);
+    assert!(!jobs.jobs.is_empty());
     assert_eq!(jobs.jobs.len(), READ_JOB_CAPACITY);
 
     let evictor = job_id(&format!("{EVICTED_SEQUENCE_KEY}:evictor"), 1);

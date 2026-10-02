@@ -251,10 +251,11 @@ async fn reconnect_propagates_retired_observation_errors_after_disconnect_event(
     let outcome = service.reconnect(Arc::clone(&registered.0), event, intent()).await;
 
     assert!(matches!(outcome, Err(RemoteConnectError::Protocol(_))));
-    let emitted = events.lock().unwrap();
-    assert!(emitted.len() >= 1);
-    assert_eq!(emitted[0]["event"]["type"], "disconnected");
-    drop(emitted);
+    {
+        let emitted = events.lock().unwrap();
+        assert!(!emitted.is_empty());
+        assert_eq!(emitted[0]["event"]["type"], "disconnected");
+    }
     service.shutdown().await.unwrap();
     for fixture in fixtures {
         fixture.joined().await;

@@ -2179,7 +2179,7 @@ fn python_indentation_changes_are_runtime_changes() {
     let analysis = analyze(&fixture);
     let file = file_of(&analysis, "src/task.py");
     let sections = &file.section_tree.as_ref().expect("Python section tree").sections;
-    assert!(sections.len() >= 1);
+    assert!(!sections.is_empty());
     assert_eq!(file.change_kind, ReviewChangeKind::Runtime);
     assert_eq!(sections[0].change_kind, ReviewChangeKind::Runtime);
 }
@@ -2193,7 +2193,7 @@ fn validation_rejects_a_forged_section_content_anchor() {
         .iter_mut()
         .find_map(|file| file.section_tree.as_mut())
         .expect("fixture has a section tree");
-    assert!(sections.sections.len() >= 1);
+    assert!(!sections.sections.is_empty());
     let content_anchor = &mut sections.sections[0].content_anchor;
     assert_eq!(content_anchor.len(), 64);
     assert!(content_anchor.chars().all(|character| character.is_ascii_hexdigit()));

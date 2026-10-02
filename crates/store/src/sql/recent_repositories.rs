@@ -24,7 +24,7 @@ fn validate(entries: &[RecentRepositoryEntry]) -> Result<()> {
     let mut paths = HashSet::new();
     for entry in entries {
         if entry.path.trim().is_empty()
-            || entry.path.as_bytes().len() > RECENT_REPOSITORY_PATH_MAX_BYTES
+            || entry.path.len() > RECENT_REPOSITORY_PATH_MAX_BYTES
             || entry.opened_at < 0
             || entry.opened_at > MAX_OPENED_AT_MILLIS
         {

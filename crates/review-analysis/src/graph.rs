@@ -38,6 +38,9 @@ const RUST_IMPORT_SEGMENT_LIMIT_REASON: &str =
 const MAX_REVIEW_RELATION_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TEST_SUBJECT_INDEX_PREFIXES: usize = 65_536;
 const MAX_TEST_SUBJECT_INDEX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DERIVATION_GLOB_WORK: usize = 256 * 1024 * 1024;
+const DERIVATION_GLOB_WORK_LIMIT_REASON: &str =
+    "review derivation glob matching exceeds the aggregate work limit";
 const TEST_SUBJECT_INDEX_ENTRY_OVERHEAD_BYTES: usize =
     std::mem::size_of::<(String, String)>() + std::mem::size_of::<usize>() * 4;
 const GLOB_ANY: char = '*';
@@ -246,7 +249,8 @@ fn shared_directory(left: &str, right: &str) -> String {
     prefix.join("/")
 }
 
-pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
+pub(crate) fn glob_matches(pattern: &str, value: &str, remaining_work: &mut usize) -> Result<bool> {
+    consume_glob_work(remaining_work, pattern.len().saturating_add(value.len()))?;
     let pattern = pattern.chars().collect::<Vec<_>>();
     let value = value.chars().collect::<Vec<_>>();
     let mut pattern_index = 0usize;
@@ -254,6 +258,7 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
     let mut star = None;
     let mut resume = 0usize;
     while value_index < value.len() {
+        consume_glob_work(remaining_work, 1)?;
         match pattern.get(pattern_index) {
             Some(&GLOB_ANY) => {
                 star = Some(pattern_index);
@@ -266,7 +271,7 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
             }
             Some(&GLOB_CLASS_START) => {
                 if let Some((end, matches)) =
-                    glob_class_matches(&pattern, pattern_index, value[value_index])
+                    glob_class_matches(&pattern, pattern_index, value[value_index], remaining_work)?
                 {
                     if matches {
                         pattern_index = end;
@@ -279,7 +284,7 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
                             resume += 1;
                             value_index = resume;
                         }
-                        None => return false,
+                        None => return Ok(false),
                     }
                 } else if pattern[pattern_index] == value[value_index] {
                     pattern_index += 1;
@@ -291,7 +296,7 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
                             resume += 1;
                             value_index = resume;
                         }
-                        None => return false,
+                        None => return Ok(false),
                     }
                 }
             }
@@ -305,25 +310,43 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
                     resume += 1;
                     value_index = resume;
                 }
-                None => return false,
+                None => return Ok(false),
             },
         }
     }
-    pattern[pattern_index..].iter().all(|character| *character == GLOB_ANY)
+    for character in &pattern[pattern_index..] {
+        consume_glob_work(remaining_work, 1)?;
+        if *character != GLOB_ANY {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
-fn glob_class_matches(pattern: &[char], start: usize, value: char) -> Option<(usize, bool)> {
-    let end = pattern
-        .iter()
-        .enumerate()
-        .skip(start + 1)
-        .find_map(|(index, character)| (*character == GLOB_CLASS_END).then_some(index))?;
+fn glob_class_matches(
+    pattern: &[char],
+    start: usize,
+    value: char,
+    remaining_work: &mut usize,
+) -> Result<Option<(usize, bool)>> {
+    let mut end = None;
+    for (index, character) in pattern.iter().enumerate().skip(start + 1) {
+        consume_glob_work(remaining_work, 1)?;
+        if *character == GLOB_CLASS_END {
+            end = Some(index);
+            break;
+        }
+    }
+    let Some(end) = end else {
+        return Ok(None);
+    };
     if end == start + 1 {
-        return None;
+        return Ok(None);
     }
     let mut matched = false;
     let mut index = start + 1;
     while index < end {
+        consume_glob_work(remaining_work, 1)?;
         if index + 2 < end && pattern[index + 1] == GLOB_CLASS_RANGE {
             matched = matched || (pattern[index]..=pattern[index + 2]).contains(&value);
             index += 3;
@@ -332,7 +355,15 @@ fn glob_class_matches(pattern: &[char], start: usize, value: char) -> Option<(us
             index += 1;
         }
     }
-    Some((end + 1, matched))
+    Ok(Some((end + 1, matched)))
+}
+
+fn consume_glob_work(remaining: &mut usize, work: usize) -> Result<()> {
+    if work > *remaining {
+        return Err(invalid(DERIVATION_GLOB_WORK_LIMIT_REASON));
+    }
+    *remaining -= work;
+    Ok(())
 }
 
 fn rust_import_candidates(
@@ -815,7 +846,8 @@ fn derivation_relations(
     nodes: &[NodeFacts],
     table: &ReviewOrderRuleTable,
     builder: &mut RelationBuilder,
-) {
+) -> Result<()> {
+    let mut remaining_work = MAX_DERIVATION_GLOB_WORK;
     for rule in &table.derivations {
         if !matches!(
             rule.kind,
@@ -823,22 +855,20 @@ fn derivation_relations(
         ) {
             continue;
         }
-        let sources = files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| glob_matches(&rule.source_glob, &file.path))
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        let derived = files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| glob_matches(&rule.derived_glob, &file.path))
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
+        let mut sources = Vec::new();
+        let mut derived = Vec::new();
+        for (index, file) in files.iter().enumerate() {
+            if glob_matches(&rule.source_glob, &file.path, &mut remaining_work)? {
+                sources.push(index);
+            }
+            if glob_matches(&rule.derived_glob, &file.path, &mut remaining_work)? {
+                derived.push(index);
+            }
+        }
         for source in &sources {
             for target in &derived {
                 if builder.truncated {
-                    return;
+                    return Ok(());
                 }
                 builder.insert(
                     &nodes[*source].node_id,
@@ -850,6 +880,7 @@ fn derivation_relations(
             }
         }
     }
+    Ok(())
 }
 
 fn sibling_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
@@ -922,7 +953,7 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
     symbol_relations(files, &nodes, file_nodes, table, &mut builder)?;
     import_relations(files, &nodes, &mut builder)?;
     let test_subject_directory_lookups = test_relations(files, &nodes, &mut builder);
-    derivation_relations(files, &nodes, table, &mut builder);
+    derivation_relations(files, &nodes, table, &mut builder)?;
     sibling_relations(files, &nodes, &mut builder);
 
     let index_of = nodes

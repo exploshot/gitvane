@@ -437,18 +437,41 @@ impl RepositoryScope {
             .filter(|worktree| !worktree.prunable)
             .map(|worktree| PathBuf::from(worktree.path))
             .collect();
+        let mut identities = HashSet::new();
+        let mut prepared = Vec::with_capacity(paths.len());
         for path in paths {
             if !registered.contains(*path) {
                 return Err(refuse_repository(path));
             }
             let identity =
                 RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
-            if self.lookup(&identity)?.is_some() {
+            if self.lookup(&identity)?.is_some() || !identities.insert(identity.clone()) {
                 continue;
             }
             let text = path.to_str().ok_or_else(|| refuse_repository(path))?;
             registered_worktree_metadata(common, path)?;
-            self.insert_linked_worktree(identity, common, path, text)?;
+            let entry = ScopeEntry {
+                endpoint: parse_repository_endpoint(text)?,
+                canonical: path.to_path_buf(),
+                granted: GrantSource::LinkedWorktree,
+            };
+            prepared.push(Self::prepare_entry(identity, entry, Some(common.to_path_buf()))?);
+        }
+        let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        let insert_count = prepared
+            .iter()
+            .filter(|prepared| !entries.entries.contains_key(&prepared.identity))
+            .count();
+        let insert_count = u64::try_from(insert_count).map_err(|_| shared_errors::Error::Ipc {
+            detail: REPOSITORY_GRANT_GENERATION_EXHAUSTED.to_string(),
+        })?;
+        entries.generation.checked_add(insert_count).ok_or_else(|| shared_errors::Error::Ipc {
+            detail: REPOSITORY_GRANT_GENERATION_EXHAUSTED.to_string(),
+        })?;
+        for prepared in prepared {
+            if !entries.entries.contains_key(&prepared.identity) {
+                Self::insert_prepared(&mut entries, prepared)?;
+            }
         }
         Ok(())
     }

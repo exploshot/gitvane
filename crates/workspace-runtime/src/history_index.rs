@@ -25,6 +25,7 @@ const FAILURE_SEPARATOR: &str = "; ";
 const OWNER_BYTES: usize = 512;
 const LOCAL_OWNER: &str = "gitvane:in-process";
 const OWNER_INVALID: &str = "history index owner is invalid";
+const OWNER_SCOPE_SEPARATOR: char = ':';
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +52,12 @@ impl HistoryOwner {
     pub fn key(&self) -> &str {
         &self.0
     }
+}
+
+fn owner_in_scope(owner: &str, scope: &str) -> bool {
+    owner == scope
+        || (scope.ends_with(OWNER_SCOPE_SEPARATOR) && owner.starts_with(scope))
+        || owner.strip_prefix(scope).is_some_and(|suffix| suffix.starts_with(OWNER_SCOPE_SEPARATOR))
 }
 
 #[derive(Clone)]
@@ -1357,7 +1364,7 @@ impl HistoryIndexService {
             Err(poisoned) => poisoned.into_inner(),
         };
         for entry in entries.values() {
-            if entry.authority.owner.key().starts_with(scope) {
+            if owner_in_scope(entry.authority.owner.key(), scope) {
                 entry.cancel.store(true, Ordering::Release);
             }
         }
@@ -1372,14 +1379,14 @@ impl HistoryIndexService {
                 self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
             let owned: Vec<LiveKey> = entries
                 .iter()
-                .filter(|(_, entry)| entry.authority.owner.key().starts_with(scope))
+                .filter(|(_, entry)| owner_in_scope(entry.authority.owner.key(), scope))
                 .map(|(key, _)| key.clone())
                 .collect();
             self.register_retiring_entries(
-                entries.values().filter(|entry| entry.authority.owner.key().starts_with(scope)),
+                entries.values().filter(|entry| owner_in_scope(entry.authority.owner.key(), scope)),
             )?;
             let retiring_pin_workers = self.reserve_retiring_pin_workers(
-                entries.values().filter(|entry| entry.authority.owner.key().starts_with(scope)),
+                entries.values().filter(|entry| owner_in_scope(entry.authority.owner.key(), scope)),
             );
             let mut removed = Vec::with_capacity(owned.len());
             for key in owned {
@@ -1410,7 +1417,7 @@ impl HistoryIndexService {
             .lock()
             .map_err(|_| invalid("retired pin failure lock poisoned"))?
             .retain(|(owner, error)| {
-                if owner.key().starts_with(scope) {
+                if owner_in_scope(owner.key(), scope) {
                     failures.push(error.clone());
                     false
                 } else {

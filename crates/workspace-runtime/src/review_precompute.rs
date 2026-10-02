@@ -368,7 +368,11 @@ impl ReviewPrecomputeQueue {
             let job = state.pending.remove(index).ok_or_else(queue_lock_error)?;
             state.running_accounts.insert(job.account_id.clone());
             let queue = self.clone();
-            runtime.spawn(async move {
+            let account_id = job.account_id.clone();
+            let key = job.key.clone();
+            let head_oid = job.head_oid.clone();
+            let sequence = job.sequence;
+            let work = tokio::spawn(async move {
                 let mut cancelled = job.cancelled;
                 let result = if job.cooperative {
                     Some(job.work.await)
@@ -382,9 +386,14 @@ impl ReviewPrecomputeQueue {
                         result = job.work => Some(result),
                     }
                 };
-                if let Err(error) =
-                    queue.finish(&job.account_id, &job.key, &job.head_oid, job.sequence, result)
-                {
+                result
+            });
+            runtime.spawn(async move {
+                let result = match work.await {
+                    Ok(result) => result,
+                    Err(error) => Some(Err(Error::Ipc { detail: error.to_string() })),
+                };
+                if let Err(error) = queue.finish(&account_id, &key, &head_oid, sequence, result) {
                     eprintln!("review precompute settlement failed: {error}");
                 }
             });

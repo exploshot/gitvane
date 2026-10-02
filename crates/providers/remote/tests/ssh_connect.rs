@@ -92,7 +92,7 @@ impl ReadHandler for Handler {
                     self.root
                         .join("repository")
                         .to_str()
-                        .ok_or(Error::SupervisorStopped)?
+                        .expect("UTF-8 fixture repository path")
                         .to_owned()
                 },
             }],

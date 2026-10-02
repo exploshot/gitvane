@@ -99,6 +99,7 @@ pub fn checkout_branch(
             .to_string(),
     };
     let full_name = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    let reservation_lock = crate::checkout_reservations::lock(repo_path)?;
     require_available_worktree_branch(&repo, repo_path, &branch_name)?;
     crate::checkout_reservations::require_available(&repo, repo_path, &full_name)?;
     let old_oid = checkout_head_oid(&repo)?;
@@ -121,6 +122,7 @@ pub fn checkout_branch(
         return Err(err);
     }
     repo.set_head(&full_name).map_err(|err| git_err(CHECKOUT, err))?;
+    drop(reservation_lock);
     run_post_checkout_hook(&repo, old_oid, commit.id(), environment)?;
     Ok(CheckoutOutcome {
         head_oid: Some(commit.id().to_string()),

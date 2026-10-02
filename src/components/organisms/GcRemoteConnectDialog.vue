@@ -147,9 +147,8 @@ function focusHostListEntry(): void {
   hostListRoot.value?.querySelector<HTMLButtonElement>('[role="option"]')?.focus()
 }
 
-// see NGG-272: options stay natively Tab-reachable, no roving tabindex -
-// GcModal's trap walks button:not(:disabled) ignoring tabindex, so a -1'd
-// option would wrongly anchor the wrap boundary (GcRepositorySwitchers.move).
+// see NGG-272: options stay Tab-reachable; GcModal's trap ignores tabindex
+// when finding buttons, so -1 would anchor the wrap boundary incorrectly.
 function moveHostFocus(event: KeyboardEvent): void {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
   const options = [...(hostListRoot.value?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]

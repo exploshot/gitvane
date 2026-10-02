@@ -33,8 +33,6 @@ const CURSOR_SCOPE_MISMATCH: &str = "pull request sync cursor does not match the
 const CURSOR_REPOSITORY_MISMATCH: &str =
     "pull request sync cursor does not match the current repository";
 
-/// GitHub's fullDatabaseId is a BigInt scalar; the wire form may be a JSON
-/// number or a decimal string. This is the REST natural key, not a node ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FullDatabaseId(i64);
 

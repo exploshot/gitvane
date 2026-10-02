@@ -1,4 +1,6 @@
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -61,6 +63,21 @@ async function openAndFill(wrapper: ReturnType<typeof mountDialog>, overrides: P
 }
 
 describe('GcRemoteConnectDialog manual entry', () => {
+  it('keeps the NGG-272 host focus note within the comment rule', () => {
+    const componentPath = resolve(process.cwd(), 'src/components/organisms/GcRemoteConnectDialog.vue')
+    const lines = readFileSync(componentPath, 'utf-8').split(/\r?\n/)
+    const start = lines.findIndex(line => line.includes('// see NGG-272'))
+    expect(start).toBeGreaterThanOrEqual(0)
+    let end = start
+    while (end < lines.length && lines[end]?.trimStart().startsWith('//')) end++
+    const commentLines = lines.slice(start, end)
+    expect(commentLines.length).toBeGreaterThanOrEqual(1)
+    expect(commentLines.length).toBeLessThanOrEqual(3)
+    const overlongLines = commentLines.filter(line => line.length > 80)
+    expect(commentLines.length).toBeGreaterThanOrEqual(1)
+    expect(overlongLines).toEqual([])
+  })
+
   it('keeps the repository path form available and explains an empty catalog', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({

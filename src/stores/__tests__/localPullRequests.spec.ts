@@ -222,26 +222,42 @@ describe('local pull requests', () => {
     expect(store.createError).toContain('changed')
   })
 
-  it('ignores a completed create after the repository generation changes', async () => {
-    const pending = deferred<unknown>()
-    commands.createLocalPullRequest.mockReturnValueOnce(pending.promise)
+  it('releases a pending create lock on repository switch without clearing a newer lock', async () => {
+    const pendingFirstCreate = deferred<unknown>()
+    const pendingSecondCreate = deferred<unknown>()
+    commands.createLocalPullRequest
+      .mockReturnValueOnce(pendingFirstCreate.promise)
+      .mockReturnValueOnce(pendingSecondCreate.promise)
     commands.listLocalPullRequests.mockResolvedValue({
       status: 'ok',
       data: { kind: 'Listed', data: { records: [secondRecord] } },
     })
     const store = useLocalPullRequestsStore()
     store.repoPath = REPO_PATH
-    const creating = store.create(REPO_PATH, { title: record.title, baseRef: 'main', headRef: 'feature' })
+    const firstCreate = store.create(REPO_PATH, { title: record.title, baseRef: 'main', headRef: 'feature' })
 
     expect(await store.load(OTHER_REPO_PATH)).toBe(true)
-    pending.resolve({
+    expect(store.creating).toBe(false)
+    const secondCreate = store.create(OTHER_REPO_PATH, { title: secondRecord.title, baseRef: 'main', headRef: 'feature' })
+    expect(commands.createLocalPullRequest).toHaveBeenCalledTimes(2)
+    expect(store.creating).toBe(true)
+
+    pendingFirstCreate.resolve({
       status: 'ok',
       data: { kind: 'Created', data: { record, projection: { kind: 'Current' } } },
     })
 
-    expect(await creating).toBeNull()
+    expect(await firstCreate).toBeNull()
     expect(store.repoPath).toBe(OTHER_REPO_PATH)
     expect(store.records).toEqual([secondRecord])
+    expect(store.creating).toBe(true)
+
+    pendingSecondCreate.resolve({
+      status: 'ok',
+      data: { kind: 'Created', data: { record: secondRecord, projection: { kind: 'Current' } } },
+    })
+    expect(await secondCreate).toEqual(secondRecord)
+    expect(store.creating).toBe(false)
   })
 
   it('opens the authoritative record before rendering its revision-bound diff', async () => {

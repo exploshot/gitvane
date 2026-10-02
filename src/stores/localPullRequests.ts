@@ -92,6 +92,7 @@ interface LocalPullRequestsState {
   loading: boolean
   loaded: boolean
   creating: boolean
+  creatingGeneration: number | null
   error: string | null
   createError: string | null
   generation: number
@@ -114,6 +115,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     loading: false,
     loaded: false,
     creating: false,
+    creatingGeneration: null,
     error: null,
     createError: null,
     generation: 0,
@@ -123,7 +125,12 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
   actions: {
     clearRepository(): void {
       const path = this.repoPath
+      const clearedGeneration = this.generation
       ++this.generation
+      if (this.creatingGeneration === clearedGeneration) {
+        this.creating = false
+        this.creatingGeneration = null
+      }
       const tasks = useBackgroundTasksStore()
       if (this.activeTaskId !== null) tasks.abandon(this.activeTaskId)
       this.activeTaskId = null
@@ -197,9 +204,10 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       }
     },
     async create(repoPath: string, input: LocalPullRequestCreateInput): Promise<LocalPullRequestRecord | null> {
-      if (this.creating) return null
+      if (this.creatingGeneration === this.generation) return null
       const generation = this.generation
       this.creating = true
+      this.creatingGeneration = generation
       this.createError = null
       try {
         const result = await commands.createLocalPullRequest({
@@ -227,7 +235,10 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         return null
       } finally {
-        this.creating = false
+        if (this.creatingGeneration === generation) {
+          this.creating = false
+          this.creatingGeneration = null
+        }
       }
     },
     registerReview(tabId: string, identity: LocalPullRequestIdentity): void {

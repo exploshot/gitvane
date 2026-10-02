@@ -42,13 +42,8 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
         }
         MergeCommand::Abort => (MutationOperation::AbortMerge {}, ABORT_COMMAND),
     };
-    let result = target.mutate(operation).await?;
-    let outcome = match &result {
-        MutationResult::StartMerge(outcome)
-        | MutationResult::ContinueMerge(outcome)
-        | MutationResult::AbortMerge(outcome) => outcome,
-        _ => return Err(result_mismatch(command_name)),
-    };
+    let result = target.mutate(operation.clone()).await?;
+    let outcome = validate_merge_result(&result, &operation, command_name)?;
     if matches!(outcome.status, MergeStatus::Conflicted) {
         if outcome.structurally_resolved_paths.is_empty() {
             return Err(Error::MergeConflict { head_oid: outcome.head_oid.clone() }.into());
@@ -57,4 +52,17 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
             .with_exit_class(ErrorClass::Conflict));
     }
     Output::new(command_name, &result, views::merge(outcome))
+}
+
+pub fn validate_merge_result<'a>(
+    result: &'a MutationResult,
+    operation: &MutationOperation,
+    command_name: &'static str,
+) -> Result<&'a shared_types::MergeOutcome, Failure> {
+    match (operation, result) {
+        (MutationOperation::StartMerge { .. }, MutationResult::StartMerge(outcome))
+        | (MutationOperation::ContinueMerge { .. }, MutationResult::ContinueMerge(outcome))
+        | (MutationOperation::AbortMerge {}, MutationResult::AbortMerge(outcome)) => Ok(outcome),
+        _ => Err(result_mismatch(command_name)),
+    }
 }

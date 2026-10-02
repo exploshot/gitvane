@@ -7,9 +7,32 @@ use std::io::Write;
 use std::path::Path;
 #[cfg(unix)]
 use std::process::{Command, Stdio};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 const OURS: &str = "ours";
 const THEIRS: &str = "theirs";
+
+#[test]
+fn merge_start_rejects_a_successful_abort_response() {
+    let operation = MutationOperation::StartMerge {
+        revision: THEIRS.to_owned(),
+        no_ff: false,
+        message: None,
+        cleanup: false,
+    };
+    let outcome = shared_types::MergeOutcome {
+        status: shared_types::MergeStatus::Aborted,
+        head_oid: String::new(),
+        structurally_resolved_paths: Vec::new(),
+        cleanup: shared_types::MergeCleanup::default(),
+    };
+    let result = MutationResult::AbortMerge(outcome);
+
+    assert!(
+        gitvane_cli::commands::merge::validate_merge_result(&result, &operation, "merge.start")
+            .is_err()
+    );
+}
 
 #[test]
 fn merge_cleanup_removes_a_fast_forward_branch_and_reports_it() {

@@ -209,12 +209,16 @@ async fn publish(
     let TransportResult::PushRefspec(outcome) = result else {
         return Err(result_mismatch(PUSH_COMMAND));
     };
+    let source_branch_name = match source_branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
+        Some(name) => name,
+        None => &source_branch,
+    };
     let upstream_warning = async {
-        if set_upstream && source_names_a_local_branch(target, &source_branch).await? {
+        if set_upstream && source_names_a_local_branch(target, source_branch_name).await? {
             set_branch_upstream_after_push(
                 target,
                 &remote,
-                &source_branch,
+                source_branch_name,
                 &outcome.branch_name,
                 token,
             )

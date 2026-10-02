@@ -84,8 +84,22 @@ async fn apply_hunk(id: String, target: &Target, staged: bool) -> Result<Output,
     } else {
         MutationOperation::StageHunk { selection }
     };
-    target.mutate(operation).await?;
+    let result = target.mutate(operation).await?;
+    validate_hunk_result(&result, staged)?;
     let paths = vec![path];
     let text = if staged { views::unstaged(&paths) } else { views::staged(&paths) };
     Output::new(command, &StageOutcome { paths }, text)
+}
+
+pub fn validate_hunk_result(result: &MutationResult, staged: bool) -> Result<(), Failure> {
+    let expected = if staged {
+        matches!(result, MutationResult::UnstageHunk(()))
+    } else {
+        matches!(result, MutationResult::StageHunk(()))
+    };
+    if expected {
+        Ok(())
+    } else {
+        Err(crate::reply::result_mismatch(if staged { UNSTAGE_COMMAND } else { STAGE_COMMAND }))
+    }
 }

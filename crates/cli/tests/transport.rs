@@ -383,6 +383,26 @@ fn push_set_upstream_normalizes_a_fully_qualified_branch_destination() {
 }
 
 #[test]
+fn push_set_upstream_normalizes_a_fully_qualified_source_branch() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "qualified-source-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let refspec = format!("refs/heads/{branch}:release");
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec, "--set-upstream"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let tracking = repo.find_reference("refs/remotes/origin/release").unwrap();
+    assert_eq!(tracking.target(), Some(fixture.head));
+    let local = repo.find_branch(&branch, git2::BranchType::Local).unwrap();
+    let upstream = local.upstream().unwrap();
+    assert_eq!(upstream.get().name().unwrap(), "refs/remotes/origin/release");
+}
+
+#[test]
 fn push_refspec_rejects_non_branch_reference_destinations() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

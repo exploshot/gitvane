@@ -6,12 +6,25 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use workspace_runtime::mutations::MutationResult;
 
 const OUTSIDE_REPO_PATH: &str = "../outside.txt";
 const NEW_FILE: &str = "new.txt";
 const UNMATCHED_FILE: &str = "absent.txt";
 const ROOT_README: &str = "README.md";
 const GIT_PATHSPEC_EXIT: i32 = 128;
+
+#[test]
+fn hunk_mutations_reject_a_different_successful_mutation_result() {
+    assert!(
+        gitvane_cli::commands::stage::validate_hunk_result(&MutationResult::StageHunk(()), true)
+            .is_err()
+    );
+    assert!(
+        gitvane_cli::commands::stage::validate_hunk_result(&MutationResult::UnstageHunk(()), false)
+            .is_err()
+    );
+}
 
 fn assert_stage_success(reply: &Value, command: &str, expected_paths: &[&str]) {
     assert_eq!(reply["status"], "success", "{reply}");

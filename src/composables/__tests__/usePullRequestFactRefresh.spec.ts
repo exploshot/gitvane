@@ -109,10 +109,10 @@ describe('PR fact refresh completion', () => {
     host.unmount()
   })
 
-  it('maps an automatic refresh failure to a toast', async () => {
+  it('accepts a refresh failure carrying its stable error code', async () => {
     const host = mount(Host)
     await flushPromises()
-    event.callback?.({ payload: { providerAccountId: accountId, outcome: 'syncFailed' } })
+    event.callback?.({ payload: { providerAccountId: accountId, outcome: { syncFailed: { errorCode: 'provider_response' } } } })
     await flushPromises()
     expect(useToastStore().items.at(-1)?.message).toBe(PR_DASHBOARD_COPY.syncError)
     host.unmount()

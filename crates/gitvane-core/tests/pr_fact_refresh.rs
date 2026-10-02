@@ -1034,6 +1034,61 @@ async fn failed_github_unknown_refresh_preserves_the_scheduled_retry() {
 }
 
 #[tokio::test]
+async fn queued_fact_refresh_emits_the_provider_error_code() {
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([])),
+                github_repository_response(),
+                github_page(json!("UNKNOWN")),
+                response(json!([])),
+                github_repository_response(),
+                failed_response(),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = Arc::new(github_connection_with_transport(transport));
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_string(),
+        full_path: "example/project".to_string(),
+        web_url: "https://github.com/example/project".to_string(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
+    expire_conflict_retry(directory.path());
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    let population = targets.targets.len();
+    assert!(population >= 1);
+    assert!(targets.targets[0].needs_fact_refresh);
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let emit: FactRefreshEmitter = Arc::new(move |event| {
+        sender.send(event).map_err(|_| Error::Validation { reason: "receiver closed".to_string() })
+    });
+    let queue = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
+    queue
+        .enqueue(targets.targets[0].provider_account_id.as_str().to_owned(), connected, emit)
+        .await;
+
+    let event = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
+    let serialized = serde_json::to_value(&event).unwrap();
+    assert_eq!(serialized["outcome"]["syncFailed"]["errorCode"], "provider_response");
+    queue.cancel(&event.provider_account_id).await;
+}
+
+#[tokio::test]
 async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
@@ -1308,12 +1363,12 @@ fn incomplete_or_unsupported_sync_is_not_reported_as_a_successful_fact_refresh()
     for status in [PrSyncStatus::Partial, PrSyncStatus::Failed] {
         assert_eq!(
             PrFactRefreshOutcome::from_sync_summary(&summary(status)),
-            PrFactRefreshOutcome::SyncFailed
+            PrFactRefreshOutcome::SyncFailed { error_code: None }
         );
     }
     assert_eq!(
         PrFactRefreshOutcome::from_sync_summary(&PrSyncSummary::Unsupported),
-        PrFactRefreshOutcome::SyncFailed
+        PrFactRefreshOutcome::SyncFailed { error_code: None }
     );
 }
 

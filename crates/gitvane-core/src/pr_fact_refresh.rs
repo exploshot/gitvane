@@ -24,11 +24,11 @@ pub struct PrFactRefreshEvent {
     pub outcome: PrFactRefreshOutcome,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrFactRefreshOutcome {
     Succeeded,
-    SyncFailed,
+    SyncFailed { error_code: Option<String> },
     TargetListingFailed,
 }
 
@@ -36,7 +36,9 @@ impl PrFactRefreshOutcome {
     pub fn from_sync_summary(summary: &PrSyncSummary) -> Self {
         match summary {
             PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => Self::Succeeded,
-            PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => Self::SyncFailed,
+            PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => {
+                Self::SyncFailed { error_code: None }
+            }
         }
     }
 }
@@ -268,7 +270,9 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                 .await;
                 let outcome = match result {
                     Ok(summary) => PrFactRefreshOutcome::from_sync_summary(&summary),
-                    Err(_) => PrFactRefreshOutcome::SyncFailed,
+                    Err(error) => PrFactRefreshOutcome::SyncFailed {
+                        error_code: Some(error.code().to_owned()),
+                    },
                 };
                 emit(PrFactRefreshEvent {
                     provider_account_id: provider_account_id.to_owned(),

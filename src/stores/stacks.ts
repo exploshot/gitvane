@@ -325,6 +325,7 @@ interface StackStoreState {
   joinGenerations: Record<string, number>
   submissionGenerations: Record<string, number>
   importDetectionGenerations: Record<string, number>
+  restorePointGenerations: Record<string, number>
 }
 
 export const ipcForeignStackSource: StackForeignStackSource = {
@@ -356,7 +357,7 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 export const useStacksStore = defineStore('stacks', {
   state: (): StackStoreState => ({
     repos: {}, generations: {}, reconciliationGenerations: {}, previewGenerations: {}, joinGenerations: {},
-    submissionGenerations: {}, importDetectionGenerations: {},
+    submissionGenerations: {}, importDetectionGenerations: {}, restorePointGenerations: {},
   }),
   getters: {
     stateFor(state) {
@@ -808,12 +809,15 @@ export const useStacksStore = defineStore('stacks', {
     },
     async loadRestorePoints(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
+      const generation = (this.restorePointGenerations[repoPath] ?? 0) + 1
+      this.restorePointGenerations[repoPath] = generation
       state.restorePointLoadState = 'loading'
       state.restorePointError = null
       state.restorePointOperationErrors = {}
       state.restorePoints = []
       try {
         const result = await commands.listStackRestorePoints(repoPath)
+        if (this.restorePointGenerations[repoPath] !== generation) return
         if (result.status === 'error') {
           state.restorePointError = result.error
           state.restorePointLoadState = 'error'
@@ -836,6 +840,7 @@ export const useStacksStore = defineStore('stacks', {
         for (const operationId of new Set(result.data.map((point) => point.operationId))) {
           try {
             const operation = await commands.getStackOperation(repoPath, operationId)
+            if (this.restorePointGenerations[repoPath] !== generation) return
             if (operation.status === 'error') {
               state.restorePointOperationErrors[operationId] = operation.error
               continue
@@ -848,11 +853,14 @@ export const useStacksStore = defineStore('stacks', {
             }
             this.rememberOperations(repoPath, [operation.data])
           } catch (reason: unknown) {
+            if (this.restorePointGenerations[repoPath] !== generation) return
             state.restorePointOperationErrors[operationId] = toIpcError(reason, STACK_COPY.ipcFailed)
           }
         }
+        if (this.restorePointGenerations[repoPath] !== generation) return
         state.restorePointLoadState = 'ready'
       } catch (reason: unknown) {
+        if (this.restorePointGenerations[repoPath] !== generation) return
         state.restorePointError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.restorePointLoadState = 'error'
       }

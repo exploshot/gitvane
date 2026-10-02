@@ -26,23 +26,24 @@ const UNTRUSTED_WRITE: u32 = 0o022;
 const STICKY_DIRECTORY: u32 = 0o1000;
 const ROOT_UID: u32 = 0;
 
-const HOST_KEY_MARKERS: [&str; 3] = [
-    "host key verification failed",
-    "remote host identification has changed",
-    "no matching host key",
-];
+const HOST_KEY_CHANGED_MARKER: &str = "remote host identification has changed";
+const HOST_KEY_MARKERS: [&str; 3] =
+    ["host key verification failed", HOST_KEY_CHANGED_MARKER, "no matching host key"];
+pub(crate) const SSH_FAILURE_EXIT: i32 = 255;
+pub(crate) const SSH_STDIN_OPERATION: &str = "upload_stdin";
 const AUTHENTICATION_MARKERS: [&str; 4] = [
     "permission denied",
     "too many authentication failures",
     "no supported authentication methods",
     "authentications that can continue",
 ];
-const UNREACHABLE_MARKERS: [&str; 8] = [
+const UNREACHABLE_MARKERS: [&str; 9] = [
     "could not resolve hostname",
     "name or service not known",
     "connection refused",
     "connection timed out",
     "connection closed by remote host",
+    "connection closed by ",
     "no route to host",
     "network is unreachable",
     "operation timed out",
@@ -167,6 +168,49 @@ pub(crate) fn classify_session_failure(stderr: &[u8]) -> SessionFailure {
         return SessionFailure::HostUnreachable;
     }
     SessionFailure::SessionFailed
+}
+
+pub(crate) fn classify_connect_error(
+    error: shared_errors::RemoteConnectError,
+    stderr: &[u8],
+) -> shared_errors::RemoteConnectError {
+    use shared_errors::RemoteConnectError as Error;
+    match error {
+        Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) } => {
+            match session_connect_error(stderr, phase) {
+                Some(classified) => classified,
+                None => Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
+            }
+        }
+        Error::Io { phase, operation: SSH_STDIN_OPERATION, source } => {
+            match session_connect_error(stderr, phase) {
+                Some(classified) => classified,
+                None => Error::Io { phase, operation: SSH_STDIN_OPERATION, source },
+            }
+        }
+        Error::CleanupFailed { primary, cleanup } => Error::CleanupFailed {
+            primary: Box::new(classify_connect_error(*primary, stderr)),
+            cleanup,
+        },
+        other => other,
+    }
+}
+
+pub(crate) fn session_connect_error(
+    stderr: &[u8],
+    phase: shared_errors::RemoteConnectPhase,
+) -> Option<shared_errors::RemoteConnectError> {
+    use shared_errors::RemoteConnectError as Error;
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if text.contains(HOST_KEY_CHANGED_MARKER) {
+        return Some(Error::HostKeyChanged { phase });
+    }
+    match classify_session_failure(stderr) {
+        SessionFailure::HostKeyUnverified => Some(Error::HostKeyUnverified { phase }),
+        SessionFailure::AuthenticationFailed => Some(Error::AuthenticationRefused { phase }),
+        SessionFailure::HostUnreachable => Some(Error::HostUnreachable { phase }),
+        SessionFailure::SessionFailed => None,
+    }
 }
 
 pub(crate) fn trusted_anchor(candidate: &Path) -> Result<(), TrustRefusal> {

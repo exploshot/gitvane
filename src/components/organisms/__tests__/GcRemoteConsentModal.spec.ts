@@ -84,7 +84,7 @@ describe('GcRemoteConsentModal', () => {
       error: {
         code: 'remote_connect',
         message: 'remote connection Capability process exited with status Some(255)',
-        remoteConnect: { schemaVersion: 1, code: 'processExited', phase: 'capability', exitCode: 255 },
+        remoteConnect: { schemaVersion: 2, code: 'processExited', phase: 'capability', exitCode: 255, cleanupCode: null, stagingPath: null },
       },
     })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
@@ -101,7 +101,7 @@ describe('GcRemoteConsentModal', () => {
       error: {
         code: 'remote_connect',
         message: 'remote connection Capability process exited with status Some(125)',
-        remoteConnect: { schemaVersion: 1, code: 'processExited', phase: 'capability', exitCode: 125 },
+        remoteConnect: { schemaVersion: 2, code: 'processExited', phase: 'capability', exitCode: 125, cleanupCode: null, stagingPath: null },
       },
     })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
@@ -119,7 +119,7 @@ describe('GcRemoteConsentModal', () => {
       error: {
         code: 'remote_connect',
         message: 'remote connection Capability exceeded its deadline',
-        remoteConnect: { schemaVersion: 1, code: 'timedOut', phase: 'capability', exitCode: null },
+        remoteConnect: { schemaVersion: 2, code: 'timedOut', phase: 'capability', exitCode: null, cleanupCode: null, stagingPath: null },
       },
     })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
@@ -135,7 +135,7 @@ describe('GcRemoteConsentModal', () => {
       error: {
         code: 'remote_connect',
         message: 'remote connection does not support this host',
-        remoteConnect: { schemaVersion: 1, code: 'unsupportedHost', phase: 'capability', exitCode: null },
+        remoteConnect: { schemaVersion: 2, code: 'unsupportedHost', phase: 'capability', exitCode: null, cleanupCode: null, stagingPath: null },
       },
     })
     const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })

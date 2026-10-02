@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PORT, REMOTE_CONNECT_SCHEMA_VERSION, SSH_CONFIG_PORT, remoteConnectFailureMessage,
+  REMOTE_CONNECT_FAILURE_SCHEMA_VERSION, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PORT, REMOTE_CONNECT_SCHEMA_VERSION, SSH_CONFIG_PORT, remoteConnectFailureMessage,
 } from '@/constants/remoteConnect'
 import { rustEnumVariants } from '@/tests/support/rustSource'
 
@@ -34,6 +34,7 @@ describe('NGG-244 remote-connect wire contract drift guard', () => {
     const connect = read(REMOTE_CONNECT_RS)
     const protocol = read(REMOTE_PROTOCOL_RS)
     expect(rustIntegerConst(connect, 'REMOTE_CONNECT_SCHEMA_VERSION')).toBe(REMOTE_CONNECT_SCHEMA_VERSION)
+    expect(rustIntegerConst(connect, 'REMOTE_CONNECT_FAILURE_SCHEMA_VERSION')).toBe(REMOTE_CONNECT_FAILURE_SCHEMA_VERSION)
     expect(rustIntegerConst(connect, 'HOST_BYTES')).toBe(REMOTE_CONNECT_LIMITS.hostBytes)
     expect(rustIntegerConst(connect, 'USER_BYTES')).toBe(REMOTE_CONNECT_LIMITS.userBytes)
     expect(connect).toMatch(/const PATH_BYTES: usize = MAX_SSH_ABSOLUTE_PATH_BYTES;/)

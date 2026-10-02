@@ -208,7 +208,10 @@ async fn supervise(
     readers.abort_all();
     while readers.join_next().await.is_some() {}
     if let Some(error) = failure {
-        return Err(error);
+        return Err(match &stderr {
+            Some(output) => crate::ssh_capture::classify_connect_error(error, &output.bytes),
+            None => error,
+        });
     }
     Ok(SshLauncherExit {
         code,

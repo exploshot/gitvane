@@ -45,6 +45,14 @@ pub enum RemoteConnectError {
     OutputTooLarge { phase: RemoteConnectPhase },
     #[error("remote connection {phase:?} process exited with status {code:?}")]
     Exited { phase: RemoteConnectPhase, code: Option<i32> },
+    #[error("remote host key changed during {phase:?}")]
+    HostKeyChanged { phase: RemoteConnectPhase },
+    #[error("remote host key could not be verified during {phase:?}")]
+    HostKeyUnverified { phase: RemoteConnectPhase },
+    #[error("remote SSH authentication was refused during {phase:?}")]
+    AuthenticationRefused { phase: RemoteConnectPhase },
+    #[error("remote host was unreachable during {phase:?}")]
+    HostUnreachable { phase: RemoteConnectPhase },
     #[error("remote connection was cancelled")]
     Cancelled,
     #[error("remote launcher supervisor stopped before ownership was discharged")]
@@ -57,4 +65,6 @@ pub enum RemoteConnectError {
         primary: Box<RemoteConnectError>,
         cleanup: Box<RemoteConnectError>,
     },
+    #[error("remote staging cleanup at {path} failed: {source}")]
+    StagingCleanup { path: String, source: Box<RemoteConnectError> },
 }

@@ -491,6 +491,22 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             RemoteConnectError::Exited { phase: RemoteConnectPhase::Preparation, code: Some(255) },
             Code::ProcessExited,
         ),
+        (
+            RemoteConnectError::HostKeyChanged { phase: RemoteConnectPhase::Upload },
+            Code::HostKeyChanged,
+        ),
+        (
+            RemoteConnectError::HostKeyUnverified { phase: RemoteConnectPhase::Launch },
+            Code::HostKeyUnverified,
+        ),
+        (
+            RemoteConnectError::AuthenticationRefused { phase: RemoteConnectPhase::Upload },
+            Code::AuthenticationRefused,
+        ),
+        (
+            RemoteConnectError::HostUnreachable { phase: RemoteConnectPhase::Capability },
+            Code::HostUnreachable,
+        ),
         (RemoteConnectError::Cancelled, Code::Cancelled),
         (RemoteConnectError::SupervisorStopped, Code::SupervisorStopped),
         (RemoteConnectError::CleanupRetentionLimitReached, Code::CleanupRetentionLimitReached),
@@ -505,7 +521,7 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
                     source: source(),
                 }),
             },
-            Code::CleanupFailed,
+            Code::ProtocolFailed,
         ),
     ];
     assert_eq!(cases.iter().filter(|(error, _)| error.to_string().contains(SENTINEL)).count(), 7);
@@ -514,9 +530,9 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
     for (internal, expected) in cases {
         let public = RemoteConnectFailure::from_error(&internal);
         assert_eq!(public.code(), expected);
-        let value = serde_json::to_value(public).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 4);
-        assert_eq!(value["schemaVersion"], 1);
+        let value = serde_json::to_value(&public).unwrap();
+        assert_eq!(value.as_object().unwrap().len(), 6);
+        assert_eq!(value["schemaVersion"], REMOTE_CONNECT_FAILURE_SCHEMA_VERSION);
         if expected == Code::ProcessExited {
             process_exited_count += 1;
             assert_eq!(public.exit_code(), Some(255));
@@ -525,6 +541,14 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             assert_eq!(public.exit_code(), None);
             assert!(value["exitCode"].is_null());
         }
+        if internal.to_string().contains("cleanup also failed") {
+            assert_eq!(public.cleanup_code(), Some(Code::IoFailed));
+            assert_eq!(value["cleanupCode"], "ioFailed");
+        } else {
+            assert_eq!(public.cleanup_code(), None);
+            assert!(value["cleanupCode"].is_null());
+        }
+        assert!(value["stagingPath"].is_null());
         public_values.push(value);
         assert!(!format!("{public:?}").contains(SENTINEL));
     }
@@ -537,6 +561,71 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
     }
     fn exported<T: specta::Type>() {}
     exported::<RemoteConnectFailure>();
+}
+
+#[test]
+fn every_cleanup_producer_preserves_the_primary_failure_in_the_public_payload() {
+    use RemoteConnectFailureCode as Code;
+    use RemoteConnectFailurePhase as PublicPhase;
+    let cases = [
+        (
+            "ssh_connect",
+            RemoteConnectError::HostKeyChanged { phase: RemoteConnectPhase::Capability },
+            Code::HostKeyChanged,
+            PublicPhase::Capability,
+        ),
+        (
+            "ssh_staging",
+            RemoteConnectError::AuthenticationRefused { phase: RemoteConnectPhase::Upload },
+            Code::AuthenticationRefused,
+            PublicPhase::Upload,
+        ),
+        (
+            "ssh_launcher",
+            RemoteConnectError::Exited { phase: RemoteConnectPhase::Launch, code: Some(255) },
+            Code::ProcessExited,
+            PublicPhase::Launch,
+        ),
+        (
+            "ssh_bootstrap",
+            RemoteConnectError::Timeout { phase: RemoteConnectPhase::Preparation },
+            Code::TimedOut,
+            PublicPhase::Preparation,
+        ),
+        (
+            "ssh_tunnel",
+            RemoteConnectError::HostKeyUnverified { phase: RemoteConnectPhase::Launch },
+            Code::HostKeyUnverified,
+            PublicPhase::Launch,
+        ),
+        (
+            "remote_connections",
+            RemoteConnectError::InvalidCatalog,
+            Code::InvalidCatalog,
+            PublicPhase::Catalog,
+        ),
+    ];
+    assert_eq!(cases.len(), 6);
+    for (producer, primary, expected_code, expected_phase) in cases {
+        let error = RemoteConnectError::CleanupFailed {
+            primary: Box::new(primary),
+            cleanup: Box::new(RemoteConnectError::StagingCleanup {
+                path: "/home/fixture/.gitvane-stage-abc".to_owned(),
+                source: Box::new(RemoteConnectError::Timeout {
+                    phase: RemoteConnectPhase::Shutdown,
+                }),
+            }),
+        };
+        let failure = RemoteConnectFailure::from_error(&error);
+        assert_eq!(failure.code(), expected_code, "{producer}");
+        assert_eq!(failure.phase(), Some(expected_phase), "{producer}");
+        assert_eq!(failure.cleanup_code(), Some(Code::TimedOut), "{producer}");
+        assert_eq!(failure.staging_path(), Some("/home/fixture/.gitvane-stage-abc"));
+        let wire = serde_json::to_value(failure).unwrap();
+        assert_eq!(wire["code"], serde_json::to_value(expected_code).unwrap());
+        assert_eq!(wire["cleanupCode"], "timedOut");
+        assert_eq!(wire["stagingPath"], "/home/fixture/.gitvane-stage-abc");
+    }
 }
 
 #[test]

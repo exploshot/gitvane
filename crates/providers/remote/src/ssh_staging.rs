@@ -224,7 +224,15 @@ async fn upload(
         Phase::Upload,
     )
     .await
-    .map_err(|primary| combine(primary, uncertain("staging_process_unconfirmed")))?;
+    .map_err(|primary| {
+        combine(
+            primary,
+            Error::StagingCleanup {
+                path: directory.clone(),
+                source: Box::new(uncertain("staging_process_unconfirmed")),
+            },
+        )
+    })?;
     let parsed = decode_stage(&capture.stdout);
     let (directory_identity, file_identity, identity) = match parsed {
         Ok(parsed) => parsed,
@@ -236,7 +244,13 @@ async fn upload(
                 Err(error) => error,
                 Ok(()) => error,
             };
-            return Err(combine(primary, uncertain("unconfirmed_staging_identity")));
+            return Err(combine(
+                primary,
+                Error::StagingCleanup {
+                    path: directory,
+                    source: Box::new(uncertain("unconfirmed_staging_identity")),
+                },
+            ));
         }
     };
     let lease = Lease {
@@ -271,6 +285,13 @@ async fn upload(
 }
 
 async fn cleanup_lease(lease: Lease) -> Result<()> {
+    let path = lease.directory.clone();
+    cleanup_lease_inner(lease)
+        .await
+        .map_err(|source| Error::StagingCleanup { path, source: Box::new(source) })
+}
+
+async fn cleanup_lease_inner(lease: Lease) -> Result<()> {
     let mut arguments = lease.capabilities.arguments();
     arguments.extend([lease.directory, lease.directory_identity, lease.file_identity]);
     let capture = execute(
@@ -429,7 +450,7 @@ async fn execute(
                 writer_done = true;
                 match result {
                     Ok(Ok(())) => {},
-                    Ok(Err(error)) => break Err(io(phase, "upload_stdin", error)),
+                    Ok(Err(error)) => break Err(io(phase, ssh_capture::SSH_STDIN_OPERATION, error)),
                     Err(_) => break Err(Error::SupervisorStopped),
                 }
             },
@@ -458,7 +479,10 @@ async fn execute(
         writer.abort();
         match writer.await {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => status = Err(append_error(status, io(phase, "upload_stdin", error))),
+            Ok(Err(error)) => {
+                status =
+                    Err(append_error(status, io(phase, ssh_capture::SSH_STDIN_OPERATION, error)))
+            }
             Err(error) if error.is_cancelled() => {
                 if matches!(phase, Phase::Preparation) {
                     status = Err(append_error(
@@ -482,6 +506,8 @@ async fn execute(
     if output.overflow || diagnostic.overflow {
         status = Err(append_error(status, Error::OutputTooLarge { phase }));
     }
+    status = status
+        .map_err(|error| crate::ssh_capture::classify_connect_error(error, &diagnostic.bytes));
     Ok(Capture { stdout: std::mem::take(&mut output.bytes), status })
 }
 async fn join_reader(mut task: JoinHandle<std::io::Result<()>>, phase: Phase) -> Result<()> {

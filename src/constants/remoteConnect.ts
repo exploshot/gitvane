@@ -1,8 +1,9 @@
 import type { StatusTone } from '@/constants/shell'
-import type { RemoteConnectFailureCode, SshConfigHost } from '@/types/generated/bindings'
+import type { RemoteConnectFailure, RemoteConnectFailureCode, SshConfigHost } from '@/types/generated/bindings'
 
 // see NGG-244: mirrors crates/shared-types/src/remote_connect.rs, keep in sync.
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
+export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 2
 // see NGG-244: mirrors REMOTE_HOST_SPECS_SCHEMA_VERSION in
 // crates/shared-types/src/remote_host_specs.rs, keep in sync.
 export const REMOTE_HOST_SPECS_SCHEMA_VERSION = 1
@@ -242,6 +243,10 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   timedOut: 'Connecting to the host timed out.',
   outputTooLarge: 'The remote host sent an unexpectedly large response.',
   processExited: 'The remote connection process exited unexpectedly.',
+  hostKeyChanged: 'The SSH host key changed. Verify the host fingerprint with your administrator, then update your known_hosts entry before connecting again.',
+  hostKeyUnverified: 'The SSH host key could not be verified. Verify the host fingerprint before connecting again.',
+  authenticationRefused: 'SSH authentication was refused. Check your account and SSH key access.',
+  hostUnreachable: 'The SSH host could not be reached. Check the hostname and network connection.',
   cancelled: 'The connection attempt was cancelled.',
   supervisorStopped: 'The connection supervisor stopped unexpectedly.',
   cleanupRetentionLimitReached: 'The remote process could not be stopped within the cleanup limit.',
@@ -256,6 +261,18 @@ export const REMOTE_CONNECT_FAILURE_FALLBACK_COPY = (code: string): string => `C
 export function remoteConnectFailureMessage(code: string): string {
   const known = (REMOTE_CONNECT_FAILURE_COPY as Record<string, string | undefined>)[code]
   return known ?? REMOTE_CONNECT_FAILURE_FALLBACK_COPY(code)
+}
+
+export function remoteConnectFailureDetails(failure: RemoteConnectFailure): string {
+  const primary = remoteConnectFailureMessage(failure.code)
+  if (failure.cleanupCode === null && failure.stagingPath === null) return primary
+  const cleanup = failure.cleanupCode === null
+    ? REMOTE_CONNECT_FAILURE_COPY.cleanupFailed
+    : `${REMOTE_CONNECT_FAILURE_COPY.cleanupFailed} ${remoteConnectFailureMessage(failure.cleanupCode)}`
+  const path = failure.stagingPath === null
+    ? ''
+    : ` Leftover staging path: ${failure.stagingPath}`
+  return `${primary} ${cleanup}${path}`
 }
 
 // see NGG-244/NGG-264: RemoteRepositoryEventKind only carries Invalidated and

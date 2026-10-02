@@ -161,6 +161,23 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn discovery_reports_changed_host_key_without_retrying_ssh() {
+    let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
+    fs::write(fixture.root.path().join("shim-host-key-changed"), b"").unwrap();
+    let error = match discover_ssh_host(&fixture.config, &fixture.token()).await {
+        Ok(_) => panic!("changed host key must block discovery"),
+        Err(error) => error,
+    };
+    assert!(matches!(
+        error,
+        shared_errors::RemoteConnectError::HostKeyChanged {
+            phase: shared_errors::RemoteConnectPhase::Capability
+        }
+    ));
+    assert_eq!(fs::read_to_string(fixture.root.path().join("calls")).unwrap().lines().count(), 1);
+}
+
+#[tokio::test]
 async fn discovery_refuses_unsafe_known_hosts_before_ssh_runs() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
     let linked = fixture.root.path().join("linked_hosts");
@@ -280,6 +297,7 @@ fn has_upload_refusal(error: &shared_errors::RemoteConnectError) -> bool {
         Error::CleanupFailed { primary, cleanup } => {
             has_upload_refusal(primary) || has_upload_refusal(cleanup)
         }
+        Error::StagingCleanup { source, .. } => has_upload_refusal(source),
         _ => false,
     }
 }
@@ -297,13 +315,20 @@ async fn cleanup_refuses_unknown_children_and_preserves_them() {
     let unrelated = stages[0].join("unrelated");
     fs::write(&unrelated, b"must survive").unwrap();
     let refusal = staged.cleanup().await;
+    let error = refusal.err().expect("cleanup must refuse unrelated child");
+    let shared_errors::RemoteConnectError::StagingCleanup { path, source } = &error else {
+        panic!("cleanup must retain its staging path")
+    };
+    assert_eq!(path, stages[0].to_str().unwrap());
     assert!(matches!(
-        refusal,
-        Err(shared_errors::RemoteConnectError::Exited {
+        source.as_ref(),
+        shared_errors::RemoteConnectError::Exited {
             phase: shared_errors::RemoteConnectPhase::Shutdown,
             code: Some(POLICY_REFUSAL_EXIT)
-        })
+        }
     ));
+    let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+    assert_eq!(public.staging_path(), Some(path.as_str()));
     assert_eq!(fs::read(&unrelated).unwrap(), b"must survive");
     assert_eq!(fs::read_to_string(fixture.root.path().join("calls")).unwrap().lines().count(), 3);
 }
@@ -457,6 +482,7 @@ fn has_timeout(error: &shared_errors::RemoteConnectError) -> bool {
     match error {
         Error::Timeout { .. } => true,
         Error::CleanupFailed { primary, cleanup } => has_timeout(primary) || has_timeout(cleanup),
+        Error::StagingCleanup { source, .. } => has_timeout(source),
         _ => false,
     }
 }
@@ -487,6 +513,7 @@ fn has_failure(error: &shared_errors::RemoteConnectError, overflow: bool) -> boo
         Error::CleanupFailed { primary, cleanup } => {
             has_failure(primary, overflow) || has_failure(cleanup, overflow)
         }
+        Error::StagingCleanup { source, .. } => has_failure(source, overflow),
         _ => false,
     }
 }
@@ -618,7 +645,17 @@ fn secondary_failures_preserve_primary_cancellation_exit_and_both_reader_errors(
         })
         .collect();
     assert_eq!(outcomes.len(), 3);
-    for error in outcomes {
+    for (error, expected) in outcomes.into_iter().zip([
+        shared_types::remote_connect::RemoteConnectFailureCode::Cancelled,
+        shared_types::remote_connect::RemoteConnectFailureCode::TimedOut,
+        shared_types::remote_connect::RemoteConnectFailureCode::ProcessExited,
+    ]) {
+        let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+        assert_eq!(public.code(), expected);
+        assert_eq!(
+            public.cleanup_code(),
+            Some(shared_types::remote_connect::RemoteConnectFailureCode::IoFailed)
+        );
         let Error::CleanupFailed { primary, cleanup } = error else {
             panic!("stderr failure discarded primary")
         };

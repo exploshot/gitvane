@@ -120,6 +120,15 @@ async fn lost_unbound_and_nonzero_receipts_preserve_unconfirmed_runtime() {
             Ok(_) => panic!("unconfirmed receipt cannot launch"),
             Err(error) => error,
         };
+        let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+        assert_ne!(
+            public.code(),
+            shared_types::remote_connect::RemoteConnectFailureCode::CleanupFailed
+        );
+        assert_eq!(
+            public.cleanup_code(),
+            Some(shared_types::remote_connect::RemoteConnectFailureCode::IoFailed)
+        );
         assert!(uncertain(&error));
         assert_eq!(fs::read_dir(fixture.runtime()).unwrap().count(), 2);
         assert!(!fixture.root.path().join("serving").exists());
@@ -137,6 +146,7 @@ fn uncertain(error: &RemoteConnectError) -> bool {
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             uncertain(primary) || uncertain(cleanup)
         }
+        RemoteConnectError::StagingCleanup { source, .. } => uncertain(source),
         _ => false,
     }
 }
@@ -146,6 +156,7 @@ fn exited(error: &RemoteConnectError) -> bool {
         RemoteConnectError::CleanupFailed { primary, cleanup } => {
             exited(primary) || exited(cleanup)
         }
+        RemoteConnectError::StagingCleanup { source, .. } => exited(source),
         _ => false,
     }
 }
@@ -162,6 +173,7 @@ fn incomplete_writer(error: &RemoteConnectError) -> bool {
             source,
         } => source.kind() == std::io::ErrorKind::BrokenPipe,
         RemoteConnectError::CleanupFailed { primary, .. } => incomplete_writer(primary),
+        RemoteConnectError::StagingCleanup { source, .. } => incomplete_writer(source),
         _ => false,
     }
 }

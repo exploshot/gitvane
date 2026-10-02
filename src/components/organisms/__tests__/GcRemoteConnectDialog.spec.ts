@@ -171,7 +171,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({
       status: 'error',
-      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 1, code: 'tunnelFailed', phase: 'launch' } },
+      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
     })
     const wrapper = mountDialog()
     await openAndFill(wrapper)
@@ -181,11 +181,47 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
   })
 
+  it('shows each wrapped primary failure before cleanup and its leftover staging path', async () => {
+    const cases = [
+      { producer: 'ssh_connect', code: 'hostKeyChanged', phase: 'capability' },
+      { producer: 'ssh_staging', code: 'authenticationRefused', phase: 'upload' },
+      { producer: 'ssh_launcher', code: 'processExited', phase: 'launch' },
+      { producer: 'ssh_bootstrap', code: 'timedOut', phase: 'preparation' },
+      { producer: 'ssh_tunnel', code: 'hostKeyUnverified', phase: 'launch' },
+      { producer: 'remote_connections', code: 'invalidCatalog', phase: 'catalog' },
+    ] as const
+    expect(cases).toHaveLength(6)
+    for (const { producer, code, phase } of cases) {
+      commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+      commands.connect.mockResolvedValue({
+        status: 'error',
+        error: {
+          code: 'remote_connect', message: 'raw SSH diagnostic',
+          remoteConnect: {
+            schemaVersion: 2, code, phase, exitCode: null, cleanupCode: 'timedOut',
+            stagingPath: '/home/fixture/.gitvane-stage-abc',
+          },
+        },
+      })
+      const wrapper = mountDialog()
+      await openAndFill(wrapper)
+      await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+      await flushPromises()
+      const message = wrapper.get('[data-ui="remote-connect.error"]').text()
+      expect(message.startsWith(REMOTE_CONNECT_FAILURE_COPY[code]), producer).toBe(true)
+      expect(message, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.cleanupFailed)
+      expect(message, producer).toContain(REMOTE_CONNECT_FAILURE_COPY.timedOut)
+      expect(message, producer).toContain('/home/fixture/.gitvane-stage-abc')
+      expect(message, producer).not.toContain('raw SSH diagnostic')
+      wrapper.unmount()
+    }
+  })
+
   it('shows platform and artifact guidance for an unsupportedHost connect failure', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({
       status: 'error',
-      error: { code: 'remote_connect', message: 'raw capability detail', remoteConnect: { schemaVersion: 1, code: 'unsupportedHost', phase: 'capability', exitCode: null } },
+      error: { code: 'remote_connect', message: 'raw capability detail', remoteConnect: { schemaVersion: 2, code: 'unsupportedHost', phase: 'capability', exitCode: null, cleanupCode: null, stagingPath: null } },
     })
     const wrapper = mountDialog()
     await openAndFill(wrapper)
@@ -238,7 +274,7 @@ describe('GcRemoteConnectDialog manual entry', () => {
     await vi.waitFor(() => { expect(connections.connecting).toBe(true) })
     resolveConnect({
       status: 'error',
-      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 1, code: 'tunnelFailed', phase: 'launch' } },
+      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
     })
     await submitted
     await vi.waitFor(() => { expect(connections.connecting).toBe(false) })
@@ -526,7 +562,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValueOnce({
       status: 'error',
-      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 1, code, phase: null } },
+      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 2, code, phase: null, exitCode: null, cleanupCode: null, stagingPath: null } },
     })
     await openAndFill(wrapper, { host: 'box-96core' })
     await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
@@ -544,7 +580,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({
       status: 'error',
-      error: { code: 'remote_connect', message: 'raw', remoteConnect: { schemaVersion: 1, code: 'tunnelFailed', phase: 'launch' } },
+      error: { code: 'remote_connect', message: 'raw', remoteConnect: { schemaVersion: 2, code: 'tunnelFailed', phase: 'launch', exitCode: null, cleanupCode: null, stagingPath: null } },
     })
     const wrapper = mountDialog()
     await openAndFill(wrapper)

@@ -845,6 +845,40 @@ fn remote_hint_is_suppressed_when_its_split_commit_does_not_resolve() {
 }
 
 #[test]
+fn split_commit_lookup_error_is_a_typed_git_error() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+    let tree_oid = fixture.repository.index().unwrap().write_tree().unwrap();
+    let tree = fixture.repository.find_tree(tree_oid).unwrap();
+    let author = signature();
+    let buffer = fixture
+        .repository
+        .commit_create_buffer(&author, &author, "detached split commit", &tree, &[])
+        .unwrap();
+    let split_oid =
+        fixture.repository.odb().unwrap().write(git2::ObjectType::Commit, buffer.as_ref()).unwrap();
+    fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-a/' from commit '{split_oid}'\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_oid}\n\
+         git-subtree-remote: https://example.test/lib-a.git\n"
+    ));
+
+    let split_oid_text = split_oid.to_string();
+    let object_path = fixture
+        .repository
+        .path()
+        .join("objects")
+        .join(&split_oid_text[..2])
+        .join(&split_oid_text[2..]);
+    std::fs::write(object_path, b"corrupt loose object").unwrap();
+
+    let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();
+    assert!(matches!(error, Error::Git { .. }), "expected a typed Git error, got {error:?}");
+}
+
+#[test]
 fn add_subtree_rolls_back_the_prefix_when_commit_fails_after_checkout() {
     let remote = Fixture::new();
     remote.add_root_file("lib.txt", "lib v1\n");

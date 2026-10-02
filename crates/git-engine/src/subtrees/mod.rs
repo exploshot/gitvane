@@ -63,11 +63,15 @@ where
             Ok(Some(parsed)) => {
                 // see NGG-193: only surface a remote hint when the split
                 // commit it names still resolves in this repository.
-                let split_resolves = parsed
-                    .split_commit
-                    .as_deref()
-                    .and_then(|oid| Oid::from_str(oid).ok())
-                    .is_some_and(|oid| repository.find_commit(oid).is_ok());
+                let split_resolves =
+                    match parsed.split_commit.as_deref().and_then(|oid| Oid::from_str(oid).ok()) {
+                        Some(oid) => match repository.find_commit(oid) {
+                            Ok(_) => true,
+                            Err(error) if error.code() == ErrorCode::NotFound => false,
+                            Err(error) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
+                        },
+                        None => false,
+                    };
                 let remote_hint = if split_resolves { parsed.remote_hint } else { None };
                 entries.entry(parsed.prefix.clone()).or_insert(SubtreeEntry {
                     prefix: parsed.prefix,

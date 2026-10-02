@@ -1037,24 +1037,13 @@ impl ProviderService {
     pub async fn disconnect(&self, id: &str) -> Result<(), Error> {
         let mut state = self.state.lock().await;
         let provider_account_id = state.account_ids.get(id).cloned();
-        self.sql.delete_conditional_validators_for_scope(id.to_string()).await?;
         if let Some(connection) = state.connections.get(id)
             && let Some(session) = &connection.session
             && let Err(error) = session.disconnect().await
         {
-            state.connections.remove(id);
-            state.account_ids.remove(id);
-            if let Some(account_id) = &provider_account_id {
-                self.fact_refresh.cancel(account_id).await;
-            }
-            state.unavailable.retain(|entry| entry.connection_id != id);
-            state.unavailable.push(ProviderAccountUnavailable {
-                connection_id: id.to_owned(),
-                detail: error.to_string(),
-                can_disconnect: true,
-            });
             return Err(error);
         }
+        self.sql.delete_conditional_validators_for_scope(id.to_string()).await?;
         let database = Arc::clone(&self.database);
         let credentials = Arc::clone(&self.credentials);
         let oauth = Arc::clone(&self.sessions.oauth_credentials);

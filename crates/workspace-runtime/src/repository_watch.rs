@@ -602,9 +602,12 @@ impl RepositoryWatchService {
                                 }
                             }
                         }
-                        if !callback_topology.load(Ordering::Acquire)
-                            && !matches!(event.kind, EventKind::Access(_))
+                        if matches!(event.kind, EventKind::Access(_))
+                            && !callback_topology.load(Ordering::Acquire)
                         {
+                            return;
+                        }
+                        if !callback_topology.load(Ordering::Acquire) {
                             if let Some(relevance) = &relevance {
                                 match relevance.affects_repository(&event.paths) {
                                     Ok(true) => {}
@@ -888,7 +891,9 @@ pub fn topology_invalidated(
                 if source.kind() == std::io::ErrorKind::NotFound
                     && matches!(
                         event.kind,
-                        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+                        EventKind::Create(_)
+                            | EventKind::Remove(_)
+                            | EventKind::Modify(ModifyKind::Name(_))
                     ) => {}
             Err(source) => {
                 return Err(Error::Repo {

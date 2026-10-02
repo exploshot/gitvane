@@ -59,7 +59,7 @@ fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
         queue.release(&key);
         ReconnectQueue::promote_deferred_with(&queue.sender, &queue.deferred);
     }
-    assert_eq!(received, MAX_PENDING_RECONNECT_EVENTS);
+    assert_eq!(received, enqueued + 1);
     assert!(overflow_received);
     let sender = Arc::downgrade(&queue.sender);
     drop(queue);

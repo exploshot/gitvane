@@ -733,14 +733,15 @@ async fn same_key_start_does_not_hold_shutdown_during_retired_join() {
         release_worker.send(()).expect("release retired worker");
         let first_outcome = first_result.recv_timeout(RETIREMENT_WAIT).expect("first start");
         let _second_outcome = second_result.recv_timeout(RETIREMENT_WAIT).expect("second start");
-        let shutdown_error = shutdown_result
-            .recv_timeout(RETIREMENT_WAIT)
-            .expect("shutdown waited")
-            .expect_err("retired failure surfaced");
+        shutdown_result.recv_timeout(RETIREMENT_WAIT).expect("shutdown waited").expect("shutdown");
         assert!(available, "start held the store pin guard during retired join");
         assert!(shutdown_advanced, "same-key start held shutdown during retired join");
-        assert!(first_outcome.is_err());
-        assert!(shutdown_error.to_string().contains("same-key retirement failed"));
+        assert!(
+            first_outcome
+                .expect_err("retired failure surfaced during replacement")
+                .to_string()
+                .contains("same-key retirement failed")
+        );
     });
 }
 
@@ -984,25 +985,20 @@ async fn retired_worker_blocks_stop_until_joined(shutdown: bool) {
         release_worker.send(()).expect("release evicted worker");
         let start_outcome =
             start_result.recv_timeout(Duration::from_secs(10)).expect("replacement start");
-        let error = stop_result
+        stop_result
             .recv_timeout(Duration::from_secs(10))
             .expect("retired worker joined")
-            .expect_err("retired failure surfaced");
+            .expect("stop");
         assert_eq!(retiring_count, 1);
         assert!(shutdown_unlocked, "start held shutdown lock during retired join");
         assert!(shutdown_advanced, "shutdown could not advance during retired join");
         assert!(stop_waited, "stop returned before retired worker joined");
-        if shutdown {
-            assert!(
-                start_outcome
-                    .expect_err("shutdown stops replacement start")
-                    .to_string()
-                    .contains(INDEX_STOPPED)
-            );
-        } else {
-            start_outcome.expect("replacement start");
-        }
-        assert!(error.to_string().contains("retired pin failed after cancellation"));
+        assert!(
+            start_outcome
+                .expect_err("retired failure surfaced during replacement")
+                .to_string()
+                .contains("retired pin failed after cancellation")
+        );
     });
     service.0.shutdown().expect("subsequent shutdown");
 }

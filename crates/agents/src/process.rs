@@ -50,6 +50,7 @@ const RETAIN_INTERVAL: Duration = Duration::from_millis(100);
 const RETAIN_PROBE_WINDOW: Duration = Duration::from_secs(2);
 const RETAIN_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
 const CLEANUP_DEADLINE: Duration = RETAIN_PROBE_WINDOW;
+const PANIC_CLEANUP_DEADLINE: Duration = Duration::from_millis(500);
 const NUL: u8 = 0;
 const ASSIGNMENT: u8 = b'=';
 const INVALID_PROFILE: &str = "worker process profile is invalid";
@@ -261,6 +262,33 @@ fn settle(
     outcome: &OnceLock<WorkerOutcome>,
 ) -> WorkerResult<()> {
     let mut child = ProcessGuard::new(child);
+    match catch_unwind(AssertUnwindSafe(|| {
+        settle_inner(context, permit, &mut child, launch, sink, outcome)
+    })) {
+        Ok(result) => result,
+        Err(_) => {
+            let cleanup = child.cleanup(PANIC_CLEANUP_DEADLINE).and_then(|()| {
+                if child.group_gone || !group_alive(child.group)? {
+                    child.confirm_group_gone();
+                    Ok(())
+                } else {
+                    Err(WorkerError::ProcessGroupRetentionTimedOut)
+                }
+            });
+            let quarantine = if cleanup.is_err() { context.quarantine() } else { Ok(()) };
+            completed(merge(merge(Some(WorkerError::JoinFailed), cleanup), quarantine))
+        }
+    }
+}
+
+fn settle_inner(
+    context: &WorkerContext,
+    permit: MutationPermit,
+    child: &mut ProcessGuard,
+    launch: &WorkerProcessLaunch,
+    sink: OutputSink,
+    outcome: &OnceLock<WorkerOutcome>,
+) -> WorkerResult<()> {
     let group = child.group;
     let limits = launch.limits;
     let mut streams = Streams::new(launch.input.as_str().as_bytes(), sink);
@@ -281,7 +309,7 @@ fn settle(
     let checkpoint_result = checkpoint_failure.map_or(Ok(()), Err);
     let mut failure = merge(stop.failure(), checkpoint_result);
     failure = merge(failure, terminate(&mut streams, group, graceful, limits.termination_grace));
-    let mut leader = Leader { child: &mut child, status: None };
+    let mut leader = Leader { child, status: None };
     let drained = streams.drain(&mut leader, group, limits.drain_deadline);
     let retained = !matches!(drained, Ok(true));
     if !retained {
@@ -331,7 +359,19 @@ impl ProcessGuard {
         self.child.as_mut().ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))
     }
     fn cleanup(&mut self, deadline: Duration) -> WorkerResult<()> {
-        let signal = if self.group_gone { Ok(()) } else { signal_group(self.group, Signal::KILL) };
+        if !self.group_gone
+            && let Err(error) = kill_process_group(self.group, Signal::KILL)
+        {
+            let signal_error = fault(WORKER_PROCESS_SIGNAL_OPERATION, error);
+            match self.child_mut()?.try_wait() {
+                Ok(Some(_)) => self.child = None,
+                Ok(None) => {}
+                Err(error) => {
+                    return Err(chain(signal_error, fault(WORKER_PROCESS_WAIT_OPERATION, error)));
+                }
+            }
+            return Err(signal_error);
+        }
         let started = Instant::now();
         let mut reaped = false;
         let mut wait_failure = None;
@@ -353,7 +393,7 @@ impl ProcessGuard {
         } else if wait_failure.is_none() {
             wait_failure = Some(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
         }
-        completed(merge(signal.err(), completed(wait_failure)))
+        completed(wait_failure)
     }
 }
 impl Drop for ProcessGuard {

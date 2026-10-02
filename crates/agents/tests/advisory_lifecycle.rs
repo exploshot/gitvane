@@ -326,10 +326,15 @@ async fn advisory_lock_timeout_bounds_refresh_and_release() {
     tokio::time::sleep(HEARTBEAT * 3).await;
     release.send(()).unwrap();
     let result = tokio::time::timeout(LOCK_OBSERVATION_TIMEOUT, worker.wait()).await.unwrap();
-    assert!(matches!(result, Err(WorkerError::AdvisoryLockTimedOut)));
     assert!(target.is_file());
     holder.stdin.as_mut().unwrap().write_all(b"x").unwrap();
     assert!(holder.wait().unwrap().success());
+    assert!(matches!(
+        result,
+        Err(WorkerError::ReleaseFailed { cause, release })
+            if matches!(*cause, WorkerError::AdvisoryLockTimedOut)
+                && matches!(*release, WorkerError::AdvisoryLockTimedOut)
+    ));
     assert!(target.is_file());
 }
 

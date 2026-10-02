@@ -286,6 +286,7 @@ pub struct RepositoryLocalLeasePermit {
     instance: String,
     lock_id: Id,
     inherited: bool,
+    release_attempted: bool,
 }
 impl RepositoryLocalLeasePermit {
     fn close_record(&mut self, notify: bool) -> LeaseResult<()> {
@@ -353,6 +354,7 @@ impl RepositoryLocalLeasePermit {
 impl Drop for RepositoryLocalLeasePermit {
     fn drop(&mut self) {
         if !self.inherited
+            && !self.release_attempted
             && let Err(error) = self.close_record(false)
         {
             eprintln!("repository lease drop release failed: {error}");
@@ -423,6 +425,7 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
         if self.inherited {
             return Ok(());
         }
+        self.release_attempted = true;
         let validation = self.backend.validate();
         let close = self.close_record(true);
         let release = match close {
@@ -596,6 +599,7 @@ impl RepositoryLocalLeaseBackend {
             instance: state.instance,
             lock_id: state.lock,
             inherited: false,
+            release_attempted: false,
         })
     }
 }
@@ -644,6 +648,7 @@ impl RepositoryLocalLeaseBackend {
             instance: state.instance,
             lock_id: state.lock,
             inherited: true,
+            release_attempted: false,
         })
     }
 }

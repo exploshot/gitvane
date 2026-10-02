@@ -610,6 +610,13 @@ fn dropped_permit_reports_release_record_failure() {
         backend.current_record().unwrap().unwrap().status(),
         agents::RepositoryLeaseStatus::Active
     );
+
+    let (_root, scope, path) = setup();
+    let diagnostics = Arc::new(AtomicUsize::new(0));
+    let backend = lease_backend(scope, &path)
+        .with_test_hook(Arc::new(ObserveDropReleaseFailure(diagnostics.clone())));
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
+    assert_eq!(diagnostics.load(Ordering::SeqCst), 0);
 }
 
 #[cfg(feature = "lease-test-support")]

@@ -54,11 +54,11 @@ function optionId(index: number): string {
   return `${listboxId}-option-${index}`
 }
 
-async function runList(path: string): Promise<void> {
+async function runList(path: string, forceRefresh = false): Promise<void> {
   if (props.coordinates === null) return
   const sequence = ++requestSequence
   lastRequestedParent = path
-  await browser.list(props.coordinates, path)
+  await browser.list(props.coordinates, path, { forceRefresh })
   if (sequence !== requestSequence) return
   highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
 }
@@ -85,7 +85,7 @@ async function openBrowse(): Promise<void> {
   debouncedFetch.cancel()
   emit('update:modelValue', REMOTE_DIRECTORY_HOME)
   panelOpen.value = true
-  await runList(REMOTE_DIRECTORY_HOME)
+  await runList(REMOTE_DIRECTORY_HOME, true)
 }
 
 async function descendInto(entry: RemoteDirectoryEntry): Promise<void> {

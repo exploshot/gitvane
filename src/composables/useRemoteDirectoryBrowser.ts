@@ -45,11 +45,15 @@ export function useRemoteDirectoryBrowser() {
     errorCode.value = null
   }
 
-  async function list(coordinates: RemoteHostCoordinates, path: string): Promise<void> {
+  async function list(
+    coordinates: RemoteHostCoordinates,
+    path: string,
+    options: { forceRefresh?: boolean } = {},
+  ): Promise<void> {
     const sequence = ++requestSequence
     const key = cacheKey(coordinates, path)
     const cached = cache.get(key)
-    if (cached !== undefined) {
+    if (cached !== undefined && options.forceRefresh !== true) {
       cache.delete(key)
       cache.set(key, cached)
       listing.value = cached

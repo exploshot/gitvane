@@ -28,8 +28,8 @@ fn subscribe(
         sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
     }));
     service.reset_owner("session", "grant").unwrap();
-    let request = service.begin_subscription("grant").unwrap().unwrap();
-    let subscription = service.subscribe(request, path.to_str().unwrap(), 17).unwrap();
+    let request = service.begin_subscription("session", "grant").unwrap().unwrap();
+    let subscription = service.subscribe("session", request, path.to_str().unwrap(), 17).unwrap();
     assert!(subscription.watched_directories >= 4);
     (service, receiver)
 }

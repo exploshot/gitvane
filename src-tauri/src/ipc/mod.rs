@@ -1561,12 +1561,12 @@ fn begin_tab_subscription(
     window: &str,
     tab_id: &str,
 ) -> shared_errors::Result<RepositoryWatchRequest> {
-    if let Some(request) = service.begin_subscription(tab_id)? {
+    if let Some(request) = service.begin_subscription(window, tab_id)? {
         return Ok(request);
     }
     service.reset_owner(window, tab_id)?;
     service
-        .begin_subscription(tab_id)?
+        .begin_subscription(window, tab_id)?
         .ok_or_else(|| shared_errors::Error::Ipc { detail: WATCH_OWNER_UNAVAILABLE.to_string() })
 }
 
@@ -1581,8 +1581,9 @@ pub async fn watch_repository(
 ) -> Result<RepositoryWatchSubscription, IpcError> {
     let service = Arc::clone(service.inner());
     let request = begin_tab_subscription(service.as_ref(), window.label(), &tab_id)?;
+    let window_label = window.label().to_string();
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        service.subscribe(request, &repo_path, generation)
+        service.subscribe(&window_label, request, &repo_path, generation)
     })
     .await
 }
@@ -1592,11 +1593,15 @@ pub async fn watch_repository(
 pub async fn unwatch_repository(
     subscription: u32,
     tab_id: String,
+    window: tauri::Window,
     service: State<'_, Arc<RepositoryWatchService>>,
 ) -> Result<(), IpcError> {
     let service = Arc::clone(service.inner());
-    run_git_operation(GitOperationKind::Read, move || service.unsubscribe(&tab_id, subscription))
-        .await
+    let window_label = window.label().to_string();
+    run_git_operation(GitOperationKind::Read, move || {
+        service.unsubscribe(&window_label, &tab_id, subscription)
+    })
+    .await
 }
 
 #[tauri::command]

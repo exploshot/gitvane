@@ -17,6 +17,44 @@ use workspace_runtime::transport::TransportOperation;
 
 const CONFIRMED_OID_HEX_BYTES: usize = 40;
 const OVERSIZED_OID_HEX_BYTES: usize = CONFIRMED_OID_HEX_BYTES + 1;
+const OVERSIZED_REFSPEC_COUNT: usize = 10_000;
+
+#[tokio::test]
+async fn local_transport_rejects_oversized_fetch_refspec_vectors_before_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("local");
+    git2::Repository::init(&path).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let operation = TransportOperation::Fetch {
+        request: FetchRequest {
+            remote_name: "origin".into(),
+            refspecs: vec![
+                "refs/heads/main:refs/remotes/origin/main".into();
+                OVERSIZED_REFSPEC_COUNT
+            ],
+            prune: false,
+            download_tags: false,
+        },
+    };
+    let scheduler = GitScheduler::default();
+    let result = execute_transport(
+        scope,
+        &scheduler,
+        path,
+        operation,
+        Arc::new(Credentials::default()),
+        None,
+    )
+    .await;
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}
 
 #[test]
 fn gui_pull_conflict_policy_survives_transport_wire_round_trip() {

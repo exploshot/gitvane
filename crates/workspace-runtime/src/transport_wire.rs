@@ -24,7 +24,7 @@ fn text_valid(value: &str, limit: usize) -> bool {
     !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
 }
 
-fn validate(operation: &TransportOperation) -> Result<(), Error> {
+pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
     let valid = match operation {
         TransportOperation::Fetch { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)

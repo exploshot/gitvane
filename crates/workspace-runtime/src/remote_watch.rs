@@ -36,7 +36,6 @@ struct QueueState {
     closed: bool,
 }
 
-/// Backend-only queue. The session owner must close it on revoke, unsubscribe or disconnect.
 pub struct RemoteWatchQueue {
     binding: RemoteWatchBinding,
     admission: Arc<RepositoryAdmission>,
@@ -134,9 +133,11 @@ impl RemoteWatchQueue {
                 })
                 .await
                 .map_err(|_| invalid("remote watch grant validation worker failed"))?;
-                if validation.is_err() {
-                    self.close(binding)?;
-                    return Err(invalid("remote watch repository grant is no longer valid"));
+                if let Err(error) = validation {
+                    if admission_revoked(&error) {
+                        self.close(binding)?;
+                    }
+                    return Err(error);
                 }
                 let mut state = self.lock()?;
                 if let Some(event) = state.events.pop_front() {
@@ -177,11 +178,13 @@ impl RemoteWatchQueue {
     }
 
     fn validate_admission(&self, state: &mut QueueState) -> Result<()> {
-        if self.scope.validate_repository_admission(&self.admission).is_err() {
-            state.closed = true;
-            state.events.clear();
-            self.changed.notify_waiters();
-            return Err(invalid("remote watch repository grant is no longer valid"));
+        if let Err(error) = self.scope.validate_repository_admission(&self.admission) {
+            if admission_revoked(&error) {
+                state.closed = true;
+                state.events.clear();
+                self.changed.notify_waiters();
+            }
+            return Err(error);
         }
         Ok(())
     }
@@ -189,6 +192,10 @@ impl RemoteWatchQueue {
     fn lock(&self) -> Result<MutexGuard<'_, QueueState>> {
         self.state.lock().map_err(|_| invalid("remote watch state lock poisoned"))
     }
+}
+
+fn admission_revoked(error: &Error) -> bool {
+    matches!(error, Error::RepositoryNotInSession { .. })
 }
 
 fn merge_invalidations(

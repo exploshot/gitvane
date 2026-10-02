@@ -93,19 +93,37 @@ pub fn break_repository_lease(
     lease_id: &str,
 ) -> Result<RepositoryLeaseView, Error> {
     let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
+    break_repository_lease_after(&backend, &admission, lease_id, || ()).map(|(view, ())| view)
+}
+
+#[cfg(feature = "lease-test-support")]
+pub fn break_repository_lease_after<T>(
+    backend: &RepositoryLocalLeaseBackend,
+    admission: &Arc<RepositoryAdmission>,
+    lease_id: &str,
+    after_break: impl FnOnce() -> T,
+) -> Result<(RepositoryLeaseView, T), Error> {
+    break_repository_lease_after(backend, admission, lease_id, after_break)
+}
+
+fn break_repository_lease_after<T>(
+    backend: &RepositoryLocalLeaseBackend,
+    admission: &Arc<RepositoryAdmission>,
+    lease_id: &str,
+    after_break: impl FnOnce() -> T,
+) -> Result<(RepositoryLeaseView, T), Error> {
     let record = backend
         .current_record()
-        .map_err(|error| map_lease_error(&admission, error))?
+        .map_err(|error| map_lease_error(admission, error))?
         .filter(|record| record.holder().lease_id().to_hex() == lease_id)
         .ok_or_else(|| Error::AgentLeaseNotFound { lease_id: lease_id.to_owned() })?;
     let grant = RepositoryLeaseGrant::new(admission.common().to_path_buf(), record)
-        .map_err(|error| map_lease_error(&admission, error))?;
-    backend.break_lease(&grant).map_err(|error| map_lease_error(&admission, error))?;
-    let broken = backend
-        .current_record()
-        .map_err(|error| map_lease_error(&admission, error))?
-        .ok_or_else(|| Error::AgentLeaseNotFound { lease_id: lease_id.to_owned() })?;
-    Ok(view(&broken))
+        .map_err(|error| map_lease_error(admission, error))?;
+    backend.break_lease(&grant).map_err(|error| map_lease_error(admission, error))?;
+    let after = after_break();
+    let mut broken = view(grant.record());
+    broken.state = RepositoryLeaseState::Broken;
+    Ok((broken, after))
 }
 
 pub fn retire_broken_repository_lease(

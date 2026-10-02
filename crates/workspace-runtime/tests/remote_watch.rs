@@ -8,6 +8,8 @@ use workspace_runtime::repository_scope::{
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+const GIT_DIRECTORY: &str = ".git";
+const TEMPORARY_GIT_DIRECTORY: &str = ".git-temporary";
 
 fn owner() -> Result<RemoteWatchOwner, shared_errors::Error> {
     Ok(RemoteWatchOwner {
@@ -113,6 +115,29 @@ async fn revoke_and_regrant_cannot_deliver_previously_queued_events() -> TestRes
     )?;
     assert!(queue.next(&binding).await.is_err());
     assert!(queue.publish(&binding).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn transient_repository_validation_error_preserves_remote_watch_events() -> TestResult {
+    let (root, _scope, queue, _) = fixture()?;
+    let binding = queue.binding().clone();
+    queue.publish(&binding)?;
+    let git_directory = root.path().join(GIT_DIRECTORY);
+    let temporary_git_directory = root.path().join(TEMPORARY_GIT_DIRECTORY);
+    std::fs::rename(&git_directory, &temporary_git_directory)?;
+    let validation = queue.publish(&binding);
+    std::fs::rename(&temporary_git_directory, &git_directory)?;
+    assert!(validation.is_err());
+    assert_eq!(
+        queue.next(&binding).await?,
+        RemoteInvalidation::Changed { sequence: 1, ref_changes: None }
+    );
+    queue.publish(&binding)?;
+    assert_eq!(
+        queue.next(&binding).await?,
+        RemoteInvalidation::Changed { sequence: 2, ref_changes: None }
+    );
     Ok(())
 }
 

@@ -137,7 +137,7 @@ impl GraphCacheService {
                 return Ok(nodes);
             }
             Ok(None) => {}
-            Err(error) => (self.diagnostic)(&error)?,
+            Err(error) => return Err(error),
         }
         let cached = match previous_nodes {
             Some(nodes) => nodes.as_ref().clone(),

@@ -8,8 +8,8 @@ use specta::Type;
 use crate::review_order::{
     MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_SYMBOL_BYTES,
     REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS, ReviewNodeRanking,
-    ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRole, ReviewSignalValue,
-    ReviewStackCohesion, UNRELATED_STACK_ID,
+    ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRelationKind, ReviewRole,
+    ReviewSignalValue, ReviewStackCohesion, UNRELATED_STACK_ID,
 };
 use crate::{
     DiffSide, PR_INBOX_LIST_LIMIT, PrInboxAccountStatus, PrInboxRow, ReviewAnchor,

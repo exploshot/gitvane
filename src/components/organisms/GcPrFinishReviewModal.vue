@@ -28,12 +28,21 @@ const pendingSummaryLabel = computed(() => (
   props.comments.length > 0 ? copy.pendingComments(props.comments.length) : copy.noPendingComments
 ))
 const summaryTooLong = computed(() => new TextEncoder().encode(summary.value).byteLength > MAX_REVIEW_SUMMARY_BYTES)
-const TRAILING_HIGH_SURROGATE = /[\uD800-\uDBFF]$/u
 
 function updateSummary(event: Event): void {
   const textarea = event.target as HTMLTextAreaElement
-  let bounded = textarea.value.slice(0, MAX_REVIEW_SUMMARY_BYTES)
-  if (TRAILING_HIGH_SURROGATE.test(bounded)) bounded = bounded.slice(0, -1)
+  let byteLength = 0
+  const characters: string[] = []
+  for (const character of textarea.value) {
+    const firstCodeUnit = character.charCodeAt(0)
+    const characterBytes = character.length === 2
+      ? 4
+      : firstCodeUnit <= 0x7f ? 1 : firstCodeUnit <= 0x7ff ? 2 : 3
+    if (byteLength + characterBytes > MAX_REVIEW_SUMMARY_BYTES) break
+    characters.push(character)
+    byteLength += characterBytes
+  }
+  const bounded = characters.join('')
   textarea.value = bounded
   summary.value = bounded
 }

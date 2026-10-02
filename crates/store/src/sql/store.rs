@@ -74,6 +74,7 @@ const RECOVER_INTERRUPTED_REVIEW_DRAFT_SUBMISSIONS_OPERATION: &str =
     "store_recover_interrupted_review_draft_submissions";
 const DELETE_DRAFT_COMMENT_OPERATION: &str = "store_delete_draft_comment";
 const RELOCATE_DRAFT_COMMENT_OPERATION: &str = "store_relocate_draft_comment";
+const RELOCATE_DRAFT_COMMENT_IF_CURRENT_OPERATION: &str = "store_relocate_draft_comment_if_current";
 const UPSERT_SAVED_PR_VIEW_OPERATION: &str = "store_upsert_saved_pr_view";
 const SEED_DEFAULT_PRESETS_OPERATION: &str = "store_seed_default_presets";
 const SEED_DEFAULT_PRESETS_ONCE_OPERATION: &str = "store_seed_default_presets_once";
@@ -1136,6 +1137,32 @@ pub fn relocate_draft_comment(
             Ok(DraftCommentRepository::relocate(
                 connection,
                 comment_id,
+                line_start,
+                line_end,
+                anchor_head_oid,
+                relocated_at,
+            )?)
+        }),
+    )
+}
+
+pub fn relocate_draft_comment_if_current(
+    connection: &mut SqliteConnection,
+    expected_draft: &ReviewDraftRecord,
+    expected_comment: &StoredDraftComment,
+    line_start: i32,
+    line_end: i32,
+    anchor_head_oid: &CommitOid,
+    relocated_at: i64,
+) -> Result<bool> {
+    unwrap_transaction(
+        RELOCATE_DRAFT_COMMENT_IF_CURRENT_OPERATION,
+        DRAFT_COMMENT_TABLE,
+        connection.transaction::<bool, SqlTransactionError, _>(|connection| {
+            Ok(DraftCommentRepository::relocate_if_current(
+                connection,
+                expected_draft,
+                expected_comment,
                 line_start,
                 line_end,
                 anchor_head_oid,

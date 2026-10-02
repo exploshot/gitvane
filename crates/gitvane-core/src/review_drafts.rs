@@ -59,6 +59,7 @@ const MISSING_PREVIOUS_TEXT: &str = "anchor source text is unavailable at the an
 const MISSING_ANCHOR_RESOLUTION: &str =
     "the repository anchor pass returned fewer resolutions than the plan requested";
 const DELETED_DURING_RELOCATION: &str = "draft comment deleted during anchor relocation";
+const STALE_ANCHOR_PLAN: &str = "draft anchor changed after reconciliation was planned";
 const MISSING_ANCHOR_SOURCE: &str = "anchor source text is unavailable at the requested revision";
 const SUBMISSION_TARGET_MISMATCH: &str =
     "submit request repository and number do not match the review draft's own pull request";
@@ -480,12 +481,11 @@ pub struct StaleAnchorRequest {
 
 pub enum PlannedAnchor {
     Fresh(store::RecordId),
-    Stale { comment_id: store::RecordId, request: StaleAnchorRequest },
+    Stale { comment: store::StoredDraftComment, request: StaleAnchorRequest },
 }
 
 pub struct AnchorReconciliationPlan {
-    pub base_oid: String,
-    pub head_oid: String,
+    draft: store::ReviewDraftRecord,
     anchors: Vec<PlannedAnchor>,
 }
 
@@ -518,7 +518,7 @@ pub async fn plan_review_draft_anchors(
             continue;
         }
         anchors.push(PlannedAnchor::Stale {
-            comment_id: stored.comment.id.clone(),
+            comment: stored.clone(),
             request: StaleAnchorRequest {
                 path: stored.comment.path.as_str().to_string(),
                 side: anchor_side(stored.comment.side),
@@ -530,11 +530,7 @@ pub async fn plan_review_draft_anchors(
             },
         });
     }
-    Ok(AnchorReconciliationPlan {
-        base_oid: draft.base_oid.as_str().to_string(),
-        head_oid: draft.head_oid.as_str().to_string(),
-        anchors,
-    })
+    Ok(AnchorReconciliationPlan { draft, anchors })
 }
 
 pub async fn apply_review_draft_anchors(
@@ -543,24 +539,25 @@ pub async fn apply_review_draft_anchors(
     resolutions: Vec<shared_types::AnchorResolution>,
     clock: &dyn Clock,
 ) -> Result<ReconcileReviewDraftAnchorsResponse, Error> {
+    let expected_draft = plan.draft;
     let mut resolved = resolutions.into_iter();
     let mut outcomes = Vec::with_capacity(plan.anchors.len());
     for planned in plan.anchors {
-        let (stored_id, resolution) = match planned {
+        let (stored_comment, resolution) = match planned {
             PlannedAnchor::Fresh(comment_id) => {
                 outcomes.push(DraftCommentAnchorOutcome::Unchanged {
                     comment_id: comment_id.as_str().to_string(),
                 });
                 continue;
             }
-            PlannedAnchor::Stale { comment_id, .. } => {
+            PlannedAnchor::Stale { comment, .. } => {
                 let resolution = resolved.next().ok_or_else(|| Error::Validation {
                     reason: MISSING_ANCHOR_RESOLUTION.to_string(),
                 })?;
-                (comment_id, resolution)
+                (comment, resolution)
             }
         };
-        let comment_id = stored_id.as_str().to_string();
+        let comment_id = stored_comment.comment.id.as_str().to_string();
         match resolution {
             shared_types::AnchorResolution::Exact { .. } => {
                 outcomes.push(DraftCommentAnchorOutcome::Unchanged { comment_id });
@@ -572,8 +569,9 @@ pub async fn apply_review_draft_anchors(
                     i32::try_from(anchor.line_end).map_err(|_| invalid_line(RELOCATED_LINE_END))?;
                 let anchor_head_oid = store::CommitOid::parse(&anchor.head_oid)?;
                 let updated = store
-                    .relocate_draft_comment(
-                        stored_id,
+                    .relocate_draft_comment_if_current(
+                        expected_draft.clone(),
+                        stored_comment.clone(),
                         relocated_start,
                         relocated_end,
                         anchor_head_oid,
@@ -581,10 +579,20 @@ pub async fn apply_review_draft_anchors(
                     )
                     .await?;
                 if !updated {
-                    return Err(missing_record(
-                        DRAFT_COMMENT_TABLE,
-                        format!("{DELETED_DURING_RELOCATION}: {comment_id}"),
-                    ));
+                    let current_comments =
+                        store.list_draft_comments(expected_draft.id.clone()).await?;
+                    if !current_comments
+                        .iter()
+                        .any(|current| current.comment.id == stored_comment.comment.id)
+                    {
+                        return Err(missing_record(
+                            DRAFT_COMMENT_TABLE,
+                            format!("{DELETED_DURING_RELOCATION}: {comment_id}"),
+                        ));
+                    }
+                    return Err(Error::Validation {
+                        reason: format!("{STALE_ANCHOR_PLAN}: {comment_id}"),
+                    });
                 }
                 outcomes.push(DraftCommentAnchorOutcome::Relocated {
                     comment_id,

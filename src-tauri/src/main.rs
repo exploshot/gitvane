@@ -547,10 +547,10 @@ fn handle_run_event(
                     eprintln!("{REMOTE_CONNECTION_SHUTDOWN_FAILED}: {error}");
                 }
             }
-            if let Some(registry) = app.try_state::<Arc<ngg::local_clone::LocalCloneRegistry>>() {
-                if let Err(error) = registry.cancel_all_and_join() {
-                    eprintln!("local clone shutdown failed: {error}");
-                }
+            if let Some(registry) = app.try_state::<Arc<ngg::local_clone::LocalCloneRegistry>>()
+                && let Err(error) = registry.cancel_all_and_join()
+            {
+                eprintln!("local clone shutdown failed: {error}");
             }
         }
         _ => {}

@@ -382,6 +382,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           return false
         }
         review.threads = markRaw(result.data.result.threads)
+        review.threadsLoading = false
         return true
       } catch (reason: unknown) {
         if (this.reviews[tabId] !== review || review.threads !== threadsBeforeLoad) return false

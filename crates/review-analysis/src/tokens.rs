@@ -368,9 +368,14 @@ fn import_specifier(family: LanguageFamily, line: &str) -> Option<(String, bool)
     match family {
         LanguageFamily::Rust => None,
         LanguageFamily::Script => {
-            let expression = trimmed
-                .split_once(SCRIPT_REQUIRE_MARKER)
-                .map(|(_, expression)| expression)
+            let declaration_specifier = (trimmed.starts_with("import ")
+                || trimmed.starts_with("export "))
+            .then(|| trimmed.split_once(SCRIPT_IMPORT_MARKER).map(|(_, expression)| expression))
+            .flatten();
+            let expression = declaration_specifier
+                .or_else(|| {
+                    trimmed.split_once(SCRIPT_REQUIRE_MARKER).map(|(_, expression)| expression)
+                })
                 .or_else(|| {
                     trimmed.split_once(SCRIPT_IMPORT_MARKER).map(|(_, expression)| expression)
                 })

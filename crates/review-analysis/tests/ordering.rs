@@ -942,6 +942,31 @@ fn script_imports_prefer_an_explicit_extension_match() {
 }
 
 #[test]
+fn script_import_declaration_precedes_require_on_the_same_line() {
+    const IMPORTER: &str = "src/importer.ts";
+    const IMPORT_TARGET: &str = "src/foo.ts";
+    const REQUIRE_TARGET: &str = "src/bar.ts";
+    const EXPECTED_FILE_COUNT: usize = 3;
+    const EXPECTED_IMPORT_RELATION_COUNT: usize = 1;
+    let files = [
+        (IMPORT_TARGET, "export const oldFoo = 0;\n", "export const value = 1;\n"),
+        (REQUIRE_TARGET, "export const oldBar = 0;\n", "export const other = 1;\n"),
+        (
+            IMPORTER,
+            "export const oldImport = 0;\n",
+            "import value from './foo'; const other = require('./bar');\nexport { value, other };\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let sources = import_sources(&analysis, IMPORTER);
+
+    assert!(analysis.files.len() >= EXPECTED_FILE_COUNT);
+    assert!(sources.len() >= EXPECTED_IMPORT_RELATION_COUNT);
+    assert_eq!(sources, BTreeSet::from([IMPORT_TARGET.to_string()]));
+}
+
+#[test]
 fn restricted_visibility_definitions_link_changed_callers() {
     const CALLER: &str = "src/caller.rs";
     const DEFINITION: &str = "src/helper.rs";
@@ -1034,6 +1059,31 @@ fn javascript_import_specifier_resolves_to_changed_typescript_source() {
 
     assert!(sources.len() >= JAVASCRIPT_SPECIFIER_TYPESCRIPT_RELATION_COUNT);
     assert!(sources.contains(TARGET));
+}
+
+#[test]
+fn jsx_import_prefers_tsx_when_ts_and_tsx_candidates_exist() {
+    const IMPORTER: &str = "src/importer.ts";
+    const TYPESCRIPT: &str = "src/foo.ts";
+    const TYPESCRIPT_REACT: &str = "src/foo.tsx";
+    const EXPECTED_FILE_COUNT: usize = 3;
+    const EXPECTED_IMPORT_RELATION_COUNT: usize = 1;
+    let files = [
+        (TYPESCRIPT, "export const oldValue = 0;\n", "export const value = 1;\n"),
+        (TYPESCRIPT_REACT, "export const oldComponent = 0;\n", "export const Component = 1;\n"),
+        (
+            IMPORTER,
+            "export const oldImport = 0;\n",
+            "import Component from './foo.jsx';\nexport { Component };\n",
+        ),
+    ];
+    let fixture = rust_import_fixture(&files);
+    let analysis = analyze(&fixture);
+    let sources = import_sources(&analysis, IMPORTER);
+
+    assert!(analysis.files.len() >= EXPECTED_FILE_COUNT);
+    assert!(sources.len() >= EXPECTED_IMPORT_RELATION_COUNT);
+    assert_eq!(sources, BTreeSet::from([TYPESCRIPT_REACT.to_string()]));
 }
 
 #[test]

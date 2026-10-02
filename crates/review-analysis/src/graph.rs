@@ -26,6 +26,8 @@ const TEST_FILE_SUFFIX: &str = ".test";
 const SPEC_FILE_SUFFIX: &str = ".spec";
 const STORY_FILE_SUFFIX: &str = ".stories";
 const JAVASCRIPT_RESOLUTION_EXTENSIONS: [&str; 2] = ["js", "jsx"];
+const JSX_RESOLUTION_EXTENSION: &str = ".jsx";
+const TSX_RESOLUTION_EXTENSION: &str = ".tsx";
 const TYPESCRIPT_DECLARATION_SUFFIX: &str = ".d.ts";
 const TYPESCRIPT_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
 const RELATIVE_SELF: &str = ".";
@@ -651,6 +653,13 @@ fn import_relations(
                                 by_script_key.get(&format!("{resolved_key}{SCRIPT_INDEX_SUFFIX}"))
                             })
                             .copied();
+                    }
+                    if target.is_none()
+                        && resolved.ends_with(JSX_RESOLUTION_EXTENSION)
+                        && let Some(stem) = resolved.strip_suffix(JSX_RESOLUTION_EXTENSION)
+                    {
+                        let typescript_react_path = format!("{stem}{TSX_RESOLUTION_EXTENSION}");
+                        target = by_path.get(typescript_react_path.as_str()).copied();
                     }
                     if target.is_none()
                         && path_extension(&resolved).is_some_and(|extension| {

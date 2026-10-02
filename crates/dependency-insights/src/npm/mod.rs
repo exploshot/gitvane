@@ -27,6 +27,7 @@ const DEPENDENCY_SECTIONS: [&str; 3] = ["dependencies", "devDependencies", "opti
 const INVALID_NAME: &str = "invalid npm package name";
 const INVALID_ALIAS: &str = "invalid npm alias specifier";
 const INVALID_SPECIFIER: &str = "empty or oversized dependency specifier";
+const INVALID_RANGE: &str = "invalid npm dependency range";
 const DEPENDENCY_BUDGET: &str = "dependency count exceeds budget";
 const SCOPE_BUDGET: &str = "registry scope count exceeds budget";
 const INVALID_SCOPE: &str = "invalid registry scope";
@@ -132,11 +133,24 @@ pub fn parse_manifest(
                 return Err(document.error(INVALID_SPECIFIER));
             }
             let (name, version_constraint, alias_of) = alias_identity(document, alias, raw)?;
+            let declared_source = source_from_specifier(version_constraint);
             let constraint = match node_semver::Range::parse(version_constraint) {
                 Ok(range) => NpmConstraint::Range(range),
-                Err(_) => NpmConstraint::Unsupported,
+                Err(_)
+                    if !is_semver_looking(version_constraint)
+                        && (matches!(
+                            declared_source,
+                            Some(
+                                PackageSource::Git
+                                    | PackageSource::Path
+                                    | PackageSource::PrivateRegistry
+                            )
+                        ) || is_dist_tag(version_constraint)) =>
+                {
+                    NpmConstraint::Unsupported
+                }
+                Err(_) => return Err(document.error(INVALID_RANGE)),
             };
-            let declared_source = source_from_specifier(version_constraint);
             let declared = DeclaredConstraint {
                 raw: raw.to_owned(),
                 span: spans
@@ -289,6 +303,22 @@ fn source_from_specifier(raw: &str) -> Option<PackageSource> {
     } else {
         None
     }
+}
+
+fn is_dist_tag(raw: &str) -> bool {
+    raw.bytes().next().is_some_and(|byte| byte.is_ascii_alphabetic())
+        && raw
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn is_semver_looking(raw: &str) -> bool {
+    raw.bytes().next().is_some_and(|byte| {
+        byte.is_ascii_digit() || matches!(byte, b'^' | b'~' | b'<' | b'>' | b'=' | b'*' | b'|')
+    }) || raw
+        .as_bytes()
+        .get(0..2)
+        .is_some_and(|prefix| prefix[0] == b'v' && prefix[1].is_ascii_digit())
 }
 
 fn exact_version(raw: &str) -> Option<String> {

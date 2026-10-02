@@ -80,6 +80,11 @@ pub(crate) fn analyze_cargo_cached(
 ) -> Result<Vec<DependencyInsight>> {
     input::validate_scope(&input)?;
     let declarations = manifest::parse(&input, &mut cache.manifests, parser)?;
+    let manifest = cache
+        .manifests
+        .get(input.manifest_path)
+        .ok_or_else(|| input::manifest_error(input.manifest_path, "manifest was not parsed"))?;
+    let package_name = manifest::package_name(&manifest.0);
     let locked = input
         .lockfile
         .map(|lock| match cache.lockfiles.entry(lock.path.to_owned()) {
@@ -121,7 +126,8 @@ pub(crate) fn analyze_cargo_cached(
             push(&mut insights, insight, input.manifest_path)?;
             continue;
         };
-        let matches = lockfile::resolve(&declaration, &packages.0, input.manifest_path)?;
+        let matches =
+            lockfile::resolve(&declaration, &packages.0, package_name, input.manifest_path)?;
         if matches.is_empty() {
             push(&mut insights, base, input.manifest_path)?;
         } else {

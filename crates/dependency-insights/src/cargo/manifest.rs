@@ -58,6 +58,7 @@ impl SpanContext {
 pub(super) struct Manifest {
     #[serde(skip)]
     spans: DependencySpans,
+    package: Option<ManifestPackage>,
     dependencies: Option<Dependencies>,
     #[serde(rename = "dev-dependencies", alias = "dev_dependencies")]
     dev_dependencies: Option<Dependencies>,
@@ -66,6 +67,15 @@ pub(super) struct Manifest {
     workspace: Option<Workspace>,
     target: Option<BTreeMap<String, Tables>>,
     features: Option<BTreeMap<String, Vec<String>>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ManifestPackage {
+    name: String,
+}
+
+pub(super) fn package_name(manifest: &Manifest) -> Option<&str> {
+    manifest.package.as_ref().map(|package| package.name.as_str())
 }
 
 #[derive(Debug, Deserialize)]
@@ -163,6 +173,9 @@ pub(super) fn document(text: &str, path: &str) -> Result<Manifest> {
     input::validate_document(text).map_err(|detail| input::manifest_error(path, detail))?;
     let mut manifest: Manifest =
         toml::from_str(text).map_err(|_| input::manifest_error(path, INVALID_DEPENDENCY))?;
+    if let Some(package) = &manifest.package {
+        validate_name(&package.name, path)?;
+    }
     let syntax = toml_edit::ImDocument::parse(text)
         .map_err(|_| input::manifest_error(path, INVALID_DEPENDENCY))?;
     let _ = collect_spans(syntax.as_item(), &mut manifest.spans, path, SpanContext::Root)?;

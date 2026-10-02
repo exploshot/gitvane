@@ -256,10 +256,22 @@ fn two_major_versions_of_one_crate_are_both_reported() {
     assert_eq!(versions.len(), 2);
     assert!(versions.contains(&"1.0.109"));
     assert!(versions.contains(&"2.0.100"));
-    let broad = "[dependencies]\nsyn = '*'\n";
+    let broad = "[package]\nname = 'demo'\nversion = '0.1.0'\n[dependencies]\nsyn = '*'\n";
     let insights = analyze(broad, Some(LOCK)).expect("all matching versions");
     populated(broad, &insights);
     assert_eq!(insights.len(), versions.len());
+}
+
+#[test]
+fn cargo_direct_resolution_excludes_transitive_version_in_same_range() {
+    let manifest = "[package]\nname = 'demo'\nversion = '0.1.0'\n[dependencies]\nshared = '^1'\ntransitive = { path = '../transitive' }\n";
+    let lock = "version = 4\n[[package]]\nname = 'demo'\nversion = '0.1.0'\ndependencies = ['shared 1.0.0', 'transitive']\n[[package]]\nname = 'shared'\nversion = '1.0.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n[[package]]\nname = 'shared'\nversion = '1.1.0'\nsource = 'registry+https://github.com/rust-lang/crates.io-index'\n[[package]]\nname = 'transitive'\nversion = '0.1.0'\ndependencies = ['shared 1.1.0']\n";
+    let insights = analyze(manifest, Some(lock)).expect("direct lockfile edge");
+    populated(manifest, &insights);
+    let direct: Vec<_> = insights.iter().filter(|row| row.identity.name == "shared").collect();
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct[0].resolution_state, ResolutionState::Resolved);
+    assert_eq!(direct[0].resolved.as_ref().expect("direct version").version, "1.0.0");
 }
 
 #[test]
@@ -401,11 +413,12 @@ fn cargo_dependency_count_budget_rejects_excess_declarations() {
 #[test]
 fn cargo_prerelease_versions_require_explicit_prerelease_constraints() {
     let lock = LOCK.replace("1.0.219", "1.0.219-alpha.1");
-    let stable = "[dependencies]\nserde = '1'\n";
+    let stable = "[package]\nname = 'demo'\nversion = '0.1.0'\n[dependencies]\nserde = '1'\n";
     let insights = analyze(stable, Some(&lock)).expect("stable requirement");
     populated(stable, &insights);
     assert_eq!(insights[0].resolution_state, ResolutionState::Unresolved);
-    let prerelease = "[dependencies]\nserde = '=1.0.219-alpha.1'\n";
+    let prerelease =
+        "[package]\nname = 'demo'\nversion = '0.1.0'\n[dependencies]\nserde = '=1.0.219-alpha.1'\n";
     let insights = analyze(prerelease, Some(&lock)).expect("prerelease requirement");
     populated(prerelease, &insights);
     assert_eq!(insights[0].resolution_state, ResolutionState::Resolved);

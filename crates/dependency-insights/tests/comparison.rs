@@ -70,9 +70,11 @@ fn provenance() -> AdvisoryProvenance {
 }
 
 fn dependency(name: &str, version: &str) -> DependencyInsight {
-    let manifest = format!("[dependencies]\n{name} = \"={version}\"\n");
+    let manifest = format!(
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\n{name} = \"={version}\"\n"
+    );
     let lock = format!(
-        "version = 3\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+        "version = 3\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\ndependencies = [\"{name}\"]\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
     );
     let mut rows = analyze_cargo(CargoAnalysisInput {
         manifest_path: "Cargo.toml",

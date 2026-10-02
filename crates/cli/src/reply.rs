@@ -283,7 +283,7 @@ pub struct Output {
     pub command: &'static str,
     pub result: serde_json::Value,
     pub text: String,
-    warning: Option<String>,
+    pub(crate) warning: Option<String>,
     stderr: Option<String>,
     exit_class: Option<ErrorClass>,
     exit_status: Option<u8>,

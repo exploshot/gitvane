@@ -431,11 +431,23 @@ async fn call(
     }))
 }
 
-fn bound_output(output: &mut Output) -> Result<bool, Error> {
-    let mut result_budget = MCP_OUTPUT_BUDGET_BYTES;
+pub fn bound_output(output: &mut Output) -> Result<bool, Error> {
+    let mut result_budget = MCP_OUTPUT_BUDGET_BYTES
+        .saturating_sub(MCP_TRUNCATION_WARNING.len() + MCP_VALUE_OVERHEAD_BYTES);
     let result_truncated = bound_value(&mut output.result, &mut result_budget)?;
+    let warning_truncated = match output.warning.as_mut() {
+        Some(warning) if result_budget <= MCP_VALUE_OVERHEAD_BYTES => {
+            warning.clear();
+            true
+        }
+        Some(warning) => {
+            result_budget -= MCP_VALUE_OVERHEAD_BYTES;
+            bound_string(warning, &mut result_budget)?
+        }
+        None => false,
+    };
     let text_truncated = truncate_string(&mut output.text, MCP_OUTPUT_BUDGET_BYTES);
-    Ok(result_truncated || text_truncated)
+    Ok(result_truncated || warning_truncated || text_truncated)
 }
 
 fn bound_value(value: &mut Value, budget: &mut usize) -> Result<bool, Error> {
@@ -445,17 +457,7 @@ fn bound_value(value: &mut Value, budget: &mut usize) -> Result<bool, Error> {
     }
     *budget -= MCP_VALUE_OVERHEAD_BYTES;
     match value {
-        Value::String(text) => {
-            let encoded_bytes = serde_json::to_string(text).map_err(json_error)?.len();
-            if encoded_bytes <= *budget {
-                *budget -= encoded_bytes;
-                return Ok(false);
-            }
-            let truncated = truncate_string(text, *budget / MCP_JSON_ESCAPE_MULTIPLIER);
-            *budget =
-                (*budget).saturating_sub(text.len().saturating_mul(MCP_JSON_ESCAPE_MULTIPLIER));
-            Ok(truncated)
-        }
+        Value::String(text) => bound_string(text, budget),
         Value::Array(values) => {
             let mut truncated = false;
             let mut kept = 0;
@@ -493,6 +495,17 @@ fn bound_value(value: &mut Value, budget: &mut usize) -> Result<bool, Error> {
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => Ok(false),
     }
+}
+
+fn bound_string(text: &mut String, budget: &mut usize) -> Result<bool, Error> {
+    let encoded_bytes = serde_json::to_string(text).map_err(json_error)?.len();
+    if encoded_bytes <= *budget {
+        *budget -= encoded_bytes;
+        return Ok(false);
+    }
+    let truncated = truncate_string(text, *budget / MCP_JSON_ESCAPE_MULTIPLIER);
+    *budget = (*budget).saturating_sub(text.len().saturating_mul(MCP_JSON_ESCAPE_MULTIPLIER));
+    Ok(truncated)
 }
 
 fn truncate_string(value: &mut String, max_bytes: usize) -> bool {

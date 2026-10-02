@@ -4,7 +4,10 @@ use clap::CommandFactory;
 use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
 use gitvane_cli::{
     Cli,
-    mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES},
+    mcp::{
+        MAX_ARGUMENTS, MAX_LINE_BYTES, MCP_LOG_PAGE_LIMIT, MCP_OUTPUT_BUDGET_BYTES, bound_output,
+    },
+    reply::{Output, Reply},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -850,6 +853,26 @@ fn mcp_status_reply_bounds_large_changed_file_sets() {
     assert!(
         response["result"]["content"][0]["text"].as_str().unwrap().len()
             <= MCP_OUTPUT_BUDGET_BYTES * 2 + 4096
+    );
+}
+
+#[test]
+fn mcp_warning_shares_the_result_reply_budget() {
+    let result = json!({"detail": "x".repeat(MCP_OUTPUT_BUDGET_BYTES / 2)});
+    let original_warning =
+        format!("helper store failed: {}", "é\n".repeat(MCP_OUTPUT_BUDGET_BYTES));
+    let mut output = Output::new("fetch", &result, String::new())
+        .unwrap()
+        .with_warning(Some(original_warning.clone()));
+
+    assert!(bound_output(&mut output).unwrap());
+    assert_eq!(output.result, result);
+    let warning = output.warning().unwrap();
+    assert!(warning.starts_with("helper store failed: "));
+    assert!(warning.len() < original_warning.len());
+    assert!(
+        serde_json::to_string(&Reply::from_output(&output)).unwrap().len()
+            <= MCP_OUTPUT_BUDGET_BYTES
     );
 }
 
